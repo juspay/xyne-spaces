@@ -55,6 +55,8 @@ interface ParticipantsDrawerProps {
   /** The call's externalId — used to look up the call in Zero */
   externalCallId: string;
   isHost: boolean;
+  /** May answer people waiting to join; the host only, unless given. */
+  canAnswerRequests?: boolean | undefined;
   /** LiveKit participants (source of truth for mic/camera state) */
   livekitParticipants: SimpleParticipant[];
   localParticipantIdentity?: string | undefined;
@@ -95,6 +97,7 @@ export function ParticipantsDrawer({
   onClose,
   externalCallId,
   isHost,
+  canAnswerRequests = isHost,
   livekitParticipants,
   localParticipantIdentity,
   onAddPeople,
@@ -169,6 +172,10 @@ export function ParticipantsDrawer({
     }
     return { attendees, alsoInvited, requested };
   }, [callParticipants]);
+
+  // A guest's row carries the name they typed; a teammate's has none, so it comes from the user list.
+  const requestedName = (participant: ZeroParticipant): string =>
+    participant.displayName || usersMap.get(participant.userId)?.name || 'Guest';
 
   // ── Sheet open/close ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -434,8 +441,8 @@ export function ParticipantsDrawer({
           </View>
         </View>
 
-        {/* ── Requested Section (host only) ── */}
-        {isHost && requested.length > 0 && (
+        {/* ── Requested Section (whoever may let people in) ── */}
+        {canAnswerRequests && requested.length > 0 && (
           <View style={[s.sectionContainer, s.sectionContainerRequested]}>
             <SectionHeader
               title='Requested'
@@ -450,13 +457,13 @@ export function ParticipantsDrawer({
                   <View key={participant.id} style={s.requestedRow}>
                     <View style={s.requestedAvatar}>
                       <Text style={s.requestedAvatarText}>
-                        {(participant.displayName || 'G').charAt(0).toUpperCase()}
+                        {requestedName(participant).charAt(0).toUpperCase()}
                       </Text>
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <View style={s.nameRow}>
                         <Text style={s.name} numberOfLines={1}>
-                          {participant.displayName || 'Guest'}
+                          {requestedName(participant)}
                         </Text>
                         {participant.isExternal && (
                           <View style={s.externalBadge}>

@@ -1,4 +1,4 @@
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { memo, type ReactElement } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
@@ -49,7 +49,7 @@ function FabOverlayBackdropComponent({
 
   return (
     <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
-      <BlurView
+      <EffectBlurView
         intensity={BLUR_INTENSITY}
         tint='dark'
         blurMethod='dimezisBlurView'

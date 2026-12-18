@@ -1,5 +1,6 @@
 import { Event } from '@xyne/shared/logger';
 
+import type { VideoPlaybackFailedFields, VideoPlaybackReadyFields } from './media/videoPlayback';
 import type { DefineLogEventMap } from './types';
 
 /** Catalog of structured log events. See `EVENTS.md` in this directory for purpose and when each fires. */
@@ -309,6 +310,35 @@ type AppLogEvents = {
     fcmSentTime: number | null;
     error: unknown;
   }>;
+
+  push_registration_outcome: Readonly<{
+    outcome:
+      | 'registered'
+      | 'already_registered'
+      | 'register_failed'
+      | 'permission_denied'
+      | 'token_unavailable'
+      | 'boot_failed';
+    stage: 'permission' | 'token' | 'register' | 'boot';
+    trigger: 'start' | 'foreground' | 'token_refresh';
+    platform: 'ios' | 'android';
+    permissionStatus: 'authorized' | 'provisional' | 'denied' | 'not_determined' | 'unknown';
+    deviceId: string | null;
+    error: string | null;
+  }>;
+
+  push_registration_recovery: Readonly<{
+    action: 'none' | 'reboot' | 'retry_registration';
+    phase: 'idle' | 'booting' | 'blocked' | 'listening';
+    registrationConfirmed: boolean;
+    permissionStatus: 'authorized' | 'provisional' | 'denied' | 'not_determined' | 'unknown';
+    platform: 'ios' | 'android';
+    deviceId: string | null;
+  }>;
+
+  video_playback_ready: VideoPlaybackReadyFields;
+
+  video_playback_failed: VideoPlaybackFailedFields;
 
   mmkv_handoff_last_op: Readonly<{
     caller: string;

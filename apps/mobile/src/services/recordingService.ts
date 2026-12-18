@@ -31,7 +31,11 @@ class RecordingService {
    * Start a headless recording session.
    * Calls /calls/initiate with isHeadless:true and returns LiveKit credentials.
    */
-  async startRecording(params?: { sttModel?: SttModel }): Promise<RecordingSession> {
+  async startRecording(params?: {
+    sttModel?: SttModel;
+    channelId?: string;
+    conversationId?: string;
+  }): Promise<RecordingSession> {
     const token = await getAuthToken();
     const response = await apiPost<InitiateCallResponse>(
       '/calls/initiate',
@@ -42,6 +46,9 @@ class RecordingService {
         // This recorder joins with the call key, so the backend may make the recording
         // end-to-end encrypted (older app builds without this stay unencrypted).
         supportsEncryption: true,
+        ...(params?.channelId && params?.conversationId
+          ? { channelId: params.channelId, conversationId: params.conversationId }
+          : {}),
       },
       token ? { token } : {},
     );

@@ -1,4 +1,4 @@
-import { memo, type ReactElement, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -13,32 +13,32 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { ChevronsIcon } from '../icons';
+import { DURATION, FONTS, ICON_SIZE, TEXT_STYLE } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
+
+import { ChevronsIcon } from '../icons';
 
 import {
   HOVER_FADE,
-  ICON_SIZE,
+  TAB_ICON_SIZE,
   NAV_ICON_STROKE_WIDTH,
   INDICATOR_FADE,
   INDICATOR_INSET,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   PILL_WIDTH,
-  BADGE_BACKGROUND,
-  BADGE_FONT_SIZE,
   BADGE_HEIGHT,
   BADGE_OFFSET_RIGHT,
   BADGE_OFFSET_TOP,
   BADGE_PADDING_HORIZONTAL,
-  BADGE_TEXT,
   tabCenterX,
   useTabBarPalette,
 } from '../constants';
+import { BadgeCutout } from './badge-cutout';
 import { navIcon, type NavIcon } from './nav-icon';
 
-const CHEVRON_BADGE_SIZE = 13;
-const ICON_SWAP = { duration: 280, easing: Easing.out(Easing.cubic) } as const;
+const CHEVRON_BADGE_SIZE = ICON_SIZE.xs;
+const ICON_SWAP = { duration: DURATION.slow, easing: Easing.out(Easing.cubic) } as const;
 const ChevronBadgeIcon = navIcon(ChevronsIcon);
 
 export type TabIconProps = {
@@ -70,7 +70,6 @@ export type TabIconProps = {
    */
   badgeLabel: string | null;
   menuDestinationIcon: NavIcon | null;
-  searchProgress: SharedValue<number>;
   menuProgress: SharedValue<number>;
   pillPressed: SharedValue<number>;
   touchX: SharedValue<number>;
@@ -90,7 +89,6 @@ export const TabIcon = memo(function TabIcon({
   isActive,
   badgeLabel,
   menuDestinationIcon,
-  searchProgress,
   menuProgress,
   pillPressed,
   touchX,
@@ -98,6 +96,8 @@ export const TabIcon = memo(function TabIcon({
   glowProgress,
 }: TabIconProps): ReactElement {
   const palette = useTabBarPalette();
+  // The badge sizes to its count; the icon's cutout follows that width.
+  const [badgeWidth, setBadgeWidth] = useState(BADGE_HEIGHT);
   const destinationProgress = useSharedValue(menuDestinationIcon ? 1 : 0);
   const latchedDestination = useRef<NavIcon | null>(menuDestinationIcon);
   const DestinationIcon = menuDestinationIcon ?? latchedDestination.current;
@@ -117,16 +117,16 @@ export const TabIcon = memo(function TabIcon({
         .onBegin(() => {
           touchX.set(tabCenterX(index));
           touchY.set(PILL_HEIGHT / 2);
-          pillPressed.set(withTiming(1, { duration: 80 }));
+          pillPressed.set(withTiming(1, { duration: DURATION.instant }));
           cancelAnimation(glowProgress);
           glowProgress.set(1);
-          if (searchProgress.get() < 0.5) hoveredTab.set(index);
+          hoveredTab.set(index);
         })
         // The pill's own gesture cancels this tap the moment it activates, so
         // the press has to be acted on here rather than in `onEnd`.
         .onFinalize(() => {
-          pillPressed.set(withTiming(0, { duration: 150 }));
-          glowProgress.set(withTiming(2, { duration: 300 }));
+          pillPressed.set(withTiming(0, { duration: DURATION.fast }));
+          glowProgress.set(withTiming(2, { duration: DURATION.slow }));
           scheduleOnRN(triggerHaptic);
           if (isMenuTab) {
             hoveredTab.set(-1);
@@ -143,7 +143,6 @@ export const TabIcon = memo(function TabIcon({
       isMenuTab,
       onMenuPress,
       pillPressed,
-      searchProgress,
       touchX,
       touchY,
       triggerHaptic,
@@ -151,7 +150,6 @@ export const TabIcon = memo(function TabIcon({
   );
 
   const iconAnimatedStyle = useAnimatedStyle(() => {
-    const search = searchProgress.get();
     const menu = menuProgress.get();
 
     if (menu > 0.01) {
@@ -168,22 +166,12 @@ export const TabIcon = memo(function TabIcon({
       };
     }
 
-    if (index === 0) {
-      return {
-        opacity: 1,
-        flex: 1,
-        width: undefined,
-        overflow: 'hidden' as const,
-        transform: [{ translateX: 0 }, { scale: 1 }],
-      };
-    }
-
     return {
-      opacity: interpolate(search, [0, 0.3], [1, 0], 'clamp'),
-      flex: interpolate(search, [0, 0.3], [1, 0], 'clamp'),
+      opacity: 1,
+      flex: 1,
       width: undefined,
       overflow: 'hidden' as const,
-      transform: [{ translateX: 0 }, { scale: interpolate(search, [0, 0.3], [1, 0.5], 'clamp') }],
+      transform: [{ translateX: 0 }, { scale: 1 }],
     };
   });
 
@@ -257,7 +245,11 @@ export const TabIcon = memo(function TabIcon({
           {isMenuTab ? (
             <>
               <Animated.View pointerEvents='none' style={[styles.stackedIcon, restIconStyle]}>
-                <Icon size={ICON_SIZE} color={palette.icon} strokeWidth={NAV_ICON_STROKE_WIDTH} />
+                <Icon
+                  size={TAB_ICON_SIZE}
+                  color={palette.icon}
+                  strokeWidth={NAV_ICON_STROKE_WIDTH}
+                />
               </Animated.View>
               {DestinationIcon ? (
                 <Animated.View
@@ -265,7 +257,7 @@ export const TabIcon = memo(function TabIcon({
                   style={[styles.stackedIcon, destinationIconStyle]}
                 >
                   <DestinationIcon
-                    size={ICON_SIZE}
+                    size={TAB_ICON_SIZE}
                     color={palette.iconActive}
                     strokeWidth={NAV_ICON_STROKE_WIDTH}
                   />
@@ -278,22 +270,36 @@ export const TabIcon = memo(function TabIcon({
               ) : null}
             </>
           ) : (
-            <>
+            <BadgeCutout badgeWidth={badgeLabel === null ? null : badgeWidth}>
               <Animated.View pointerEvents='none' style={[styles.stackedIcon, restColorStyle]}>
-                <Icon size={ICON_SIZE} color={palette.icon} strokeWidth={NAV_ICON_STROKE_WIDTH} />
+                <Icon
+                  size={TAB_ICON_SIZE}
+                  color={palette.icon}
+                  strokeWidth={NAV_ICON_STROKE_WIDTH}
+                />
               </Animated.View>
               <Animated.View pointerEvents='none' style={[styles.stackedIcon, activeColorStyle]}>
                 <Icon
-                  size={ICON_SIZE}
+                  size={TAB_ICON_SIZE}
                   color={palette.iconActive}
                   strokeWidth={NAV_ICON_STROKE_WIDTH}
                 />
               </Animated.View>
-            </>
+            </BadgeCutout>
           )}
           {badgeLabel === null ? null : (
-            <View pointerEvents='none' style={styles.badge}>
-              <Text numberOfLines={1} allowFontScaling={false} style={styles.badgeLabel}>
+            <View
+              pointerEvents='none'
+              style={styles.badge}
+              className='bg-spaces-accent'
+              onLayout={event => setBadgeWidth(event.nativeEvent.layout.width)}
+            >
+              <Text
+                numberOfLines={1}
+                allowFontScaling={false}
+                style={styles.badgeLabel}
+                className='text-spaces-accent-foreground'
+              >
                 {badgeLabel}
               </Text>
             </View>
@@ -323,8 +329,8 @@ const styles = StyleSheet.create({
     borderRadius: PILL_BORDER_RADIUS,
   },
   iconWrapper: {
-    width: ICON_SIZE,
-    height: ICON_SIZE,
+    width: TAB_ICON_SIZE,
+    height: TAB_ICON_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -334,7 +340,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   // Inside the icon wrapper so it inherits the icon's fade and travel when the
-  // pill turns into the menu or the search field.
+  // pill turns into the menu.
   //
   // Width is left to the content: one digit renders a circle, and two or three
   // grow it leftwards from the same anchor rather than pushing past the tab.
@@ -346,16 +352,12 @@ const styles = StyleSheet.create({
     height: BADGE_HEIGHT,
     paddingHorizontal: BADGE_PADDING_HORIZONTAL,
     borderRadius: BADGE_HEIGHT / 2,
-    backgroundColor: BADGE_BACKGROUND,
     alignItems: 'center',
     justifyContent: 'center',
   },
   badgeLabel: {
-    color: BADGE_TEXT,
-    fontSize: BADGE_FONT_SIZE,
-    fontWeight: '700',
-    // The glyph box is taller than the digits; without this the label sits low.
-    lineHeight: BADGE_FONT_SIZE + 2,
+    ...TEXT_STYLE['body-2xs'],
+    fontFamily: FONTS.bold,
   },
   chevronBadge: {
     position: 'absolute',

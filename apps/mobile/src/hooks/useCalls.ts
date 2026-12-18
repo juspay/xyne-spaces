@@ -15,6 +15,7 @@ import { useSelector } from '@xstate/react';
 import { useConnectionState } from '@rocicorp/zero/react';
 import { logger, Event } from '@/src/utils/logger';
 import { useCachedQuery } from './useCachedQuery';
+import { useAllChannels } from './useChannels';
 import { useZero } from './useZero';
 import { queries } from '../zero/queries';
 import { CallStatus, ChannelScopeType } from '@xyne/shared';
@@ -97,9 +98,12 @@ export const useCalls = (options: UseCallsOptions = {}) => {
   const allUsers = useSelector(stateMachineActor, state =>
     liveDataEnabled ? (state.context.users as CallUserLike[]) : EMPTY_CALL_USERS,
   );
-  const allChannels = useSelector(stateMachineActor, state =>
-    liveDataEnabled ? (state.context.allChannels as CallChannelLike[]) : EMPTY_CALL_CHANNELS,
-  );
+  // Joined channels too: mobile only fills `allChannels` once search or Desks has opened, and
+  // without them a channel call is named after one of its people.
+  const workspaceChannels = useAllChannels();
+  const allChannels = liveDataEnabled
+    ? (workspaceChannels as unknown as CallChannelLike[])
+    : EMPTY_CALL_CHANNELS;
   const isInCall = useIsInCall();
   const currentCallExternalId = useCurrentCallExternalId();
 

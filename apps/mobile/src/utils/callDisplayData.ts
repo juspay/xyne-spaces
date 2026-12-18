@@ -241,6 +241,8 @@ export function toCallDisplayData(
     timeAgo,
     isChannelCall,
     channelVisibility,
+    hasSummary: Boolean(call.aiSummary?.trim()),
+    hasRecording: Boolean(call.recordingUrl),
   };
 }
 

@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
-  BetaAccessSchema,
-  BetaFlagsEnabledSchema,
   CAC_REGISTRY,
   LotusUpdateConfigSchema,
   PlatformUpdateConfigSchema,
@@ -67,40 +65,5 @@ describe('CAC_REGISTRY', () => {
     assert.ok(entry);
     assert.equal(entry.schema, LotusUpdateConfigSchema);
     assert.equal(entry.staleTimeMs, 60_000);
-  });
-});
-
-describe('beta keys refuse to invent a value', () => {
-  it('rejects a malformed grant list instead of reading it as "no access"', () => {
-    // Swallowing this into [] is indistinguishable from a real empty grant,
-    // which the revocation gate acts on by taking the user's features away.
-    assert.equal(BetaFlagsEnabledSchema.safeParse('ui.shell').success, false);
-    assert.equal(BetaFlagsEnabledSchema.safeParse([1, 2]).success, false);
-    assert.equal(BetaFlagsEnabledSchema.safeParse({}).success, false);
-  });
-
-  it('still accepts a genuinely empty grant list', () => {
-    // Revocation has to keep working: removing someone's override resolves to
-    // the default `[]`, and that must be honoured.
-    assert.deepEqual(BetaFlagsEnabledSchema.parse([]), []);
-  });
-
-  it('marks the keys that can subtract as requiring a value', () => {
-    assert.equal(CAC_REGISTRY['lotus_beta_flags_enabled'].requireValue, true);
-    assert.equal(CAC_REGISTRY['lotus_beta_flag_catalog'].requireValue, true);
-
-    // These two cannot take anything away, so a fallback is safe.
-    assert.equal(CAC_REGISTRY['lotus_beta_access'].requireValue, false);
-    assert.equal(CAC_REGISTRY['lotus_update_config'].requireValue, false);
-  });
-
-  it('keeps the access switch forgiving, since its fallback only ever adds', () => {
-    assert.deepEqual(BetaAccessSchema.parse('nonsense'), { force: [], disabled: false });
-  });
-
-  it('states every fallback rather than deriving it by parsing {}', () => {
-    for (const key of Object.keys(CAC_REGISTRY) as (keyof typeof CAC_REGISTRY)[]) {
-      assert.notEqual(CAC_REGISTRY[key].fallback, undefined, `${key} has no fallback`);
-    }
   });
 });

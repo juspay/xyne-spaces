@@ -1,9 +1,10 @@
 import { useCallback, useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
 import { X } from 'lucide-react-native';
 
+import { ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import {
   fromDragOrder,
   peekTabLayout,
@@ -11,52 +12,51 @@ import {
   toDragOrder,
 } from '@/src/features/bottom-navigation';
 import { Tray, useTray, useTrayBodySpace } from '@/src/ui/tray';
-import { withAlpha } from '@/src/utils/color';
 import { haptics } from '@/src/utils/haptics';
 
 import { CustomizeList, type CustomizeListPalette } from './customize-list';
 
-/**
- * Row fills, fixed rather than themed.
- *
- * A resting row has to read as a solid block against the sheet, and a lifted one
- * as clearly picked up off it. Tinting the foreground by an alpha gave neither —
- * the lift was see-through and the rows underneath showed through.
- */
-const ROW_FILL = { light: '#F4F4F6', dark: '#242426' } as const;
-const ROW_FILL_LIFTED = { light: '#E3E3E8', dark: '#3A3A3E' } as const;
-
 const VIEW_ID = 'customize';
 
-const HEADER_HEIGHT = 48;
+/**
+ * Taller than the button it holds by the top padding, which is what keeps the
+ * close button off the card's rounded corner — Morphlet's card has no inner
+ * padding of its own, so the corner would otherwise clip the circle.
+ */
+const HEADER_TOP_PADDING = 16;
+const HEADER_HEIGHT = HEADER_TOP_PADDING + 36 + 12;
 const FOOTER_BUTTON_HEIGHT = 48;
 const FOOTER_PADDING = 16;
 /** Header, plus the button and the even gap above and below it. */
 const CHROME_HEIGHT = HEADER_HEIGHT + FOOTER_BUTTON_HEIGHT + FOOTER_PADDING * 2;
 
 /**
- * Customize, as a tray view.
+ * Customize, as the tray's content: header, view, pinned footer.
  *
- * Exports the view rather than its own `<Tray>`: the shell owns the tray so the
- * bar's menu button can open it, and so this feature never has to import the
- * navigation feature that imports it back.
+ * Exports the content rather than its own `<Tray.Root>`: the shell owns the
+ * tray so the bar's menu button can open it, and so this feature never has to
+ * import the navigation feature that imports it back.
  */
 export function CustomizeTrayView(): ReactElement {
   const { close } = useTray();
-  const { theme } = useUniwind();
-  const isDark = theme === 'dark';
-
-  const surface = useCSSVariable('--color-card') as string;
-  const foreground = useCSSVariable('--color-foreground') as string;
-  const muted = useCSSVariable('--color-secondary-text') as string;
-
-  const rowFill = isDark ? ROW_FILL.dark : ROW_FILL.light;
+  const accent = useCSSVariable(cssVar('accent')) as string;
+  const accentForeground = useCSSVariable(cssVar('accent-foreground')) as string;
+  const foreground = useCSSVariable(cssVar('foreground')) as string;
+  const muted = useCSSVariable(cssVar('muted')) as string;
+  const separator = useCSSVariable(cssVar('separator')) as string;
+  /**
+   * Solid fills, not the foreground at an alpha: a resting row has to read as
+   * a block against the sheet, and a lifted one as clearly picked up off it.
+   * An alpha gave neither — the rows underneath showed through the lift.
+   */
+  const rowFill = useCSSVariable(cssVar('surface')) as string;
+  const liftedFill = useCSSVariable(cssVar('surface-secondary')) as string;
 
   const palette: CustomizeListPalette = useMemo(
     () => ({
       groupBackground: rowFill,
-      liftedBackground: isDark ? ROW_FILL_LIFTED.dark : ROW_FILL_LIFTED.light,
-      separator: withAlpha(foreground, isDark ? 0.1 : 0.07),
+      liftedBackground: liftedFill,
+      separator,
       label: foreground,
       icon: foreground,
       handle: foreground,
@@ -64,7 +64,7 @@ export function CustomizeTrayView(): ReactElement {
       emptyGroupBackground: rowFill,
       emptyGroupLabel: muted,
     }),
-    [foreground, isDark, muted, rowFill],
+    [foreground, liftedFill, muted, rowFill, separator],
   );
 
   /**
@@ -93,20 +93,8 @@ export function CustomizeTrayView(): ReactElement {
   }, [close, order]);
 
   return (
-    <Tray.View
-      id={VIEW_ID}
-      footer={
-        <Pressable
-          accessibilityRole='button'
-          accessibilityLabel='Save'
-          onPress={save}
-          style={[styles.save, { backgroundColor: foreground }]}
-        >
-          <Text style={[styles.saveLabel, { color: surface }]}>Save</Text>
-        </Pressable>
-      }
-    >
-      <View style={styles.header}>
+    <>
+      <Tray.Header style={styles.header}>
         <Pressable
           accessibilityRole='button'
           accessibilityLabel='Cancel'
@@ -114,17 +102,32 @@ export function CustomizeTrayView(): ReactElement {
           onPress={cancel}
           style={[styles.close, { backgroundColor: rowFill }]}
         >
-          <X size={18} color={foreground} />
+          <X size={ICON_SIZE.md} color={foreground} />
         </Pressable>
         <Text style={[styles.title, { color: foreground }]}>Customize</Text>
         {/* Balances the close button so the title stays optically centred. */}
         <View style={styles.close} />
-      </View>
+      </Tray.Header>
 
-      <View style={{ height: listHeight }}>
-        <CustomizeList order={order} palette={palette} />
-      </View>
-    </Tray.View>
+      <Tray.Body>
+        <Tray.View name={VIEW_ID}>
+          <View style={{ height: listHeight }}>
+            <CustomizeList order={order} palette={palette} />
+          </View>
+        </Tray.View>
+      </Tray.Body>
+
+      <Tray.Footer>
+        <Pressable
+          accessibilityRole='button'
+          accessibilityLabel='Save'
+          onPress={save}
+          style={[styles.save, { backgroundColor: accent }]}
+        >
+          <Text style={[styles.saveLabel, { color: accentForeground }]}>Save</Text>
+        </Pressable>
+      </Tray.Footer>
+    </>
   );
 }
 
@@ -136,7 +139,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 18,
+    paddingTop: HEADER_TOP_PADDING,
     paddingBottom: 12,
   },
   close: {
@@ -147,8 +151,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    fontSize: 17,
-    fontWeight: '600',
+    ...TEXT_STYLE.h3,
+    fontFamily: FONTS.semibold,
   },
   save: {
     marginHorizontal: 16,
@@ -160,7 +164,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveLabel: {
-    fontSize: 16,
-    fontWeight: '600',
+    ...TEXT_STYLE.h4,
+    fontFamily: FONTS.semibold,
   },
 });

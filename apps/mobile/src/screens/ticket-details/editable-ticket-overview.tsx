@@ -28,7 +28,6 @@ import {
 } from './assignment-utils';
 import {
   formatETADisplay,
-  getTicketStatusDotClass,
   isStageDeadlineOverdue,
   isTicketDueDateOverdue,
   normalizeTimestamp,
@@ -42,6 +41,8 @@ import {
   buildUserGroupOptions,
 } from './picker-options';
 import { runTicketMutation } from './run-ticket-mutation';
+import { TicketCustomFieldsSection } from '@/src/features/xyne-desks/detail/custom-fields';
+
 import { OverviewTab } from './tabs/OverviewTab';
 import { TicketDetailsPickers } from './ticket-details-pickers';
 import { mapAppliedLabels } from './ticket-labels';
@@ -229,7 +230,6 @@ export function EditableTicketOverview({
     (ticket as { board?: { name?: string }; boardName?: string } | undefined)?.boardName ||
     projectName;
   const ticketShortId = ticket?.xyneId ?? ticketId.slice(0, 8);
-  const statusDotClass = getTicketStatusDotClass(statusLabel, ticket?.statusV2);
 
   const handleSaveTitle = (nextTitle: string): void => {
     if (!ticket?.id) return;
@@ -328,7 +328,7 @@ export function EditableTicketOverview({
         boardName={boardName}
         ticketShortId={ticketShortId}
         title={title}
-        statusDotClass={statusDotClass}
+        statusV2={ticket?.statusV2}
         statusLabel={statusLabel}
         assigneeName={assigneeDisplayName}
         assigneeId={assigneeUserId ?? ''}
@@ -338,6 +338,14 @@ export function EditableTicketOverview({
         onSaveTitle={handleSaveTitle}
         onSaveDescription={handleSaveDescription}
         contentPaddingTop={contentPaddingTop}
+        customFields={
+          <TicketCustomFieldsSection
+            ticketId={ticketId}
+            boardId={selectedBoardId}
+            workspaceId={ticket.workspaceId ?? null}
+            isArchived={Boolean((ticket as { isArchived?: boolean | null }).isArchived)}
+          />
+        }
       />
 
       <TicketDetailsPickers

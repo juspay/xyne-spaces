@@ -1,6 +1,8 @@
 import { createElement, type ComponentType, type ReactElement } from 'react';
 import type { SvgProps } from 'react-native-svg';
 
+import { ICON_SIZE } from '@/src/design-system';
+
 import { NAV_ICON_STROKE_WIDTH } from '../constants';
 
 export type NavIconProps = {
@@ -24,7 +26,7 @@ type SvgIcon = ComponentType<SvgProps & { color?: string }>;
  */
 export function navIcon(icon: SvgIcon): NavIcon {
   return function NavIconView({
-    size = 24,
+    size = ICON_SIZE.lg,
     color,
     strokeWidth = NAV_ICON_STROKE_WIDTH,
   }: NavIconProps): ReactElement {

@@ -464,6 +464,118 @@ completed.
 
 ---
 
+### `push_registration_outcome`
+
+**Purpose:** Result of registering this device for push with the backend. Before
+this event existed, a device that never registered left no trace anywhere, so
+"user gets no mobile push" could not be told apart from "push dropped".
+
+**Fields:**
+
+| Field              | Meaning                                                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `outcome`          | `registered` · `already_registered` · `register_failed` · `permission_denied` · `token_unavailable` · `boot_failed`                    |
+| `stage`            | `permission` · `token` · `register` · `boot` (a step threw) — the boot step that produced the outcome                                  |
+| `trigger`          | `start` (sign-in / app start) · `foreground` (recovery on return to app) · `token_refresh`                                             |
+| `platform`         | `ios` · `android`                                                                                                                      |
+| `permissionStatus` | OS notification permission at the time, read without prompting: `authorized` · `provisional` · `denied` · `not_determined` · `unknown` |
+| `deviceId`         | The app's random per-install id (same value the backend logs on `[FCM] registerToken`), or `null`. Not a push token                    |
+| `error`            | Short redacted error for `register_failed` and `boot_failed`, otherwise `null`. Never contains tokens                                  |
+
+`registered` means the backend answered this attempt with success.
+`already_registered` means the same token was already sent this session, so no
+request was made.
+
+**When:** Once per boot of `NotificationService` (`start` or `foreground`), and
+on every FCM token rotation. `permission_denied` / `token_unavailable` mean the
+boot stopped early, and `boot_failed` means a boot step threw; all three are
+retried automatically when the app returns to the foreground with permission
+granted. `token_unavailable` is also retried as soon as FCM issues a token.
+
+**Typical level:** `info`
+
+---
+
+### `push_registration_recovery`
+
+**Purpose:** Proves the foreground retry ran, and records why it did or did not
+act. Sent only when the device is blocked or its registration is unconfirmed, so
+healthy sessions emit nothing. A check that acts is always sent; one that found
+nothing to do (`none`) is sent once per session.
+
+**Fields:**
+
+| Field                   | Meaning                                                                    |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `action`                | `reboot` (re-run boot) · `retry_registration` · `none` (nothing to do yet) |
+| `phase`                 | Boot phase at the time: `idle` · `booting` · `blocked` · `listening`       |
+| `registrationConfirmed` | Whether the backend had already accepted the token this session            |
+| `permissionStatus`      | Same values as in `push_registration_outcome`                              |
+| `platform`              | `ios` · `android`                                                          |
+| `deviceId`              | Same as in `push_registration_outcome`                                     |
+
+**When:** On a background → foreground transition while the boot is `blocked`,
+or `listening` without a confirmed registration.
+
+**Typical level:** `info`
+
+---
+
+### `video_playback_ready`
+
+**Purpose:** A video source reached `readyToPlay` in a native player. Pair with
+`video_playback_failed` to get a per-device / per-format playback success rate.
+
+**Fields:**
+
+| Field           | Meaning                                                       |
+| --------------- | ------------------------------------------------------------- |
+| `surface`       | `chat_viewer` · `attachments_viewer` · `call_recording`       |
+| `attachmentId`  | Attachment id (`null` for call recordings)                    |
+| `mimetype`      | Stored mimetype (e.g. `video/quicktime`)                      |
+| `fileExtension` | Lower-cased extension from the filename (never the full name) |
+| `sizeBytes`     | Stored size, when known                                       |
+| `timeToReadyMs` | Viewer opened → player `readyToPlay`                          |
+| `durationMs`    | Media duration from `sourceLoad`, when known                  |
+
+**When:** First `statusChange → readyToPlay` per opened source.
+
+**Typical level:** `info`
+
+---
+
+### `video_playback_failed`
+
+**Purpose:** A video could not be played. Before this event the app only showed
+"Failed to load video" and sent nothing, so decoder/codec failures (e.g. an
+Android MediaTek device failing on an iPhone Dolby Vision `.mov`) could not be
+told apart from network or server failures.
+
+**Fields:** Same subject fields as `video_playback_ready`, plus:
+
+| Field                                                                                   | Meaning                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stage`                                                                                 | `stream_url` (mTLS proxy URL failed) · `source_replace` (`replaceAsync` rejected) · `player_status` (native player error)                                                                                  |
+| `errorCategory`                                                                         | `decoder_unsupported` · `container_parse` · `network` · `http` (only on `Response code: 4xx/5xx` or iOS `NSURLErrorDomain:-1011`) · `stream_setup` · `unknown`                                             |
+| `errorCode`                                                                             | iOS `NSError` `Domain:code`, appended to the message by our expo-video patch as `[Domain:code]`. Always `null` on Android (expo-video forwards only the exception message, not ExoPlayer's `ERROR_CODE_*`) |
+| `underlyingErrorCode`                                                                   | iOS underlying `NSError` `Domain:code` (`NSUnderlyingErrorKey`), usually the real cause behind a generic AVFoundation error. `null` when absent and on Android                                             |
+| `decoderName`                                                                           | Native decoder named in the error (e.g. `c2.mtk.hevc.decoder`), when present                                                                                                                               |
+| `errorMessage`                                                                          | Player error message with URLs replaced by `[url]`, truncated to 500 chars                                                                                                                                 |
+| `videoTrackMimeType` · `videoTrackWidth` · `videoTrackHeight` · `videoTrackIsSupported` | Primary video track from `sourceLoad` (also on `video_playback_ready`); `null` if the source never loaded. `videoTrackIsSupported=false` is the player saying this device cannot decode the track          |
+| `msSinceOpen`                                                                           | Viewer opened → failure                                                                                                                                                                                    |
+| `reachedReady`                                                                          | `true` when the failure happened mid-playback after `readyToPlay`                                                                                                                                          |
+
+**When:** First failure per opened source (duplicate `statusChange` /
+`replaceAsync` rejections for the same failure are dropped). Remote logs are
+flushed immediately.
+
+**Typical level:** `error`
+
+**Grafana:**
+`container:"xyne-logging-bridge" AND platformName:"native" AND event:"video_playback_failed" | stats by (osName, model, errorCategory, decoderName, mimetype) count()`
+
+---
+
 Zero query / mutation / run names are imported from `@xyne/shared/logger`
 (`Event.ZERO_QUERY_COMPLETE`, etc.) so they match the web dashboard.
 

@@ -1,53 +1,34 @@
 import { Dimensions, ViewStyle } from 'react-native';
 import { Easing, interpolate } from 'react-native-reanimated';
-import { useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
+
+import { cssVar, DURATION, ICON_SIZE, RADIUS } from '@/src/design-system';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 /**
- * Inset of the resting bar from the screen edges, and the gap between the pill
- * and the search button. These two are what make the pill read as compact.
+ * Inset of the bar from the screen edges, and the gap between the pill and the
+ * Ask AI button. These two are what make the pill read as compact.
  */
 export const TAB_BAR_HORIZONTAL_PADDING = 26;
 export const TAB_BAR_GAP = 18;
 
-/**
- * The same two measurements once the field is out.
- *
- * Tighter on purpose: the search input wants every point of width it can get,
- * and the bar is no longer a floating pill at that moment — it spans the
- * screen, so a wide inset reads as wasted space rather than as breathing room.
- * Kept separate from the resting pair so widening the field cannot loosen the
- * pill, which is what happened when one constant served both.
- */
-export const TAB_BAR_SEARCH_HORIZONTAL_PADDING = 12;
-export const TAB_BAR_SEARCH_GAP = 10;
-
 export const PILL_HEIGHT = 56;
-export const SEARCH_ACTIVE_HEIGHT = 46;
 export const PILL_BORDER_RADIUS = PILL_HEIGHT / 2;
-export const SEARCH_ACTIVE_RADIUS = SEARCH_ACTIVE_HEIGHT / 2;
 
-export const ICON_SIZE = 26;
+export const TAB_ICON_SIZE = ICON_SIZE.xl;
 
 /** Unread badge, pinned to the icon's top-right corner. */
 export const BADGE_HEIGHT = 16;
-export const BADGE_FONT_SIZE = 10;
 export const BADGE_PADDING_HORIZONTAL = 4;
 /**
  * How far the badge hangs past the icon box. The tab it sits in clips its
- * children, and on the narrowest phone the zone leaves only ~10pt either side
- * of the 26pt icon, so this has to stay under that.
+ * children, and on the narrowest phone the zone leaves only ~9pt either side
+ * of the 28pt icon, so this has to stay under that.
  */
 export const BADGE_OFFSET_RIGHT = -6;
 export const BADGE_OFFSET_TOP = -4;
-/**
- * Fixed in both themes rather than following `useBubbleAccent`: the bar carries
- * its own palette, and the accent tracks the chosen chat bubble — green by
- * default — which reads as a different signal from the bar's design.
- */
-export const BADGE_BACKGROUND = '#3B82F6';
-export const BADGE_TEXT = '#FFFFFF';
+
 export const ICON_SPACING = 52;
 /**
  * One weight for every destination icon, in the bar, the menu and the customize
@@ -62,26 +43,32 @@ export const ICON_PADDING = 4;
 /** Vertical inset of a tab's highlight inside the pill. */
 export const INDICATOR_INSET = 4;
 
-export const SEARCH_BUTTON_SIZE = 56;
-export const SEARCH_BAR_RADIUS = PILL_BORDER_RADIUS;
+/**
+ * The round button beside the pill (Ask AI). The list FABs and the Activity
+ * filter button take the same size and radius, so they line up with it.
+ */
+export const ACTION_BUTTON_SIZE = 56;
+export const ACTION_BUTTON_RADIUS = PILL_BORDER_RADIUS;
 
 export const TOTAL_WIDTH = SCREEN_WIDTH - 2 * TAB_BAR_HORIZONTAL_PADDING;
-export const PILL_WIDTH = TOTAL_WIDTH - TAB_BAR_GAP - SEARCH_BUTTON_SIZE;
-export const CLOSE_BUTTON_SIZE = SEARCH_BUTTON_SIZE;
-export const SEARCH_BAR_WIDTH = TOTAL_WIDTH - TAB_BAR_GAP - CLOSE_BUTTON_SIZE;
+export const PILL_WIDTH = TOTAL_WIDTH - TAB_BAR_GAP - ACTION_BUTTON_SIZE;
 
 export const TAB_BAR_BOTTOM_PADDING = 8;
 /** Extra space between the pill and the bottom edge, above the safe-area padding. */
 export const TAB_BAR_LIFT = 12;
-/** Clear band above the pill where the bottom progressive blur fades out. */
-export const TAB_BAR_BLUR_FADE = 44;
-/** Peak opacity of the blur under the mask. The blur itself runs at full strength. */
-export const TAB_BAR_BLUR_ALPHA = 0.55;
-/** Peak opacity of the colour scrim at the very bottom edge. */
-export const TAB_BAR_SCRIM_ALPHA = { light: 0.72, dark: 0.78 } as const;
+/** How far above the pill the fade behind the bar begins. */
+export const TAB_BAR_FADE_INSET = 8;
+/** How far down from where it begins the fade reaches its last stop. */
+export const TAB_BAR_FADE_HEIGHT = 60;
+/**
+ * The fade's alphas over the screen's background, evenly spaced across
+ * `TAB_BAR_FADE_HEIGHT`; the last holds from there to the bottom edge. It
+ * stops short of opaque, so the list still shows faintly under the bar.
+ */
+export const TAB_BAR_FADE_ALPHAS = [0, 0.337, 0.618, 0.814] as const;
 
 export const MENU_WIDTH = TOTAL_WIDTH;
-export const MENU_BORDER_RADIUS = 38;
+export const MENU_BORDER_RADIUS = RADIUS['4xl'];
 export const MENU_ITEM_HEIGHT = 48;
 export const MENU_PADDING_TOP = 12;
 export const MENU_PADDING_HORIZONTAL = 12;
@@ -140,79 +127,50 @@ export function tabCenterX(index: number): number {
   return TAB_CENTER_XS[index] ?? TABS_START + TAB_ZONE_WIDTH * 0.5;
 }
 
-/** Two Figma drop shadows: 0 6 18 #12141C 10%, then 0 1 3 #12141C 7%. */
-export const TAB_BAR_SHADOW =
-  '0px 6px 18px 0px rgba(18, 20, 28, 0.10), 0px 1px 3px 0px rgba(18, 20, 28, 0.07)';
-
-export const ACTIVE_TAB_INDICATOR = '#0000000D';
-
 export type TabBarPalette = {
   background: string;
   icon: string;
   iconActive: string;
   activeIndicator: string;
-  /**
-   * Hairline around the bar's surfaces. The drop shadow separates them from a
-   * light page on its own, but against a dark one it disappears and the panel
-   * runs into the screen behind it.
-   */
-  surfaceBorder: string;
   textPrimary: string;
   textSecondary: string;
   divider: string;
   menuHighlight: string;
 };
 
+const PALETTE_VARIABLES = [
+  cssVar('glass'),
+  cssVar('muted'),
+  cssVar('subtle'),
+  cssVar('foreground'),
+  cssVar('fill'),
+  cssVar('separator'),
+] as const;
+
 export function useTabBarPalette(): TabBarPalette {
-  const { theme } = useUniwind();
-  if (theme === 'dark') {
-    return {
-      background: '#181818',
-      icon: '#8A8B8D',
-      iconActive: '#F4F4F5',
-      activeIndicator: '#FFFFFF14',
-      surfaceBorder: 'rgba(255, 255, 255, 0.10)',
-      textPrimary: 'rgba(255, 255, 255, 0.92)',
-      textSecondary: 'rgba(255, 255, 255, 0.45)',
-      divider: 'rgba(255, 255, 255, 0.12)',
-      menuHighlight: '#FFFFFF14',
-    };
-  }
+  const [glass, muted, subtle, foreground, fill, separator] = useCSSVariable([
+    ...PALETTE_VARIABLES,
+  ]);
 
   return {
-    background: '#FFFFFF',
-    icon: '#A2A3A4',
-    iconActive: '#17181C',
-    activeIndicator: ACTIVE_TAB_INDICATOR,
-    surfaceBorder: 'rgba(18, 20, 28, 0.06)',
-    textPrimary: '#111111',
-    textSecondary: '#8E8E93',
-    divider: 'rgba(18, 20, 28, 0.08)',
-    menuHighlight: ACTIVE_TAB_INDICATOR,
+    background: String(glass),
+    icon: String(subtle),
+    iconActive: String(foreground),
+    activeIndicator: String(fill),
+    textPrimary: String(foreground),
+    textSecondary: String(muted),
+    divider: String(separator),
+    menuHighlight: String(fill),
   };
 }
 
-export const COLORS = {
-  background: '#0A0A0A',
-  surface: 'rgba(255, 255, 255, 0.06)',
-  surfaceHover: 'rgba(255, 255, 255, 0.12)',
-  textPrimary: 'rgba(255, 255, 255, 0.9)',
-  textSecondary: 'rgba(255, 255, 255, 0.4)',
-  border: 'rgba(255, 255, 255, 0.12)',
-  glassGradientTop: 'rgba(255, 255, 255, 0.11)',
-  glassGradientBottom: 'rgba(255, 255, 255, 0.05)',
-  accentBlue: '#3B82F6',
-  iconDefault: 'rgba(255, 255, 255, 0.9)',
-  iconActive: 'rgba(255, 255, 255, 0.9)',
-  borderGradientBright: 'rgba(255, 255, 255, 0.15)',
-  borderGradientDim: 'rgba(255, 255, 255, 0.01)',
-  borderGradientMedium: 'rgba(255, 255, 255, 0.06)',
-} as const;
-
 /** Cross-fade when the active highlight moves from one tab to another. */
-export const INDICATOR_FADE = { duration: 180, easing: Easing.out(Easing.cubic) } as const;
+export const INDICATOR_FADE = {
+  duration: DURATION.fast,
+  easing: Easing.out(Easing.cubic),
+} as const;
 /** Press feedback lands faster than the active highlight settles. */
-export const HOVER_FADE = { duration: 90, easing: Easing.out(Easing.quad) } as const;
+export const HOVER_FADE = { duration: DURATION.instant, easing: Easing.out(Easing.quad) } as const;
 
 export const SPRING = { damping: 24, stiffness: 170, mass: 1 } as const;
 export const SPRING_BOUNCY = { damping: 22, stiffness: 250, mass: 0.6 } as const;

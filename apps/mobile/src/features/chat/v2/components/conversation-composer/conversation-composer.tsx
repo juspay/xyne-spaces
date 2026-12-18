@@ -1,12 +1,8 @@
 import { useCallback, useMemo, useRef, type ReactElement, type ReactNode } from 'react';
 import { View } from 'react-native';
-import {
-  ChannelScopeType,
-  MessageType,
-  parseForwardedMessageXml,
-  parseInitialMessageMd,
-  User,
-} from '@xyne/shared';
+import { ChannelScopeType, MessageType, parseForwardedMessageXml, User } from '@xyne/shared';
+
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 import { ConversationComposerContext } from './conversation-composer-context';
 import { Content } from './conversation-composer-content';
@@ -62,10 +58,7 @@ const Root = ({
   onTicketPress,
   onTicketLongPress,
 }: RootProps): ReactElement => {
-  const summary = useMemo(
-    () => parseInitialMessageMd(item.initial_message_md),
-    [item.initial_message_md],
-  );
+  const summary = parseInitialMessageMdCached(item.initial_message_md);
   const forwarded = useMemo(
     () =>
       summary?.msgType === MessageType.FORWARDED ? parseForwardedMessageXml(summary.content) : null,

@@ -37,6 +37,8 @@ interface CallHeaderProps {
   timerStartMs: number | null;
   /** People in the room, shown next to the timer. */
   participantCount: number;
+  /** People waiting in the lobby; shown after the status when there are any. */
+  waitingCount?: number | undefined;
   topInset: number;
   /** Minimise: the call keeps running behind the app. */
   onBack: () => void;
@@ -51,6 +53,7 @@ export const CallHeader = memo(function CallHeader({
   status,
   timerStartMs,
   participantCount,
+  waitingCount = 0,
   topInset,
   onBack,
   onOpenParticipants,
@@ -76,7 +79,11 @@ export const CallHeader = memo(function CallHeader({
 
         <Pressable
           accessibilityRole='button'
-          accessibilityLabel='Show participants'
+          accessibilityLabel={
+            waitingCount > 0
+              ? `Show participants, ${waitingCount} waiting to join`
+              : 'Show participants'
+          }
           onPress={() => {
             void haptics.buttonTap();
             onOpenParticipants();
@@ -111,7 +118,13 @@ export const CallHeader = memo(function CallHeader({
                 {peopleLabel}
               </Text>
             ) : null}
-            {participantCount > 1 ? (
+            {waitingCount > 0 ? (
+              <Text style={styles.waiting} maxFontSizeMultiplier={1.15}>
+                {' · '}
+                {waitingCount} waiting
+              </Text>
+            ) : null}
+            {participantCount > 1 || waitingCount > 0 ? (
               <ChevronRight size={14} color={callColors.textMuted} style={styles.chevron} />
             ) : null}
           </View>
@@ -190,6 +203,11 @@ const styles = StyleSheet.create({
     color: callColors.textMuted,
     fontSize: 14,
     fontWeight: '500',
+  },
+  waiting: {
+    color: callColors.warning,
+    fontSize: 13,
+    fontWeight: '600',
   },
   chevron: {
     marginLeft: 2,

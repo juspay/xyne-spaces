@@ -1,7 +1,5 @@
 require('./config/loadLotusEnv.cjs').loadLotusEnv();
-const {
-  getConfiguredPublicDeepLinkOriginOrEmpty,
-} = require('./config/publicDeepLinkOrigin.cjs');
+const { getConfiguredPublicDeepLinkOriginOrEmpty } = require('./config/publicDeepLinkOrigin.cjs');
 
 const {
   resolveVariantKey,
@@ -58,6 +56,8 @@ module.exports = ({ config }) => {
           'Allow Xyne Spaces to use your camera for calls, attachments, and device enrollment.',
         NSMicrophoneUsageDescription:
           'Allow Xyne Spaces to use your microphone for calls and voice features.',
+        NSSpeechRecognitionUsageDescription:
+          'Allow Xyne Spaces to turn what you say into text for Xyne AI.',
         NSLocationWhenInUseUsageDescription: 'Allow Xyne Spaces to access your location.',
         UIBackgroundModes: ['voip', 'remote-notification', 'fetch', 'audio'],
         AppGroupIdentifier: iosAppGroupIdentifier(v),
@@ -116,8 +116,10 @@ module.exports = ({ config }) => {
     },
     plugins: [
       'expo-asset',
+      'expo-speech-recognition',
       '@react-native-community/datetimepicker',
       './plugins/withAppStartupTimingsIOS.cjs',
+      './plugins/withSceneDelegateIOS.cjs',
       './plugins/withFirebaseModularHeaders.cjs',
       './plugins/withEnrichedMarkdownNoMath.cjs',
       './plugins/withAndroidAppConfig.cjs',
@@ -144,9 +146,24 @@ module.exports = ({ config }) => {
       './plugins/withShareTargetAndroid.cjs',
       './plugins/withShareTargetIOS.cjs',
       'expo-router',
-      // Morning Brief title face (matches the dashboard's font-serif). Family
-      // name resolves as the file's PostScript name: LibreBaskerville-Italic.
-      ['expo-font', { fonts: ['./assets/fonts/LibreBaskerville-Italic.ttf'] }],
+      // The app's faces, matching the dashboard: Inter for text (one file per
+      // weight, see src/design-system/tokens/typography.ts) and Geist Mono for code,
+      // plus the Morning Brief title face (the dashboard's font-serif). Each
+      // file is named after its PostScript name, so iOS and Android resolve the
+      // same family string.
+      [
+        'expo-font',
+        {
+          fonts: [
+            './assets/fonts/Inter-Regular.ttf',
+            './assets/fonts/Inter-Medium.ttf',
+            './assets/fonts/Inter-SemiBold.ttf',
+            './assets/fonts/Inter-Bold.ttf',
+            './assets/fonts/GeistMono-Regular.ttf',
+            './assets/fonts/LibreBaskerville-Italic.ttf',
+          ],
+        },
+      ],
       './plugins/withNotificationIconManifestFix.cjs',
       './plugins/withNotifeeReceiverHardeningAndroid.cjs',
       [

@@ -77,7 +77,9 @@ describe('ChannelTicketCell', () => {
   it('priority: icon + label, or — when unset', () => {
     renderCell('priority', { priority: TicketPriority.CRITICAL });
     expect(screen.getByText('Critical')).toBeTruthy();
-    expect(screen.getByText('TriangleAlert-icon')).toBeTruthy();
+    expect(screen.toJSON()).toMatchObject({
+      children: [{ children: [{ type: 'RNSVGSvgView' }, expect.anything()] }],
+    });
     screen.unmount();
     renderCell('priority', { priority: null });
     expect(screen.getByText('—')).toBeTruthy();
