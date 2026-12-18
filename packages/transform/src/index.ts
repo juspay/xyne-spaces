@@ -11,6 +11,9 @@ export { COMPOSE_BUILDERS, runComposeTemplate } from './compose.js';
 export { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
 export { extractLinksFromContent } from './indexing/messageLinks.js';
 export { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
+// File transforms: a file's plaintext, streamed, to JSON or bytes (declared in files.ts).
+export { FILE_TRANSFORMS, FileTransformRejected, runFileTransform, type FileTransform, type FileTransformAnswer } from './files.js';
+export { extractTemplatePaths, sameTemplatePaths, decodeTemplateUtf8, renderTemplateText } from './files/automationTemplates.js';
 // Helpers the backend also calls.
 export * from './utils/appCommandMessage.js';
 export * from './utils/callInvitationIcs.js';

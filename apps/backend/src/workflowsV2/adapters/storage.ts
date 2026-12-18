@@ -15,6 +15,7 @@ import type { StorageAdapter, StorageFile, StorageInfo, StorageScope } from '@xy
 import type { Attachment } from '@xyne/workflow-sdk/common';
 import { sanitizeFilename } from '@xyne/storage';
 import { getStorageService } from '@/services/storage';
+import { transformStoredFile } from '@/services/encryption/fileTransform';
 import { logger } from '@/utils/logger';
 
 /**
@@ -123,6 +124,31 @@ export class WorkflowStorageAdapter implements StorageAdapter {
     const key = assertAccessible(ref, scope, 'stream');
     const body = await getStorageService().createReadStream(key);
     return body as Readable;
+  }
+
+  /**
+   * A stored file's content through a named file transform (packages/transform/src/files.ts),
+   * opened only in the encryption service, so the backend never holds the plaintext. Steps that
+   * need a file's content (HTTP step uploads, parsing) should call this instead of `stream` once
+   * the SDK supports it. Same access check as `stream`. Returns null when the object is not
+   * encrypted: the caller then reads it with `stream`. (`stream` on an encrypted object yields the
+   * container's bytes, and only a client-encrypted request can open them.)
+   */
+  async transform(
+    ref: Attachment,
+    scope: StorageScope,
+    transform: string,
+    inputs: Record<string, unknown>,
+    output: 'facts' | 'value' | 'file',
+  ) {
+    const key = assertAccessible(ref, scope, 'transform');
+    return transformStoredFile({
+      path: key,
+      workspaceId: workspaceOf(scope) as string,
+      transform,
+      inputs,
+      output,
+    });
   }
 
   /** Size and type from object metadata — null when it is gone. */

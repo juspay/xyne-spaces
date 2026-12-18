@@ -685,11 +685,16 @@ export class RecordingEmailController {
       throw new RecordingEmailError('The connected email provider cannot send encrypted canvases', 400);
     }
     // this mail goes as plain JSON: a legacy canvas's sealed title gives way to its fallback.
-    const attachments = mail.attachments.map((a) => ({
-      ...a,
-      name: withFallbacks(a.name),
-      content: Buffer.isBuffer(a.content) || typeof a.content === 'string' ? a.content : withFallbacks(a.content.text),
-    }));
+    const attachments = mail.attachments.map((a) => {
+      if (typeof a.content === 'object' && !Buffer.isBuffer(a.content) && 'storedFile' in a.content) {
+        throw new RecordingEmailError('A stored file cannot go in a plain JSON mail', 400);
+      }
+      return {
+        ...a,
+        name: withFallbacks(a.name),
+        content: Buffer.isBuffer(a.content) || typeof a.content === 'string' ? a.content : withFallbacks(a.content.text),
+      };
+    });
     const { accessToken, body } = await (provider === 'gmail'
       ? GoogleService.createEmailSender(sender.encryptedCredentials, sender.sourceId)
       : MicrosoftDeskService.createEmailSender(sender.encryptedCredentials, sender.sourceId)

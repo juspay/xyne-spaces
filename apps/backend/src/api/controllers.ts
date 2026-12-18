@@ -100,7 +100,7 @@ export {
   clawMySavedViews,
   clawMyScheduledMessages,
 } from '@/api/users/claw/claw.controller';
-export { transcribe } from '@/api/voice-input/voice-input.controller';
+// export { transcribe } from '@/api/voice-input/voice-input.controller';
 export { ttsSynthesize, ttsVoices } from '@/api/tts/tts.controller';
 export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
 export { getFallbackConfig, setFallbackConfig, zeroPush, zeroPushFallback, zeroQuery, zeroQueryFallback } from '@/api/zero/zero.controller';
@@ -180,7 +180,7 @@ export {
   clawCanvasLabels,
   clawCanvasLabelSuggestions,
   clawCanvasMentions,
-  clawCanvasUpload,
+  // clawCanvasUpload,
   clawCreateCanvas,
   clawRemoveCanvasLabels,
 } from '@/api/canvas/claw/claw.controller';

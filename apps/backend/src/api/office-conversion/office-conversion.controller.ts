@@ -1,9 +1,13 @@
+import { Readable } from 'node:stream';
 import type { NextFunction, Request, Response } from 'express';
 import { api } from '@xyne/spec';
 import { ContractError, controller, file } from '@/framework/api';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import { errorHandler } from '@/middleware/errorHandler';
+import { clientFileCaller } from '@/middleware/clientFileEncryption';
 import { officeConversionLimiter } from '@/middleware/rateLimiters';
 import { officeConversionUpload } from '@/middleware/upload';
+import { transformFile } from '@/services/encryption/fileTransform';
 import { convertToPdf, OfficeConversionError } from '@/services/officeConversionService';
 import { logger } from '@/utils/logger';
 
@@ -38,6 +42,35 @@ export const convertOfficeToPdf = controller(
     const upload = files?.[0];
     if (!upload) {
       throw new ContractError(400, { error: 'A file is required', code: 'MISSING_FILE' });
+    }
+
+    // An encrypted upload: the encryption service opens the client's container, converts it in the
+    // transformer and answers a container for the client; the backend never reads the document.
+    const caller = clientFileCaller();
+    if (caller) {
+      const workspaceId = currentWorkspaceId();
+      if (!workspaceId) throw new ContractError(400, { error: 'A workspace is required', code: 'MISSING_WORKSPACE' });
+      try {
+        const answer = await transformFile({
+          workspaceId,
+          transform: 'officePdf',
+          inputs: { filename: upload.originalname },
+          source: 'transit',
+          output: 'file',
+          caller,
+          container: Readable.from([upload.buffer]),
+        });
+        if (!('file' in answer)) throw new Error('officePdf answered no file');
+        reply.header('Content-Type', 'application/octet-stream');
+        reply.header('x-file-encryption', 'XEF1');
+        return file(answer.file);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('ENC_TRANSFORM_REJECTED')) {
+          throw new ContractError(415, { error: 'Not a Word, PowerPoint or Excel document', code: 'UNSUPPORTED_FORMAT' });
+        }
+        logger.error('[OfficeConversion] Encrypted conversion failed', error);
+        throw new ContractError(500, { error: 'Failed to convert file', code: 'CONVERSION_FAILED' });
+      }
     }
 
     try {

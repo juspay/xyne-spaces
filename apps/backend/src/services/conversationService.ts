@@ -35,7 +35,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/utils/logger';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { replaceCustomEmojiShortcodesWithImg } from '@/utils/customEmojiUtils';
-import { isSupportedMimeType } from '@/services/fileProcessor';
+import { isSupportedMimeType } from '@xyne/transform/file-processor';
 import { emitTicketCommented } from '@/automations/triggers/ticket-commented.trigger';
 import { emitMessageReceived } from '@/automations/triggers/message-received.trigger';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';

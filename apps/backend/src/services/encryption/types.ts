@@ -1,6 +1,6 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
 import type { DerivedFacts, FieldFacts } from '@xyne/spec';
-import type { ProcessingResult } from '@/services/fileProcessor/types';
+import type { ProcessingResult } from '@xyne/file-extract';
 import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 
 export type EncryptedFieldConfig = EncryptedTableConfig;
@@ -241,6 +241,25 @@ export type SealEventInput = {
    * a user typed is never taken for a placeholder.
    */
   transcript?: { callId: string; sealed: string; nonce: string };
+  /**
+   * `request` only (needs `workspaceId`): stored files (a mail's attachments) the encryption
+   * service opens with the workspace's storage key and fills into `body` as base64 where
+   * `{{xyne:file:<storedFileNonce>:N}}` stands; the backend never reads them.
+   */
+  storedFiles?: StoredFileRef[];
+  storedFileNonce?: string;
+  /** `base64`: `body` is bytes (an upload session's chunk), which the gateway sends decoded. */
+  bodyEncoding?: 'base64';
+};
+
+/** A stored file's header and chunk records, as stored (see SafeStorageService.storedFileRef). */
+export type StoredFileRef = {
+  header: string;
+  firstIndex: number;
+  totalChunks: number;
+  chunks: string;
+  start?: number;
+  end?: number;
 };
 
 /**
@@ -409,13 +428,6 @@ export type OpenFileChunksInput = TransitCaller & {
   header: string;
   /** The transit header (base64) from the file's first call; omitted on the first call. */
   transitHeader?: string;
-  chunks: FileChunk[];
-};
-
-export type OpenPlaintextFileChunksInput = {
-  workspaceId: string;
-  /** The stored file's header (base64). */
-  header: string;
   chunks: FileChunk[];
 };
 
@@ -640,12 +652,6 @@ export interface EncryptionProvider {
   sealFileChunks(input: SealFileChunksInput): Promise<FileChunksResult>;
   /** Chunks of a stored file re-encrypted for the caller's transit key. */
   openFileChunksForTransit(input: OpenFileChunksInput): Promise<FileChunksResult>;
-  /**
-   * Chunks of a stored file as plaintext, for reads while API client encryption is off (clients
-   * then send and receive files as plaintext). The encryption service refuses it otherwise.
-   */
-  decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
-
   /**
    * A stored file's text for the search index, extracted next to its plaintext: the encryption
    * service opens the file and its name, the transformer extracts the text, and the chunks come

@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 
 // ─── Office conversion (/office-conversion): dashboard login. ───────────────────────────────
 
@@ -9,8 +10,8 @@ export const officeConversion = route('/office-conversion', {
   pdf: {
     method: 'POST',
     path: '/pdf',
-    /** No text fields: the multipart form carries only the `file`. */
-    body: z.object({}),
+    /** The multipart form carries only the `file`; the backend never reads it (the transformer converts it). */
+    body: z.object({ file: unreadableFile() }),
     response: z.never(),
     file: true,
   },

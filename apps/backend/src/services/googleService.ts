@@ -25,7 +25,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import { gmailGatewayAdapter } from './gmailGateway';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { buildGmailRaw, plainMailText, sendUnreadableGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/unreadableMail';
+import { buildGmailRaw, hasStoredMailFile, plainMailText, sendUnreadableGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/unreadableMail';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1136,7 +1136,7 @@ export class GoogleService {
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
 
     /** Sends a built `raw`: a plain one through the Gmail client, a sealed one as one whole value through the gateway. */
-    const sendRaw = async (raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> => {
+    const sendRaw = async (raw: string | UnreadableString, threadId?: string, fileRequest?: boolean): Promise<{ id: string; threadId: string }> => {
       if (typeof raw === 'string') {
         const response = await gmail.users.messages.send({
           userId: 'me',
@@ -1148,7 +1148,7 @@ export class GoogleService {
       if (!token) throw new Error('Gmail access token unavailable');
       const workspaceId = await workspaceIdOfSource(sourceId);
       if (!workspaceId) throw new Error(`External source ${sourceId} not found`);
-      return sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
+      return sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }), ...(fileRequest && { fileRequest }) });
     };
     const newEmailMime = (params: NewEmailParams): Promise<Buffer> =>
       buildMimeMessage({
@@ -1180,7 +1180,7 @@ export class GoogleService {
           await workspaceIdOfSource(sourceId),
         );
 
-        const sent = await sendRaw(raw, params.threadId);
+        const sent = await sendRaw(raw, params.threadId, hasStoredMailFile(params.attachments));
         const messageId = sent.id;
         const threadId = sent.threadId || params.threadId;
 
@@ -1210,7 +1210,7 @@ export class GoogleService {
           await workspaceIdOfSource(sourceId),
         );
 
-        const sent = await sendRaw(raw);
+        const sent = await sendRaw(raw, undefined, hasStoredMailFile(params.attachments));
         const messageId = sent.id;
         const threadId = sent.threadId || messageId;
 

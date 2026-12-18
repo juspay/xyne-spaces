@@ -40,6 +40,10 @@ _FIELD = re.compile(r"^ENC:v1\|tk-(\d+)\|([A-Za-z0-9+/]+={0,2})$")
 _IV_LENGTH = 12
 _TAG_LENGTH = 16
 _POINT_LENGTH = 65
+FILE_CONTAINER_MAGIC = b"XEF1"
+_FILE_ID_LENGTH = 16
+_MIN_FILE_CHUNK = 4 * 1024
+_MAX_FILE_CHUNK = 4 * 1024 * 1024
 
 
 class AgentTransitError(Exception):
@@ -68,15 +72,69 @@ class AgentTransit:
         raw = base64.b64decode(match.group(2))
         if len(raw) < _IV_LENGTH + _TAG_LENGTH:
             raise AgentTransitError("ciphertext too short")
-        server_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), server_point)
-        shared = self._private_key.exchange(ec.ECDH(), server_key)
-        # The agent's own point is only the salt's first half: derived, never configured.
-        salt = _point(self._private_key) + server_point
-        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_DERIVE_INFO).derive(shared)
+        key = self._derive(server_point)
         try:
             return AESGCM(key).decrypt(raw[:_IV_LENGTH], raw[_IV_LENGTH:], None).decode("utf-8")
         except Exception:  # noqa: BLE001 - InvalidTag; never echo key material
             raise AgentTransitError("ciphertext does not open with the agent key") from None
+
+    def _derive(self, server_point: bytes) -> bytes:
+        server_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), server_point)
+        shared = self._private_key.exchange(ec.ECDH(), server_key)
+        # The agent's own point is only the salt's first half: derived, never configured.
+        salt = _point(self._private_key) + server_point
+        return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_DERIVE_INFO).derive(shared)
+
+    def open_file_container(self, data: bytes) -> bytes:
+        """The plaintext of a file container (XEF1) the encryption service encrypted to this agent's
+        key (`open-chunks` with role transcription; the backend only relays it): a voice signature's
+        audio. Layout, as the shared `file-container.ts`: header = "XEF1" | keyIdLength u8 | keyId
+        (`tk-<server version>`) | chunkSize u32 BE | fileId (16); then chunks of iv (12) | ciphertext |
+        tag (16), each authenticated with AAD = header | index u32 BE | last u8. Every chunk but the
+        last holds exactly chunkSize bytes, so none can be dropped or reordered.
+        """
+        if len(data) < len(FILE_CONTAINER_MAGIC) + 1 or data[: len(FILE_CONTAINER_MAGIC)] != FILE_CONTAINER_MAGIC:
+            raise AgentTransitError("not a file container")
+        key_id_length = data[len(FILE_CONTAINER_MAGIC)]
+        header_length = len(FILE_CONTAINER_MAGIC) + 1 + key_id_length + 4 + _FILE_ID_LENGTH
+        if key_id_length == 0 or len(data) < header_length:
+            raise AgentTransitError("file container header is truncated")
+        header = data[:header_length]
+        key_id_end = len(FILE_CONTAINER_MAGIC) + 1 + key_id_length
+        match = re.fullmatch(rb"tk-(\d+)", header[len(FILE_CONTAINER_MAGIC) + 1 : key_id_end])
+        if not match:
+            raise AgentTransitError("file container is not under a transit key")
+        server_point = self._server_points.get(int(match.group(1)))
+        if server_point is None:
+            raise AgentTransitError(f"server key tk-{int(match.group(1))} is not pinned")
+        chunk_size = int.from_bytes(header[key_id_end : key_id_end + 4], "big")
+        if not _MIN_FILE_CHUNK <= chunk_size <= _MAX_FILE_CHUNK:
+            raise AgentTransitError("file container chunk size is out of range")
+        aes = AESGCM(self._derive(server_point))
+        overhead = _IV_LENGTH + _TAG_LENGTH
+        record = chunk_size + overhead
+        body = memoryview(data)[header_length:]
+        if len(body) < overhead:
+            raise AgentTransitError("file container has no chunks")
+        out = bytearray()
+        at = index = 0
+        while at < len(body):
+            end = min(at + record, len(body))
+            last = end == len(body)
+            chunk = bytes(body[at:end])
+            if len(chunk) < overhead:
+                raise AgentTransitError("file container has an invalid length")
+            aad = header + index.to_bytes(4, "big") + (b"\x01" if last else b"\x00")
+            try:
+                plain = aes.decrypt(chunk[:_IV_LENGTH], chunk[_IV_LENGTH:], aad)
+            except Exception:  # noqa: BLE001 - InvalidTag; never echo key material
+                raise AgentTransitError(f"file chunk {index} does not open with the agent key") from None
+            if not last and len(plain) != chunk_size:
+                raise AgentTransitError("file container has a short chunk")
+            out += plain
+            at = end
+            index += 1
+        return bytes(out)
 
     def open_call_key(self, room_name: str, encrypted_key: str) -> str:
         """The call key from a service-issued `{"callId", "key"}`, refused for any other room."""

@@ -1,4 +1,5 @@
 import { defineRoute, route, type RouteContract } from '../../../../core/api-route.js';
+import { unreadableFile } from '../../../../core/unreadable-file.js';
 import { z } from 'zod';
 import { derive } from '../../../../core/extractors.js';
 import { hasText, unreadableString, type UnreadableString } from '../../../../core/unreadable-string.js';
@@ -159,6 +160,8 @@ const slackFilesUploadArgs = z.object({
   filename: slackUploadArg,
   filetype: slackUploadArg,
   content: slackUploadArg,
+  file: unreadableFile(),
+  files: unreadableFile(),
 });
 
 /** files.getUploadURLExternal (v2 step 1). */

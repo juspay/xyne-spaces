@@ -22,10 +22,15 @@ import {
   graphMailField,
   mailTextLabel,
   plainContentBytes,
+  storedMailFile,
+  storedMailFileRef,
   workspaceIdOfSource,
   type MailText,
 } from './email/unreadableMail';
 import { CHANNEL_EMAIL_SOURCE_TYPES } from './channelEmailAliasService';
+import { sendExternal, storedFileNonce, storedFileToken } from '@/services/encryption/egress';
+import type { StoredFileRef } from '@/services/encryption/types';
+import type { StoredMailFile } from '@/services/email/unreadableMail';
 import { createChannelAndSourceTx } from '@/bypassAcl/transactions/microsoftDeskService';
 
 export type PendingChannelData =
@@ -709,6 +714,21 @@ export class MicrosoftDeskService {
     workspaceId: string | undefined,
   ): Promise<void> {
     const label = mailTextLabel(att.name);
+    const stored = storedMailFile(att.content);
+    if (stored) {
+      // A stored (encrypted) file: its bytes go out only through the egress gateway, whose seal
+      // opens them; the backend never reads them.
+      if (stored.size > MicrosoftDeskService.MICROSOFT_GRAPH_UPLOAD_SESSION_LIMIT_BYTES) {
+        throw new Error(`Attachment "${label}" exceeds the Microsoft Graph upload limit.`);
+      }
+      if (!workspaceId) throw new Error('A stored attachment needs its workspace');
+      if (stored.size <= MicrosoftDeskService.MICROSOFT_GRAPH_INLINE_ATTACHMENT_LIMIT_BYTES) {
+        await MicrosoftDeskService.attachFileInline(accessToken, draftId, att, null, workspaceId);
+      } else {
+        await MicrosoftDeskService.attachStoredFileViaUploadSession(accessToken, draftId, att, stored, workspaceId);
+      }
+      return;
+    }
     const buffer = plainContentBytes(att.content);
     if (!buffer) {
       // A text with sealed parts (an invite's ICS): small, and its bytes exist only past the
@@ -743,12 +763,16 @@ export class MicrosoftDeskService {
     workspaceId: string | undefined,
   ): Promise<void> {
     const label = mailTextLabel(att.name);
-    const contentBytes =
-      buffer?.toString('base64') ??
-      (typeof att.content === 'object' && !Buffer.isBuffer(att.content)
-        ? await graphMailField(att.content.text, workspaceId, 'base64')
-        : '');
+    const stored = storedMailFile(att.content);
+    const storedFiles = stored ? { nonce: storedFileNonce(), refs: [await storedMailFileRef(stored)] } : undefined;
+    const contentBytes = storedFiles
+      ? storedFileToken(storedFiles.nonce, 0)
+      : (buffer?.toString('base64') ??
+        (typeof att.content === 'object' && !Buffer.isBuffer(att.content) && 'text' in att.content
+          ? await graphMailField(att.content.text, workspaceId, 'base64')
+          : ''));
     const res = await graphJsonRequest({
+      ...(storedFiles && { storedFiles }),
       url: `${config.microsoftGraph.baseUrl}/me/messages/${draftId}/attachments`,
       method: 'POST',
       accessToken,
@@ -848,6 +872,70 @@ export class MicrosoftDeskService {
         throw new Error(
           `${putRes.status}: ${extractGraphErrorMessage(errBody)}`,
         );
+      }
+    }
+  }
+
+  /**
+   * The upload session of attachFileViaUploadSession for a stored (encrypted) file: each chunk is a
+   * plaintext range the egress gateway's seal opens from the stored file and sends decoded, so the
+   * backend sends only the stored chunks holding it, never the bytes.
+   */
+  private static async attachStoredFileViaUploadSession(
+    accessToken: string,
+    draftId: string,
+    att: OutgoingAttachment,
+    stored: StoredMailFile,
+    workspaceId: string,
+  ): Promise<void> {
+    const totalSize = stored.size;
+    const label = mailTextLabel(att.name);
+    const sessionRes = await graphJsonRequest({
+      url: `${config.microsoftGraph.baseUrl}/me/messages/${draftId}/attachments/createUploadSession`,
+      method: 'POST',
+      accessToken,
+      body: {
+        AttachmentItem: {
+          attachmentType: 'file',
+          name: await graphMailField(att.name, workspaceId),
+          size: totalSize,
+          contentType: att.contentType,
+          ...(att.isInline && { isInline: true }),
+          ...(att.cid && { contentId: att.cid }),
+        },
+      },
+      workspaceId,
+      operation: 'graph.attachments.createUploadSession',
+      answer: 'outlookUploadSession',
+    });
+    if (!sessionRes.ok) {
+      logger.error(`Microsoft createUploadSession failed (${sessionRes.status}) for ${label}`);
+      throw new Error(`${sessionRes.status}: ${extractGraphErrorMessage(await sessionRes.text())}`);
+    }
+    const uploadUrl = ((await sessionRes.json()) as { uploadUrl?: string }).uploadUrl;
+    if (!uploadUrl) throw new Error(`Microsoft createUploadSession returned no uploadUrl for ${label}.`);
+
+    const chunkSize = MicrosoftDeskService.UPLOAD_SESSION_CHUNK_BYTES;
+    for (let offset = 0; offset < totalSize; offset += chunkSize) {
+      const end = Math.min(offset + chunkSize, totalSize);
+      const contentRange = `bytes ${offset}-${end - 1}/${totalSize}`;
+      const nonce = storedFileNonce();
+      // The uploadUrl is pre-authenticated: no Authorization header (as for plain chunks).
+      const putRes = await sendExternal({
+        direct: {
+          url: uploadUrl,
+          method: 'PUT',
+          headers: { 'Content-Range': contentRange, 'Content-Type': 'application/octet-stream' },
+        },
+        body: null,
+        base64Body: storedFileToken(nonce, 0),
+        storedFiles: { nonce, refs: [await storedMailFileRef(stored, { start: offset, end })] },
+        workspaceId,
+        operation: 'graph.attachments.uploadChunk',
+      });
+      if (putRes.status !== 202 && putRes.status !== 200 && putRes.status !== 201) {
+        logger.error(`Microsoft upload session chunk failed (${putRes.status}) for ${label} range ${contentRange}`);
+        throw new Error(`Upload session chunk failed (${putRes.status})`);
       }
     }
   }
@@ -1184,16 +1272,22 @@ export class MicrosoftDeskService {
         const accessToken = await getAccessToken();
         const workspaceId = await workspaceIdOfSource(sourceId);
         // Sealed names and text contents are built (as boxes) before the payload.
+        // Stored (encrypted) files go by reference: the gateway's seal fills in their base64.
+        const nonce = storedFileNonce();
+        const storedRefs: StoredFileRef[] = [];
         const attachments = await Promise.all(
           (params.attachments ?? []).map(async a => {
             const bytes = plainContentBytes(a.content);
+            const stored = storedMailFile(a.content);
+            const storedToken = stored ? storedFileToken(nonce, storedRefs.push(await storedMailFileRef(stored)) - 1) : null;
             return {
               '@odata.type': '#microsoft.graph.fileAttachment',
               name: await graphMailField(a.name, workspaceId),
               contentType: a.contentType,
               contentBytes:
+                storedToken ??
                 bytes?.toString('base64') ??
-                (typeof a.content === 'object' && !Buffer.isBuffer(a.content)
+                (typeof a.content === 'object' && !Buffer.isBuffer(a.content) && 'text' in a.content
                   ? await graphMailField(a.content.text, workspaceId, 'base64')
                   : ''),
               ...(a.isInline && { isInline: true }),
@@ -1224,6 +1318,7 @@ export class MicrosoftDeskService {
           body: sendMailPayload,
           workspaceId,
           operation: 'graph.sendMail',
+          ...(storedRefs.length > 0 && { storedFiles: { nonce, refs: storedRefs } }),
         });
 
         if (!sendMailResponse.ok) {

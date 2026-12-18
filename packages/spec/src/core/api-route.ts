@@ -4,6 +4,7 @@
 import type { z } from 'zod';
 import type { DerivedSpec, RequestContract, RequestDerived, SourceToDerived } from './define.js';
 import { isUnreadableSchema, type UnreadableString } from './unreadable-string.js';
+import { isUnreadableFileSchema } from './unreadable-file.js';
 
 /**
  * The methods a route contract may use. No `all`, no `head` (Express answers HEAD from the
@@ -160,6 +161,25 @@ function bodyShape(body: unknown): Record<string, unknown> | undefined {
 function unreadableFieldsOf(body: unknown): string[] {
   const shape = bodyShape(body);
   return shape ? Object.entries(shape).filter(([, field]) => isUnreadableSchema(field)).map(([name]) => name) : [];
+}
+
+const unreadableFileFields = new WeakMap<object, string[]>();
+
+/**
+ * The route's `unreadableFile()` fields: the multipart file fields its client sends as transit
+ * containers. Looks through an optional body (`body: z.object({...}).optional()`).
+ */
+export function unreadableFileFieldsOf(contract: AnyRouteContract): string[] {
+  const cached = unreadableFileFields.get(contract);
+  if (cached) return cached;
+  let body: unknown = contract.body;
+  while (body && typeof body === 'object' && !bodyShape(body)) {
+    body = (body as { def?: { innerType?: unknown } }).def?.innerType;
+  }
+  const shape = bodyShape(body);
+  const fields = shape ? Object.entries(shape).filter(([, field]) => isUnreadableFileSchema(field)).map(([name]) => name) : [];
+  unreadableFileFields.set(contract, fields);
+  return fields;
 }
 
 /**

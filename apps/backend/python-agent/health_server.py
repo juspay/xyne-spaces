@@ -17,6 +17,7 @@ from config import get_logger, Config
 from transcribe_audio_handler import transcribe_audio, transcribe_stream_ws
 from transcribe_recording_handler import transcribe_recording
 from infra import get_user_registry
+from infra.agent_transit import AgentTransitError, agent_transit
 
 from embed_voice_handler import embed_voice
 
@@ -53,11 +54,17 @@ async def _warm_speaker_model() -> None:
 
 
 async def health_check(request):
-    """Health check endpoint"""
+    """Health check endpoint; also names this pod's pinned transit key version (`transitKeyVersion`,
+    null without one), which the backend encrypts a file for (a voice signature's audio)."""
+    try:
+        transit = agent_transit()
+    except AgentTransitError:
+        transit = None
     return web.json_response({
         "status": "healthy",
         "service": "transcription-agent",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "transitKeyVersion": transit.version if transit else None,
     })
 
 

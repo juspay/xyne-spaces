@@ -814,7 +814,7 @@ function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEng
         return;
       }
 
-      uploadScreened(file.stream, file.originalname, file.mimetype, (body) =>
+      const store = (body: Readable) =>
         storageService.uploadStream(body, {
           filename: file.originalname || `upload-${Date.now()}`,
           contentType: file.mimetype || 'application/octet-stream',
@@ -824,7 +824,12 @@ function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEng
             originalName: file.originalname,
             uploadedAt: new Date().toISOString(),
           },
-        }),
+        });
+      // A client-encrypted file is the client's transit container: its bytes cannot be read here,
+      // so the content screening is skipped and it is stored as it came (sealed by the storage layer).
+      (isClientFileEncryption(req)
+        ? store(file.stream)
+        : uploadScreened(file.stream, file.originalname, file.mimetype, store)
       ).then((result) => {
         logger.info(`[COLLECTION-UPLOAD] Streamed to GCS: ${file.originalname} -> ${result.path} (${result.size} bytes)`);
         cb(null, { path: result.path, filename: result.filename, size: result.size });
@@ -869,19 +874,19 @@ const workflowAttachmentStorage: multer.StorageEngine = {
           : `upload-${Date.now()}`;
       const mimeType = file.mimetype || 'application/octet-stream';
 
-      // Screened in flight, as collection uploads are.
-      const attachment = await uploadScreened(
-        file.stream,
-        originalName,
-        file.mimetype,
-        async (screened) => {
-          const ref = await workflowStorage.put(
-            { workspaceId } as never,
-            { name: originalName, mimeType, stream: screened },
-          );
-          return { ...ref, path: ref.handle };
-        },
-      );
+      const store = async (body: Readable) => {
+        const ref = await workflowStorage.put(
+          { workspaceId } as never,
+          { name: originalName, mimeType, stream: body },
+        );
+        return { ...ref, path: ref.handle };
+      };
+      // A client-encrypted file is the client's transit container: its bytes cannot be read here,
+      // so the content screening is skipped and it is stored as it came (sealed by the storage layer).
+      // Otherwise screened in flight, as collection uploads are.
+      const attachment = isClientFileEncryption(req)
+        ? await store(file.stream)
+        : await uploadScreened(file.stream, originalName, file.mimetype, store);
 
       cb(null, {
         path: attachment.handle,
@@ -929,7 +934,7 @@ const workflowAttachmentStorage: multer.StorageEngine = {
 const WORKFLOW_ATTACHMENT_MAX_BYTES = 300 * 1024 * 1024;
 
 export const workflowAttachmentUpload = multer({
-  storage: workflowAttachmentStorage,
+  storage: inRequestContext(workflowAttachmentStorage),
   fileFilter: uploadFileFilter,
   limits: { fileSize: WORKFLOW_ATTACHMENT_MAX_BYTES, files: 10 },
 });
