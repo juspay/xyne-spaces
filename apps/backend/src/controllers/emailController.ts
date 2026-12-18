@@ -17,7 +17,7 @@ import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { Prisma } from '@prisma/client';
 import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType } from '@xyne/shared';
-import { api, joinTextTemplate, type UnreadableString } from '@xyne/spec';
+import { api, joinTextTemplate, UnreadableString } from '@xyne/spec';
 import { imgCids } from '@xyne/transform';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { db } from '@/database/client';
@@ -753,14 +753,15 @@ export class EmailController {
         return { contacts: [] };
       }
 
-      let contacts: Array<{ name: string | null; email: string }> = [];
+      let contacts: Array<{ name: UnreadableString | null; email: string }> = [];
       if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
         contacts = await GoogleService.listContacts(externalSource.credentials, externalSource.id);
       } else if (externalSource.sourceType === ExternalSourcePlatform.MICROSOFT) {
-        contacts = await MicrosoftDeskService.listContacts(
-          externalSource.credentials,
-          externalSource.id,
-        );
+        // Microsoft's names are read directly (not through the gateway): boxed as the route marks them.
+        contacts = (await MicrosoftDeskService.listContacts(externalSource.credentials, externalSource.id)).map(contact => ({
+          ...contact,
+          name: contact.name === null ? null : UnreadableString.make(contact.name),
+        }));
       }
       reply.status(200);
       reply.header('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');

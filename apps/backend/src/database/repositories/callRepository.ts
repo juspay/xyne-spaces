@@ -2172,8 +2172,8 @@ export class CallRepository {
   async upsertExternalCalendarCall(data: {
     externalId: string;
     id: string;
-    title: string;
-    description?: string;
+    title: string | UnreadableString;
+    description?: string | UnreadableString;
     createdByUserId: string;
     callType: CallType;
     callOrigin: CallOrigin;
@@ -2231,9 +2231,16 @@ export class CallRepository {
     // An empty text and none are the same (as `'' === ''` and `null` were before).
     const emptyDigest = extractTextDigest('');
     const known = (digest: string | undefined) => (digest === emptyDigest ? undefined : digest);
-    const digestOf = (text: string | undefined) => (text ? extractTextDigest(text) : undefined);
+    // The new values' digests too: a sealed one (Google, through the egress gateway) is read as facts.
+    const incoming = await readRowFacts(
+      'Call',
+      { title: data.title, description: data.description ?? null },
+      { title: { textDigest: derive.textDigest }, description: { textDigest: derive.textDigest } },
+      existing.workspaceId,
+    );
     const sealedChanged =
-      known(sealed.title?.textDigest) !== digestOf(data.title) || known(sealed.description?.textDigest) !== digestOf(data.description);
+      known(sealed.title?.textDigest) !== known(incoming.title?.textDigest) ||
+      known(sealed.description?.textDigest) !== known(incoming.description?.textDigest);
     if (!sealedChanged && !hasExternalCallChanged(existing as ExistingCallRow, data)) return;
 
     // Merge (not replace): once a call is activated, its metadata also carries
@@ -2241,8 +2248,12 @@ export class CallRepository {
     // overwrite here would wipe those out on the next calendar resync, causing
     // the following join to think it's a fresh call and create a duplicate
     // conversation + "started a call" system message instead of reusing them.
+    const previous = { ...((existing.metadata as Prisma.InputJsonObject) ?? {}) };
+    // Google events are read through the egress gateway: their location is no longer read, and a
+    // copy stored before is dropped (organizer and attendees are replaced whole, without names).
+    if (data.metadata.provider === 'google') delete previous.location;
     const mergedMetadata = {
-      ...(existing.metadata as Prisma.InputJsonObject ?? {}),
+      ...previous,
       ...data.metadata,
     };
 

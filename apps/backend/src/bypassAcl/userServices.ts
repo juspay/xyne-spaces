@@ -5,7 +5,6 @@ import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories/index';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { grantPermissionsForRole } from '@/services/permissionMatrix';
-import { aiProvisioningService } from '@/services/aiProvisioningService';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { getEncryptionProvider } from '@/services/encryption';
 import {
@@ -163,18 +162,6 @@ export function createWorkspaceInOrgData(
 
       // Sync all hardcoded bots into the new workspace
       await unifiedBotUserService.syncAllBotUsers(workspace.id);
-
-      try {
-        await aiProvisioningService.enqueueWorkspaceSync(workspace.id);
-        await aiProvisioningService.enqueueUserSync(workspaceUser.orgMemberId);
-      } catch (error) {
-        logger.error('[UserService] Failed to enqueue AI provisioning jobs for new workspace', {
-          orgId: org.orgId,
-          workspaceId: workspace.id,
-          userId: workspaceUser.id,
-          error,
-        });
-      }
 
       logger.info(`Created workspace "${workspaceName}" under org "${org.name}" for ${userData.email}`);
       return { organization: org, workspace, workspaceUser };

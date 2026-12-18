@@ -9,7 +9,9 @@ import { sendLocalIosPush } from './localIosPush';
 import { getNotificationFcmPayloadTruncated } from '@/services/otel';
 import { Prisma } from '@prisma/client';
 import { AuthSessionStatus } from './authSessionService';
-import { getOrgMemberIdForUserQuery } from '@/bypassAcl/notificationServices';
+import { getOrgMemberIdForUserQuery, getPushRecipientWorkspaceIdQuery } from '@/bypassAcl/notificationServices';
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { getNotificationPushSessionSource, type PushSessionFallbackReason } from '@/services/otel/notificationMetrics';
 
@@ -537,7 +539,7 @@ class FcmPushService {
     payload: FcmNotificationPayload
   ): Promise<boolean> {
     try {
-      await this.dispatchToFcm(target.token, payload);
+      await this.dispatchToFcm(target.token, payload, undefined, undefined, target.userId);
       return true;
     } catch (error) {
       const errorCode = extractFcmErrorCode(error);
@@ -581,7 +583,7 @@ class FcmPushService {
     }
   }
 
-  private async dispatchToFcm(token: string, payload: FcmNotificationPayload, platform?: string, appVersion?: string): Promise<void> {
+  private async dispatchToFcm(token: string, payload: FcmNotificationPayload, platform?: string, appVersion?: string, userId?: string): Promise<void> {
     const isSilent = payload.prefetchOnly === true || payload.type === 'THREAD_READ' || payload.type === 'CHANNEL_READ' || payload.type === 'MESSAGE_DELETED' || payload.type === 'MESSAGE_EDITED';
     if (config.env === 'development' && platform === 'ios' && process.platform === 'darwin') {
       await sendLocalIosPush(payload, this.buildDataPayload(payload, isSilent));
@@ -619,6 +621,39 @@ class FcmPushService {
     };
 
     const url = `https://fcm.googleapis.com/v1/projects/${pid}/messages:send`;
+
+    // Through the egress gateway when there is one: FCM's answer comes back encrypted and only its
+    // status and error codes are read (as facts, under the recipient's workspace keys).
+    if (isEgressGatewayOn()) {
+      const send = async () =>
+        sendExternal({
+          direct: { url, method: 'POST', headers: { Authorization: `Bearer ${await manager.getAccessToken()}` } },
+          body: requestBody,
+          timeoutMs: FCM_REQUEST_TIMEOUT_MS,
+          operation: 'fcm-send',
+        });
+      let delivered = await send();
+      if (delivered.status === 401 || delivered.status === 403) {
+        await manager.invalidate();
+        delivered = await send();
+      }
+      if (delivered.status >= 200 && delivered.status < 300) return;
+      const workspaceId = userId ? await getPushRecipientWorkspaceIdQuery(userId) : null;
+      const errorCode = workspaceId ? fcmErrorCodeOf(await gatewayAnswerFacts('fcmSendError', delivered, workspaceId)) : undefined;
+      logger.error('[MobilePush] FCM send rejected', {
+        status: delivered.status,
+        errorCode: errorCode ?? null,
+        notificationId: payload.notificationId,
+        type: payload.type,
+        platform: platform ?? 'unknown',
+        appVersion,
+        tokenSuffix: token.slice(-6),
+      });
+      const error = new Error(`FCM send failed: ${delivered.status}${errorCode ? ` ${errorCode}` : ''}`) as Error & { status?: number; errorCode?: string };
+      error.status = delivered.status;
+      if (errorCode) error.errorCode = errorCode;
+      throw error;
+    }
 
     const doRequest = async () => {
       const accessToken = await manager.getAccessToken();
@@ -937,8 +972,8 @@ class FcmPushService {
    * Direct dispatch to FCM - exposed for worker usage
    * @throws Error if FCM call fails
    */
-  async dispatchToFcmDirect(token: string, payload: FcmNotificationPayload, platform: string, appVersion?: string): Promise<void> {
-    return this.dispatchToFcm(token, payload, platform, appVersion);
+  async dispatchToFcmDirect(token: string, payload: FcmNotificationPayload, platform: string, appVersion?: string, userId?: string): Promise<void> {
+    return this.dispatchToFcm(token, payload, platform, appVersion, userId);
   }
 
   private loadServiceAccount(): Record<string, unknown> | undefined {
@@ -1061,6 +1096,9 @@ function extractFcmErrorCode(error: unknown): string | undefined {
   if (!error) return undefined;
 
   if (typeof error === 'object') {
+    // Through the egress gateway: the code, read as a fact (fcmErrorCodeOf).
+    const { errorCode } = error as { errorCode?: unknown };
+    if (typeof errorCode === 'string') return errorCode;
     const withBody = error as { responseBody?: string };
     if (withBody.responseBody) {
       try {
@@ -1081,6 +1119,19 @@ function extractFcmErrorCode(error: unknown): string | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * The FCM error code from the `fcmSendError` answer's facts: the first `error.details[i].errorCode`
+ * (UNREGISTERED, …), else `error.status` (NOT_FOUND, …), as the direct path reads the answer.
+ */
+export function fcmErrorCodeOf(facts: Record<string, { externalId?: string | null }>): string | undefined {
+  const detail = Object.keys(facts)
+    .filter((key) => /^error\.details\[\d+\]\.errorCode$/.test(key))
+    .sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]))
+    .map((key) => facts[key]?.externalId)
+    .find((code): code is string => typeof code === 'string');
+  return detail ?? facts['error.status']?.externalId ?? undefined;
 }
 
 function sleep(ms: number) {

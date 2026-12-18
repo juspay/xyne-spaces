@@ -18,7 +18,25 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
   inputs: ComposeInputs<T>;
   /** The value stored now, if any: an equal result comes back `unchanged`, so the write can be skipped. */
   current?: UnreadableString | null;
+  /**
+   * Seal the built value into this call's transcript object instead (sealedTranscriptDocument):
+   * the result is a `transcript` to store as it is (see ComposedTranscript).
+   */
+  container?: { callId: string };
 };
+
+/**
+ * A call transcript as compose built it, to store as it is (never read here). With client
+ * encryption on: the sealed object (`transcriptions/<call>.sealed`, its wrapped key and counts
+ * go in its metadata). Off: the entries as JSONL (`transcriptions/<call>.jsonl`), as the
+ * open-source transcription agent stores them.
+ */
+export type ComposedTranscript =
+  | { sealed: true; object: Buffer; wrappedKey: string; stats: Record<string, number | null> }
+  | { sealed: false; object: Buffer };
+
+/** composeBatch's result for one request: a value, `unchanged`, or (with `container`) a transcript. */
+export type ComposeBatchResult = ComposeResult | { unchanged: false; transcript: ComposedTranscript };
 
 /**
  * Builds a value the server stores but cannot build itself, because it holds its parts only
@@ -33,27 +51,42 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
  * error, as in tx.read.
  */
 export async function composeSafe<T extends ComposeTemplate>(
+  request: ComposeRequest<T> & { container?: undefined },
+  options: { workspaceId: string },
+): Promise<ComposeResult>;
+/** With `container`: the transcript to store (or `unchanged`, never for a transcript). */
+export async function composeSafe<T extends ComposeTemplate>(
+  request: ComposeRequest<T> & { container: { callId: string } },
+  options: { workspaceId: string },
+): Promise<ComposeBatchResult>;
+export async function composeSafe<T extends ComposeTemplate>(
   request: ComposeRequest<T>,
   options: { workspaceId: string },
-): Promise<ComposeResult> {
+): Promise<ComposeBatchResult> {
   const [result] = await composeBatch([request as ComposeRequest], options);
   return result;
 }
 
 /** `composeSafe` for many values, in one encryption-service call; one result per request, in order. */
 export async function composeBatch(
+  requests: readonly (ComposeRequest & { container?: undefined })[],
+  options: { workspaceId: string },
+): Promise<ComposeResult[]>;
+export async function composeBatch(requests: readonly ComposeRequest[], options: { workspaceId: string }): Promise<ComposeBatchResult[]>;
+export async function composeBatch(
   requests: readonly ComposeRequest[],
   options: { workspaceId: string },
-): Promise<ComposeResult[]> {
+): Promise<ComposeBatchResult[]> {
   if (requests.length === 0) return [];
-  const items = requests.map(({ template, inputs, current }) => ({
+  const items = requests.map(({ template, inputs, current, container }) => ({
     template: template.name,
     inputs: heldInputs(template, inputs as Record<string, unknown>),
     current: current ? openForEncryptionService(current) : null,
+    ...(container && { container: { kind: 'transcript' as const, callId: container.callId } }),
   }));
   const source: MetricSource = config.enc.apiClientEncryptionEnabled ? 'enc-rust' : 'local';
 
-  let results: ComposeItemResult[];
+  let results: Array<ComposeItemResult | { unchanged: false; localTranscript: Buffer }>;
   try {
     results =
       source === 'enc-rust'
@@ -75,7 +108,15 @@ export async function composeBatch(
   const record = activeMutatorName() ? recordComposed : recordApiComposed;
   for (const [template, unchanged] of byTemplate) record({ template, source, unchanged });
 
-  return results.map(result => (result.unchanged ? result : { unchanged: false, value: UnreadableString.make(result.value) }));
+  return results.map(result => {
+    if (result.unchanged) return result;
+    if ('localTranscript' in result) return { unchanged: false, transcript: { sealed: false, object: result.localTranscript } };
+    if ('container' in result) {
+      const { sealed, wrappedKey, stats } = result.container;
+      return { unchanged: false, transcript: { sealed: true, object: Buffer.from(sealed, 'base64'), wrappedKey, stats } };
+    }
+    return { unchanged: false, value: UnreadableString.make(result.value) };
+  });
 }
 
 /**
@@ -92,6 +133,7 @@ export async function composeIndexValues(
   return results.map(result => {
     // Without a `current` to compare with, a result is never `unchanged`.
     if (result.unchanged) throw new Error('composeIndexValues: a result came back unchanged');
+    if (!('value' in result)) throw new Error('composeIndexValues: a result came back as a transcript');
     return result.value;
   });
 }
@@ -116,7 +158,7 @@ export async function matchKeywordsSafe(
     return new Map(Object.entries(matches));
   }
   const built = await composeLocally({ template: keywordMatchesTemplate.name, inputs, current: null });
-  return new Map(Object.entries(built.unchanged ? {} : (JSON.parse(built.value) as Record<string, string[]>)));
+  return new Map(Object.entries('value' in built ? (JSON.parse(built.value) as Record<string, string[]>) : {}));
 }
 
 /**
@@ -141,7 +183,7 @@ export async function matchTextSafe(
     return getEncryptionProvider().matchText({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
   }
   const built = await composeLocally({ template: textContainsTemplate.name, inputs, current: null });
-  return built.unchanged ? [] : (JSON.parse(built.value) as string[]);
+  return 'value' in built ? (JSON.parse(built.value) as string[]) : [];
 }
 
 /**
@@ -220,12 +262,23 @@ function holdsCiphertext(value: unknown): boolean {
 }
 
 /** The template run here, on plaintext parts (client encryption off). */
-async function composeLocally(item: { template: string; inputs: Record<string, unknown>; current: string | null }): Promise<ComposeItemResult> {
+async function composeLocally(item: {
+  template: string;
+  inputs: Record<string, unknown>;
+  current: string | null;
+  container?: { kind: 'transcript'; callId: string };
+}): Promise<ComposeItemResult | { unchanged: false; localTranscript: Buffer }> {
   for (const [field, value] of Object.entries(item.inputs)) {
     if (holdsCiphertext(value)) {
       throw new Error(`compose ${item.template}: ${field} is ciphertext and client encryption is off`);
     }
   }
   const value = await runComposeTemplate(item.template, item.inputs);
+  if (item.container) {
+    // Client encryption off (the open-source build): the entries as JSONL, as its transcription
+    // agent stores a transcript.
+    const { entries } = JSON.parse(value) as { entries: unknown[] };
+    return { unchanged: false, localTranscript: Buffer.from(entries.map(entry => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : ''), 'utf8') };
+  }
   return item.current === value ? { unchanged: true } : { unchanged: false, value };
 }

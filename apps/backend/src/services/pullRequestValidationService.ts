@@ -414,7 +414,8 @@ export class PullRequestValidationService {
   private async hasSpecStatus(
     target: BuildStatusTarget,
     commitHash: string,
-    prId: number
+    prId: number,
+    workspaceId: string
   ): Promise<boolean> {
     if (target.provider !== VCSProviderType.GITHUB) return false;
     return githubManager.hasCommitStatus(
@@ -422,6 +423,7 @@ export class PullRequestValidationService {
       target.repo,
       commitHash,
       PR_VALIDATION_CONFIG.SPEC_BUILD_STATUS.NAME(prId),
+      workspaceId,
     );
   }
 
@@ -452,7 +454,7 @@ export class PullRequestValidationService {
     // Clear a verdict left from when the check was on; stay silent on commits
     // that never had one.
     if (!enabled) {
-      if (configured && (await this.hasSpecStatus(target, commitHash, prId))) {
+      if (configured && (await this.hasSpecStatus(target, commitHash, prId, workspaceId))) {
         await this.postBuildStatus(
           target,
           commitHash,

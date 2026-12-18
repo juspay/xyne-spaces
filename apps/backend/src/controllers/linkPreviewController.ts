@@ -33,7 +33,9 @@ export class LinkPreviewController {
       logger.info(`Fetching link preview for: ${url}`);
 
       // Fetch metadata
-      const metadata = await linkPreviewService.fetchMetadata(url);
+      const workspaceId = input.user?.workspaceId;
+      if (!workspaceId) throw new ContractError(401, { success: false, error: 'User not authenticated' });
+      const metadata = await linkPreviewService.fetchMetadata(url, workspaceId);
 
       return {
         success: true as const,

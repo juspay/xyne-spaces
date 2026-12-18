@@ -536,7 +536,16 @@ export type DeriveFactsInput = {
  * One value to compose (see COMPOSE_TEMPLATES in @xyne/shared): the template, its inputs with
  * the encrypted ones as they are stored, and the stored value it would replace, if any.
  */
-export type ComposeItem = { template: string; inputs: Record<string, unknown>; current?: string | null };
+export type ComposeItem = {
+  template: string;
+  inputs: Record<string, unknown>;
+  current?: string | null;
+  /** The built value sealed into this call's transcript object (sealedTranscriptDocument only). */
+  container?: { kind: 'transcript'; callId: string };
+};
+
+/** A call's sealed transcript object as compose built it: the object (base64), its wrapped key, its counts. */
+export type ComposedTranscriptContainer = { sealed: string; wrappedKey: string; stats: Record<string, number | null> };
 
 /** Users' notification keywords to match against a message the backend holds only encrypted. */
 /** Which of `needles` a stored text contains (automation filters on an email's subject or body). */
@@ -569,7 +578,10 @@ export type ComposeInput = {
 };
 
 /** Per item: the built value encrypted under the entity's key, or `unchanged` when it equals `current`. */
-export type ComposeItemResult = { unchanged: true } | { unchanged: false; value: string };
+export type ComposeItemResult =
+  | { unchanged: true }
+  | { unchanged: false; value: string }
+  | { unchanged: false; container: ComposedTranscriptContainer };
 
 export type TransitEncryptResult<T> = {
   body: T;

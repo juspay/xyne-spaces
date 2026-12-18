@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../core/unreadable-string.js';
 
 // ─── AI helpers (/ai/...): dashboard login. ─────────────────────────────────────────────
 // One LLM call each on the org's LiteLLM account. A broken body answers 400 `{ error }` with
@@ -18,7 +19,8 @@ export const ai = route('/ai', {
         .min(5, 'Description must be at least 5 characters'),
       maxLength: z.number().int().positive().optional(),
     }),
-    response: z.object({ title: z.string(), ticketType: z.string() }),
+    // The title is sealed: the backend never reads it; it goes out re-encrypted for the caller.
+    response: z.object({ title: unreadableString(), ticketType: z.string() }),
   },
   /** The desk composer's rewrite: `query` is the whole prompt, built by the dashboard. */
   rewriteEmail: {
@@ -27,6 +29,7 @@ export const ai = route('/ai', {
     body: z.object({
       query: z.string({ message: 'query is required and must be a string' }).trim().min(1, 'query cannot be empty'),
     }),
-    response: z.object({ rewrittenText: z.string() }),
+    // Sealed: the backend never reads the rewrite; it goes out re-encrypted for the caller.
+    response: z.object({ rewrittenText: unreadableString() }),
   },
 });

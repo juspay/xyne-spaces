@@ -27,7 +27,6 @@ import crypto from 'crypto';
 import { EmailDomainNotAllowedError, organizationDomainService } from './organizationDomainService';
 import { isEmailDomainAllowed } from './emailDomainPolicy';
 import { ChannelUserStatusRepository } from '@/database/repositories/channelUserStatusRepository';
-import { aiProvisioningService } from './aiProvisioningService';
 import { ensureUserInGeneralChannel } from '@/utils/workspaceGeneralChannel';
 import { acceptInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx2 } from '@/bypassAcl/transactions/invitationService';
@@ -756,17 +755,6 @@ export class InvitationService {
     // ── Post-commit side effects (best-effort, must not roll back the
     //    transaction above). These are idempotent or error-swallowing. ──
 
-    if (upgradeCommunityMemberId) {
-      try {
-        await aiProvisioningService.resyncUserBudget(upgradeCommunityMemberId);
-      } catch (error) {
-        logger.error('[InvitationService] Failed to resync user budget', {
-          memberId: upgradeCommunityMemberId,
-          error,
-        });
-      }
-    }
-
     // Reconcile role-based resource permissions via the centralized permission matrix.
     // Not add-only: a re-accepted invitation can demote an existing user (workspace or org role).
     await reconcileUserPermissions(newWorkspaceUser.id, newWorkspaceUser.id);
@@ -788,16 +776,6 @@ export class InvitationService {
     }
 
     logger.info(`[InvitationService] User ${userData.email} accepted invitation to workspace ${invitation.workspaceId}`);
-
-    try {
-      await aiProvisioningService.enqueueUserSync(newWorkspaceUser.orgMemberId);
-    } catch (error) {
-      logger.error('[InvitationService] Failed to enqueue AI user provisioning', {
-        userId: newWorkspaceUser.id,
-        workspaceId: invitation.workspaceId,
-        error,
-      });
-    }
 
     if (invitation.role !== 'GUEST' && invitation.workspaceId) {
       await ensureUserInGeneralChannel(

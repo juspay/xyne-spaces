@@ -8,7 +8,7 @@ import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReply
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from './utils/forwardedMessage.js';
-import { parseLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
+import { parseLinkPreviewMd, serializeLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
 import { markAppActionActioned, markPulseItemAsSent, replaceTicketSuggestionWithCreated, updatePulseMerchant } from './utils/messageFrontmatter.js';
 import { getSlashCommandArtifactProjection, withSlashCommandArtifactEndedCall } from './utils/slashCommandArtifact.js';
 import { sanitizeMessageContent } from './utils/sanitize.js';
@@ -20,6 +20,7 @@ import { buildAppFlowMessage } from './utils/appFlowMessage.js';
 import { RADAR_EDITOR_HTML, RADAR_THREAD_PREVIEW_CHARS, applySteps, appsStyleContent, asStored, escapeHtmlText, isStrippedControl, joinMailText, slackStyleContent, stripJoinedHtmlText, summaryReplyPoints, text } from './utils/composeHelpers.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
+import { outermostJsonObject } from './extract.js';
 import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
@@ -28,6 +29,9 @@ import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { extractLinksFromContent } from './indexing/messageLinks.js';
 import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
 import { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
+import { upsertManagedDescription } from './utils/calendarDescription.js';
+import { buildSealedTranscriptDocument } from './utils/transcriptFormat.js';
+import { linkPreviewFromHtml } from './utils/linkPreviewPage.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
@@ -162,6 +166,20 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     const texts = JSON.parse(json) as Record<string, unknown>;
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
     return typeof text === 'string' ? text.trim() : '';
+  },
+  calendarManagedDescription: inputs => upsertManagedDescription(inputs.description as unknown as string | null, inputs.roomLink),
+  sealedTranscriptDocument: inputs =>
+    buildSealedTranscriptDocument(
+      inputs.entries.map(entry => ({
+        user: (entry.user as unknown as string | null) || 'Unknown speaker',
+        text: entry.text as unknown as string,
+        timestamp: entry.timestamp,
+        participant_identity: entry.participant_identity,
+      })),
+    ),
+  linkPreview: inputs => {
+    const preview = linkPreviewFromHtml(inputs.html as unknown as string, inputs.url);
+    return inputs.field ? (preview[inputs.field] ?? '') : (serializeLinkPreviewMd(preview) ?? '');
   },
   slashArtifactEndedCall: inputs =>
     withSlashCommandArtifactEndedCall(inputs.content as unknown as string, inputs.endedCall as never) ?? (inputs.content as unknown as string),
@@ -343,6 +361,17 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (inputs.maxLength !== undefined && text.length > inputs.maxLength) {
       text = `${text.slice(0, inputs.maxLength)}${inputs.ellipsis ? '…' : ''}`;
     }
+    return text;
+  },
+  replyJsonText: inputs => {
+    let value: unknown = outermostJsonObject(inputs.reply as unknown as string);
+    for (const key of inputs.path) {
+      const own = value !== null && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, key);
+      value = own ? (value as Record<string | number, unknown>)[key] : undefined;
+    }
+    let text = typeof value === 'string' ? value : '';
+    if (inputs.trim) text = text.trim();
+    if (inputs.maxLength !== undefined && text.length > inputs.maxLength) text = `${text.slice(0, inputs.maxLength - 3)}...`;
     return text;
   },
   recapSummary: (inputs) => {

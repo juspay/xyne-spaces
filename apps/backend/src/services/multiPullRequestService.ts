@@ -17,10 +17,10 @@ export class MultiPullRequestService {
    * Get pull requests from all repositories for the last N days
    * Fetches from Bitbucket and saves to database
    */
-  async getAllPullRequestsFromLastDays(days: number = 3): Promise<PullRequestDataWithRepo[]> {
+  async getAllPullRequestsFromLastDays(workspaceId: string, days: number = 3): Promise<PullRequestDataWithRepo[]> {
     try {
       // Fetch fresh data from Bitbucket
-      const pullRequests = await this.multiBitbucketService.getAllPullRequestsFromLastDays(days);
+      const pullRequests = await this.multiBitbucketService.getAllPullRequestsFromLastDays(workspaceId, days);
 
       // Save to database (upsert operation)
       if (pullRequests.length > 0) {

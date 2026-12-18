@@ -1,5 +1,4 @@
 import type {
-  FirstParentHistory,
   ParsedRepository,
   PullRequestInput,
   PullRequestInspection,
@@ -11,36 +10,56 @@ import type {
   VcsProviderAdapter,
 } from './types';
 import { createHash } from 'crypto';
+import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
 import { VcsProviderError } from './types';
-import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
+import { sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+// import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
 
 const API_URL = 'https://api.github.com';
 const REPOSITORY_LIST_TTL_MS = 60_000;
 const REPOSITORY_LIST_MAX_PAGES = 5;
 const API_VERSION = '2026-03-10';
 
-interface GitHubRepositoryResponse {
-  name?: string;
-  owner?: { login?: string };
+/** The answer's numbers and booleans, read as they are (the egress gateway encrypts strings only). */
+interface GitHubRepositoryFlags {
   private?: boolean;
-  visibility?: string;
-  default_branch?: string;
-  permissions?: {
-    pull?: boolean;
-    push?: boolean;
-    admin?: boolean;
-    maintain?: boolean;
-    triage?: boolean;
-  };
+  permissions?: { push?: boolean };
 }
+
+/** One fact of a GitHub answer (GATEWAY_ANSWERS.github*), by its field path. */
+function fact(facts: Record<string, FieldFacts>, path: string, name: 'resourceName' | 'externalId' | 'httpsUrl'): string | undefined {
+  const value = (facts[path] as Record<string, unknown> | undefined)?.[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** A list answer as the githubRepos contract names it. */
+const asRepos = (body: unknown) => ({ repos: Array.isArray(body) ? body : [] });
 
 export class GitHubVcsAdapter implements VcsProviderAdapter {
   readonly provider = 'GITHUB' as const;
 
   // GitHub has no name search scoped to a token, so search filters a cached listing.
-  private readonly repositoryLists = new Map<string, { at: number; repositories: ParsedRepository[] }>();
+  private readonly repositoryLists: Map<string, { at: number; repositories: ParsedRepository[] }>;
 
-  constructor(private readonly git: GitRunner = defaultGitRunner) {}
+  // constructor(private readonly git: GitRunner = defaultGitRunner) {}
+
+  /**
+   * GitHub is called through the egress gateway when there is one: names and ids come back as facts
+   * (GATEWAY_ANSWERS.github*), read under `workspaceId`'s keys; numbers, booleans and the safe
+   * answer headers as they are.
+   */
+  constructor(
+    private readonly workspaceId?: string,
+    repositoryLists?: Map<string, { at: number; repositories: ParsedRepository[] }>
+  ) {
+    this.repositoryLists = repositoryLists ?? new Map();
+  }
+
+  /** This adapter for one workspace's calls; the repository listing cache is shared. */
+  forWorkspace(workspaceId: string): GitHubVcsAdapter {
+    return new GitHubVcsAdapter(workspaceId, this.repositoryLists);
+  }
 
   parseRepositoryUrl(raw: string): ParsedRepository {
     let value = raw.trim();
@@ -98,38 +117,33 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   }
 
   async validateCredential(token: string): Promise<ValidatedCredential> {
-    const identity = await this.request<{ login?: string; id?: number; name?: string | null }>(
-      '/user',
-      token
-    );
-    const login = identity.login ?? '';
-    if (!/^[A-Za-z0-9-]+$/.test(login) || !Number.isSafeInteger(identity.id) || identity.id! <= 0) {
+    const { body, facts } = await this.call('/user', token, { answer: 'githubUser' });
+    const id = (body as { id?: unknown } | null)?.id;
+    const login = fact(facts, 'login', 'resourceName') ?? '';
+    if (!/^[A-Za-z0-9-]+$/.test(login) || !Number.isSafeInteger(id) || (id as number) <= 0) {
       throw new VcsProviderError(
         'GITHUB_IDENTITY_INVALID',
         'GitHub did not return an authenticated identity',
         502
       );
     }
-    const accountName = (identity.name?.trim() || login).replace(/[\r\n<>]/g, '').slice(0, 200);
     return {
       identityLogin: login,
-      accountName: accountName || login,
+      // The login, not the display name: free text never comes back through the egress gateway.
+      accountName: login,
       // The noreply form links commits to the account without exposing a private email.
-      accountEmail: `${identity.id}+${login}@users.noreply.github.com`,
+      accountEmail: `${id as number}+${login}@users.noreply.github.com`,
     };
   }
 
   // Display only, never a gate. With per_page=1 the Link header's last page is the total.
   async repositoryReach(token: string): Promise<RepositoryReach> {
     try {
-      const { data, response } = await this.send<GitHubRepositoryResponse[]>(
-        '/user/repos?per_page=1',
-        token
-      );
-      const lastPage = /[?&]page=(\d+)>; rel="last"/.exec(response.headers.get('link') || '');
+      const { body, headers, facts } = await this.call('/user/repos?per_page=1', token, { answer: 'githubRepos', wrap: asRepos });
+      const lastPage = /[?&]page=(\d+)>; rel="last"/.exec(headers.link || '');
       return {
-        repositoryOwner: data[0]?.owner?.login?.toLowerCase() ?? null,
-        repositoryCount: lastPage ? Number(lastPage[1]) : data.length,
+        repositoryOwner: fact(facts, 'repos[0].owner.login', 'resourceName')?.toLowerCase() ?? null,
+        repositoryCount: lastPage ? Number(lastPage[1]) : Array.isArray(body) ? body.length : 0,
       };
     } catch {
       // Display data must not block saving a valid key.
@@ -144,16 +158,19 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
       const repositories: ParsedRepository[] = [];
       // Capped at the first 500 repositories by recent push.
       for (let page = 1; page <= REPOSITORY_LIST_MAX_PAGES; page += 1) {
-        const data = await this.request<GitHubRepositoryResponse[]>(
-          `/user/repos?per_page=100&page=${page}&sort=pushed`,
-          token
-        );
-        for (const repo of data) {
-          if (repo.name && repo.owner?.login) {
-            repositories.push(this.parseRepositoryUrl(`https://github.com/${repo.owner.login}/${repo.name}`));
+        const { body, facts } = await this.call(`/user/repos?per_page=100&page=${page}&sort=pushed`, token, {
+          answer: 'githubRepos',
+          wrap: asRepos,
+        });
+        const count = Array.isArray(body) ? body.length : 0;
+        for (let index = 0; index < count; index += 1) {
+          const name = fact(facts, `repos[${index}].name`, 'resourceName');
+          const owner = fact(facts, `repos[${index}].owner.login`, 'resourceName');
+          if (name && owner) {
+            repositories.push(this.parseRepositoryUrl(`https://github.com/${owner}/${name}`));
           }
         }
-        if (data.length < 100) break;
+        if (count < 100) break;
       }
       cached = { at: Date.now(), repositories };
       this.repositoryLists.set(key, cached);
@@ -170,11 +187,13 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     token?: string;
   }): Promise<RepositoryInspection> {
     const { repository, token } = input;
-    const repo = await this.request<GitHubRepositoryResponse>(
+    const { body: repoBody, facts } = await this.call(
       `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`,
-      token
+      token,
+      { answer: 'githubRepo' }
     );
-    const baseBranch = input.baseBranch || repo.default_branch;
+    const repo = (repoBody ?? {}) as GitHubRepositoryFlags;
+    const baseBranch = input.baseBranch || fact(facts, 'default_branch', 'resourceName');
     if (!baseBranch) {
       throw new VcsProviderError(
         'GITHUB_DEFAULT_BRANCH_MISSING',
@@ -182,18 +201,18 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
         409
       );
     }
-    await this.request(
+    await this.call(
       `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/branches/${encodeURIComponent(baseBranch)}`,
       token
     );
     const canPush = token ? repo.permissions?.push === true : false;
     const visibility: RepositoryVisibility =
-      repo.visibility === 'internal' ? 'INTERNAL' : repo.private === true ? 'PRIVATE' : 'PUBLIC';
+      fact(facts, 'visibility', 'externalId') === 'internal' ? 'INTERNAL' : repo.private === true ? 'PRIVATE' : 'PUBLIC';
     return {
       repository: {
         ...repository,
-        owner: repo.owner?.login || repository.owner,
-        name: repo.name || repository.name,
+        owner: fact(facts, 'owner.login', 'resourceName') || repository.owner,
+        name: fact(facts, 'name', 'resourceName') || repository.name,
       },
       visibility,
       defaultBranch: baseBranch,
@@ -235,27 +254,24 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   }
 
   async createPullRequest(token: string, input: PullRequestInput): Promise<PullRequestResult> {
-    const result = await this.request<{
-      html_url?: string;
-      number?: number;
-      draft?: boolean;
-      head?: { ref?: string };
-      base?: { ref?: string };
-    }>(
+    const { body, facts } = await this.call(
       `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}/pulls`,
       token,
       {
         method: 'POST',
-        body: JSON.stringify({
+        body: {
           title: input.title,
           body: input.body,
           head: input.head,
           base: input.base,
           draft: input.draft,
-        }),
+        },
+        answer: 'githubPullRequest',
       }
     );
-    if (!result.html_url || typeof result.number !== 'number') {
+    const result = (body ?? {}) as { number?: number; draft?: boolean };
+    const url = fact(facts, 'html_url', 'httpsUrl');
+    if (!url || typeof result.number !== 'number') {
       throw new VcsProviderError(
         'GITHUB_PULL_REQUEST_INVALID_RESPONSE',
         'GitHub returned an invalid pull request response',
@@ -263,11 +279,11 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
       );
     }
     return {
-      url: result.html_url,
+      url,
       number: result.number,
       draft: result.draft === true,
-      head: result.head?.ref || input.head,
-      base: result.base?.ref || input.base,
+      head: fact(facts, 'head.ref', 'resourceName') || input.head,
+      base: fact(facts, 'base.ref', 'resourceName') || input.base,
     };
   }
 
@@ -276,21 +292,14 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     repository: ParsedRepository,
     number: number
   ): Promise<PullRequestInspection> {
-    const result = await this.request<{
-      html_url?: string;
-      number?: number;
-      state?: string;
-      merged_at?: string | null;
-      draft?: boolean;
-      comments?: number;
-      review_comments?: number;
-      head?: { ref?: string };
-      base?: { ref?: string };
-    }>(
+    const { body, facts } = await this.call(
       `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/pulls/${number}`,
-      token
+      token,
+      { answer: 'githubPullRequest' }
     );
-    if (!result.html_url || result.number !== number) {
+    const result = (body ?? {}) as { number?: number; draft?: boolean; comments?: number; review_comments?: number };
+    const url = fact(facts, 'html_url', 'httpsUrl');
+    if (!url || result.number !== number) {
       throw new VcsProviderError(
         'GITHUB_PULL_REQUEST_INVALID_RESPONSE',
         'GitHub returned an invalid pull request response',
@@ -298,12 +307,12 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
       );
     }
     return {
-      url: result.html_url,
+      url,
       number,
-      state: result.merged_at ? 'MERGED' : result.state === 'open' ? 'OPEN' : 'CLOSED',
+      state: fact(facts, 'merged_at', 'externalId') ? 'MERGED' : fact(facts, 'state', 'externalId') === 'open' ? 'OPEN' : 'CLOSED',
       draft: result.draft === true,
-      head: result.head?.ref || '',
-      base: result.base?.ref || '',
+      head: fact(facts, 'head.ref', 'resourceName') || '',
+      base: fact(facts, 'base.ref', 'resourceName') || '',
       numberOfComments: (result.comments || 0) + (result.review_comments || 0),
     };
   }
@@ -313,39 +322,42 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     repository: ParsedRepository,
     branch: string
   ): Promise<string> {
-    const ref = await this.request<{ object?: { sha?: string } }>(
+    const { facts } = await this.call(
       `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`,
-      token
+      token,
+      { answer: 'githubBranchRef' }
     );
-    if (!ref.object?.sha || !/^[0-9a-f]{40}$/i.test(ref.object.sha)) {
+    const sha = fact(facts, 'object.sha', 'externalId');
+    if (!sha || !/^[0-9a-f]{40}$/i.test(sha)) {
       throw new VcsProviderError(
         'GITHUB_BRANCH_HEAD_INVALID',
         'GitHub did not return a valid branch head',
         502
       );
     }
-    return ref.object.sha;
+    return sha;
   }
 
-  async listFirstParentHistory(
-    token: string | undefined,
-    repository: ParsedRepository,
-    branch: string
-  ): Promise<FirstParentHistory> {
-    return listFirstParentHistoryWithGit(this.git, {
-      cloneUrl: repository.cloneUrl,
-      branch,
-      ...(token
-        ? {
-            authorization: {
-              url: 'https://github.com/',
-              header: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
-            },
-          }
-        : {}),
-      errorPrefix: 'GITHUB',
-    });
-  }
+  // Unused: first-parent history was read for the SDLC wiki (#1781), whose caller is gone. Kept commented out.
+  // async listFirstParentHistory(
+  //   token: string | undefined,
+  //   repository: ParsedRepository,
+  //   branch: string
+  // ): Promise<FirstParentHistory> {
+  //   return listFirstParentHistoryWithGit(this.git, {
+  //     cloneUrl: repository.cloneUrl,
+  //     branch,
+  //     ...(token
+  //       ? {
+  //           authorization: {
+  //             url: 'https://github.com/',
+  //             header: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+  //           },
+  //         }
+  //       : {}),
+  //     errorPrefix: 'GITHUB',
+  //   });
+  // }
 
   validatePullRequestUrl(repository: ParsedRepository, raw: string): boolean {
     try {
@@ -364,31 +376,32 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     }
   }
 
-  private async request<T = unknown>(
+  /**
+   * One GitHub call through sendExternal (the egress gateway when there is one): the answer's
+   * numbers and booleans as they are, its safe headers, and `answer`'s facts of its names and ids.
+   */
+  private async call(
     path: string,
-    token?: string,
-    init: RequestInit = {}
-  ): Promise<T> {
-    return (await this.send<T>(path, token, init)).data;
-  }
-
-  private async send<T = unknown>(
-    path: string,
-    token?: string,
-    init: RequestInit = {}
-  ): Promise<{ data: T; response: Response }> {
-    let response: Response;
+    token: string | undefined,
+    options: { method?: 'GET' | 'POST'; body?: unknown; answer?: GatewayAnswerName; wrap?: (body: unknown) => unknown } = {}
+  ): Promise<{ body: unknown; headers: Record<string, string>; facts: Record<string, FieldFacts> }> {
+    let response;
     try {
-      response = await fetch(`${API_URL}${path}`, {
-        ...init,
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': API_VERSION,
-          'User-Agent': 'xyne-spaces-sdlc',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      response = await sendExternal({
+        direct: {
+          url: `${API_URL}${path}`,
+          method: options.method ?? 'GET',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': API_VERSION,
+            'User-Agent': 'xyne-spaces-sdlc',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
         },
-        signal: AbortSignal.timeout(20_000),
+        // A GET sends none; the seal takes JSON.
+        body: options.body ?? {},
+        timeoutMs: 20_000,
+        operation: 'github-sdlc',
       });
     } catch {
       throw new VcsProviderError(
@@ -398,20 +411,27 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
         true
       );
     }
-    if (!response.ok) throw this.responseError(response);
-    return { data: (await response.json()) as T, response };
+    const headers = response.headers ?? {};
+    if (response.status < 200 || response.status >= 300) throw this.responseError(response.status, headers);
+    if (!options.answer) return { body: response.body, headers, facts: {} };
+    if (response.viaGateway && !this.workspaceId) {
+      throw new Error('GitHub through the egress gateway: the adapter needs its workspace (forWorkspace)');
+    }
+    const body = options.wrap ? options.wrap(response.body) : response.body;
+    const facts = await gatewayAnswerFacts(options.answer, { ...response, body }, this.workspaceId ?? '');
+    return { body: response.body, headers, facts };
   }
 
-  private responseError(response: Response): VcsProviderError {
-    if (response.status === 401) {
+  private responseError(status: number, headers: Record<string, string>): VcsProviderError {
+    if (status === 401) {
       return new VcsProviderError(
         'GITHUB_CREDENTIAL_INVALID',
         'GitHub rejected the credential',
         401
       );
     }
-    if (response.status === 403) {
-      const exhausted = response.headers.get('x-ratelimit-remaining') === '0';
+    if (status === 403) {
+      const exhausted = headers['x-ratelimit-remaining'] === '0';
       return exhausted
         ? new VcsProviderError(
             'GITHUB_RATE_LIMITED',
@@ -425,14 +445,14 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
             403
           );
     }
-    if (response.status === 404) {
+    if (status === 404) {
       return new VcsProviderError(
         'GITHUB_REPOSITORY_NOT_FOUND',
         'Repository or branch was not found for this credential',
         404
       );
     }
-    if (response.status === 422) {
+    if (status === 422) {
       return new VcsProviderError(
         'GITHUB_VALIDATION_FAILED',
         'GitHub rejected the repository operation',
@@ -441,9 +461,9 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     }
     return new VcsProviderError(
       'GITHUB_REQUEST_FAILED',
-      `GitHub request failed with status ${response.status}`,
-      response.status >= 500 ? 503 : 502,
-      response.status >= 500
+      `GitHub request failed with status ${status}`,
+      status >= 500 ? 503 : 502,
+      status >= 500
     );
   }
 }

@@ -207,7 +207,9 @@ async function analyzeBoardCandidates(params: {
   if (candidates.length === 0) {
     return { candidates, analysis: { suggestedBoardId: null, suggestedBoardName: null } };
   }
-  const analysis = await ticketBoardService.suggestBoard({ title, description }, candidates, { userId, projectId });
+  // Every board of a project is in the project's workspace: the model's reply is read under its keys.
+  const workspaceId = boards[0]!.workspaceId;
+  const analysis = await ticketBoardService.suggestBoard({ title, description }, candidates, { userId, projectId, workspaceId });
   return { candidates, analysis };
 }
 

@@ -1,12 +1,14 @@
 import { TAG_FORMAT_REGEX } from '@xyne/shared';
-import type { CategoryConfig, GeneratedTag } from '../types.js';
+import { UnreadableString } from '@xyne/spec';
+import type { CategoryConfig } from '../types.js';
 
-export function validateGeneratedTags(
-  raw: GeneratedTag[],
+/** The tags a category config allows, deduplicated and capped per category. Anything else an entry carries is kept. */
+export function validateGeneratedTags<T extends { category: string; tag: string; reason?: string | UnreadableString }>(
+  raw: T[],
   categories: Record<string, CategoryConfig>,
-): GeneratedTag[] {
+): T[] {
   const seen = new Set<string>();
-  const byCategory = new Map<string, GeneratedTag[]>();
+  const byCategory = new Map<string, T[]>();
 
   for (const entry of raw) {
     const category = entry.category.trim().toLowerCase();
@@ -35,13 +37,16 @@ export function validateGeneratedTags(
     }
     seen.add(key);
 
-    const reason = typeof entry.reason === 'string' && entry.reason.length > 0 ? entry.reason : undefined;
+    const reason =
+      entry.reason instanceof UnreadableString || (typeof entry.reason === 'string' && entry.reason.length > 0)
+        ? entry.reason
+        : undefined;
     const group = byCategory.get(category) ?? [];
-    group.push({ category, tag, reason });
+    group.push({ ...entry, category, tag, reason });
     byCategory.set(category, group);
   }
 
-  const result: GeneratedTag[] = [];
+  const result: T[] = [];
   for (const [category, tagsForCategory] of byCategory) {
     const maxTags = categories[category]?.count;
     result.push(...(maxTags !== undefined ? tagsForCategory.slice(0, maxTags) : tagsForCategory));

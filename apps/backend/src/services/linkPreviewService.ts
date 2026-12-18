@@ -1,18 +1,26 @@
 import axios, { AxiosResponse } from 'axios';
-import { parse } from 'node-html-parser';
+import { hasText, linkPreviewTemplate, UnreadableString } from '@xyne/spec';
+import { linkPreviewDomainName } from '@xyne/transform';
+import { serializeLinkPreviewMd } from '@xyne/shared';
 import {logger} from '@/utils/logger';
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import { composeBatch, composeSafe } from '@/services/encryption/unreadableBuilder';
 import { resolveExternalHostPinned, pinnedAgentsFor } from '@/utils/ssrfGuard';
 import { config } from '@/config/env';
 
+/** An external page's preview, for the link-preview API: each field read from the page, sealed. */
 export interface ExternalLinkMetadata {
   type?: 'external';
   url: string;
-  title?: string;
-  description?: string;
-  siteName?: string;
-  image?: string;
-  favicon?: string;
+  title?: UnreadableString;
+  description?: UnreadableString;
+  siteName?: UnreadableString;
+  image?: UnreadableString;
+  favicon?: UnreadableString;
 }
+
+const PREVIEW_FIELDS = ['title', 'description', 'siteName', 'image', 'favicon'] as const;
 
 export interface InternalLinkAttachment {
   id: string;
@@ -70,40 +78,79 @@ export class LinkPreviewService {
   private readonly MAX_CONTENT_LENGTH = 5 * 1024 * 1024; // 5MB
 
   /**
-   * Fetches link metadata from a URL
+   * The page at `url`, sealed: through the egress gateway when it is on (each redirect hop is its
+   * own request, which the gateway checks: https and a public address only), else the SSRF-guarded
+   * direct fetch below. Its text is never read here: compose (linkPreview) reads it.
    */
-  async fetchMetadata(url: string): Promise<LinkMetadata> {
-    try {
-      // Validate URL
-      new URL(url);
-
-      // Fetch the page (SSRF-guarded — blocks internal/metadata targets and
-      // re-validates every redirect hop).
+  private async fetchPage(url: string, workspaceId: string): Promise<UnreadableString> {
+    new URL(url);
+    if (!isEgressGatewayOn()) {
       const response = await this.safeGet(url);
+      return UnreadableString.make(typeof response.data === 'string' ? response.data : '');
+    }
+    const MAX_REDIRECTS = 5;
+    let currentUrl = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const response = await sendExternal({
+        direct: { url: currentUrl, method: 'GET', headers: { 'User-Agent': this.USER_AGENT, Accept: 'text/html,application/xhtml+xml' } },
+        // A GET sends none; the seal takes JSON.
+        body: {},
+        workspaceId,
+        timeoutMs: this.TIMEOUT,
+        operation: 'link-preview.page',
+      });
+      const location = response.headers?.location;
+      if (response.status >= 300 && response.status < 400 && location) {
+        // Resolve the (possibly relative) redirect target; the next request is checked again.
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+      if (response.status < 200 || response.status >= 300) throw new Error(`Page answered ${response.status}`);
+      // The page is one sealed text (a non-JSON answer).
+      const { sealed } = await gatewayAnswerUnreadable('linkPreviewPage', { ...response, body: { html: response.body } }, workspaceId);
+      return sealed.html ?? UnreadableString.make('');
+    }
+    throw new Error(`Too many redirects (> ${MAX_REDIRECTS})`);
+  }
 
-      const html = response.data;
-      const root = parse(html);
+  /**
+   * The stored link preview (`Message.link_preview_md`) of `url`: composed from the sealed page; the
+   * domain alone when the page can't be read.
+   */
+  async previewMd(url: string, workspaceId: string): Promise<UnreadableString | string | null> {
+    try {
+      const html = await this.fetchPage(url, workspaceId);
+      const built = await composeSafe({ template: linkPreviewTemplate, inputs: { html, url } }, { workspaceId });
+      return built.unchanged ? null : built.value;
+    } catch (error: any) {
+      logger.error(`Failed to fetch link preview for ${url}:`, error.message);
+      const domain = linkPreviewDomainName(url);
+      return serializeLinkPreviewMd({ url, title: domain, siteName: domain });
+    }
+  }
 
-      // Extract metadata
-      const metadata: LinkMetadata = {
-        url,
-        title: this.extractTitle(root, url),
-        description: this.extractDescription(root),
-        siteName: this.extractSiteName(root, url),
-        image: this.extractImage(root, url),
-        favicon: this.extractFavicon(root, url),
-      };
-
+  /**
+   * A link's preview for the link-preview API: each field composed from the sealed page (the
+   * browser reads them); the domain alone when the page can't be read.
+   */
+  async fetchMetadata(url: string, workspaceId: string): Promise<LinkMetadata> {
+    try {
+      const html = await this.fetchPage(url, workspaceId);
+      const built = await composeBatch(
+        PREVIEW_FIELDS.map(field => ({ template: linkPreviewTemplate, inputs: { html, url, field } })),
+        { workspaceId },
+      );
+      const metadata: ExternalLinkMetadata = { url };
+      PREVIEW_FIELDS.forEach((field, index) => {
+        const result = built[index];
+        if (result && !result.unchanged && hasText(result.value)) metadata[field] = result.value;
+      });
       return metadata;
     } catch (error: any) {
       logger.error(`Failed to fetch link preview for ${url}:`, error.message);
-
       // Return minimal metadata on error
-      return {
-        url,
-        title: this.extractDomainName(url),
-        siteName: this.extractDomainName(url),
-      };
+      const domain = UnreadableString.make(linkPreviewDomainName(url));
+      return { url, title: domain, siteName: domain };
     }
   }
 
@@ -180,175 +227,6 @@ export class LinkPreviewService {
     } catch {
       logger.warn(`Invalid LINK_PREVIEW_EGRESS_PROXY_URL; ignoring and connecting directly: ${raw}`);
       return undefined;
-    }
-  }
-
-  /**
-   * Extracts title from Open Graph, Twitter, or <title> tag
-   */
-  private extractTitle(root: any, url: string): string {
-    // Try Open Graph
-    const ogTitle = root
-      .querySelector('meta[property="og:title"]')
-      ?.getAttribute('content');
-    if (ogTitle) return ogTitle;
-
-    // Try Twitter Card
-    const twitterTitle = root
-      .querySelector('meta[name="twitter:title"]')
-      ?.getAttribute('content');
-    if (twitterTitle) return twitterTitle;
-
-    // Try <title> tag
-    const titleTag = root.querySelector('title')?.rawText;
-    if (titleTag) return titleTag.trim();
-
-    // Fallback to domain name
-    return this.extractDomainName(url);
-  }
-
-  /**
-   * Extracts description from meta tags
-   */
-  private extractDescription(root: any): string | undefined {
-    // Try Open Graph
-    const ogDesc = root
-      .querySelector('meta[property="og:description"]')
-      ?.getAttribute('content');
-    if (ogDesc) return ogDesc;
-
-    // Try Twitter Card
-    const twitterDesc = root
-      .querySelector('meta[name="twitter:description"]')
-      ?.getAttribute('content');
-    if (twitterDesc) return twitterDesc;
-
-    // Try standard meta description
-    const metaDesc = root
-      .querySelector('meta[name="description"]')
-      ?.getAttribute('content');
-    if (metaDesc) return metaDesc;
-
-    return undefined;
-  }
-
-  /**
-   * Extracts site name from Open Graph or URL
-   */
-  private extractSiteName(root: any, url: string): string {
-    // Try Open Graph
-    const ogSiteName = root
-      .querySelector('meta[property="og:site_name"]')
-      ?.getAttribute('content');
-    if (ogSiteName) return ogSiteName;
-
-    // Fallback to domain name
-    return this.extractDomainName(url);
-  }
-
-  /**
-   * Extracts preview image from Open Graph or Twitter Card
-   */
-  private extractImage(root: any, url: string): string | undefined {
-    // Try Open Graph (most common)
-    const ogImage = root
-      .querySelector('meta[property="og:image"]')
-      ?.getAttribute('content');
-    if (ogImage && ogImage.trim()) {
-      return this.resolveUrl(ogImage.trim(), url);
-    }
-
-    // Try og:image:secure_url (HTTPS version)
-    const ogImageSecure = root
-      .querySelector('meta[property="og:image:secure_url"]')
-      ?.getAttribute('content');
-    if (ogImageSecure && ogImageSecure.trim()) {
-      return this.resolveUrl(ogImageSecure.trim(), url);
-    }
-
-    // Try Twitter Card large image
-    const twitterImageLarge = root
-      .querySelector('meta[name="twitter:image"]')
-      ?.getAttribute('content');
-    if (twitterImageLarge && twitterImageLarge.trim()) {
-      return this.resolveUrl(twitterImageLarge.trim(), url);
-    }
-
-    // Try twitter:image:src (alternative)
-    const twitterImageSrc = root
-      .querySelector('meta[name="twitter:image:src"]')
-      ?.getAttribute('content');
-    if (twitterImageSrc && twitterImageSrc.trim()) {
-      return this.resolveUrl(twitterImageSrc.trim(), url);
-    }
-
-    // Try finding first large image in the page as fallback
-    const firstImg = root.querySelector('img[src]');
-    if (firstImg) {
-      const imgSrc = firstImg.getAttribute('src');
-      if (imgSrc && imgSrc.trim()) {
-        return this.resolveUrl(imgSrc.trim(), url);
-      }
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Extracts favicon URL
-   */
-  private extractFavicon(root: any, url: string): string | undefined {
-    // Try various favicon link tags
-    const selectors = [
-      'link[rel="icon"]',
-      'link[rel="shortcut icon"]',
-      'link[rel="apple-touch-icon"]',
-    ];
-
-    for (const selector of selectors) {
-      const favicon = root.querySelector(selector)?.getAttribute('href');
-      if (favicon) {
-        return this.resolveUrl(favicon, url);
-      }
-    }
-
-    // Fallback to default /favicon.ico
-    try {
-      const parsedUrl = new URL(url);
-      return `${parsedUrl.protocol}//${parsedUrl.host}/favicon.ico`;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * Extracts domain name from URL
-   */
-  private extractDomainName(url: string): string {
-    try {
-      const parsed = new URL(url);
-      return parsed.hostname.replace(/^www\./, '');
-    } catch {
-      return url;
-    }
-  }
-
-  /**
-   * Resolves relative URLs to absolute URLs
-   */
-  private resolveUrl(relativeUrl: string, baseUrl: string): string {
-    try {
-      // If already absolute, return as-is
-      if (relativeUrl.startsWith('http://') || relativeUrl.startsWith('https://')) {
-        return relativeUrl;
-      }
-
-      // Resolve relative URL
-      const base = new URL(baseUrl);
-      const resolved = new URL(relativeUrl, base);
-      return resolved.toString();
-    } catch {
-      return relativeUrl;
     }
   }
 }
