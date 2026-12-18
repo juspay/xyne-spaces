@@ -55,6 +55,8 @@ export interface GoalLedger {
 type GoalSpec = LoopSpec<GoalLedger, Record<string, never>, RelooperDecision>;
 
 const runPayloadOf = (ledger: GoalLedger) => ledger.goal.runPayload as Record<string, unknown>;
+/** The data plane's next turn, with the goal's own limit (it lowers the loop's, plane/loops.rs). */
+const nextTurn = (ledger: GoalLedger, turn: GoalTurn["turn"]): GoalTurn => ({ turn, maxTurns: ledger.goal.maxTurns });
 const turnLine = (ledger: GoalLedger) => `${ledger.goal.turnCount}/${ledger.goal.maxTurns}`;
 
 async function terminate(ledger: GoalLedger, status: "done" | "failed", reason: string, replyToUser: string) {
@@ -91,7 +93,7 @@ export const goalLoop: GoalSpec = {
         return {
           output: {
             kind: "continue",
-            nextTurn: { turn: "goal-audit-fix" },
+            nextTurn: nextTurn(ledger, "goal-audit-fix"),
             runPayload: runPayloadOf(ledger),
             replyToUser: `_Turn ${turnLine(ledger)} — audit flagged issues, fixing_`,
           },
@@ -128,7 +130,7 @@ export const goalLoop: GoalSpec = {
         return {
           output: {
             kind: "continue",
-            nextTurn: { turn: "goal-audit" },
+            nextTurn: nextTurn(ledger, "goal-audit"),
             runPayload: runPayloadOf(ledger),
             replyToUser: `_Turn ${turnLine(ledger)} — judge says done, running audit pass_`,
           },
@@ -147,7 +149,7 @@ export const goalLoop: GoalSpec = {
       run: async (ledger) => ({
         output: {
           kind: "continue",
-          nextTurn: { turn: "goal-next", turnCount: ledger.goal.turnCount, maxTurns: ledger.goal.maxTurns },
+          nextTurn: nextTurn(ledger, "goal-next"),
           runPayload: runPayloadOf(ledger),
           replyToUser: `_Turn ${turnLine(ledger)} — ${ledger.verdict?.reason ?? ""}_`,
         },

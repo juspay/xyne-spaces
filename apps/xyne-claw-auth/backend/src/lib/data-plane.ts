@@ -103,13 +103,15 @@ type TaskMeta = z.infer<typeof TaskMeta>;
  * - a scheduled job's delegation (the job named here; the data plane looks up what its owner
  *   signed and checks the run's task and context);
  * - `continues`: a /goal loop turn after the first, inside a run the user approved with their
- *   device (that run's id, never a continuation's). It carries no task: the data plane writes the
- *   turn's text from its own template (`turn`), for the same user and conversation, within its
- *   time and count bounds. claw-auth only decides which turn comes next.
+ *   device (that run's id, never a continuation's). It carries no task, context or files: the data
+ *   plane writes the turn's text from its own template (`turn`), for the same user and
+ *   conversation, in the loop's order and within its time and count bounds
+ *   (plane/loops.rs). claw-auth only decides which turn comes next, and may lower the loop's turn
+ *   limit to the goal's own (`maxTurns`), never raise it.
  */
 export const GoalTurnKind = z.enum(["goal-next", "goal-audit", "goal-audit-fix"]);
 export type GoalTurnKind = z.infer<typeof GoalTurnKind>;
-const GoalTurn = z.object({ turn: GoalTurnKind, turnCount: z.number().int().optional(), maxTurns: z.number().int().optional() });
+const GoalTurn = z.object({ turn: GoalTurnKind, maxTurns: z.number().int().positive().optional() });
 export type GoalTurn = z.infer<typeof GoalTurn>;
 const RunApproval = z.union([
   z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional(), spacesAgent: z.string().optional() }),
@@ -478,9 +480,10 @@ export interface DataPlaneRun {
 export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<DataPlaneRun> {
   if (!input.scopeToken) throw new DataPlaneError(503, "no scope token for the run (CLAW_ENCRYPTION_URL and CLAW_SERVICE_PRIVATE_KEY are required)");
   const { transit } = input;
-  const context = input.context?.trim() ? input.context : undefined;
   // A /goal continuation and a card click carry no task: the data plane writes it (RunApproval).
+  // A continuation carries no context or files either: it reads the conversation it continues.
   const continuation = !!input.approval && "continues" in input.approval;
+  const context = !continuation && input.context?.trim() ? input.context : undefined;
   const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
   const start = runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
@@ -490,7 +493,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     {
       ...(continuation || cardClick ? {} : { task: start.task }),
       ...(context ? { context } : {}),
-      ...(input.files?.length ? { files: input.files } : {}),
+      ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
       ...(input.client ? { client: input.client } : {}),
       // None for a run the agent owns (lib/agent-owned-run.ts): no person to approve it.
