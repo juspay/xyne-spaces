@@ -1,4 +1,4 @@
-import { type ILogger } from '@xyne/vespa-ts';
+import type { ILogger } from '../dependencies';
 import { Agent } from 'undici';
 import pLimit from 'p-limit';
 import { consoleLogger, getErrorMessage } from '../utils';

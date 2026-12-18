@@ -1,12 +1,3 @@
-import {
-  YqlBuilder,
-  and,
-  contains,
-  lessThan,
-  type ILogger,
-  type VespaConfig,
-  type VespaDependencies,
-} from '@xyne/vespa-ts';
 import type vespaClient from '../client';
 import {
   channelSchema,
@@ -16,8 +7,9 @@ import {
   type VespaSearchResponse,
 } from '../types';
 import VespaClient from '../client/vespaClient';
+import type { ILogger, VespaDependencies } from '../dependencies';
 import { getErrorMessage } from '../utils';
-import { ErrorPerformingSearch } from '../error';
+import { VespaQueryParams } from '../utils/YqlBuilder';
 
 export interface ChannelThreadMessage {
   id: string;
@@ -55,33 +47,30 @@ const MESSAGE_PAGE = 400;
 
 export class ChannelService {
   private logger: ILogger;
-  private config: VespaConfig;
   private vespa: vespaClient;
   constructor(vespaClient: VespaClient, dependencies: VespaDependencies) {
     this.logger = dependencies.logger.child({ module: 'vespa' });
-    this.config = dependencies.config;
     // Initialize Vespa clients
     this.vespa = vespaClient;
   }
 
+  /** An unranked search; values go in `params` as bound parameters, never into the YQL text. */
+  private unranked(yql: string, params: VespaQueryParams, hits: number): Promise<VespaSearchResponse> {
+    return this.vespa.search<VespaSearchResponse>({
+      yql,
+      ...params.toRequestProperties(),
+      hits,
+      'ranking.profile': 'unranked',
+    });
+  }
+
   getChannelParticipants = async (channelId: string, userId: string): Promise<string[]> => {
     try {
-      const yql = YqlBuilder.create({
-        userId,
-        requirePermissions: true,
-        sources: [channelSchema],
-      })
-        .select('permissions')
-        .from(channelSchema)
-        .where(contains('docId', channelId))
-        .build();
-      const payload = {
-        yql,
-        hits: 1,
-        'ranking.profile': 'unranked',
-      };
-
-      const response = await this.vespa.search<VespaSearchResponse>(payload);
+      const params = new VespaQueryParams();
+      const yql =
+        `select permissions from sources ${channelSchema} where docId contains ${params.bind('docId', channelId)}` +
+        ` and permissions contains ${params.bind('permissions', userId)}`;
+      const response = await this.unranked(yql, params, 1);
       const fields = response.root?.children?.[0]?.fields as { permissions?: string[] } | undefined;
       return fields?.permissions ?? [];
     } catch (error) {
@@ -101,20 +90,9 @@ export class ChannelService {
    */
   getChannelTypeDefs = async (channelId: string): Promise<ChannelEntityType[]> => {
     try {
-      const yql = YqlBuilder.create({
-        requirePermissions: false,
-        sources: [channelSchema],
-      })
-        .select('entityTypeDefs')
-        .from(channelSchema)
-        .where(contains('docId', channelId))
-        .build();
-
-      const res = await this.vespa.search<VespaSearchResponse>({
-        yql,
-        hits: 1,
-        'ranking.profile': 'unranked',
-      });
+      const params = new VespaQueryParams();
+      const yql = `select entityTypeDefs from sources ${channelSchema} where docId contains ${params.bind('docId', channelId)}`;
+      const res = await this.unranked(yql, params, 1);
       const fields = res.root?.children?.[0]?.fields as { entityTypeDefs?: unknown } | undefined;
       const raw = fields?.entityTypeDefs;
       if (typeof raw !== 'string' || !raw) return [];
@@ -146,27 +124,12 @@ export class ChannelService {
 
     try {
       for (;;) {
-        const yql = YqlBuilder.create({
-          requirePermissions: false,
-          sources: [messageSchema],
-        })
-          .select(['docId', 'text', 'threadId', 'userId', 'createdAtTimestamp'])
-          .from(messageSchema)
-          .where(
-            and([
-              contains('threadId', threadId),
-              contains('messageType', 'USER'),
-              lessThan('createdAtTimestamp', before),
-            ]),
-          )
-          .orderBy('createdAtTimestamp', 'desc')
-          .build();
-
-        const res = await this.vespa.search<VespaSearchResponse>({
-          yql,
-          hits: MESSAGE_PAGE,
-          'ranking.profile': 'unranked',
-        });
+        const params = new VespaQueryParams();
+        const yql =
+          `select docId, text, threadId, userId, createdAtTimestamp from sources ${messageSchema}` +
+          ` where threadId contains ${params.bind('threadId', threadId)} and messageType contains "USER"` +
+          ` and createdAtTimestamp < ${before} order by createdAtTimestamp desc`;
+        const res = await this.unranked(yql, params, MESSAGE_PAGE);
 
         const hits = res.root?.children ?? [];
         if (hits.length === 0) break;
@@ -206,20 +169,11 @@ export class ChannelService {
    */
   getThreadTicket = async (threadId: string): Promise<ChannelTicket | null> => {
     try {
-      const yql = YqlBuilder.create({
-        requirePermissions: false,
-        sources: [ticketSchema],
-      })
-        .select(['docId', 'title', 'description_clean', 'description', 'threadId'])
-        .from(ticketSchema)
-        .where(contains('threadId', threadId))
-        .build();
-
-      const res = await this.vespa.search<VespaSearchResponse>({
-        yql,
-        hits: 1,
-        'ranking.profile': 'unranked',
-      });
+      const params = new VespaQueryParams();
+      const yql =
+        `select docId, title, description_clean, description, threadId from sources ${ticketSchema}` +
+        ` where threadId contains ${params.bind('threadId', threadId)}`;
+      const res = await this.unranked(yql, params, 1);
       const hit = res.root?.children?.[0];
       if (!hit) return null;
       const f = hit.fields as unknown as Record<string, unknown>;
@@ -250,20 +204,9 @@ export class ChannelService {
    */
   getThreadMails = async (threadId: string): Promise<ChannelThreadMail[]> => {
     try {
-      const yql = YqlBuilder.create({
-        requirePermissions: false,
-        sources: [mailSchema],
-      })
-        .select(['docId', 'subject', 'chunks', 'timestamp'])
-        .from(mailSchema)
-        .where(contains('threadId', threadId))
-        .build();
-
-      const res = await this.vespa.search<VespaSearchResponse>({
-        yql,
-        hits: 400,
-        'ranking.profile': 'unranked',
-      });
+      const params = new VespaQueryParams();
+      const yql = `select docId, subject, chunks, timestamp from sources ${mailSchema} where threadId contains ${params.bind('threadId', threadId)}`;
+      const res = await this.unranked(yql, params, 400);
 
       const out: ChannelThreadMail[] = [];
       for (const hit of res.root?.children ?? []) {
@@ -282,37 +225,6 @@ export class ChannelService {
         `Error fetching mails for thread ${threadId}: ${getErrorMessage(error)}`,
       );
       return [];
-    }
-  };
-
-  searchChannels = async (query: string) => {
-    try {
-      const yql = YqlBuilder.create({
-        userId: 'user-003',
-        requirePermissions: true,
-        sources: ['chat_container'],
-        targetHits: this.config.page || 10,
-      })
-        .whereTrue()
-        .from('chat_container')
-        .build();
-      const payload = {
-        yql,
-        hits: 10,
-        'ranking.profile': 'unranked',
-      };
-
-      return this.vespa.search<VespaSearchResponse>(payload).catch((error) => {
-        throw new ErrorPerformingSearch({
-          cause: error as Error,
-          sources: 'chat_container',
-        });
-      });
-    } catch (error) {
-      this.logger.error(
-        `Error searching channels with query "${query}": ${getErrorMessage(error)}`,
-      );
-      throw error;
     }
   };
 }

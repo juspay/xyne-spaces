@@ -1,7 +1,6 @@
 import { logger } from '@/utils/logger';
 import {NAMESPACE} from '@/vespa/vespaConfig';
 import {channelSchema, projectSchema} from '@/vespa/src/types';
-import { chatContainerSchema } from '@xyne/vespa-ts/types';
 import { convert } from 'html-to-text';
 import { ChannelScopeType } from '@xyne/shared';
 
@@ -334,7 +333,7 @@ export function transformTicketToVespa(
     docType: 'ticket',
     convId: ticket.conversationId || '',
     userGroupId: ticket.userGroupId || '',
-    channelRef: `id:${NAMESPACE}:${chatContainerSchema}::${ticket.channelId}`,
+    channelRef: `id:${NAMESPACE}:${channelSchema}::${ticket.channelId}`,
     projectRef:  `id:${NAMESPACE}:${projectSchema}::${ticket.projectId}`,
     threadId: ticket.conversationId || '',
     status: ticket.statusV2.toLowerCase(),

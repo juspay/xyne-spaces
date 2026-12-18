@@ -1,4 +1,4 @@
-import type { ILogger } from '@xyne/vespa-ts';
+import type { ILogger } from '../dependencies';
 import {logger} from '@/utils/logger';
 
 // Re-export time keyword parser utilities

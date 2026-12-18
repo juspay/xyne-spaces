@@ -1,4 +1,4 @@
-import { type ILogger, type VespaConfig, type VespaDependencies } from '@xyne/vespa-ts';
+import type { ILogger, VespaConfig, VespaDependencies } from '../dependencies';
 import type vespaClient from '../client';
 import {
   channelSchema,

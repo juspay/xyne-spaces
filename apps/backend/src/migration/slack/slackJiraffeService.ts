@@ -25,7 +25,7 @@ import {
   type SlackReply,
   type SlackMessage,
 } from './utils/extractConversation';
-import { ticketSchema } from '@xyne/vespa-ts';
+import { ticketSchema } from '@/vespa/src/types';
 import { NAMESPACE } from '../../vespa/vespaConfig';
 import { vespaBackfillQueue } from '../../queues/vespaQueue';
 import { syncConversationTicketMdFromPrismaTicket } from '../../utils/ticketMd';

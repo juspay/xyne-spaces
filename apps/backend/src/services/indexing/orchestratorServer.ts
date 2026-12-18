@@ -1,5 +1,5 @@
 import type { Server } from 'node:http';
-import { createDefaultConfig } from '@xyne/vespa-ts';
+import { createDefaultConfig } from '@/vespa/src/dependencies';
 import {
   buildDocument,
   serveOrchestrator,

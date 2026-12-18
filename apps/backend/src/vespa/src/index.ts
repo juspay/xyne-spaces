@@ -1,4 +1,4 @@
-import { createDefaultConfig, type VespaDependencies } from '@xyne/vespa-ts';
+import { createDefaultConfig, type VespaDependencies } from './dependencies';
 import { ChannelService } from './services/channelService';
 import { CRUDService } from './services/crudService';
 import { SearchService } from './services/searchService';

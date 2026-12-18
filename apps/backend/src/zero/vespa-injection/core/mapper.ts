@@ -2,7 +2,7 @@ import { readCanvasContent } from '@/utils/canvasContentWriter';
 import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 import { extractMentionsFromContent } from '@/utils/mentionUtils';
 import { extractChannelMentions, extractGroupMentions } from '@/utils/mentionParser';
-import { appSchema, callSchema, channelSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument, samTranscriptSchema } from '@/vespa/src/types';
+import { appSchema, callSchema, channelSchema, fileSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument, samTranscriptSchema } from '@/vespa/src/types';
 import type { InsertValue } from '@rocicorp/zero';
 import {
   CallType,
@@ -41,7 +41,6 @@ import { extractLinksFromContent } from '@/utils/urlUtils';
 import { messageSignalService } from '@/services/personalization';
 import { logger } from '@/utils/logger';
 import { RCAWithRelations, ReleaseRepository } from '@/database/repositories/releaseRepository';
-import { fileSchema } from '@xyne/vespa-ts';
 import { config } from '@/config/env';
 import { TextStrategy } from '../strategies/TextStrategy';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
