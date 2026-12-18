@@ -44,11 +44,44 @@ describe("backendClient", () => {
     await expect(client.livekitCredentials()).rejects.toThrow(/not end-to-end encrypted/);
   });
 
-  it("does not retry a 4xx", async () => {
-    const fetchImpl = vi.fn(async () => json(403, { error: "not yours" }));
+  it("does not retry a 4xx other than 403", async () => {
+    const fetchImpl = vi.fn(async () => json(400, { error: "Validation error" }));
     const client = backendClient(config, session, fetchImpl as unknown as typeof fetch);
-    await expect(client.reportStatus({ status: "joining" })).rejects.toMatchObject({ status: 403 });
+    await expect(client.reportStatus({ status: "joining" })).rejects.toMatchObject({ status: 400 });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a 403 for a few seconds: the answering backend may not know the session yet", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi
+        .fn()
+        .mockResolvedValueOnce(json(403, { error: "forbidden" }))
+        .mockResolvedValueOnce(json(403, { error: "forbidden" }))
+        .mockResolvedValueOnce(json(200, { ok: true }));
+      const client = backendClient(config, session, fetchImpl as unknown as typeof fetch);
+      const done = client.reportStatus({ status: "joining" });
+      await vi.runAllTimersAsync();
+      await expect(done).resolves.toBeUndefined();
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up on a 403 that doesn't clear", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi.fn(async () => json(403, { error: "forbidden" }));
+      const client = backendClient(config, session, fetchImpl as unknown as typeof fetch);
+      const done = client.reportStatus({ status: "joining" });
+      const settled = expect(done).rejects.toMatchObject({ status: 403 });
+      await vi.runAllTimersAsync();
+      await settled;
+      expect(fetchImpl).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("retries server errors and network failures", async () => {

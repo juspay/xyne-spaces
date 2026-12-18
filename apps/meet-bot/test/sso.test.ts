@@ -14,6 +14,7 @@ import {
   isSignInUrl,
   parseAuthnRequest,
   type SsoConfig,
+  stuckOn,
 } from "../src/sso.js";
 
 function hasOpenssl(): boolean {
@@ -215,5 +216,20 @@ describe("autoPostPage", () => {
     expect(html).toContain(`action="${ACS}"`);
     expect(html).toContain('name="SAMLResponse" value="UkVTUE9OU0U="');
     expect(html).toContain('name="RelayState" value="state&quot;&amp;"');
+  });
+});
+
+describe("stuckOn", () => {
+  it("names the load that failed when Chrome shows its own error page", () => {
+    expect(
+      stuckOn({ url: "chrome-error://chromewebdata/" }, { url: "https://accounts.google.co.in/accounts/SetSID", error: "net::ERR_TUNNEL_CONNECTION_FAILED" }),
+    ).toBe("Chrome could not load https://accounts.google.co.in/accounts/SetSID (net::ERR_TUNNEL_CONNECTION_FAILED)");
+    expect(stuckOn({ url: "chrome-error://chromewebdata/" }, null)).toMatch(/error page/);
+  });
+
+  it("names Google's screen by its heading", () => {
+    expect(stuckOn({ url: "https://accounts.google.com/speedbump/x", heading: "Welcome to your new account" }, null)).toBe(
+      'stuck on https://accounts.google.com/speedbump/x ("Welcome to your new account")',
+    );
   });
 });

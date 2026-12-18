@@ -1,8 +1,16 @@
 import { type CallKeyAnswer, type TransitKey, oneTimeKey, openCallKey } from "./callKey.js";
+import { log } from "./log.js";
 import type { Speaker } from "./meetPage.js";
 import type { LivekitCredentials, SessionBackend, StatusEvent } from "./session.js";
 
 const ATTEMPTS = 3;
+/**
+ * A 403 right after the session starts is usually the backend not knowing the session
+ * yet: the backend that started it is not always the one that answers, and the other
+ * one sees the session a second or so later (database replication). So a 403 gets a
+ * few more tries, about 10 s in all; any other 4xx is final.
+ */
+const FORBIDDEN_ATTEMPTS = 5;
 const TIMEOUT_MS = 20_000;
 
 export class BackendError extends Error {
@@ -36,6 +44,7 @@ export function backendClient(
   async function post<T>(path: string, body: unknown): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       let response: Response | null = null;
+      const started = Date.now();
       try {
         response = await fetchImpl(`${base}${path}`, {
           method: "POST",
@@ -49,13 +58,20 @@ export function backendClient(
         });
       } catch (error) {
         // Network error or timeout: worth another try.
+        log.warn("backend_call_failed", { sessionId: session.sessionId, path, attempt, ms: Date.now() - started, error: String(error) });
         if (attempt >= ATTEMPTS) throw error;
       }
       if (response) {
         const parsed = (await response.json().catch(() => ({}))) as T & { error?: string };
-        if (response.ok) return parsed;
-        // 4xx won't get better on retry.
-        if (response.status < 500 || attempt >= ATTEMPTS) {
+        // Path, status and timing only: never the request or response body.
+        const call = { sessionId: session.sessionId, path, status: response.status, attempt, ms: Date.now() - started };
+        if (response.ok) {
+          log.info("backend_call", call);
+          return parsed;
+        }
+        const retryable = response.status >= 500 ? attempt < ATTEMPTS : response.status === 403 && attempt < FORBIDDEN_ATTEMPTS;
+        log.warn("backend_call", { ...call, error: parsed.error, retrying: retryable });
+        if (!retryable) {
           throw new BackendError(response.status, `${path} refused (HTTP ${response.status}${parsed.error ? `: ${parsed.error}` : ""})`);
         }
       }

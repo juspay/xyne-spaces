@@ -123,3 +123,26 @@ profile).
 The key pair lives in `apps/meet-bot/sso/` (git-ignored). Only the certificate goes to
 Google. Whoever holds `idp-key.pem` can sign in as the bot: production will sign with
 a non-exportable Cloud KMS key instead.
+
+## Following a session in the logs
+
+Every line is JSON with an `event` and, for a session, its `sessionId`: filter on the
+`sessionId` from `session_started` to see one meeting end to end. In order:
+
+| Step | Events |
+|---|---|
+| Request | `session_started` (meeting code), `request_refused` (401/409/503: wrong key, already running, at capacity) |
+| Each status report | `session_status`, then `backend_call` (path, HTTP status, attempt, ms) or `status_report_failed` |
+| Steps | `session_step` with `step` (`browser_launch`, `sso_sign_in`, `open_meeting`, `join`, `waiting_room`, `start_streaming`, `in_call`, `leaving`) and `elapsedMs` |
+| Chrome | `browser_launched` (version, sandbox, proxy, ms), `browser_disconnected`, `page_crashed` |
+| Every page | `page_navigated` (URL), `page_load_failed` (URL and Chrome's error, e.g. `net::ERR_TUNNEL_CONNECTION_FAILED`), `page_http_error` |
+| Google sign-in | `sso_page` (each screen: URL, heading, buttons), `sso_action` (`filled_email`, `clicked_next`, `clicked_interstitial`), `sso_assertion_issued`, `sso_request_rejected`, `sso_signed_in` |
+| Joining | `meet_state` (phase `join` or `waiting_room`: flags and participant count), `meet_dialog_dismissed`, `meet_join_clicked` |
+| In the call | `livekit_publishing`, `speaker_joined_transcript` (a count), `meeting_state` (on change), `audio_stats` (each minute: audio chunks and seconds captured) |
+| End | `session_failed` (reason, the `step` it failed in, full message), `session_finished` (status, reason, duration) |
+
+What is never logged: query strings (they carry SAML messages and Google's sign-in
+state) and the SSO profile's id (URLs go through `safeUrl` in `src/pageTrace.ts`),
+keys, tokens, cookies, request or response bodies, participants' names, the meeting's
+audio, chat or transcript, and page text other than a Google sign-in screen's heading and buttons.
+A failed session's message goes to the backend cut to 1,000 characters; the log keeps it whole.
