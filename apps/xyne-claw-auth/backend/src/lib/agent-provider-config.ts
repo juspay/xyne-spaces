@@ -1,9 +1,7 @@
 import { agentProviderCredentialsRepository, sharedProviderCredentialRepository, userProviderCredentialsRepository } from "../repositories/index.js";
 import { errMsg } from "./errors.js";
 import type { CredentialScope } from "./provider-credential-scope.js";
-import { CredentialFacts, labelCredential } from "./data-plane.js";
-import { credentialKind } from "./providers.js";
-import { writeSealed } from "./model-credential-rows.js";
+import { CredentialFacts } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 import { effectiveLlmEndpoint, isLlmEndpointApproved } from "./llm-endpoints.js";
 
@@ -174,21 +172,13 @@ export type CredRow = {
 
 
 /**
- * The row's facts. A row sealed before kinds has none: the data plane labels it with its kind once
- * (re-sealed, with its facts) and the row keeps both. Never opens the key here.
+ * The row's facts, as the data plane gave them when the key was saved (`{}` for a kind with none).
+ * A row sealed before kinds has no facts column at all: the data plane refuses its key
+ * (credential-has-no-kind) until it is saved again, so it is not offered to a run.
  */
-async function factsOf(provider: string, row: CredRow): Promise<CredentialFacts> {
-  const stored = CredentialFacts.safeParse(row.facts);
-  if (stored.success) return stored.data;
-  const scope = row.vaultScope;
-  try {
-    const sealed = await labelCredential({ orgId: scope.org, userId: scope.user }, scope, credentialKind(provider, row.authType));
-    await writeSealed(scope, sealed);
-    return sealed.facts;
-  } catch (err) {
-    log.warn(`Could not label the stored ${provider} credential with its kind`, { path: scope.path, error: errMsg(err) });
-    return {};
-  }
+function factsOf(row: CredRow): CredentialFacts | null {
+  if (row.facts == null) return null;
+  return CredentialFacts.safeParse(row.facts).data ?? {};
 }
 
 /**
@@ -206,8 +196,12 @@ export async function buildProviderConfig(provider: string, row: CredRow): Promi
     log.warn(`Skipping ${provider} credential: its LLM endpoint is not approved`, { endpoint });
     return null;
   }
+  const facts = factsOf(row);
+  if (!facts) {
+    log.warn(`Skipping ${provider} credential: saved before credential kinds, save the key again`, { path: row.vaultScope.path });
+    return null;
+  }
   try {
-    const facts = await factsOf(provider, row);
     // Keep in sync with defaultModelForProvider() in services/providerCredentials.ts,
     // which documents the measured ok-rates behind these choices. A stale id here
     // fails silently — ~300ms error, read as an empty completion, fallback to

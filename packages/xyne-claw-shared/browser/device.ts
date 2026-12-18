@@ -38,7 +38,8 @@ const RECHECK_MS = 10 * 60 * 1000;
 
 type DeviceOp =
   | "challenge" | "register" | "approve" | "list" | "revoke" | "delegate"
-  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change";
+  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
+  | "llm-endpoints" | "llm-endpoints-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
@@ -58,7 +59,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * the nonce, one per line. Computed here from this browser's own values: a device key or admin
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
-type BoundPurpose = "approve" | "admin" | "org-admin" | "agent-grant";
+type BoundPurpose = "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
   const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
@@ -336,6 +337,7 @@ export const AgentGrantList = z.object({
 
 /** An org's admins, as the data plane keeps them (claw-auth's roles don't count). */
 export const OrgAdminList = z.object({ admins: z.array(z.object({ user: z.string(), addedBy: z.string(), addedAt: z.number() })) });
+export const LlmEndpointList = z.object({ endpoints: z.array(z.object({ origin: z.string(), approvedBy: z.string(), approvedAt: z.number() })) });
 
 /**
  * claw-auth's /devices at `baseUrl` (or a proxy of it); `vouch` asks Spaces for a first passkey.
@@ -375,6 +377,18 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const action = `org-admin-${change}`;
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
       return api("admins-change", { action, target, ...proof }, OrgAdminList);
+    },
+    /** The custom LLM endpoints the user's org's admins approved. */
+    llmEndpoints: () => api("llm-endpoints", {}, LlmEndpointList),
+    /**
+     * Add or remove `origin` (https://host) as a custom LLM endpoint of `org`, the user's org, with
+     * the user's passkey; they must be an admin. The passkey signs `org`, the change and `origin`.
+     * Returns the org's endpoints after it.
+     */
+    changeLlmEndpoint: async (user: User, org: string, change: "add" | "remove", origin: string) => {
+      const action = `llm-endpoint-${change}`;
+      const proof = await passkeyProof(api, user, vouch, "llm-endpoint", { action, origin }, [org, action, origin]);
+      return api("llm-endpoints-change", { action, origin, ...proof }, LlmEndpointList);
     },
     revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
       await api("revoke", target, z.unknown());

@@ -3655,6 +3655,22 @@ export async function accessRequests(userId: string): Promise<AccessRequests> {
 export async function changeAgentGrants(userId: string, orgId: string, change: "add" | "remove", agentId: string, grants: AgentGrant[]) {
   return devices.changeAgentGrants(currentPasskeyAccount(userId), orgId, change, agentId, grants);
 }
+/**
+ * The org's custom LLM endpoints for an admin: origins its saved credentials point at, not approved
+ * yet (backend admin /llm-endpoints), and those the data plane sends to (approved with a passkey).
+ */
+export async function llmEndpoints(userId: string): Promise<{ pending: string[]; approved: string[] }> {
+  const [saved, listed] = await Promise.all([
+    request<{ success: boolean; data: { pending: string[] } }>(`${AUTH_API_URL}/api/v1/admin/llm-endpoints`, { headers: { "x-user-id": userId } }),
+    devices.llmEndpoints(),
+  ]);
+  return { pending: saved.data.pending, approved: listed.endpoints.map((e) => e.origin) };
+}
+
+/** Approve or remove a custom LLM endpoint with the admin's passkey, at the data plane, which decides. */
+export async function changeLlmEndpoint(userId: string, orgId: string, origin: string, approve: boolean): Promise<void> {
+  await devices.changeLlmEndpoint(currentPasskeyAccount(userId), orgId, approve ? "add" : "remove", origin);
+}
 export const revokeDevice = devices.revoke;
 /** Approve this browser with the user's passkey (registers one the first time). From a click. */
 export async function approveThisBrowser(userId: string): Promise<void> {

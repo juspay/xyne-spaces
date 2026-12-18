@@ -53,7 +53,7 @@ import {
 import { getRequesterAliases, matchesAuthenticatedUserId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { buildAvailableToolsCatalog } from "./tools.js";
 import { validateAgentModelConfig, validateAwakeningConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
@@ -4355,14 +4355,7 @@ router.post(
       // and the key is not sent there (no verification) until it is approved (lib/llm-endpoints.ts).
       let endpointStatus: LlmEndpointStatus = "approved";
       if (baseUrl) {
-        endpointStatus = await requestLlmEndpoint(
-          agent.orgId,
-          provider,
-          baseUrl,
-          authType ?? existing?.authType,
-          requesterId ?? "",
-          requesterId ? await isOrgAdmin(requesterId, agent.orgId) : false,
-        );
+        endpointStatus = await llmEndpointStatus(agent.orgId, provider, baseUrl, authType ?? existing?.authType);
         if (endpointStatus === "rejected") {
           res.status(400).json({ success: false, error: "An org admin rejected this LLM endpoint" });
           return;
