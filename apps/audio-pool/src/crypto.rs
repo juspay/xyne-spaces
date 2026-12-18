@@ -177,13 +177,8 @@ pub fn open(key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
 /// LiveKit's frame key for a shared key string, as every client derives it:
 /// PBKDF2-HMAC-SHA256(key, "LKFrameEncryptionKey", 100 000) → AES-128-GCM.
 pub fn frame_cipher(call_key: &str) -> Aes128Gcm {
-    let mut key = [0u8; 16];
-    pbkdf2::pbkdf2_hmac::<Sha256>(
-        call_key.as_bytes(),
-        b"LKFrameEncryptionKey",
-        100_000,
-        &mut key,
-    );
+    let salt = b"LKFrameEncryptionKey";
+    let key = pbkdf2::pbkdf2_hmac_array::<Sha256, 16>(call_key.as_bytes(), salt, 100_000);
     Aes128Gcm::new(&key.into())
 }
 
