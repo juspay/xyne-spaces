@@ -114,6 +114,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   chosenId: g => extractChosenId(g.raw),
   tagPicks: g => extractTagPicks(g.raw),
   ticketTitleReply: g => extractTicketTitleReply(g.raw),
+  resourceName: g => extractResourceName(g.raw),
 };
 
 /**
@@ -602,6 +603,19 @@ const MAX_URL_LENGTH = 2048;
 export function extractExternalId(raw: string): string | null {
   const value = raw.trim();
   return EXTERNAL_ID.test(value) ? value : null;
+}
+
+const RESOURCE_NAME = /^[A-Za-z0-9._:@\-/]{1,512}$/;
+
+/**
+ * The value when it is an identifier that may hold `/` (a repository, a branch, a Google resource
+ * name): letters, numerals and `. _ : @ - /`, at most 512, with no empty, `.` or `..` part and no
+ * `/` at either end. Null otherwise.
+ */
+export function extractResourceName(raw: string): string | null {
+  const value = raw.trim();
+  if (!RESOURCE_NAME.test(value)) return null;
+  return value.split('/').every((part) => part !== '' && part !== '.' && part !== '..') ? value : null;
 }
 
 /** Microsoft Graph ids are base64 (`+`, `/`, `=`); RFC 5322 message ids are `<…@…>`. No spaces, no other punctuation. */

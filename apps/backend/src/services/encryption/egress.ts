@@ -127,9 +127,17 @@ export interface ExternalRequest {
   operation: string;
 }
 
+/**
+ * Answer headers the backend may read (the gateway returns only these, in plain text): how to call
+ * again (paging, rate limits, retry) and the user a token belongs to.
+ */
+export const SAFE_ANSWER_HEADERS = ['link', 'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'x-ratelimit-used', 'x-ausername'] as const;
+
 export interface ExternalResponse {
   status: number;
   body: unknown;
+  /** The answer's SAFE_ANSWER_HEADERS it carried, lower-cased. */
+  headers?: Record<string, string>;
   /** True when the request went through the gateway. */
   viaGateway: boolean;
 }
@@ -181,8 +189,12 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       logger.warn('[egress] gateway refused the request', { operation: request.operation, target: target.type, status: response.status });
       throw new Error(`Egress gateway refused ${request.operation} (${target.type}) with status ${response.status}: ${text.slice(0, 200)}`);
     }
-    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown };
-    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true };
+    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
+    const headers = safeHeaders((name) => {
+      const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
+      return typeof value === 'string' ? value : null;
+    });
+    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
   }
 
   const method = request.direct.method ?? 'POST';
@@ -202,5 +214,15 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
   } catch {
     // Not JSON: returned as text.
   }
-  return { status: response.status, body: parsed, viaGateway: false };
+  const headers = safeHeaders((name) => response.headers.get(name));
+  return { status: response.status, body: parsed, viaGateway: false, ...(headers ? { headers } : {}) };
+}
+
+/** The SAFE_ANSWER_HEADERS `get` finds, or undefined when none: the same list either way out. */
+function safeHeaders(get: (name: string) => string | null): Record<string, string> | undefined {
+  const found = SAFE_ANSWER_HEADERS.flatMap((name) => {
+    const value = get(name);
+    return typeof value === 'string' && value.length <= 2048 ? [[name, value] as const] : [];
+  });
+  return found.length > 0 ? Object.fromEntries(found) : undefined;
 }

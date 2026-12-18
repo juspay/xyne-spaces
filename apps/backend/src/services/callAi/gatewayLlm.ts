@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
-import { chatMessages, externalBody, type ExternalResponse, type UnreadableChatMessage, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
+import { chatMessages, externalBody, sendExternal, type ExternalRequest, type ExternalResponse, type UnreadableChatMessage, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { holdsUnreadable } from '@/services/llm/unreadablePrompt';
@@ -348,6 +348,26 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
  * gateway off nothing is encrypted, and the same extractors run here on the answer as it came.
  * Only the contract's fields are passed on; anything else in the answer is never read.
  */
+/**
+ * One request out (sendExternal), and its answer's facts (GATEWAY_ANSWERS[answer]) when it is a 2xx.
+ * `wrap` turns an answer the contract cannot name (a list) into the contract's object. Through the
+ * gateway the facts are read under `workspaceId`'s keys, so it is required then.
+ */
+export async function sendExternalForFacts(
+  request: ExternalRequest,
+  answer: GatewayAnswerName | null,
+  workspaceId: string | undefined,
+  wrap?: (body: unknown) => unknown,
+): Promise<{ response: ExternalResponse; facts: Record<string, FieldFacts> }> {
+  const response = await sendExternal(request);
+  if (!answer || response.status < 200 || response.status >= 300) return { response, facts: {} };
+  if (response.viaGateway && !workspaceId) {
+    throw new Error(`${request.operation}: a gateway answer is read under a workspace's keys (workspaceId)`);
+  }
+  const body = wrap ? wrap(response.body) : response.body;
+  return { response, facts: await gatewayAnswerFacts(answer, { ...response, body }, workspaceId ?? '') };
+}
+
 export async function gatewayAnswerFacts(
   name: GatewayAnswerName,
   response: ExternalResponse,

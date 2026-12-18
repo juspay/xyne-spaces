@@ -99,6 +99,84 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
+  // ── GitHub REST (SDLC, PR validation, release): names and ids as facts; numbers and booleans are read as they are ──
+  /** `GET /user`: the login (the commit author name and noreply email use it, with the numeric `id`). */
+  githubUser: {
+    path: '/internal/gateway-answers/github-user',
+    contract: defineRequestContract({
+      schema: z.object({ login: unreadableString().optional() }),
+      sourceToDerived: { login: { resourceName: derive.resourceName } },
+    }),
+  },
+  /** `GET /user/repos` (a list, sent as `{ repos }`): each repository's name and owner. */
+  githubRepos: {
+    path: '/internal/gateway-answers/github-repos',
+    contract: defineRequestContract({
+      schema: z.object({
+        repos: z.array(z.object({ name: unreadableString().optional(), owner: z.object({ login: unreadableString().optional() }).optional() })),
+      }),
+      sourceToDerived: {
+        'repos[].name': { resourceName: derive.resourceName },
+        'repos[].owner.login': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET /repos/{owner}/{repo}`: its names, default branch and visibility. */
+  githubRepo: {
+    path: '/internal/gateway-answers/github-repo',
+    contract: defineRequestContract({
+      schema: z.object({
+        name: unreadableString().optional(),
+        full_name: unreadableString().optional(),
+        default_branch: unreadableString().optional(),
+        visibility: unreadableString().optional(),
+        owner: z.object({ login: unreadableString().optional() }).optional(),
+      }),
+      sourceToDerived: {
+        name: { resourceName: derive.resourceName },
+        full_name: { resourceName: derive.resourceName },
+        default_branch: { resourceName: derive.resourceName },
+        visibility: { externalId: derive.externalId },
+        'owner.login': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** A pull request (`POST` / `GET /repos/{owner}/{repo}/pulls[/{n}]`): its link, state and branches. */
+  githubPullRequest: {
+    path: '/internal/gateway-answers/github-pull-request',
+    contract: defineRequestContract({
+      schema: z.object({
+        html_url: unreadableString().optional(),
+        state: unreadableString().optional(),
+        merged_at: unreadableString().nullable().optional(),
+        head: z.object({ ref: unreadableString().optional() }).optional(),
+        base: z.object({ ref: unreadableString().optional() }).optional(),
+      }),
+      sourceToDerived: {
+        html_url: { httpsUrl: derive.httpsUrl },
+        state: { externalId: derive.externalId },
+        merged_at: { externalId: derive.externalId },
+        'head.ref': { resourceName: derive.resourceName },
+        'base.ref': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET /repos/{owner}/{repo}/git/ref/heads/{branch}`: the branch head's SHA. */
+  githubBranchRef: {
+    path: '/internal/gateway-answers/github-branch-ref',
+    contract: defineRequestContract({
+      schema: z.object({ object: z.object({ sha: unreadableString().optional() }).optional() }),
+      sourceToDerived: { 'object.sha': { externalId: derive.externalId } },
+    }),
+  },
+  /** `GET /repos/{owner}/{repo}/commits/{sha}/statuses` (a list, sent as `{ statuses }`): each context's hash. */
+  githubCommitStatuses: {
+    path: '/internal/gateway-answers/github-commit-statuses',
+    contract: defineRequestContract({
+      schema: z.object({ statuses: z.array(z.object({ context: unreadableString().optional() })) }),
+      sourceToDerived: { 'statuses[].context': { textHash: derive.textHash } },
+    }),
+  },
   /** An external bot's streamed (SSE) reply, as one text: stored sealed, its message built by compose (botStreamText). */
   botStreamReply: {
     path: '/internal/gateway-answers/bot-stream-reply',

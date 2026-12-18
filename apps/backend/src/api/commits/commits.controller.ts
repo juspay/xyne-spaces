@@ -83,9 +83,12 @@ export const testConnection = controller(api.commitsAnalyze.testConnection, { ch
     });
   }
   try {
+    const workspaceId = input.user?.workspaceId;
+    if (!workspaceId) throw new ContractError(401, { ok: false, message: 'User not authenticated' });
     const result = await testRepoConnection({
       repoUrl,
       vcsProvider,
+      workspaceId,
     });
     return result;
   } catch (e) {

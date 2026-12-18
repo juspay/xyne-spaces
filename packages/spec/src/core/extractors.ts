@@ -71,6 +71,7 @@ export const EXTRACTORS = [
   'chosenId',
   'tagPicks',
   'ticketTitleReply',
+  'resourceName',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -257,6 +258,12 @@ export interface ExtractorOutput {
    * when id-shaped. The title itself stays sealed (compose `replyJsonText`).
    */
   ticketTitleReply: { hasTitle: boolean; ticketType: string | null } | null;
+  /**
+   * An identifier that may hold `/`: a repository (`owner/repo`), a branch (`feature/x`), a Google
+   * resource name (`spaces/abc`). The value when it is letters, numerals and `. _ : @ - /` (at most
+   * 512, no empty, `.` or `..` part, no `/` at either end); null otherwise.
+   */
+  resourceName: string | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -413,6 +420,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   chosenId: z.string().nullable().optional(),
   tagPicks: z.array(z.object({ index: z.number(), category: z.string(), tag: z.string(), hasReason: z.boolean() })).nullable().optional(),
   ticketTitleReply: z.object({ hasTitle: z.boolean(), ticketType: z.string().nullable() }).nullable().optional(),
+  resourceName: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({
