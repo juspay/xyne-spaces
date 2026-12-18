@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
 
@@ -48,7 +49,13 @@ export const email = route('/email', {
     }),
   },
   /** The desk's email contacts, for the recipient picker (cached privately for 5 minutes). */
-  contacts: { method: 'GET', path: '/:channelId/contacts', params: channelId, response: z.object({ contacts: z.array(z.object({ name: z.string().nullable(), email: z.string() })) }) },
+  contacts: {
+    method: 'GET',
+    path: '/:channelId/contacts',
+    params: channelId,
+    // The name is sealed: it comes back from Google through the egress gateway, for the browser alone.
+    response: z.object({ contacts: z.array(z.object({ name: unreadableString().nullable(), email: z.string() })) }),
+  },
   /** Workspace people for the recipient picker, without a channel. */
   people: { method: 'GET', path: '/people', response: z.object({ senders: z.array(person), recipients: z.array(person) }) },
   /** Workspace people for the recipient picker, for one channel (members only). */

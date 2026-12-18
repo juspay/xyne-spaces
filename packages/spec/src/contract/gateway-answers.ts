@@ -54,6 +54,12 @@ const calendarEventSchema = z.object({
   }).optional(),
 });
 
+/** A People API person as the desk contacts list reads it: names and email addresses. */
+const peoplePersonSchema = z.object({
+  names: z.array(z.object({ displayName: unreadableString().optional() })).optional(),
+  emailAddresses: z.array(z.object({ value: unreadableString().optional() })).optional(),
+});
+
 export const GATEWAY_ANSWERS = {
   /** Google Calendar event insert / patch (`fields=id,htmlLink`). */
   googleCalendarEvent: {
@@ -316,6 +322,31 @@ export const GATEWAY_ANSWERS = {
     contract: defineRequestContract({
       schema: z.object({ version: unreadableString().optional() }),
       sourceToDerived: { version: { externalId: derive.externalId } },
+    }),
+  },
+  // ── Google People API (desk contacts list): emails as facts, names passed through sealed ──
+  /** `GET people/me/connections`: each contact's names (sealed, for the picker) and emails. */
+  googlePeopleConnections: {
+    path: '/internal/gateway-answers/google-people-connections',
+    contract: defineRequestContract({
+      schema: z.object({ connections: z.array(peoplePersonSchema).optional(), nextPageToken: unreadableString().optional() }),
+      sourceToDerived: {
+        'connections[].names[].displayName': { textIsEmpty: derive.textIsEmpty },
+        'connections[].emailAddresses[].value': { emailAddress: derive.emailAddress },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET otherContacts`: as googlePeopleConnections, for the "other contacts" Gmail keeps. */
+  googleOtherContacts: {
+    path: '/internal/gateway-answers/google-other-contacts',
+    contract: defineRequestContract({
+      schema: z.object({ otherContacts: z.array(peoplePersonSchema).optional(), nextPageToken: unreadableString().optional() }),
+      sourceToDerived: {
+        'otherContacts[].names[].displayName': { textIsEmpty: derive.textIsEmpty },
+        'otherContacts[].emailAddresses[].value': { emailAddress: derive.emailAddress },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
     }),
   },
   // ── Google Calendar sync (read): the title and description stored sealed, the rest as facts ──
