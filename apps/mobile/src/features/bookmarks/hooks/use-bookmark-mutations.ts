@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 
 import { useZero } from '@/src/hooks/useZero';
-import { Event, logger } from '@/src/utils/logger';
+import { runQueuedMutation } from '@/src/utils/queued-mutation';
 import { mutators } from '@/src/zero/mutators';
 
 export type BookmarkMutations = {
@@ -17,18 +17,10 @@ export type BookmarkMutations = {
 };
 
 /**
- * Every change the Bookmarks screen's cards and Undos make, one after
- * another across the screen: an Undo tapped while its change is still
- * applying waits for it, rather than asking for a row that is not there yet.
- * Setting a reminder in the tray goes through `useMessageReminder` instead,
- * outside this queue; its Undo comes after the tray's write has been sent.
- */
-let queue: Promise<void> = Promise.resolve();
-
-/**
  * The three bookmark mutators the Bookmarks screen changes and undoes with,
- * through that queue. A local failure, thrown or returned, is logged; the
- * shared instrumentation logs the server's.
+ * through the card lists' shared queue (`runQueuedMutation`). Setting a
+ * reminder in the tray goes through `useMessageReminder` instead, outside the
+ * queue; its Undo comes after the tray's write has been sent.
  */
 export function useBookmarkMutations(): BookmarkMutations {
   const zero = useZero();
@@ -36,16 +28,7 @@ export function useBookmarkMutations(): BookmarkMutations {
   return useMemo(() => {
     const entityType = BookmarkEntityType.MESSAGE;
     const run = (name: string, start: () => PromiseWithServerResult): void => {
-      const fail = (error: unknown): void =>
-        logger.error(Event.ZERO_MUTATION_ERROR, { mutation: name, error });
-      queue = queue.then(async () => {
-        try {
-          const result = await start().client;
-          if (result.type === 'error') fail(result.error);
-        } catch (error) {
-          fail(error);
-        }
-      });
+      void runQueuedMutation(name, start);
     };
 
     return {
