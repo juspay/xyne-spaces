@@ -5,7 +5,7 @@ import { retryForever } from '@/utils/retry';
 import { installPrismaRetryMiddleware } from './retryMiddleware';
 import { setupUserSessionLogging } from './middleware/userSessionLogging';
 import { encryptionExtension } from '@/database/prisma-encryption-extension';
-import { auditExtension } from '@/database/audit-extension';
+import { createAuditExtension } from '@/database/audit-extension';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import { setupMessageMetadataSync } from './middleware/messageMetadataSync';
 import { withAclExtension } from './tenant/acl-extension';
@@ -74,15 +74,21 @@ export class DatabaseClient {
       // holds (unreadableLayer.ts).
       installUnreadableWrites(DatabaseClient.instance);
 
+      // Hooks below are registered on this base client ($use exists only here), but every query
+      // they make themselves goes through the ACL-scoped client. Resolved when a query runs: the
+      // scoped client is built at the end of this block. Never query through the base client
+      // from a hook: hooks run before the ACL extension, so it would run unscoped.
+      const scopedDb = (): Db => DatabaseClient.getInstance();
+
       // TEMPORARY: UserSession change logging for debugging - remove after issue resolved
       if (config.logging.logUserSessionChanges) {
-        setupUserSessionLogging(DatabaseClient.instance, true);
+        setupUserSessionLogging(DatabaseClient.instance, scopedDb, true);
       }
 
       setupEnumTextValidation(DatabaseClient.instance);
-      setupMessageMetadataSync(DatabaseClient.instance);
-      setupTicketActivityChannelSync(DatabaseClient.instance);
-      setupTicketCreatedActivity(DatabaseClient.instance);
+      setupMessageMetadataSync(DatabaseClient.instance, scopedDb);
+      setupTicketActivityChannelSync(DatabaseClient.instance, scopedDb);
+      setupTicketCreatedActivity(DatabaseClient.instance, scopedDb);
       setupUserVespaSync(DatabaseClient.instance);
 
       // Registered last on purpose — see installPrismaRetryMiddleware.
@@ -106,7 +112,7 @@ export class DatabaseClient {
       DatabaseClient.instance = DatabaseClient.instance.$extends(unreadableReads) as unknown as PrismaClient;
       // Apply zero field encryption extension (public build: pass-through)
       DatabaseClient.instance = DatabaseClient.instance.$extends(encryptionExtension) as unknown as PrismaClient;
-      DatabaseClient.instance = DatabaseClient.instance.$extends(auditExtension) as unknown as PrismaClient;
+      DatabaseClient.instance = DatabaseClient.instance.$extends(createAuditExtension(scopedDb)) as unknown as PrismaClient;
       DatabaseClient.wrappedInstance = withWorkspaceStamp(withAclExtension(withQueryMetrics(DatabaseClient.instance)));
     }
 

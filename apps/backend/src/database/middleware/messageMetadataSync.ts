@@ -1,5 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
+import { inWorkspace } from '@/bypassAcl/base';
+import { currentWorkspaceScope } from '@/database/tenant/context';
 
 const MESSAGE_WRITE_ACTIONS = new Set(['create', 'update', 'upsert', 'updateMany']);
 
@@ -19,9 +22,17 @@ const MESSAGE_WRITE_ACTIONS = new Set(['create', 'update', 'upsert', 'updateMany
  *
  * The sync is deferred with setImmediate so that any enclosing $transaction
  * commits before the sync reads the updated state.
+ *
+ * `raw` is only where the hook is registered: `$use` exists on the base client
+ * alone, and the hook still runs for every query made through `db`. The hook's
+ * own reads go through `getDb()`, the ACL-scoped client, with the caller's
+ * workspace scope: `$use` runs before the ACL extension, so `params.args.where`
+ * is the caller's unscoped filter, and reading it on `raw` would scan every
+ * workspace. Workspace scope rather than the caller's per-user read ACL, so the
+ * lookup never misses a row the write itself may touch.
  */
-export function setupMessageMetadataSync(prisma: PrismaClient): void {
-  prisma.$use(async (params, next) => {
+export function setupMessageMetadataSync(raw: PrismaClient, getDb: () => Db): void {
+  raw.$use(async (params, next) => {
     // ── Message writes ──────────────────────────────────────────────────
     if (params.model === 'Message' && MESSAGE_WRITE_ACTIONS.has(params.action)) {
       // For updateMany the where filter may not match after the update
@@ -29,10 +40,15 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
       let preQueryIds: string[] | undefined;
       if (params.action === 'updateMany') {
         try {
-          const messages = await prisma.message.findMany({
-            where: params.args?.where,
-            select: { messageId: true },
-          });
+          const messages = await inWorkspace(
+            ['Message'],
+            'message metadata sync: ids an updateMany is about to touch',
+            currentWorkspaceScope(),
+            () => getDb().message.findMany({
+              where: params.args?.where,
+              select: { messageId: true },
+            }),
+          );
           preQueryIds = messages.map(m => m.messageId);
         } catch (error) {
           // Skip sync for this call — but say so, or the resulting metadata
@@ -49,7 +65,7 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
 
       const messageIds = getAffectedMessageIds(params, preQueryIds);
       if (messageIds.length > 0) {
-        deferSync(() => syncForMessages(prisma, messageIds));
+        deferSync(() => syncForMessages(getDb(), messageIds));
       }
 
       return result;
@@ -62,7 +78,7 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
       if (params.action === 'create') {
         const conversationId = params.args?.data?.conversationId as string | undefined;
         if (conversationId) {
-          deferSync(() => syncConversation(prisma, conversationId));
+          deferSync(() => syncConversation(getDb(), conversationId));
         }
       }
 
@@ -71,7 +87,7 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
         if (data && ('initialMessageId' in data || 'parentMessageId' in data)) {
           const conversationId = params.args?.where?.conversationId as string | undefined;
           if (conversationId) {
-            deferSync(() => syncConversation(prisma, conversationId));
+            deferSync(() => syncConversation(getDb(), conversationId));
           }
         }
       }
@@ -79,7 +95,7 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
       if (params.action === 'upsert') {
         const conversationId = params.args?.where?.conversationId as string | undefined;
         if (conversationId) {
-          deferSync(() => syncConversation(prisma, conversationId));
+          deferSync(() => syncConversation(getDb(), conversationId));
         }
       }
 
@@ -130,13 +146,18 @@ function deferSync(fn: () => Promise<void>): void {
  * changes, populate initial_message_md and parent_message_md from the
  * referenced messages.
  */
-async function syncConversation(prisma: PrismaClient, conversationId: string): Promise<void> {
+async function syncConversation(db: Db, conversationId: string): Promise<void> {
   const { messageMetadataService } = await import('@/services/messageMetadataService');
 
-  const conversation = await prisma.conversation.findUnique({
-    where: { conversationId },
-    select: { initialMessageId: true, parentMessageId: true },
-  });
+  const conversation = await inWorkspace(
+    ['Conversation'],
+    'message metadata sync: the conversation a write points at',
+    currentWorkspaceScope(),
+    () => db.conversation.findUnique({
+      where: { conversationId },
+      select: { initialMessageId: true, parentMessageId: true },
+    }),
+  );
 
   if (!conversation) return;
 
@@ -152,18 +173,23 @@ async function syncConversation(prisma: PrismaClient, conversationId: string): P
  * After a message is written, find every conversation that references it
  * as initialMessageId or parentMessageId and re-sync the snapshot.
  */
-async function syncForMessages(prisma: PrismaClient, messageIds: string[]): Promise<void> {
+async function syncForMessages(db: Db, messageIds: string[]): Promise<void> {
   const { messageMetadataService } = await import('@/services/messageMetadataService');
 
-  const conversations = await prisma.conversation.findMany({
-    where: {
-      OR: [
-        { initialMessageId: { in: messageIds } },
-        { parentMessageId: { in: messageIds } },
-      ],
-    },
-    select: { conversationId: true, initialMessageId: true, parentMessageId: true },
-  });
+  const conversations = await inWorkspace(
+    ['Conversation'],
+    'message metadata sync: conversations that reference the written messages',
+    currentWorkspaceScope(),
+    () => db.conversation.findMany({
+      where: {
+        OR: [
+          { initialMessageId: { in: messageIds } },
+          { parentMessageId: { in: messageIds } },
+        ],
+      },
+      select: { conversationId: true, initialMessageId: true, parentMessageId: true },
+    }),
+  );
 
   for (const conv of conversations) {
     if (conv.initialMessageId && messageIds.includes(conv.initialMessageId)) {

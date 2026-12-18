@@ -1,7 +1,10 @@
 import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/utils/logger';
-import { getContextOrNull } from './tenant/context';
+import { currentWorkspaceScope, getContextOrNull } from './tenant/context';
+import { isWorkspaceScopedModel } from './tenant/acl-extension';
+import { inWorkspace, type TableName } from '@/bypassAcl/base';
+import type { Db } from './db';
 import {
   AUDIT_TABLE_CONFIG,
   collectTableAudit,
@@ -22,6 +25,11 @@ import type {
   * shared `db` client (HTTP controllers, services, background jobs) are diffed
   * and recorded with the same AUDIT_TABLE_CONFIG the Zero wrapper uses — no
   * per-caller audit code.
+  *
+  * Every query this file makes (before-state, names for the diff, the audit row
+  * itself) goes through the ACL-scoped client from `getDb`, never the client
+  * being extended: this extension runs before the ACL one, so the caller's
+  * `where` here is still unscoped. See `auditScoped` for the scope used.
   *
   * POLICY (deliberate): audit rows never enter the caller's transaction. They
   * are written on the root client right after the intercepted op — so an audit
@@ -75,6 +83,16 @@ const prismaDelegateName = (model: string): string =>
 
 const asAuditClient = (client: unknown): PrismaAuditClient => client as PrismaAuditClient;
 
+/**
+ * Runs one of this file's queries on `model`. A table with a workspaceId gets the caller's workspace
+ * scope: the whole workspace, never narrower than the rows the audited write can reach, and never
+ * past it. A table with none keeps the caller's own context, the same ACL its write goes through.
+ */
+function auditScoped<T>(model: string, reason: string, fn: () => Promise<T>): Promise<T> {
+  if (!isWorkspaceScopedModel(model)) return fn();
+  return inWorkspace([model as TableName], reason, currentWorkspaceScope(), fn);
+}
+
 const firstWorkspaceId = (rows: { beforeRow: AuditRow | null; afterRow: AuditRow | null }[]): string | null => {
   for (const { beforeRow, afterRow } of rows) {
     const workspaceId = beforeRow?.workspaceId ?? afterRow?.workspaceId;
@@ -88,7 +106,7 @@ function createPrismaAuditLookup(prisma: PrismaAuditClient): AuditLookup {
     if (ids.length === 0) return [];
     const delegate = prisma[prismaDelegateName(model)];
     if (!delegate) return [];
-    return (await delegate.findMany({ where: { id: { in: ids } } })) as AuditRow[];
+    return (await auditScoped(model, 'audit: rows named in a diff', () => delegate.findMany({ where: { id: { in: ids } } }))) as AuditRow[];
   };
 
   return {
@@ -113,15 +131,19 @@ function createPrismaAuditLookup(prisma: PrismaAuditClient): AuditLookup {
       (await rowsByIds('UserGroup', ids)) as unknown as { id: string; name: string }[],
     boardIdsForFormIds: async formIds => {
       if (formIds.length === 0) return [];
-      const mappings = (await prisma.formContextMapping.findMany({
-        where: { formId: { in: formIds } },
-      })) as { formId: string; contextId: string; contextType: string }[];
+      const mappings = (await auditScoped('FormContextMapping', 'audit: boards a form is attached to', () =>
+        prisma.formContextMapping.findMany({
+          where: { formId: { in: formIds } },
+        }),
+      )) as { formId: string; contextId: string; contextType: string }[];
       const stageIds = mappings
         .filter(mapping => mapping.contextType === 'STAGE')
         .map(mapping => mapping.contextId);
       const stages =
         stageIds.length > 0
-          ? ((await prisma.stage.findMany({ where: { id: { in: stageIds } } })) as AuditStageRow[])
+          ? ((await auditScoped('Stage', 'audit: boards of the stages a form is attached to', () =>
+              prisma.stage.findMany({ where: { id: { in: stageIds } } }),
+            )) as AuditStageRow[])
           : [];
       const stageBoardById = new Map(stages.map(stage => [stage.id, stage.boardId]));
 
@@ -143,15 +165,18 @@ function createPrismaAuditLookup(prisma: PrismaAuditClient): AuditLookup {
     },
     deskChannelIds: async channelIds => {
       if (channelIds.length === 0) return [];
-      const rows = (await prisma.emailChannelPreference.findMany({
-        where: { channelId: { in: channelIds } },
-      })) as { channelId: string }[];
+      const rows = (await auditScoped('EmailChannelPreference', 'audit: which channels are desk channels', () =>
+        prisma.emailChannelPreference.findMany({
+          where: { channelId: { in: channelIds } },
+        }),
+      )) as { channelId: string }[];
       return rows.map(row => row.channelId);
     },
   };
 }
 
-export const auditExtension = Prisma.defineExtension(client =>
+/** `getDb`: the ACL-scoped client, resolved when a query runs (it is built after this extension). */
+export const createAuditExtension = (getDb: () => Db) => Prisma.defineExtension(client =>
   client.$extends({
     name: 'prisma-audit-trail',
     query: {
@@ -160,7 +185,7 @@ export const auditExtension = Prisma.defineExtension(client =>
         if (!model || !table || !operation || !AUDIT_TABLE_CONFIG[table] || !AUDITED_PRISMA_OPERATIONS.has(operation)) {
           return query(args);
         }
-        return auditPrismaOperation({ client, operation, table, model, args, query });
+        return auditPrismaOperation({ client: getDb(), operation, table, model, args, query });
       },
     },
   }),
@@ -187,10 +212,12 @@ async function auditPrismaOperation(params: {
   ) {
     try {
       if (operation === 'update' || operation === 'upsert') {
-        const row = await delegate.findUnique({ where: args.where });
+        const row = await auditScoped(model, 'audit: before-state of an update', () => delegate.findUnique({ where: args.where }));
         if (row) beforeRows = [row as AuditRow];
       } else {
-        beforeRows = (await delegate.findMany({ where: args.where })) as AuditRow[];
+        beforeRows = (await auditScoped(model, 'audit: before-state of a bulk write', () =>
+          delegate.findMany({ where: args.where }),
+        )) as AuditRow[];
       }
     } catch (error) {
       logger.warn('[AuditExtension] before-state read failed', {
@@ -324,7 +351,7 @@ async function emitPrismaAudit(
 
   for (const group of groups) {
     if (group.drafts.length === 0) continue;
-    await prisma.auditLog.create({
+    await auditScoped('AuditLog', 'audit: write the audit row', () => prisma.auditLog.create({
       data: {
         id: uuidv4(),
         workspaceId,
@@ -345,6 +372,6 @@ async function emitPrismaAudit(
           })),
         },
       },
-    });
+    }));
   }
 }

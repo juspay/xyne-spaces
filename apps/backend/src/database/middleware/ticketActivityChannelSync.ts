@@ -1,5 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
+import { inWorkspace } from '@/bypassAcl/base';
+import { currentWorkspaceScope } from '@/database/tenant/context';
 
 /**
  * Prisma middleware that denormalizes ticket.channelId onto every
@@ -12,12 +15,14 @@ import { logger } from '@/utils/logger';
  * Prisma-direct writers (workers, importers, side-effect handlers, services)
  * without each having to look the channel up.
  *
- * The ticket lookup runs on the root client, so an activity created in the
- * same transaction as its ticket won't resolve — those callers must pass
- * channelId themselves (the ticket-creation path does).
+ * `raw` is only where the hook is registered (`$use` exists on the base client
+ * alone). The ticket lookup goes through `getDb()`, the ACL-scoped client, with
+ * the caller's workspace scope, and outside the caller's transaction: an
+ * activity created in the same transaction as its ticket won't resolve, so
+ * those callers must pass channelId themselves (the ticket-creation path does).
  */
-export function setupTicketActivityChannelSync(prisma: PrismaClient): void {
-  prisma.$use(async (params, next) => {
+export function setupTicketActivityChannelSync(raw: PrismaClient, getDb: () => Db): void {
+  raw.$use(async (params, next) => {
     if (params.model !== 'TicketActivity') {
       return next(params);
     }
@@ -26,7 +31,7 @@ export function setupTicketActivityChannelSync(prisma: PrismaClient): void {
       if (params.action === 'create') {
         const data = params.args?.data as Record<string, unknown> | undefined;
         if (data && data.channelId === undefined && typeof data.ticketId === 'string') {
-          const channelId = await lookupChannelId(prisma, [data.ticketId]);
+          const channelId = await lookupChannelId(getDb(), [data.ticketId]);
           data.channelId = channelId.get(data.ticketId) ?? null;
         }
       } else if (params.action === 'createMany') {
@@ -37,7 +42,7 @@ export function setupTicketActivityChannelSync(prisma: PrismaClient): void {
           );
           if (missing.length > 0) {
             const channelIds = await lookupChannelId(
-              prisma,
+              getDb(),
               [...new Set(missing.map(r => r.ticketId as string))],
             );
             for (const row of missing) {
@@ -57,12 +62,17 @@ export function setupTicketActivityChannelSync(prisma: PrismaClient): void {
 }
 
 async function lookupChannelId(
-  prisma: PrismaClient,
+  db: Db,
   ticketIds: string[],
 ): Promise<Map<string, string | null>> {
-  const tickets = await prisma.ticket.findMany({
-    where: { id: { in: ticketIds } },
-    select: { id: true, channelId: true },
-  });
+  const tickets = await inWorkspace(
+    ['Ticket'],
+    'ticket activity channel sync: denormalize the ticket\'s channelId onto its activity',
+    currentWorkspaceScope(),
+    () => db.ticket.findMany({
+      where: { id: { in: ticketIds } },
+      select: { id: true, channelId: true },
+    }),
+  );
   return new Map(tickets.map(t => [t.id, t.channelId]));
 }
