@@ -24,7 +24,16 @@ CREATE FUNCTION "xyne_0".schema_specs()
 RETURNS JSON
 STABLE
 AS $$
-WITH published_columns AS (SELECT
+WITH RECURSIVE type_base(oid, base_oid, typtype, typbasetype, depth) AS (
+  SELECT oid, oid, typtype, typbasetype, 0 FROM pg_type
+  UNION ALL
+  SELECT r.oid, base.oid, base.typtype, base.typbasetype, r.depth + 1
+  FROM type_base r JOIN pg_type base ON base.oid = r.typbasetype
+  WHERE r.typtype = 'd' AND r.depth < 64
+), resolved_types AS (
+  SELECT DISTINCT ON (oid) oid, base_oid
+  FROM type_base WHERE typtype != 'd' ORDER BY oid, depth DESC
+), published_columns AS (SELECT
   pc.oid::int8 AS "oid",
   nspname AS "schema",
   pc.relnamespace::int8 AS "schemaOID" ,
@@ -36,6 +45,14 @@ WITH published_columns AS (SELECT
   atttypid::int8 AS "typeOID",
   pt.typtype,
   elem_pt.typtype AS "elemTyptype",
+  base.oid::int8 AS "baseTypeOID",
+  base.typname AS "baseType",
+  base.typtype AS "baseTyptype",
+  base.typelem::int8 AS "baseElementOID",
+  base.typelem <> 0 AND base.typlen = -1 AS "baseIsArray",
+  (base.typsend = 'textsend'::regproc) AS "baseSendsText",
+  element_pt.typtype AS "baseElemTyptype",
+  (element_pt.typsend = 'textsend'::regproc) AS "baseElemSendsText",
   coll.collisdeterministic AS "collationIsDeterministic",
   NULLIF(atttypmod, -1) AS "maxLen",
   attndims "arrayDims",
@@ -43,11 +60,18 @@ WITH published_columns AS (SELECT
   pg_get_expr(pd.adbin, pd.adrelid) as "dflt",
   NULLIF(ARRAY_POSITION(conkey, attnum), -1) AS "keyPos",
   pb.rowfilter as "rowFilter",
+  ARRAY(SELECT a.attname::text FROM pg_attribute a
+    WHERE a.attrelid = pc.oid AND a.attnum > 0 AND NOT a.attisdropped
+      AND a.attgenerated = '' AND NOT (a.attname = ANY(pb.attnames))
+    ORDER BY a.attnum) AS "leftOut",
   pb.pubname as "publication"
 FROM pg_attribute
 JOIN pg_class pc ON pc.oid = attrelid
 JOIN pg_namespace pns ON pns.oid = relnamespace
 JOIN pg_type pt ON atttypid = pt.oid
+JOIN resolved_types resolved ON resolved.oid = pt.oid
+JOIN pg_type base ON base.oid = resolved.base_oid
+LEFT JOIN pg_type element_pt ON element_pt.oid = base.typelem
 LEFT JOIN pg_type elem_pt ON elem_pt.oid = pt.typelem
 LEFT JOIN pg_collation coll ON coll.oid = pg_attribute.attcollation
 JOIN pg_publication_tables as pb ON
@@ -76,6 +100,14 @@ tables AS (SELECT json_build_object(
                        ELSE substring("type" from 2) || repeat('[]', "arrayDims") END,
       'pgTypeClass', "typtype",
       'elemPgTypeClass', "elemTyptype",
+      'baseTypeOID', "baseTypeOID",
+      'baseType', "baseType",
+      'basePgTypeClass', "baseTyptype",
+      'baseSendsText', "baseSendsText",
+      'elementOID', "baseElementOID",
+      'baseElemTypeClass', "baseElemTyptype",
+      'baseElemSendsText', "baseElemSendsText",
+      'isArray', "baseIsArray",
       'typeOID', "typeOID",
       'collationIsDeterministic', "collationIsDeterministic",
       'characterMaximumLength', CASE WHEN "typeOID" = 1043 OR "typeOID" = 1042
@@ -83,21 +115,21 @@ tables AS (SELECT json_build_object(
                                      ELSE "maxLen" END,
       'notNull', "notNull",
       'dflt', "dflt"
-    )
+    ) ORDER BY col
   ),
   'primaryKey', ARRAY( SELECT json_object_keys(
     json_strip_nulls(
       json_object_agg(
-        DISTINCT "col", "keyPos" ORDER BY "keyPos"
+        DISTINCT "col", "keyPos" ORDER BY "keyPos", "col"
       )
     )
   )),
   'publications', json_object_agg(
     DISTINCT
     "publication",
-    jsonb_build_object('rowFilter', "rowFilter")
+    jsonb_build_object('rowFilter', "rowFilter", 'leftOut', to_jsonb("leftOut")) ORDER BY "publication"
   )
-) AS "table" FROM published_columns
+) AS "table", "schema", "name" FROM published_columns
   GROUP BY "schema", "schemaOID", "name", "oid", "replicaIdentity"),
 
   indexed_columns AS (SELECT
@@ -105,6 +137,7 @@ tables AS (SELECT json_build_object(
       pg_indexes.tablename as "tableName",
       pg_indexes.indexname as "name",
       index_column.name as "col",
+      index_column.pos as "pos",
       CASE WHEN pg_index.indoption[index_column.pos-1] & 1 = 1 THEN 'DESC' ELSE 'ASC' END as "dir",
       (pg_index.indisunique AND pg_index.indpred IS NULL) as "unique",
       pg_index.indisprimary as "isPrimaryKey",
@@ -153,14 +186,18 @@ tables AS (SELECT json_build_object(
       'isReplicaIdentity', "isReplicaIdentity",
       'isImmediate', "isImmediate",
       'predicateSQL', "predicateSQL",
-      'columns', json_object_agg("col", "dir")
-    ) AS index FROM indexed_columns
+      'columns', json_object_agg("col", "dir" ORDER BY "pos")
+    ) AS index, "schema", "tableName", "name" FROM indexed_columns
       GROUP BY "schema", "tableName", "name", "unique",
          "isPrimaryKey", "isReplicaIdentity", "isImmediate", "predicateSQL")
 
     SELECT json_build_object(
-      'tables', COALESCE((SELECT json_agg("table") FROM tables), '[]'::json),
-      'indexes', COALESCE((SELECT json_agg("index") FROM indexes), '[]'::json)
+      'tables', COALESCE((SELECT json_agg("table" ORDER BY "schema", "name") FROM tables), '[]'::json),
+      'indexes', COALESCE((SELECT json_agg("index" ORDER BY "schema", "tableName", "name") FROM indexes), '[]'::json),
+      'publications', COALESCE((SELECT json_object_agg(pubname, json_build_object(
+          'insert', pubinsert, 'update', pubupdate, 'delete', pubdelete,
+          'truncate', pubtruncate, 'viaRoot', pubviaroot) ORDER BY pubname)
+        FROM pg_publication WHERE pubname IN ('xyne_sync_pub')), '{}'::json)
     ) as "publishedSchema"
 $$ LANGUAGE sql;
 
@@ -180,8 +217,13 @@ DECLARE
   schema_specs JSON;
   message TEXT;
 BEGIN
-  SELECT current FROM "xyne_0"."publishedSchema" INTO prev_schema_specs;
-  SELECT "xyne_0".schema_specs() INTO schema_specs;
+  BEGIN
+    SELECT current FROM "xyne_0"."publishedSchema" INTO prev_schema_specs;
+    SELECT "xyne_0".schema_specs() INTO schema_specs;
+  EXCEPTION
+    WHEN undefined_table OR undefined_function THEN
+      RETURN;
+  END;
 
   IF prev_schema_specs::text != schema_specs::text THEN
     UPDATE "xyne_0"."publishedSchema" SET current = schema_specs;
@@ -280,7 +322,8 @@ BEGIN
       INTO relevant;
 
   ELSIF target.object_type = 'publication' THEN
-    SELECT 1 WHERE target.object_identity = ANY (publications)
+    SELECT pb.pubname FROM pg_publication AS pb
+      WHERE pb.oid = target.objid AND pb.pubname = ANY (publications)
       INTO relevant;
 
   ELSIF TG_TAG LIKE 'CREATE %' AND target.object_type IS NULL THEN

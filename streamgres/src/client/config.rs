@@ -25,6 +25,8 @@ pub struct Config {
     /// user and password in the URL. This direct connection is used for
     /// catalog/replication/snapshot minting.
     pub dsn: String,
+    /// `STREAMGRES_MASTER_PG_DSN`: writable primary used for startup setup.
+    pub master_dsn: String,
     /// `STREAMGRES_READ_PG_DSN`: optional read endpoint, such as PgBouncer.
     /// Defaults to `dsn`; it must reach the same database as the direct DSN
     /// because reads import snapshots minted through the direct connection.
@@ -41,15 +43,11 @@ pub struct Config {
     /// because that is where `inactive_since` is available.
     pub slot_cleanup_age: Duration,
     /// `STREAMGRES_PUBLICATION`: the publication the change feed streams;
-    /// it must exist before the server starts.
+    /// startup creates it when absent and validates it when present.
     pub publication: String,
-    /// `STREAMGRES_DDL_TRIGGER`: the event trigger on `ddl_command_end`
-    /// through which the server hears of schema changes, zero-cache's
-    /// (`<app>_ddl_end_<shard>`, so `zero_ddl_end_0`); the server refuses
-    /// to start without it.
+    /// The event trigger on `ddl_command_end`, derived from app ID and shard.
     pub ddl_trigger: String,
-    /// `STREAMGRES_DDL_PREFIX`: the prefix of that trigger's logical
-    /// messages (`<app>/<shard>/ddl`, so `zero/0/ddl`).
+    /// The logical message prefix, derived from app ID and shard.
     pub ddl_prefix: String,
     /// `STREAMGRES_SNAPSHOT_ROTATION_MS`: how often a fresh exported
     /// snapshot (a temporary replication slot) is minted for reads (1000).
@@ -130,7 +128,7 @@ pub struct Config {
     /// told to start over (262144; 0 keeps none).
     pub group_log_bytes: usize,
     /// `STREAMGRES_MAX_MESSAGE_BYTES`: the largest inbound WebSocket message
-    /// accepted (16 MiB).
+    /// accepted (16 MiB). Must be a positive number of bytes.
     pub max_message_bytes: usize,
     /// `STREAMGRES_BYTES_PER_PART`: how many bytes of serialized row
     /// operations one poke part carries at most (768000, i.e. 750 KiB).
@@ -188,37 +186,79 @@ pub struct Config {
     /// are served (false). Enable only for deployments that need the
     /// endpoints on the public port; prefer pushing metrics over OTLP.
     pub admin_endpoints: bool,
-    /// `STREAMGRES_ADMIN_TOKEN`: the bearer token `/stats` and `/metrics`
-    /// require. Without one they refuse every request.
-    pub admin_token: Option<AdminToken>,
 }
 
-/// The bearer token of the admin endpoints, kept out of `Debug` output.
-#[derive(Clone)]
-pub struct AdminToken(String);
-
-impl AdminToken {
-    pub fn new(token: String) -> Self {
-        Self(token)
-    }
-
-    /// Whether `given` is the token, comparing every byte whatever the
-    /// first difference, so the time taken does not reveal a matching prefix.
-    pub fn matches(&self, given: &str) -> bool {
-        let expected = self.0.as_bytes();
-        let given = given.as_bytes();
-        expected.len() == given.len()
-            && expected
-                .iter()
-                .zip(given)
-                .fold(0, |difference, (a, b)| difference | (a ^ b))
-                == 0
-    }
+/// A variable's value from `lookup`, as every setting reads it: an empty
+/// value is unset, and a `STREAMGRES_*` name falls back to its
+/// `STREAMGRES_SYNC_*` and `XYNE_SYNC_*` spellings.
+fn setting(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    lookup(name)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            name.strip_prefix("STREAMGRES_")
+                .and_then(|suffix| lookup(&format!("STREAMGRES_SYNC_{suffix}")))
+                .filter(|value| !value.is_empty())
+        })
+        .or_else(|| {
+            name.strip_prefix("STREAMGRES_")
+                .and_then(|suffix| lookup(&format!("XYNE_SYNC_{suffix}")))
+                .filter(|value| !value.is_empty())
+        })
 }
 
-impl std::fmt::Debug for AdminToken {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("AdminToken(<redacted>)")
+/// What the DDL trigger stack is installed for: the app and shard that
+/// name it, and the publication its schema describes. Read alone by
+/// `server print-ddl-triggers`, which needs nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerIdentity {
+    /// `STREAMGRES_APP_ID` (or `ZERO_APP_ID`), default `zero`.
+    pub app_id: String,
+    /// `STREAMGRES_SHARD` (or `ZERO_SHARD_NUM`), default 0.
+    pub shard: u32,
+    /// `STREAMGRES_PUBLICATION`, default `xyne_sync_pub`.
+    pub publication: String,
+}
+
+impl TriggerIdentity {
+    /// The identity the environment describes.
+    pub fn from_env() -> Result<TriggerIdentity, String> {
+        Self::from_lookup(&|name: &str| std::env::var(name).ok())
+    }
+
+    /// The identity `lookup` describes, with the server's defaults.
+    pub fn from_lookup(
+        lookup: &impl Fn(&str) -> Option<String>,
+    ) -> Result<TriggerIdentity, String> {
+        let first = |names: &[&str]| names.iter().find_map(|name| setting(lookup, name));
+        let app_id =
+            first(&["STREAMGRES_APP_ID", "ZERO_APP_ID"]).unwrap_or_else(|| "zero".to_owned());
+        if !app_id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            return Err(format!(
+                "STREAMGRES_APP_ID must consist of lowercase letters, digits and `_`, as in Zero, got `{app_id}`"
+            ));
+        }
+        let shard = match first(&["STREAMGRES_SHARD", "ZERO_SHARD_NUM"]) {
+            Some(text) => text
+                .parse::<u32>()
+                .map_err(|_| format!("STREAMGRES_SHARD must be a number, got `{text}`"))?,
+            None => 0,
+        };
+        let publication =
+            first(&["STREAMGRES_PUBLICATION"]).unwrap_or_else(|| "xyne_sync_pub".to_owned());
+        Ok(TriggerIdentity {
+            app_id,
+            shard,
+            publication,
+        })
+    }
+
+    /// The DDL trigger stack setup installs for this identity, as SQL that
+    /// can be run by hand on the primary to install or replace it.
+    pub fn trigger_stack_sql(&self) -> String {
+        super::ddl_triggers::trigger_stack_sql(&self.app_id, self.shard, &[&self.publication])
     }
 }
 
@@ -232,21 +272,7 @@ impl Config {
     /// The configuration `lookup` describes (the environment's, or a
     /// test's): an unset or empty variable takes its default.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
-        let value = |name: &str| {
-            lookup(name)
-                .filter(|value| !value.is_empty())
-                .or_else(|| {
-                    name.strip_prefix("STREAMGRES_")
-                        .and_then(|suffix| lookup(&format!("STREAMGRES_SYNC_{suffix}")))
-                        .filter(|value| !value.is_empty())
-                })
-                .or_else(|| {
-                    name.strip_prefix("STREAMGRES_")
-                        .and_then(|suffix| lookup(&format!("XYNE_SYNC_{suffix}")))
-                        .filter(|value| !value.is_empty())
-                })
-        };
-        let first = |names: &[&str]| names.iter().find_map(|name| value(name));
+        let first = |names: &[&str]| names.iter().find_map(|name| setting(&lookup, name));
         let millis = |name: &str, default: u64| -> Result<Duration, String> {
             match first(&[name]) {
                 Some(text) => text
@@ -258,23 +284,20 @@ impl Config {
         };
         let dsn = first(&["STREAMGRES_PG_DSN", "ZERO_UPSTREAM_DB"])
             .ok_or("STREAMGRES_PG_DSN (or ZERO_UPSTREAM_DB) must name the database")?;
+        let master_dsn = first(&["STREAMGRES_MASTER_PG_DSN"])
+            .ok_or("STREAMGRES_MASTER_PG_DSN must name the writable primary database")?;
         let read_dsn = first(&["STREAMGRES_READ_PG_DSN"]).unwrap_or_else(|| dsn.clone());
         let query_url = first(&["STREAMGRES_QUERY_URL", "ZERO_QUERY_URL"])
             .ok_or("STREAMGRES_QUERY_URL (or ZERO_QUERY_URL) must name the query endpoint")?;
         let mutate_url = first(&["STREAMGRES_MUTATE_URL", "ZERO_MUTATE_URL"])
             .ok_or("STREAMGRES_MUTATE_URL (or ZERO_MUTATE_URL) must name the mutate endpoint")?;
-        let app_id =
-            first(&["STREAMGRES_APP_ID", "ZERO_APP_ID"]).unwrap_or_else(|| "zero".to_owned());
-        let shard = match first(&["STREAMGRES_SHARD", "ZERO_SHARD_NUM"]) {
-            Some(text) => text
-                .parse::<u32>()
-                .map_err(|_| format!("STREAMGRES_SHARD must be a number, got `{text}`"))?,
-            None => 0,
-        };
-        let ddl_trigger = first(&["STREAMGRES_DDL_TRIGGER"])
-            .unwrap_or_else(|| format!("{app_id}_ddl_end_{shard}"));
-        let ddl_prefix =
-            first(&["STREAMGRES_DDL_PREFIX"]).unwrap_or_else(|| format!("{app_id}/{shard}/ddl"));
+        let TriggerIdentity {
+            app_id,
+            shard,
+            publication,
+        } = TriggerIdentity::from_lookup(&lookup)?;
+        let ddl_trigger = format!("{app_id}_ddl_end_{shard}");
+        let ddl_prefix = format!("{app_id}/{shard}/ddl");
         let schemas = match first(&["STREAMGRES_SCHEMAS"]) {
             Some(text) => text
                 .split(',')
@@ -349,12 +372,12 @@ impl Config {
             bind: first(&["STREAMGRES_ADDR"]).unwrap_or_else(|| "0.0.0.0:4848".to_owned()),
             base_path,
             dsn,
+            master_dsn,
             read_dsn,
             schemas,
             slot: threads::slot_name(),
             slot_cleanup_age: millis("STREAMGRES_SLOT_CLEANUP_AGE_MS", 0)?,
-            publication: first(&["STREAMGRES_PUBLICATION"])
-                .unwrap_or_else(|| "xyne_sync_pub".to_owned()),
+            publication,
             ddl_trigger,
             ddl_prefix,
             snapshot_rotation: millis("STREAMGRES_SNAPSHOT_ROTATION_MS", 1_000)?,
@@ -416,9 +439,15 @@ impl Config {
                 None => 256 * 1024,
             },
             max_message_bytes: match first(&["STREAMGRES_MAX_MESSAGE_BYTES"]) {
-                Some(text) => text.parse().map_err(|_| {
-                    format!("STREAMGRES_MAX_MESSAGE_BYTES must be a number, got `{text}`")
-                })?,
+                Some(text) => text
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|bytes| *bytes > 0)
+                    .ok_or_else(|| {
+                        format!(
+                            "STREAMGRES_MAX_MESSAGE_BYTES must be a positive number of bytes, got `{text}`"
+                        )
+                    })?,
                 None => 16 * 1024 * 1024,
             },
             bytes_per_part: match first(&["STREAMGRES_BYTES_PER_PART"]) {
@@ -462,9 +491,6 @@ impl Config {
                     ));
                 }
             },
-            admin_token: first(&["STREAMGRES_ADMIN_TOKEN"])
-                .filter(|token| !token.is_empty())
-                .map(AdminToken::new),
         })
     }
 
@@ -492,16 +518,18 @@ impl Config {
     }
 
     /// The catalog name of the table holding each client's last mutation
-    /// id, `<upstream schema>.clients`.
-    pub fn clients_table(&self) -> String {
-        format!("{}.clients", self.upstream_schema())
+    /// id, `<upstream schema>.clients`, built the way the catalog names
+    /// every table, so the feed's writes to it match.
+    pub fn clients_table(&self) -> TableName {
+        TableName::of(&self.upstream_schema(), "clients")
     }
 
     /// The catalog name of the table the application server records the
     /// result of a failed mutation in, until its client has received it,
-    /// `<upstream schema>.mutations`.
-    pub fn mutations_table(&self) -> String {
-        format!("{}.mutations", self.upstream_schema())
+    /// `<upstream schema>.mutations`, built the way the catalog names
+    /// every table.
+    pub fn mutations_table(&self) -> TableName {
+        TableName::of(&self.upstream_schema(), "mutations")
     }
 
     /// What the engine side needs: the database to follow and read, and
@@ -526,10 +554,7 @@ impl Config {
                 interval: self.pg_keepalive_interval,
                 retries: self.pg_keepalive_retries,
             },
-            watched: vec![
-                TableName::from(self.clients_table().as_str()),
-                TableName::from(self.mutations_table().as_str()),
-            ],
+            watched: vec![self.clients_table(), self.mutations_table()],
             ddl_trigger: self.ddl_trigger.clone(),
             ddl_prefix: self.ddl_prefix.clone(),
         }
@@ -545,6 +570,7 @@ mod tests {
     fn config(vars: &[(&str, &str)]) -> Result<Config, String> {
         Config::from_lookup(|name| match name {
             "STREAMGRES_PG_DSN" => Some("postgresql://u:p@db/app".to_owned()),
+            "STREAMGRES_MASTER_PG_DSN" => Some("postgresql://admin:p@db/app".to_owned()),
             "STREAMGRES_QUERY_URL" => Some("http://app/query".to_owned()),
             "STREAMGRES_MUTATE_URL" => Some("http://app/push".to_owned()),
             _ => vars
@@ -552,6 +578,51 @@ mod tests {
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| (*value).to_owned()),
         })
+    }
+
+    /// The mutation tables are watched under the names the catalog gives
+    /// them.
+    #[test]
+    fn the_mutation_tables_are_watched_under_their_catalog_names() {
+        let config = config(&[("STREAMGRES_APP_ID", "zero"), ("STREAMGRES_SHARD", "2")]).unwrap();
+        assert_eq!(config.clients_table().as_str(), "zero_2.clients");
+        assert_eq!(config.mutations_table().as_str(), "zero_2.mutations");
+        assert_eq!(
+            config.engine_settings().watched,
+            vec![
+                TableName::of("zero_2", "clients"),
+                TableName::of("zero_2", "mutations")
+            ]
+        );
+    }
+
+    /// The app id names schemas, triggers and the WAL message prefix, so
+    /// it takes only what Zero allows: lowercase letters, digits and `_`.
+    #[test]
+    fn an_app_id_outside_zeros_alphabet_is_refused() {
+        for app_id in ["my.app", "My_App", "my-app", "my app", "a\"b"] {
+            let error = config(&[("STREAMGRES_APP_ID", app_id)]).unwrap_err();
+            assert!(error.contains("STREAMGRES_APP_ID"), "{error}");
+            assert!(error.contains(app_id), "{error}");
+        }
+        for app_id in ["zero", "my_app_2", "_x"] {
+            assert_eq!(
+                config(&[("STREAMGRES_APP_ID", app_id)]).unwrap().app_id,
+                app_id
+            );
+        }
+    }
+
+    #[test]
+    fn primary_database_is_required() {
+        let error = Config::from_lookup(|name| match name {
+            "STREAMGRES_PG_DSN" => Some("postgresql://db/app".to_owned()),
+            "STREAMGRES_QUERY_URL" => Some("http://app/query".to_owned()),
+            "STREAMGRES_MUTATE_URL" => Some("http://app/push".to_owned()),
+            _ => None,
+        })
+        .unwrap_err();
+        assert!(error.contains("STREAMGRES_MASTER_PG_DSN"));
     }
 
     /// The DDL trigger and its message prefix follow zero-cache's naming
@@ -623,24 +694,6 @@ mod tests {
         assert_eq!(preferred.bind, "0.0.0.0:5000");
     }
 
-    /// The admin token is optional, an empty one is no token, and it never
-    /// shows in the configuration's debug output.
-    #[test]
-    fn the_admin_token_is_read_and_stays_out_of_debug_output() {
-        assert!(config(&[]).unwrap().admin_token.is_none());
-        assert!(
-            config_with(&[("STREAMGRES_ADMIN_TOKEN", "")])
-                .admin_token
-                .is_none()
-        );
-        let config = config_with(&[("STREAMGRES_ADMIN_TOKEN", "s3cret")]);
-        let token = config.admin_token.as_ref().unwrap();
-        assert!(token.matches("s3cret"));
-        assert!(!token.matches("s3cres"));
-        assert!(!token.matches("s3cret2"));
-        assert!(!format!("{config:?}").contains("s3cret"));
-    }
-
     #[test]
     fn metrics_prefix_is_configurable_and_validated() {
         assert_eq!(config(&[]).unwrap().metrics_prefix, "xyne_sync");
@@ -664,20 +717,14 @@ mod tests {
     }
 
     #[test]
-    fn the_ddl_trigger_follows_the_app_and_shard() {
+    fn ddl_trigger_and_prefix_follow_the_app_and_shard() {
         let config = config(&[]).unwrap();
         assert_eq!(config.ddl_trigger, "zero_ddl_end_0");
         assert_eq!(config.ddl_prefix, "zero/0/ddl");
         let config = config_with(&[("STREAMGRES_APP_ID", "zero02"), ("STREAMGRES_SHARD", "3")]);
         assert_eq!(config.ddl_trigger, "zero02_ddl_end_3");
         assert_eq!(config.ddl_prefix, "zero02/3/ddl");
-        let config = config_with(&[
-            ("STREAMGRES_DDL_TRIGGER", "my_trigger"),
-            ("STREAMGRES_DDL_PREFIX", "mine/ddl"),
-        ]);
-        assert_eq!(config.ddl_trigger, "my_trigger");
-        assert_eq!(config.ddl_prefix, "mine/ddl");
-        assert_eq!(config.engine_settings().ddl_trigger, "my_trigger");
+        assert_eq!(config.engine_settings().ddl_trigger, "zero02_ddl_end_3");
     }
 
     /// [`config`], expected to parse.
@@ -719,6 +766,13 @@ mod tests {
                 retries: 5,
             }
         );
+    }
+
+    /// Zero disables the message size cap, so it is refused.
+    #[test]
+    fn zero_max_message_bytes_is_refused() {
+        let error = config(&[("STREAMGRES_MAX_MESSAGE_BYTES", "0")]).unwrap_err();
+        assert!(error.contains("STREAMGRES_MAX_MESSAGE_BYTES"), "{error}");
     }
 
     /// A value that is not a number is refused by the variable's name.

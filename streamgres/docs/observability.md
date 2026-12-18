@@ -93,6 +93,7 @@ JSON field names are unchanged by this setting.
 | `xyne_sync_reads_near_limit_total{over=50,80}` | storage reads that returned at least half, and at least four fifths, of the row limit; exact, where the histogram's bounds are coarse |
 | `xyne_sync_query_read_rows_max{name,table}`, `xyne_sync_query_heavy_reads_total{name}` | per query name, for queries whose subscriptions waited on a read of at least half the limit: the largest such read with its table, and how many; at most 256 names, also `/stats.heavy_queries` |
 | `xyne_sync_reads_total{outcome=issued,landed,refused,shared}` | storage reads, and registrations served from a twin without one |
+| `xyne_sync_reads_shared_from_donors_total` | the part of `shared` served by a same-shape, larger-limit subscription rather than a twin |
 | `xyne_sync_subscriptions`, `xyne_sync_trees` | what the engine holds |
 | `xyne_sync_queries_refused_total{reason=unsupported,plan_limit,read_limit,read_timeout,other}` | queries the server refused, by why: the translation cannot express it (`LIKE`, `NOT EXISTS`), the planner found no side of a join small enough to read, a read came back over the row limit, a read or a count ran past `STREAMGRES_READ_TIMEOUT_MS`, anything else |
 | `xyne_sync_plans_total{kind=page_drives}` | plans in which a node with a `LIMIT` drives an inner edge (the page is kept to the rows the edge admits) |
@@ -140,7 +141,7 @@ JSON field names are unchanged by this setting.
 | `xyne_sync_thread_migrations_total{thread}` | moves between cores by thread name since the sampler started (`se.nr_migrations` in `/proc/<tid>/sched`, summed over a pool's threads, absent where the kernel does not count them); the honesty check for the two above: a thread that moves many times an interval has its time smeared across cores, so read its per-core split with that rate in mind |
 | `xyne_sync_rows_held{table}` | rows in the shared frames per table |
 | `xyne_sync_connects_total{owed=nothing,state,log,start_over}` | connections by what they were owed since their cookie: nothing (the usual reconnect: a group with no connection stands still), the group's whole state (a tab without a cookie joining a group under way), the logged pokes after an older cookie, or told to start over and sync afresh; `start_over` climbing is clients paying a full download |
-| `xyne_sync_connections_open`, `xyne_sync_connections_total{event=opened,closed,refused}` | sockets; `event="refused",reason="client_schema"` counts clients whose schema the server cannot serve, which climbs when a client build is deployed ahead of its database |
+| `xyne_sync_connections_open`, `xyne_sync_connections_total{event=opened,closed,refused}` | sockets; `event="refused",reason="client_schema"` counts clients whose schema the server cannot serve, which climbs when a client build is deployed ahead of its database; `reason="user"` counts connections the application server did not vouch for as the user they claimed, or whose client group belongs to another user |
 | `xyne_sync_client_groups`, `xyne_sync_clients` | what the group threads hold |
 | `xyne_sync_plan_cache_entries`, `xyne_sync_estimate_cache_entries`, `xyne_sync_transform_cache_entries`, `xyne_sync_warm_shapes` | the caches |
 | `xyne_sync_log_dropped_total` | lines the log queue refused |
