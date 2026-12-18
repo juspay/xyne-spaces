@@ -2,7 +2,7 @@ import { FormFieldType } from '@xyne/shared';
 import { format, parseISO, isValid } from 'date-fns';
 import { Lock } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
@@ -64,7 +64,7 @@ export const EditableFormField = memo(function EditableFormField({
 
   const [editor, setEditor] = useState<EditorKind>('none');
   const [draftText, setDraftText] = useState('');
-  const textInputRef = useRef<TextInput>(null);
+  const textInputRef = useRef<TextInputInstance>(null);
 
   // Prefer imperative focus over `autoFocus` (jsx-a11y/no-autofocus).
   useEffect(() => {

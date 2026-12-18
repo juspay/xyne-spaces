@@ -1,5 +1,12 @@
 import { useState, type ReactElement } from 'react';
-import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  Text,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import { BottomSheetFlatList, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { Pencil, Pin, PinOff, Trash2 } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
@@ -41,7 +48,9 @@ const ConversationRow = ({
 
   return isRenaming ? (
     <BottomSheetTextInput
-      ref={(input): void => input?.focus()}
+      // gorhom types this ref as gesture handler's TextInput component class; at runtime it is
+      // the native text input.
+      ref={(input): void => (input as unknown as TextInputInstance | null)?.focus()}
       selectTextOnFocus
       defaultValue={title}
       returnKeyType='done'

@@ -17,8 +17,8 @@ import {
   StyleSheet,
   TextInput,
   View,
-  type NativeSyntheticEvent,
-  type TextInputKeyPressEventData,
+  type TextInputKeyPressEvent,
+  type TextInputInstance,
 } from 'react-native';
 import { Search, X } from 'lucide-react-native';
 import { useCSSVariable, useUniwind } from 'uniwind';
@@ -127,7 +127,7 @@ export const SearchInput = memo(function SearchInput({
   onFilterPress,
   filterBadgeCount = 0,
 }: SearchInputProps): ReactElement {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   const [draft, setDraft] = useState('');
   // Handlers read the text from here: native events can arrive faster than renders.
@@ -230,7 +230,7 @@ export const SearchInput = memo(function SearchInput({
 
   // iOS does deliver the key event on an empty field, so it needs no sentinel.
   const onKeyPress = useCallback(
-    (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
+    (event: TextInputKeyPressEvent) => {
       if (Platform.OS !== 'ios') return;
       if (event.nativeEvent.key !== 'Backspace') return;
       if (draftRef.current.length > 0) return;

@@ -2,6 +2,12 @@ import 'react-native-get-random-values';
 import messaging from '@react-native-firebase/messaging';
 import crashlytics from '@react-native-firebase/crashlytics';
 import notifee from 'react-native-notify-kit';
+import * as Notifications from 'expo-notifications';
+
+// expo-notifications 58 shows a notification that arrives in the foreground unless a handler says
+// otherwise. Notifee owns foreground display here (NotificationService), and before 58 no handler
+// meant expo-notifications showed nothing, so say so explicitly to keep it out.
+Notifications.setNotificationHandler(null);
 
 // EARLY CRASH CAPTURE
 

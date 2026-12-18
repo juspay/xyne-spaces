@@ -7,6 +7,7 @@ import {
   View,
   type KeyboardTypeOptions,
   type TextInputProps,
+  type TextInputInstance,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { LucideProps } from 'lucide-react-native';
@@ -172,7 +173,7 @@ type SettingsInputProps = Pick<
   | 'autoCapitalize'
 > & {
   keyboardType?: KeyboardTypeOptions;
-  ref?: Ref<TextInput>;
+  ref?: Ref<TextInputInstance>;
   /** At the field's end, such as how many characters are left. */
   trailing?: ReactNode;
   accessibilityLabel: string;

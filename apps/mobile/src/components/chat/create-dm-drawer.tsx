@@ -10,7 +10,6 @@ import {
 import {
   View,
   Text,
-  TextInput,
   Pressable,
   Keyboard,
   Platform,
@@ -21,6 +20,7 @@ import {
   type FocusEvent,
   type BlurEvent,
   type LayoutChangeEvent,
+  type TextInputInstance,
 } from 'react-native';
 import { KeyboardAwareLegendList } from '@legendapp/list/keyboard';
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller';
@@ -466,7 +466,7 @@ const CreateDmDrawerSheet = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUsers, setSelectedUsers] = useState<SelectedUser[]>([]);
   const [isCreating, setIsCreating] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const channelService = useMemo(() => new ChannelService(token), [token]);
 
   const filteredUsers = useDmPickerSearch(searchQuery, 20, currentUser?.user_id);

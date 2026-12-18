@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactElement } from 'react';
-import { Platform, type TextInput } from 'react-native';
+import { Platform, type TextInputInstance } from 'react-native';
 
 import {
   useChatInputActions,
@@ -28,8 +28,8 @@ function LinkTrayCard(): ReactElement {
   const { linkModal } = useChatInputPanelState();
   const { closeLinkModal, setLinkModalText, setLinkModalUrl } = useChatInputActions();
   const { motion, dismiss } = useTrayClose(closeLinkModal, { hidesKeyboard: true });
-  const textRef = useRef<TextInput>(null);
-  const urlRef = useRef<TextInput>(null);
+  const textRef = useRef<TextInputInstance>(null);
+  const urlRef = useRef<TextInputInstance>(null);
   const href = normalizeHref(linkModal.url);
   const canAdd = href.length > 0 && (linkModal.text.trim().length > 0 || !!linkModal.selection);
 

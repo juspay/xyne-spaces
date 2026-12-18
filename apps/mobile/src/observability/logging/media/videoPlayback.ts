@@ -109,7 +109,7 @@ const HTTP_PATTERN = /Response code:\s*[45]\d\d\b/i;
 const BAD_SERVER_RESPONSE_PATTERN = /NSURLErrorDomain[^\d-]*-1011\b/;
 
 const NS_ERROR_CODE_PATTERN = /([A-Za-z]+ErrorDomain)[^\d-]*(-?\d+)/;
-/** Tags appended by patches/expo-video+57.0.2.patch. */
+/** Tags appended by patches/expo-video+58.0.14.patch. */
 const TAGGED_ERROR_CODE_PATTERN = /\[([A-Za-z]+ErrorDomain):(-?\d+)\]/;
 const TAGGED_UNDERLYING_CODE_PATTERN = /\[underlying ([A-Za-z]+ErrorDomain):(-?\d+)\]/;
 const DECODER_NAME_PATTERN = /\b((?:c2|OMX)\.[A-Za-z0-9_.-]+)/;

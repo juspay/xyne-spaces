@@ -38,7 +38,15 @@ export function isValidShareId(value: unknown): value is string {
 }
 
 const module = NativeModules['LotusShareTargetModule'] as NativeShareTargetModule | undefined;
-const emitter = module ? new NativeEventEmitter(NativeModules['LotusShareTargetModule']) : null;
+/** Arguments each native share-target event carries. */
+type ShareTargetEvents = {
+  LotusShareTargetReceived: [IncomingSharePayload];
+  LotusShareTargetError: [ShareTargetError];
+};
+
+const emitter = module
+  ? new NativeEventEmitter<ShareTargetEvents>(NativeModules['LotusShareTargetModule'])
+  : null;
 
 export const ShareTargetNative = {
   isAvailable: Boolean(module),

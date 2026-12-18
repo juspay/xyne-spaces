@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, InteractionManager } from 'react-native';
+import { Alert } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 import { ChannelRole } from '@xyne/shared';
 import { createMenuDismissScheduler } from '@/src/features/chat/channel-members/present-after-menu-dismiss';
@@ -7,6 +7,7 @@ import { useZero } from '@/src/hooks/useZero';
 import { showMessageToast } from '@/src/utils/toast';
 import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 type RemoveTarget = {
   userId: string;
@@ -23,7 +24,7 @@ export function useChannelMemberActions(channelId: string) {
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
   const presentAfterDismissRef = useRef(
-    createMenuDismissScheduler(callback => InteractionManager.runAfterInteractions(callback)),
+    createMenuDismissScheduler(callback => deferToNextTask(callback)),
   );
 
   useEffect(

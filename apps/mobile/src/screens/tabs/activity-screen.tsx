@@ -16,7 +16,6 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
   View,
-  InteractionManager,
   Platform,
 } from 'react-native';
 import {
@@ -42,6 +41,7 @@ import { useTabPageIsFocused } from '@/src/hooks/useTabPageFocus';
 import { useTabBarHeight } from '@/src/hooks/useTabBarHeight';
 import { beginCriticalWindow, endCriticalWindow } from '@/src/utils/interactionCriticalWindow';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 const IMMEDIATE_ACTIVITY_AVATAR_ROW_COUNT = 8;
 const ACTIVITY_DEFAULT_ESTIMATED_ROW_SIZE = 132;
@@ -305,7 +305,7 @@ const ActivityScreen = (): ReactElement => {
       return;
     }
 
-    const task = InteractionManager.runAfterInteractions(() => {
+    const task = deferToNextTask(() => {
       setShouldLoadRemoteAvatars(true);
     });
 

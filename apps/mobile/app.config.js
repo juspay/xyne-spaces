@@ -72,10 +72,6 @@ module.exports = ({ config }) => {
       ...(v.androidVersionCode ? { versionCode: v.androidVersionCode } : {}),
       googleServicesFile: googleServicesJsonPath(v),
       predictiveBackGestureEnabled: false,
-      notification: {
-        icon: './assets/images/notification.png',
-        color: '#ffffff',
-      },
       permissions: [
         'android.permission.RECORD_AUDIO',
         'android.permission.CAMERA',
@@ -141,7 +137,6 @@ module.exports = ({ config }) => {
       './plugins/withScreenShareAndroid.cjs',
       './plugins/withDeepLinks.cjs',
       './plugins/withAppStartupTimingsAndroid.cjs',
-      './plugins/withReactNativeShadowTreeFixAndroid.cjs',
       ['@react-native-google-signin/google-signin', { iosUrlScheme: v.googleSignInIosUrlScheme }],
       './plugins/withShareTargetAndroid.cjs',
       './plugins/withShareTargetIOS.cjs',

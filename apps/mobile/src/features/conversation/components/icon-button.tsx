@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement, type ReactNode, type Ref } from 'react';
-import { Pressable, type Insets, type View } from 'react-native';
+import { Pressable, type Insets, type ViewInstance } from 'react-native';
 
 import { haptics } from '@/src/utils/haptics';
 import { cn } from '@/src/utils/cn';
@@ -22,7 +22,7 @@ type IconButtonProps = {
   hitSlop?: number | Insets;
   /** For a second way to do what a labelled neighbour already does: not a screen-reader stop. */
   hiddenFromAccessibility?: boolean;
-  ref?: Ref<View>;
+  ref?: Ref<ViewInstance>;
 };
 
 /** Figma "Button / Icon": a round, square-hit-area button with a tap haptic. */

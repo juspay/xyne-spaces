@@ -12,13 +12,14 @@ import { CustomizeTrayView } from '@/src/features/tab-customization';
 import { Tray, useTray } from '@/src/ui/tray';
 import { isFlagOn } from '@/src/flags';
 import { SPACES_INITIAL_TAB, tabRoute } from '@/src/navigation/routes';
+import { FreezeOnBlur } from '@/src/navigation/freeze-on-blur';
 
 import { QuickActionSheets } from '@/src/features/quick-actions';
 
 import { SpacesHeaderProvider } from './_header-provider';
 
 // eslint-disable-next-line @typescript-eslint/naming-convention -- Expo Router requires this export name.
-export const unstable_settings = { initialRouteName: SPACES_INITIAL_TAB } as const;
+export const unstable_settings = { anchor: SPACES_INITIAL_TAB } as const;
 
 /**
  * Menu destinations are reached rarely, so their trees suspend on blur. The
@@ -26,7 +27,25 @@ export const unstable_settings = { initialRouteName: SPACES_INITIAL_TAB } as con
  * unfreezing re-renders the whole subtree inside the commit that switches the
  * tab — the very stall preloading exists to remove.
  */
-const MENU_SCREEN_OPTIONS = { freezeOnBlur: Platform.OS === 'android' } as const;
+const MENU_SCREENS: ReadonlySet<string> = new Set([
+  TabScreens.Calls,
+  TabScreens.Threads,
+  TabScreens.MorningBrief,
+  TabScreens.Bookmarks,
+  TabScreens.DraftsSent,
+  TabScreens.XyneDesks,
+]);
+
+function menuScreenLayout({
+  route,
+  children,
+}: {
+  route: { name: string };
+  children: ReactElement;
+}): ReactElement {
+  if (Platform.OS !== 'android' || !MENU_SCREENS.has(route.name)) return children;
+  return <FreezeOnBlur>{children}</FreezeOnBlur>;
+}
 
 type SpacesTabsProps = {
   screenOptions: { headerShown: boolean; sceneStyle: { backgroundColor: string } };
@@ -58,19 +77,19 @@ function SpacesTabs({ screenOptions }: SpacesTabsProps): ReactElement {
   return (
     <TabBarMetricsContext.Provider value={metrics}>
       <Tabs
-        initialRouteName={SPACES_INITIAL_TAB}
         tabBar={props => <AppTabBar {...props} onCustomize={openCustomize} />}
+        screenLayout={menuScreenLayout}
         screenOptions={screenOptions}
       >
         <Tabs.Screen name={TabScreens.Channels} />
         <Tabs.Screen name={TabScreens.Dms} />
         <Tabs.Screen name={TabScreens.Activity} />
-        <Tabs.Screen name={TabScreens.Calls} options={MENU_SCREEN_OPTIONS} />
-        <Tabs.Screen name={TabScreens.Threads} options={MENU_SCREEN_OPTIONS} />
-        <Tabs.Screen name={TabScreens.MorningBrief} options={MENU_SCREEN_OPTIONS} />
-        <Tabs.Screen name={TabScreens.Bookmarks} options={MENU_SCREEN_OPTIONS} />
-        <Tabs.Screen name={TabScreens.DraftsSent} options={MENU_SCREEN_OPTIONS} />
-        <Tabs.Screen name={TabScreens.XyneDesks} options={MENU_SCREEN_OPTIONS} />
+        <Tabs.Screen name={TabScreens.Calls} />
+        <Tabs.Screen name={TabScreens.Threads} />
+        <Tabs.Screen name={TabScreens.MorningBrief} />
+        <Tabs.Screen name={TabScreens.Bookmarks} />
+        <Tabs.Screen name={TabScreens.DraftsSent} />
+        <Tabs.Screen name={TabScreens.XyneDesks} />
       </Tabs>
     </TabBarMetricsContext.Provider>
   );

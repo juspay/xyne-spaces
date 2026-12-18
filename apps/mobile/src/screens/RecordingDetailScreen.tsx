@@ -16,6 +16,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from '@/src/components/ui/safe-area-view';
@@ -206,7 +207,7 @@ export function RecordingDetailScreen({ recordingId }: RecordingDetailScreenProp
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState('');
-  const titleInputRef = useRef<TextInput>(null);
+  const titleInputRef = useRef<TextInputInstance>(null);
 
   const [showShareSheet, setShowShareSheet] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);

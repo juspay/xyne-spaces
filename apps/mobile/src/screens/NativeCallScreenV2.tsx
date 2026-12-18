@@ -11,7 +11,7 @@ import { Alert } from 'react-native';
 import { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import {
   NativeModules,
-  type HostComponent,
+  type HostInstance,
   Platform,
   Share,
   StatusBar,
@@ -132,7 +132,7 @@ const NativeCallScreenContent: React.FC<{
 
   // ScreenCapturePickerViewManager.show(reactTag) can find it and
   // programmatically press the RPSystemBroadcastPickerView button.
-  const screenCaptureRef = useRef<React.ElementRef<HostComponent<unknown>>>(null);
+  const screenCaptureRef = useRef<HostInstance>(null);
 
   const audio = useAudioOutput();
   const localParticipantId = participants.find(p => p.isLocal)?.identity;
