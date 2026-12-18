@@ -1,5 +1,6 @@
 import { stripMarkdownForPreview } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownPreview';
 import { implicitActionsForComponent } from '@/src/utils/flowAction';
+import { HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
 import {
   getPlanComponentViewModel,
   isFlowJsonHtml,
@@ -55,7 +56,10 @@ function stateOfTone(tone: FlowPlanStatusTone): AgentPlanState {
   }
 }
 
-const isBlankHtml = (html: string): boolean => html.replace(/<[^>]*>|&nbsp;/g, '').trim() === '';
+const isBlankHtml = (html: string): boolean =>
+  stripHtmlTags(html, HTML_TAG_OR_EMPTY)
+    .replace(/&nbsp;/g, '')
+    .trim() === '';
 
 /**
  * The plan a message carries when it is nothing else: one flow whose only
