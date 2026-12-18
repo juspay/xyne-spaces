@@ -4361,7 +4361,6 @@ router.post(
           baseUrl,
           authType ?? existing?.authType,
           requesterId ?? "",
-          requesterId ? await isOrgAdmin(requesterId, agent.orgId) : false,
         );
         if (endpointStatus === "rejected") {
           res.status(400).json({ success: false, error: "An org admin rejected this LLM endpoint" });

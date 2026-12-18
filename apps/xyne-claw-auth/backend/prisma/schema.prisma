@@ -1063,7 +1063,7 @@ model LlmEndpoint {
   id                String       @id @default(cuid())
   orgId             String
   org               Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  /// scheme://host[:port], lowercase
+  /// https://host, lowercase (what the data plane approves, plane/endpoints.rs)
   origin            String
   /// "pending" | "approved" | "rejected"
   status            String       @default("pending")

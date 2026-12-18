@@ -10,7 +10,7 @@ import {
   sharedProviderCredentialRepository,
   agentProviderCredentialsRepository,
 } from "../repositories/index.js";
-import { getRequesterId, isAgentAdmin, isOrgAdmin, requireRequester } from "../middleware/agent-acl.js";
+import { getRequesterId, isAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { encrypt, decrypt } from "../crypto.js";
@@ -96,7 +96,7 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
   let endpointStatus: LlmEndpointStatus = "approved";
   if (baseUrl) {
     const prior = await userProviderCredentialsRepository.findByUserAndProvider(userId, provider);
-    endpointStatus = await requestLlmEndpoint(orgId, provider, baseUrl, authType ?? prior?.authType, userId, await isOrgAdmin(userId, orgId));
+    endpointStatus = await requestLlmEndpoint(orgId, provider, baseUrl, authType ?? prior?.authType, userId);
     if (endpointStatus === "rejected") throw badRequest("An org admin rejected this LLM endpoint");
     if (endpointStatus === "disabled") throw badRequest("Custom LLM endpoints are turned off for this org");
   }

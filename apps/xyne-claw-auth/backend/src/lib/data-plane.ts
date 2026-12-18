@@ -872,11 +872,6 @@ export async function credentialFacts(actor: ConnectionActor, credential: Creden
   return (await call("/v1/credentials/facts", { credential: credentialClaim(credential), kind }, z.object({ facts: CredentialFacts.catch({}) }), scoped(actor, [credential], ["decrypt"]))).facts;
 }
 
-/** An older key (sealed before kinds) given its kind, re-sealed by the data plane. */
-export async function labelCredential(actor: ConnectionActor, credential: CredentialScope, kind: string): Promise<SealedCredential> {
-  return call("/v1/credentials/label", { credential: credentialClaim(credential), kind }, Sealed, scoped(actor, [credential], ["encrypt", "decrypt"]));
-}
-
 /** The key browsers encrypt typed keys to. */
 export async function credentialIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
   return call("/v1/credentials/intake-key", {}, z.object({ keyId: z.string(), publicKey: z.string() }));

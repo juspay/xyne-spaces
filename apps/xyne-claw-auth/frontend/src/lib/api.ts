@@ -3655,6 +3655,38 @@ export async function accessRequests(userId: string): Promise<AccessRequests> {
 export async function changeAgentGrants(userId: string, orgId: string, change: "add" | "remove", agentId: string, grants: AgentGrant[]) {
   return devices.changeAgentGrants(currentPasskeyAccount(userId), orgId, change, agentId, grants);
 }
+/** A custom LLM endpoint someone in the org saved (backend admin /llm-endpoints): the request queue. */
+export type LlmEndpointRequest = { id: string; origin: string; status: string; requestedByUserId: string; requestedAt: string };
+
+/**
+ * The org's custom LLM endpoints for an admin: the requests filed in claw-auth, and the origins the
+ * data plane actually sends to (approved there with a passkey; what counts).
+ */
+export async function llmEndpoints(userId: string): Promise<{ requests: LlmEndpointRequest[]; approved: string[] }> {
+  const [rows, listed] = await Promise.all([
+    request<{ success: boolean; data: LlmEndpointRequest[] }>(`${AUTH_API_URL}/api/v1/admin/llm-endpoints`, { headers: { "x-user-id": userId } }),
+    devices.llmEndpoints(),
+  ]);
+  return { requests: rows.data, approved: listed.endpoints.map((e) => e.origin) };
+}
+
+/**
+ * Approve or remove a custom LLM endpoint with the admin's passkey at the data plane, which decides
+ * whether keys and runs reach it; claw-auth's request row, when there is one, follows.
+ */
+export async function reviewLlmEndpoint(userId: string, orgId: string, origin: string, approve: boolean, row?: LlmEndpointRequest): Promise<void> {
+  await devices.changeLlmEndpoint(currentPasskeyAccount(userId), orgId, approve ? "add" : "remove", origin);
+  if (row) await answerLlmEndpointRequest(userId, row, approve);
+}
+
+/** Mark claw-auth's request row: rejected needs no passkey while the data plane never listed it. */
+export async function answerLlmEndpointRequest(userId: string, row: LlmEndpointRequest, approve: boolean): Promise<void> {
+  await request(`${AUTH_API_URL}/api/v1/admin/llm-endpoints/${encodeURIComponent(row.id)}/${approve ? "approve" : "reject"}`, {
+    method: "POST",
+    headers: { "x-user-id": userId, "Content-Type": "application/json" },
+    body: "{}",
+  });
+}
 export const revokeDevice = devices.revoke;
 /** Approve this browser with the user's passkey (registers one the first time). From a click. */
 export async function approveThisBrowser(userId: string): Promise<void> {

@@ -9,7 +9,7 @@ import { requireOrgAdmin, requireAgentAdmin, getRequesterId, getOrgId, isOrgAdmi
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
-import { LlmCustomEndpointsOffError, orgLlmEndpointPolicy, reviewLlmEndpoint, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
+import { LlmCustomEndpointsOffError, LlmEndpointPasskeyNeededError, orgLlmEndpointPolicy, reviewLlmEndpoint, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
 import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
@@ -229,6 +229,7 @@ router.post("/llm-endpoints/:id/approve", asyncHandler(async (req: Request<{ id:
   const { userId, orgId } = await requireOrgAdminOrg(req);
   const reviewed = await reviewLlmEndpoint(orgId, req.params.id, true, userId).catch((err: unknown) => {
     if (err instanceof LlmCustomEndpointsOffError) throw badRequest(err.message);
+    if (err instanceof LlmEndpointPasskeyNeededError) throw conflict(err.message);
     throw err;
   });
   if (!reviewed) throw notFound("LLM endpoint request not found");
@@ -238,7 +239,10 @@ router.post("/llm-endpoints/:id/approve", asyncHandler(async (req: Request<{ id:
 router.post("/llm-endpoints/:id/reject", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { userId, orgId } = await requireOrgAdminOrg(req);
   const { note } = (req.body ?? {}) as { note?: string };
-  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, false, userId, typeof note === "string" ? note : undefined);
+  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, false, userId, typeof note === "string" ? note : undefined).catch((err: unknown) => {
+    if (err instanceof LlmEndpointPasskeyNeededError) throw conflict(err.message);
+    throw err;
+  });
   if (!reviewed) throw notFound("LLM endpoint request not found");
   ok(res, reviewed);
 }));
