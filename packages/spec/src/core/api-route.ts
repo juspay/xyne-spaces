@@ -4,6 +4,7 @@
 import type { z } from 'zod';
 import type { DerivedSpec, RequestContract, RequestDerived, SourceToDerived } from './define.js';
 import { isUnreadableSchema, type UnreadableString } from './unreadable-string.js';
+import { requestPathsOf } from './request-paths.js';
 
 /**
  * The methods a route contract may use. No `all`, no `head` (Express answers HEAD from the
@@ -156,10 +157,9 @@ function bodyShape(body: unknown): Record<string, unknown> | undefined {
   return shape && typeof shape === 'object' ? (shape as Record<string, unknown>) : undefined;
 }
 
-/** The body's top-level `unreadableString()` fields. */
+/** The body's `unreadableString()` fields, at any depth, as paths (request-paths.ts). */
 function unreadableFieldsOf(body: unknown): string[] {
-  const shape = bodyShape(body);
-  return shape ? Object.entries(shape).filter(([, field]) => isUnreadableSchema(field)).map(([name]) => name) : [];
+  return bodyShape(body) ? requestPathsOf(body).unreadable : [];
 }
 
 /**
@@ -257,9 +257,12 @@ export function routeSpecProblems(spec: { method: string; path: string; body?: u
   if (spec.path.length > 1 && spec.path.endsWith('/')) problems.push(`path ${spec.path} must not end with /`);
   if (/^\/api(\/|$)/.test(spec.path)) problems.push(`path ${spec.path} must not start with /api (the mount adds it)`);
   if (/[*?+()]/.test(spec.path)) problems.push(`path ${spec.path} may use only plain segments and :params`);
+  if (bodyShape(spec.body)) problems.push(...requestPathsOf(spec.body).problems);
+  // Every top-level encrypted field has a sourceToDerived entry; a nested one (`a.b.c`,
+  // `items[].text`) may have one, for facts filed per element (indexedPath).
   const encrypted = unreadableFieldsOf(spec.body);
   const factKeys = Object.keys((spec.sourceToDerived as object | undefined) ?? {});
-  const withoutFacts = encrypted.filter((field) => !factKeys.includes(field));
+  const withoutFacts = encrypted.filter((field) => !/[.[]/.test(field) && !factKeys.includes(field));
   if (withoutFacts.length > 0) problems.push(`encrypted fields without a sourceToDerived entry: ${withoutFacts.join(', ')}`);
   const notEncrypted = factKeys.filter((field) => !encrypted.includes(field));
   if (notEncrypted.length > 0) problems.push(`sourceToDerived for fields that are not unreadableString() in the body: ${notEncrypted.join(', ')}`);

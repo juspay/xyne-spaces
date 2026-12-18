@@ -1,7 +1,7 @@
 // Every extractor: plaintext -> facts. runExtractors runs the ones a request names; the fact names
 // and output types are in @xyne/spec (core/extractors.ts). Helpers shared with compose and the
 // clients are in utils/.
-import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts } from '@xyne/spec';
+import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts, parseRequestPath } from '@xyne/spec';
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
@@ -11,7 +11,10 @@ import { extractPrNumbers, extractPrUrls } from './utils/prRefs.js';
 import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
 import { getMessageContentLength } from './utils/messageContent.js';
 import { parseParentMessageMd, resolveConversationAnchorType } from './utils/activityMetadataParser.js';
-import { findSlackIdsInText } from './utils/slack/flow.js';
+import { collectAllSlackGroupIds, collectAllSlackUserIds, findSlackIdsInText } from './utils/slack/flow.js';
+import { findSlackMentionTokens } from './utils/slack/mentions.js';
+import type { SlackAttachment, SlackBlock } from './utils/slack/blockKitTypes.js';
+import { flowErrorsOf } from './utils/appFlowMessage.js';
 import { collectShortcodeNames } from './utils/customEmoji.js';
 import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
 import { imgCids, isXChatPlaceholder, subjectPriority, telephonyCallState } from './utils/deskEmail.js';
@@ -104,7 +107,30 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   subjectPriority: g => subjectPriority(g.raw),
   xchatPlaceholder: g => isXChatPlaceholder(g.raw),
   callState: g => telephonyCallState(g.raw),
+  slackMentionTokens: g => findSlackMentionTokens(g.raw),
+  blockKitUserIds: g => collectAllSlackUserIds(blockKitPart(g.raw)),
+  blockKitGroupIds: g => collectAllSlackGroupIds(blockKitPart(g.raw)),
+  flowErrors: g => flowErrorsOf(g.raw),
 };
+
+/**
+ * A serialised Slack `blocks` or `attachments` array (JSON) as Block Kit input: an item with a
+ * `type` is a block, any other an attachment (Slack attachments have no `type`). Empty when it is
+ * not a JSON array.
+ */
+function blockKitPart(raw: string): { blocks: SlackBlock[]; attachments: SlackAttachment[] } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { blocks: [], attachments: [] };
+  }
+  const items = Array.isArray(parsed) ? parsed.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object') : [];
+  return {
+    blocks: items.filter((item) => typeof item.type === 'string') as unknown as SlackBlock[],
+    attachments: items.filter((item) => typeof item.type !== 'string') as unknown as SlackAttachment[],
+  };
+}
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */
 function forwardedOptionalTextOf(text: string): string {
@@ -129,9 +155,11 @@ export function runExtractors(text: string, names: readonly ExtractorName[]): Fi
  * The facts for a request body whose source fields arrived as plaintext: per field, the facts
  * its contract entry names are computed from the field's text, and the results are keyed by
  * field. Nothing is merged across fields. A field is skipped when it is not a non-empty
- * string or is already ciphertext (`ENC:`). This is the backend's stand-in for the encryption
- * service's transform when the client did not encrypt, so a handler reads the same `derived`
- * either way. Returns undefined when no field produced facts.
+ * string or is already ciphertext (`ENC:`). A nested field (`values[].textValue`) gets facts per
+ * element, keyed by its indexed path (`values[0].textValue`), as the encryption service files
+ * them. This is the backend's stand-in for the encryption service's transform when the client
+ * did not encrypt, so a handler reads the same `derived` either way. Returns undefined when no
+ * field produced facts.
  */
 export function deriveFactsFromPlaintext(
   body: Record<string, unknown>,
@@ -141,11 +169,25 @@ export function deriveFactsFromPlaintext(
   for (const field of Object.keys(selection).sort()) {
     const names = (selection[field] ?? []).filter((n): n is ExtractorName => (EXTRACTORS as readonly string[]).includes(n));
     if (names.length === 0) continue;
-    const value = body[field];
-    if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
-    fields[field] = runExtractors(value, names);
+    for (const [key, found] of valuesAt(body, parseRequestPath(field) ?? [field])) {
+      // An unreadableJson() field sent as the value itself (no client encryption): its JSON text.
+      const value = found !== null && typeof found === 'object' ? JSON.stringify(found) : found;
+      if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
+      fields[key] = runExtractors(value, names);
+    }
   }
   return Object.keys(fields).length === 0 ? undefined : { version: 2, fields };
+}
+
+/** What sits at `path` in `value` (every element at `[]`), each with its indexed key (`values[0].textValue`). */
+function valuesAt(value: unknown, path: readonly string[], key = ''): [string, unknown][] {
+  if (path.length === 0) return [[key, value]];
+  const [segment, ...rest] = path;
+  if (segment === '[]') {
+    return Array.isArray(value) ? value.flatMap((item, index) => valuesAt(item, rest, `${key}[${index}]`)) : [];
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !(segment! in value)) return [];
+  return valuesAt((value as Record<string, unknown>)[segment!], rest, key === '' ? segment! : `${key}.${segment}`);
 }
 
 // ─── mentions ──────────────────────────────────────────────────────────────────────────────────

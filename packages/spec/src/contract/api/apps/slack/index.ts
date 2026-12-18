@@ -1,7 +1,7 @@
 import { defineRoute, route, type RouteContract } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { derive } from '../../../../core/extractors.js';
-import { hasText, unreadableString, type UnreadableString } from '../../../../core/unreadable-string.js';
+import { hasJsonContent, hasText, unreadableJson, unreadableString, type UnreadableString } from '../../../../core/unreadable-string.js';
 
 // ─── Slack-compatible Xyne Apps API (/apps/slack/...) ─────────────────────────
 // Same actions as the native /apps/chat API, in Slack's wire format, for bots written agains
@@ -42,7 +42,12 @@ const slackBoolean = z.preprocess((value) => {
   if (value === 'false') return false;
   return value;
 }, z.boolean().optional());
-const slackArray = z.preprocess(parseJsonString, z.array(z.any()).optional());
+/**
+ * Slack `blocks` / `attachments`: sent as one unreadable JSON string (unreadableJson), since their
+ * text becomes the stored message. The handler holds the JSON text unreadable and reads it only
+ * through facts (slackPartFacts); compose builds the content.
+ */
+const slackPart = unreadableJson(z.array(z.any())).optional();
 const slackRecord = z.preprocess(parseJsonString, z.record(z.string(), z.unknown()).optional());
 const slackOptionalString = z
   .string()
@@ -50,8 +55,8 @@ const slackOptionalString = z
   .optional()
   .transform((value) => value ?? undefined);
 
-const hasContent = (data: { text?: UnreadableString; blocks?: unknown[]; attachments?: unknown[] }): boolean =>
-  hasText(data.text) || (!!data.blocks && data.blocks.length > 0) || (!!data.attachments && data.attachments.length > 0);
+const hasContent = (data: { text?: UnreadableString; blocks?: UnreadableString; attachments?: UnreadableString }): boolean =>
+  hasText(data.text) || hasJsonContent(data.blocks) || hasJsonContent(data.attachments);
 const contentRequired = { message: 'Either text, blocks, or attachments is required', path: ['text'] };
 
 /**
@@ -67,13 +72,29 @@ const slackChatTextFacts = {
   emojiShortcodes: derive.emojiShortcodes,
 } as const;
 
+/**
+ * The facts asked of a sealed `blocks` / `attachments` part (JSON): the Slack ids and legacy
+ * handles it mentions (also inside rich_text elements), its custom emoji shortcodes and its length,
+ * for the same lookups and checks as `text`.
+ */
+export const slackPartFacts = {
+  slackMentionUserIds: derive.slackMentionUserIds,
+  slackMentionGroupIds: derive.slackMentionGroupIds,
+  slackMentionChannels: derive.slackMentionChannels,
+  slackMentionTokens: derive.slackMentionTokens,
+  blockKitUserIds: derive.blockKitUserIds,
+  blockKitGroupIds: derive.blockKitGroupIds,
+  emojiShortcodes: derive.emojiShortcodes,
+  rawLength: derive.rawLength,
+} as const;
+
 // `channel` is optional in the bodies: a missing one gets channel_not_found from the channel check.
 const postFields = {
   channel: z.string().optional(),
   /** Encrypted by the ingress transit proxy (MASTER_DEK). */
   text: unreadableString().optional(),
-  blocks: slackArray,
-  attachments: slackArray,
+  blocks: slackPart,
+  attachments: slackPart,
   thread_ts: slackOptionalString,
   mrkdwn: slackBoolean.default(true),
   metadata: slackRecord,
@@ -89,8 +110,8 @@ export const appsSlackChatUpdateBodySchema = z
     channel: z.string().optional(),
     ts: z.string().min(1, 'ts is required'),
     text: unreadableString().optional(),
-    blocks: slackArray,
-    attachments: slackArray,
+    blocks: slackPart,
+    attachments: slackPart,
   })
   .refine(hasContent, contentRequired);
 
@@ -290,21 +311,21 @@ export const slack = route('/slack', {
     method: 'POST',
     path: '/chat.postMessage',
     body: appsSlackChatPostMessageBodySchema,
-    sourceToDerived: { text: slackChatTextFacts },
+    sourceToDerived: { text: slackChatTextFacts, blocks: slackPartFacts, attachments: slackPartFacts },
     response: slackChatPostMessageResponse,
   },
   chatPostEphemeral: {
     method: 'POST',
     path: '/chat.postEphemeral',
     body: appsSlackChatPostEphemeralBodySchema,
-    sourceToDerived: { text: slackChatTextFacts },
+    sourceToDerived: { text: slackChatTextFacts, blocks: slackPartFacts, attachments: slackPartFacts },
     response: slackChatPostEphemeralResponse,
   },
   chatUpdate: {
     method: 'POST',
     path: '/chat.update',
     body: appsSlackChatUpdateBodySchema,
-    sourceToDerived: { text: slackChatTextFacts },
+    sourceToDerived: { text: slackChatTextFacts, blocks: slackPartFacts, attachments: slackPartFacts },
     response: slackChatUpdateResponse,
   },
   authTestGet: authTest.get,
