@@ -8,7 +8,7 @@
  */
 import { Prisma } from '@prisma/client';
 import { isCiphertextValue } from '@xyne/shared';
-import { isStoredPlaintext, mapSealedText, type StoredJsonRule } from '@xyne/spec';
+import { isStoredPlaintext, mapUnreadableText, type StoredJsonRule } from '@xyne/spec';
 import { unreadableJsonOfTable } from '@/database/unreadablePrismaColumns';
 
 /** Per table, its String columns: one the rule names holds JSON as text, parsed and written back as text. */
@@ -70,7 +70,7 @@ export function jsonColumnsToEncrypt(table: string, record: Record<string, unkno
       }
     }
     const texts: string[] = [];
-    mapSealedText(rule, column, value, (text) => {
+    mapUnreadableText(rule, column, value, (text) => {
       if (isPlain(text)) texts.push(text);
       return text;
     });
@@ -83,8 +83,8 @@ export function jsonColumnsToEncrypt(table: string, record: Record<string, unkno
           throw new Error(`${table}.${column}: ${texts.length} texts to encrypt, ${ciphertexts.length} ciphertexts`);
         }
         let at = 0;
-        const sealed = mapSealedText(rule, column, value, (text) => (isPlain(text) ? ciphertexts[at++] : text));
-        return asText ? JSON.stringify(sealed) : sealed;
+        const unreadable = mapUnreadableText(rule, column, value, (text) => (isPlain(text) ? ciphertexts[at++] : text));
+        return asText ? JSON.stringify(unreadable) : unreadable;
       },
     });
   }

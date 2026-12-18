@@ -34,7 +34,7 @@ export function storedJsonListsOf(schema: { shape: Record<string, unknown> }): {
  * an `UnreadableString`, in document order. What changed is copied, the input is untouched, and an
  * unchanged value is returned as it is.
  */
-export function mapSealedText(rule: StoredJsonRule, column: string, value: unknown, fn: (text: string | UnreadableString) => unknown): unknown {
+export function mapUnreadableText(rule: StoredJsonRule, column: string, value: unknown, fn: (text: string | UnreadableString) => unknown): unknown {
   if (!rule.columns.has(column)) return value;
   return visit(value, [column], rule.plaintext, fn);
 }

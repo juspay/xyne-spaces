@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/crypto/keyring.js';
 import { encryptField } from '../dist/crypto/field-decrypt.js';
-import { decryptPokeMessage, createDecryptingWebSocket, mapSealed } from '../dist/crypto/sync-decrypt.js';
+import { decryptPokeMessage, createDecryptingWebSocket, mapUnreadable } from '../dist/crypto/sync-decrypt.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const SYNC_URL = 'wss://zero.example/sync/v51/connect?clientID=c1';
@@ -86,17 +86,17 @@ test('text inside JSON that fails to decrypt stays encrypted; the rest of the JS
   assert.equal(out[1].rowsPatch[0].value.__tableName, 'nudges');
 });
 
-test('mapSealed opens what it is given a plaintext for, at any depth, and keeps the rest', async () => {
+test('mapUnreadable opens what it is given a plaintext for, at any depth, and keeps the rest', async () => {
   const ring = await keyring();
   const [known, unknown] = [await encryptField('Approve', ring), await encryptField('later', ring)];
   const value = { actions: [{ id: 'a1', label: known, note: unknown }], kept: { n: 1 } };
   const open = (ciphertext) => (ciphertext === known ? 'Approve' : undefined);
-  const out = mapSealed(value, open);
+  const out = mapUnreadable(value, open);
   assert.deepEqual(out, { actions: [{ id: 'a1', label: 'Approve', note: unknown }], kept: { n: 1 } });
   assert.equal(out.kept, value.kept);
-  assert.equal(mapSealed(JSON.stringify({ label: known }), open), JSON.stringify({ label: 'Approve' }));
+  assert.equal(mapUnreadable(JSON.stringify({ label: known }), open), JSON.stringify({ label: 'Approve' }));
   const untouched = { note: unknown };
-  assert.equal(mapSealed(untouched, open), untouched);
+  assert.equal(mapUnreadable(untouched, open), untouched);
 });
 
 test('decryptPokeMessage returns null when there is nothing to decrypt', async () => {

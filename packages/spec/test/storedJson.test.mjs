@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
-import { UnreadableString, isStoredPlaintext, mapSealedText, storedJsonListsOf, storedJsonRule, unreadableString } from '../dist/index.js';
+import { UnreadableString, isStoredPlaintext, mapUnreadableText, storedJsonListsOf, storedJsonRule, unreadableString } from '../dist/index.js';
 
 const schema = z.object({
   actions: z.array(z.object({ id: z.string(), n: z.number(), label: unreadableString(), meta: z.object({ role: z.string(), note: unreadableString().optional() }) })).nullable(),
@@ -9,7 +9,7 @@ const schema = z.object({
 });
 const lists = storedJsonListsOf(schema);
 const rule = storedJsonRule(lists.columns, lists.plaintextFields);
-const upper = (column, value) => mapSealedText(rule, column, value, (text) => text.toUpperCase());
+const upper = (column, value) => mapUnreadableText(rule, column, value, (text) => text.toUpperCase());
 
 test('the lists come from the schema, as a request rule\'s does', () => {
   assert.deepEqual(lists, { columns: ['actions', 'settings'], plaintextFields: ['actions[].id', 'actions[].meta.role', 'actions[].n', 'settings'], problems: [] });
@@ -36,7 +36,7 @@ test('the input is untouched, boxes are handed over, other objects are left alon
   const date = new Date();
   const value = [{ label: box, at: date }];
   const seen = [];
-  const out = mapSealedText(rule, 'actions', value, (text) => (seen.push(text), 'new'));
+  const out = mapUnreadableText(rule, 'actions', value, (text) => (seen.push(text), 'new'));
   assert.deepEqual(seen, [box]);
   assert.equal(out[0].label, 'new');
   assert.equal(out[0].at, date);

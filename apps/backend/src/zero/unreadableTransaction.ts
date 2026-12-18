@@ -11,9 +11,9 @@ import type {
   UpsertValue,
 } from '@rocicorp/zero';
 import { isCiphertextValue } from '@xyne/shared';
-import { UnreadableString, mapSealedText, openForZeroWrite, type Door, type StoredJsonRule } from '@xyne/spec';
+import { UnreadableString, mapUnreadableText, openForZeroWrite, type Door, type StoredJsonRule } from '@xyne/spec';
 import type { DerivedSpec, FieldDerived, FieldFacts } from '@xyne/spec';
-import { type SealedJson, type UnreadableColumn, type UnreadableJsonColumn, unreadableColumnsOf } from './unreadableColumns';
+import { type UnreadableJsonValue, type UnreadableColumn, type UnreadableJsonColumn, unreadableColumnsOf } from './unreadableColumns';
 import { recordUnreadableWrapped } from './zeroMetrics';
 import { deriveFactsFor } from '@/services/encryption/facts';
 import { unreadableJsonOfTable } from '@/database/unreadablePrismaColumns';
@@ -24,7 +24,7 @@ type TableName = keyof DefaultSchema['tables'] & string;
 type Unreadable<V> = UnreadableString | Extract<V, null | undefined>;
 
 /** A JSON column `V` with its sealed text as boxes. One kept as text is the string it is, its text still ciphertext. */
-type UnreadableJson<V> = [Exclude<V, null | undefined>] extends [string] ? V : SealedJson | Extract<V, null | undefined>;
+type UnreadableJson<V> = [Exclude<V, null | undefined>] extends [string] ? V : UnreadableJsonValue | Extract<V, null | undefined>;
 
 /** Row `R` of table `T` with its unreadable columns as `UnreadableString`, and the text sealed inside its JSON columns. */
 type UnreadableRow<T, R> = {
@@ -125,9 +125,9 @@ function wrapRow(table: string, columns: readonly string[], row: unknown, wrappe
   for (const column of json.columns) {
     // A JSON column kept as text stays a string, its sealed text still ciphertext inside.
     if (typeof wrapped[column] !== 'object') continue;
-    const sealed = mapSealedText(json, column, wrapped[column], (text) => (text instanceof UnreadableString ? text : UnreadableString.make(text)));
-    if (sealed !== wrapped[column]) wrappedColumns.push(column);
-    wrapped[column] = sealed;
+    const unreadable = mapUnreadableText(json, column, wrapped[column], (text) => (text instanceof UnreadableString ? text : UnreadableString.make(text)));
+    if (unreadable !== wrapped[column]) wrappedColumns.push(column);
+    wrapped[column] = unreadable;
   }
   for (const column of columns) {
     const value = wrapped[column];
@@ -202,7 +202,7 @@ export function unwrapColumns(
   for (const [column, written] of Object.entries(value as Record<string, unknown>)) {
     let field = written;
     if (json?.columns.has(column)) {
-      field = mapSealedText(json, column, written, (text) => (text instanceof UnreadableString ? open(text) : text));
+      field = mapUnreadableText(json, column, written, (text) => (text instanceof UnreadableString ? open(text) : text));
       if (field !== written) (unwrapped ??= { ...(value as Record<string, unknown>) })[column] = field;
     }
     if (!(field instanceof UnreadableString)) {

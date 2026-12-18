@@ -18,8 +18,8 @@
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UNREADABLE_PRISMA_JSON_COLUMNS, UnreadableString, mapSealedText } from '@xyne/spec';
-import type { SealedJson } from '@/zero/unreadableColumns';
+import { UNREADABLE_PRISMA_JSON_COLUMNS, UnreadableString, mapUnreadableText } from '@xyne/spec';
+import type { UnreadableJsonValue } from '@/zero/unreadableColumns';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { openForPrismaWrite } from '@xyne/spec';
 import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
@@ -33,13 +33,13 @@ type Sealed<V> = UnreadableString | Extract<V, null>;
 /** The result extension, typed per model so the client's read types change with it. */
 type JsonColumns = typeof UNREADABLE_PRISMA_JSON_COLUMNS;
 /** `M`'s Json columns with sealed text. A String column holding JSON is read as the string it is. */
-type SealedJsonColumn<M extends keyof JsonColumns> = {
+type UnreadablePrismaJsonColumn<M extends keyof JsonColumns> = {
   [C in keyof JsonColumns[M]['shape'] & keyof Scalars<M & Prisma.ModelName>]: Scalars<M & Prisma.ModelName>[C] extends string | null ? never : C;
 }[keyof JsonColumns[M]['shape'] & keyof Scalars<M & Prisma.ModelName>];
 
 type JsonHooks = {
   [M in keyof JsonColumns as Uncapitalize<M>]: {
-    [C in SealedJsonColumn<M> & string]: { needs: { [K in C]: true }; compute: (row: { [K in C]: unknown }) => SealedJson };
+    [C in UnreadablePrismaJsonColumn<M> & string]: { needs: { [K in C]: true }; compute: (row: { [K in C]: unknown }) => UnreadableJsonValue };
   };
 };
 
@@ -84,7 +84,7 @@ function readHooks(): ReadHooks {
         ...hooks[key],
         [column]: {
           needs: { [column]: true },
-          compute: (row: Record<string, unknown>) => mapSealedText(rule, column, row[column], (text) => seal(text, model, column)),
+          compute: (row: Record<string, unknown>) => mapUnreadableText(rule, column, row[column], (text) => seal(text, model, column)),
         },
       };
     }

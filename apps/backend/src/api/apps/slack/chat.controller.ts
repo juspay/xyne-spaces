@@ -43,8 +43,8 @@ type SlackWriteInput<B> = {
  */
 function isTooLong(body: object, textFacts: FieldFacts | undefined, partFacts: SlackWriteInput<unknown>["partFacts"]): boolean {
 	const rest = JSON.stringify({ ...body, text: undefined, blocks: undefined, attachments: undefined }).length;
-	const sealed = (textFacts?.rawLength ?? 0) + (partFacts?.blocks?.rawLength ?? 0) + (partFacts?.attachments?.rawLength ?? 0);
-	return rest + sealed > XYNE_MESSAGE_CONTENT_MAX_LENGTH;
+	const unreadable = (textFacts?.rawLength ?? 0) + (partFacts?.blocks?.rawLength ?? 0) + (partFacts?.attachments?.rawLength ?? 0);
+	return rest + unreadable > XYNE_MESSAGE_CONTENT_MAX_LENGTH;
 }
 
 /** The conversation a Slack `thread_ts` (a message id) starts, if it is in `channelId`. */

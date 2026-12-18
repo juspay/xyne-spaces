@@ -39,4 +39,4 @@ export type UnreadableJsonColumn<T> = T extends keyof typeof UNREADABLE_ZERO_JSO
   : never;
 
 /** A JSON column's value with its unreadable text as boxes, as it is read. */
-export type SealedJson = string | number | boolean | null | UnreadableString | SealedJson[] | { [key: string]: SealedJson };
+export type UnreadableJsonValue = string | number | boolean | null | UnreadableString | UnreadableJsonValue[] | { [key: string]: UnreadableJsonValue };

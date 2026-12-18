@@ -184,8 +184,8 @@ test('applySlackMentions: Xyne spans for found targets, names for unknown ones, 
 /** botMessageContent's inputs a test does not care about. */
 const BOT_BASE = { blocks: null, mrkdwn: null, handles: {}, idMaps: { users: {}, groups: {} }, screenId: 's1', emojis: [] };
 
-test('compose botMessageContent (apps style): mentions applied, then Block Kit to HTML', () => {
-  const html = runComposeTemplate('botMessageContent', {
+test('compose botMessageContent (apps style): mentions applied, then Block Kit to HTML', async () => {
+  const html = await runComposeTemplate('botMessageContent', {
     ...BOT_BASE,
     style: 'apps',
     text: 'hi <@U1> *bold*',
@@ -196,7 +196,7 @@ test('compose botMessageContent (apps style): mentions applied, then Block Kit t
   assert.match(html, /^hi <span data-mention data-mention-type="user" data-user-id="u_1" data-username="Ada">@Ada<\/span> <strong class="slack_bold">bold<\/strong>/);
   // In the attachment the span uses single quotes (stringified JSON), then is rendered.
   assert.ok(html.includes("data-user-id='u_1'") || html.includes('data-user-id="u_1"'));
-  assert.throws(() => runComposeTemplate('botMessageContent', { text: 'x' }), 'missing inputs are refused');
+  await assert.rejects(() => runComposeTemplate('botMessageContent', { text: 'x' }), 'missing inputs are refused');
 });
 
 test('Slack chat.postMessage / postEphemeral / update: text, blocks and attachments encrypted, fields as the manifest rules list them', () => {
@@ -243,24 +243,24 @@ test('handle tokens: found, rewritten by the backend\'s decisions; ids inside Sl
   assert.ok(ids.users.includes('U1') && ids.users.includes('U9'), JSON.stringify(ids));
 });
 
-test('compose botMessageContent (slack style): plain text (mrkdwn false), HTML, flow card, handles first', () => {
+test('compose botMessageContent (slack style): plain text (mrkdwn false), HTML, flow card, handles first', async () => {
   const none = { users: {}, groups: {}, channels: {} };
   const base = { ...BOT_BASE, style: 'slack', attachments: null, mentions: none };
   const mentions = { users: { cuid1: { id: 'cuid1', name: 'Harry' } }, groups: {}, channels: {} };
 
   assert.equal(
-    runComposeTemplate('botMessageContent', { ...base, text: '*hi* <@harry.s>', mrkdwn: false, handles: { 'harry.s': '<@cuid1>' }, mentions }),
+    await runComposeTemplate('botMessageContent', { ...base, text: '*hi* <@harry.s>', mrkdwn: false, handles: { 'harry.s': '<@cuid1>' }, mentions }),
     '*hi* <span data-mention data-mention-type="user" data-user-id="cuid1" data-username="Harry">@Harry</span>',
   );
-  assert.match(runComposeTemplate('botMessageContent', { ...base, text: '*hi*', mrkdwn: true }), /<strong class="slack_bold">hi<\/strong>/);
-  const card = runComposeTemplate('botMessageContent', {
+  assert.match(await runComposeTemplate('botMessageContent', { ...base, text: '*hi*', mrkdwn: true }), /<strong class="slack_bold">hi<\/strong>/);
+  const card = await runComposeTemplate('botMessageContent', {
     ...base,
     text: 'fallback',
     mrkdwn: true,
     blocks: JSON.stringify([{ type: 'section', text: { type: 'mrkdwn', text: 'in a block' } }]),
   });
   assert.match(card, /^<div data-flow-json="\{&quot;version&quot;:&quot;2.0&quot;,&quot;screenId&quot;:&quot;s1&quot;/);
-  assert.equal(runComposeTemplate('botMessageContent', { ...base, text: null, mrkdwn: true }), '');
+  assert.equal(await runComposeTemplate('botMessageContent', { ...base, text: null, mrkdwn: true }), '');
 });
 
 // A route with a :param must not be registered before a literal route it could capture
@@ -397,12 +397,12 @@ test('the API table is a tree of routers: paths compose from the folders', () =>
   assert.equal(routeContracts(api).length, 875);
 });
 
-test('compose: content is trimmed and its custom emojis inlined, as conversationService does; not in a flow card', () => {
+test('compose: content is trimmed and its custom emojis inlined, as conversationService does; not in a flow card', async () => {
   const emojis = [{ name: 'party', id: 'e1' }];
   const none = { users: {}, groups: {}, channels: {} };
-  const html = runComposeTemplate('botMessageContent', { ...BOT_BASE, style: 'slack', text: '  done :party: :other:  ', attachments: null, mrkdwn: false, mentions: none, emojis });
+  const html = await runComposeTemplate('botMessageContent', { ...BOT_BASE, style: 'slack', text: '  done :party: :other:  ', attachments: null, mrkdwn: false, mentions: none, emojis });
   assert.equal(html, 'done <img src="/api/emojis/e1/stream" alt=":party:" title="party" data-emoji="true" data-emoji-id="e1" class="inline-emoji"> :other:');
-  const card = runComposeTemplate('botMessageContent', {
+  const card = await runComposeTemplate('botMessageContent', {
     ...BOT_BASE,
     style: 'slack',
     text: ':party:',
@@ -413,7 +413,7 @@ test('compose: content is trimmed and its custom emojis inlined, as conversation
     emojis,
   });
   assert.ok(!card.includes('<img'), 'a flow card is left as it is');
-  const md = runComposeTemplate('markdownContent', { markdown: ' **hi** :party: ', emojis });
+  const md = await runComposeTemplate('markdownContent', { markdown: ' **hi** :party: ', emojis });
   assert.ok(md.startsWith('**hi** <img src="/api/emojis/e1/stream"'), md);
 });
 
