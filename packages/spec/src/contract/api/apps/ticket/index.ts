@@ -313,6 +313,7 @@ export const ticket = route('/ticket', {
       xyneId: z.string(),
       conversationId: z.string(),
       messageId: z.string(),
+      assignedTo: z.string().nullable().optional(),
     }),
   },
   /** POST /apps/ticket/createEmailTicket (201): an email-desk ticket on behalf of an external sender. */
@@ -320,7 +321,12 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/createEmailTicket',
     body: createEmailTicketBody,
-    response: z.object({ ticketId: z.string().optional(), xyneId: z.string().optional(), conversationId: z.string().optional() }),
+    response: z.object({
+      ticketId: z.string().optional(),
+      xyneId: z.string().optional(),
+      conversationId: z.string().optional(),
+      assignedTo: z.string().nullable().optional(),
+    }),
   },
   /**
    * POST /apps/ticket/appDeskInbound: a message from an app desk, JSON or multipart (`files`). A new
@@ -335,6 +341,7 @@ export const ticket = route('/ticket', {
       xyneId: z.string().optional(),
       conversationId: z.string().optional(),
       isNew: z.boolean(),
+      assignedTo: z.string().nullable().optional(),
       validationErrors: z.array(z.object({ error: z.string(), code: z.string() })).optional(),
     }),
   },

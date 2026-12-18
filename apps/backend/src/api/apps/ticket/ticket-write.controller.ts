@@ -21,14 +21,14 @@ import {
   validateUserCustomFieldReferences,
   type CustomFieldWritePayload,
 } from '@/services/ticketCustomFieldService';
+import { boardUsesRoleSlots, queueTicketAndAssignNow, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
 import { ticketService } from '@/services/ticketService';
-import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { getTicketBotActorId } from '@/utils/etaNotificationUtils';
 import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import { logger } from '@/utils/logger';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import { syncWorkloadForTicket } from '@/utils/workloadUtils';
+import { handleTicketAssignmentChange, syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { prismaClient } from '../../../apps/controllers/ticketController';
 import { normalizeCustomFieldValue } from '../../../apps/controllers/ticketController.helpers';
 import { emitEventToChannelApps } from '../../../apps/core/eventSubscriptionUtils';
@@ -258,22 +258,15 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
       userGroupId = userGroup.id;
     }
 
-    let resolvedAssignedTo = assignedTo;
     let pendingFullRoleAssignment = false;
 
     if (userGroupId && !assignedTo) {
       try {
         const boardRow = await prismaClient.board.findUnique({ where: { id: boardId }, select: { metadata: true } });
-        const boardMetadata = boardRow?.metadata as BoardMetadata | undefined;
 
-        if (boardMetadata?.fullRoleAssignment === true) {
+        if (boardUsesRoleSlots(boardRow?.metadata)) {
           // Full role assignment will be done after ticket creation
           pendingFullRoleAssignment = true;
-        } else {
-          const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, projectId, resolvedChannelId);
-          if (assignmentResult.assignedUserId) {
-            resolvedAssignedTo = assignmentResult.assignedUserId;
-          }
         }
       } catch (error) {
         logger.error('[Apps Ticket Creation] Error during auto-assignment:', error);
@@ -289,7 +282,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
       channelId: resolvedChannelId,
       userId,
       priority,
-      assignedTo: resolvedAssignedTo,
+      assignedTo,
       userGroupId,
       text,
       stageName: resolvedStageName,
@@ -319,6 +312,11 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
         });
     }
 
+    let queuedAssignee: string | null = null;
+    if (!pendingFullRoleAssignment && userGroupId && !assignedTo && result.ticketId) {
+      queuedAssignee = await queueTicketAndAssignNow({ ticketId: result.ticketId, userGroupId, source: 'Ticket created' });
+    }
+
     if (pendingFullRoleAssignment && userGroupId && result.ticketId) {
       try {
         const fullRoles = await ticketAssignmentService.assignFullRolesToTicket({
@@ -331,6 +329,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
         });
         const primaryUserId = primaryUserIdOf(fullRoles);
         if (primaryUserId) {
+          queuedAssignee = primaryUserId;
           const updatedTicket = await prismaClient.ticket.update({
             where: { id: result.ticketId },
             data: { assignedTo: primaryUserId },
@@ -343,7 +342,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
     }
 
     reply.status(201);
-    return result;
+    return { ...result, assignedTo: assignedTo ?? queuedAssignee };
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('Error creating ticket:', error);
@@ -419,6 +418,7 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
         userGroupId: true,
         assignedTo: true,
         channelId: true,
+        isArchived: true,
       },
     });
     if (!ticket) {
@@ -469,6 +469,12 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
 
     // --- Resolve assignedUserGroupAlias to groupId ---
     let resolvedGroupId: string | null | undefined = groupId;
+    if (groupId && !assignedUserGroupAlias) {
+      const userGroup = await repositories.userGroups.findById(groupId);
+      if (!userGroup || userGroup.workspaceId !== user!.workspaceId) {
+        throw new ContractError(404, { error: `User group ${groupId} not found`, code: 'USER_GROUP_NOT_FOUND' });
+      }
+    }
     if (assignedUserGroupAlias) {
       const userGroup = await repositories.userGroups.findByAlias(assignedUserGroupAlias, user!.workspaceId!);
       if (!userGroup) {
@@ -559,6 +565,19 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
       logger.info(`[TicketController] Ticket direct fields updated: ${ticketId}`, { fields: Object.keys(directUpdates) });
     }
 
+    if (
+      isArchived === false &&
+      ticket.isArchived &&
+      ticket.userGroupId &&
+      !ticket.assignedTo &&
+      ([TicketStatusV2.TODO, TicketStatusV2.STARTED, TicketStatusV2.PAUSED] as string[]).includes(statusV2 ?? ticket.statusV2)
+    ) {
+      const board = await prismaClient.board.findUnique({ where: { id: ticket.boardId }, select: { metadata: true } });
+      if (!boardUsesRoleSlots(board?.metadata)) {
+        await queueTicketForAutoAssign({ ticketId, userGroupId: ticket.userGroupId, source: 'Unarchived' });
+      }
+    }
+
     // A stage move can change the status (to the stage's default status) without going through
     // updateTicketFields, which refreshes workload for direct status and archive changes. Read
     // after every update above so the refresh sees the final assignee, group and board.
@@ -619,18 +638,20 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
             });
             await syncConversationTicketMdFromPrismaTicket(prismaClient, updatedTicket);
           }
-        } else {
-          const assignmentResult = await evaluateAssignmentRule(
-            effectiveGroupId,
-            targetBoardId,
-            undefined,
-            undefined,
-            ticket.projectId,
-            ticket.channelId ?? null,
-          );
-          if (assignmentResult.assignedUserId) {
-            await ticketService.updateTicketAssignee(ticketId, userId, assignmentResult.assignedUserId);
+        } else if (effectiveGroupId !== ticket.userGroupId || resolvedAssigneeId !== undefined || !ticket.assignedTo) {
+          if (
+            effectiveGroupId !== ticket.userGroupId &&
+            resolvedAssigneeId === undefined &&
+            ticket.assignedTo &&
+            !(isArchived ?? ticket.isArchived) &&
+            ([TicketStatusV2.TODO, TicketStatusV2.STARTED] as string[]).includes(statusV2 ?? ticket.statusV2)
+          ) {
+            await repositories.tickets.updateTicketAssignee(ticketId, null, userId);
+            if (ticket.userGroupId) {
+              await handleTicketAssignmentChange(null, ticket.assignedTo, ticket.userGroupId, ticket.boardId, userId);
+            }
           }
+          await queueTicketForAutoAssign({ ticketId, userGroupId: effectiveGroupId, source: 'Group change' });
         }
       } catch (error) {
         logger.error('[TicketController] Error during auto-assignment after ticket update:', error);

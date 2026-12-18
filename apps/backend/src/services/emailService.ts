@@ -39,9 +39,9 @@ import {
 } from './agentProgressService';
 import { resolveDefaultReplyRecipients } from '@/utils/email';
 import { isRegisteredBot, getBotInfo } from '@/bots/core/bot-utils';
-import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { syncUserWorkload } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
+import { queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import {
   type BoardMetadata,
   isDeskChannelType,
@@ -1825,22 +1825,7 @@ export class EmailService {
             }
           }
         } else {
-        const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, ticket.projectId, channelId);
-        if (assignmentResult.assignedUserId) {
-          const updatedTicket = await this.prisma.ticket.update({
-            where: { id: ticket.id },
-            data: { assignedTo: assignmentResult.assignedUserId }
-          });
-
-          await syncConversationTicketMdFromPrismaTicket(this.prisma, updatedTicket);
-
-          try {
-            await syncUserWorkload(assignmentResult.assignedUserId, userGroupId, boardId, userId);
-            logger.info(`[EmailService] Synced workload for user ${assignmentResult.assignedUserId}`);
-          } catch (workloadError) {
-            logger.error('[EmailService] Error syncing workload:', workloadError);
-            }
-          }
+          await queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId, source: 'Demerge' });
         }
       } catch (error) {
         logger.error('[EmailService] Auto-assignment failed:', error);

@@ -19,9 +19,9 @@ import {
   CreateTicketRequest,
   GetTicketDetailsResponse,
 } from '../types/ticket';
-import { evaluateAssignmentRule } from '../utils/assignmentEngine';
 import { syncUserWorkload, syncWorkloadForTicket } from '../utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf, secondaryAssignmentsOf } from '../services/ticketAssignmentService';
+import { boardUsesRoleSlots, queueTicketAndAssignNow, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import {
   buildPartialCustomFieldWritePayload,
   syncCustomFieldValues,
@@ -761,7 +761,6 @@ export class TicketController {
       }
 
       // Auto-assign ticket if userGroupId is provided but assignedTo is not
-      let finalAssignedTo = assignedTo;
       let pendingFullRoleAssignment = false;
 
       if (userGroupId && !assignedTo) {
@@ -775,11 +774,6 @@ export class TicketController {
           ) {
             // Full role assignment will be done after ticket creation
             pendingFullRoleAssignment = true;
-          } else {
-            const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, projectId, channelId);
-            if (assignmentResult.assignedUserId) {
-              finalAssignedTo = assignmentResult.assignedUserId;
-            }
           }
         } catch (error) {
           logger.error('[Ticket Creation] Error during auto-assignment:', error);
@@ -821,7 +815,7 @@ export class TicketController {
       // Wrap all database operations in a transaction for data integrity
       let ticket: Awaited<ReturnType<typeof createTicketTx>>['ticket'];
       try {
-        ({ ticket } = await createTicketTx(projectId, this, requestedTicketId, title, description, userId, finalAssignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, channelId, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
+        ({ ticket } = await createTicketTx(projectId, this, requestedTicketId, title, description, userId, assignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, channelId, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
           workspaceId: input.user.workspaceId,
           channelId,
           boardId,
@@ -992,6 +986,11 @@ export class TicketController {
         }
       }
 
+      let queuedAssignee: string | null = null;
+      if (!pendingFullRoleAssignment && userGroupId && !ticket.assignedTo) {
+        queuedAssignee = await queueTicketAndAssignNow({ ticketId: ticket.id, userGroupId, source: 'Ticket created' });
+      }
+
       // Sync workload mapping if ticket was assigned to a user
       const finalAssignedUserId = fraAssignedUserId || ticket.assignedTo;
       if (finalAssignedUserId && userGroupId) {
@@ -1061,7 +1060,7 @@ export class TicketController {
         status: ticket.statusV2 as TicketStatusV2,
         createdBy: ticket.createdBy,
         updatedBy: ticket.updatedBy,
-        assignedTo: ticket.assignedTo,
+        assignedTo: ticket.assignedTo || queuedAssignee,
         conversationId: ticket.conversationId,
         eta: ticket.eta,
         priority: ticket.priority as TicketPriority,
@@ -1539,6 +1538,17 @@ export class TicketController {
       if (!mapping) throw new ContractError(400, { error: 'Ticket is not merged into another ticket' });
 
       await unmergeTicketTx(mapping, ticketId, userId, ticket);
+
+      if (
+        ticket.userGroupId &&
+        !ticket.assignedTo &&
+        ([TicketStatusV2.TODO, TicketStatusV2.STARTED, TicketStatusV2.PAUSED] as string[]).includes(ticket.statusV2)
+      ) {
+        const board = await prisma.board.findUnique({ where: { id: ticket.boardId }, select: { metadata: true } });
+        if (!boardUsesRoleSlots(board?.metadata)) {
+          await queueTicketForAutoAssign({ ticketId, userGroupId: ticket.userGroupId, source: 'Unarchived' });
+        }
+      }
 
       // Unmerging restores the source from archive, so it counts toward workload again.
       syncWorkloadForTicket(ticket, userId).catch((err) => {
