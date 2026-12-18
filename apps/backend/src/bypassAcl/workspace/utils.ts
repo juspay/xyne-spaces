@@ -139,22 +139,6 @@ export function findAssignmentGroupSettings(userGroupIds: string[]) {
   );
 }
 
-/** Subscribers (isNotified) of these groups, told when a member pauses or resumes. */
-export function findGroupSubscriberIds(userGroupIds: string[]) {
-  return inWorkspace(
-    ['UserGroupMapping'],
-    "finds every subscriber of the member's groups, not only rows the caller can see",
-    currentWorkspaceScope(),
-    async () => {
-      const mappings = await db.userGroupMapping.findMany({
-        where: { userGroupId: { in: userGroupIds }, isNotified: true },
-        select: { userId: true },
-      });
-      return [...new Set(mappings.map((m) => m.userId))];
-    },
-  );
-}
-
 /** Existing workload rows of these users on the board's group. */
 export function findWorkloadMappingsForUsers(userGroupId: string, boardId: string, userIds: string[]) {
   return inWorkspace(

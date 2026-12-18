@@ -9,11 +9,7 @@ import { notificationService } from '@/services/notificationService';
 import { ActivityClassification } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import type { UpdateUserPresenceInput } from '@/types/database';
-import {
-  findAssignmentGroupSettings,
-  findGroupSubscriberIds,
-  findMemberUserGroupIds,
-} from '@/bypassAcl/workspace/utils';
+import { findAssignmentGroupSettings, findMemberUserGroupIds } from '@/bypassAcl/workspace/utils';
 
 export class UserAssignmentStateService {
   private readonly prisma = DatabaseClient.getInstance();
@@ -369,7 +365,15 @@ export class UserAssignmentStateService {
     if (userGroupIds.length === 0) return [];
 
     try {
-      return await findGroupSubscriberIds(userGroupIds);
+      const subscriberMappings = await this.prisma.userGroupMapping.findMany({
+        where: {
+          userGroupId: { in: userGroupIds },
+          isNotified: true,
+        },
+        select: { userId: true },
+      });
+
+      return [...new Set(subscriberMappings.map((m) => m.userId))];
     } catch (error) {
       logger.error(`❌ [ASSIGNMENT-STATE] Error getting subscribers for user groups:`, error);
       return [];
