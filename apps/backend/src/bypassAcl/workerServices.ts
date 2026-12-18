@@ -2839,7 +2839,10 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 
 		// With client encryption on, extracted file chunks are the encryption service's ciphertext:
 		// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
-		if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { required: false });
+		if (jobType !== 'delete') {
+			const workspaceId = updateWorkspaceId ?? vespaWorkspaceOf(mappedData, job.data);
+			mappedData = await sealForVespaGateway(mappedData, { workspaceId, required: false });
+		}
 
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFileFeed(schema, mappedData as InsertDocument),
@@ -3036,7 +3039,7 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 
 		// With client encryption on, extracted file chunks are the encryption service's ciphertext:
 		// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
-		if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { required: false });
+		if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { workspaceId: writeWorkspaceId ?? job.data.workspaceId, required: false });
 
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFeed(schema, mappedData as InsertDocument, writeWorkspaceId),

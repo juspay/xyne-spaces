@@ -96,7 +96,8 @@ function shapers(): Record<string, Shaper> {
 function gatewaySealed(security: IndexSecurity): IndexSecurity {
   async function protect(job: IndexJob, doc: DocFields): Promise<DocFields> {
     const protectedDoc = await security.protect(job, doc);
-    return sealForVespaGateway(protectedDoc);
+    const workspaceId = typeof protectedDoc.workspaceId === 'string' && protectedDoc.workspaceId ? protectedDoc.workspaceId : job.workspaceId;
+    return sealForVespaGateway(protectedDoc, { workspaceId });
   }
   return { ...security, protect };
 }

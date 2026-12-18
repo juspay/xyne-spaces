@@ -154,7 +154,7 @@ const provider: EncryptionProvider = {
     return unsupported('notificationPreviewForLogin');
   },
 
-  async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
+  async transformResponse<T>(body: T, _caller: TransitCaller, _workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
     return unsupported('transformResponse');
   },
@@ -185,7 +185,7 @@ const provider: EncryptionProvider = {
     return unsupported('generateStorageKey');
   },
 
-  async unwrapStorageKeys(wrappedKeys: string[]): Promise<Buffer[]> {
+  async unwrapStorageKeys(wrappedKeys: string[], _workspaceId: string): Promise<Buffer[]> {
     if (wrappedKeys.length === 0) return [];
     return unsupported('unwrapStorageKeys');
   },

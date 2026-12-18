@@ -81,7 +81,7 @@ export async function readCanvasVersionContent(workspaceId: string, canvasId: st
     const object = await getCanvasVersionObject(workspaceId, canvasId, versionId);
     if (object) {
       // sealed here, not in the answer step: a store key or an Enc that can't open it still leaves the row.
-      const { body } = await getEncryptionProvider().transformResponse({ content: object }, reader);
+      const { body } = await getEncryptionProvider().transformResponse({ content: object }, reader, workspaceId);
       if (typeof body.content === 'string' && body.content.startsWith('ENC:v1|tk-')) return body.content;
       throw new Error('the version object was not sealed to the reader');
     }

@@ -20,10 +20,10 @@ export function containsServerCiphertext(value: unknown): boolean {
 
 /**
  * Storage ciphertext in `payload` becomes transit ciphertext for one recipient: the
- * client of `caller` (its session's registered transit key).
+ * client of `caller` (its session's registered transit key), only under `workspaceId`'s keys.
  */
-export async function transformPayloadForClient<T>(payload: T, caller: TransitCaller): Promise<TransitEncryptResult<T>> {
-  return getEncryptionProvider().transformResponse(payload, caller);
+export async function transformPayloadForClient<T>(payload: T, caller: TransitCaller, workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
+  return getEncryptionProvider().transformResponse(payload, caller, workspaceId);
 }
 
 /**
@@ -39,11 +39,15 @@ export function indexesBehindEncryption(): boolean {
 /**
  * Storage ciphertext in an index document becomes transit ciphertext for the Vespa encryption
  * gateway's pinned key, which opens it before hashing: with client encryption on, the indexing
- * orchestrator writes documents it cannot read. A document without storage ciphertext is
+ * orchestrator writes documents it cannot read. Only `workspaceId`'s keys are opened (the
+ * workspace the document is written under). A document without storage ciphertext is
  * returned as it is, without a call. Without VESPA_GATEWAY_TRANSIT_KEY_VERSION such a document
  * is refused, unless `required` is false (the Vespa workers' writes, which then go as before).
  */
-export async function sealForVespaGateway<T>(doc: T, { required = true }: { required?: boolean } = {}): Promise<T> {
+export async function sealForVespaGateway<T>(
+  doc: T,
+  { workspaceId, required = true }: { workspaceId: string | undefined; required?: boolean },
+): Promise<T> {
   if (!containsServerCiphertext(doc)) {
     return doc;
   }
@@ -55,7 +59,7 @@ export async function sealForVespaGateway<T>(doc: T, { required = true }: { requ
     throw new Error('VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set, so an encrypted document cannot be indexed');
   }
   const gateway = { proxyClient: { role: 'vespa-gateway' as const, version } };
-  const { body } = await getEncryptionProvider().transformResponse(doc, gateway);
+  const { body } = await getEncryptionProvider().transformResponse(doc, gateway, workspaceId);
   return body;
 }
 

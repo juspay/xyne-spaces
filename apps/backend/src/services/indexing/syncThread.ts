@@ -134,7 +134,7 @@ async function syncTicket(conversationId: string, threadFields: Record<string, u
 
 async function sealUpdate(update: ThreadUpdate): Promise<ThreadUpdate> {
   // The orchestrator seals what it is sent, so a worker pushing there needs no gateway key.
-  const fields = await sealForVespaGateway(update.fields, { required: !buildsInOrchestrator() });
+  const fields = await sealForVespaGateway(update.fields, { workspaceId: update.workspaceId, required: !buildsInOrchestrator() });
   return { ...update, fields };
 }
 

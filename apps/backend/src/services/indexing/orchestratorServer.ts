@@ -54,7 +54,7 @@ async function writeItem(crud: CRUDService, item: WriteItem): Promise<IndexItemR
       await crud.delete(item.docId, schema);
       return { ok: true };
     }
-    const fields = await sealForVespaGateway(item.fields ?? {});
+    const fields = await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId });
     let result;
     if (item.op === 'put') {
       const document = { ...fields, docId: item.docId } as unknown as InsertDocument;
