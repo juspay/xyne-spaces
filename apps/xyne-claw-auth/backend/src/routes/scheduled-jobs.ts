@@ -70,6 +70,17 @@ router.use((req, res, next) => {
   res.status(401).json({ success: false, error: "Unauthorized" });
 });
 
+/**
+ * Read the `xyne_last_workspace` cookie to determine which Spaces workspace
+ * the request is scoped to. Used to capture workspaceId on scheduled-job
+ * create so we can pass it to Spaces' app API at result-delivery time.
+ */
+function readWorkspaceCookie(req: Request): string | undefined {
+  const cookie = req.headers.cookie ?? "";
+  const match = cookie.match(/(?:^|;\s*)xyne_last_workspace=([^;]*)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : undefined;
+}
+
 // ── Cron validation ─────────────────────────────────────────────────
 //
 // Shared by POST (create) and PATCH (reschedule). Two checks:
@@ -416,12 +427,12 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
 
   // Spaces' app API requires workspaceId on postMessage / openDm. Capture
   // it now so the result handler can pass it through later. Priority:
-  //   1. The workspace requireAuth verified for the request
-  //      (x-spaces-workspace-id; a browser or a delegation)
-  //   2. Body (service callers may pass explicitly)
+  //   1. Body (service callers may pass explicitly)
+  //   2. `xyne_last_workspace` cookie (browser flow)
   //   3. Spaces DB live read (works even when neither of the above is set —
-  //      common for non-browser triggers)
-  let workspaceId: string | undefined = requestWorkspaceHint(req) ?? (bodyWorkspaceId?.trim() || undefined);
+  //      common for non-browser triggers or when the cookie can't cross
+  //      the claw / spaces domain boundary)
+  let workspaceId: string | undefined = bodyWorkspaceId?.trim() || readWorkspaceCookie(req);
 
   // Force userId from the authed requester; only a service call (no requesterId)
   // can create jobs owned by someone else — a job runs as its owner, so no admin
@@ -459,6 +470,19 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
     throw notFound("Agent not found");
   }
 
+  // Fallback: a browser request carrying the user's own Spaces cookie — the
+  // workspace requireAuth verified for it (x-spaces-workspace-id). Most
+  // browser callers don't send workspaceId in the body, and the
+  // `xyne_last_workspace` cookie can be absent. Without a workspace the row
+  // gets workspaceId=NULL and Spaces rejects result delivery when it fires.
+  if (!workspaceId && req.headers.cookie) {
+    const verifiedWorkspaceId = requestWorkspaceHint(req);
+    if (verifiedWorkspaceId) {
+      workspaceId = verifiedWorkspaceId;
+      log.info(`[scheduled-jobs] resolved workspaceId=${workspaceId} from the verified browser request for userId=${ownerUserId}`);
+    }
+  }
+
   // Final fallback: read workspaceId straight off the user row (no live
   // session required). Reminders typed hours earlier / S2S / automation
   // triggers previously fell through to a NULL workspaceId — and Spaces then
@@ -470,7 +494,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
       workspaceId = wsId;
       log.info(`[scheduled-jobs] resolved workspaceId=${workspaceId} from users row for userId=${ownerUserId}`);
     } else {
-      log.warn(`[scheduled-jobs] no workspaceId from request/body/usersRow for userId=${ownerUserId} — row will be created with NULL and result delivery will fail`);
+      log.warn(`[scheduled-jobs] no workspaceId from body/cookie/request/usersRow for userId=${ownerUserId} — row will be created with NULL and result delivery will fail`);
     }
   }
 

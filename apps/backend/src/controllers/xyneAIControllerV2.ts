@@ -459,9 +459,8 @@ export class XyneAIControllerV2 {
       }
     }
 
-    // The client's transit key and device signature (which approves the run on the data plane) are
-    // forwarded to claw-auth with the run; its cookie and workspace only say which session the
-    // run's Claw session token is for.
+    // The client's cookie, transit key and device signature (which approves the run on the
+    // data plane) are forwarded to claw-auth with the run.
     const clientHeaders = { cookie: input.headers.cookie, 'x-workspace-id': input.headers['x-workspace-id'], ...browserRunHeaders(input.headers) };
 
     return stream(async (res) => {

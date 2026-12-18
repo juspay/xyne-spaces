@@ -1,20 +1,12 @@
 /**
- * The Claw session token: what names a signed-in user to claw-auth, in place of the Spaces
- * session cookie. claw-auth never needs the cookie, so it cannot act as the user on Spaces' own
- * routes.
+ * The Claw session token: what names a signed-in user to claw-auth. Spaces mints one with every
+ * session JWT (services/accessTokenService.ts) and sets it in a cookie sent only to claw-auth's
+ * path. claw-auth hands it back with its service assertion on `clawUserBinding` and the spec's
+ * clawSessionRoutes; every other route refuses it.
  *
- * Spaces mints one with every session JWT (services/accessTokenService.ts) and sets it in a
- * cookie the browser sends only to claw-auth's path; on its own calls to claw-auth for a user it
- * sends one in `x-xyne-claw-session`. claw-auth hands it back to Spaces, with its own service
- * assertion, on the routes Spaces opens to that pair: POST /api/claw-agents/claw-user-binding and
- * the `session` routes in the spec's clawSessionRoutes. Every other Spaces route refuses it: a
- * session route reads only the session cookie.
- *
- * ES256, Spaces' key (claw/jwt.ts), typ `xyne-claw-session+jwt`, aud "xyne-claw-auth".
- * Claims: iss "xyne-spaces", sub <Spaces user id>, ws <workspace id>, om <org member id>,
- * sid <session id>, wsa <the session's login to the workspace>, iat, exp (the session JWT's
- * lifetime), jti. The session, the user and the org member are re-checked on every use
- * (middleware/auth.ts), so a logout ends it at once.
+ * ES256, Spaces' key (claw/jwt.ts), typ `xyne-claw-session+jwt`, aud "xyne-claw-auth". Claims:
+ * sub, ws, om, sid, wsa, iat, exp (the session JWT's lifetime), jti. The session, user and org
+ * member are re-checked on every use (middleware/auth.ts), so a logout ends it at once.
  */
 
 import { randomUUID } from 'crypto';
@@ -25,13 +17,10 @@ export const CLAW_SESSION_HEADER = 'x-xyne-claw-session';
 export const CLAW_SESSION_TYP = 'xyne-claw-session+jwt';
 
 export interface ClawSessionClaims {
-  /** The Spaces user. */
   sub: string;
   workspaceId: string;
   memberId: string;
-  /** The Spaces session the token was minted on. */
   sid: string;
-  /** That session's login to the workspace (its transit key is registered under it). */
   wsa: string;
 }
 
@@ -61,7 +50,6 @@ export function clawSessionClaims(token: unknown): ClawSessionClaims | 'expired'
     issuer: SPACES_ISSUER,
     audience: CLAW_AUTH_AUDIENCE,
     typ: CLAW_SESSION_TYP,
-    // It is minted with a session JWT's lifetime, never more.
     maxLifetimeSeconds: config.jwt.expirationSeconds,
   });
   if (typeof verified === 'string') return verified === 'expired' ? 'expired' : 'invalid';

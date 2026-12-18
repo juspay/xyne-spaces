@@ -1,7 +1,7 @@
 /**
  * The Spaces credentials a request carries, for calls a run makes to Spaces as
- * its user: the browser's Claw session token, else the workspace token from the
- * cookie (or a Bearer), the session id and the workspace. `x-spaces-workspace-id` is trusted only because the auth
+ * its user: the workspace token from the cookie (or a Bearer), the session id
+ * and the workspace. `x-spaces-workspace-id` is trusted only because the auth
  * middleware sets it from the verified session and strips any client copy.
  *
  * Also the Claw user token Spaces gives a run it starts for a person (a header, or a mention

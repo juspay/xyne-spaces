@@ -7,10 +7,8 @@
  * The cookie writers live here too so the nine inline copies in the auth controllers
  * collapse to one: `xyne_ws_<workspaceId>_token` (the JWT, maxAge = its lifetime) and
  * `xyne_last_workspace` (which workspace `/auth/refresh-session` re-mints for).
- *
- * Beside the JWT goes the Claw session token for the same session (claw/sessionToken.ts), in
- * `xyne_claw_<workspaceId>_token`, set for claw-auth's path only: it is what names the user to
- * claw-auth. With SESSION_COOKIE_PATHS narrowed the JWT cookie itself never reaches claw-auth.
+ * Beside the JWT goes the session's Claw session token (claw/sessionToken.ts), in
+ * `xyne_claw_<workspaceId>_token`, set for claw-auth's path only.
  */
 
 import type { CookieWriter } from '@/framework/api';
@@ -228,10 +226,8 @@ function cookieValue(header: string, name: string): string | undefined {
 
 /**
  * `{ 'x-xyne-claw-session': <token> }` for a call the backend makes to claw-auth on a user's own
- * request, from that request's headers: a Claw session token for the session whose JWT cookie the
- * request carries (workspace from `x-workspace-id`, else `xyne_last_workspace`, as `authenticate`
- * picks it), lasting as long as that JWT has left. The cookie itself is never passed on. `{}`
- * when the request has no live session JWT.
+ * request: a Claw session token for the session whose JWT cookie the request carries, lasting as
+ * long as that JWT has left. `{}` when the request has no live session JWT.
  */
 export function clawSessionHeaderFor(headers: Record<string, string | string[] | undefined> | undefined): Record<string, string> {
   const cookie = headers?.cookie;

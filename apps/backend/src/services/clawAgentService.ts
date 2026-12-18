@@ -463,7 +463,7 @@ function inferMimeType(filename: string | undefined, existingMimeType: string): 
  * The signed-in user's Claw session token for a claw-auth call made on their request
  * (services/accessTokenService.ts clawSessionHeaderFor). claw-auth never gets their cookie.
  */
-function userSessionHeader(req: { headers?: { cookie?: string } }): Record<string, string> {
+function extractCookieHeader(req: { headers?: { cookie?: string } }): Record<string, string> {
   return clawSessionHeaderFor(req.headers);
 }
 
@@ -774,7 +774,7 @@ export async function runClawAgentStream(
     ...(request.editedUserMessageId && { editedUserMessageId: request.editedUserMessageId }),
   };
 
-  const sessionHeader = userSessionHeader(req);
+  const cookieHeader = extractCookieHeader(req);
   // The debugger must become visible when this request starts, not after
   // claw-auth has created/restored the agent session. The later `run` event
   // still supplies the trace id, and claw's duplicate session_start is ignored.
@@ -813,7 +813,7 @@ export async function runClawAgentStream(
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      ...sessionHeader,
+      ...cookieHeader,
       ...extractUserIdHeader(request.userId, request.spacesWorkspaceId),
       ...transitHeader,
       // The token Claw calls /internal/claw/user/... with, as this user, for this run.
@@ -1060,7 +1060,7 @@ export async function cancelClawAgentRun(
       headers: {
         'Content-Type': 'application/json',
         ...extractUserIdHeader(userId, workspaceId),
-        ...userSessionHeader(req),
+        ...extractCookieHeader(req),
       },
       body: JSON.stringify({ sessionId }),
     });
@@ -1152,7 +1152,7 @@ export async function listAccessibleClawAgents(req: {
   const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
   });
 
@@ -1267,7 +1267,7 @@ export async function warmClawAgent(
     headers: {
       ...clawServiceHeaders('POST', url),
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     signal: AbortSignal.timeout(5_000),
   });
@@ -1296,7 +1296,7 @@ export async function listClawAgentModels(
       headers: {
         ...clawServiceHeaders('GET', url),
         ...extractUserIdHeader(req.userId),
-        ...userSessionHeader(req),
+        ...extractCookieHeader(req),
       },
     });
     if (response.ok) {
@@ -1429,7 +1429,7 @@ export async function listClawConversations(
   const response = await clawFetch(`${getClawBaseUrl()}${path}?${params.toString()}`, {
     headers: {
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
   });
 
@@ -1459,7 +1459,7 @@ export async function getClawConversationMessages(
   const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
   });
 
@@ -1480,7 +1480,7 @@ export async function listClawConversationArtifacts(
   const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
   });
 
@@ -1501,7 +1501,7 @@ export async function getClawConversationArtifact(
   const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
   });
 
@@ -1520,7 +1520,7 @@ export async function clawArtifactComments(
 ): Promise<unknown> {
   const url = `${getClawBaseUrl()}/claw/api/v1/conversation-artifacts/${encodeURIComponent(artifactId)}/comments`;
   const response = await clawFetch(url, {
-    headers: { ...extractUserIdHeader(req.userId), ...userSessionHeader(req) },
+    headers: { ...extractUserIdHeader(req.userId), ...extractCookieHeader(req) },
   });
   if (!response.ok) {
     const errorText = await response.text();
@@ -1541,7 +1541,7 @@ export async function addClawArtifactComment(
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     body: JSON.stringify(payload),
   });
@@ -1565,7 +1565,7 @@ export async function resolveClawArtifactComment(
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     body: JSON.stringify({ resolved }),
   });
@@ -1588,7 +1588,7 @@ export async function updateClawConversationArtifact(
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     body: JSON.stringify(patch),
   });
@@ -1623,7 +1623,7 @@ export async function rateClawRun(
       // eslint-disable-next-line @typescript-eslint/naming-convention
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     body: JSON.stringify({ rating, ...(comment != null ? { comment } : {}) }),
   });
@@ -1657,7 +1657,7 @@ export async function streamClawConversationLive(
     headers: {
       Accept: 'text/event-stream',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
@@ -1699,7 +1699,7 @@ export async function deleteClawConversation(
     method: 'DELETE',
     headers: {
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
   });
 
@@ -1735,7 +1735,7 @@ export async function saveClawConversationNotes(
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     body: JSON.stringify({ turns, ...(parentId ? { parentId } : {}) }),
   });
@@ -1779,7 +1779,7 @@ export async function patchClawConversation(
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     body: JSON.stringify(patch),
   });
@@ -1856,7 +1856,7 @@ async function clawProjectRequest<T>(
     headers: {
       ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   });
@@ -2031,7 +2031,7 @@ export async function getClawDebugArtifacts(
       headers: {
         ...clawServiceHeaders('GET', url),
         ...extractUserIdHeader(req.userId),
-        ...userSessionHeader(req),
+        ...extractCookieHeader(req),
       },
       signal: AbortSignal.timeout(DEBUG_BUNDLE_TIMEOUT_MS),
     });
@@ -2112,7 +2112,7 @@ export async function approveClawAction(
     headers: {
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
     body: JSON.stringify({
       pendingAction,
@@ -2160,7 +2160,7 @@ export async function downloadClawAttachment(
   const response = await clawFetch(url, {
     headers: {
       ...extractUserIdHeader(req.userId),
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
     },
   });
 
@@ -2837,7 +2837,7 @@ export async function getDailyBriefConfig(
 ): Promise<unknown> {
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/config`, {
     method: 'GET',
-    headers: { ...userSessionHeader(req), ...extractUserIdHeader(userId) },
+    headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
   if (!response.ok) {
     throw new Error(
@@ -2857,7 +2857,7 @@ export async function saveDailyBriefConfig(
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
       ...extractUserIdHeader(userId),
     },
     body: JSON.stringify(body),
@@ -2877,7 +2877,7 @@ export async function getDailyBriefSettings(
 ): Promise<unknown> {
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/settings`, {
     method: 'GET',
-    headers: { ...userSessionHeader(req), ...extractUserIdHeader(userId) },
+    headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
   if (!response.ok) {
     throw new Error(
@@ -2897,7 +2897,7 @@ export async function saveDailyBriefSettings(
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
       ...extractUserIdHeader(userId),
     },
     body: JSON.stringify(body),
@@ -2913,7 +2913,7 @@ export async function getLatestDailyBrief(
 ): Promise<unknown> {
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/latest`, {
     method: 'GET',
-    headers: { ...userSessionHeader(req), ...extractUserIdHeader(userId) },
+    headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
   if (!response.ok) {
     throw new Error(
@@ -2935,7 +2935,7 @@ export async function getDailyBriefHistory(
       : '';
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/history${qs}`, {
     method: 'GET',
-    headers: { ...userSessionHeader(req), ...extractUserIdHeader(userId) },
+    headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
   if (!response.ok) {
     throw new Error(
@@ -2954,7 +2954,7 @@ export async function getDailyBriefDates(
   const qs = typeof limit === 'number' && Number.isFinite(limit) ? `?limit=${encodeURIComponent(limit)}` : '';
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/dates${qs}`, {
     method: 'GET',
-    headers: { ...userSessionHeader(req), ...extractUserIdHeader(userId) },
+    headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
   if (!response.ok) {
     throw new Error(`[ClawAgentService] daily-brief dates GET ${response.status}: ${await safeReadText(response)}`);
@@ -2970,7 +2970,7 @@ export async function getDailyBriefByDate(
 ): Promise<{ status: number; json: unknown }> {
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/by-date/${encodeURIComponent(date)}`, {
     method: 'GET',
-    headers: { ...userSessionHeader(req), ...extractUserIdHeader(userId) },
+    headers: { ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
   });
   return { status: response.status, json: await response.json().catch(() => ({})) };
 }
@@ -2983,7 +2983,7 @@ export async function postDailyBriefSwitched(
 ): Promise<number> {
   const response = await clawFetch(`${DAILY_BRIEF_BASE()}/switched`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...userSessionHeader(req), ...extractUserIdHeader(userId) },
+    headers: { 'Content-Type': 'application/json', ...extractCookieHeader(req), ...extractUserIdHeader(userId) },
     body: JSON.stringify({ source }),
   });
   return response.status;
@@ -3012,7 +3012,7 @@ export async function regenerateDailyBriefStream(
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      ...userSessionHeader(req),
+      ...extractCookieHeader(req),
       ...extractUserIdHeader(userId),
       ...clawUserTokenHeader(req.user),
     },
