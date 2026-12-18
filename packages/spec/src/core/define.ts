@@ -11,6 +11,9 @@ export type Encrypted<T = string> = T & { readonly [encryptedBrand]: true };
 
 type FieldName<S extends z.ZodObject> = Extract<keyof z.input<S>, string>;
 
+/** A nested unreadable field's path (`values[].textValue`, `a.b.c`), as a sourceToDerived key. */
+type NestedFieldPath = `${string}.${string}` | `${string}[]${string}`;
+
 /** The facts derived from one source field: fact name -> its handle (`derive.<name>`), the key and the handle must agree. */
 export type DerivedSpec = { readonly [N in ExtractorName]?: Derivable<N> };
 
@@ -23,7 +26,9 @@ export type DerivedSpec = { readonly [N in ExtractorName]?: Derivable<N> };
  *     subject: {},
  *   }
  *
- * Each key is a field of the schema. Its object names the facts computed from that field's
+ * Each key is an `unreadableString()` field of the schema: a top-level name, or the path of a
+ * nested one (`values[].textValue`), whose facts are filed per element under `indexedPath`
+ * (`values[0].textValue`). Its object names the facts computed from that field's
  * plaintext; `derived.fields.<key>` holds exactly those, nothing more. `{}` means the field is
  * encrypted and stored, nothing is derived from it. This is the single source of truth for
  * extraction: the encryption service computes what it says, and so does the backend when the
@@ -53,9 +58,12 @@ export interface RequestContract<S extends z.ZodObject = z.ZodObject, D extends 
 
 export function defineRequestContract<
   S extends z.ZodObject,
-  const D extends SourceToDerived<FieldName<S>> = Record<never, never>,
+  const D extends SourceToDerived<FieldName<S> | NestedFieldPath> = Record<never, never>,
 >(contract: { schema: S; sourceToDerived?: D }): RequestContract<S, D> {
-  const { unreadable, problems } = requestPathsOf(contract.schema);
+  const { unreadable } = requestPathsOf(contract.schema);
+  const problems = [...requestPathsOf(contract.schema).problems];
+  const notUnreadable = Object.keys(contract.sourceToDerived ?? {}).filter((field) => !unreadable.includes(field));
+  if (notUnreadable.length > 0) problems.push(`sourceToDerived for fields that are not unreadableString(): ${notUnreadable.join(', ')}`);
   if (problems.length > 0) throw new Error(`Request contract: ${problems.join('; ')}`);
   return {
     kind: 'REQUEST',

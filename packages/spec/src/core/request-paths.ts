@@ -10,8 +10,11 @@
 // So `{ a: { b: { c: unreadableString(), d, e } }, f: { g, h } }` is ["a.b.d", "a.b.e", "f"]. The
 // body's own top-level fields are always listed one by one (a body has no name to list).
 //
-// An unreadableString() inside a record, union, lazy or any other type the list cannot name
-// without "*" is a contract problem (requestPathsOf's `problems`).
+// A union whose options are all objects (a discriminated union of shapes) is walked option by
+// option at the same path, so its fields are named as an object's are; a field unreadable in one
+// option and plaintext in another is a problem. An unreadableString() inside a record, any other
+// union, lazy or other type the list cannot name without "*" is a contract problem
+// (requestPathsOf's `problems`).
 import { isUnreadableSchema } from './unreadable-string.js';
 
 /** A path as segments: names, and `[]` for every element of an array. */
@@ -126,7 +129,39 @@ function walk(schema: unknown, path: string[], out: RequestPaths): void {
     walk(def.element, [...path, ARRAY], out);
     return;
   }
+  const options = (def?.type === 'union' ? def.options : undefined)?.map(unwrap);
+  if (options && options.length > 0 && options.every((option) => defOf(option)?.type === 'object')) {
+    walkObjectOptions(options, path, out);
+    return;
+  }
   out.problems.push(`${formatRequestPath(path)}: unreadableString() inside a ${def?.type ?? 'value'}, which a manifest rule cannot name; use objects and arrays`);
+}
+
+/** The options of a union of objects, each walked as an object at `path`, merged into `out`. */
+function walkObjectOptions(options: readonly unknown[], path: string[], out: RequestPaths): void {
+  const merged: RequestPaths = { unreadable: [], plaintext: [], problems: [] };
+  for (const option of options) {
+    for (const [key, field] of Object.entries(defOf(option)?.shape ?? {})) walk(field, [...path, key], merged);
+  }
+  const unreadable = [...new Set(merged.unreadable)];
+  const plaintext = [...new Set(merged.plaintext)];
+  for (const field of unreadable) {
+    const at = parseRequestPath(field) ?? [];
+    const clash = plaintext.find((listed) => coversPath(parseRequestPath(listed) ?? [], at));
+    if (clash) out.problems.push(`${field}: unreadableString() in one option of a union, plaintext (${clash}) in another`);
+  }
+  out.unreadable.push(...unreadable);
+  out.plaintext.push(...plaintext);
+  out.problems.push(...merged.problems);
+}
+
+/**
+ * The key a fact of one array element is filed under: `path` (`values[].textValue`) with each
+ * `[]` given its index in turn (`values[2].textValue`). A top-level field is its own key.
+ */
+export function indexedPath(path: string, indices: readonly number[]): string {
+  let at = 0;
+  return path.replace(/\[\]/g, () => `[${indices[at++] ?? 0}]`);
 }
 
 const cache = new WeakMap<object, RequestPaths>();

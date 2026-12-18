@@ -1,7 +1,7 @@
 // Every extractor: plaintext -> facts. runExtractors runs the ones a request names; the fact names
 // and output types are in @xyne/spec (core/extractors.ts). Helpers shared with compose and the
 // clients are in utils/.
-import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts } from '@xyne/spec';
+import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts, parseRequestPath } from '@xyne/spec';
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
@@ -127,9 +127,11 @@ export function runExtractors(text: string, names: readonly ExtractorName[]): Fi
  * The facts for a request body whose source fields arrived as plaintext: per field, the facts
  * its contract entry names are computed from the field's text, and the results are keyed by
  * field. Nothing is merged across fields. A field is skipped when it is not a non-empty
- * string or is already ciphertext (`ENC:`). This is the backend's stand-in for the encryption
- * service's transform when the client did not encrypt, so a handler reads the same `derived`
- * either way. Returns undefined when no field produced facts.
+ * string or is already ciphertext (`ENC:`). A nested field (`values[].textValue`) gets facts per
+ * element, keyed by its indexed path (`values[0].textValue`), as the encryption service files
+ * them. This is the backend's stand-in for the encryption service's transform when the client
+ * did not encrypt, so a handler reads the same `derived` either way. Returns undefined when no
+ * field produced facts.
  */
 export function deriveFactsFromPlaintext(
   body: Record<string, unknown>,
@@ -139,11 +141,23 @@ export function deriveFactsFromPlaintext(
   for (const field of Object.keys(selection).sort()) {
     const names = (selection[field] ?? []).filter((n): n is ExtractorName => (EXTRACTORS as readonly string[]).includes(n));
     if (names.length === 0) continue;
-    const value = body[field];
-    if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
-    fields[field] = runExtractors(value, names);
+    for (const [key, value] of valuesAt(body, parseRequestPath(field) ?? [field])) {
+      if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
+      fields[key] = runExtractors(value, names);
+    }
   }
   return Object.keys(fields).length === 0 ? undefined : { version: 2, fields };
+}
+
+/** What sits at `path` in `value` (every element at `[]`), each with its indexed key (`values[0].textValue`). */
+function valuesAt(value: unknown, path: readonly string[], key = ''): [string, unknown][] {
+  if (path.length === 0) return [[key, value]];
+  const [segment, ...rest] = path;
+  if (segment === '[]') {
+    return Array.isArray(value) ? value.flatMap((item, index) => valuesAt(item, rest, `${key}[${index}]`)) : [];
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !(segment! in value)) return [];
+  return valuesAt((value as Record<string, unknown>)[segment!], rest, key === '' ? segment! : `${key}.${segment}`);
 }
 
 // ─── mentions ──────────────────────────────────────────────────────────────────────────────────
