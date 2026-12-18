@@ -33,8 +33,12 @@ export const emailReplies = controller(
 
 /**
  * POST /apps/email/:conversationId/reply: the dashboard's reply (api.email.reply), sent as the bot.
- * No app permission, as before: sendReply lets only a member of the conversation's channel reply.
+ * Sending mail needs email:write; email:read alone only reads the thread. sendReply then lets only
+ * a member of the conversation's channel reply.
  */
-export const replyToEmail = controller(api.apps.email.reply, { invalidRequest: notAnObject }, async ({ params, body, user }) =>
-  (await sendReplyAnswer(params.conversationId, body, user)) as RouteResponse<typeof api.apps.email.reply>,
+export const replyToEmail = controller(
+  api.apps.email.reply,
+  { checks: { permission: appPermission('email:write') }, invalidRequest: notAnObject },
+  async ({ params, body, user }) =>
+    (await sendReplyAnswer(params.conversationId, body, user)) as RouteResponse<typeof api.apps.email.reply>,
 );
