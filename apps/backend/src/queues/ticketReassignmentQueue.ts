@@ -13,6 +13,8 @@ export interface TicketReassignmentJobData {
   type: 'reassign-user-tickets';
   userId: string;
   userGroupId: string;
+  // Set by a self-pause: move tickets only when the group's reassignOnUnavailable is on.
+  onlyIfGroupAllows?: boolean;
 }
 
 const OPEN_STATUSES: string[] = [TicketStatusV2.TODO, TicketStatusV2.STARTED];
@@ -79,7 +81,11 @@ class TicketReassignmentQueue {
    * One job per (userGroupId, userId) pair - re-scheduling collapses onto the same jobId
    * instead of piling up duplicate work.
    */
-  async scheduleReassignment(userId: string, userGroupId: string): Promise<void> {
+  async scheduleReassignment(
+    userId: string,
+    userGroupId: string,
+    options: { onlyIfGroupAllows?: boolean } = {}
+  ): Promise<void> {
     if (!this.queue) {
       throw new Error('Queue not initialized');
     }
@@ -109,7 +115,7 @@ class TicketReassignmentQueue {
 
       await this.queue.add(
         'reassign-user-tickets',
-        { type: 'reassign-user-tickets', userId, userGroupId },
+        { type: 'reassign-user-tickets', userId, userGroupId, onlyIfGroupAllows: options.onlyIfGroupAllows },
         { jobId },
       );
 
@@ -126,7 +132,7 @@ class TicketReassignmentQueue {
     if (!this.queue) return;
 
     this.queue.process('reassign-user-tickets', async (job) => {
-      const { userId, userGroupId } = job.data;
+      const { userId, userGroupId, onlyIfGroupAllows } = job.data;
       // Runs in the user group's own workspace.
       const workspaceId = await resolveWorkspaceIdFromModel(prisma, 'userGroup', { id: userGroupId });
       await asService(
@@ -135,6 +141,17 @@ class TicketReassignmentQueue {
         'ticket-reassignment-queue',
         workspaceId,
         async () => {
+          if (onlyIfGroupAllows) {
+            const group = await prisma.userGroup.findUnique({
+              where: { id: userGroupId },
+              select: { reassignOnUnavailable: true },
+            });
+            if (group?.reassignOnUnavailable !== true) {
+              logger.info(`⏭️ [TICKET-REASSIGNMENT] Group ${userGroupId} does not reassign on unavailable; skipping user ${userId}`);
+              return;
+            }
+          }
+
           logger.info(`🔄 [TICKET-REASSIGNMENT] Processing open tickets for user ${userId} in group ${userGroupId}`);
 
           // Walk the ticket table forward by id in small pages so a user with a large

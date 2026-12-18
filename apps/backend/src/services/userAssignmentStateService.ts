@@ -9,18 +9,22 @@ import { notificationService } from '@/services/notificationService';
 import { ActivityClassification } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import type { UpdateUserPresenceInput } from '@/types/database';
-import { findAssignmentGroupSettings, findMemberUserGroupIds } from '@/bypassAcl/workspace/utils';
 
 export class UserAssignmentStateService {
   private readonly prisma = DatabaseClient.getInstance();
 
   /**
-   * Get all user groups a user belongs to
+   * The groups a user has an assignment state in: the rows the assignment engine reads.
+   * Read here rather than from userGroupMapping, which a guest's ACL hides entirely.
    * @param userId - User ID
    */
   async getUserGroupIds(userId: string): Promise<string[]> {
     try {
-      return await findMemberUserGroupIds(userId);
+      const states = await this.prisma.userAssignmentState.findMany({
+        where: { userId },
+        select: { userGroupId: true },
+      });
+      return states.map((s) => s.userGroupId);
     } catch (error) {
       logger.error(`❌ [ASSIGNMENT-STATE] Error getting user group IDs:`, error);
       throw error;
@@ -102,20 +106,15 @@ export class UserAssignmentStateService {
       // Pausing always excludes the user from new auto-assignment. Existing tickets are
       // only handed off when the user requests it for this pause and the group's admin
       // configuration permits it.
-      let reassignGroups: { id: string }[] = [];
-      if (reassignExistingTickets) {
-        const candidateGroups = await findAssignmentGroupSettings(userGroupIds);
-        reassignGroups = candidateGroups.filter(
-          (group) => (group.reassignOnUnavailable ?? false) === true
-        );
-      }
+      // Each group's reassignOnUnavailable is checked by the reassignment job.
+      const reassignGroups = reassignExistingTickets ? userGroupIds : [];
 
-      for (const group of reassignGroups) {
+      for (const groupId of reassignGroups) {
         try {
-          await ticketReassignmentQueue.scheduleReassignment(userId, group.id);
+          await ticketReassignmentQueue.scheduleReassignment(userId, groupId, { onlyIfGroupAllows: true });
         } catch (error) {
           logger.error(
-            `❌ [ASSIGNMENT-STATE] Failed to schedule ticket reassignment for user ${userId} in group ${group.id}:`,
+            `❌ [ASSIGNMENT-STATE] Failed to schedule ticket reassignment for user ${userId} in group ${groupId}:`,
             error
           );
         }
@@ -235,7 +234,10 @@ export class UserAssignmentStateService {
       // background worker with no ambient tenant context, so getContextOrNull()
       // would be null here (and a user can belong to groups in different
       // workspaces, so a single ambient workspaceId would be wrong anyway).
-      const groups = await findAssignmentGroupSettings(userGroupIds);
+      const groups = await this.prisma.userGroup.findMany({
+        where: { id: { in: userGroupIds } },
+        select: { id: true, workspaceId: true },
+      });
       const groupWorkspaceMap = new Map(groups.map(g => [g.id, g.workspaceId]));
 
       // Restore states from Redis backup.
