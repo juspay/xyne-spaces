@@ -12,6 +12,7 @@ import { db } from '@/database/client';
 import { logger } from '../../../utils/logger';
 import { buildSlackDeskSourceName } from '../../core/deskSources';
 import { redisService } from '@/services/redisService';
+import { slackWebClientOptions } from '@/services/slackApiEndpoints';
 
 const BACKFILL_MAX_PAGES = 5;
 
@@ -99,7 +100,7 @@ export class SlackDeskFlow extends BaseFlow {
     try {
       const cached = await redisService.get(key);
       if (cached) return cached;
-      const { user_id } = await new WebClient(botOauthToken, { retryConfig: { retries: 0 } }).auth.test();
+      const { user_id } = await new WebClient(botOauthToken, { ...slackWebClientOptions(), retryConfig: { retries: 0 } }).auth.test();
       if (user_id) await redisService.set(key, user_id, 86400);
       return user_id;
     } catch (err) {
@@ -167,7 +168,11 @@ export class SlackDeskFlow extends BaseFlow {
   ): Promise<any[]> {
     const channel = triggerPayload.event.channel;
     // Runs inside Slack's synchronous webhook, so fail fast instead of the default ~30 min retry.
-    const client = new WebClient(botOauthToken, { retryConfig: { retries: 2 }, rejectRateLimitedCalls: true });
+    const client = new WebClient(botOauthToken, {
+      ...slackWebClientOptions(),
+      retryConfig: { retries: 2 },
+      rejectRateLimitedCalls: true,
+    });
     const messages: any[] = [];
     let cursor: string | undefined;
     let pages = 0;

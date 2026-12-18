@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type APIRequestContext, type APIResponse, request } from '@playwright/test';
 import { config } from '@/config';
@@ -18,6 +18,8 @@ import {
   type DeskTicketDetails,
   deskChannelDlEmails,
   deskChannelInboxes,
+  MOCK_SLACK_BOT_TOKEN,
+  MOCK_SLACK_SIGNING_SECRET,
   type MockDeskMailFixture,
   type MockDlMail,
   type MockMailboxStatus,
@@ -91,6 +93,23 @@ export async function withDevAuthenticatedApiContext<T>(
   return callback(apiContext);
 }
 
+/**
+ * Runs one of the app's Zero mutations as the user, through /api/zero/push-fallback: the same
+ * mutator code and permission checks the app's own writes go through.
+ */
+export async function runSyncMutation(
+  userAlias: string,
+  name: string,
+  args: Record<string, unknown>
+): Promise<void> {
+  const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
+    apiContext.post('/api/zero/push-fallback', { data: { name, args } })
+  );
+  await assertStatus(response, `Sync mutation ${name}`);
+  const body = (await response.json()) as { success?: boolean; message?: string };
+  assert.equal(body.success, true, `Sync mutation ${name} failed: ${JSON.stringify(body)}`);
+}
+
 /** Throws with the response body when the status is not one of `expected` (default 200). */
 export async function assertStatus(
   response: Pick<APIResponse, 'status' | 'text'>,
@@ -101,14 +120,6 @@ export async function assertStatus(
     const responseBody = await response.text();
     throw new Error(`${label} failed with status ${response.status()}. Body: ${responseBody}`);
   }
-}
-
-export function extractConversationId(body: Record<string, unknown>, message: string): string {
-  const conversation = body.conversation as { conversationId?: string } | undefined;
-  const conversationId =
-    typeof body.conversationId === 'string' ? body.conversationId : conversation?.conversationId;
-  assert.ok(conversationId, message);
-  return conversationId;
 }
 
 // ---------------------------------------------------------------------------
@@ -317,13 +328,14 @@ export async function disconnectDeskMailbox(
   await assertStatus(response, 'Desk mailbox disconnect');
 }
 
-export async function disconnectMockSlackDeskSource(
-  channelAlias: string,
-  userAlias: string
-): Promise<void> {
+/** Disconnects a Slack Desk's Slack channel through the app's own disconnect. */
+export async function disconnectSlackDesk(channelAlias: string, userAlias: string): Promise<void> {
   const channelId = getStoredChannelId(channelAlias, userAlias);
+  const slackChannelId = getSlackChannelId(channelAlias);
   const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-    apiContext.post(`/api/test/desk/channel-source/${channelId}/disconnect`)
+    apiContext.post(`/api/integrations/slack-desk/${channelId}/disconnect`, {
+      data: { slackChannelId },
+    })
   );
   await assertStatus(response, 'Slack Desk disconnect');
 }
@@ -342,7 +354,7 @@ function buildDeskChannelTypeFields(
  * Creates a private Desk channel of `kind` and stores it for the user. No-op when the alias is
  * already stored. A personal channel is created by the Google connect flow with its own mailbox;
  * a DL channel receives mail through the workspace's shared mailbox, connected first; a Slack
- * channel gets a mock Slack workspace first.
+ * channel needs the workspace's (test) Slack app credentials first.
  */
 export async function createDeskChannelViaApi(
   kind: DeskChannelKind,
@@ -374,9 +386,11 @@ export async function createDeskChannelViaApi(
   } else {
     if (kind === 'Slack') {
       const workspaceResponse = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-        apiContext.post('/api/test/desk/slack-workspace')
+        apiContext.post('/api/test/desk/slack-workspace', {
+          data: { signingSecret: MOCK_SLACK_SIGNING_SECRET, botOauthToken: MOCK_SLACK_BOT_TOKEN },
+        })
       );
-      await assertStatus(workspaceResponse, 'Mock Slack workspace setup');
+      await assertStatus(workspaceResponse, 'Test Slack workspace setup');
     } else {
       deskChannelInboxes.set(channelAlias, await ensureWorkspaceMailbox(userAlias));
     }
@@ -640,12 +654,105 @@ export async function waitForIngestedConversation(
   );
 }
 
-export async function fetchMockInbox(memberEmail: string): Promise<MockDlMail[]> {
-  const response = await withDevAuthenticatedApiContext(DEFAULT_DESK_API_USER_ALIAS, (apiContext) =>
-    apiContext.get(`/api/test/desk/mock-inbox/${encodeURIComponent(memberEmail)}`)
-  );
-  await assertStatus(response, `Mock inbox "${memberEmail}" request`);
+// ---------------------------------------------------------------------------
+// Slack: the fake Slack's users, and events signed as Slack signs them
+// ---------------------------------------------------------------------------
 
-  const body = (await response.json()) as { inbox?: MockDlMail[] };
+export function getSlackChannelId(channelAlias: string): string {
+  const slackChannelId = slackChannelIds.get(channelAlias);
+  assert.ok(slackChannelId, `Expected stored Slack channel id for "${channelAlias}".`);
+  return slackChannelId;
+}
+
+/** A Slack user the fake Slack's users.info answers, so the backend can name a message's author. */
+export async function addSlackUser(user: {
+  id: string;
+  name: string;
+  email: string;
+}): Promise<void> {
+  await requestDeskMockServer('/__mock/slack/users', 'POST', user);
+}
+
+/**
+ * Posts a Slack Events API message event to the backend's real Slack webhook, signed with the
+ * workspace's test signing secret the way Slack signs it (v0 HMAC-SHA256 over the raw body).
+ */
+export async function postSlackMessageEvent(event: {
+  slackChannelId: string;
+  user: string;
+  text: string;
+  ts: string;
+}): Promise<void> {
+  const rawBody = JSON.stringify({
+    type: 'event_callback',
+    team_id: 'TMOCK',
+    event_id: `Ev${event.ts.replace('.', '')}`,
+    event_time: Math.floor(Date.now() / 1000),
+    event: {
+      type: 'message',
+      channel: event.slackChannelId,
+      user: event.user,
+      text: event.text,
+      ts: event.ts,
+      event_ts: event.ts,
+      channel_type: 'channel',
+    },
+  });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', MOCK_SLACK_SIGNING_SECRET)
+    .update(`v0:${timestamp}:${rawBody}`)
+    .digest('hex');
+  const response = await fetch(
+    `${config.backend.baseUrl}/api/external-source-sync/slack-desk/ingest`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Slack-Request-Timestamp': timestamp,
+        'X-Slack-Signature': `v0=${signature}`,
+      },
+      body: rawBody,
+    }
+  );
+  const text = await response.text();
+  assert.ok(
+    response.ok,
+    `Slack event for ${event.slackChannelId} answered ${response.status}: ${text}`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Mock distribution lists (on the Desk mock server)
+// ---------------------------------------------------------------------------
+
+export async function resetMockDls(): Promise<void> {
+  await requestDeskMockServer('/__mock/dl/reset', 'POST');
+}
+
+export async function createMockDl(email: string): Promise<void> {
+  await requestDeskMockServer('/__mock/dl', 'POST', { email });
+}
+
+export async function addMockDlMember(dlEmail: string, memberEmail: string): Promise<void> {
+  await requestDeskMockServer('/__mock/dl/members', 'POST', { dlEmail, memberEmail });
+}
+
+export async function removeMockDlMember(dlEmail: string, memberEmail: string): Promise<void> {
+  const query = new URLSearchParams({ dlEmail, memberEmail });
+  await requestDeskMockServer(`/__mock/dl/members?${query}`, 'DELETE');
+}
+
+export async function sendToMockDl(
+  dlEmail: string,
+  mail: { from: string; subject: string; body: string }
+): Promise<void> {
+  await requestDeskMockServer('/__mock/dl/send', 'POST', { dlEmail, ...mail });
+}
+
+export async function fetchMockInbox(memberEmail: string): Promise<MockDlMail[]> {
+  const body = (await requestDeskMockServer(
+    `/__mock/dl/inbox?email=${encodeURIComponent(memberEmail)}`,
+    'GET'
+  )) as { inbox?: MockDlMail[] };
   return body.inbox ?? [];
 }

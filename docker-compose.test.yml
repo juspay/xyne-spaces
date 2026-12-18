@@ -39,10 +39,11 @@ services:
       no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
       # Desk mailboxes connect, read and send through the fake Google (desk-mock-server):
       # its OAuth pages and Gmail API. Poll mode: backend-worker reads new mail with the
-      # Gmail API, so no Pub/Sub is needed.
+      # Gmail API, so no Pub/Sub is needed. Slack Desk calls its fake Slack Web API.
       GMAIL_API_BASE_URL: http://desk-mock-server:4010/
       GOOGLE_OAUTH_BASE_URL: http://desk-mock-server:4010
       GOOGLE_PUBSUB_DELIVERY_MODE: poll
+      SLACK_API_BASE_URL: http://desk-mock-server:4010/slack/api/
       # The server_token of ysweet's test-only `y-sweet gen-auth` pair below.
       Y_SWEET_SERVER_TOKEN: AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o
     healthcheck:
@@ -113,6 +114,7 @@ services:
       GMAIL_POLL_INTERVAL_SECONDS: 10
       GOOGLE_OAUTH_BASE_URL: http://desk-mock-server:4010
       GOOGLE_PUBSUB_DELIVERY_MODE: poll
+      SLACK_API_BASE_URL: http://desk-mock-server:4010/slack/api/
       NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
       no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
     networks:
@@ -148,8 +150,9 @@ services:
       default: null
     ports:
       - ${DASHBOARD_BIND_PORT:-0}:5173
-  # Fake Gmail API for the Desk suite (tools/xyne-automation/mock-server); the backend's
-  # GMAIL_API_BASE_URL points here, so Desk replies and composes never reach Google.
+  # Fake Google (OAuth + Gmail API) and Slack Web API for the Desk suite
+  # (tools/xyne-automation/mock-server); the backend's GMAIL_API_BASE_URL, GOOGLE_OAUTH_BASE_URL
+  # and SLACK_API_BASE_URL point here, so Desk never reaches Google or Slack.
   desk-mock-server:
     command:
       - node

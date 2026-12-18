@@ -1,10 +1,12 @@
 /** biome-ignore-all lint/suspicious/noConsole: standalone server process; its logs are the container's output. */
-// Desk mock server: a fake Google (OAuth + Gmail API) for the Xyne Desk automation suite.
+// Desk mock server: a fake Google (OAuth + Gmail API) and a fake Slack Web API for the
+// Xyne Desk automation suite.
 //
 // It runs as its own container in docker-compose.test.yml. The backend has no mock
-// code for mail: in the test stack GOOGLE_OAUTH_BASE_URL and GMAIL_API_BASE_URL point
-// the backend's real Google clients here, so connecting a mailbox, reading new mail
-// (poll mode) and sending replies all run the production code against this server.
+// code for mail or Slack: in the test stack GOOGLE_OAUTH_BASE_URL, GMAIL_API_BASE_URL and
+// SLACK_API_BASE_URL point the backend's real clients here, so connecting a mailbox, reading
+// new mail (poll mode), sending replies and reading Slack users all run the production code
+// against this server.
 //
 // Each mailbox is identified by its OAuth token: the tokens this server issues carry
 // the mailbox address, so a restart loses mail but never the mailbox a token is for.
@@ -34,6 +36,21 @@
 //   GET    /__mock/gmail/sent?threadId=&from=    mails sent, oldest first
 //   DELETE /__mock/gmail/sent?threadId=&from=    forget matching mails
 //   GET    /__mock/health
+//
+// Slack Web API (what the Slack Desk calls, under /slack/api/<method>): auth.test, users.info,
+// users.list, users.conversations, conversations.info, conversations.replies, usergroups.list,
+// chat.postMessage. Test endpoints:
+//   POST   /__mock/slack/users        { id, name, email }: a Slack user users.info answers
+//   GET    /__mock/slack/messages?channel=   messages the backend posted, oldest first
+//
+// Mock distribution lists (a provider-side DL fan-out for the DL membership scenario; the
+// backend is not involved):
+//   POST   /__mock/dl/reset           forget every DL and DL inbox
+//   POST   /__mock/dl                 { email }: create a DL
+//   POST   /__mock/dl/members         { dlEmail, memberEmail }
+//   DELETE /__mock/dl/members?dlEmail=&memberEmail=
+//   POST   /__mock/dl/send            { dlEmail, from, subject, body }: a copy to each member
+//   GET    /__mock/dl/inbox?email=    a member's DL mail, oldest first
 //
 // No dependencies and no build: Node runs this file directly (type stripping).
 
@@ -924,6 +941,228 @@ async function routeMock(
     mailboxStatus(res, url);
     return true;
   }
+  if (method === 'POST' && path === '/__mock/slack/users') {
+    await addSlackUser(req, res);
+    return true;
+  }
+  if (method === 'GET' && path === '/__mock/slack/messages') {
+    const channel = url.searchParams.get('channel');
+    sendJson(res, 200, {
+      messages: slackMessages.filter((message) => !channel || message.channel === channel),
+    });
+    return true;
+  }
+  if (path.startsWith('/__mock/dl')) return routeDl(req, res, url, path);
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Slack Web API
+// ---------------------------------------------------------------------------
+
+const MOCK_SLACK_BOT_USER_ID = 'UMOCKBOT';
+const MAX_DL_MEMBERS = 100;
+
+interface SlackUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
+interface SlackPostedMessage {
+  ts: string;
+  channel: string;
+  threadTs: string;
+  text: string;
+  createdAt: string;
+}
+
+const slackUsers = new Map<string, SlackUser>();
+const slackMessages: SlackPostedMessage[] = [];
+let lastSlackTs = 0;
+
+/** A Slack message ts: seconds.micros, always increasing. */
+function nextSlackTs(): string {
+  lastSlackTs = Math.max(lastSlackTs + 1, Date.now() * 1000);
+  return `${Math.floor(lastSlackTs / 1e6)}.${String(lastSlackTs % 1e6).padStart(6, '0')}`;
+}
+
+function slackUserJson(user: SlackUser): Record<string, unknown> {
+  return {
+    id: user.id,
+    name: user.name,
+    real_name: user.name,
+    deleted: false,
+    is_bot: false,
+    profile: {
+      real_name: user.name,
+      display_name: user.name,
+      email: user.email,
+      image_72: '',
+    },
+  };
+}
+
+/** Slack's answer for a method: `{ ok: true, ... }` or `{ ok: false, error }`, always HTTP 200. */
+function slackMethod(method: string, args: Record<string, unknown>): Record<string, unknown> {
+  switch (method) {
+    case 'auth.test':
+      return {
+        user_id: MOCK_SLACK_BOT_USER_ID,
+        bot_id: 'BMOCKBOT',
+        team_id: 'TMOCK',
+        user: 'xyne',
+      };
+    case 'users.info': {
+      const user = slackUsers.get(asString(args.user));
+      return user ? { user: slackUserJson(user) } : { ok: false, error: 'user_not_found' };
+    }
+    case 'users.list':
+      return {
+        members: [...slackUsers.values()].map(slackUserJson),
+        response_metadata: { next_cursor: '' },
+      };
+    case 'users.conversations':
+      return { channels: [], response_metadata: { next_cursor: '' } };
+    case 'conversations.info': {
+      const channel = asString(args.channel);
+      return { channel: { id: channel, name: `mock-${channel.toLowerCase()}`, is_private: false } };
+    }
+    case 'conversations.replies':
+      return { messages: [], response_metadata: { next_cursor: '' } };
+    case 'usergroups.list':
+      return { usergroups: [] };
+    case 'chat.postMessage': {
+      const message: SlackPostedMessage = {
+        ts: nextSlackTs(),
+        channel: asString(args.channel),
+        threadTs: asString(args.thread_ts),
+        text: asString(args.text),
+        createdAt: new Date().toISOString(),
+      };
+      slackMessages.push(message);
+      if (slackMessages.length > MAX_STORED_MAILS) slackMessages.shift();
+      return { channel: message.channel, ts: message.ts };
+    }
+    default:
+      return { ok: false, error: 'unknown_method' };
+  }
+}
+
+async function routeSlack(req: IncomingMessage, res: ServerResponse, url: URL, method: string) {
+  // The Web API takes its arguments as a form or JSON body, or as a GET query.
+  const args = { ...Object.fromEntries(url.searchParams), ...(await readBody(req)) };
+  const answer = slackMethod(method, args);
+  sendJson(res, 200, { ok: true, ...answer });
+}
+
+async function addSlackUser(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(req);
+  const user: SlackUser = {
+    id: asString(body.id).trim(),
+    name: asString(body.name).trim(),
+    email: asString(body.email).trim().toLowerCase(),
+  };
+  if (!/^[UW][A-Z0-9]+$/.test(user.id) || !user.name || !isEmail(user.email)) {
+    throw new Error('A Slack user needs an id (U...), a name and an email');
+  }
+  slackUsers.set(user.id, user);
+  sendJson(res, 200, { user: slackUserJson(user) });
+}
+
+// ---------------------------------------------------------------------------
+// Mock distribution lists
+// ---------------------------------------------------------------------------
+
+interface DlMail {
+  id: string;
+  dlEmail: string;
+  from: string;
+  to: string[];
+  subject: string;
+  body: string;
+  createdAt: string;
+}
+
+const dlMembers = new Map<string, Set<string>>();
+const dlInboxes = new Map<string, DlMail[]>();
+
+function requireEmail(value: unknown, label: string): string {
+  const email = asString(value).trim().toLowerCase();
+  if (!isEmail(email)) throw new Error(`${label} must be an email address`);
+  return email;
+}
+
+function dlJson(email: string): Record<string, unknown> {
+  return { email, members: [...(dlMembers.get(email) ?? [])].sort() };
+}
+
+async function routeDl(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  path: string
+): Promise<boolean> {
+  const method = req.method ?? 'GET';
+  if (method === 'POST' && path === '/__mock/dl/reset') {
+    dlMembers.clear();
+    dlInboxes.clear();
+    sendJson(res, 200, { reset: true });
+    return true;
+  }
+  if (method === 'POST' && path === '/__mock/dl') {
+    const email = requireEmail((await readBody(req)).email, 'email');
+    if (!dlMembers.has(email)) dlMembers.set(email, new Set());
+    sendJson(res, 200, { dl: dlJson(email) });
+    return true;
+  }
+  if (path === '/__mock/dl/members' && (method === 'POST' || method === 'DELETE')) {
+    const source = method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams);
+    const dlEmail = requireEmail(source.dlEmail, 'dlEmail');
+    const memberEmail = requireEmail(source.memberEmail, 'memberEmail');
+    const members = dlMembers.get(dlEmail) ?? new Set<string>();
+    if (method === 'DELETE') {
+      members.delete(memberEmail);
+    } else if (!members.has(memberEmail) && members.size >= MAX_DL_MEMBERS) {
+      throw new Error(`A mock DL holds at most ${MAX_DL_MEMBERS} members`);
+    } else {
+      members.add(memberEmail);
+    }
+    dlMembers.set(dlEmail, members);
+    sendJson(res, 200, { dl: dlJson(dlEmail) });
+    return true;
+  }
+  if (method === 'POST' && path === '/__mock/dl/send') {
+    const body = await readBody(req);
+    const dlEmail = requireEmail(body.dlEmail, 'dlEmail');
+    const members = [...(dlMembers.get(dlEmail) ?? [])].sort();
+    if (members.length === 0) {
+      sendJson(res, 404, { error: 'Mock DL not found or has no members' });
+      return true;
+    }
+    const mail: DlMail = {
+      id: `mock-dl-mail-${gmailId()}`,
+      dlEmail,
+      from: requireEmail(body.from, 'from'),
+      to: members,
+      subject: asString(body.subject),
+      body: asString(body.body),
+      createdAt: new Date().toISOString(),
+    };
+    for (const member of members) {
+      const inbox = dlInboxes.get(member) ?? [];
+      inbox.push(mail);
+      if (inbox.length > MAX_STORED_MAILS) inbox.shift();
+      dlInboxes.set(member, inbox);
+    }
+    sendJson(res, 200, { mail });
+    return true;
+  }
+  if (method === 'GET' && path === '/__mock/dl/inbox') {
+    const email = requireEmail(url.searchParams.get('email'), 'email');
+    sendJson(res, 200, { inbox: dlInboxes.get(email) ?? [] });
+    return true;
+  }
   return false;
 }
 
@@ -945,6 +1184,9 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const gmail = /^\/gmail\/v1\/users\/[^/]+\/(.+)$/.exec(path);
   if (gmail) return routeGmail(req, res, url, gmail[1]);
 
+  const slack = /^\/slack\/api\/([a-zA-Z.]+)$/.exec(path);
+  if (slack) return routeSlack(req, res, url, slack[1]);
+
   gmailError(res, 404, `Desk mock server has no ${method} ${path}`);
 }
 
@@ -956,7 +1198,9 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`[desk-mock-server] fake Google OAuth + Gmail API listening on :${PORT}`);
+  console.log(
+    `[desk-mock-server] fake Google OAuth, Gmail API and Slack API listening on :${PORT}`
+  );
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

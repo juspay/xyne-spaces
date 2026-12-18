@@ -124,13 +124,6 @@ const envSchema = Joi.object({
   X_AUTHORIZE_URL: Joi.string().uri().allow('').default(''),
 
   DESK_TICKET_DEBUG: Joi.boolean().default(false),
-  // Mock Desk mail provider for local/CI automation only. Never enable in a
-  // horizontally scaled or public-facing deployment (state is process-local).
-  DESK_MOCK_DEFAULT_EMAIL_DOMAIN: Joi.string().default('desk-mock.xyne.test'),
-  // Per-channel ceiling on mock inbound mail injection. Validated here rather
-  // than read raw from process.env so a typo fails startup instead of silently
-  // falling back to the default.
-  MOCK_DESK_INCOMING_EMAIL_LIMIT: Joi.number().integer().positive().default(120),
   ENABLE_EMAIL_CLASSIFICATION_WORKER: Joi.boolean().default(false),
   // One switch for the whole feature, read by both processes: the API gates
   // its producer on it, the worker gates its drain loop on it. A separate
@@ -861,6 +854,9 @@ const envSchema = Joi.object({
   // Google OAuth (sign-in page, token, revoke) for Desk mailbox connects. Empty means Google's
   // own (accounts.google.com, oauth2.googleapis.com). The test stack points it at the Desk mock server.
   GOOGLE_OAUTH_BASE_URL: Joi.string().uri().allow('').default(''),
+  // Slack Web API root for Slack Desk (events, replies, users). Empty means Slack's own
+  // (https://slack.com/api/). The test stack points it at the Desk mock server.
+  SLACK_API_BASE_URL: Joi.string().uri().allow('').default(''),
   // Notion OAuth app for "Import my Notion" (Migrations → Notion). Unset: that button reports
   // "not set up"; the integration-token import works without it.
   NOTION_CLIENT_ID: Joi.string().allow('').default(''),
@@ -1146,8 +1142,6 @@ export const config = {
   X_API_BASE: envVars.X_API_BASE as string,
   X_AUTHORIZE_URL: envVars.X_AUTHORIZE_URL as string,
   deskTicketDebug: envVars.DESK_TICKET_DEBUG as boolean,
-  deskMockDefaultEmailDomain: envVars.DESK_MOCK_DEFAULT_EMAIL_DOMAIN as string,
-  mockDeskIncomingEmailLimit: envVars.MOCK_DESK_INCOMING_EMAIL_LIMIT as number,
   enableEmailClassificationWorker: envVars.ENABLE_EMAIL_CLASSIFICATION_WORKER,
   // Radar execution engine. Two switches: enqueue on message insert, and run
   // the drain worker. A gated window always goes to the parser and a valid
@@ -1234,6 +1228,7 @@ export const config = {
   META_IG_REDIRECT_URI: envVars.META_IG_REDIRECT_URI as string,
   enableInstagramTokenRefreshWorker: envVars.ENABLE_INSTAGRAM_REFRESH_WORKER as boolean,
   slackSigningSecret: envVars.SLACK_SIGNING_SECRET,
+  slackApiBaseUrl: envVars.SLACK_API_BASE_URL as string,
   slackMigrationApprovals: envVars.SLACK_MIGRATION_APPROVALS
     ? envVars.SLACK_MIGRATION_APPROVALS.split(',')
         .map((id: string) => id.trim())

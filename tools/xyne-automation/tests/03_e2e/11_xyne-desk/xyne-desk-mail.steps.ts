@@ -3,17 +3,17 @@ import { Step } from 'gauge-ts';
 import { config } from '@/config';
 import { getStoredUser } from '@/fixtures/fixture-helpers';
 import {
-  assertConversationId,
+  addSlackUser,
   assertFixture,
-  assertStatus,
   deliverMail,
-  extractConversationId,
   fetchAndStoreDeskTicketDetails,
   fetchChannelTickets,
   getChannelInbox,
+  getSlackChannelId,
   getStoredChannelId,
+  postSlackMessageEvent,
+  runSyncMutation,
   waitForIngestedConversation,
-  withDevAuthenticatedApiContext,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
 import { escapeRegExp } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-browser';
 import {
@@ -26,31 +26,16 @@ import {
   DEFAULT_DESK_API_USER_ALIAS,
   deskChannelDlEmails,
   mockDeskMails,
-  slackChannelIds,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
 import {
   assertValidChannelAlias,
   assertValidUserAlias,
 } from '@/tests/shared/support/literal-validation';
 
-/** Posts a mock inbound Slack event, then stores its conversation and ticket ids on the mail. */
-async function injectMockDeskEvent(
-  mailAlias: string,
-  userAlias: string,
-  path: string,
-  data: Record<string, unknown>,
-  label: string,
-  missingConversationMessage: string
-): Promise<void> {
-  const mail = assertFixture(mailAlias);
-  const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-    apiContext.post(path, { data })
-  );
-  await assertStatus(response, label);
-
-  const body = (await response.json()) as Record<string, unknown>;
-  mail.conversationId = extractConversationId(body, missingConversationMessage);
-  await fetchAndStoreDeskTicketDetails(mailAlias);
+/** A Slack message ts (seconds.micros) for a message posted now. */
+function slackTsNow(): string {
+  const micros = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+  return `${Math.floor(micros / 1e6)}.${String(micros % 1e6).padStart(6, '0')}`;
 }
 
 export default class XyneDeskMailSteps {
@@ -138,27 +123,31 @@ export default class XyneDeskMailSteps {
     assertValidUserAlias(userAlias);
     const mail = assertFixture(mailAlias);
     const channelId = getStoredChannelId(channelAlias, userAlias);
-    const slackChannelId = slackChannelIds.get(channelAlias);
-    assert.ok(slackChannelId, `Expected stored Slack channel id for "${channelAlias}".`);
-    mail.to = `${slackChannelId}@slack.example.test`;
+    const slackChannelId = getSlackChannelId(channelAlias);
+    const slackUser = mail.slackUser;
+    assert.ok(slackUser, `Expected "${mailAlias}" to be a Slack message fixture.`);
+    // A top-level Slack message: its ts is both the message and the thread id.
+    const ts = slackTsNow();
+    mail.messageId = ts;
+    mail.threadId = ts;
+    mail.to = slackChannelId;
     mail.channelAlias = channelAlias;
+    // Slack has no subject: the Slack Desk takes the first line as the subject and keeps the
+    // whole text as the body.
+    const text = `${mail.subject}\n${mail.body}`;
+    mail.body = text;
 
-    await injectMockDeskEvent(
-      mailAlias,
-      userAlias,
-      '/api/test/desk/slack-event',
-      {
-        channelId,
-        from: mail.from,
-        to: [mail.to],
-        subject: mail.subject,
-        body: mail.body,
-        threadId: mail.threadId,
-        messageId: mail.messageId,
-      },
-      'Mock Slack Desk event injection',
-      'Expected Slack message response to include conversationId.'
-    );
+    // Slack posts the message event to the backend's Slack webhook; the backend names the
+    // author with the fake Slack's users.info.
+    await addSlackUser(slackUser);
+    await postSlackMessageEvent({
+      slackChannelId,
+      user: slackUser.id,
+      text,
+      ts,
+    });
+    mail.conversationId = await waitForIngestedConversation(userAlias, channelId, mail);
+    await fetchAndStoreDeskTicketDetails(mailAlias);
   }
 
   @Step(
@@ -169,19 +158,16 @@ export default class XyneDeskMailSteps {
     priority: string,
     status: string
   ): Promise<void> {
-    const conversationId = assertConversationId(assertFixture(mailAlias));
+    const mail = assertFixture(mailAlias);
+    assert.ok(mail.ticketId, `Expected "${mailAlias}" to have a stored ticket id.`);
 
-    const response = await withDevAuthenticatedApiContext(
-      DEFAULT_DESK_API_USER_ALIAS,
-      (apiContext) =>
-        apiContext.patch(`/api/test/desk/ticket/${conversationId}`, {
-          data: {
-            priority,
-            status,
-          },
-        })
-    );
-    await assertStatus(response, 'Mock Desk ticket update');
+    // The ticket page's priority and status pickers' own write.
+    await runSyncMutation(DEFAULT_DESK_API_USER_ALIAS, 'ticket.update', {
+      id: mail.ticketId,
+      priority: priority.toUpperCase(),
+      statusV2: status.toUpperCase(),
+      updatedAt: Date.now(),
+    });
   }
 
   // ---------------------------------------------------------------------------

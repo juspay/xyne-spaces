@@ -2,16 +2,15 @@ import assert from 'node:assert/strict';
 import { Step } from 'gauge-ts';
 import { getStoredUser } from '@/fixtures/fixture-helpers';
 import {
-  assertStatus,
   clearSentMailsFrom,
   createDeskChannelViaApi,
   disconnectDeskMailbox,
-  disconnectMockSlackDeskSource,
+  disconnectSlackDesk,
   ensureWorkspaceMailbox,
   fetchDeskChannelConnectionStatus,
   getStoredChannelId,
   requestWorkspaceMailboxConnect,
-  withDevAuthenticatedApiContext,
+  runSyncMutation,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
 import { reconnectDeskMailboxInBrowser } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-browser';
 import { deskChannelDlEmails } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
@@ -93,12 +92,11 @@ export default class XyneDeskChannelSteps {
     assert.ok(enabled === 'on' || enabled === 'off', 'Auto-merge must be "on" or "off".');
     const channelId = getStoredChannelId(channelAlias, userAlias);
 
-    const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-      apiContext.patch(`/api/test/desk/channel/${channelId}/auto-merge`, {
-        data: { enabled: enabled === 'on' },
-      })
-    );
-    await assertStatus(response, 'Desk auto-merge preference update');
+    // The Desk settings toggle's own write.
+    await runSyncMutation(userAlias, 'emailChannelPreference.upsert', {
+      channelId,
+      emailMergeMode: enabled === 'on' ? 'ENABLED' : 'DISABLED',
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -123,7 +121,7 @@ export default class XyneDeskChannelSteps {
   public async disconnectSlackDeskChannel(channelAlias: string, userAlias: string): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    await disconnectMockSlackDeskSource(channelAlias, userAlias);
+    await disconnectSlackDesk(channelAlias, userAlias);
   }
 
   // ---------------------------------------------------------------------------
