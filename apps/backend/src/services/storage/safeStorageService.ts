@@ -79,11 +79,13 @@ type StoredAs =
  * fails while it is on.
  */
 export class SafeStorageService implements StorageService {
+  /** By `<workspaceId> <wrappedKey>`: a key opened for one workspace is never reused for another. */
   private readonly keys = createCache<string, Buffer>({
     max: KEY_CACHE_MAX_ENTRIES,
     ttlMs: KEY_CACHE_TTL_MS,
-    fetch: async (wrappedKey) => {
-      const [key] = await getEncryptionProvider().unwrapStorageKeys([wrappedKey]);
+    fetch: async (cacheKey) => {
+      const [workspaceId, wrappedKey] = cacheKey.split(' ');
+      const [key] = await getEncryptionProvider().unwrapStorageKeys([wrappedKey], workspaceId);
       return key;
     },
   });
@@ -287,7 +289,7 @@ export class SafeStorageService implements StorageService {
     if (version === CONTAINER_VERSION) return { kind: 'container' };
     const wrappedKey = metadata?.[META_WRAPPED_KEY];
     if (version !== CSEK_VERSION || !wrappedKey) return { kind: 'plaintext' };
-    const encryptionKey = await this.keys.get(wrappedKey);
+    const encryptionKey = await this.keys.get(`${requireWorkspaceId()} ${wrappedKey}`);
     if (!encryptionKey) {
       throw new Error(`Encryption key for ${path} could not be unwrapped`);
     }
@@ -330,9 +332,9 @@ function openForReader(source: AsyncIterable<Buffer>, reader: ContainerReader): 
   return decryptFile(source, { workspaceId });
 }
 
-/** New files go under their workspace's storage key, so a write without a workspace fails. */
+/** Files are under their workspace's storage key, so a read or write without a workspace fails. */
 function requireWorkspaceId(): string {
   const workspaceId = currentWorkspaceId();
-  if (!workspaceId) throw new Error('No workspace in tenant context; refusing to store an unencrypted file');
+  if (!workspaceId) throw new Error('No workspace in tenant context; a file is read and written only under its workspace');
   return workspaceId;
 }

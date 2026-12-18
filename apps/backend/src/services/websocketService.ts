@@ -65,7 +65,7 @@ interface AuthenticatedSocket extends Socket {
   authSessionId?: string;
 }
 
-type TransitKeyedSocket = Socket & { authToken?: string };
+type TransitKeyedSocket = Socket & { authToken?: string; workspaceId?: string };
 
 // interface JoinSessionData {
 //   sessionId: string; // This will be channelId or conversationId
@@ -1696,7 +1696,7 @@ class WebSocketService {
             logger.warn(`[WS-ENC] Socket ${socketId} has no transit key; not sending ${event} with storage ciphertext`);
             return;
           }
-          const { body } = await transformPayloadForClient(data, caller);
+          const { body } = await transformPayloadForClient(data, caller, socket.workspaceId);
           socket.emit(event, wrap(body));
         } catch (error) {
           logger.warn(`[WS-ENC] DEK to transit transform failed for socket ${socketId}; not sending ${event}`, {

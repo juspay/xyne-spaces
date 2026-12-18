@@ -668,7 +668,7 @@ function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHan
  * the encryption service fails; nothing is sent then.
  */
 async function sendJson(req: Request, res: Response, status: number, body: unknown): Promise<void> {
-  const answer = await answerForCaller(req, body);
+  const answer = await answerForCaller(req, body, req.user?.workspaceId ?? (await guestWorkspace(req)));
   // Always JSON: a reply header a controller set for a file answer (an upload's own MIME type,
   // e.g. text/html) must never become the type of a JSON answer or refusal that echoes input.
   res.set('Content-Type', 'application/json; charset=utf-8');
@@ -1014,7 +1014,7 @@ function sealAnswerFields(paths: readonly SealPath[]): RequestHandler {
           sealed.forEach((ciphertext, i) => {
             slots[i].holder[slots[i].key] = ciphertext;
           });
-          return provider.transformResponse(body, transitCaller(req));
+          return provider.transformResponse(body, transitCaller(req), workspaceId);
         })
         .then((result) => originalJson(result.body))
         .catch((error: unknown) => {

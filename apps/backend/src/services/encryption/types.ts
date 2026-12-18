@@ -612,7 +612,8 @@ export interface EncryptionProvider {
   provisionEntity(input: ProvisionEntityInput): Promise<void>;
   backfillEntities(items: ProvisionEntityInput[]): Promise<ProvisionEntityResult[]>;
   generateStorageKey(input: GenerateStorageKeyInput): Promise<StorageObjectKey>;
-  unwrapStorageKeys(wrappedKeys: string[]): Promise<Buffer[]>;
+  /** The raw keys in `wrappedKeys`, only when each is under one of `workspaceId`'s storage keys. */
+  unwrapStorageKeys(wrappedKeys: string[], workspaceId: string): Promise<Buffer[]>;
   /**
    * A canvas doc's storage key sealed to y-sweet's public key, so y-sweet encrypts the doc
    * itself and the backend relaying it can read neither the key nor the doc. Without
@@ -702,7 +703,8 @@ export interface EncryptionProvider {
    * plaintext configured fields are transit-encrypted as encryptResponse does;
    * the backend never sees the plaintext.
    */
-  transformResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
+  /** Re-encrypts `body`'s stored ciphertext to `caller`'s key; only `workspaceId`'s keys (the workspace the answer is for). */
+  transformResponse<T>(body: T, caller: TransitCaller, workspaceId: string | undefined): Promise<TransitEncryptResult<T>>;
   /**
    * A random key for `(keyType, keyValue)`, wrapped. Created on the first request and the
    * same for every later one.

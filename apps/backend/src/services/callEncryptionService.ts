@@ -297,6 +297,7 @@ class CallEncryptionService {
       const { body } = await provider.transformResponse(
         { encryptedKey: wrappedKey },
         { proxyClient: { role: 'recording', version: clientVersion } },
+        call.workspaceId,
       );
       if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recording client');
       return body.encryptedKey;
@@ -373,7 +374,7 @@ class CallEncryptionService {
       const caller = transitCallerOf(recipient);
       const provider = getEncryptionProvider();
       const { wrappedKey } = await provider.generateKey({ keyType: 'CALL', workspaceId: call.workspaceId, keyValue: roomName });
-      const { body } = await provider.transformResponse({ encryptedKey: wrappedKey }, caller);
+      const { body } = await provider.transformResponse({ encryptedKey: wrappedKey }, caller, call.workspaceId);
       // transformResponse is a no-op with API client encryption off; DEK ciphertext would leave the client silent.
       if (!body.encryptedKey.startsWith(TRANSIT_CIPHERTEXT_PREFIX)) throw new Error('Call key was not re-encrypted to the recipient');
       return { encryptedKey: body.encryptedKey };
