@@ -52,6 +52,7 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { CONNECTION_FEATURES, DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { clawSessionToken } from "../lib/spaces-session.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
@@ -164,11 +165,10 @@ router.post("/:op", async (req: Request<{ op: string }>, res: Response) => {
  * need Spaces at all.
  */
 async function bindInSpaces(req: Request, clawUserId: string): Promise<{ status: number; error: string } | null> {
-  const cookie = req.headers.cookie;
-  if (!cookie) return null;
-  const workspaceId = /(?:^|;\s*)xyne_last_workspace=([^;]*)/.exec(cookie)?.[1];
+  const clawSession = clawSessionToken(req);
+  if (!clawSession) return null;
   try {
-    await bindClawUserInSpaces(cookie, workspaceId ? decodeURIComponent(workspaceId) : undefined, clawUserId);
+    await bindClawUserInSpaces(clawSession, clawUserId);
   } catch (err) {
     if (err instanceof SpacesAgentError && err.status === 409) {
       log.warn(`[devices] claw-user-binding: ${clawUserId} is bound to another person in Spaces`);

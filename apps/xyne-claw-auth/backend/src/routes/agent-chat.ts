@@ -91,6 +91,8 @@ import {
 } from "../services/agentChatContextService.js";
 import { appendCitations, collectCitationIconUrls } from "../lib/citations.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { clawSessionSpacesAuth, clawSessionToken } from "../lib/spaces-session.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
@@ -735,6 +737,10 @@ async function resolveSpacesAuth(req: Request, userId: string): Promise<SpacesAu
   const spacesUserId = typeof spacesUserIdHeader === "string" && spacesUserIdHeader.trim()
     ? spacesUserIdHeader.trim()
     : userId;
+  // The user's own Claw session token from this request, with the workspace
+  // requireAuth verified.
+  const clawSession = clawSessionToken(req);
+  if (clawSession) return clawSessionSpacesAuth(clawSession, requestWorkspaceHint(req));
   const verifiedWorkspaceId = extractSpacesWorkspaceId(req);
   // The user is present in their browser: forward THEIR Spaces cookie from
   // this request. Spaces validates it itself — claw-auth never reads or stores
@@ -1363,7 +1369,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
     const conversationId = existingConvId ?? `chat-${randomUUID()}`;
 
-    const sdlcResolution = await resolveSdlcRepositoryForUser(userId, researchContext, conversationId, extractSpacesWorkspaceId(req), { cookie: req.headers.cookie });
+    const sdlcResolution = await resolveSdlcRepositoryForUser(userId, researchContext, conversationId, extractSpacesWorkspaceId(req), requestSpacesAccess(req));
     if (!sdlcResolution.ok) {
       res.status(sdlcResolution.status).json({ success: false, error: sdlcResolution.error });
       return;

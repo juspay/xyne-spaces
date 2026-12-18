@@ -668,7 +668,7 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
-    clawUserBinding: 'session',
+    clawUserBinding: 'claw-session',
   },
   internal: {
     // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
@@ -717,3 +717,29 @@ export const auth = defineAuth(api, {
     transitKeyOwnerInWorkspace: 'public',
   },
 });
+
+/**
+ * The `session` routes claw-auth may also call for a signed-in user, with its service assertion
+ * and that user's Claw session token in place of their cookie (the backend's claw/sessionToken.ts).
+ * With `clawAgents.clawUserBinding` (the `claw-session` login) this list is everything claw-auth
+ * can do on Spaces as a user: a route not here refuses the token.
+ */
+export const clawSessionRoutes = [
+  // Who the token names: how claw-auth knows its caller.
+  api.auth.me,
+  // The knowledge-base picker, and the check of an agent's grants when it is saved.
+  api.collections.accessible,
+  // Trigger pickers of the automation builder.
+  api.automations.schemaTriggers,
+  api.automations.schemaTrigger,
+  // The repository a coding run works in.
+  api.sdlc.listRepositoryContexts,
+  api.sdlc.channelContext,
+  api.sdlc.repositoryContext,
+  // Adding an agent to the user's workspace as a Spaces app, and its picture.
+  api.appManagement.create,
+  api.appManagement.permissions.list,
+  api.appManagement.permissions.set,
+  api.appManagement.install,
+  api.appManagement.uploadPicture,
+] as const;

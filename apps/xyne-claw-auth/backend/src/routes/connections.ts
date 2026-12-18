@@ -243,30 +243,6 @@ router.post("/:userId/connections/:id/tools", async (req: Request<{ userId: stri
 
 router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
-  const { spacesToken: bodyToken } = req.body as { spacesToken?: string };
-
-  // Accept token from body OR from httpOnly cookie (forwarded by proxy).
-  // Spaces authV2 puts the JWT in `xyne_ws_<workspaceId>_token` (picked via
-  // `xyne_last_workspace`). The legacy `google_access_token` cookie is a
-  // fallback — only use it if it looks like a JWT, since during the
-  // pending-auth window it holds a JSON blob.
-  const cookie = req.headers.cookie ?? "";
-  const readCookie = (name: string): string | undefined => {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const m = cookie.match(new RegExp(`(?:^|;[ \t]*)${escaped}=([^;]*)`));
-    return m?.[1] ? decodeURIComponent(m[1]) : undefined;
-  };
-  const lastWorkspace = readCookie("xyne_last_workspace");
-  const workspaceToken = lastWorkspace ? readCookie(`xyne_ws_${lastWorkspace}_token`) : undefined;
-  const legacyRaw = readCookie("google_access_token");
-  const legacyJwt = legacyRaw && legacyRaw.split(".").length === 3 ? legacyRaw : undefined;
-  const cookieToken = workspaceToken ?? legacyJwt;
-  const sessionId = readCookie("user_session_id");
-  const spacesToken = bodyToken || cookieToken;
-
-  if (!spacesToken || typeof spacesToken !== "string") {
-    throw badRequest("spacesToken is required (via body or cookie)");
-  }
 
   const serverType = "xyne-spaces";
   let server = await prisma.mcpServer.findFirst({ where: { type: serverType } });
@@ -276,14 +252,10 @@ router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req:
     });
   }
 
-  const credentials: Record<string, string> = { url: CONFIG.spacesInternalUrl, token: spacesToken };
-  if (sessionId) credentials["sessionId"] = sessionId;
-  // workspaceId is required by Spaces' legacy auth.ts middleware: it only
-  // looks at `req.cookies.xyne_session` *after* confirming `workspaceId` is
-  // present (header or `xyne_last_workspace` cookie). Without it the
-  // session-refresh path is skipped entirely → 401 once the JWT expires.
-  const resolvedWorkspaceId = lastWorkspace
-    ?? await getWorkspaceIdForUser(userId, "require-auth", requestWorkspaceHint(req)).catch(() => null);
+  // The row marks Spaces as connected and holds no user credential: Spaces
+  // tools run as the run's agent (lib/credentials-loader.ts).
+  const credentials: Record<string, string> = { url: CONFIG.spacesInternalUrl };
+  const resolvedWorkspaceId = await getWorkspaceIdForUser(userId, "require-auth", requestWorkspaceHint(req)).catch(() => null);
   if (resolvedWorkspaceId) credentials["workspaceId"] = resolvedWorkspaceId;
   // TEMP [sid-debug] — remove after verifying
   log.info(`[sid-debug] auto-connect-spaces storing credentials keys=[${Object.keys(credentials).join(",")}] (no values)`);
@@ -296,11 +268,7 @@ router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req:
     include: { mcpServer: true },
   });
 
-  // Evict the cached MCP child so its baked-in env (XYNE_SPACES_SESSION_ID,
-  // XYNE_SPACES_TOKEN) is replaced with the freshly stored creds on the
-  // next mcp/call. Without this, the child keeps its original env forever
-  // and Spaces 401s once the original token expires (sessionId never gets
-  // sent because the child was spawned with an empty/stale one).
+  // Evict the cached MCP child so the next mcp/call spawns it afresh.
   await evictSession(userId, serverType).catch((err) => {
     log.error(`[connections] evictSession failed for ${serverType}:`, err);
   });
