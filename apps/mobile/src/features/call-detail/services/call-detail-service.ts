@@ -117,6 +117,11 @@ export const callDetailService = {
     );
   },
 
+  /** Take the call out of your own history. The backend refuses it for the organizer. */
+  async hideCall(callId: string): Promise<void> {
+    await apiPost(`/calls/${enc(callId)}/hide`, {}, await authOptions());
+  },
+
   async translateTranscript(callId: string, language: string): Promise<TranscriptTranslation> {
     return apiPost<TranscriptTranslation>(
       `/calls/${enc(callId)}/translate-transcript`,
