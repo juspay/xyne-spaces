@@ -20,6 +20,7 @@ import {
 import type { ChartProps } from '@xyne/shared';
 import { ChartTooltip } from '../../Charts/renderers/ChartTooltip';
 import { CHART_GRID_DASH } from '../../Charts/renderers/constants';
+import { barLabelPadding, compactValue, pivotSeries } from './chartLayout';
 
 const CHART_MARGIN = { top: 8, right: 8, left: 0, bottom: 0 } as const;
 const Y_AXIS_WIDTH = 32;
@@ -44,32 +45,19 @@ const seriesColor = (index: number): string =>
   SERIES_COLORS[index % SERIES_COLORS.length] ?? SERIES_COLORS[0]!;
 
 const VALUE_LABEL_STYLE = { fill: AXIS_TEXT_COLOR, fontSize: 11 } as const;
-const LEGEND_STYLE = { fontSize: 11, color: AXIS_TEXT_COLOR } as const;
-
-function compactValue(value: number): string {
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}m`;
-  if (abs >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
-  return String(value);
-}
-
-function pivotSeries(rows: ReadonlyArray<{ x: string; y: number; series?: string | undefined }>): {
-  data: Array<Record<string, string | number>>;
-  names: string[];
-} {
-  const names: string[] = [];
-  const byX = new Map<string, Record<string, string | number>>();
-  for (const row of rows) {
-    const name = row.series ?? 'value';
-    if (!names.includes(name)) names.push(name);
-    const existing = byX.get(row.x) ?? { x: row.x };
-    existing[name] = row.y;
-    byX.set(row.x, existing);
-  }
-  return { data: [...byX.values()], names };
-}
+const LEGEND_STYLE = { fontSize: 11 } as const;
+const LEGEND_TEXT_STYLE = { color: AXIS_TEXT_COLOR } as const;
+const SERIES_X_PADDING_PX = 16;
 
 const axisProps = { tick: TICK_STYLE, tickLine: false, axisLine: false } as const;
+const seriesXAxisProps = {
+  ...axisProps,
+  padding: { left: SERIES_X_PADDING_PX, right: SERIES_X_PADDING_PX },
+  interval: 'preserveStartEnd',
+} as const;
+const renderLegendText = (value: string): React.ReactNode => (
+  <span style={LEGEND_TEXT_STYLE}>{value}</span>
+);
 const gridProps = {
   strokeDasharray: CHART_GRID_DASH,
   stroke: GRID_STROKE_COLOR,
@@ -85,10 +73,10 @@ const ChartBody: React.FC<{ props: ChartProps; height: number }> = ({ props, hei
         {props.type === 'line' ? (
           <LineChart data={data} margin={CHART_MARGIN}>
             <CartesianGrid {...gridProps} />
-            <XAxis dataKey='x' {...axisProps} />
+            <XAxis dataKey='x' {...seriesXAxisProps} />
             <YAxis {...axisProps} width={Y_AXIS_WIDTH} tickFormatter={compactValue} />
-            <Tooltip content={<ChartTooltip />} />
-            {multi && <Legend wrapperStyle={LEGEND_STYLE} />}
+            <Tooltip content={<ChartTooltip hideName={!multi} />} />
+            {multi && <Legend wrapperStyle={LEGEND_STYLE} formatter={renderLegendText} />}
             {names.map((name, index) => (
               <Line
                 key={name}
@@ -104,10 +92,10 @@ const ChartBody: React.FC<{ props: ChartProps; height: number }> = ({ props, hei
         ) : (
           <AreaChart data={data} margin={CHART_MARGIN}>
             <CartesianGrid {...gridProps} />
-            <XAxis dataKey='x' {...axisProps} />
+            <XAxis dataKey='x' {...seriesXAxisProps} />
             <YAxis {...axisProps} width={Y_AXIS_WIDTH} tickFormatter={compactValue} />
-            <Tooltip content={<ChartTooltip />} />
-            {multi && <Legend wrapperStyle={LEGEND_STYLE} />}
+            <Tooltip content={<ChartTooltip hideName={!multi} />} />
+            {multi && <Legend wrapperStyle={LEGEND_STYLE} formatter={renderLegendText} />}
             {names.map((name, index) => (
               <Area
                 key={name}
@@ -131,7 +119,7 @@ const ChartBody: React.FC<{ props: ChartProps; height: number }> = ({ props, hei
       <ResponsiveContainer width='100%' height={height}>
         <PieChart>
           <Tooltip content={<ChartTooltip />} />
-          <Legend wrapperStyle={LEGEND_STYLE} />
+          <Legend wrapperStyle={LEGEND_STYLE} formatter={renderLegendText} />
           <Pie
             data={props.points}
             dataKey='value'
@@ -158,9 +146,12 @@ const ChartBody: React.FC<{ props: ChartProps; height: number }> = ({ props, hei
     <ResponsiveContainer width='100%' height={height}>
       <BarChart data={props.points} margin={CHART_MARGIN}>
         <CartesianGrid {...gridProps} />
-        <XAxis dataKey='label' {...axisProps} />
-        <YAxis hide />
-        <Tooltip content={<ChartTooltip />} cursor={{ fill: CURSOR_FILL_COLOR, opacity: 0.4 }} />
+        <XAxis dataKey='label' {...axisProps} interval='preserveStartEnd' />
+        <YAxis hide padding={barLabelPadding(props.points.map(point => point.value))} />
+        <Tooltip
+          content={<ChartTooltip hideName />}
+          cursor={{ fill: CURSOR_FILL_COLOR, opacity: 0.4 }}
+        />
         <Bar
           dataKey='value'
           fill={seriesColor(0)}
