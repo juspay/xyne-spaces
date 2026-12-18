@@ -612,7 +612,11 @@ export async function revealRefs(runId: string, refs: string[]): Promise<Record<
 // row's pseudo-owner; for agent, subagent and org rows claw-auth's call vouches that the person
 // may use the row.
 
-/** What a person signed a standing grant for (devices.rs `delegate-connection`). */
+/**
+ * What a person signed a standing grant for (devices.rs `delegate-connection`). Disabled: the data
+ * plane no longer accepts "whatsapp" or "gmail-inbox" (both features are off); kept in the type for
+ * the switched-off code that still names them.
+ */
 export const CONNECTION_FEATURES = ["whatsapp", "gmail-inbox", "app-connectors", "automation-approve"] as const;
 export type ConnectionFeature = (typeof CONNECTION_FEATURES)[number];
 
