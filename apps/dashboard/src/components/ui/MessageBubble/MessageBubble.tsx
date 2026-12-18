@@ -1086,7 +1086,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
 
           {showAvatar && (
-            <div className='w-full flex items-baseline gap-2 min-h-4 '>
+            <div
+              className={`w-full flex items-baseline gap-2 min-h-4 ${isMobile ? '' : '-mb-0.5'}`}
+            >
               {isCallMessage && !isForwardedMessage ? (
                 <h3
                   className={`text-sm font-medium text-foreground${isCallNoTranscript ? ' opacity-60' : ''}`}
