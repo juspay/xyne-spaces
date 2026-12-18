@@ -17,10 +17,28 @@ describe('canvasPreviewLines', () => {
       10,
     );
     expect(lines).toEqual([
-      { text: 'People choose how artifacts open.' },
-      { text: 'Choices', strong: true },
-      { text: 'Dialog', marker: '•' },
-      { text: 'Side panel', marker: '•' },
+      { kind: 'text', text: 'People choose how artifacts open.', depth: 0 },
+      { kind: 'heading', text: 'Choices', depth: 0, level: 3 },
+      { kind: 'list', text: 'Dialog', depth: 0, marker: '•' },
+      { kind: 'list', text: 'Side panel', depth: 0, marker: '•' },
+    ]);
+  });
+
+  it('keeps heading levels, quotes and code blocks', () => {
+    const lines = canvasPreviewLines(
+      [
+        block('heading', 'Plan', { props: { level: 1 } } as Partial<PartialBlock>),
+        block('heading', 'Scope', { props: { level: 2 } } as Partial<PartialBlock>),
+        block('quote', 'Ship it'),
+        block('codeBlock', 'const a = 1;\nconst b = 2;'),
+      ],
+      10,
+    );
+    expect(lines).toEqual([
+      { kind: 'heading', text: 'Plan', depth: 0, level: 1 },
+      { kind: 'heading', text: 'Scope', depth: 0, level: 2 },
+      { kind: 'quote', text: 'Ship it', depth: 0 },
+      { kind: 'code', text: 'const a = 1;\nconst b = 2;', depth: 0 },
     ]);
   });
 
@@ -70,7 +88,7 @@ describe('canvasPreviewLines', () => {
       ],
       10,
     );
-    expect(lines).toEqual([{ text: 'Ask @Sara about the doc' }, { text: 'After the image' }]);
+    expect(lines.map(line => line.text)).toEqual(['Ask @Sara about the doc', 'After the image']);
   });
 
   it('includes nested items and stops at the limit', () => {
@@ -82,7 +100,11 @@ describe('canvasPreviewLines', () => {
       ],
       3,
     );
-    expect(lines.map(line => line.text)).toEqual(['Parent', 'Child', 'Second']);
+    expect(lines.map(line => [line.text, line.depth])).toEqual([
+      ['Parent', 0],
+      ['Child', 1],
+      ['Second', 0],
+    ]);
   });
 });
 

@@ -29,7 +29,11 @@ import { useQuery } from '@tanstack/react-query';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';
 import { formatRelativeTime } from '../../../utils/dateUtils';
-import { canvasPreviewLines, withoutRepeatedTitle } from './canvasPreviewLines';
+import {
+  canvasPreviewLines,
+  withoutRepeatedTitle,
+  type CanvasPreviewLine,
+} from './canvasPreviewLines';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -37,7 +41,59 @@ interface CanvasPreviewProps {
   expanded?: boolean;
 }
 
-const PREVIEW_LINE_LIMIT = 4;
+const PREVIEW_LINE_LIMIT = 14;
+
+const HEADING_CLASS: Record<1 | 2 | 3, string> = {
+  1: 'text-[20px] leading-7 font-bold tracking-tight',
+  2: 'text-[16px] leading-6 font-semibold',
+  3: 'text-[14px] leading-6 font-semibold',
+};
+
+const MiniPageLine: React.FC<{ line: CanvasPreviewLine; first: boolean }> = ({ line, first }) => {
+  const indent = line.depth > 0 ? { marginLeft: `${line.depth * 18}px` } : undefined;
+  switch (line.kind) {
+    case 'heading':
+      return (
+        <div
+          style={indent}
+          className={`${HEADING_CLASS[line.level ?? 3]} ${first ? '' : 'mt-3'} mb-1 break-words text-foreground`}
+        >
+          {line.text}
+        </div>
+      );
+    case 'list':
+      return (
+        <div style={indent} className='flex min-w-0 gap-2 py-0.5'>
+          <span className='w-3 shrink-0 text-center text-muted-foreground'>{line.marker}</span>
+          <span className='min-w-0 break-words'>{line.text}</span>
+        </div>
+      );
+    case 'quote':
+      return (
+        <div
+          style={indent}
+          className='my-1 break-words border-l-2 border-border pl-3 text-muted-foreground'
+        >
+          {line.text}
+        </div>
+      );
+    case 'code':
+      return (
+        <pre
+          style={indent}
+          className='my-1.5 overflow-hidden whitespace-pre rounded-md bg-muted px-3 py-2 font-mono text-[11.5px] leading-[18px] text-foreground/80'
+        >
+          {line.text}
+        </pre>
+      );
+    default:
+      return (
+        <p style={indent} className='my-0 break-words py-0.5'>
+          {line.text}
+        </p>
+      );
+  }
+};
 
 const updatedLabel = (canvas: Canvas): string | null => {
   const editedAt = canvas.lastEditedAt ?? canvas.updatedAt;
@@ -48,8 +104,8 @@ const updatedLabel = (canvas: Canvas): string | null => {
 
 const CanvasCardHeader: React.FC<{ title: string; detail: string }> = ({ title, detail }) => (
   <div className='flex min-w-0 items-center gap-2.5 py-2.5 pl-3 pr-16'>
-    <div className='flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted'>
-      <FileText size={18} className='text-foreground' />
+    <div className='flex size-9 shrink-0 items-center justify-center rounded-lg border border-blue-600/20 bg-blue-600/10 [[data-theme=midnight]_&]:border-blue-400/25 [[data-theme=midnight]_&]:bg-blue-400/15'>
+      <FileText size={18} className='text-blue-600 [[data-theme=midnight]_&]:text-blue-400' />
     </div>
     <div className='min-w-0'>
       <h4 className='truncate text-sm font-semibold text-foreground'>{title}</h4>
@@ -332,17 +388,10 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       />
 
       {previewLines.length > 0 && (
-        <div className='border-t border-border px-3 pt-2.5 pb-3'>
-          <div className='max-h-20 overflow-hidden text-[13px] leading-5 text-foreground'>
+        <div className='border-t border-border'>
+          <div className='max-h-60 overflow-hidden px-5 pt-3.5 pb-6 text-[13px] leading-[21px] text-foreground [mask-image:linear-gradient(to_bottom,black_calc(100%-40px),transparent)]'>
             {previewLines.map((line, index) => (
-              <div key={index} className='flex min-w-0 gap-1.5'>
-                {line.marker && (
-                  <span className='shrink-0 text-muted-foreground'>{line.marker}</span>
-                )}
-                <span className={`min-w-0 break-words ${line.strong ? 'font-semibold' : ''}`}>
-                  {line.text}
-                </span>
-              </div>
+              <MiniPageLine key={index} line={line} first={index === 0} />
             ))}
           </div>
         </div>

@@ -1,9 +1,13 @@
 import type { PartialBlock } from '@blocknote/core';
 
+export type CanvasPreviewKind = 'heading' | 'text' | 'list' | 'quote' | 'code';
+
 export interface CanvasPreviewLine {
+  kind: CanvasPreviewKind;
   text: string;
+  depth: number;
+  level?: 1 | 2 | 3;
   marker?: string;
-  strong?: boolean;
 }
 
 type InlineItem = {
@@ -13,7 +17,12 @@ type InlineItem = {
   props?: { username?: unknown; groupName?: unknown };
 };
 
-const TEXT_BLOCKS = new Set(['paragraph', 'quote', 'toggleListItem', 'codeBlock']);
+const TEXT_BLOCKS = new Set(['paragraph', 'toggleListItem']);
+
+const headingLevel = (block: PartialBlock): 1 | 2 | 3 => {
+  const level = (block.props as { level?: unknown } | undefined)?.level;
+  return level === 1 || level === 2 ? level : 3;
+};
 
 const inlineItemText = (item: unknown): string => {
   if (typeof item === 'string') return item;
@@ -46,40 +55,53 @@ export const withoutRepeatedTitle = (
   return normalizedTitle === heading || normalizedTitle.startsWith(`${heading} `) ? rest : blocks;
 };
 
-const blockLine = (block: PartialBlock, number: number): CanvasPreviewLine | null => {
-  const text = inlineText(block.content).replace(/\s+/g, ' ').trim();
+const blockLine = (
+  block: PartialBlock,
+  number: number,
+  depth: number,
+): CanvasPreviewLine | null => {
+  const raw = inlineText(block.content);
+  const text = block.type === 'codeBlock' ? raw.trim() : raw.replace(/\s+/g, ' ').trim();
   if (!text) return null;
   switch (block.type) {
     case 'heading':
-      return { text, strong: true };
+      return { kind: 'heading', text, depth, level: headingLevel(block) };
     case 'bulletListItem':
-      return { text, marker: '•' };
+      return { kind: 'list', text, depth, marker: '•' };
     case 'numberedListItem':
-      return { text, marker: `${number}.` };
+      return { kind: 'list', text, depth, marker: `${number}.` };
     case 'checkListItem':
       return {
+        kind: 'list',
         text,
+        depth,
         marker: (block.props as { checked?: boolean } | undefined)?.checked ? '☑' : '☐',
       };
+    case 'quote':
+      return { kind: 'quote', text, depth };
+    case 'codeBlock':
+      return { kind: 'code', text, depth };
     default:
-      return block.type === undefined || TEXT_BLOCKS.has(block.type) ? { text } : null;
+      return block.type === undefined || TEXT_BLOCKS.has(block.type)
+        ? { kind: 'text', text, depth }
+        : null;
   }
 };
 
 export const canvasPreviewLines = (blocks: PartialBlock[], limit: number): CanvasPreviewLine[] => {
   const lines: CanvasPreviewLine[] = [];
-  const walk = (level: PartialBlock[]): void => {
+  const walk = (level: PartialBlock[], depth: number): void => {
     let number = 0;
     for (const block of level) {
       if (lines.length >= limit) return;
       number = block.type === 'numberedListItem' ? number + 1 : 0;
-      const line = blockLine(block, number);
+      const line = blockLine(block, number, depth);
       if (line) lines.push(line);
       if (Array.isArray(block.children) && block.children.length > 0) {
-        walk(block.children as PartialBlock[]);
+        walk(block.children as PartialBlock[], depth + 1);
       }
     }
   };
-  walk(blocks);
+  walk(blocks, 0);
   return lines;
 };
