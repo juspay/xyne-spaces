@@ -22,6 +22,7 @@
  *     with a different email than the desk is bound to, the callback rejects.
  */
 
+import { revokeGoogleToken } from '@/services/googleTokenRevoke';
 import { randomUUID } from 'crypto';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
@@ -30,7 +31,6 @@ import { microsoftDeskService } from '@/services/microsoftDeskService';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';
 import { stopGmailWatchBeforeDeactivation } from '@/services/gmailWatchStopService';
-import { gmailGatewayAdapter } from '@/services/gmailGateway';
 import { extractEmailAddress } from '@/utils/email';
 // Reuse the OAuth primitives from the route files that own them — keeps
 // connect and reconnect on the exact same scopes, OAuth client config, and
@@ -175,7 +175,7 @@ export const disconnectDesk = controller(api.integrations.desk.disconnect, async
           };
           const tokenToRevoke = creds.refreshToken || creds.accessToken;
           if (tokenToRevoke) {
-            await createGoogleOAuth2Client(undefined, gmailGatewayAdapter).revokeToken(tokenToRevoke);
+            await revokeGoogleToken(tokenToRevoke);
           }
         }
         // Microsoft delegated tokens: no provider revoke endpoint. Document

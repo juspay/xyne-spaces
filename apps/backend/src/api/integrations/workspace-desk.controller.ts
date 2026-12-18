@@ -15,6 +15,7 @@
  * channel-creation time.
  */
 
+import { revokeGoogleToken } from '@/services/googleTokenRevoke';
 import { WorkspaceRole } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
@@ -23,8 +24,6 @@ import { decrypt } from '@/services/encryptionService';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { logger } from '@/utils/logger';
 import { stopGmailWatchBeforeDeactivation } from '@/services/gmailWatchStopService';
-import { gmailGatewayAdapter } from '@/services/gmailGateway';
-import { createOAuth2Client } from '@/integrations/routes/google-auth';
 import { ContractError, controller } from '@/framework/api';
 
 const TAG = '[WorkspaceDesk]';
@@ -107,7 +106,7 @@ export const disconnectWorkspaceDesk = controller(api.integrations.workspaceDesk
           };
           const tokenToRevoke = creds.refreshToken || creds.accessToken;
           if (tokenToRevoke) {
-            await createOAuth2Client(undefined, gmailGatewayAdapter).revokeToken(tokenToRevoke);
+            await revokeGoogleToken(tokenToRevoke);
           }
         }
         // Microsoft delegated tokens: no provider revoke endpoint.
