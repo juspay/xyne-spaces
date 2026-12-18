@@ -1,6 +1,7 @@
 import { useId, type ReactElement, type ReactNode } from 'react';
 import {
   PixelRatio,
+  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -74,6 +75,12 @@ function progressOf(width: number, height: number): number {
 }
 
 const PIXEL_SCALE = PixelRatio.get();
+/**
+ * iOS draws no blur or glass under an opacity below 1 on the effect or any view
+ * holding it (UIVisualEffectView), so there the glass is shown or hidden, never
+ * faded. Android's glass is a shader, which fades fine.
+ */
+const GLASS_FADES = Platform.OS !== 'ios';
 
 type DropdownMenuContentProps = {
   children: ReactNode;
@@ -192,14 +199,18 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
     const squash = wobble.get();
     const shown = fadesWithMorph ? Math.min(progress.get() / GLASS_FADE_IN, 1) : 1;
     const handedOver = glassHandedOver(clock.get(), opening.get(), from.get());
+    const visibility = handedOver ? active.get() * shown : 0;
     return {
       left: shape.x,
       top: shape.y,
       width: shape.width,
       height: shape.height,
       borderRadius: shapeRadius.get(),
-      opacity: handedOver ? active.get() * shown : 0,
-      transform: [{ scaleX: 1 + squash * WOBBLE_WIDTH_SHARE }, { scaleY: 1 - squash }],
+      opacity: GLASS_FADES ? visibility : 1,
+      transform:
+        GLASS_FADES || visibility > 0
+          ? [{ scaleX: 1 + squash * WOBBLE_WIDTH_SHARE }, { scaleY: 1 - squash }]
+          : [{ scale: 0 }],
     };
   });
 
