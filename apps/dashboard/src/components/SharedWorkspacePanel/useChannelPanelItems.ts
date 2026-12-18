@@ -3,6 +3,7 @@ import { queries } from '../../zero/queries';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
 import { channelFileItem, channelLinkItem } from './SharedWorkspacePanel.utils';
+import { isWebUrl } from '../../utils/safeUrl';
 
 const FILE_LIMIT = 50;
 
@@ -31,7 +32,7 @@ export function useChannelPanelItems(channelId: string | null): ChannelPanelItem
       enabled
         ? [
             ...files.filter(file => !file.isDeleted).map(channelFileItem),
-            ...links.map(channelLinkItem),
+            ...links.filter(link => isWebUrl(link.url)).map(channelLinkItem),
           ]
         : [],
     [enabled, files, links],

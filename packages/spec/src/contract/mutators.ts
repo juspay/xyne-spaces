@@ -53,6 +53,18 @@ import { defineRequestContract, type RequestContract } from '../core/define.js';
 import { derive } from '../core/extractors.js';
 import { unreadableString } from '../core/unreadable-string.js';
 
+const WEB_LINK_PROTOCOLS = new Set(['http:', 'https:']);
+
+const isWebLink = (value: string): boolean => {
+  try {
+    return WEB_LINK_PROTOCOLS.has(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+};
+
+const webLinkUrl = z.string().url().refine(isWebLink, { message: 'Only http and https links can be saved' });
+
 /**
  * A Claw device signature (`<device id>.<payload>.<signature>`, base64url parts) approving the
  * agent runs a message starts (backend claw/runApproval.ts).
@@ -1693,7 +1705,7 @@ export const mutatorContracts = {
   'links.create': defineRequestContract({
     schema: z.object({
       id: z.string(),
-      url: z.string().url(),
+      url: webLinkUrl,
       title: z.string().min(1),
       description: z.string().optional(),
       favicon: z.string().optional(),

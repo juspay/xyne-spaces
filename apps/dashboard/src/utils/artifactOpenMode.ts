@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { isElectronApp } from './electronApp';
+import { isScriptUrl } from './safeUrl';
 
 const listeners = new Set<() => void>();
 
@@ -34,6 +35,7 @@ export const artifactPanelCanTakeLinks = (): boolean =>
   getArtifactPanelHostAvailable() && !modalIsOpen();
 
 export const openUrlInArtifactPanel = (url: string): boolean => {
+  if (isScriptUrl(url)) return true;
   if (!artifactPanelCanTakeLinks()) return false;
   for (let index = artifactLinkOpeners.length - 1; index >= 0; index -= 1) {
     if (artifactLinkOpeners[index]?.(url)) return true;
