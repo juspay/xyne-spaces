@@ -1,5 +1,8 @@
 import { SourceBusyError } from '@/integrations/core/errors';
 import { asService, transaction } from './base';
+import { forEachWorkspace } from './tenantUtils';
+import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
+import { GMAIL_SOURCE_TYPES, pollMailbox, type PollDeps } from '@/integrations/adapters/google/mailboxPoll';
 import { lockExternalSourceRow } from './rowLockServices';
 import { db } from '@/database/client';
 import { catchUpFromCursor } from '@/integrations/adapters/google/refetch';
@@ -202,5 +205,29 @@ export function persistAutoDraftFromCallback(
     'autodraft-callback',
     workspaceId,
     () => emailService.persistAutoDraft(params),
+  );
+}
+
+const gmailSources = new ExternalSourceRepository();
+
+/** Gmail poll tick: the active Gmail mailboxes, collected one workspace at a time (a background sweep has no context). */
+export async function findActiveGmailSourcesInEveryWorkspace() {
+  const perWorkspace = await forEachWorkspace(
+    ['ExternalSource'],
+    'gmail poll worker: active Gmail mailboxes to poll, one workspace at a time',
+    'gmail-poll-worker',
+    async () => await gmailSources.findAll({ sourceType: { in: [...GMAIL_SOURCE_TYPES] }, isActive: true }),
+  );
+  return perWorkspace.flat();
+}
+
+/** Gmail poll job: poll one mailbox inside the workspace that owns it, so its reads and writes are scoped. */
+export function pollGmailMailboxInWorkspace(workspaceId: string, sourceId: string, deps: PollDeps) {
+  return asService(
+    [...EMAIL_FETCH_TABLES],
+    'gmail poll worker: poll one mailbox in the workspace that owns it',
+    'gmail-poll-worker',
+    workspaceId,
+    async () => await pollMailbox(sourceId, deps),
   );
 }
