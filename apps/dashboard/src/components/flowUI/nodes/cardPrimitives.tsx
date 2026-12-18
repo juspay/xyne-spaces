@@ -21,6 +21,12 @@ export const CardShell: React.FC<{
 export const CARD_ICON_BUTTON =
   'shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground';
 
+export const CardTitleIcon: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className='flex size-4 shrink-0 items-center justify-center text-muted-foreground'>
+    {children}
+  </span>
+);
+
 export const CardHeader: React.FC<{
   icon?: React.ReactNode;
   title: React.ReactNode;
@@ -44,11 +50,7 @@ export const CardHeader: React.FC<{
 }) => {
   const content = (
     <>
-      {icon && (
-        <span className='flex size-4 shrink-0 items-center justify-center text-muted-foreground'>
-          {icon}
-        </span>
-      )}
+      {icon && <CardTitleIcon>{icon}</CardTitleIcon>}
       <span className='min-w-0 truncate font-medium text-foreground'>{title}</span>
       {meta && (
         <span className='flex shrink-0 items-center gap-2 text-muted-foreground'>{meta}</span>

@@ -2,7 +2,6 @@ import React from 'react';
 import { Spinner } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
 import { toast } from 'sonner';
-import { cn } from '../../../utils/classNames';
 import { CARD_PRIMARY_BUTTON, CARD_SECONDARY_BUTTON } from './cardPrimitives';
 import type { FlowComponent } from '@xyne/shared';
 
@@ -61,13 +60,7 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
     return false;
   };
 
-  const className =
-    props?.variant === 'primary'
-      ? CARD_PRIMARY_BUTTON
-      : cn(
-          CARD_SECONDARY_BUTTON,
-          props?.variant === 'destructive' && 'text-destructive hover:text-destructive',
-        );
+  const className = props?.variant === 'primary' ? CARD_PRIMARY_BUTTON : CARD_SECONDARY_BUTTON;
 
   return (
     <button
@@ -79,7 +72,14 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
       className={className}
     >
       {isSubmitting && <Spinner size={14} className='animate-spin' />}
-      {props?.label || 'Button'}
+      {buttonLabel(props?.label)}
     </button>
   );
 };
+
+const LEADING_SYMBOLS = /^[\u2190-\u21FF\u2700-\u27BF\p{Extended_Pictographic}\uFE0F\s]+/u;
+
+function buttonLabel(label: string | undefined): string {
+  if (!label) return 'Button';
+  return label.replace(LEADING_SYMBOLS, '') || label;
+}

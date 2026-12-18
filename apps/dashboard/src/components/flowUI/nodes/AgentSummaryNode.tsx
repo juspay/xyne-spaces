@@ -2,7 +2,8 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import type { FlowComponent } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
-import { CARD_SECONDARY_BUTTON, CardShell } from './cardPrimitives';
+import { Bot } from '@xyne/icons';
+import { CARD_SECONDARY_BUTTON, CardShell, CardTitleIcon } from './cardPrimitives';
 import { ChatWithAgentButton } from './agent/ChatWithAgentButton';
 
 /**
@@ -49,7 +50,10 @@ export const AgentSummaryNode: React.FC<{ node: FlowComponent; children?: React.
   return (
     <CardShell style={node.style}>
       <div className='flex flex-col gap-2 px-3 pt-2.5 pb-2'>
-        <div className='flex h-6 items-center pl-1'>
+        <div className='flex h-6 items-center gap-2 pl-1'>
+          <CardTitleIcon>
+            <Bot size={16} />
+          </CardTitleIcon>
           <span className='min-w-0 truncate text-[13px] font-medium leading-5 text-foreground'>
             {props?.label ?? `${total} ${total === 1 ? 'agent' : 'agents'} available`}
           </span>

@@ -970,7 +970,10 @@ const parseNode = (
         parts.push(
           <span
             key={`${keyPrefix}-url-${offset}`}
-            className={cn('text-primary hover:underline', breakLongLinks && 'break-all')}
+            className={cn(
+              'text-primary hover:underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)',
+              breakLongLinks && 'break-all',
+            )}
           >
             {url}
           </span>,
@@ -984,7 +987,10 @@ const parseNode = (
             key={`${keyPrefix}-url-${offset}`}
             href={url}
             {...linkProps}
-            className={cn('text-primary', breakLongLinks && 'break-all')}
+            className={cn(
+              'text-primary in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)',
+              breakLongLinks && 'break-all',
+            )}
             data-track-category='MESSAGE'
             data-track-name={external ? 'ClickExternalLink' : 'ClickInternalLink'}
             data-track-metadata={JSON.stringify({ url, isExternal: external })}
@@ -1001,7 +1007,10 @@ const parseNode = (
             key={`${keyPrefix}-url-${offset}`}
             href={url}
             {...linkProps}
-            className={cn('text-primary hover:underline', breakLongLinks && 'break-all')}
+            className={cn(
+              'text-primary hover:underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)',
+              breakLongLinks && 'break-all',
+            )}
             data-track-category='MESSAGE'
             data-track-name='ClickExternalLink'
             data-track-metadata={JSON.stringify({ url, isExternal: external })}
@@ -1358,7 +1367,10 @@ const parseNode = (
 
   if (tag === 'a' && disableLinks) {
     return (
-      <span key={`${keyPrefix}-nolink-${idx}`} className='text-primary hover:underline'>
+      <span
+        key={`${keyPrefix}-nolink-${idx}`}
+        className='text-primary hover:underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)'
+      >
         {children}
       </span>
     );

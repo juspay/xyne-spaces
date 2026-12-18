@@ -15,7 +15,13 @@ import {
   startMcpOAuth,
 } from '../../../services/claw/clawMcpService';
 import type { McpServer } from '../../../services/claw/clawMcpTypes';
-import { CARD_PRIMARY_BUTTON, CARD_SECONDARY_BUTTON, CardShell } from './cardPrimitives';
+import { PluginAddonDefault } from '@xyne/icons';
+import {
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardShell,
+  CardTitleIcon,
+} from './cardPrimitives';
 
 /**
  * Connector suggestions inside a conversation, each row connectable in place.
@@ -104,6 +110,9 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
     <CardShell style={node.style}>
       <div className='flex flex-col gap-2 px-3 pt-2.5 pb-2'>
         <div className='flex h-6 items-center gap-2 pl-1'>
+          <CardTitleIcon>
+            <PluginAddonDefault size={16} />
+          </CardTitleIcon>
           <span className='min-w-0 truncate text-[13px] font-medium leading-5 text-foreground'>
             {props?.title ?? 'Connectors that could help'}
           </span>

@@ -1,6 +1,7 @@
 import { logger, Event as LogEvent } from '../../utils/logger';
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { AlertCircle, Bot } from '@xyne/icons';
 import {
   FlowContext,
   FlowContextValue,
@@ -590,7 +591,11 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       <FlowContext.Provider value={contextValue}>
         <CardShell className='flow-ui-container'>
           {validatedFlow.title && (
-            <CardHeader className='px-4 py-2.5' title={validatedFlow.title} />
+            <CardHeader
+              className='px-4 py-2.5'
+              icon={components.some(isDangerText) ? <AlertCircle size={16} /> : <Bot size={16} />}
+              title={validatedFlow.title}
+            />
           )}
           <div className={cn('flex flex-col gap-3 px-4 pb-3', !validatedFlow.title && 'pt-3')}>
             {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
@@ -633,6 +638,10 @@ const FORM_NODE_TYPES = new Set([
   'image',
   'link',
 ]);
+
+const isDangerText = (component: FlowComponent): boolean =>
+  component.type === 'text' &&
+  (component.props as { variant?: string } | undefined)?.variant === 'danger';
 
 const isPrimaryButton = (component: FlowComponent): boolean =>
   component.type === 'button' &&

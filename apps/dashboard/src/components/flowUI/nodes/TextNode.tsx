@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { FlowComponent } from '@xyne/shared';
+import { AlertCircle, CheckTickCircle } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
 import {
   MentionRenderer,
@@ -13,6 +14,9 @@ import { useCustomEmojis } from '../../../hooks/useCustomEmojis';
 import { useUserGroupById } from '../../../hooks/useUserGroup';
 import { findUnicodeEmoji, preloadEmojiData } from '../../../utils/emojiLookup';
 import { unifiedToNative } from '../../../utils/emojiSearch';
+
+const STATUS_MARK = /^(?:\u274C|\u2705)\uFE0F?\s*/u;
+const LEADING_ARROW = /^\u2197\uFE0F?\s*/u;
 
 /** Resolves group alias/name from zero store so display name is always correct,
  *  regardless of whether the token had an alias embedded. */
@@ -424,7 +428,7 @@ export const TextNode: React.FC<TextNodeProps> = ({ node, children, inline = fal
             rel='noopener noreferrer'
             className='text-(--link-color) underline hover:text-(--link-hover-color) break-all'
           >
-            {part.label}
+            {part.label.replace(LEADING_ARROW, '') || part.label}
           </a>
         );
       case 'emoji': {
@@ -471,14 +475,36 @@ export const TextNode: React.FC<TextNodeProps> = ({ node, children, inline = fal
       </React.Fragment>
     ));
 
+  const statusMatch =
+    props.variant === 'danger' || props.variant === 'success'
+      ? STATUS_MARK.exec(props.content)
+      : null;
+  const content = statusMatch ? props.content.slice(statusMatch[0].length) : props.content;
+  const statusIcon = statusMatch ? (
+    props.variant === 'danger' ? (
+      <AlertCircle size={16} className='shrink-0' aria-hidden />
+    ) : (
+      <CheckTickCircle size={16} className='shrink-0' aria-hidden />
+    )
+  ) : null;
+
   const segments: BlockSegment[] = inline
-    ? [{ type: 'paragraph', lines: props.content.split('\n') }]
-    : parseBlockSegments(props.content);
+    ? [{ type: 'paragraph', lines: content.split('\n') }]
+    : parseBlockSegments(content);
 
   // If only one paragraph segment, keep the original single-<p> output for
   // backwards compatibility with existing callers that style the wrapper.
   const firstSeg = segments[0];
   if (segments.length === 1 && firstSeg?.type === 'paragraph') {
+    if (statusIcon) {
+      return (
+        <p className={cn(textClasses, 'flex items-center gap-1.5')} style={node.style}>
+          {statusIcon}
+          <span className='min-w-0'>{renderParagraphLines(firstSeg.lines, 'p0')}</span>
+          {children}
+        </p>
+      );
+    }
     return (
       <p className={textClasses} style={node.style}>
         {renderParagraphLines(firstSeg.lines, 'p0')}

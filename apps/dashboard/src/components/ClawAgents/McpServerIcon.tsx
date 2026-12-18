@@ -13,7 +13,7 @@ const MCP_SVG_ONLY = new Set(['gmail', 'google-drive', 'sequentialthinking', 'xy
 const MCP_ICON_BG: Record<string, string> = { 'xyne-spaces': 'bg-transparent' };
 
 const SIZE: Record<'xs' | 'sm' | 'md' | 'lg', string> = {
-  xs: 'size-5 rounded-md p-0.5 text-[8px]',
+  xs: 'size-4 rounded p-px text-[7px]',
   sm: 'size-8 rounded-lg p-1 text-[10px]',
   md: 'size-10 rounded-lg p-1.5 text-xs',
   lg: 'size-12 rounded-xl p-2 text-sm',

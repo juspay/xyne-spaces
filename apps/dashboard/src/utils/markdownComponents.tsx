@@ -100,18 +100,17 @@ const FencedCodeBlock = ({
         <button
           type='button'
           onClick={handleCopy}
-          className='flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground'
-          aria-label='Copy code snippet'
-          title='Copy code snippet'
+          className='flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground'
+          aria-label={copied ? 'Copied' : 'Copy code snippet'}
+          title={copied ? 'Copied' : 'Copy code snippet'}
           data-track-category='MESSAGE'
           data-track-name='COPY_CODE_SNIPPET'
         >
           {copied ? (
-            <CopyCopied size={14} className='text-status-success' />
+            <CopyCopied size={16} className='text-status-success' />
           ) : (
-            <CopyDefault size={14} />
+            <CopyDefault size={16} />
           )}
-          {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
       <div

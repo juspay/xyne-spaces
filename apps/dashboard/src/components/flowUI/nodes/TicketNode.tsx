@@ -276,7 +276,9 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
               {props.approveAction && (
                 <button
                   type='button'
-                  className={CARD_PRIMARY_BUTTON}
+                  className={
+                    props.approveContinueAction ? CARD_SECONDARY_BUTTON : CARD_PRIMARY_BUTTON
+                  }
                   disabled={isSubmitting}
                   onClick={() => run(props.approveAction, 'approve')}
                   data-track-category='TICKET_ARTIFACT'

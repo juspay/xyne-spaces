@@ -6,7 +6,13 @@ import { useAuth } from '../../../hooks/useAuth';
 import { AgentKeysDialog } from '../../../routes/AIScreen/library/agents/detail/persona/credentials/AgentKeysDialog';
 import { userCredentialScope } from '../../../routes/AIScreen/library/agents/detail/persona/credentials/credentialScope';
 import { useUserProviderCredentials } from '../../../hooks/useUserProviderCredentials';
-import { CARD_PRIMARY_BUTTON, CARD_SECONDARY_BUTTON, CardShell } from './cardPrimitives';
+import { PluginAddonDefault } from '@xyne/icons';
+import {
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardShell,
+  CardTitleIcon,
+} from './cardPrimitives';
 
 /**
  * AI provider suggestions inside a conversation.
@@ -57,6 +63,9 @@ export const ProviderSuggestNode: React.FC<{ node: FlowComponent; children?: Rea
     <CardShell style={node.style}>
       <div className='flex flex-col gap-2 px-3 pt-2.5 pb-2'>
         <div className='flex h-6 items-center gap-2 pl-1'>
+          <CardTitleIcon>
+            <PluginAddonDefault size={16} />
+          </CardTitleIcon>
           <span className='min-w-0 truncate text-[13px] font-medium leading-5 text-foreground'>
             {props?.title ?? 'AI providers you can connect'}
           </span>

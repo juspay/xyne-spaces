@@ -25,7 +25,7 @@ interface ScheduledCallPillProps {
 
 // Shared card base classes (layout, border, shape, transition).
 const CARD_BASE =
-  'relative flex items-center gap-3 w-full max-w-chat-card px-[13px] py-[10px] border rounded-[11px] transition-[border-color,box-shadow] duration-150';
+  'relative flex min-h-10 items-center gap-2.5 w-full max-w-chat-card px-3 py-1.5 border rounded-[10px] transition-colors duration-150';
 
 export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): React.JSX.Element {
   const navigate = useNavigate();
@@ -46,19 +46,12 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
       movedToChannel && !isDMChannel(movedToChannel.scopeType) ? movedToChannel.name : undefined;
     return (
       <div className='xs-cc-scope'>
-        <div
-          className={cn(
-            CARD_BASE,
-            'bg-(--cc-bg2) border-(--cc-bd) shadow-none',
-            'hover:border-(--cc-t6) hover:shadow-none',
-          )}
-          aria-disabled='true'
-        >
+        <div className={cn(CARD_BASE, 'bg-(--cc-bg2) border-border')} aria-disabled='true'>
           <span className='shrink-0 inline-flex self-start mt-px text-(--cc-t6)'>
             <XCircle size={ICON_SIZE} strokeWidth={1.8} aria-hidden='true' />
           </span>
           <div className='flex-1 min-w-0 flex flex-col gap-[2px]'>
-            <span className='text-[13.5px] font-semibold tracking-[-0.2px] text-(--cc-t4) whitespace-nowrap overflow-hidden text-ellipsis'>
+            <span className='text-sm font-medium text-(--cc-t4) whitespace-nowrap overflow-hidden text-ellipsis'>
               {callTitle ?? metadata.movedCallTitle ?? 'Scheduled call'}
             </span>
             <span className='flex gap-[5px] font-mono text-[11.5px] text-(--cc-t5) whitespace-nowrap'>
@@ -74,17 +67,11 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
   if (!call) {
     return (
       <div className='xs-cc-scope'>
-        <div
-          className={cn(
-            CARD_BASE,
-            'bg-(--cc-bg2) border-(--cc-bd) shadow-none',
-            'hover:border-(--cc-t6) hover:shadow-none',
-          )}
-        >
+        <div className={cn(CARD_BASE, 'bg-(--cc-bg2) border-border')}>
           <span className='shrink-0 inline-flex self-start mt-px text-(--cc-t6)'>
             <Calendar size={ICON_SIZE} strokeWidth={1.6} aria-hidden='true' />
           </span>
-          <span className='flex-1 min-w-0 text-[13.5px] font-semibold tracking-[-0.2px] text-(--cc-t4) whitespace-nowrap overflow-hidden text-ellipsis'>
+          <span className='flex-1 min-w-0 text-sm font-medium text-(--cc-t4) whitespace-nowrap overflow-hidden text-ellipsis'>
             Scheduled call
           </span>
         </div>
@@ -120,10 +107,10 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
         className={cn(
           CARD_BASE,
           isActive
-            ? 'bg-(--cc-call-bg) border-(--cc-call-bd) shadow-[0_1px_3px_rgba(20,22,26,0.07)] hover:border-(--cc-call-bd) hover:shadow-[0_1px_3px_rgba(20,22,26,0.07)]'
+            ? 'bg-(--cc-call-bg) border-(--cc-call-bd)'
             : isSettled
-              ? 'bg-(--cc-bg2) border-(--cc-bd) shadow-none hover:border-(--cc-t6) hover:shadow-none'
-              : 'bg-(--cc-bg) border-(--cc-bd) shadow-[0_1px_3px_rgba(20,22,26,0.07)] hover:border-(--cc-t6) hover:shadow-[0_5px_18px_rgba(0,0,0,0.06)]',
+              ? 'bg-(--cc-bg2) border-border'
+              : 'bg-background border-border',
         )}
       >
         {isActive ? (
@@ -153,7 +140,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
         <div className='flex-1 min-w-0 flex items-baseline gap-2'>
           <span
             className={cn(
-              'shrink-0 max-w-[60%] text-[13.5px] font-semibold tracking-[-0.2px] whitespace-nowrap overflow-hidden text-ellipsis',
+              'shrink-0 max-w-[60%] text-sm font-medium whitespace-nowrap overflow-hidden text-ellipsis',
               state === 'ENDED'
                 ? 'text-(--cc-t2)'
                 : state === 'CANCELLED'
@@ -181,13 +168,13 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
           type='button'
           onClick={isReschedule ? openInCalls : isOpenSummary ? openSummary : handleJoin}
           className={cn(
-            'shrink-0 inline-flex items-center justify-center gap-2 h-[30px] px-[13px]',
-            'border rounded-md text-[13px] font-semibold tracking-[-0.1px] cursor-pointer whitespace-nowrap',
+            'shrink-0 inline-flex items-center justify-center gap-1.5 h-7 px-2.5',
+            'border rounded-lg text-sm font-medium cursor-pointer whitespace-nowrap',
             'transition-[background,border-color,opacity] duration-120',
             'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--cc-call)',
             isActive
               ? 'bg-(--cc-call) text-white border-transparent hover:bg-(--cc-call-hover)'
-              : 'bg-(--cc-bg) text-(--cc-t1) border-(--cc-bd) hover:border-(--cc-t1) hover:bg-(--cc-bg2)',
+              : 'bg-background text-foreground border-border hover:bg-foreground/3',
           )}
           data-track-category='CALLS'
           data-track-name={
