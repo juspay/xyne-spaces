@@ -3,6 +3,7 @@ import { withProfiler } from '../../../utils/withProfiler';
 import { Link } from 'react-router-dom';
 import { useStableNavigate } from '../../../hooks/useStableRouter';
 import {
+  ChevronRight,
   Hashtag,
   PencilEdit,
   MultipleCrossCancelDefault,
@@ -61,6 +62,7 @@ interface ChannelItemV2Props {
   sections?: ChannelSection[];
   onMoveToSection?: (channelId: string, sectionId: string | null) => void;
   hideDraftIndicator?: boolean;
+  threadsToggle?: { expanded: boolean; onToggle: () => void };
 }
 
 const ChannelItemV2 = memo(
@@ -71,6 +73,7 @@ const ChannelItemV2 = memo(
     sections = [],
     onMoveToSection,
     hideDraftIndicator = false,
+    threadsToggle,
   }: ChannelItemV2Props): ReactElement => {
     const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
     const zero = useZero();
@@ -240,6 +243,31 @@ const ChannelItemV2 = memo(
             <Tooltip content={draftTooltipContent} side='top' sideOffset={6}>
               <PencilEdit size={14} className='shrink-0' />
             </Tooltip>
+          )}
+          {threadsToggle && !isDM && (
+            <button
+              type='button'
+              className='flex shrink-0 items-center justify-center rounded-md p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+              onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                threadsToggle.onToggle();
+              }}
+              onPointerDown={event => event.stopPropagation()}
+              aria-expanded={threadsToggle.expanded}
+              aria-label={threadsToggle.expanded ? 'Hide agent threads' : 'Show agent threads'}
+              data-track-category='CHAT_SIDEBAR'
+              data-track-name='TOGGLE_CHANNEL_AGENT_THREADS'
+            >
+              <ChevronRight
+                strokeWidth={2.33}
+                size={12}
+                className={cn(
+                  'transition-transform duration-200',
+                  threadsToggle.expanded && 'rotate-90',
+                )}
+              />
+            </button>
           )}
           {unreadCount > 0 && !isActive && (
             <Badge className='order-last font-mono h-[18px] bg-sidebar-primary border border-sidebar-accent-ring px-1.5 text-sidebar-primary-foreground'>

@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type MouseEvent, type ReactElement } from 'react';
+import { memo, useState, type MouseEvent, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { PencilEdit, ThreeDotsMenuVertical } from '@xyne/icons';
 import { CHANNEL_AGENT_THREADS_VISIBLE, CONVERSATION_TITLE_MAX_LENGTH } from '@xyne/shared';
@@ -13,8 +13,6 @@ import { cn } from '../../../utils/classNames';
 import { formatRelativeTime } from '../../../utils/dateUtils';
 import { standaloneNavigate } from '../../../utils/electronApp';
 import { useRouterSelector, useStableNavigate } from '../../../hooks/useStableRouter';
-import { useChannelAgentThreads } from '../../../hooks/useChannelAgentThreads';
-import { useShowChannelAgentThreads } from '../../../hooks/useShowChannelAgentThreads';
 import { useInlineEdit } from '../../../hooks/useInlineEdit';
 import { useUpdateThreadTitle } from '../../../hooks/useUpdateThreadTitle';
 import type {
@@ -22,25 +20,18 @@ import type {
   AgentThreadRenameInputProps,
   ChannelAgentThreadsProps,
 } from './ChannelAgentThreads.types';
-import { toAgentThreadRow } from './ChannelAgentThreads.utils';
 
 export const ChannelAgentThreads = memo(
-  ({ channelId }: ChannelAgentThreadsProps): ReactElement | null => {
+  ({ channelId, rows }: ChannelAgentThreadsProps): ReactElement | null => {
     const [isExpanded, setIsExpanded] = useState(false);
-    const { showChannelAgentThreads } = useShowChannelAgentThreads();
-    const threads = useChannelAgentThreads(channelId, showChannelAgentThreads);
     const activeConversationId = useRouterSelector(snapshot => snapshot.params['conversationId']);
 
-    const rows = useMemo(
-      () => threads.map(toAgentThreadRow).filter(row => row !== null),
-      [threads],
-    );
     const activeIndex = rows.findIndex(row => row.conversationId === activeConversationId);
     const showAll = isExpanded || activeIndex >= CHANNEL_AGENT_THREADS_VISIBLE;
     const hiddenCount = rows.length - CHANNEL_AGENT_THREADS_VISIBLE;
     const visibleRows = showAll ? rows : rows.slice(0, CHANNEL_AGENT_THREADS_VISIBLE);
 
-    if (!showChannelAgentThreads || rows.length === 0) {
+    if (rows.length === 0) {
       return null;
     }
 

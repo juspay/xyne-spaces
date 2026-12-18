@@ -1,5 +1,6 @@
 export interface ChannelAgentThreadsProps {
   channelId: string;
+  rows: AgentThreadRow[];
 }
 
 export interface AgentThreadSource {
