@@ -383,7 +383,9 @@ export class YqlBuilder {
       } else {
         // `lexicalClause` on both sides: the digit-token fix it carries is about how the lexical
         // half is parsed, so it must not depend on whether the vector half runs.
-        const mainLexical =
+        // Built only where it is used: binding adds each query token to the request, and the
+        // encryption gateway refuses a parameter the YQL never references (vector-only drops it).
+        const mainLexical = () =>
           rankProfile === RankProfile.unifiedRank
             ? scopedLexicalClause(query, params, schemas)
             : lexicalClause(query, params);
@@ -398,12 +400,12 @@ export class YqlBuilder {
             vectorOnly
               ? `(${vectorClauses})`
               : `(
-          ${mainLexical}
+          ${mainLexical()}
         or ${vectorClauses}
         )`,
           );
         } else {
-          whereConditions.push(mainLexical);
+          whereConditions.push(mainLexical());
         }
       }
 
