@@ -103,16 +103,13 @@ import { xyneAIStreamManager } from '../services/XyneAI';
 import { AttachmentGalleryModal } from '../components/FileViewer/FileViewerModal';
 import { ArtifactSidebarHost } from '../components/ArtifactPanel/ArtifactSidebarHost';
 import {
-  artifactPanelOpenRouter,
   collapseArtifactPanelForOtherPanel,
   openWebTab,
   restoreArtifactPanelsAfterOtherPanel,
   setArtifactPanelScope,
 } from '../components/ArtifactPanel/artifactPanelStore';
 import { getArtifactScope } from '../components/ArtifactPanel/conversationChannel';
-import { registerAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
 import { registerArtifactLinkOpener, registerArtifactPanelHost } from '../utils/artifactOpenMode';
-import { useArtifactLinkClicks } from '../components/ArtifactPanel/useArtifactLinkClicks';
 import { AttachmentCitationPreview } from '../components/FileViewer/AttachmentCitationPreview';
 import { ThreadCitationModal } from '../components/xyne-desk/ThreadCitationModal/ThreadCitationModal';
 import { UserGroupDialog } from '../components/UserGroup/UserGroupDialog/UserGroupDialog';
@@ -668,18 +665,15 @@ const AppRoot = (): ReactElement => {
   useEffect(() => {
     if (!canHostArtifactPanel) return undefined;
     const unregisterHost = registerArtifactPanelHost();
-    const unregisterRouter = registerAttachmentOpenRouter(artifactPanelOpenRouter);
     const unregisterOpener = registerArtifactLinkOpener(url => {
       openWebTab(url);
       return true;
     });
     return (): void => {
       unregisterOpener();
-      unregisterRouter();
       unregisterHost();
     };
   }, [canHostArtifactPanel]);
-  useArtifactLinkClicks(canHostArtifactPanel);
   const canShowArtifactPanel = !isMobile && canHostArtifactPanel;
 
   const otherRightPanelsRef = useRef({

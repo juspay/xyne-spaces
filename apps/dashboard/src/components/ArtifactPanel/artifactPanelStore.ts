@@ -1,10 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type {
-  AttachmentOpenRouter,
-  AttachmentRef,
-  AttachmentViewerRef,
-} from '../../machines/attachmentViewerMachine';
-import { artifactPanelCanOpen } from '../../utils/artifactOpenMode';
+import type { AttachmentRef, AttachmentViewerRef } from '../../machines/attachmentViewerMachine';
 import {
   disposeAttachmentTabViewer,
   ensureAttachmentTabViewer,
@@ -168,12 +163,6 @@ export const openCanvasTab = (canvasId: string): void => {
   showTab({ id: `canvas:${canvasId}`, kind: 'canvas', canvasId });
 };
 
-export const openCanvasInArtifactPanel = (canvasId: string): boolean => {
-  if (!artifactPanelCanOpen()) return false;
-  openCanvasTab(canvasId);
-  return true;
-};
-
 const normalizedAddress = (address: string): string => {
   try {
     return new URL(address).href;
@@ -309,11 +298,6 @@ export const restoreArtifactPanelsAfterOtherPanel = (): void => {
     }),
   );
   if (changed) commit({ ...store, sessions });
-};
-
-export const artifactPanelOpenRouter: AttachmentOpenRouter = {
-  accepts: artifactPanelCanOpen,
-  open: openAttachmentsInArtifactPanel,
 };
 
 const subscribe = (listener: () => void): (() => void) => {

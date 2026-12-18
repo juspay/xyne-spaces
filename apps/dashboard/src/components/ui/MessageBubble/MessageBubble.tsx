@@ -196,7 +196,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
       !a.mimetype.startsWith('video/') &&
       !(audioAttachments.length > 0 && a.mimetype.startsWith('audio/')),
   );
-  const isImageGrid = !isMobile && imageAttachments.length > 1;
+  const startsWithMedia = videoAttachments.length > 0 || imageAttachments.length > 0;
   const showHeader =
     activeAttachments.length > 1 ||
     (activeAttachments.length === 1 && fileAttachments.length === 0);
@@ -287,10 +287,10 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
       )}
 
       {isExpanded && activeAttachments.length > 0 && (
-        <div className={`flex flex-col gap-2 ${showHeader ? 'mt-2' : ''}`}>
+        <div className={`flex flex-col gap-2 ${showHeader && !startsWithMedia ? 'mt-2' : ''}`}>
           {/* Videos first - each in separate row */}
           {videoAttachments.map(attachment => (
-            <div key={attachment.id} className='flex items-center gap-2 text-sm'>
+            <div key={attachment.id} className='flex items-center gap-2 py-2 text-sm'>
               <MessageAttachment
                 attachment={attachment}
                 allAttachments={orderedAttachments}
@@ -304,32 +304,14 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
           ))}
 
           {/* Images - use MessageAttachment with grid layout */}
-          {isImageGrid && (
-            <div className='grid max-w-[480px] grid-cols-2 gap-1.5'>
-              {imageAttachments.map(attachment => (
-                <div key={attachment.id} className='aspect-square min-w-0'>
-                  <MessageAttachment
-                    attachment={attachment}
-                    allAttachments={orderedAttachments}
-                    isInGrid
-                    {...(conversationId && { conversationId })}
-                    {...(channelId && { channelId })}
-                    {...(replyCount !== undefined && { replyCount })}
-                    {...(allThreadAttachments && { allThreadAttachments })}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {imageAttachments.length > 0 && !isImageGrid && (
+          {imageAttachments.length > 0 && (
             <div
-              className={`flex gap-2 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
+              className={`flex gap-3 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
             >
               {imageAttachments.map(attachment => (
                 <div
                   key={attachment.id}
-                  className={`flex items-center gap-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
+                  className={`flex items-center gap-2 py-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
                 >
                   <MessageAttachment
                     attachment={attachment}
@@ -1565,19 +1547,33 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           </ExpandableMessage>
                         </div>
                         {/* Attachments inside the forwarded message border */}
-                        <AttachmentsBlock
-                          attachments={attachments}
-                          isMobile={isMobile}
-                          className='mt-2'
-                          {...(message.conversationId && {
-                            conversationId: message.conversationId,
-                          })}
-                          {...(channelId && { channelId })}
-                          {...(conversation?.replyCount !== undefined && {
-                            replyCount: conversation.replyCount,
-                          })}
-                          {...(allThreadAttachments && { allThreadAttachments })}
-                        />
+                        {isMobile ? (
+                          attachments.length > 0 && (
+                            <div className='mt-2'>
+                              <MobileAttachmentsGrid
+                                attachments={attachments}
+                                {...(message.conversationId && {
+                                  conversationId: message.conversationId,
+                                })}
+                                {...(channelId && { channelId })}
+                              />
+                            </div>
+                          )
+                        ) : (
+                          <AttachmentsBlock
+                            attachments={attachments}
+                            isMobile={isMobile}
+                            className='mt-2'
+                            {...(message.conversationId && {
+                              conversationId: message.conversationId,
+                            })}
+                            {...(channelId && { channelId })}
+                            {...(conversation?.replyCount !== undefined && {
+                              replyCount: conversation.replyCount,
+                            })}
+                            {...(allThreadAttachments && { allThreadAttachments })}
+                          />
+                        )}
                       </>
                     )}
                     {/* Posted in link for forwarded messages */}

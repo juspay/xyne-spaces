@@ -27,7 +27,6 @@ import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 import { useQuery } from '@tanstack/react-query';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';
-import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -101,12 +100,14 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   const validContent = useMemo(
     () =>
       content && Array.isArray(content) && content.length > 0
-        ? withoutRepeatedTitle(
-            removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes),
-            canvas?.title,
-          )
+        ? expanded
+          ? removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes)
+          : withoutRepeatedTitle(
+              removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes),
+              canvas?.title,
+            )
         : undefined,
-    [content, canvas?.title],
+    [content, canvas?.title, expanded],
   );
 
   // Create a read-only editor instance with URL resolver
@@ -137,8 +138,6 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       window.open(canvasUrl, '_blank');
       return;
     }
-
-    if (canvasId && openCanvasInArtifactPanel(canvasId)) return;
 
     if (canvasId && openCanvas) {
       openCanvas(canvasId);
@@ -301,7 +300,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
 
       <div className='relative w-full bg-background'>
         <div className='pointer-events-none relative max-h-[96px] select-none overflow-hidden'>
-          <div className='canvas-surface canvas-surface-preview'>
+          <div className='canvas-surface canvas-surface-preview canvas-surface-card'>
             <BlockNoteView
               editor={
                 editor as unknown as BlockNoteEditor<BlockSchema, InlineContentSchema, StyleSchema>

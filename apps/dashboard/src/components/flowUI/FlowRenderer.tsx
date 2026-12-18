@@ -538,7 +538,8 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     last?.type === 'button' ||
     (last?.type === 'row' && (last.children ?? []).some(child => child.type === 'button'));
 
-  const actionBar = isActionBar && last ? orderActionBar(last) : [];
+  const showActionBar = isActionBar && !!last && isVisible(last);
+  const actionBar = showActionBar && last ? orderActionBar(last) : [];
   const isFormScreen =
     Boolean(validatedFlow.title || isActionBar) &&
     components.every(component => FORM_NODE_TYPES.has(component.type));
@@ -574,7 +575,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             </div>
           )}
 
-          {isActionBar && last && (
+          {showActionBar && (
             <div className='mt-3 flex shrink-0 border-t border-border pt-3'>
               <CardActions>{actionBar.map(renderComponent)}</CardActions>
             </div>
@@ -594,7 +595,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
           <div className={cn('flex flex-col gap-3 px-4 pb-3', !validatedFlow.title && 'pt-3')}>
             {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
           </div>
-          {isActionBar && (
+          {showActionBar && (
             <CardFooter>
               <CardActions>{actionBar.map(renderComponent)}</CardActions>
             </CardFooter>

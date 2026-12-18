@@ -47,7 +47,7 @@ const WITH_AVATAR_PADDING = 28;
 const WITHOUT_AVATAR_PADDING = 16;
 
 const ATTACHMENT_TOP_GAP = 4;
-const ATTACHMENT_CHROME = 8;
+const ATTACHMENT_CHROME = 16;
 const MEDIA_CAP = 256; // Preview fixedHeight (desktop)
 const MOBILE_FILE_CARD_HEIGHT = 256;
 const FILE_PILL_HEIGHT = 52;

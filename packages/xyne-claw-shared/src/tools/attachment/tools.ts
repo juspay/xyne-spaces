@@ -1,7 +1,11 @@
 import type { ToolDefinition } from "../types.js";
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const BASE64_ANY_ALPHABET = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const TEXT_MIME = /^(text\/.+|application\/(json|xml|csv|javascript|sql|yaml|x-yaml|x-sh)|.+\+(json|xml))$/;
+const HEX_ONLY = /^[0-9a-f]+$/i;
+const MIN_LEGACY_TEXT_BYTES = 32;
+const MIN_READABLE_SHARE = 0.8;
 
 function isUtf8(bytes: Buffer): boolean {
   try {
@@ -12,13 +16,39 @@ function isUtf8(bytes: Buffer): boolean {
   }
 }
 
+function paddedBase64(compact: string): string | null {
+  if (!BASE64_ANY_ALPHABET.test(compact)) return null;
+  const body = compact.replace(/=+$/, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (body.length % 4 === 1) return null;
+  return body.padEnd(Math.ceil(body.length / 4) * 4, "=");
+}
+
+function readsAsLegacyText(bytes: Buffer): boolean {
+  if (bytes.length < MIN_LEGACY_TEXT_BYTES || bytes.includes(0)) return false;
+  let readable = 0;
+  for (const byte of bytes) {
+    if ((byte >= 0x20 && byte < 0x7f) || byte === 0x09 || byte === 0x0a || byte === 0x0d) {
+      readable += 1;
+    }
+  }
+  return readable / bytes.length >= MIN_READABLE_SHARE;
+}
+
 export function attachmentBase64(data: string, mimeType: string): string {
   const compact = data.replace(/\s+/g, "");
-  const looksBase64 = compact.length % 4 === 0 && BASE64.test(compact);
   const isText = TEXT_MIME.test((mimeType.split(";")[0] ?? "").trim().toLowerCase());
-  if (looksBase64 && (!isText || isUtf8(Buffer.from(compact, "base64")))) return compact;
-  if (isText) return Buffer.from(data, "utf8").toString("base64");
-  throw new Error(`data must be the file's bytes as base64 for ${mimeType}`);
+  if (!isText) {
+    const encoded = paddedBase64(compact);
+    if (encoded) return encoded;
+    throw new Error(`data must be the file's bytes as base64 for ${mimeType}`);
+  }
+  const looksBase64 =
+    compact.length % 4 === 0 && BASE64.test(compact) && !HEX_ONLY.test(compact);
+  if (looksBase64) {
+    const decoded = Buffer.from(compact, "base64");
+    if (isUtf8(decoded) || readsAsLegacyText(decoded)) return compact;
+  }
+  return Buffer.from(data, "utf8").toString("base64");
 }
 
 /**
