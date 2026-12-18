@@ -3,10 +3,11 @@
  * (its key is sealed with that URL, provider-credential-vault.ts); a run's prompts and the key go
  * there. So a URL that is not the provider's own endpoint or the platform's LiteLLM is usable only
  * once an admin of the credential's org approved its origin:
- *   - saving one files a request here (llm_endpoints, the queue admins review);
+ *   - saving one leaves it pending: its org's admins see it on their Access requests page
+ *     (pendingLlmEndpoints: the saved credentials' custom origins not approved yet);
  *   - the admin approves or removes it with their passkey at the data plane, which keeps the
- *     list and checks it on every model call and key check (plane/endpoints.rs). claw-auth's
- *     row only follows it: approving a row here needs the data plane to list its origin;
+ *     list and checks it on every model call and key check (plane/endpoints.rs). claw-auth
+ *     keeps no approvals of its own;
  *   - runs skip a credential whose endpoint the data plane doesn't list (buildProviderConfig);
  *   - model listing and key verification refuse it (assertLlmEndpointUsable).
  * Approval is by origin (https://host) and holds in that org only.
@@ -20,7 +21,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("llm-endpoints");
 
-/** "disabled": custom endpoints are off for this deployment or org, so nothing can be requested. */
+/** "disabled": custom endpoints are off for this deployment or org, so nothing can be approved. */
 export type LlmEndpointStatus = "approved" | "pending" | "rejected" | "disabled";
 
 /** scheme://host[:port], lowercase; undefined for something that is not a URL. */
@@ -132,77 +133,46 @@ export class LlmEndpointNotApprovedError extends Error {
 }
 
 /**
- * A custom base URL being saved in an org: approved already, or a request is filed (once per
- * origin and org), an admin's own too: approving takes their passkey. A rejected origin stays rejected. With
- * custom endpoints off (deployment or org), only the built-in endpoints save: the rest are "disabled".
+ * Where a credential being saved in an org stands: approved (built in, or listed at the data plane),
+ * pending (an org admin can approve it with their passkey; it shows on their Access requests page,
+ * pendingLlmEndpoints), rejected (not an https://host the data plane can approve) or disabled
+ * (custom endpoints are off for this deployment or org). Nothing is stored here.
  */
-export async function requestLlmEndpoint(
-  orgId: string,
-  provider: string,
-  baseUrl: string | null | undefined,
-  authType: string | null | undefined,
-  userId: string,
-): Promise<LlmEndpointStatus> {
+export async function llmEndpointStatus(orgId: string, provider: string, baseUrl: string | null | undefined, authType: string | null | undefined): Promise<LlmEndpointStatus> {
   const target = effectiveLlmEndpoint(provider, baseUrl, authType);
   if (await isLlmEndpointApproved(orgId, target)) return "approved";
   if (!(await customLlmEndpointsAllowed(orgId))) return "disabled";
-  const origin = endpointOrigin(target);
-  // The data plane approves https://host only (plane/endpoints.rs): anything else never runs.
-  if (!origin || !/^https:\/\/[^:/]+$/.test(origin)) return "rejected";
+  return approvableOrigin(target) ? "pending" : "rejected";
+}
 
-  const existing = await prisma.llmEndpoint.findUnique({ where: { orgId_origin: { orgId, origin } } });
-  if (existing?.status === "rejected") return "rejected";
-  // Approved here but no longer at the data plane (an admin removed it there): ask again.
-  if (existing?.status === "approved") {
-    await prisma.llmEndpoint.update({ where: { id: existing.id }, data: { status: "pending", reviewedByUserId: null, reviewedAt: null } });
-    return "pending";
-  }
-  if (existing) return existing.status as LlmEndpointStatus;
-
-  await prisma.llmEndpoint.create({ data: { orgId, origin, requestedByUserId: userId } });
-  await writeAuditLog({ actorUserId: userId, eventType: "LLM_ENDPOINT_REQUESTED", targetId: origin, description: `LLM endpoint ${origin} requested for ${provider}`, metadata: { orgId } });
-  log.info(`[llm-endpoints] ${origin} requested by ${userId} for ${provider} in org ${orgId}`);
-  return "pending";
+/** The data plane approves https://host only (plane/endpoints.rs): anything else never runs. */
+function approvableOrigin(url: string): string | undefined {
+  const origin = endpointOrigin(url);
+  return origin && /^https:\/\/[^:/]+$/.test(origin) ? origin : undefined;
 }
 
 /**
- * An org admin's decision on a request filed in their org, recorded once it holds at the data
- * plane: approved only when the admin added the origin there with their passkey, rejected only
- * when it is not (or no longer) there. Null when there is no such request in the org.
+ * The custom origins the org's saved provider credentials (a person's, an agent's, shared) point
+ * at that the data plane doesn't list yet: what its admins are asked to approve.
  */
-export async function reviewLlmEndpoint(orgId: string, id: string, approve: boolean, reviewerId: string, note?: string): Promise<{ origin: string; status: LlmEndpointStatus } | null> {
-  const row = await prisma.llmEndpoint.findUnique({ where: { id } });
-  if (!row || row.orgId !== orgId) return null;
-  if (approve && !(await customLlmEndpointsAllowed(orgId))) throw new LlmCustomEndpointsOffError();
-  if ((await dataPlaneEndpoints(orgId)).has(row.origin) !== approve) throw new LlmEndpointPasskeyNeededError(approve);
-  const status: LlmEndpointStatus = approve ? "approved" : "rejected";
-  await prisma.llmEndpoint.update({
-    where: { id },
-    data: { status, reviewedByUserId: reviewerId, reviewedAt: new Date(), reviewNote: note ?? null },
-  });
-  cache.delete(orgId);
-  await writeAuditLog({
-    actorUserId: reviewerId,
-    eventType: approve ? "LLM_ENDPOINT_APPROVED" : "LLM_ENDPOINT_REJECTED",
-    targetId: row.origin,
-    description: `LLM endpoint ${row.origin} ${status}`,
-    metadata: { orgId, ...(note ? { note } : {}) },
-  });
-  return { origin: row.origin, status };
-}
-
-export class LlmEndpointPasskeyNeededError extends Error {
-  constructor(approve: boolean) {
-    super(approve ? "Approve this endpoint with your passkey first" : "Remove this endpoint with your passkey first");
-    this.name = "LlmEndpointPasskeyNeededError";
+export async function pendingLlmEndpoints(orgId: string): Promise<string[]> {
+  if (!(await customLlmEndpointsAllowed(orgId))) return [];
+  const custom = { baseUrl: { not: null } };
+  const select = { provider: true, baseUrl: true, authType: true } as const;
+  const rows = (
+    await Promise.all([
+      prisma.userProviderCredentials.findMany({ where: { ...custom, user: { orgId } }, select }),
+      prisma.agentProviderCredentials.findMany({ where: { ...custom, agent: { orgId } }, select }),
+      prisma.sharedProviderCredential.findMany({ where: { ...custom, orgId }, select }),
+    ])
+  ).flat();
+  const pending = new Set<string>();
+  for (const row of rows) {
+    const target = effectiveLlmEndpoint(row.provider, row.baseUrl, row.authType);
+    const origin = approvableOrigin(target);
+    if (origin && !(await isLlmEndpointApproved(orgId, target))) pending.add(origin);
   }
-}
-
-export class LlmCustomEndpointsOffError extends Error {
-  constructor() {
-    super("Custom LLM endpoints are turned off for this org");
-    this.name = "LlmCustomEndpointsOffError";
-  }
+  return [...pending].sort();
 }
 
 /**

@@ -26,7 +26,7 @@ import {
   verifyStoredCredential,
 } from "../lib/provider-credential-verify.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, memberLlmEndpointPolicy, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("settings");
@@ -96,7 +96,7 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
   let endpointStatus: LlmEndpointStatus = "approved";
   if (baseUrl) {
     const prior = await userProviderCredentialsRepository.findByUserAndProvider(userId, provider);
-    endpointStatus = await requestLlmEndpoint(orgId, provider, baseUrl, authType ?? prior?.authType, userId);
+    endpointStatus = await llmEndpointStatus(orgId, provider, baseUrl, authType ?? prior?.authType);
     if (endpointStatus === "rejected") throw badRequest("An org admin rejected this LLM endpoint");
     if (endpointStatus === "disabled") throw badRequest("Custom LLM endpoints are turned off for this org");
   }

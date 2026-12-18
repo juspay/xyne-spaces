@@ -8,7 +8,9 @@ const { CONFIG, prisma } = vi.hoisted(() => ({
   },
   prisma: {
     organization: { findUnique: vi.fn(), update: vi.fn() },
-    llmEndpoint: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), create: vi.fn(), update: vi.fn() },
+    userProviderCredentials: { findMany: vi.fn() },
+    agentProviderCredentials: { findMany: vi.fn() },
+    sharedProviderCredential: { findMany: vi.fn() },
   },
 }));
 
@@ -46,9 +48,7 @@ describe("the deployment ceiling", () => {
     orgWith(true, ["https://llm.custom.example"]);
     const m = await load();
     expect(await m.isLlmEndpointApproved(`org${org}`, CUSTOM)).toBe(false);
-    expect(await m.requestLlmEndpoint(`org${org}`, "claude", CUSTOM, null, "u1")).toBe("disabled");
-    expect(prisma.llmEndpoint.upsert).not.toHaveBeenCalled();
-    expect(prisma.llmEndpoint.create).not.toHaveBeenCalled();
+    expect(await m.llmEndpointStatus(`org${org}`, "claude", CUSTOM, null)).toBe("disabled");
   });
 
   it("off: the providers' own endpoints still work", async () => {
@@ -65,19 +65,12 @@ describe("the deployment ceiling", () => {
 });
 
 describe("the org switch", () => {
-  it("an org with custom endpoints off ignores rows it approved and files nothing", async () => {
+  it("an org with custom endpoints off ignores origins the data plane approved", async () => {
     orgWith(false, ["https://llm.custom.example"]);
     const m = await load();
     expect(await m.isLlmEndpointApproved(`org${org}`, CUSTOM)).toBe(false);
-    expect(await m.requestLlmEndpoint(`org${org}`, "claude", CUSTOM, null, "u1")).toBe("disabled");
-  });
-
-  it("an admin cannot approve a request while custom endpoints are off", async () => {
-    orgWith(false, []);
-    prisma.llmEndpoint.findUnique.mockResolvedValue({ id: "e1", orgId: `org${org}`, origin: "https://llm.custom.example" });
-    const m = await load();
-    await expect(m.reviewLlmEndpoint(`org${org}`, "e1", true, "admin")).rejects.toBeInstanceOf(m.LlmCustomEndpointsOffError);
-    expect(prisma.llmEndpoint.update).not.toHaveBeenCalled();
+    expect(await m.llmEndpointStatus(`org${org}`, "claude", CUSTOM, null)).toBe("disabled");
+    expect(await m.pendingLlmEndpoints(`org${org}`)).toEqual([]);
   });
 
   it("turning the org on does not lift the deployment's off", async () => {
@@ -122,31 +115,27 @@ describe("what a member's form is told", () => {
 });
 
 describe("the data plane keeps the approvals", () => {
-  it("an origin claw-auth marked approved is not used unless the data plane lists it", async () => {
-    orgWith(true, []);
-    prisma.llmEndpoint.findMany.mockResolvedValue([{ origin: "https://llm.custom.example" }]);
-    const m = await load();
-    expect(await m.isLlmEndpointApproved(`org${org}`, CUSTOM)).toBe(false);
-  });
-
-  it("an admin's own save files a request: approving takes their passkey", async () => {
-    orgWith(true, []);
-    prisma.llmEndpoint.findUnique.mockResolvedValue(null);
-    const m = await load();
-    expect(await m.requestLlmEndpoint(`org${org}`, "claude", CUSTOM, null, "admin")).toBe("pending");
-    expect(prisma.llmEndpoint.upsert).not.toHaveBeenCalled();
-  });
-
-  it("a row is approved only once the data plane lists its origin, and rejected only once it doesn't", async () => {
-    prisma.llmEndpoint.findUnique.mockResolvedValue({ id: "e1", orgId: `org${org}`, origin: "https://llm.custom.example" });
+  it("a saved custom endpoint is pending until the data plane lists it", async () => {
     orgWith(true, []);
     let m = await load();
-    await expect(m.reviewLlmEndpoint(`org${org}`, "e1", true, "admin")).rejects.toBeInstanceOf(m.LlmEndpointPasskeyNeededError);
-    expect(prisma.llmEndpoint.update).not.toHaveBeenCalled();
+    expect(await m.llmEndpointStatus(`org${org}`, "claude", CUSTOM, null)).toBe("pending");
     orgWith(true, ["https://llm.custom.example"]);
     m = await load();
-    await expect(m.reviewLlmEndpoint(`org${org}`, "e1", false, "admin")).rejects.toBeInstanceOf(m.LlmEndpointPasskeyNeededError);
-    expect(await m.reviewLlmEndpoint(`org${org}`, "e1", true, "admin")).toEqual({ origin: "https://llm.custom.example", status: "approved" });
+    expect(await m.llmEndpointStatus(`org${org}`, "claude", CUSTOM, null)).toBe("approved");
+  });
+
+  it("an admin is asked for each custom origin the org's saved credentials use, once, until approved", async () => {
+    orgWith(true, ["https://approved.example"]);
+    prisma.userProviderCredentials.findMany.mockResolvedValue([{ provider: "claude", baseUrl: CUSTOM, authType: null }]);
+    prisma.agentProviderCredentials.findMany.mockResolvedValue([
+      { provider: "claude", baseUrl: "https://llm.custom.example/v2", authType: null },
+      { provider: "claude", baseUrl: "https://approved.example/v1", authType: null },
+    ]);
+    prisma.sharedProviderCredential.findMany.mockResolvedValue([{ provider: "claude", baseUrl: "https://llm.custom.example:8443/v1", authType: null }]);
+    const m = await load();
+    expect(await m.pendingLlmEndpoints(`org${org}`)).toEqual(["https://llm.custom.example"]);
+    expect(prisma.userProviderCredentials.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { baseUrl: { not: null }, user: { orgId: `org${org}` } } }));
+    expect(prisma.sharedProviderCredential.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { baseUrl: { not: null }, orgId: `org${org}` } }));
   });
 });
 
@@ -173,16 +162,7 @@ describe("asking the data plane", () => {
   it("an origin the data plane can't approve (http, a port) is rejected when saved", async () => {
     orgWith(true, []);
     const m = await load();
-    expect(await m.requestLlmEndpoint(`org${org}`, "claude", "http://llm.custom.example/v1", null, "u1")).toBe("rejected");
-    expect(await m.requestLlmEndpoint(`org${org}`, "claude", "https://llm.custom.example:8443/v1", null, "u1")).toBe("rejected");
-    expect(prisma.llmEndpoint.create).not.toHaveBeenCalled();
-  });
-
-  it("a row approved here but removed at the data plane goes back to the queue", async () => {
-    orgWith(true, []);
-    prisma.llmEndpoint.findUnique.mockResolvedValue({ id: "e1", orgId: `org${org}`, origin: "https://llm.custom.example", status: "approved" });
-    const m = await load();
-    expect(await m.requestLlmEndpoint(`org${org}`, "claude", CUSTOM, null, "u1")).toBe("pending");
-    expect(prisma.llmEndpoint.update).toHaveBeenCalledWith({ where: { id: "e1" }, data: { status: "pending", reviewedByUserId: null, reviewedAt: null } });
+    expect(await m.llmEndpointStatus(`org${org}`, "claude", "http://llm.custom.example/v1", null)).toBe("rejected");
+    expect(await m.llmEndpointStatus(`org${org}`, "claude", "https://llm.custom.example:8443/v1", null)).toBe("rejected");
   });
 });

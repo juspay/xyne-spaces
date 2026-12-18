@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Button } from "./ui/Button";
 import { PageHeader } from "./ui/PageHeader";
 import { PageLayout } from "./ui/PageLayout";
-import { accessRequests, answerLlmEndpointRequest, ApiError, changeAgentGrants, llmEndpoints, reviewLlmEndpoint, type AccessRequest, type AccessRequests, type LlmEndpointRequest } from "../../lib/api";
+import { accessRequests, changeAgentGrants, changeLlmEndpoint, llmEndpoints, type AccessRequest, type AccessRequests } from "../../lib/api";
 
 /** The data plane's refusals, in words; a cancelled prompt says nothing. */
 const REFUSAL: Record<string, string> = {
@@ -21,13 +21,13 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
   const [data, setData] = useState<AccessRequests | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [endpoints, setEndpoints] = useState<{ requests: LlmEndpointRequest[]; approved: string[] }>({ requests: [], approved: [] });
+  const [endpoints, setEndpoints] = useState<{ pending: string[]; approved: string[] }>({ pending: [], approved: [] });
 
   const load = useCallback(async () => {
     try {
       const d = await accessRequests(userId);
       setData(d);
-      setEndpoints(d.orgAdmin ? await llmEndpoints(userId) : { requests: [], approved: [] });
+      setEndpoints(d.orgAdmin ? await llmEndpoints(userId) : { pending: [], approved: [] });
       setError(null);
     } catch {
       setError("Couldn't load access requests.");
@@ -59,21 +59,16 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
     }
   };
 
-  const pending = endpoints.requests.filter((r) => r.status === "pending" && !endpoints.approved.includes(r.origin));
-  const rowOf = (origin: string) => endpoints.requests.find((r) => r.origin === origin);
-
-  // Approve or remove at the data plane with the passkey (a pending request is rejected only if it
-  // was never approved there); claw-auth's row follows.
-  const review = async (origin: string, approve: boolean, row?: LlmEndpointRequest) => {
+  // Approve or remove at the data plane with the admin's passkey.
+  const review = async (origin: string, approve: boolean) => {
     if (!data?.orgId) return;
     setBusy(origin);
     try {
-      if (approve || endpoints.approved.includes(origin)) await reviewLlmEndpoint(userId, data.orgId, origin, approve, row);
-      else if (row) await answerLlmEndpointRequest(userId, row, false);
+      await changeLlmEndpoint(userId, data.orgId, origin, approve);
       await load();
     } catch (err) {
       const reason = (err as { reason?: string }).reason ?? "";
-      if (reason !== "passkey-cancelled") setError(REFUSAL[reason] ?? (err instanceof ApiError ? err.message : "Couldn't change the endpoint. Try again."));
+      if (reason !== "passkey-cancelled") setError(REFUSAL[reason] ?? "Couldn't change the endpoint. Try again.");
     } finally {
       setBusy(null);
     }
@@ -86,7 +81,7 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
         <div className="mx-auto w-full max-w-[860px] space-y-3 px-[20px]">
           {error && <p className="rounded-lg border border-xyne-error-border bg-xyne-error-bg px-4 py-3 text-[13px] text-xyne-error-fg">{error}</p>}
           {data && !data.orgAdmin && <p className="py-6 text-[13px] text-xyne-fg-muted">Only your org's admins grant access to others' connections.</p>}
-          {data?.orgAdmin && data.requests.length === 0 && pending.length === 0 && endpoints.approved.length === 0 && <p className="py-6 text-[13px] text-xyne-fg-muted">Nothing is waiting for an admin.</p>}
+          {data?.orgAdmin && data.requests.length === 0 && endpoints.pending.length === 0 && endpoints.approved.length === 0 && <p className="py-6 text-[13px] text-xyne-fg-muted">Nothing is waiting for an admin.</p>}
           {data?.requests.map((r) => (
             <section key={r.agentId} className="rounded-xl border border-xyne-border-subtle bg-xyne-surface p-3">
               <div className="flex items-start justify-between gap-3">
@@ -111,21 +106,16 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
               </div>
             </section>
           ))}
-          {pending.map((r) => (
-            <section key={r.id} className="rounded-xl border border-xyne-border-subtle bg-xyne-surface p-3">
+          {endpoints.pending.map((origin) => (
+            <section key={origin} className="rounded-xl border border-xyne-border-subtle bg-xyne-surface p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="break-all text-[13px] font-semibold text-xyne-fg-primary">{r.origin}</h2>
-                  <p className="mt-0.5 text-[12px] text-xyne-fg-muted">A custom LLM endpoint. Approving sends its users' keys and their runs' conversations there.</p>
+                  <h2 className="break-all text-[13px] font-semibold text-xyne-fg-primary">{origin}</h2>
+                  <p className="mt-0.5 text-[12px] text-xyne-fg-muted">A custom LLM endpoint saved in your org. Approving sends its users' keys and their runs' conversations there.</p>
                 </div>
-                <div className="flex shrink-0 gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => void review(r.origin, false, r)} disabled={busy !== null}>
-                    Reject
-                  </Button>
-                  <Button variant="primary" size="sm" onClick={() => void review(r.origin, true, r)} disabled={busy !== null} aria-busy={busy === r.origin}>
-                    {busy === r.origin ? "Approving…" : "Approve with passkey"}
-                  </Button>
-                </div>
+                <Button variant="primary" size="sm" onClick={() => void review(origin, true)} disabled={busy !== null} aria-busy={busy === origin}>
+                  {busy === origin ? "Approving…" : "Approve with passkey"}
+                </Button>
               </div>
             </section>
           ))}
@@ -136,7 +126,7 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
                   <h2 className="break-all text-[13px] font-semibold text-xyne-fg-primary">{origin}</h2>
                   <p className="mt-0.5 text-[12px] text-xyne-fg-muted">An approved LLM endpoint: keys and conversations are sent here until you remove it.</p>
                 </div>
-                <Button variant="secondary" size="sm" onClick={() => void review(origin, false, rowOf(origin))} disabled={busy !== null} aria-busy={busy === origin}>
+                <Button variant="secondary" size="sm" onClick={() => void review(origin, false)} disabled={busy !== null} aria-busy={busy === origin}>
                   {busy === origin ? "Removing…" : "Remove with passkey"}
                 </Button>
               </div>

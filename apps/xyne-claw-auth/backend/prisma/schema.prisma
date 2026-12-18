@@ -283,7 +283,6 @@ model Organization {
   skills              Skill[]
   subagentDefinitions SubagentDefinition[]
   surfaceTenantLinks  SurfaceTenantLink[]
-  llmEndpoints        LlmEndpoint[]
   customConnectors    CustomConnector[]
   sandboxRepoConfigs  SandboxRepoConfig[]
 
@@ -1053,31 +1052,6 @@ model AgentProviderCredentials {
   @@index([createdByUserId])
   @@index([sharedCredentialId])
   @@map("agent_provider_credentials")
-}
-
-/// An LLM endpoint (a provider credential's custom base URL, by origin) an org admin
-/// approved for their org. A credential whose base URL is not the provider's own and
-/// not approved in its org is never used for a run, and its key is never sent there
-/// (lib/llm-endpoints.ts).
-model LlmEndpoint {
-  id                String       @id @default(cuid())
-  orgId             String
-  org               Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  /// https://host, lowercase (what the data plane approves, plane/endpoints.rs)
-  origin            String
-  /// "pending" | "approved" | "rejected"
-  status            String       @default("pending")
-  requestedByUserId String
-  requestedAt       DateTime     @default(now())
-  reviewedByUserId  String?
-  reviewedAt        DateTime?
-  reviewNote        String?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
-
-  @@unique([orgId, origin])
-  @@index([orgId, status])
-  @@map("llm_endpoints")
 }
 
 /// Org-level named provider credential (e.g. "Team Codex") stored ONCE and

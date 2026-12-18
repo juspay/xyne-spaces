@@ -883,8 +883,9 @@ export type TypedKeyBox = z.infer<typeof TypedKeyBox>;
 
 /**
  * A typed key saved: opened and sealed by the data plane; claw-auth gets ciphertext and facts.
- * `baseUrl` is the endpoint claw-auth checked against the org's approved ones (null: the
- * provider's own); the data plane refuses a box that names another (base-url-mismatch).
+ * `baseUrl` is the endpoint the person saved (null: the provider's own); the data plane refuses a
+ * box that names another (base-url-mismatch), and sends a custom one nothing until an org admin
+ * approved its origin there with their passkey.
  */
 export async function obtainCredential(actor: ConnectionActor, credential: CredentialScope, kind: string, box: TypedKeyBox, baseUrl: string | null): Promise<SealedCredential> {
   return call("/v1/credentials/obtain", { credential: credentialClaim(credential), kind, ...box, ...(baseUrl ? { baseUrl } : {}) }, Sealed, scoped(actor, [credential], ["encrypt"]));
