@@ -1,8 +1,7 @@
 """Sealed transcripts: the grant the agent opens, the object it stores, the history it keeps.
 
 The encryption is the private xyne_object_crypto package; here it is the labelled stand-in
-fake_object_crypto.py (conftest.py), so these tests cover the agent around it. The package's own
-tests (private repo) cover the cryptography and the cross-language vector.
+fake_object_crypto.py (conftest.py), so these tests cover the agent around it.
 
 Run: python -m pytest tests/  (from apps/backend/python-agent)
 """

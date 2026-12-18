@@ -21,13 +21,10 @@ type BackfillScope = {
 };
 
 /**
- * Relocated from xyne-spaces-private's controllers/ticketStageBackfillController.ts. Moves one
- * ticket from a source stage to a destination stage: closes the source stage-visit, opens (or
+ * Moves one ticket from a source stage to a destination stage: closes the source stage-visit, opens (or
  * reactivates) the destination one, and updates the ticket row. Everything commits atomically so
  * a concurrent stage transition can't interleave with the backfill and leave stage-visit rows
- * inconsistent with the ticket's own stageName. Not called from this (public) repo — it exists
- * here only so xyne-spaces-private's overlay build has a bypass primitive to import, per the
- * repo-coupling rule that no bypass logic may live in the private tree itself.
+ * inconsistent with the ticket's own stageName.
  */
 export function applyStageChangeTx(
   ticketId: string,
