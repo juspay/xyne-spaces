@@ -255,18 +255,14 @@ async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdenti
 
   let res: Response_;
   try {
-    res = clawSession
-      ? await internalFetch(`${CONFIG.spacesInternalUrl}${CLAW_SESSION_PATH}`, {
-          method: "GET",
-          headers: { [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", "GET", CLAW_SESSION_PATH) },
-          signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
-        })
-      // A browser signed in before Spaces set the token's cookie: Spaces checks its session cookie, passed on.
-      : await internalFetch(`${CONFIG.spacesInternalUrl}/api/auth/me`, {
-          method: "GET",
-          headers: { cookie: cookie as string, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
-          signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
-        });
+    res = await internalFetch(`${CONFIG.spacesInternalUrl}${CLAW_SESSION_PATH}`, {
+      method: "GET",
+      headers: clawSession
+        ? { [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", "GET", CLAW_SESSION_PATH) }
+        // A browser signed in before Spaces set the token's cookie: its session cookie, passed on.
+        : { cookie: cookie as string, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
+      signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
+    });
   } catch (err) {
     // Timed out or unreachable: who the caller is is unknown, which must never become a 401.
     const reason = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "unreachable";

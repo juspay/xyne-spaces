@@ -102,9 +102,15 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
     // the substring match works against the stored name.
     const term = q.replace(/^[#@\s]+/, "").trim();
 
-    // The Spaces user id requireAuth verified for this request.
-    const spacesUserId = req.headers["x-spaces-user-id"];
-    const memberUserId = memberOnly && typeof spacesUserId === "string" && spacesUserId.trim() ? spacesUserId.trim() : undefined;
+    let memberUserId: string | undefined;
+    if (memberOnly) {
+      try {
+        const meRes = await spacesFetch("/api/auth/me", undefined, userAuth) as { user?: { id?: string } };
+        memberUserId = meRes?.user?.id;
+      } catch (err) {
+        log.warn("[spaces/channels] memberOnly: could not resolve Spaces userId, skipping filter:", err);
+      }
+    }
 
     try {
       const { channels: rows } = await listChannels(

@@ -1,13 +1,8 @@
 /**
- * The Claw session token: what names a signed-in user to claw-auth, in place of the Spaces
- * session cookie (Spaces claw/sessionToken.ts). Spaces signs it for claw-auth only. A browser
- * sends it in the cookie `xyne_claw_<workspace>_token`, which Spaces sets for claw-auth's path at
- * sign-in; the Spaces backend sends it in `x-xyne-claw-session` on its own calls for a user.
- *
- * claw-auth does not judge it: it hands it back to Spaces with its own service assertion, on
- * the routes Spaces opens to that pair. GET /api/auth/me answers who it names, with the session,
- * the user and the org member re-checked, so a logout ends it at once. No other Spaces route
- * takes it, so holding one does not make claw-auth the user.
+ * The Claw session token (Spaces claw/sessionToken.ts): what names a signed-in user to claw-auth.
+ * A browser sends it in the cookie `xyne_claw_<workspace>_token`, the Spaces backend in
+ * `x-xyne-claw-session`. claw-auth does not judge it: it hands it back to Spaces with its own
+ * service assertion, and GET /api/auth/me answers who it names.
  */
 import type { IncomingHttpHeaders } from "node:http";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
@@ -27,11 +22,7 @@ function cookieValue(header: string, name: string): string | undefined {
   return undefined;
 }
 
-/**
- * The request's Claw session token, or undefined: the header, else the cookie of the workspace
- * the request names (`x-workspace-id`, else the browser's `xyne_last_workspace`). The workspace
- * named only picks the cookie; whose token it is, Spaces says.
- */
+/** The request's Claw session token: the header, else the cookie of the workspace the request names. */
 export function clawSessionToken(req: { headers: IncomingHttpHeaders }): string | undefined {
   const header = req.headers[CLAW_SESSION_HEADER];
   if (typeof header === "string" && header.trim()) return header.trim();
