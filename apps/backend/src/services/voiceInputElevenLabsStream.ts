@@ -3,6 +3,7 @@ import type { RawData } from 'ws';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { buildKeyterms, type VoiceInputUser } from '@/services/voiceInputKeyterms';
+import { issueSttTicket, sttScopeId } from '@/services/sttTicketService';
 
 const TAG = '[VoiceInputStream]';
 const MAX_PENDING_FRAMES = 100;
@@ -43,7 +44,9 @@ export function bridgeToElevenLabs(
   commitStrategy: 'manual' | 'vad',
   user: VoiceInputUser
 ): void {
-  const { apiKey, sttUrl: url, sttModel: model } = config.elevenLabs;
+  // Through the STT gateway: its URL, and a ticket where the key went (`xi-api-key`).
+  const url = config.sttGateway.url.replace(/^http/, 'ws');
+  const { sttModel: model } = config.elevenLabs;
   const startedAt = Date.now();
 
   let upstream: WebSocket | null = null;
@@ -144,11 +147,15 @@ export function bridgeToElevenLabs(
     // ElevenLabs takes a bare language code ('en', 'hi'), not a locale like 'en-IN'.
     const languageCode = language.split('-')[0];
     if (languageCode) query.set('language_code', languageCode);
-    for (const term of await buildKeyterms(user)) query.append('keyterms', term);
+    const [ticket, keyterms] = await Promise.all([
+      issueSttTicket('elevenlabs', { type: 'user', id: sttScopeId(user.userId) }),
+      buildKeyterms(user),
+    ]);
+    for (const term of keyterms) query.append('keyterms', term);
     if (closed) return;
 
     upstream = new WebSocket(`${url}/v1/speech-to-text/realtime?${query.toString()}`, {
-      headers: { 'xi-api-key': apiKey },
+      headers: { 'xi-api-key': ticket },
     });
 
     upstream.once('open', () => {

@@ -12,7 +12,7 @@ Data: each segment carries the transcript text, the participant's identity and d
 and timings. It goes to the NeuroLink deployment that transcribes the call audio when NeuroLink
 is the STT (NEUROLINK_STT_URL, or a flag URL whose host is in NEUROLINK_STT_ALLOWED_HOSTS).
 
-Endpoint: POST {NeuroLink base URL}{NEUROLINK_STT_EVAL_PATH}, bearer NEUROLINK_STT_TOKEN.
+Endpoint: POST {NeuroLink base URL}{NEUROLINK_STT_EVAL_PATH} through the STT gateway, the call's NeuroLink ticket as the bearer.
 
     {
       "call_id": str,

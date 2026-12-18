@@ -43,6 +43,7 @@ from aiohttp import web
 from aiohttp.abc import AbstractResolver
 
 from config import Config, get_logger
+from infra.stt_gateway import SttGateway, SttGatewayError
 from modules.recording_transcriber import (
     PROVIDER,
     TranscriptionError,
@@ -313,6 +314,13 @@ async def transcribe_recording(request: web.Request) -> web.Response:
 
     cfg = Config.load()
     provider = PROVIDER
+    # The backend sends the STT ticket with the job (X-Xyne-Stt-Tickets): no STT key is here.
+    try:
+        gateway = SttGateway.from_headers(cfg.stt_gateway_url, request.headers)
+        gateway.ticket(provider)
+    except SttGatewayError as e:
+        logger.error(f"[transcribe_recording] No STT gateway ticket | jobId={job_id} | error={e}")
+        return web.json_response({"error": f"STT unavailable: {e}", "code": "stt_unavailable"}, status=503)
     logger.info(
         f"[transcribe_recording] Job start | jobId={job_id} | provider={provider}"
         f" | url={_log_safe_url(recording_url)} | language={language or '(default)'}"
@@ -328,7 +336,7 @@ async def transcribe_recording(request: web.Request) -> web.Response:
             f" | bytes={total_bytes} | elapsed={time.monotonic() - started:.1f}s"
         )
 
-        text = await transcribe_audio_file(downloaded_path, cfg, language=language, job_id=job_id)
+        text = await transcribe_audio_file(downloaded_path, cfg, gateway, language=language, job_id=job_id)
         return web.json_response({"text": text, "provider": provider})
 
     except RecordingError as e:

@@ -85,7 +85,7 @@ export const transcribe = controller(api.voiceInput.transcribe, { upload: audioU
         ` | mime=${file.mimetype} | language=${language ?? '(default)'} | hints=${hints?.length ?? 0}`,
     );
 
-    const transcript = await voiceInputService.transcribeAudio(file, { language, hints });
+    const transcript = await voiceInputService.transcribeAudio(file, { language, hints, userId });
 
     logger.info(
       `[VoiceInputController] Success | user=${userId} | chars=${transcript.text.length}` +
