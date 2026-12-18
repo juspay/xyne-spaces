@@ -30,7 +30,7 @@ export interface SdlcArtifactListInput extends SdlcActorInput {
   includeArchived?: boolean;
 }
 
-interface ResolvedArtifact {
+export interface ResolvedArtifact {
   canvasId: string;
   /** Sealed (Canvas.title). */
   title: UnreadableString;

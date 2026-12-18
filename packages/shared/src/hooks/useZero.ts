@@ -20,7 +20,7 @@ import {
   CLIENT_MANIFEST_STALE_CODE,
   getClientManifest,
   refetchClientManifest,
-  clientEncryptsField,
+  encryptBodyWithRule,
   findMutatorRule,
   isSyncEncryptionInstalled,
 } from '../crypto.js';
@@ -218,7 +218,7 @@ export function useZero(): Zero {
             return result;
           }
 
-          // Encrypt the fields the rule has the client encrypt (clientEncryptsField) here; the local
+          // Encrypt the fields the rule has the client encrypt (encryptBodyWithRule, at any depth) here; the local
           // (optimistic) run of this mutation keeps its plaintext args.
           if (hookEncryptsArgs && keyring) {
             const plainArgs = mutationRequest.args;
@@ -230,12 +230,8 @@ export function useZero(): Zero {
               const record = (plainArgs ?? {}) as Record<string, ReadonlyJSONValue>;
               let args: Record<string, ReadonlyJSONValue> = record;
               if (manifest && rule) {
-                args = { ...record };
-                for (const [field, value] of Object.entries(record)) {
-                  if (clientEncryptsField(rule, field) && typeof value === 'string' && value.length > 0) {
-                    args[field] = await encryptField(value, keyring);
-                  }
-                }
+                const encrypted = await encryptBodyWithRule(record, rule, value => encryptField(value, keyring));
+                args = encrypted.body as Record<string, ReadonlyJSONValue>;
               }
               const release = registerLocalArgs(originalMutator, args, plainArgs);
               try {

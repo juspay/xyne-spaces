@@ -62,6 +62,12 @@ export const EXTRACTORS = [
   'subjectPriority',
   'xchatPlaceholder',
   'callState',
+  'channelMentionIds',
+  'mentionUsernames',
+  'slackMentionTokens',
+  'blockKitUserIds',
+  'blockKitGroupIds',
+  'flowErrors',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -214,6 +220,27 @@ export interface ExtractorOutput {
   xchatPlaceholder: boolean;
   /** A telephony call email's body: the call's plain state (no disposition, comments or AI summary); null when not a call. */
   callState: TelephonyCallState | null;
+  /** Channels referenced as `#channel` spans (`data-channel-mention` with `data-channel-id`), deduplicated; not `@channel`. */
+  channelMentionIds: string[];
+  /** Names of the users mentioned, one per user: a span's `data-username`, a `<userid:…>` token's id (no name to read). */
+  mentionUsernames: string[];
+  /**
+   * Slack-format text or a serialised Slack message part: the distinct `<@token>` tokens, legacy
+   * handles (`<@harry.sharma>`) included (findSlackMentionTokens). The backend resolves the handles.
+   */
+  slackMentionTokens: string[];
+  /**
+   * A serialised Slack `blocks` or `attachments` array (JSON): every Slack user id in it, the
+   * `user_id`s of rich_text elements included (collectAllSlackUserIds), each once.
+   */
+  blockKitUserIds: string[];
+  /** A serialised Slack `blocks` or `attachments` array (JSON): every Slack user group id in it, each once. */
+  blockKitGroupIds: string[];
+  /**
+   * A serialised Flow UI definition (JSON): null when it is a valid flow (validateFlowDefinition),
+   * else what is wrong with it (formatValidationErrors), for the app's 400.
+   */
+  flowErrors: string[] | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -361,6 +388,12 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
     })
     .nullable()
     .optional() as z.ZodType<TelephonyCallState | null | undefined>,
+  channelMentionIds: z.array(z.string()).optional(),
+  mentionUsernames: z.array(z.string()).optional(),
+  slackMentionTokens: z.array(z.string()).optional(),
+  blockKitUserIds: z.array(z.string()).optional(),
+  blockKitGroupIds: z.array(z.string()).optional(),
+  flowErrors: z.array(z.string()).nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

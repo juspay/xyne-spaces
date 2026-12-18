@@ -16,6 +16,7 @@ const APP_PERMISSION_SCOPES = [
   { scope: 'desk:read', description: 'Read desk configuration and desk-linked channel metadata' },
   { scope: 'desk:write', description: 'Create inbound desk events and desk-linked ticket activity' },
   { scope: 'email:read', description: 'Read email replies and email-thread data from apps' },
+  { scope: 'email:write', description: 'Send email replies on desk conversations from apps' },
   { scope: 'files:read', description: 'Read file metadata and download attachments from apps' },
   { scope: 'files:write', description: 'Upload files and attachments from apps' },
   { scope: 'guests:read', description: 'List the guest users this app created' },

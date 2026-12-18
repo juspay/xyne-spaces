@@ -6,14 +6,14 @@
  *  - Postgres state machine via Prisma (scheduler/store.ts)
  *  - ioredis (runtime/submitPermits.ts)
  *  - GCS staging (scheduler/storage.ts)
- *  - xyne-spaces Vespa client (vespaClient.crudService.insert)
+ *  - the orchestrator's writes (orchestratorWrites.insert)
  */
 import { randomUUID } from 'node:crypto';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { commitDoclingSplit } from '@/bypassAcl/doclingIngestServices';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { fileSchema, type InsertDocument } from '@/vespa/src/types';
 import { runSyncFallbackForFailedFile } from '../../processors/syncFallback';
 import {
@@ -1014,7 +1014,7 @@ const runWriterWorker = async (id: string, shouldStop: () => boolean) => {
         if (!permit) await sleep(sched().pollMs);
       }
 
-      const [result] = await vespaClient.crudService.insert(
+      const [result] = await orchestratorWrites.insert(
         [vespaDoc as InsertDocument],
         fileSchema,
       );

@@ -135,32 +135,6 @@ export function createArtifactFromClawTx(self: SdlcHubService, actor: SdlcActor,
   });
 }
 
-export function adoptCanvasAsArtifactTx(self: SdlcHubService, actor: SdlcActor, canvas: { id: string; connectId: string | null }, channelId: string, folderId: string, projectId: string, trackId: string | undefined, trackFolderId: string | undefined) {
-  return transaction(['Canvas', 'CanvasParticipant', 'SdlcArtifact', 'SdlcEntityLink', 'SdlcFolder', 'ConnectGroup'], 'adoptCanvasAsArtifact: hub placement, hub access and artifact links must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
-    const connectId = canvas.connectId ?? newConnectId();
-    if (!canvas.connectId) {
-      await createConnectGroupForEntity(tx, {
-        entityType: ConnectEntityType.CANVAS,
-        entityId: canvas.id,
-        hostWorkspaceId: actor.workspaceId,
-        connectId,
-      });
-    }
-    await tx.canvas.update({
-      where: { id: canvas.id },
-      data: { channelId, folderId, projectId, connectId },
-    });
-    // Existing shares stay; the hub gets the same read access a created artifact gives it.
-    const [hubParticipant] = sdlcCanvasParticipants(actor.workspaceId, channelId, actor.userId, connectId);
-    await tx.canvasParticipant.upsert({
-      where: { canvasId_channelId: { canvasId: canvas.id, channelId } },
-      create: { ...hubParticipant, canvasId: canvas.id },
-      update: {},
-    });
-    await fileArtifactTx(tx, actor, channelId, canvas.id, { trackId, trackFolderId, hubKnowledge: !trackId, repoIds: [] });
-  });
-}
-
 async function placeHubKnowledge(tx: TransactionClient, actor: SdlcActor, channelId: string, canvasId: string) {
   const actorRef = { workspaceId: actor.workspaceId, userId: actor.userId };
   const knowledgeFolderId = await ensureHubKnowledgeFolder(tx, actorRef, channelId);

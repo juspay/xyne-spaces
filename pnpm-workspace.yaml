@@ -17,6 +17,7 @@ packages:
   - apps/xyne-claw-auth/backend
   - apps/xyne-claw-auth/frontend
   - apps/xyne-claw-mcp-service
+  - apps/transformer
 
   - packages/shared
   - packages/spec
@@ -29,6 +30,8 @@ packages:
   - packages/kata-sdk
   - packages/litellm-client
   - packages/cache
+  - packages/orchestrator
+  - packages/file-extract
   - packages/xyne-claw-shared
   - packages/xyne-claw-mcp-common
 

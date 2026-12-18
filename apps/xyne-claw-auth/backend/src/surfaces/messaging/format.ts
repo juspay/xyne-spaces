@@ -11,7 +11,9 @@
 const BRACKETED_CLF_RE = /[ \t]*[[({<【⟦]clf-[^\])}>】⟧\n]*[\])}>】⟧]/gi;
 const CITE_LINK_RE = /[ \t]*\[[^\]\n]*\]\(cite:[^)\n]*\)/gi;
 const BARE_CLF_RE = /[ \t]*(?<![\w/])clf-[^\s#[\](){}<>]+#\d+(?:-#?\d+)?/gi;
-const CITATION_BLOCK_RE = /<citation>\n?([\s\S]*?)\n?<\/citation>/gi;
+/** `[^<]` keeps this linear: a lazy `[\s\S]*?` rescans the rest of the text
+ *  from every unclosed `<citation>`, quadratic on text the model controls. */
+const CITATION_BLOCK_RE = /<citation>([^<]*)<\/citation>/gi;
 const MAX_SOURCES = 5;
 
 /**

@@ -66,6 +66,7 @@ export {
   findRequestRule,
   findMutatorRule,
   clientEncryptsField,
+  clientEncryptsPath,
   ruleSkipsTransform,
   encryptBodyWithRule,
   encryptFormDataWithRule,

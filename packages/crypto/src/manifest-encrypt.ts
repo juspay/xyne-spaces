@@ -1,3 +1,4 @@
+import type { RequestFieldPath } from '@xyne/spec';
 import type { ClientEncryptionManifest, ClientManifestRule } from './client-manifest.js';
 
 export type FieldEncryptor = (value: string, fieldName: string) => Promise<string>;
@@ -19,6 +20,10 @@ export function findMutatorRule(_manifest: ClientEncryptionManifest, _name: stri
 
 export function ruleSkipsTransform(_rule: ClientManifestRule): boolean {
   return false;
+}
+
+export function clientEncryptsPath(_rule: ClientManifestRule, _path: RequestFieldPath): boolean | undefined {
+  return undefined;
 }
 
 export function clientEncryptsField(_rule: ClientManifestRule, _key: string): boolean | undefined {

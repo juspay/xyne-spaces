@@ -18,7 +18,7 @@ encryption service refuses canvas keys.
 |---|---|---|
 | claw runtime (`apps/xyne-claw`) | Calls the data plane's `POST /v1/tool`; gets sealed references back | No |
 | claw-auth | Permissions and the write gate. Builds the dispatch: the run's Claw user token, plus a host token for the relay. Builds approval cards from facts. Serves the host relay | No (canvases excepted) |
-| data plane | Runs the loop: opens tokens, seals envelopes as the user, enforces the stopping rules, seals the result into references | Yes |
+| data plane | Runs the loop: opens tokens, seals each Claw user call (its door, and its body's fields by the `claw` manifest), enforces the stopping rules, seals the result into references | Yes |
 | MCP service | Runs the tool on plaintext against the call record. Calls Spaces and claw-auth's relay. Never calls the data plane | Yes |
 | Spaces backend | Answers Claw-lane calls with sealed fields encrypted to the data plane (`ENC:v1\|tk-…`); the Claw user door | Yes |
 
@@ -34,12 +34,14 @@ sequenceDiagram
   C->>D: POST /v1/tool
   D->>A: POST /claw/api/v1/sessions/:id/mcp/call
   A-->>D: dispatch, carrying the user token and a host token
-  D->>M: POST /v1/tools/dispatch, round 1, empty record, door envelope
-  M->>S: GET /internal/claw/user/tickets/claw, envelope header
+  D->>M: POST /v1/tools/dispatch, round 1, empty record
+  M-->>D: needs.seal: the GET's id, method, path and digest
+  D->>M: round 2, sealed[id]: the GET's door
+  M->>S: GET /internal/claw/user/tickets/T-1, door header
   S-->>M: answer with ENC tokens
   M-->>D: needs.open and the new record entries
   Note over D: opens only tokens found in this call's record
-  D->>M: round 2, opened tokens and the record
+  D->>M: round 3, opened tokens and the record
   Note over M: replays the GET from the record, tool runs on plaintext
   M-->>D: result
   Note over D: no ENC token left, seal into references
@@ -55,7 +57,13 @@ sequenceDiagram
 3. Each round, the MCP service runs the tool from the start against the record. Its Spaces requests
    ask for the data plane's lane (`x-claw-transit-lane`), so sealed fields come back encrypted to
    the data plane. With a Claw user token they go through the Claw user door
-   (`/internal/claw/user/<area>/…`) with an envelope the data plane sealed.
+   (`/internal/claw/user/<area>/…`), each with its own door the data plane sealed: `{ jwt, iat,
+   digest }` in the `x-xyne-claw-envelope` header, `digest` binding the call's method, path and
+   body. A call with a body sends the JSON the data plane returned: the fields its `claw` manifest
+   rule encrypts are sealed to the data plane's lane, the rest is plain (as the dashboard sends it).
+   The manifest is fetched once per tool call (`GET /internal/claw/user/client-manifest`, recorded
+   like any GET); Spaces answers it encrypted to the data plane, so only the data plane reads the
+   rules.
 4. When an answer holds tokens it hasn't been given yet, the MCP service records the answer, stops
    the tool, and asks for them in `needs.open`. Tool code never sees ciphertext.
 5. The result goes through the data plane's usual citing and sealing. claw only gets references.
@@ -75,9 +83,10 @@ sequenceDiagram
   P->>A: Approve, a signed event with the approver's Claw user token
   A->>D: POST /v1/mcp/execute, proof spacesUser, no stored credential
   D->>M: round 1, empty record
-  M-->>D: needs.seal k=0, POST /internal/claw/user/tickets/claw and its digest
-  Note over D: seals the body with the approver's token
-  D->>M: round 2, sealed[0]
+  M->>S: GET /internal/claw/user/client-manifest
+  M-->>D: needs.seal "bodies 0": POST /internal/claw/user/tickets, its body, digest and manifest
+  Note over D: seals the rule's fields and a door with the approver's token
+  D->>M: round 2, sealed["bodies 0"]
   M->>S: POST /internal/claw/user/tickets/claw, sent once
   S-->>M: the new ticket with ENC fields
   M-->>D: needs.open and record.bodies[0]
@@ -111,9 +120,10 @@ call a Spaces tool. Types: `packages/xyne-claw-shared/src/mcp/protocol.ts`.
   "spaces": {
     "round": 2,                                  // logs and checks only
     "lane": "1",                                 // the data plane's transit key version
-    "doorEnvelope": "<sealed {jwt, iat}>",       // only with a Claw user token; fresh every round
     "opened": { "ENC:v1|tk-1|…": "plain text" },
-    "sealed": { "0": { "digest": "…", "envelope": "<sealed {jwt, iat, payload}>" } },
+    // only with a Claw user token; by record entry, fresh every round until recorded
+    "sealed": { "bodies 0": { "digest": "…", "door": "<sealed {jwt, iat, digest}>", "body": "{\"title\":\"ENC:v1|tk-1|…\"}" },
+                "gets GET <url>": { "digest": "…", "door": "<sealed {jwt, iat, digest}>" } },
     "record": {
       "gets":   [{ "key": "GET <url>", "status": 200, "answer": {} }],
       "bodies": [{ "k": 0, "method": "POST", "path": "/internal/claw/user/tickets/claw", "digest": "…", "status": 200, "answer": {} }],
@@ -127,14 +137,17 @@ The MCP service answers with one of:
 
 ```jsonc
 { "ok": true, "result": { "content": "…", "citations": [], "facts": { "xyneId": "PLAT-0012" } } }
-{ "ok": true, "needs": { "open": ["ENC:v1|tk-1|…"], "seal": [{ "k": 0, "method": "POST", "path": "…", "digest": "…", "body": {} }],
+{ "ok": true, "needs": { "open": ["ENC:v1|tk-1|…"], "seal": [{ "id": "bodies 0", "method": "POST", "path": "…", "digest": "…", "body": {}, "manifest": "ENC:v1|tk-1|…" }],
                          "door": false, "record": { "gets": [], "bodies": [], "host": [] } } }
 ```
 
 - Recorded answers are kept exactly as Spaces sent them, tokens included. `needs.record` holds only
   this round's new entries.
-- `digest` is the base64url SHA-256 of `"<METHOD> <path>\n<body>"`. A sealed envelope is used only
-  for the body it was sealed for.
+- `digest` is the base64url SHA-256 of `"<METHOD> <path>\n<body>"` (the plaintext body): it names
+  the request. A sealed call is used only for the request it was sealed for. The door's own digest
+  covers the body exactly as sent, which Spaces checks.
+- `id` is the record entry the call becomes: `bodies <k>`, `gets GET <url>`, or `download GET <url>`
+  for a byte download (never recorded, so sealed every round).
 - The record lives for one tool call and only grows. It is not a cache: the next call fetches
   fresh data.
 
@@ -150,29 +163,33 @@ loop has no round cap; these rules end it:
 | A result must hold no `ENC:v1\|tk-` token | `Spaces data left encrypted` |
 | The record only grows; an entry never changes | `Spaces call record changed` |
 | Only tokens from this call's recorded Spaces answers are opened | `Spaces tool asked to open a token it was not given` |
-| Seals and door envelopes are only for the dispatch's own Claw user token; two different tokens in one dispatch are refused | `Spaces tool needs a Claw user token`, 400 `…two different Claw user tokens` |
-| Each `needs` must bring a new token, body, record entry or (once) a fresh door envelope | `Spaces tool made no progress` |
-| A second fresh door envelope in a row with nothing else new means Spaces refused the user | 403 `Spaces refused the call as the user` |
+| Seals and doors are only for the dispatch's own Claw user token; two different tokens in one dispatch are refused | `Spaces tool needs a Claw user token`, 400 `…two different Claw user tokens` |
+| A body is sealed only by a `claw` manifest Spaces answered with in this call, and only when it has a rule for the call | `Spaces tool named a manifest it was not given`, `claw manifest did not open`, `Spaces call has no claw manifest rule` |
+| Each `needs` must bring a new token, call to seal, record entry or (once) fresh doors | `Spaces tool made no progress` |
+| A second door refusal in a row with nothing else new means Spaces refused the user | 403 `Spaces refused the call as the user` |
 
-One audit row per call, with no content: `rounds`, `tokensOpened` and `bodiesSealed` are added to
+One audit row per call, with no content: `rounds`, `tokensOpened`, `requestsSealed` and `fieldsSealed` are added to
 the `tool` and `mcp-execute` rows (`approval: "spaces-user"` for an approved write).
 
 **In the MCP service**, for every request of every round (`xyne-spaces-client.ts`):
 
 - **GET**: the record answers it by method and full URL. Otherwise it is sent once, with the lane
-  header or the door envelope, and recorded.
+  header or (on the user door) its own door, asked for first in `needs.seal`, and recorded.
 - **Body request k** (the k-th request with a body, in the order the tool issues them): when the
   record has entry k with the same method, path and digest, its answer is reused and the request is
   never sent again. Anything else fails the call with `Spaces replay diverged after a write.` On the
-  user door with no `sealed[k]`, the round stops and asks for the seal.
+  user door with no `sealed["bodies <k>"]`, the round stops and asks for the seal (with the
+  manifest token, fetched first).
 - **Host op k** (canvas read or edit, attachment ingest): runs at most once, by order, and is
   recorded like a body request.
 - **Every JSON answer**: whole-string tokens not yet in `opened` are requested and the round stops.
-- **Door expiry**: Spaces refuses an expired envelope (older than 60 s) with a plain 401. The round
-  stops with `needs.door`, and the next round brings a fresh envelope.
+- **Door expiry**: Spaces refuses an expired door (older than 60 s) with a plain 401. The round
+  stops with `needs.door`, and the next round brings fresh doors.
+- **Stale manifest**: Spaces answers 409 `ENC_MANIFEST_STALE` when the rules changed under a call;
+  it is recorded like any failure, and the next tool call fetches the new manifest.
 - **Byte downloads** (`spacesFetchBuffer`) are not recorded; they simply run again when a round
-  reaches them.
-- The MCP service never logs tool data, tokens, envelopes or the record.
+  reaches them, with a door of their own.
+- The MCP service never logs tool data, tokens, doors or the record.
 
 ## The host relay
 
@@ -265,7 +282,7 @@ proxy off; it can go any time before claw-auth. (4) claw-auth, last: this is the
 is the previous claw-auth image.
 
 **Later cleanup**, once the cutover is stable: remove the data plane's `open_text` for results
-claw-auth answers itself, the claw-auth arm of `/v1/spaces/envelope`, the lane header the data plane
+claw-auth answers itself, the lane header the data plane
 sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
 
 ## Errors and what they mean
@@ -273,7 +290,8 @@ sends to claw-auth, and claw-auth's `CLAW_SPACES_TRANSIT_VERSION`.
 | Message | Where | Meaning |
 |---|---|---|
 | `spaces-user-token-required` / `This Spaces action runs only as the person who approves it…` | data plane / claw-auth | An approved Spaces write without the approver's Claw user token |
-| `Spaces refused the call as the user` (403) | data plane | Spaces refused the door twice in a row with a fresh envelope |
+| `Spaces refused the call as the user` (403) | data plane | Spaces refused the door twice in a row, fresh each time |
+| `Spaces call has no claw manifest rule` | data plane | A Claw user call with a body whose route has no rule in the `claw` manifest (or no manifest named): never sent |
 | `Spaces tool made no progress` | data plane | A `needs` reply asked for nothing new |
 | `Spaces data left encrypted` | data plane | A result still held a token, so it is not sent on |
 | `Spaces replay diverged after a write.` | MCP service | A replay issued a different body request than the one recorded |

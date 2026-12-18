@@ -2,8 +2,7 @@ import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { config } from '@/config/env';
-import { classifyAndTagThread } from '@/services/messageClassification';
-import { asService } from '@/bypassAcl/base';
+import { classifyAndTagThreadInWorkspace } from '@/bypassAcl/queueServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 
@@ -87,13 +86,7 @@ class MessageClassificationQueue {
       try {
         // Runs in the thread's own workspace (throws if the thread is gone: logged below).
         const workspaceId = await resolveWorkspaceIdFromModel(db, 'conversation', { conversationId });
-        const result = await asService(
-          ['Conversation', 'Message', 'Tag'],
-          'message classification: classify and tag one thread, in its workspace',
-          'message-classification-queue',
-          workspaceId,
-          async () => await classifyAndTagThread(conversationId),
-        );
+        const result = await classifyAndTagThreadInWorkspace(conversationId, workspaceId);
         logger.info('[MessageClassificationQueue] Classified thread', {
           conversationId,
           ...result,

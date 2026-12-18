@@ -1,12 +1,11 @@
 import { api } from '@xyne/spec';
-import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { insertMeetCallbackSummaryMessage } from '@/bypassAcl/callServices';
 import { meetCallbackController } from '@/controllers/meetCallbackController';
-import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { meetLinkService } from '@/services/meetLinkService';
 import { logger } from '@/utils/logger';
-import { asService } from '@/bypassAcl/base';
+import { findMeetCallbackBotUser, findMeetCallbackChatConversation, findMeetCallbackTicket } from '@/bypassAcl/apiRouteServices';
+
 
 // ─── Google Meet processing (/meet/...): the SAM service's callback ────────────
 
@@ -40,28 +39,18 @@ export const meetCallback = controller(api.meet.callback, { invalidRequest: inva
 
     let targetConversationId: string | null = null;
     let targetWorkspaceId = workspaceId;
-    // SAM is verified by its callback signature and names the workspace; every lookup is in it.
-    const inMeetWorkspace = <T>(fn: () => Promise<T>): Promise<T> =>
-      asService(
-        ['Conversation', 'Ticket', 'User'],
-        'meet callback: find the ticket or chat and the bot user, in the workspace SAM names',
-        'meet-callback',
-        workspaceId,
-        fn,
-      );
-
     const conversationIdFromPrefix = xyneTicketId.startsWith(meetLinkService.CHAT_CONVERSATION_PREFIX)
       && xyneTicketId.length > meetLinkService.CHAT_CONVERSATION_PREFIX.length
       ? xyneTicketId.slice(meetLinkService.CHAT_CONVERSATION_PREFIX.length)
       : null;
 
     const chatConversation = conversationIdFromPrefix
-      ? await inMeetWorkspace(async () => await repositories.conversations.findByIdAndWorkspace(conversationIdFromPrefix, workspaceId))
+      ? await findMeetCallbackChatConversation(workspaceId, conversationIdFromPrefix)
       : null;
     if (chatConversation) {
       targetConversationId = chatConversation.conversationId;
     } else {
-      const ticket = await inMeetWorkspace(async () => await repositories.tickets.findByXyneIdForMeet(xyneTicketId, workspaceId));
+      const ticket = await findMeetCallbackTicket(workspaceId, xyneTicketId);
       if (!ticket) {
         logger.warn('[MeetCallbackController] Ticket or conversation not found', { xyneTicketId });
         throw new ContractError(404, { error: 'Ticket or conversation not found', xyneTicketId });
@@ -83,7 +72,7 @@ export const meetCallback = controller(api.meet.callback, { invalidRequest: inva
     const messageContent = meetCallbackController.formatMeetResponseMarkdown(payload, meetCode);
 
     // Get the Xyne Automatic bot user for posting the message (same as call summaries)
-    const botUser = await inMeetWorkspace(async () => await unifiedBotUserService.getBotByEmail('xyne-automatic@bot.xyne.ai', targetWorkspaceId));
+    const botUser = await findMeetCallbackBotUser(workspaceId, targetWorkspaceId);
     if (!botUser) {
       logger.error('[MeetCallbackController] Xyne Automatic bot not found');
       throw new ContractError(500, { error: 'Bot user not found', message: 'Xyne Automatic bot is not registered' });

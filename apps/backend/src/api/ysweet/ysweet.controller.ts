@@ -15,44 +15,15 @@ import type { CanvasMigratingMarker } from '@xyne/crypto/canvasBlob';
 import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
-import { DatabaseClient, readReplicaDb } from '@/database/client';
-import { superpositionClient } from '@/services/superpositionClient';
-import { inWorkspace } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
-import { db } from '@/database/client';
+import { DatabaseClient } from '@/database/client';
+import { validateYSweetAccess, validateYSweetAccessForNamedUser } from '@/bypassAcl/apiRouteServices';
+
 
 /**
  * Y-Sweet (controllers/ysweetController.ts and routes/ysweet.ts before): opening a canvas for the
  * browser (POST /api/canvas/open, /api/canvas/key), and the y-sweet server's own calls (`ysweet-token`
  * login): access re-validation (POST /internal/ysweet/validate, legacy POST /api/ysweet/validate).
  */
-
-/**
- * y-sweet polls this every ~10s per open connection, so it's read-heavy and
- * latency-tolerant (it's a revalidation, not a first-time access decision) —
- * route it to the read replica when available so it can't add load to the
- * primary as connection count scales, same pattern as analyticsRepository.
- */
-async function getValidateDbInstance() {
-  let useReadReplica = false;
-  try {
-    useReadReplica = await superpositionClient.getBooleanValue(
-      'ysweet_use_read_replica',
-      false,
-      {}
-    );
-  } catch (error) {
-    logger.error('[YSweet] Failed to read ysweet_use_read_replica flag, defaulting to primary DB:', error);
-  }
-  if (!useReadReplica) {
-    return DatabaseClient.getInstance();
-  }
-  if (readReplicaDb) {
-    return readReplicaDb;
-  }
-  logger.info('[YSweet] Read replica not available, using main database for validateAccess');
-  return DatabaseClient.getInstance();
-}
 
 const isDevelopment = config.env === 'development' || config.isTestEnv;
 
@@ -366,59 +337,7 @@ function keyError(error: unknown, op: string): ContractError {
   return new ContractError(500, { error: 'Failed to open canvas' });
 }
 
-/**
- * Called by the y-sweet server (not the browser) to re-validate that a
- * userId still has access to a docId before serving/mutating content or
- * upgrading a WebSocket connection. No session cookie is available here.
- * 200 `{ allowed: true }`, 403 `{ allowed: false }`.
- */
-export async function validateYSweetAccess(body: unknown): Promise<{ allowed: boolean }> {
-  try {
-    const { docId, userId, authorization } = body as Record<string, unknown>;
-
-    if (
-      !docId ||
-      typeof docId !== 'string' ||
-      !userId ||
-      typeof userId !== 'string' ||
-      (authorization !== 'full' && authorization !== 'read-only')
-    ) {
-      throw new ContractError(400, {
-        error: 'Invalid request',
-        message: "docId, userId are required strings and authorization must be 'full' or 'read-only'",
-      });
-    }
-
-    const authResult = await canvasAuthService.checkCanvasAccess(docId, userId, await getValidateDbInstance());
-
-    // The connection was issued at `authorization` level (full = edit,
-    // read-only = view). If the user's edit access was revoked since, a
-    // still-open full-access connection must be denied even though they
-    // may still have view access — checking `hasAccess` alone would let
-    // an editor downgraded to viewer keep writing.
-    const stillAllowed =
-      authorization === 'full' ? authResult.canEdit : authResult.hasAccess;
-
-    if (!authResult.canvas || !stillAllowed) {
-      logger.warn('[YSweet] validateAccess denied', {
-        userId,
-        docId,
-        authorization,
-        canEdit: authResult.canEdit,
-        canView: authResult.canView,
-        hasAccess: authResult.hasAccess,
-      });
-      // `{ allowed: false }` has no `error`: the 403 the reply cannot set, so the refusal carries it as it is.
-      throw new ContractError(403, { allowed: false } as unknown as ContractError['body']);
-    }
-
-    return { allowed: true };
-  } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('Error in validateAccess:', error);
-    throw new ContractError(500, { error: 'Failed to validate access' });
-  }
-}
+export { validateYSweetAccess };
 
 /** POST /api/canvas/open, session login: the canvas's Y-Sweet ticket and its CanvasContentKey. */
 export const canvasOpen = controller(
@@ -447,15 +366,5 @@ export const canvasContentKey = controller(api.canvas.key, async ({ body, user, 
 /** POST /api/ysweet/validate (legacy address of /internal/ysweet/validate), `ysweet-token` login. */
 export const ysweetValidateLegacy = controller(api.ysweet.validate, async ({ body }) => {
   // Y-Sweet asks for the user it names (its server token is the auth); run in that user's workspace.
-  const userId = (body as { userId?: unknown } | undefined)?.userId;
-  const workspaceId = typeof userId === 'string' && userId
-    ? await resolveWorkspaceIdFromModel(db, 'user', { id: userId }).catch(() => null)
-    : null;
-  return inWorkspace(
-    ['Canvas', 'User', 'Channel', 'ChannelParticipant'],
-    "ysweet validate: check the named user's access to a canvas, in their workspace",
-    typeof userId === 'string' && workspaceId ? { userId, workspaceId } : null,
-    async () => await validateYSweetAccess(body),
-  );
-}
-);
+  return validateYSweetAccessForNamedUser(body);
+});

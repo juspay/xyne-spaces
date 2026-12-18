@@ -1,6 +1,6 @@
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { db } from '@/database/client';
+import { findOrgMemberForLogin } from '@/bypassAcl/authServices';
 
 /**
  * GET /internal/org-members/check?email=:email (routes/internal.ts before), internal-service login.
@@ -22,17 +22,7 @@ export const orgMemberCheck = controller(internalApi.orgMembers.check, async ({ 
 
   let member;
   try {
-    member = await db.orgMember.findUnique({
-      where: { email },
-      select: {
-        memberId: true,
-        leftAt: true,
-        orgId: true,
-        organization: {
-          select: { name: true },
-        },
-      },
-    });
+    member = await findOrgMemberForLogin(email);
   } catch {
     throw new ContractError(503, { error: 'Service Unavailable' });
   }

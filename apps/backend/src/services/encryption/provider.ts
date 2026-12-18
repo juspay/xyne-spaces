@@ -18,6 +18,10 @@ import type {
   GenerateStorageKeyInput,
   MatchKeywordsInput,
   MatchTextInput,
+  ExtractFileInput,
+  ExtractFileResult,
+  CanvasIndexChunksInput,
+  CanvasIndexChunksResult,
   OpenFileChunksInput,
   OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
@@ -38,8 +42,6 @@ import type {
   RecordingStorageKey,
   SealCallStorageKeyInput,
   SealRecordingStorageKeyInput,
-  OpenClawUserEnvelopeInput,
-  OpenClawUserEnvelopeResult,
   OpenCanvasContentKeyResult,
   OpenCanvasContentKeyInput,
   GrantCanvasKeyToIngressInput,
@@ -157,10 +159,6 @@ const provider: EncryptionProvider = {
     return unsupported('transformResponse');
   },
 
-  async openClawUserEnvelope(_input: OpenClawUserEnvelopeInput): Promise<OpenClawUserEnvelopeResult> {
-    return unsupported('openClawUserEnvelope');
-  },
-
   async initializeOrg(_orgId: string): Promise<void> {
     if (!config.enc.orgProvisionEnabled) return;
     return unsupported('initializeOrg');
@@ -218,6 +216,14 @@ const provider: EncryptionProvider = {
 
   async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
     return unsupported('decryptFileChunks');
+  },
+
+  async extractFile(_input: ExtractFileInput): Promise<ExtractFileResult> {
+    return unsupported('extractFile');
+  },
+
+  async canvasIndexChunks(_input: CanvasIndexChunksInput): Promise<CanvasIndexChunksResult> {
+    return unsupported('canvasIndexChunks');
   },
 
 

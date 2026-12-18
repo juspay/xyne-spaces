@@ -7,8 +7,9 @@ import { SelectField } from "./ui/SelectField";
 import { Dialog } from "./ui/Dialog";
 import { TextField } from "./ui/TextField";
 import { useAuth } from "../../hooks/useAuth";
-import { LinkNumberPanel } from "./LinkNumberPanel";
-import { MessagingChannelsCard } from "./MessagingChannelsCard";
+// Disabled: WhatsApp is off.
+// import { LinkNumberPanel } from "./LinkNumberPanel";
+// import { MessagingChannelsCard } from "./MessagingChannelsCard";
 import { DevicesCard } from "./DevicesCard";
 import {
   listProviderCredentials,
@@ -148,6 +149,7 @@ export function SettingsPageV3() {
           {/* Both halves of "WhatsApp is mine", and both are per-user config:
               tell the org's business number who you are, or hand the agent your
               own number outright. */}
+          {/* Disabled: WhatsApp is off.
           {auth.status === "authenticated" && (
             <section className="rounded-xl border border-xyne-border-subtle bg-xyne-surface p-4">
               <h2 className="text-[13px] font-semibold text-xyne-fg-primary">Your WhatsApp number</h2>
@@ -161,6 +163,7 @@ export function SettingsPageV3() {
           )}
 
           {auth.status === "authenticated" && <MessagingChannelsCard userId={auth.user.id} scope="user" />}
+          */}
 
           {auth.status === "authenticated" && <DevicesCard userId={auth.user.id} />}
 

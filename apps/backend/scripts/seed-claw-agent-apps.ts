@@ -20,6 +20,7 @@ const CLAW_APP_PERMISSIONS = [
   'files:write',
   'im:write',
   'email:read',
+  'email:write',
 ];
 
 const AGENT_CHANNELS: Record<string, string[]> = {

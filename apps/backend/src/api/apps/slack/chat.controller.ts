@@ -32,15 +32,19 @@ type SlackWriteInput<B> = {
 	channel: SlackChannel;
 	/** Facts of `text` (Slack ids, rawLength). */
 	textFacts: FieldFacts | undefined;
+	/** Facts of `blocks` / `attachments`, sealed whole (Slack ids, handles, rawLength). */
+	partFacts?: { blocks?: FieldFacts; attachments?: FieldFacts };
 };
 
 /**
- * `msg_too_long` as before: the body's JSON over 10k characters, `text` counted by the length
- * measured from its plaintext (`rawLength`), since it is not readable here.
+ * `msg_too_long` as before: the body's JSON over 10k characters, `text`, `blocks` and
+ * `attachments` counted by the length measured from their plaintext (`rawLength`), since they
+ * are not readable here.
  */
-function isTooLong(body: object, textFacts: FieldFacts | undefined): boolean {
-	const rest = JSON.stringify({ ...body, text: undefined }).length;
-	return rest + (textFacts?.rawLength ?? 0) > XYNE_MESSAGE_CONTENT_MAX_LENGTH;
+function isTooLong(body: object, textFacts: FieldFacts | undefined, partFacts: SlackWriteInput<unknown>["partFacts"]): boolean {
+	const rest = JSON.stringify({ ...body, text: undefined, blocks: undefined, attachments: undefined }).length;
+	const unreadable = (textFacts?.rawLength ?? 0) + (partFacts?.blocks?.rawLength ?? 0) + (partFacts?.attachments?.rawLength ?? 0);
+	return rest + unreadable > XYNE_MESSAGE_CONTENT_MAX_LENGTH;
 }
 
 /** The conversation a Slack `thread_ts` (a message id) starts, if it is in `channelId`. */
@@ -64,8 +68,8 @@ function requireWorkspace(user: AuthenticatedUser | undefined): string {
 
 /** POST /apps/slack/chat.postMessage */
 export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof api.apps.slack.chatPostMessage>>) {
-	const { body, user, app, channel, textFacts } = input;
-	if (isTooLong(body, textFacts)) throw slackError("msg_too_long");
+	const { body, user, app, channel, textFacts, partFacts } = input;
+	if (isTooLong(body, textFacts, partFacts)) throw slackError("msg_too_long");
 
 	const userId = user?.id ?? "";
 	const appId = app?.appId ?? "";
@@ -79,6 +83,7 @@ export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof a
 			attachments: body.attachments,
 			mrkdwn: body.mrkdwn,
 			textFacts,
+			partFacts,
 			workspaceId,
 			resolveHandles: true,
 		});
@@ -105,8 +110,8 @@ export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof a
 
 /** POST /apps/slack/chat.postEphemeral */
 export async function postSlackEphemeral(input: SlackWriteInput<RouteBody<typeof api.apps.slack.chatPostEphemeral>>) {
-	const { body, user, app, channel, textFacts } = input;
-	if (isTooLong(body, textFacts)) throw slackError("msg_too_long");
+	const { body, user, app, channel, textFacts, partFacts } = input;
+	if (isTooLong(body, textFacts, partFacts)) throw slackError("msg_too_long");
 
 	const userId = user?.id ?? "";
 	const appId = app?.appId ?? "";
@@ -139,6 +144,7 @@ export async function postSlackEphemeral(input: SlackWriteInput<RouteBody<typeof
 					attachments: body.attachments,
 					mrkdwn: body.mrkdwn,
 					textFacts,
+					partFacts,
 					workspaceId,
 					ephemeral: capability,
 				}),
@@ -153,8 +159,8 @@ export async function postSlackEphemeral(input: SlackWriteInput<RouteBody<typeof
 
 /** POST /apps/slack/chat.update */
 export async function updateSlackMessage(input: SlackWriteInput<RouteBody<typeof api.apps.slack.chatUpdate>>) {
-	const { body, user, channel, textFacts } = input;
-	if (isTooLong(body, textFacts)) throw slackError("msg_too_long");
+	const { body, user, channel, textFacts, partFacts } = input;
+	if (isTooLong(body, textFacts, partFacts)) throw slackError("msg_too_long");
 
 	const userId = user?.id ?? "";
 	const channelId = channel.channelId;
@@ -174,6 +180,7 @@ export async function updateSlackMessage(input: SlackWriteInput<RouteBody<typeof
 			blocks: body.blocks,
 			attachments: body.attachments,
 			textFacts,
+			partFacts,
 			workspaceId: requireWorkspace(user),
 		});
 

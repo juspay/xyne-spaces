@@ -13,15 +13,17 @@ import { config } from '@/config/env';
 import '@/integrations';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import {
-  GMAIL_SOURCE_TYPES,
   isFailedPoll,
   isPollableSource,
   pollBackoffMs,
-  pollMailbox,
   POLL_CATCH_UP_OPTIONS,
   type PollDeps,
 } from '@/integrations/adapters/google/mailboxPoll';
-import { catchUpEmailSource } from '@/bypassAcl/emailFetchServices';
+import {
+  catchUpEmailSource,
+  findActiveGmailSourcesInEveryWorkspace,
+  pollGmailMailboxInWorkspace,
+} from '@/bypassAcl/emailFetchServices';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { GmailWatchProvider } from '@/pubsub/providers/GmailWatchProvider';
 import { MAILBOX_RUN_TIMEOUT_MS, runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
@@ -35,7 +37,7 @@ const TICK_JOB = 'tick';
 const MAILBOX_JOB = 'mailbox';
 const FAILURE_TTL_SECONDS = 60 * 60;
 
-type MailboxJobData = { sourceId: string };
+type MailboxJobData = { sourceId: string; workspaceId?: string };
 type FailureState = { failures: number; nextAt: number };
 
 const repo = new ExternalSourceRepository();
@@ -64,7 +66,7 @@ class GmailPollWorker {
       logger.error(`${TAG} job failed`, { jobName: job.name, jobId: job.id, error: error.message }),
     );
     void queue.process(TICK_JOB, 1, () => this.enqueueMailboxes(queue));
-    void queue.process(MAILBOX_JOB, pollConcurrency, job => this.poll((job.data as MailboxJobData).sourceId));
+    void queue.process(MAILBOX_JOB, pollConcurrency, job => this.poll(job.data as MailboxJobData));
 
     // Re-registered so a changed interval takes effect.
     for (const job of await queue.getRepeatableJobs()) {
@@ -77,27 +79,26 @@ class GmailPollWorker {
 
   private async enqueueMailboxes(queue: Bull.Queue): Promise<void> {
     if (this.stopping) return;
-    const sources = await repo.findAll({
-      sourceType: { in: GMAIL_SOURCE_TYPES },
-      isActive: true,
-    });
+    const sources = await findActiveGmailSourcesInEveryWorkspace();
     for (const source of sources) {
       if (!isPollableSource(source)) continue;
       await queue.add(
         MAILBOX_JOB,
-        { sourceId: source.id } satisfies MailboxJobData,
+        { sourceId: source.id, workspaceId: source.workspaceId } satisfies MailboxJobData,
         { jobId: `mailbox-${source.id}`, timeout: MAILBOX_RUN_TIMEOUT_MS },
       );
     }
   }
 
-  private async poll(sourceId: string): Promise<void> {
+  private async poll({ sourceId, workspaceId }: MailboxJobData): Promise<void> {
     if (this.stopping) return;
+    // Jobs queued before workspaceId was added carry none; the next tick re-queues them with it.
+    if (!workspaceId) return;
     const previous = await this.readFailures(sourceId);
     if (previous && Date.now() < previous.nextAt) return;
 
     const run = await runExclusiveMailboxSync(sourceId, shouldContinue =>
-      pollMailbox(sourceId, this.deps(() => !this.stopping && shouldContinue())),
+      pollGmailMailboxInWorkspace(workspaceId, sourceId, this.deps(() => !this.stopping && shouldContinue())),
     );
     if (!run.acquired) {
       logger.debug(`${TAG} mailbox is already being synced`, { sourceId });

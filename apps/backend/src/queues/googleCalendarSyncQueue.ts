@@ -14,46 +14,17 @@
  */
 
 import Bull from 'bull';
-import { AuthProvider } from '@xyne/shared';
 import { createHash } from 'crypto';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
-import { repositories } from '@/database/repositories';
-import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
+import { CALENDAR_INCREMENTAL_CONTINUATION_DELAY_MS } from '@/services/calendarSyncConfig';
 import {
-  reconcileAndStoreGoogleCalendarChanges,
-  reconcileGoogleCalendarCallLinks,
-  storeGoogleCalendarEventsAsCalls,
-} from '@/bypassAcl/workspace/calendarSync';
-import {
-  fetchGoogleEventsInRange,
-  fetchGoogleIncrementalChanges,
-  fetchAllGoogleEventsForBaseline,
-} from '@/services/googleCalendarApi';
-import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
-import {
-  CALENDAR_INCREMENTAL_CONTINUATION_DELAY_MS,
-  CALENDAR_SYNC_LOOKAHEAD_DAYS,
-  MAX_CALENDAR_EVENTS_PER_SYNC,
-} from '@/services/calendarSyncConfig';
-import { calendarSyncErrorMessage, isPermanentCalendarAuthError } from './calendarSyncErrorUtils';
-import { asService } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
-import { db } from '@/database/client';
+  runGoogleCalendarIncrementalSyncJob,
+  runGoogleCalendarManualSyncJob,
+  type GoogleCalendarSyncJobData as CalendarSyncJobData,
+} from '@/bypassAcl/queueServices';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][QUEUE]';
-
-type CalendarSyncJobData = {
-  sourceId?: string;
-  syncToken?: string;
-  pageToken?: string;
-};
-
-type GoogleIncrementalContinuation = {
-  sourceId: string;
-  syncToken: string;
-  pageToken: string;
-};
 
 type EnqueueIncrementalSyncOptions = {
   delayMs?: number;
@@ -87,242 +58,6 @@ async function clearDeadJobForReenqueue(queue: Bull.Queue, jobId: string): Promi
       error: err instanceof Error ? err.message : String(err),
     });
   }
-}
-
-/** Runs a sync job in its source's own workspace; a source that is gone runs unscoped and fails as before. */
-async function inSourceWorkspace<T>(jobData: CalendarSyncJobData, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = jobData.sourceId
-    ? await resolveWorkspaceIdFromModel(db, 'externalSource', { id: jobData.sourceId }).catch(() => null)
-    : null;
-  if (!workspaceId) return fn();
-  return asService(
-    ['ExternalSource', 'Call', 'CallParticipant', 'User'],
-    'google calendar sync: sync one calendar source, in its workspace',
-    'google-calendar-sync-queue',
-    workspaceId,
-    fn,
-  );
-}
-
-async function resolveSourceId(jobData: CalendarSyncJobData): Promise<string> {
-  if (jobData.sourceId) return jobData.sourceId;
-  throw new Error(
-    'Google calendar sync job missing sourceId; email-based calendar jobs are not supported'
-  );
-}
-
-async function performManualSync(sourceId: string): Promise<void> {
-  const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.GOOGLE);
-  if (!credentials) {
-    throw new Error(`No active Google calendar credentials found for source ${sourceId}`);
-  }
-
-  const userId = credentials.userId;
-  const user = await repositories.users.findById(userId);
-  if (!user) {
-    throw new Error(`User not found: ${userId}`);
-  }
-
-  logger.info(`${TAG} Manual sync for user ${user.email}`, { sourceId, userId });
-
-  const now = new Date();
-  const future = new Date(now);
-  future.setDate(future.getDate() + CALENDAR_SYNC_LOOKAHEAD_DAYS);
-
-  try {
-    const { events, truncated } = await fetchGoogleEventsInRange(
-      credentials.accessToken,
-      now,
-      future,
-      MAX_CALENDAR_EVENTS_PER_SYNC
-    );
-
-    const reconciledEvents = await reconcileGoogleCalendarCallLinks(
-      userId,
-      user.workspaceId,
-      events,
-      credentials,
-      user.email,
-    );
-
-    await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
-      isFullSync: true,
-      timeRange: { startsAfter: now, startsBefore: future },
-      skipCancelRemoved: truncated,
-    });
-
-    await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, undefined, true);
-
-    logger.info(`${TAG} Manual sync complete for user ${user.email}: ${events.length} event(s)`, {
-      sourceId,
-      userId,
-    });
-    if (truncated) {
-      logger.warn(`${TAG} Manual sync hit event cap for user ${user.email}`, { sourceId, userId });
-    }
-  } catch (err) {
-    const errorMessage = calendarSyncErrorMessage(err);
-    logger.error(`${TAG} Sync failed for source ${sourceId}: ${errorMessage}`);
-    if (isPermanentCalendarAuthError(err)) {
-      logger.error(`${TAG} Permanent auth failure, deactivating source ${sourceId}`);
-      await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, undefined, false);
-    } else {
-      logger.warn(`${TAG} Transient sync failure, keeping source active ${sourceId}`);
-    }
-    throw err;
-  }
-}
-
-async function performIncrementalSync(
-  sourceId: string,
-  jobData: CalendarSyncJobData
-): Promise<GoogleIncrementalContinuation | null> {
-  const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.GOOGLE);
-  if (!credentials) {
-    throw new Error(`No active Google calendar credentials found for source ${sourceId}`);
-  }
-
-  const userId = credentials.userId;
-  const user = await repositories.users.findById(userId);
-  if (!user) {
-    throw new Error(`User not found: ${userId}`);
-  }
-
-  const subscription = await repositories.externalSources.findById(sourceId);
-
-  if (!subscription?.lastSyncCursor) {
-    logger.info(`${TAG} No syncToken, establishing baseline for user ${user.email}`, {
-      sourceId,
-      userId,
-    });
-
-    const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-      credentials.accessToken,
-      MAX_CALENDAR_EVENTS_PER_SYNC
-    );
-
-    const reconciledEvents = await reconcileGoogleCalendarCallLinks(
-      userId,
-      user.workspaceId,
-      events,
-      credentials,
-      user.email,
-    );
-
-    await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
-      isFullSync: true,
-      skipCancelRemoved: truncated,
-    });
-    await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, nextSyncToken, true);
-
-    logger.info(`${TAG} Baseline established for user ${user.email}: ${events.length} event(s)`, {
-      sourceId,
-      userId,
-    });
-    if (truncated) {
-      logger.warn(`${TAG} Baseline sync hit event cap for user ${user.email}`, {
-        sourceId,
-        userId,
-      });
-    }
-    return null;
-  }
-
-  logger.info(`${TAG} Incremental sync for user ${user.email}`, { sourceId, userId });
-
-  try {
-    const syncToken = jobData.syncToken ?? subscription.lastSyncCursor;
-    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, syncToken, {
-      maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
-      pageToken: jobData.pageToken,
-    });
-
-    if (result.needsFullSync) {
-      logger.warn(`${TAG} syncToken expired, re-establishing baseline for user ${user.email}`, {
-        sourceId,
-        userId,
-      });
-
-      const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-        credentials.accessToken,
-        MAX_CALENDAR_EVENTS_PER_SYNC
-      );
-
-      const reconciledEvents = await reconcileGoogleCalendarCallLinks(
-        userId,
-        user.workspaceId,
-        events,
-        credentials,
-        user.email,
-      );
-
-      await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
-        isFullSync: true,
-        skipCancelRemoved: truncated,
-      });
-      await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, nextSyncToken, true);
-
-      logger.info(
-        `${TAG} Baseline re-established for user ${user.email}: ${events.length} event(s)`,
-        { sourceId, userId }
-      );
-      if (truncated) {
-        logger.warn(`${TAG} Baseline re-sync hit event cap for user ${user.email}`, {
-          sourceId,
-          userId,
-        });
-      }
-      return null;
-    }
-
-    await reconcileAndStoreGoogleCalendarChanges(userId, user.workspaceId, result.events, credentials, user.email);
-
-    if (result.nextPageToken) {
-      logger.warn(`${TAG} Incremental sync hit event cap, scheduling continuation`, {
-        sourceId,
-      });
-      return { sourceId, syncToken, pageToken: result.nextPageToken };
-    }
-
-    if (result.nextSyncToken) {
-      await GoogleCalendarWatchService.updateSyncStateBySourceId(
-        sourceId,
-        result.nextSyncToken,
-        true
-      );
-    }
-
-    logger.info(
-      `${TAG} Incremental sync complete for user ${user.email}: ${result.events.length} changed event(s)`,
-      { sourceId, userId }
-    );
-    return null;
-  } catch (err) {
-    if (isPermanentCalendarAuthError(err)) {
-      logger.error(`${TAG} Permanent auth failure, deactivating source ${sourceId}`, {
-        error: calendarSyncErrorMessage(err),
-      });
-      await GoogleCalendarWatchService.updateSyncStateBySourceId(
-        sourceId,
-        subscription?.lastSyncCursor,
-        false
-      );
-    } else {
-      logger.warn(`${TAG} Transient sync failure, keeping source active ${sourceId}`, {
-        error: calendarSyncErrorMessage(err),
-      });
-    }
-    throw err;
-  }
-}
-
-async function deactivateSourceOnPermanentAuthError(sourceId: string, err: unknown): Promise<void> {
-  if (!isPermanentCalendarAuthError(err)) return;
-
-  logger.error(`${TAG} Permanent auth failure, deactivating source ${sourceId}`, {
-    error: calendarSyncErrorMessage(err),
-  });
-  await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, undefined, false);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -372,26 +107,10 @@ class GoogleCalendarSyncQueue {
     const queue = await this.ensureQueue();
     if (this.processorRegistered) return;
 
-    queue.process('manual-sync', async (job) => await inSourceWorkspace(job.data as CalendarSyncJobData, async () => {
-      const sourceId = await resolveSourceId(job.data as CalendarSyncJobData);
-      try {
-        await performManualSync(sourceId);
-      } catch (err) {
-        await deactivateSourceOnPermanentAuthError(sourceId, err);
-        throw err;
-      }
-    }));
+    queue.process('manual-sync', async (job) => await runGoogleCalendarManualSyncJob(job.data as CalendarSyncJobData));
 
-    queue.process('incremental-sync', async (job) => await inSourceWorkspace(job.data as CalendarSyncJobData, async () => {
-      const jobData = job.data as CalendarSyncJobData;
-      const sourceId = await resolveSourceId(jobData);
-      let continuation: GoogleIncrementalContinuation | null;
-      try {
-        continuation = await performIncrementalSync(sourceId, jobData);
-      } catch (err) {
-        await deactivateSourceOnPermanentAuthError(sourceId, err);
-        throw err;
-      }
+    queue.process('incremental-sync', async (job) => {
+      const continuation = await runGoogleCalendarIncrementalSyncJob(job.data as CalendarSyncJobData);
       if (continuation) {
         const continuationId = continuationJobId(continuation.sourceId, continuation.pageToken);
         await clearDeadJobForReenqueue(queue, continuationId);
@@ -404,7 +123,7 @@ class GoogleCalendarSyncQueue {
           delay: CALENDAR_INCREMENTAL_CONTINUATION_DELAY_MS,
         });
       }
-    }));
+    });
 
     queue.on('failed', (job, err) => {
       logger.error(`${TAG} Sync job failed`, {

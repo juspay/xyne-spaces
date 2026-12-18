@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { UserStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { getEncryptionProvider } from '@/services/encryption';
+import { openedClawDoor } from '@/middleware/encryptedRoute';
 import { clawUserTokenClaims } from '@/services/clawUserToken';
 import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { logger } from '@/utils/logger';
@@ -10,20 +11,19 @@ import { logger } from '@/utils/logger';
 /**
  * Claw calling as a user. Every Claw route (`/<area>/claw/...` in the API table) is also served at
  * `/internal/claw/user/<area>/...`, by the same controller, with this login instead of the route's
- * own. Claw sends each call as one transit ciphertext encrypted to its pinned key (the encryption
- * service's `claw` lane) of `{ jwt, iat, payload }`:
- * - a call with a body sends `{ "envelope": "<ciphertext>" }` as its JSON body;
- * - a call without one (GET, multipart uploads) sends `{ jwt, iat }` in the CLAW_USER_ENVELOPE_HEADER
- *   header; its query and file parts are sent as they are (no contract encrypts them).
- * `jwt` names the user Claw acts as, `iat` when Claw made the call (ms since the epoch). The
- * encryption service opens the envelope with Claw's pinned key: only Claw's private key makes one
- * that opens, so an envelope that opens is Claw's call. The
- * contract's encrypted fields come back sealed for the Claw lane, so the backend never holds them
- * as plaintext, and the route's encryption steps turn them into workspace-DEK ciphertext.
+ * own. Claw calls like the dashboard: its JSON body is as sent, with the fields its `claw` manifest
+ * rule encrypts as transit ciphertext to its pinned key (the encryption service's `claw` lane).
+ * Every call (any method) carries a door in the CLAW_USER_DOOR_HEADER header: transit ciphertext to
+ * the same key of `{ jwt, iat, digest }`. `jwt` names the user Claw acts as, `iat` when Claw made
+ * the call (ms since the epoch), `digest` the base64url sha256 of `METHOD path\nbody` as sent.
+ * The call's one transform-request opens the door and turns the fields into workspace-DEK
+ * ciphertext (clawDoorTransform): only Claw's private key makes a door that opens, so one that
+ * opens is Claw's call. Its query is sent as it is. A body must be JSON: only its bytes are kept for
+ * the digest, so any other body (urlencoded, multipart) is refused.
  */
 
-/** Where a call without a body sends its envelope. */
-export const CLAW_USER_ENVELOPE_HEADER = 'x-xyne-claw-envelope';
+/** Where every Claw user call sends its door. */
+export const CLAW_USER_DOOR_HEADER = 'x-xyne-claw-envelope';
 
 /** Where the Claw user routes are served. */
 export const CLAW_USER_PREFIX = '/internal/claw/user';
@@ -44,39 +44,51 @@ function refuse(res: Response, reason: string, req: Request): void {
   res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
 }
 
-/**
- * The login of a Claw user route: has the encryption service open the envelope, refuses one older
- * than CLAW_USER_REQUEST_MAX_AGE_SECONDS, and loads the token's user with
- * the session login's checks. The answer is
- * encrypted for the Claw lane (`req.proxyClient`), as the route's encryption steps do for the proxy.
- */
-export function clawUserLogin(encryptFields: readonly string[]): RequestHandler {
-  return async function clawUserLoginMiddleware(req: Request, res: Response, next: NextFunction) {
-    try {
-      const header = req.headers[CLAW_USER_ENVELOPE_HEADER];
-      const fromHeader = typeof header === 'string' && header.length > 0 ? header : undefined;
-      const sent = req.body as { envelope?: unknown } | undefined;
-      const envelope = fromHeader ?? (typeof sent?.envelope === 'string' && sent.envelope ? sent.envelope : undefined);
-      if (!envelope) return refuse(res, 'no envelope', req);
+/** Whether the request carries a body (any length, or a chunked one). */
+function hasBody(req: Request): boolean {
+  return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length'] ?? 0) > 0;
+}
 
-      let opened: Awaited<ReturnType<ReturnType<typeof getEncryptionProvider>['openClawUserEnvelope']>>;
-      try {
-        // With API client encryption off the route takes plaintext, as transformRequest leaves it.
-        const fields = config.enc.apiClientEncryptionEnabled ? [...encryptFields] : [];
-        opened = await getEncryptionProvider().openClawUserEnvelope({ envelope, encryptFields: fields });
-      } catch (error) {
-        logger.warn('[claw-user] envelope could not be opened', { error: error instanceof Error ? error.message : String(error) });
-        return refuse(res, 'envelope not opened', req);
-      }
+/** A route's door step: transform-request with the call's door (clawDoorTransform). */
+type DoorTransform = (req: Request, res: Response, next: NextFunction, door: string) => Promise<void>;
+
+/** The digest Claw signs into the door: base64url sha256 of `METHOD path\nbody`, the body as sent ("" for none). */
+export function clawCallDigest(method: string, path: string, body: Buffer | undefined): string {
+  return createHash('sha256').update(`${method} ${path}\n`).update(body ?? Buffer.alloc(0)).digest('base64url');
+}
+
+/**
+ * The login of a Claw user route, two steps:
+ * 1. the door: one transform-request that opens it and transforms the body (`transform`). Needs
+ *    client and DB encryption on: nothing else opens a door.
+ * 2. the login: refuses a door older than CLAW_USER_REQUEST_MAX_AGE_SECONDS or whose digest is not
+ *    this call's (`rawBody`: the JSON body's bytes as received), verifies its token, and loads the
+ *    token's user with the session login's checks. The answer is encrypted for the Claw lane
+ *    (`req.proxyClient`), as the route's encryption steps do for the proxy.
+ */
+export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) => Buffer | undefined): RequestHandler[] {
+  const openDoor: RequestHandler = function clawUserDoorMiddleware(req, res, next) {
+    const header = req.headers[CLAW_USER_DOOR_HEADER];
+    const door = typeof header === 'string' && header.length > 0 ? header : undefined;
+    if (!door) return refuse(res, 'no door', req);
+    if (!config.enc.apiClientEncryptionEnabled || !config.enc.enableDbEncryption) return refuse(res, 'encryption off', req);
+    if (hasBody(req) && !req.is('application/json')) return refuse(res, 'body not JSON', req);
+    transform(req, res, next, door).catch(next);
+  };
+
+  const login: RequestHandler = async function clawUserLoginMiddleware(req, res, next) {
+    try {
+      const opened = openedClawDoor(res);
+      if (!opened) return refuse(res, 'door not opened', req);
 
       const now = Date.now();
       if (!Number.isFinite(opened.iat) || opened.iat > now + FUTURE_SKEW_MS || now - opened.iat > config.clawUser.requestMaxAgeSeconds * 1000) {
-        return refuse(res, 'envelope expired', req);
+        return refuse(res, 'door expired', req);
       }
-      // Claw's: the envelope opened with its pinned key; the token inside is checked here (signature, audience, issuer).
+      if (opened.digest !== clawCallDigest(req.method, req.originalUrl, rawBody(req))) return refuse(res, 'digest mismatch', req);
+      // Claw's: the door opened with its pinned key; the token inside is checked here (signature, audience, issuer).
       const claims = clawUserTokenClaims(opened.jwt);
       if (!claims) return refuse(res, 'token claims invalid', req);
-
       // The session login's checks (middleware/auth.ts).
       const [user, orgMember] = await Promise.all([
         db.user.findUnique({
@@ -103,12 +115,13 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
         memberId: claims.memberId,
         authProvider: user.authProvider,
       };
-      // The Claw key that opened the envelope: the call's later encryption steps (and its answer) name it.
+      // The Claw key that opened the door: the call's later encryption steps (and its answer) name it.
       req.proxyClient = { role: 'claw', version: opened.version };
-      if (!fromHeader) req.body = opened.body ?? {};
       next();
     } catch (error) {
       next(error);
     }
   };
+
+  return [openDoor, login];
 }

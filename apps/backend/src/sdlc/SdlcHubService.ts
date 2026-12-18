@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { createRepositoryTx, createChannelTx, addChannelRepositoriesTx, createArtifactFromClawTx, adoptCanvasAsArtifactTx, moveArtifactToHubKnowledgeTx, updateArtifactTitleOrLinksTx, writeArtifactContentTx, moveArtifactFromClawTx, createTrackFolderFromClawTx, createTrackTx, unlinkContextTx } from '@/bypassAcl/transactions/SdlcHubService';
+import { createRepositoryTx, createChannelTx, addChannelRepositoriesTx, createArtifactFromClawTx, moveArtifactToHubKnowledgeTx, updateArtifactTitleOrLinksTx, writeArtifactContentTx, moveArtifactFromClawTx, createTrackFolderFromClawTx, createTrackTx, unlinkContextTx } from '@/bypassAcl/transactions/SdlcHubService';
 
 import { Prisma } from '@prisma/client';
 import {
@@ -12,7 +12,6 @@ import {
   SDLC_TRACK_FLAT_RELATION,
   SDLC_STRUCTURAL_RELATIONS,
   sdlcRepoIds,
-  CanvasRole,
   ChannelRole,
   ChannelType,
   type AttachSdlcRepositoryInput,
@@ -637,7 +636,8 @@ export class SdlcHubService implements SdlcHub {
     });
     if (linked) input = { ...input, canvasId: linked.id };
     const isArtifact = await this.prisma.sdlcArtifact.findUnique({ where: { artifactId: input.canvasId }, select: { artifactId: true } });
-    if (!isArtifact) return this.adoptCanvasFromClaw(actor, input);
+    // Filing a personal canvas into a hub shares it with every member: only its owner, in Spaces.
+    if (!isArtifact) throw new AppError('This canvas is not in an SDLC hub. Filing a personal canvas into a hub shares it with every member, so its owner does that in Spaces', 403);
     const existing = await this.requireClawArtifact(actor, input.canvasId);
     const { channelId } = existing;
     const folder = input.folderId && input.folderId !== existing.folderId
@@ -668,70 +668,6 @@ export class SdlcHubService implements SdlcHub {
     }
     await moveArtifactFromClawTx(this, actor, channelId, { canvasId: input.canvasId, parentId, folderId: folder?.id }, toRoot);
     return { canvasId: input.canvasId, parentId, ...(folder ? { folderId: folder.id } : {}) };
-  }
-
-  /** Files the actor's own personal canvas into a track or Hub Knowledge; it becomes readable by every hub member. */
-  private async adoptCanvasFromClaw(
-    actor: SdlcActor,
-    input: MoveSdlcClawArtifactInput
-  ): Promise<{ canvasId: string; parentId?: string; folderId?: string }> {
-    if (!input.folderId) {
-      throw new AppError('This canvas is not an SDLC artifact yet. Pass artifactTypeId to file it into the hub', 400);
-    }
-    if (!input.adoptApproved) {
-      throw new AppError('Filing a personal canvas into a hub shares it with every member, so it needs the owner\'s approval. Ask them to do it from a chat run', 403);
-    }
-    const folder = await this.prisma.canvasFolder.findFirst({
-      where: { id: input.folderId, name: { not: SDLC_WIKI_FOLDER } },
-      select: { id: true, name: true, channelId: true },
-    });
-    if (!folder?.channelId) throw new AppError('Artifact type folder not found', 404);
-    const channelId = folder.channelId;
-    const channel = await this.requireChannelRole(actor, channelId, false);
-    if (!channel.projectId) throw new AppError('SDLC hub not found', 404);
-    const hubKnowledge = folder.name === SDLC_HUB_KNOWLEDGE_FOLDER;
-
-    let trackId: string | undefined;
-    let trackFolderId: string | undefined;
-    if (!hubKnowledge) {
-      if (!input.parentId) throw new AppError('parentId (a track or track folder) is required for this artifact type', 400);
-      trackId = (await resolveFolderTrackId(this.prisma, input.parentId)) ?? input.parentId;
-      if (!(await isTrackInChannel(this.prisma, trackId, channelId))) {
-        throw new AppError('SDLC track not found in this hub', 404);
-      }
-      trackFolderId = trackId === input.parentId ? undefined : input.parentId;
-    }
-
-    const canvas = await this.prisma.canvas.findFirst({
-      where: { id: input.canvasId, workspaceId: actor.workspaceId },
-      select: {
-        id: true,
-        title: true,
-        createdBy: true,
-        channelId: true,
-        projectId: true,
-        connectId: true,
-        docType: true,
-        isTemplate: true,
-        isArchived: true,
-        participants: { where: { userId: actor.userId, role: CanvasRole.OWNER }, select: { id: true } },
-      },
-    });
-    if (!canvas) throw new AppError('Canvas not found', 404);
-    if (canvas.createdBy !== actor.userId && canvas.participants.length === 0) {
-      throw new AppError('Only the canvas owner can file it into an SDLC hub', 403);
-    }
-    if (canvas.channelId || (canvas.projectId && canvas.projectId !== channel.projectId)) {
-      throw new AppError('This canvas already belongs to a channel or project. Only personal canvases can be filed into an SDLC hub', 409);
-    }
-    if (canvas.docType !== 'Canvas' || canvas.isTemplate || canvas.isArchived) {
-      throw new AppError('Only active, non-template canvases can be filed into an SDLC hub', 409);
-    }
-    if (hubKnowledge) await this.requireHubKnowledgeWrite(actor, channelId, folder.id, canvas.title);
-
-    await adoptCanvasAsArtifactTx(this, actor, canvas, channelId, folder.id, channel.projectId, trackId, trackFolderId);
-    this.enqueueCanvasIndexing(canvas.id, actor.workspaceId, actor.userId);
-    return { canvasId: input.canvasId, ...(input.parentId && !hubKnowledge ? { parentId: input.parentId } : {}), folderId: folder.id };
   }
 
   private async requireArtifactTypeFolder(channelId: string, folderId: string) {

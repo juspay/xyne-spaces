@@ -1,5 +1,7 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
 import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import type { ProcessingResult } from '@/services/fileProcessor/types';
+import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 
 export type EncryptedFieldConfig = EncryptedTableConfig;
 
@@ -315,12 +317,14 @@ export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
    * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), or Claw's data plane for a
-   * Claw agent's token that asks (claw/agentApps.ts).
+   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
+   * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
+   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
+   * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -421,6 +425,51 @@ export type FileChunksResult = {
   chunks: Buffer[];
 };
 
+/** A stored file for `extractFile`: its bytes as stored, its name as the database holds it. */
+export type ExtractFileInput = {
+  workspaceId: string;
+  /** A storage container, or an older object's bytes (decrypted by GCS, or never encrypted). */
+  bytes: Buffer;
+  /** Workspace-DEK ciphertext or plaintext. */
+  fileName: string;
+  mimeType: string;
+  /**
+   * `text`: chunk as plain text (TextStrategy) instead of running the file processor; `canvas`: the bytes are a canvas's
+   * Y-Sweet state, chunked as canvases are indexed.
+   */
+  profile?: 'text' | 'canvas';
+};
+
+/**
+ * The file processor's result (`ProcessingResult`) with every chunk, image chunk and the outline
+ * encrypted under the workspace's key; `size` is the plaintext's byte length.
+ */
+export type ExtractFileResult = Omit<ProcessingResult, 'chunks' | 'image_chunks' | 'documentOutline'> & {
+  chunks: string[];
+  image_chunks?: string[];
+  documentOutline?: string;
+  size: number;
+};
+
+/**
+ * A keyed canvas for the search index (`canvas/index-chunks`): the encryption service opens its content with the
+ * canvas key and has the transformer chunk the markdown, so neither the indexer nor the Vespa gateway needs the key.
+ */
+export type CanvasIndexChunksInput = {
+  workspaceId: string;
+  canvasId: string;
+  /** The canvas content as stored, sealed under the canvas key. */
+  content: CanvasBlob;
+  /** The Vespa gateway's pinned key, which `chunks` are sealed to. */
+  proxyClient: { role: 'vespa-gateway'; version: number };
+};
+
+/** The same chunks twice: sealed to the Vespa gateway (it hashes and embeds them), and under the canvas key (`chunks_enc`). */
+export type CanvasIndexChunksResult = {
+  chunks: string[];
+  sealedChunks: string[];
+};
+
 export type TransformRequestInput<T> = TransitCaller & {
   body: T;
   /**
@@ -440,10 +489,31 @@ export type TransformRequestInput<T> = TransitCaller & {
   /** Owner of the row the request writes: the workspace whose DEK its fields go under. */
   entityId?: string;
   entityType?: string;
+  /**
+   * A Claw call as a user: its `x-xyne-claw-envelope` header, transit ciphertext to the pinned
+   * Claw key of `{ jwt, iat, digest }`. Sent with no caller: the provider names the Claw lane
+   * (Claw's latest key, which the door names). The fields go under the workspace its JWT names
+   * (no `entityId`), and the opened door comes back (ClawDoor).
+   */
+  door?: string;
+};
+
+/** A Claw call's door, opened by the encryption service: only Claw's key makes one that opens. */
+export type ClawDoor = {
+  /** The user Claw acts as, as Claw sent it (verify it: clawUserTokenClaims). */
+  jwt: string;
+  /** When Claw made the call (ms since the epoch). */
+  iat: number;
+  /** base64url sha256 of `METHOD path\nbody` as Claw sent them. */
+  digest: string;
+  /** The pinned Claw key version: the call's answer is encrypted to it. */
+  version: number;
 };
 
 export type TransformRequestResult<T> = {
   body: T;
+  /** The opened door of a Claw call (TransformRequestInput.door). */
+  door?: ClawDoor;
   /**
    * Facts extracted from the plaintext of the contract's source fields, per field, as the
    * contract's `sourceToDerived` asks (`contractDerived`), so the backend acts on them without
@@ -500,27 +570,6 @@ export type ComposeInput = {
 
 /** Per item: the built value encrypted under the entity's key, or `unchanged` when it equals `current`. */
 export type ComposeItemResult = { unchanged: true } | { unchanged: false; value: string };
-
-/**
- * A call Claw makes as a user (/internal/claw/user/...), opened by the encryption service: one
- * transit ciphertext to the pinned Claw key of `{ jwt, iat, payload? }`.
- */
-export type OpenClawUserEnvelopeInput = {
-  envelope: string;
-  /** The route contract's encrypted top-level fields: sealed again for the Claw lane, never returned as plaintext. */
-  encryptFields?: string[];
-};
-
-export type OpenClawUserEnvelopeResult = {
-  /** As Claw sent it: the envelope opened with the pinned Claw key, so it is Claw's. */
-  jwt: string;
-  /** When Claw made the request (ms since the epoch). */
-  iat: number;
-  /** The payload; its encrypted fields are Claw-lane transit ciphertext for transformRequest. */
-  body: unknown;
-  /** The version of the pinned Claw key that opened it (Claw's latest): the call's later encryption steps name it. */
-  version: number;
-};
 
 export type TransitEncryptResult<T> = {
   body: T;
@@ -596,6 +645,16 @@ export interface EncryptionProvider {
    * then send and receive files as plaintext). The encryption service refuses it otherwise.
    */
   decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
+
+  /**
+   * A stored file's text for the search index, extracted next to its plaintext: the encryption
+   * service opens the file and its name, the transformer extracts the text, and the chunks come
+   * back encrypted, so the indexer never reads them.
+   */
+  extractFile(input: ExtractFileInput): Promise<ExtractFileResult>;
+
+  /** A keyed canvas's search chunks, sealed to the Vespa gateway and under the canvas key (see CanvasIndexChunksInput). */
+  canvasIndexChunks(input: CanvasIndexChunksInput): Promise<CanvasIndexChunksResult>;
   /**
    * The manifest for a client, encrypted with its transit key, as a string to send as is.
    * `null` when there is no manifest (404).
@@ -644,8 +703,6 @@ export interface EncryptionProvider {
    * the backend never sees the plaintext.
    */
   transformResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
-  /** Opens a Claw user call's envelope (see OpenClawUserEnvelopeInput). */
-  openClawUserEnvelope(input: OpenClawUserEnvelopeInput): Promise<OpenClawUserEnvelopeResult>;
   /**
    * A random key for `(keyType, keyValue)`, wrapped. Created on the first request and the
    * same for every later one.

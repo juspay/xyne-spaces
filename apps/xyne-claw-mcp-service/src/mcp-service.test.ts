@@ -313,7 +313,7 @@ describe("Spaces dispatches", () => {
   const claw = { iss: "xyne-claw-auth", kid: "claw-1" };
   const d = MCP_SERVICE_PATHS.dispatch;
   const BODY = { k: 0, method: "POST", path: "/api/tickets/claw", digest: "dg", status: 200, answer: {} };
-  const SPACES = { round: 2, lane: "1", opened: {}, sealed: { "1": { digest: "dg", envelope: "env" } }, record: { gets: [], bodies: [BODY], host: [] } };
+  const SPACES = { round: 2, lane: "1", opened: {}, sealed: { "bodies 1": { digest: "dg", door: "door", body: "{}" } }, record: { gets: [], bodies: [BODY], host: [] } };
   const spacesBody = (extra: Record<string, unknown> = {}, serverType = "xyne-spaces") => ({
     session: { key: "u20:xyne-spaces", serverType, fingerprint: "" },
     connector: { serverType, credentials: { inline: { url: "http://127.0.0.1:9", token: "t" } } },
@@ -332,7 +332,8 @@ describe("Spaces dispatches", () => {
     ["a call record from claw-auth", claw, spacesBody({ spaces: SPACES }), 400],
     ["a data plane call without a record", dp, spacesBody(), 400],
     ["a malformed record", dp, spacesBody({ spaces: { ...SPACES, sealed: { first: "x" } } }), 400],
-    ["a sealed envelope without its digest", dp, spacesBody({ spaces: { ...SPACES, sealed: { "1": "env" } } }), 400],
+    ["a sealed call without its door", dp, spacesBody({ spaces: { ...SPACES, sealed: { "bodies 1": { digest: "dg" } } } }), 400],
+    ["a sealed call under another id", dp, spacesBody({ spaces: { ...SPACES, sealed: { "1": { digest: "dg", door: "door" } } } }), 400],
     ["a body entry without its digest", dp, spacesBody({ spaces: { ...SPACES, record: { ...SPACES.record, bodies: [{ ...BODY, digest: undefined }] } } }), 400],
     ["a record for another server type", dp, { ...dispatchBody("u21:echo", "s", {}), spaces: SPACES }, 400],
   ])("refuses %s", async (_name, caller, value, status) => {

@@ -19,6 +19,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { File, Paths } from 'expo-file-system';
 import { useZero } from './useZero';
 import { mutators } from '@/src/zero/mutators';
+import { sanitizeAttachmentFilename } from '@xyne/shared';
 import { API_BASE_URL } from '@/src/config';
 import { mtlsMultipartUpload } from '@/src/utils/mtlsFileUpload';
 import { mtlsFetch } from '@/src/utils/mtlsHttpClient';
@@ -292,7 +293,8 @@ export function useDraftAttachments() {
       // Prepare attachments array for mutator (matching dashboard's attachmentsData)
       const attachmentsData = processedAttachments.map(attachment => ({
         attachmentId: attachment.attachmentId,
-        originalFilename: attachment.originalFilename,
+        // Cleaned here: the name is sent encrypted, so the server stores it as it is.
+        originalFilename: sanitizeAttachmentFilename(attachment.originalFilename),
         mimetype: attachment.mimetype,
         size: attachment.size,
         ...(attachment.width !== undefined && { width: attachment.width }),

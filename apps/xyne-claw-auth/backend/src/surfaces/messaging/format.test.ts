@@ -76,6 +76,14 @@ describe("stripCitationMarkup", () => {
     expect(stripCitationMarkup(text)).toBe("Answer\n\n**Sources**\n- Leave policy: https://s/x\n- Doc two: https://s/y");
   });
 
+  it("handles several blocks and leaves an unclosed one as text", () => {
+    expect(stripCitationMarkup("A<CITATION>[One](https://s/1)</citation> B<citation>\n[Two](https://s/2)\n</citation>")).toBe(
+      "A**Sources**\n- One: https://s/1 B**Sources**\n- Two: https://s/2",
+    );
+    const unclosed = "x<citation>a".repeat(20000);
+    expect(stripCitationMarkup(unclosed)).toBe(unclosed);
+  });
+
   it("leaves code and ordinary brackets alone", () => {
     expect(stripCitationMarkup("```\nconst t = \"[clf-x#1]\";\n```\nafter [clf-x#2]")).toBe("```\nconst t = \"[clf-x#1]\";\n```\nafter");
     expect(stripCitationMarkup("see notes [1] or mail clf@x.com")).toBe("see notes [1] or mail clf@x.com");

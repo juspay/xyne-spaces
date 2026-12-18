@@ -5,7 +5,7 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { syncBotUsersInEveryWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { CommonDatabaseClient } from '@/database/commonClient';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
@@ -34,7 +34,7 @@ import { tagGenerationPipeline } from '@/tags/pipeline';
 import { initializeAutomations } from '@/automations';
 // Disabled (LLM)
 import { initializeBotRegistry } from '@/bots/registry';
-import { unifiedBotUserService, botCatalog } from '@/bots/unified/index.js';
+import { botCatalog } from '@/bots/unified/index.js';
 // Disabled (LLM)
 // import { modelSyncQueue } from '@/queues/modelSyncQueue';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
@@ -404,12 +404,7 @@ export class App {
 
     // Sync bots for all existing workspaces, each inside its own workspace scope (service actor).
     // A workspace that fails is logged and skipped.
-    await forEachWorkspace(
-      ['User', 'OrgMember'],
-      'startup: sync the code-defined bot users into each workspace',
-      'bot-user-sync',
-      async (workspaceId) => await unifiedBotUserService.syncAllBotUsers(workspaceId),
-    );
+    await syncBotUsersInEveryWorkspaceData();
     botCatalog.markInitialized();
     logger.info(`Unified bot framework initialized with ${botCatalog.count} bot(s)`);
 
