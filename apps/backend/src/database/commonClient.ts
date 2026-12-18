@@ -2,7 +2,7 @@ import { PrismaClient as CommonPrismaClient } from '../../prisma-common/generate
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { withRetry } from '@/utils/retry';
-import { installPrismaRetryMiddleware } from './retryMiddleware';
+import { withPrismaRetry } from './retryMiddleware';
 import { pingDatabase } from '@/bypassAcl/healthServices';
 
 /**
@@ -40,7 +40,7 @@ export class CommonDatabaseClient {
     }
 
     if (!CommonDatabaseClient.instance) {
-      CommonDatabaseClient.instance = new CommonPrismaClient({
+      const client = new CommonPrismaClient({
         log: [
           { emit: 'event' as const, level: 'error' as const },
           { emit: 'event' as const, level: 'warn' as const },
@@ -53,15 +53,16 @@ export class CommonDatabaseClient {
         },
       });
 
-      installPrismaRetryMiddleware(CommonDatabaseClient.instance, 'prisma.common');
-
-      (CommonDatabaseClient.instance as any).$on('error', (e: any) => {
+      // $on before the retry extension: an extended client has no $on.
+      (client as any).$on('error', (e: any) => {
         logger.error('Common database error:', e);
       });
 
-      (CommonDatabaseClient.instance as any).$on('warn', (e: any) => {
+      (client as any).$on('warn', (e: any) => {
         logger.warn('Common database warning:', e.message);
       });
+
+      CommonDatabaseClient.instance = withPrismaRetry(client, 'prisma.common');
     }
 
     return CommonDatabaseClient.instance;
