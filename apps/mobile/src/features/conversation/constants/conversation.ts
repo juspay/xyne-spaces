@@ -131,6 +131,13 @@ const DIVIDER_LINE_HEIGHT = TEXT_STEPS['body-sm'].lineHeight;
 export const DIVIDER_PADDING_TOP = 21;
 export const DIVIDER_PADDING_BOTTOM = 21;
 export const DIVIDER_HEIGHT = DIVIDER_PADDING_TOP + DIVIDER_LINE_HEIGHT + DIVIDER_PADDING_BOTTOM;
+/** The date's hairlines, as in Discord: 12 clear of the words, ending at the messages' 16 edge. */
+export const DATE_RULE_GAP = 12;
+export const DATE_RULE_THICKNESS = 1;
+/** The "NEW" tag that ends the unread line: accent fill, 4 corners, 6 / 1 padding. */
+export const NEW_TAG_RADIUS = 4;
+export const NEW_TAG_PADDING_X = 6;
+export const NEW_TAG_PADDING_Y = 1;
 /**
  * The date that floats over the list while it scrolls: the
  * divider's words on a raised chip, outlined and shadowed like the thread

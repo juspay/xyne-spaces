@@ -232,6 +232,8 @@ function FlatMessageLayout({
   const replyCount = parentMessage ? 0 : (paintRow.replyPreview?.count ?? paintRow.replyCount);
   const showThread = !!onThreadPress && replyCount > 0 && !isDeleted;
   const hasWords = paintRow.body.markdown.trim().length > 0;
+  // "(edited)" sits under the words when there are any; otherwise it stays beside the time.
+  const editedUnderWords = hasWords && !plan;
   const isForward = summary?.msgType === MessageType.FORWARDED;
   // A Flow message's fold shows its markdown and its unfolded card the Flow
   // renderer, so it keeps the shared body throughout, as `Content` reads it.
@@ -361,37 +363,49 @@ function FlatMessageLayout({
         timeLabel={timeLabel}
         textClass={MESSAGE_META_TEXT_CLASS}
       />
-      {isDeleted ? null : <MessageMarks />}
+      {isDeleted ? null : <MessageMarks showEdited={!editedUnderWords} />}
     </View>
   );
   const words = (
     <SmartLinkHoldContext.Provider value={onLongPress}>
-      <ContinuationMarksRow isContinuation={isContinuation} hasWords={hasWords}>
+      <ContinuationMarksRow
+        isContinuation={isContinuation}
+        hasWords={hasWords}
+        showEdited={!editedUnderWords}
+      >
         {plan ? (
           // An agent's plan is drawn as its own card in place of the words.
           <View className='mt-1'>
             <AgentPlanCard key={paintRow.messageId} plan={plan} />
           </View>
         ) : (
-          <View style={{ marginBottom: hasWords ? -CONTENT_INNER_MARGIN - guardLift : 0 }}>
-            {drawsRich ? (
-              <ConversationComposer.Content
-                lineHeight={MESSAGE_BODY_LINE_HEIGHT}
-                presentation={presentation}
-                codeBlockStyle={framedCodeBlock}
-                {...(hasFlowJson ? {} : { markdownBody: ConversationMarkdownBody })}
-              />
-            ) : hasWords ? (
-              <PaintPreviewText
-                key={paintRow.conversationId}
-                row={paintRow}
-                className='mb-2.5'
-                hydrateInlineEmoji={hydrateInlineEmoji}
-                lineHeight={MESSAGE_BODY_LINE_HEIGHT}
-                presentation={presentation}
-                isExpanded={isContentExpanded}
-                onExpand={onContentExpanded}
-              />
+          <View>
+            <View style={{ marginBottom: hasWords ? -CONTENT_INNER_MARGIN - guardLift : 0 }}>
+              {drawsRich ? (
+                <ConversationComposer.Content
+                  lineHeight={MESSAGE_BODY_LINE_HEIGHT}
+                  presentation={presentation}
+                  codeBlockStyle={framedCodeBlock}
+                  {...(hasFlowJson ? {} : { markdownBody: ConversationMarkdownBody })}
+                />
+              ) : hasWords ? (
+                <PaintPreviewText
+                  key={paintRow.conversationId}
+                  row={paintRow}
+                  className='mb-2.5'
+                  hydrateInlineEmoji={hydrateInlineEmoji}
+                  lineHeight={MESSAGE_BODY_LINE_HEIGHT}
+                  presentation={presentation}
+                  isExpanded={isContentExpanded}
+                  onExpand={onContentExpanded}
+                />
+              ) : null}
+            </View>
+            {editedUnderWords ? (
+              // At the bottom right of the words, whichever renderer drew them.
+              <View className='items-end'>
+                <EditedMark />
+              </View>
             ) : null}
           </View>
         )}
@@ -528,7 +542,7 @@ function FlatMessageLayout({
   );
 }
 
-/** "(edited)" in the header's quiet text, for the same messages the shared mark covers. */
+/** "(edited)" in the quiet meta text, for the same messages the shared mark covers. */
 function EditedMark(): ReactElement | null {
   const { summary, kind } = useConversationComposer();
   if (kind !== 'CURRENT_USER' && kind !== 'OTHER_USER') return null;
@@ -541,14 +555,14 @@ function EditedMark(): ReactElement | null {
  * only when they draw, by their own conditions, so a plain row runs none of
  * their hooks.
  */
-function MessageMarks(): ReactElement {
+function MessageMarks({ showEdited }: { showEdited: boolean }): ReactElement {
   const { summary, item } = useConversationComposer();
   const { isEntityBookmarked } = useUserBookmarks();
   const messageId = summary?.messageId ?? item.initialMessageId ?? '';
   const isBookmarked = !!messageId && !!isEntityBookmarked(messageId, BookmarkEntityType.MESSAGE);
   return (
     <>
-      <EditedMark />
+      {showEdited ? <EditedMark /> : null}
       {isBookmarked ? <ConversationComposer.Bookmarked /> : null}
       {item.pinned ? <ConversationComposer.Pinned /> : null}
     </>
@@ -563,10 +577,12 @@ function MessageMarks(): ReactElement {
 function ContinuationMarksRow({
   isContinuation,
   hasWords,
+  showEdited,
   children,
 }: {
   isContinuation: boolean;
   hasWords: boolean;
+  showEdited: boolean;
   children: ReactElement;
 }): ReactElement {
   if (!isContinuation) return children;
@@ -574,7 +590,7 @@ function ContinuationMarksRow({
     <View className='flex-row' style={MARKS_STYLE}>
       <View className='min-w-0 flex-1'>{children}</View>
       <View className='flex-row items-center' style={hasWords ? MARKS_ON_LINE_STYLE : MARKS_STYLE}>
-        <MessageMarks />
+        <MessageMarks showEdited={showEdited} />
       </View>
     </View>
   );

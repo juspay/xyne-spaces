@@ -4,17 +4,23 @@ import { Text, View, type LayoutChangeEvent } from 'react-native';
 import type { DatePillProps } from '@/src/components/chat/date-pill';
 
 import {
+  MESSAGE_PADDING_X,
   REPLY_RULE_INSET_X,
   REPLY_RULE_MARGIN_Y,
   REPLY_RULE_THICKNESS,
 } from '../constants/message-rows';
 import {
+  DATE_RULE_GAP,
+  DATE_RULE_THICKNESS,
   DIVIDER_HEIGHT,
   DIVIDER_PADDING_BOTTOM,
   DIVIDER_PADDING_TOP,
   FLOATING_DATE_INSET_TOP,
   FLOATING_DATE_PADDING_X,
   FLOATING_DATE_PADDING_Y,
+  NEW_TAG_PADDING_X,
+  NEW_TAG_PADDING_Y,
+  NEW_TAG_RADIUS,
   THREAD_LIST_INSET,
 } from '../constants/conversation';
 import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
@@ -23,6 +29,19 @@ const DIVIDER_STYLE = {
   height: DIVIDER_HEIGHT,
   paddingTop: DIVIDER_PADDING_TOP,
   paddingBottom: DIVIDER_PADDING_BOTTOM,
+} as const;
+
+const DATE_ROW_STYLE = {
+  ...DIVIDER_STYLE,
+  paddingHorizontal: MESSAGE_PADDING_X,
+  gap: DATE_RULE_GAP,
+} as const;
+const DATE_RULE_STYLE = { height: DATE_RULE_THICKNESS } as const;
+const NEW_ROW_STYLE = { ...DIVIDER_STYLE, paddingHorizontal: MESSAGE_PADDING_X } as const;
+const NEW_TAG_STYLE = {
+  borderRadius: NEW_TAG_RADIUS,
+  paddingHorizontal: NEW_TAG_PADDING_X,
+  paddingVertical: NEW_TAG_PADDING_Y,
 } as const;
 
 const FLOATING_DATE_ROW_STYLE = { paddingTop: FLOATING_DATE_INSET_TOP } as const;
@@ -37,16 +56,19 @@ const REPLY_RULE_STYLE = {
   marginHorizontal: REPLY_RULE_INSET_X - THREAD_LIST_INSET,
 } as const;
 
-/** "New": where unread messages start. */
+/** Where unread messages start: an accent line with a "NEW" tag at its right end, as in Discord. */
 export function UnreadDivider(): ReactElement {
   return (
-    <View className='items-center' style={DIVIDER_STYLE}>
-      <Text
-        className='text-body-sm font-spaces-medium text-spaces-accent'
-        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
-      >
-        New
-      </Text>
+    <View className='flex-row items-center' style={NEW_ROW_STYLE}>
+      <View className='flex-1 bg-spaces-accent' style={DATE_RULE_STYLE} />
+      <View className='bg-spaces-accent' style={NEW_TAG_STYLE}>
+        <Text
+          className='text-body-2xs font-spaces-bold text-spaces-accent-foreground'
+          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+        >
+          NEW
+        </Text>
+      </View>
     </View>
   );
 }
@@ -70,17 +92,22 @@ function useLayoutReport(onLayout: DatePillProps['onLayout']): (event: LayoutCha
   );
 }
 
-/** The day a run of messages was sent. Its row is a fixed height the list counts on. */
+/**
+ * The day a run of messages was sent, between two hairlines. Its row is a fixed
+ * height the list counts on.
+ */
 export const DateRow = memo(function DateRow({ dateText, onLayout }: DatePillProps): ReactElement {
   const handleLayout = useLayoutReport(onLayout);
   return (
     <View
       collapsable={false}
-      className='items-center'
-      style={DIVIDER_STYLE}
+      className='flex-row items-center'
+      style={DATE_ROW_STYLE}
       onLayout={handleLayout}
     >
+      <View className='flex-1 bg-spaces-border' style={DATE_RULE_STYLE} />
       <DateLabel dateText={dateText} />
+      <View className='flex-1 bg-spaces-border' style={DATE_RULE_STYLE} />
     </View>
   );
 });
