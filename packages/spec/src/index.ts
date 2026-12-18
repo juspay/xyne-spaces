@@ -33,7 +33,7 @@ export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './core
 export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts, SubjectPriority, TelephonyCallState } from './core/extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './core/define.js';
 // Paths into a request body, as REQUEST and MUTATOR manifest rules name them ("a.b.d", "items[].id").
-export { copyAtPath, coversPath, forEachLeaf, formatRequestPath, mapAtPath, mapAtPathAsync, parseRequestPath, requestPathsOf } from './core/request-paths.js';
+export { copyAtPath, coversPath, forEachLeaf, formatRequestPath, indexedPath, mapAtPath, mapAtPathAsync, parseRequestPath, requestPathsOf } from './core/request-paths.js';
 export type { RequestFieldPath, RequestPaths } from './core/request-paths.js';
 export { UnreadableString, UnreadableStringMisuse, hasText, redactUnreadable, unreadableString } from './core/unreadable-string.js';
 // The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).

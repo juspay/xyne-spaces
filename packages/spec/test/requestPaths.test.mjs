@@ -11,6 +11,7 @@ import {
   mutatorContracts,
   parseRequestPath,
   formatRequestPath,
+  indexedPath,
   requestPathsOf,
   routeSpecProblems,
   unreadableString,
@@ -78,4 +79,27 @@ test('copyAtPath puts back the values as sent, element by element', () => {
   const sent = { items: [{ id: '1', text: 'sent-1' }, { id: '2', text: 'sent-2' }] };
   assert.deepEqual(copyAtPath(parsed, sent, ['items', '[]', 'text']), sent);
   assert.equal(parsed.items[0].text, 'parsed');
+});
+
+test('a union of objects is named field by field; a field unreadable in one option and plaintext in another is refused', () => {
+  const ok = z.object({
+    values: z.array(z.discriminatedUnion('op', [
+      z.object({ op: z.literal('create'), id: z.string(), textValue: unreadableString().optional() }),
+      z.object({ op: z.literal('update'), valueId: z.string(), textValue: unreadableString().optional() }),
+    ])),
+  });
+  assert.deepEqual(requestPathsOf(ok), { unreadable: ['values[].textValue'], plaintext: ['values[].id', 'values[].op', 'values[].valueId'], problems: [] });
+  const clash = z.object({ v: z.union([z.object({ t: unreadableString() }), z.object({ t: z.string() })]) });
+  assert.equal(requestPathsOf(clash).problems.length, 1);
+});
+
+test('a nested unreadable field may have facts, filed per element under its indexed path', () => {
+  const contract = defineRequestContract({
+    schema: z.object({ values: z.array(z.object({ textValue: unreadableString().optional() })) }),
+    sourceToDerived: { 'values[].textValue': {} },
+  });
+  assert.deepEqual(Object.keys(contract.sourceToDerived), ['values[].textValue']);
+  assert.equal(indexedPath('values[].textValue', [2]), 'values[2].textValue');
+  assert.equal(indexedPath('a[].b[].c', [1, 0]), 'a[1].b[0].c');
+  assert.throws(() => defineRequestContract({ schema: z.object({ x: z.string() }), sourceToDerived: { x: {} } }), /not unreadableString/);
 });

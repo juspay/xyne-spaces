@@ -58,7 +58,10 @@ export function currentRouteLabel(): string {
 
 /** The fields of `derived` with at least one fact: what facts were derived from. */
 export function fieldsWithFacts(derived: DerivedFacts | undefined): string[] {
-  return Object.entries(derived?.fields ?? {}).flatMap(([field, facts]) => (Object.keys(facts).length > 0 ? [field] : []));
+  // A nested field's facts are filed per element (`values[0].textValue`); counted under its path.
+  return Object.entries(derived?.fields ?? {}).flatMap(([field, facts]) =>
+    Object.keys(facts).length > 0 ? [field.replace(/\[\d+\]/g, '[]')] : [],
+  );
 }
 
 /** Adds one per entry of `columns`, labelled with its column. */

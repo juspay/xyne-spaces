@@ -124,7 +124,10 @@ const mutationDerivedContext = new AsyncLocalStorage<DerivedFacts | undefined>()
 
 /** The arg fields `derived` has facts for. */
 function fieldsWithFacts(derived: DerivedFacts | undefined): string[] {
-  return Object.entries(derived?.fields ?? {}).flatMap(([field, facts]) => (Object.keys(facts).length > 0 ? [field] : []));
+  // A nested field's facts are filed per element (`values[0].textValue`); counted under its path.
+  return Object.entries(derived?.fields ?? {}).flatMap(([field, facts]) =>
+    Object.keys(facts).length > 0 ? [field.replace(/\[\d+\]/g, '[]')] : [],
+  );
 }
 
 /** Logs that a mutation got its derived facts and where they came from. */

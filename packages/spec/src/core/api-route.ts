@@ -258,10 +258,11 @@ export function routeSpecProblems(spec: { method: string; path: string; body?: u
   if (/^\/api(\/|$)/.test(spec.path)) problems.push(`path ${spec.path} must not start with /api (the mount adds it)`);
   if (/[*?+()]/.test(spec.path)) problems.push(`path ${spec.path} may use only plain segments and :params`);
   if (bodyShape(spec.body)) problems.push(...requestPathsOf(spec.body).problems);
-  // A field nested in the body (`a.b.c`, `items[]`) gets no facts: sourceToDerived names top-level fields.
-  const encrypted = unreadableFieldsOf(spec.body).filter((field) => !/[.[]/.test(field));
+  // Every top-level encrypted field has a sourceToDerived entry; a nested one (`a.b.c`,
+  // `items[].text`) may have one, for facts filed per element (indexedPath).
+  const encrypted = unreadableFieldsOf(spec.body);
   const factKeys = Object.keys((spec.sourceToDerived as object | undefined) ?? {});
-  const withoutFacts = encrypted.filter((field) => !factKeys.includes(field));
+  const withoutFacts = encrypted.filter((field) => !/[.[]/.test(field) && !factKeys.includes(field));
   if (withoutFacts.length > 0) problems.push(`encrypted fields without a sourceToDerived entry: ${withoutFacts.join(', ')}`);
   const notEncrypted = factKeys.filter((field) => !encrypted.includes(field));
   if (notEncrypted.length > 0) problems.push(`sourceToDerived for fields that are not unreadableString() in the body: ${notEncrypted.join(', ')}`);
