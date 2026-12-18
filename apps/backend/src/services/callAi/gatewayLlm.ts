@@ -369,6 +369,19 @@ export async function sendExternalForFacts(
   return { response, facts: await gatewayAnswerFacts(answer, { ...response, body }, workspaceId ?? '') };
 }
 
+/** The strings at a contract path (`items[].summary`, split on `.`) in `value`, by indexed path. */
+function stringsAt(value: unknown, steps: string[], at: string): Array<[string, string]> {
+  if (steps.length === 0) return typeof value === 'string' ? [[at, value]] : [];
+  if (!value || typeof value !== 'object') return [];
+  const [step, ...rest] = steps;
+  const list = step!.endsWith('[]');
+  const key = list ? step!.slice(0, -2) : step!;
+  const next = (value as Record<string, unknown>)[key];
+  const here = at ? `${at}.${key}` : key;
+  if (!list) return stringsAt(next, rest, here);
+  return Array.isArray(next) ? next.flatMap((item, index) => stringsAt(item, rest, `${here}[${index}]`)) : [];
+}
+
 /** `value` cut down to `schema`'s object fields, at every depth (arrays item by item). */
 function contractShaped(schema: z.ZodType, value: unknown): unknown {
   if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return contractShaped(schema.unwrap() as z.ZodType, value);
@@ -408,11 +421,12 @@ export async function gatewayAnswerUnreadable(
   const derived = derivedNames(contract);
   // Only the contract's own fields, at every depth: the rest of a large answer is never read.
   const body = (contractShaped(contract.schema, response.body) ?? {}) as Record<string, unknown>;
+  // Every string at a source field's path, by its indexed path (`items[2].summary`), as facts are.
   const boxed = (values: Record<string, unknown>) =>
     Object.fromEntries(
-      sourceFieldNames(contract)
-        .filter((field) => typeof values[field] === 'string')
-        .map((field) => [field, UnreadableString.make(values[field] as string)]),
+      sourceFieldNames(contract).flatMap((field) =>
+        stringsAt(values, field.split('.'), '').map(([at, value]) => [at, UnreadableString.make(value)] as const),
+      ),
     );
   if (!response.viaGateway) {
     return { facts: deriveFactsFromPlaintext(body, derived)?.fields ?? {}, sealed: boxed(body) };

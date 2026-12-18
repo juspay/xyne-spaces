@@ -21,6 +21,39 @@ function aiAnswer<D extends Record<string, unknown>>(path: string, facts: D) {
   };
 }
 
+/** The Xyne keys of a calendar event's extended properties: the only ones read. */
+const calendarXyneProperties = z
+  .object({
+    xyneManaged: unreadableString().optional(),
+    xyneCallId: unreadableString().optional(),
+    xyneRoomLink: unreadableString().optional(),
+    xyneChannelId: unreadableString().optional(),
+    xyneOrigin: unreadableString().optional(),
+  })
+  .optional();
+
+/** A Google Calendar event as the sync reads it (googleCalendarEvents, googleCalendarEventFull). */
+const calendarEventSchema = z.object({
+  id: unreadableString().optional(),
+  etag: unreadableString().optional(),
+  summary: unreadableString().optional(),
+  description: unreadableString().optional(),
+  status: unreadableString().optional(),
+  eventType: unreadableString().optional(),
+  recurringEventId: unreadableString().optional(),
+  htmlLink: unreadableString().optional(),
+  hangoutLink: unreadableString().optional(),
+  start: z.object({ dateTime: unreadableString().optional(), date: unreadableString().optional(), timeZone: unreadableString().optional() }).optional(),
+  end: z.object({ dateTime: unreadableString().optional(), date: unreadableString().optional(), timeZone: unreadableString().optional() }).optional(),
+  organizer: z.object({ email: unreadableString().optional(), self: z.boolean().optional() }).optional(),
+  attendees: z.array(z.object({ email: unreadableString().optional(), responseStatus: unreadableString().optional(), self: z.boolean().optional() })).optional(),
+  conferenceData: z.object({ entryPoints: z.array(z.object({ uri: unreadableString().optional(), entryPointType: unreadableString().optional() })).optional() }).optional(),
+  extendedProperties: z.object({
+    private: calendarXyneProperties,
+    shared: calendarXyneProperties,
+  }).optional(),
+});
+
 export const GATEWAY_ANSWERS = {
   /** Google Calendar event insert / patch (`fields=id,htmlLink`). */
   googleCalendarEvent: {
@@ -283,6 +316,103 @@ export const GATEWAY_ANSWERS = {
     contract: defineRequestContract({
       schema: z.object({ version: unreadableString().optional() }),
       sourceToDerived: { version: { externalId: derive.externalId } },
+    }),
+  },
+  // ── Google Calendar sync (read): the title and description stored sealed, the rest as facts ──
+  /** A page of events (`GET …/calendars/primary/events`): each event, and the next page and sync tokens. */
+  googleCalendarEvents: {
+    path: '/internal/gateway-answers/google-calendar-events',
+    contract: defineRequestContract({
+      schema: z.object({
+        items: z.array(calendarEventSchema).optional(),
+        nextPageToken: unreadableString().optional(),
+        nextSyncToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'items[].id': { externalId: derive.externalId },
+        'items[].etag': { httpEtag: derive.httpEtag },
+        'items[].summary': { textDigest: derive.textDigest },
+        'items[].description': { textIsEmpty: derive.textIsEmpty, allUrls: derive.allUrls, hrefUrls: derive.hrefUrls },
+        'items[].status': { externalId: derive.externalId },
+        'items[].eventType': { externalId: derive.externalId },
+        'items[].recurringEventId': { externalId: derive.externalId },
+        'items[].htmlLink': { httpsUrl: derive.httpsUrl },
+        'items[].hangoutLink': { httpsUrl: derive.httpsUrl },
+        'items[].start.dateTime': { isoDateTime: derive.isoDateTime },
+        'items[].start.date': { isoDateTime: derive.isoDateTime },
+        'items[].start.timeZone': { resourceName: derive.resourceName },
+        'items[].end.dateTime': { isoDateTime: derive.isoDateTime },
+        'items[].end.date': { isoDateTime: derive.isoDateTime },
+        'items[].end.timeZone': { resourceName: derive.resourceName },
+        'items[].organizer.email': { emailAddress: derive.emailAddress },
+        'items[].attendees[].email': { emailAddress: derive.emailAddress },
+        'items[].attendees[].responseStatus': { externalId: derive.externalId },
+        'items[].conferenceData.entryPoints[].uri': { httpsUrl: derive.httpsUrl },
+        'items[].conferenceData.entryPoints[].entryPointType': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneManaged': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneCallId': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'items[].extendedProperties.private.xyneChannelId': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneOrigin': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneManaged': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneCallId': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'items[].extendedProperties.shared.xyneChannelId': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneOrigin': { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+        nextSyncToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** One event, whole (`GET` / `PATCH …/events/{id}`), as googleCalendarEvents reads each. */
+  googleCalendarEventFull: {
+    path: '/internal/gateway-answers/google-calendar-event-full',
+    contract: defineRequestContract({
+      schema: calendarEventSchema,
+      sourceToDerived: {
+        'id': { externalId: derive.externalId },
+        'etag': { httpEtag: derive.httpEtag },
+        'summary': { textDigest: derive.textDigest },
+        'description': { textIsEmpty: derive.textIsEmpty, allUrls: derive.allUrls, hrefUrls: derive.hrefUrls },
+        'status': { externalId: derive.externalId },
+        'eventType': { externalId: derive.externalId },
+        'recurringEventId': { externalId: derive.externalId },
+        'htmlLink': { httpsUrl: derive.httpsUrl },
+        'hangoutLink': { httpsUrl: derive.httpsUrl },
+        'start.dateTime': { isoDateTime: derive.isoDateTime },
+        'start.date': { isoDateTime: derive.isoDateTime },
+        'start.timeZone': { resourceName: derive.resourceName },
+        'end.dateTime': { isoDateTime: derive.isoDateTime },
+        'end.date': { isoDateTime: derive.isoDateTime },
+        'end.timeZone': { resourceName: derive.resourceName },
+        'organizer.email': { emailAddress: derive.emailAddress },
+        'attendees[].email': { emailAddress: derive.emailAddress },
+        'attendees[].responseStatus': { externalId: derive.externalId },
+        'conferenceData.entryPoints[].uri': { httpsUrl: derive.httpsUrl },
+        'conferenceData.entryPoints[].entryPointType': { externalId: derive.externalId },
+        'extendedProperties.private.xyneManaged': { externalId: derive.externalId },
+        'extendedProperties.private.xyneCallId': { externalId: derive.externalId },
+        'extendedProperties.private.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'extendedProperties.private.xyneChannelId': { externalId: derive.externalId },
+        'extendedProperties.private.xyneOrigin': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneManaged': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneCallId': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'extendedProperties.shared.xyneChannelId': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneOrigin': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** A watch channel (`POST …/events/watch`): its id, resource id and expiry (ms since 1970, as text). */
+  googleCalendarChannel: {
+    path: '/internal/gateway-answers/google-calendar-channel',
+    contract: defineRequestContract({
+      schema: z.object({ id: unreadableString().optional(), resourceId: unreadableString().optional(), expiration: unreadableString().optional() }),
+      sourceToDerived: {
+        id: { externalId: derive.externalId },
+        resourceId: { externalId: derive.externalId },
+        expiration: { externalId: derive.externalId },
+      },
     }),
   },
   /** An external bot's streamed (SSE) reply, as one text: stored sealed, its message built by compose (botStreamText). */

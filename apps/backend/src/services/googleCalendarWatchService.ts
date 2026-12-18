@@ -12,11 +12,10 @@
  *  3. stopWatchForSource()   — Stops the channel via channels.stop API.
  */
 
-import { google, calendar_v3 } from 'googleapis';
 import { AuthProvider } from '@xyne/shared';
-import { OAuth2Client } from 'google-auth-library';
 import { logger } from '@/utils/logger';
 import { findGoogleCalendarSubscriptionByChannel } from '@/bypassAcl/serviceLayerServices';
+import { stopGoogleCalendarChannel, watchGoogleCalendarEvents } from '@/services/googleCalendarApi';
 import { repositories } from '@/database/repositories';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
@@ -44,12 +43,12 @@ export class GoogleCalendarWatchService {
       throw new Error(`No active Google calendar credentials found for source ${sourceId}`);
     }
     const email = credentials.email;
-
-    const oauth2Client = createOAuth2Client(credentials.accessToken, credentials.refreshToken);
-    const calendar = google.calendar({
-      version: 'v3',
-      auth: oauth2Client as unknown as calendar_v3.Options['auth'],
-    });
+    // Through the egress gateway (googleCalendarApi): the channel's ids come back as facts, read
+    // under the calendar owner's workspace keys. The token was refreshed (directly) just above.
+    const workspaceId = source?.workspaceId;
+    if (!workspaceId) {
+      throw new Error(`Calendar source ${sourceId} has no workspace`);
+    }
 
     const channelId = uuidv4();
     const channelToken = uuidv4();
@@ -57,18 +56,14 @@ export class GoogleCalendarWatchService {
 
     logger.info(`${TAG} Setting up calendar watch`, { sourceId, email, channelId });
 
-    const response = await calendar.events.watch({
-      calendarId: 'primary',
-      requestBody: {
-        id: channelId,
-        type: 'web_hook',
-        address,
-        token: channelToken,
-        params: { ttl: '604800' },
-      },
+    const { resourceId, expiration } = await watchGoogleCalendarEvents({
+      accessToken: credentials.accessToken,
+      workspaceId,
+      channelId,
+      address,
+      token: channelToken,
+      ttlSeconds: '604800',
     });
-
-    const { resourceId, expiration } = response.data;
     if (!resourceId || !expiration) {
       throw new Error('Missing resourceId or expiration in watch response');
     }
@@ -85,7 +80,7 @@ export class GoogleCalendarWatchService {
       const existingCreds = parseCalendarCredentials(existing.credentials);
       if (existing.externalIdentifier && existingCreds?.resourceId) {
         try {
-          await stopChannel(oauth2Client, existing.externalIdentifier, existingCreds.resourceId);
+          await stopGoogleCalendarChannel(credentials.accessToken, existing.externalIdentifier, existingCreds.resourceId);
         } catch (err) {
           logger.warn(`${TAG} Failed to stop old channel during setup`, {
             sourceId,
@@ -139,9 +134,8 @@ export class GoogleCalendarWatchService {
     const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.GOOGLE);
 
     if (credentials && resourceId) {
-      const oauth2Client = createOAuth2Client(credentials.accessToken, credentials.refreshToken);
       try {
-        await stopChannel(oauth2Client, subscription.externalIdentifier, resourceId);
+        await stopGoogleCalendarChannel(credentials.accessToken, subscription.externalIdentifier, resourceId);
       } catch (err) {
         logger.warn(`${TAG} Failed to stop channel via API`, {
           sourceId,
@@ -174,28 +168,4 @@ export class GoogleCalendarWatchService {
   static async findSubscriptionByChannel(channelId: string) {
     return await findGoogleCalendarSubscriptionByChannel(channelId);
   }
-}
-
-function createOAuth2Client(accessToken: string, refreshToken: string): OAuth2Client {
-  const client = new OAuth2Client(config.email.clientId, config.email.clientSecret);
-  client.setCredentials({
-    access_token: accessToken,
-    refresh_token: refreshToken,
-  });
-  return client;
-}
-
-async function stopChannel(
-  oauth2Client: OAuth2Client,
-  channelId: string,
-  resourceId: string
-): Promise<void> {
-  const calendar = google.calendar({
-    version: 'v3',
-    auth: oauth2Client as unknown as calendar_v3.Options['auth'],
-  });
-
-  await calendar.channels.stop({
-    requestBody: { id: channelId, resourceId },
-  });
 }

@@ -29,6 +29,7 @@ import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { extractLinksFromContent } from './indexing/messageLinks.js';
 import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
 import { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
+import { upsertManagedDescription } from './utils/calendarDescription.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
@@ -164,6 +165,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
     return typeof text === 'string' ? text.trim() : '';
   },
+  calendarManagedDescription: inputs => upsertManagedDescription(inputs.description as unknown as string | null, inputs.roomLink),
   slashArtifactEndedCall: inputs =>
     withSlashCommandArtifactEndedCall(inputs.content as unknown as string, inputs.endedCall as never) ?? (inputs.content as unknown as string),
   slashArtifactPreview: inputs => getSlashCommandArtifactProjection(inputs.content as unknown as string)?.messagePreview ?? '',

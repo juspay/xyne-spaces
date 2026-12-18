@@ -277,6 +277,15 @@ export const ticketMdTemplate = declareComposeTemplate({
   }),
 });
 
+/**
+ * A Google Calendar event's description with the managed "Join Xyne Call" block upserted
+ * (calendarConferencePatcher): the description is sealed, the room link is plain.
+ */
+export const calendarManagedDescriptionTemplate = declareComposeTemplate({
+  name: 'calendarManagedDescription',
+  inputs: z.object({ description: unreadableString().nullable(), roomLink: z.string().min(1) }),
+});
+
 /** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
 export const jsonTextTemplate = declareComposeTemplate({
   name: 'jsonText',
@@ -832,6 +841,7 @@ export const replyJsonTextTemplate = declareComposeTemplate({
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
+  calendarManagedDescription: calendarManagedDescriptionTemplate,
   canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
   canvasPlainBlockNote: canvasPlainBlockNoteTemplate,
   canvasSealedMarkdown: canvasSealedMarkdownTemplate,

@@ -116,6 +116,10 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   ticketTitleReply: g => extractTicketTitleReply(g.raw),
   resourceName: g => extractResourceName(g.raw),
   emailAddress: g => extractEmailAddress(g.raw),
+  hrefUrls: g => extractHrefUrls(g.raw),
+  isoDateTime: g => extractIsoDateTime(g.raw),
+  httpEtag: g => extractHttpEtag(g.raw),
+  pageToken: g => extractPageToken(g.raw),
 };
 
 /**
@@ -625,6 +629,36 @@ const EMAIL_ADDRESS = /^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\
 export function extractEmailAddress(raw: string): string | null {
   const value = raw.trim();
   return value.length <= 254 && EMAIL_ADDRESS.test(value) ? value : null;
+}
+
+const HREF_URL = /href\s*=\s*"(https:\/\/[^"\s<>]{1,2048})"/gi;
+
+/** The https URLs in `href="…"` attributes, as written (HTML-escaped), each once, in order. */
+export function extractHrefUrls(raw: string): string[] {
+  return [...new Set([...raw.matchAll(HREF_URL)].map(match => match[1]!))];
+}
+
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/** An ISO 8601 date or date-time that parses, as it came (trimmed); null otherwise. */
+export function extractIsoDateTime(raw: string): string | null {
+  const value = raw.trim();
+  return ISO_DATE_TIME.test(value) && !Number.isNaN(Date.parse(value)) ? value : null;
+}
+
+const HTTP_ETAG = /^(W\/)?"[\x21\x23-\x7E]{1,256}"$/;
+
+/** An HTTP entity tag, as it came (trimmed); null otherwise. */
+export function extractHttpEtag(raw: string): string | null {
+  const value = raw.trim();
+  return HTTP_ETAG.test(value) ? value : null;
+}
+
+const PAGE_TOKEN = /^[A-Za-z0-9\-_.~+/=]{1,2048}$/;
+
+/** An opaque paging or sync token, as it came; null otherwise. */
+export function extractPageToken(raw: string): string | null {
+  return PAGE_TOKEN.test(raw) ? raw : null;
 }
 
 /** Microsoft Graph ids are base64 (`+`, `/`, `=`); RFC 5322 message ids are `<…@…>`. No spaces, no other punctuation. */

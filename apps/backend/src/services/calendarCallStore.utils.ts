@@ -3,6 +3,7 @@
  * Used by both googleCalendarCallStore and microsoftCalendarCallStore.
  */
 
+import type { UnreadableString } from '@xyne/spec';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/utils/logger';
 import { type Prisma } from '@prisma/client';
@@ -34,8 +35,9 @@ export type ExternalCalendarProvider = 'google' | 'microsoft';
 
 export interface ExternalCalendarCallData {
   externalId: string;
-  title: string;
-  description?: string;
+  /** Sealed when it came through the egress gateway (Google): stored as it is. */
+  title: string | UnreadableString;
+  description?: string | UnreadableString;
   createdByUserId: string;
   callType: CallType;
   callOrigin: CallOrigin;

@@ -73,6 +73,10 @@ export const EXTRACTORS = [
   'ticketTitleReply',
   'resourceName',
   'emailAddress',
+  'hrefUrls',
+  'isoDateTime',
+  'httpEtag',
+  'pageToken',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -267,6 +271,14 @@ export interface ExtractorOutput {
   resourceName: string | null;
   /** An email address (`local@domain.tld`, at most 254, no spaces or `<>`), as it came; null otherwise. */
   emailAddress: string | null;
+  /** The https URLs in the text's `href="…"` attributes, as written there (HTML-escaped). */
+  hrefUrls: string[];
+  /** An ISO 8601 date (`2026-12-01`) or date-time (`2026-12-01T10:00:00+05:30`), as it came; null otherwise. */
+  isoDateTime: string | null;
+  /** An HTTP entity tag (`"3181161784712000"`, `W/"…"`), as it came; null otherwise. */
+  httpEtag: string | null;
+  /** An opaque paging or sync token (letters, numerals, `- _ . ~ + / =`, at most 2048); null otherwise. */
+  pageToken: string | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -425,6 +437,10 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   ticketTitleReply: z.object({ hasTitle: z.boolean(), ticketType: z.string().nullable() }).nullable().optional(),
   resourceName: z.string().nullable().optional(),
   emailAddress: z.string().nullable().optional(),
+  hrefUrls: z.array(z.string()).optional(),
+  isoDateTime: z.string().nullable().optional(),
+  httpEtag: z.string().nullable().optional(),
+  pageToken: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

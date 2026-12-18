@@ -387,6 +387,7 @@ async function googlePerformManualSync(sourceId: string): Promise<void> {
   try {
     const { events, truncated } = await fetchGoogleEventsInRange(
       credentials.accessToken,
+      user.workspaceId,
       now,
       future,
       MAX_CALENDAR_EVENTS_PER_SYNC
@@ -453,6 +454,7 @@ async function googlePerformIncrementalSync(
 
     const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
       credentials.accessToken,
+      user.workspaceId,
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
@@ -487,7 +489,7 @@ async function googlePerformIncrementalSync(
 
   try {
     const syncToken = jobData.syncToken ?? subscription.lastSyncCursor;
-    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, syncToken, {
+    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
       maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
       pageToken: jobData.pageToken,
     });
@@ -500,6 +502,7 @@ async function googlePerformIncrementalSync(
 
       const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
         credentials.accessToken,
+        user.workspaceId,
         MAX_CALENDAR_EVENTS_PER_SYNC
       );
 
