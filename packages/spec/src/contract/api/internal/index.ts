@@ -38,23 +38,16 @@ export const internal = route('/internal', {
     response: z.object({ success: z.literal(true), reactions: z.unknown() }),
   },
   /**
-   * TEMPORARY (XYNE-67075): one value's facts for the encryption service, `{ text, extractors }`.
-   * Kept until every encryption deployment calls extract-batch.
+   * The transformer (`TRANSFORMER_ONLY=true` backends only): `{ items: [{ text, extractors }] }` →
+   * the facts per item, in order.
    */
-  contentExtract: {
-    method: 'POST',
-    path: '/content/extract',
-    body,
-    response: z.record(z.string(), z.unknown()),
-  },
-  /** TEMPORARY (XYNE-67075): `{ items: [{ text, extractors }] }` → the facts per item, in order. */
   contentExtractBatch: {
     method: 'POST',
     path: '/content/extract-batch',
     body,
     response: z.object({ results: z.array(z.record(z.string(), z.unknown())) }),
   },
-  /** TEMPORARY (XYNE-67075): `{ items: [{ template, inputs }] }` → the built value per item, in order. */
+  /** The transformer: `{ items: [{ template, inputs }] }` → the built value per item, in order. */
   contentComposeBatch: {
     method: 'POST',
     path: '/content/compose-batch',

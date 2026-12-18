@@ -103,5 +103,14 @@ export function getStorageService(bucketName?: string | null): StorageService {
   return cache.get(key)!;
 }
 
-/** Convenience: default singleton based on config */
-export const storageService: StorageService = getStorageService();
+/**
+ * Convenience: the default singleton (getStorageService()), made on first use rather than on import,
+ * so a process that never stores files (the transformer, TRANSFORMER_ONLY) needs no bucket.
+ */
+export const storageService: StorageService = new Proxy({} as StorageService, {
+  get(_target, property) {
+    const service = getStorageService();
+    const value: unknown = Reflect.get(service, property, service);
+    return typeof value === 'function' ? value.bind(service) : value;
+  },
+});
