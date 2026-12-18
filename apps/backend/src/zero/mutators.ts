@@ -16762,10 +16762,10 @@ export function createMutators(
           args: { id, name, configJson, metadataJson, eventType, automationSeriesId, timestamp },
         }) => {
           if (automationSeriesId !== undefined && automationSeriesId !== id) {
-            const inWorkspace = (row: { workspaceId: string; workflowType: string | null } | undefined) =>
+            const isInWorkspace = (row: { workspaceId: string; workflowType: string | null } | undefined) =>
               !!row && row.workspaceId === ctx.workspaceId && row.workflowType === 'Automations';
             const root = await tx.run(zql.workflows.where('id', automationSeriesId).one());
-            const member = inWorkspace(root)
+            const member = isInWorkspace(root)
               ? root
               : await tx.run(
                   zql.workflows
@@ -16774,7 +16774,7 @@ export function createMutators(
                     .where('workflowType', 'Automations')
                     .one(),
                 );
-            if (!inWorkspace(member)) throw new Error(`Automation series "${automationSeriesId}" not found`);
+            if (!isInWorkspace(member)) throw new Error(`Automation series "${automationSeriesId}" not found`);
           }
           const clientMetadata = parseAutomationMetadata(metadataJson);
           const metadata = buildAutomationMetadata({

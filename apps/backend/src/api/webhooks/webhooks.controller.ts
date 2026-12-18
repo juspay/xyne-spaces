@@ -8,11 +8,10 @@ import { githubWebhookService } from '@/services/githubWebhookService';
 import { githubWebhookMiddleware } from '@/middleware/githubWebhookValidator';
 import type { WebhookVerdict } from '@/middleware/webhookVerdict';
 import { webhookLimiter } from '@/middleware/rateLimiters';
-import { handleJenkinsWebhook } from '@/bots/implementations/qa-alert-bot/qa-alert-bot';
-import { asService } from '@/bypassAcl/base';
-import { config } from '@/config/env';
+import { handleQaAlertJenkinsWebhookInDefaultWorkspace } from '@/bypassAcl/apiRouteServices';
 import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';
 import { logger } from '@/utils/logger';
+
 
 /**
  * The SCM and CI webhooks (routes/webhooks.ts before): no login, each checks its sender's HMAC
@@ -106,7 +105,7 @@ export const bitbucketWebhook = controller(api.webhooks.bitbucket, options, asyn
 export const qaAlertsWebhook = controller(api.webhooks.qaAlerts, options, async (input) => {
   const payload = verified(jenkinsWebhookMiddleware.check(input.headers['x-jenkins-signature'], jsonBody(input.headers, input.rawBody)));
   // The ticket the alert names lives in the default workspace (qa-alert-bot looks it up there).
-  const answer = await asService(['Ticket', 'Conversation', 'Message', 'User'],'QA alert webhook: tickets live in the default workspace', 'qa-alert-webhook', config.defaultWorkspaceId, async () => await handleJenkinsWebhook(payload));
+  const answer = await handleQaAlertJenkinsWebhookInDefaultWorkspace(payload);
   if (answer.status !== 200) throw new ContractError(answer.status, answer.body as ConstructorParameters<typeof ContractError>[1]);
   return answer.body;
 });

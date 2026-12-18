@@ -4,11 +4,9 @@ import { config } from '@/config/env';
 import { CallOrigin, CallStatus, CallType, InvitationResponse } from '@xyne/shared';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { asService, type TableName } from '@/bypassAcl/base';
+import { handleLivekitWebhookEventInCallWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
-/** The tables a LiveKit event's handling reads and writes (the call's room, channel and conversation). */
-const LIVEKIT_WEBHOOK_TABLES: TableName[] = ['Call', 'Channel', 'ChannelParticipant', 'Conversation', 'Message'];
 import { v4 as uuidv4 } from 'uuid';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { callActivationService } from '@/services/callActivationService';
@@ -132,58 +130,64 @@ export class LiveKitWebhookController {
       return { status: 200, body: { success: true } };
     }
 
-    return await asService(LIVEKIT_WEBHOOK_TABLES, 'livekit webhook: in the workspace of the call named by the room', 'livekit-webhook', workspaceId, async () => {
-      try {
-        // Global routing: NOTE_TAKER (HEADLESS / "Xyne Oats") rooms never have a
-        // channel/message/conversation, so their events go to noteTakerWebhookController.
-        // Egress events are shared: callRecordingService handles them by egressId.
-        const isEgressEvent = event.event === 'egress_started' || event.event === 'egress_ended';
-        if (!isEgressEvent && (await this.isNoteTakerRoom(event))) {
-          await noteTakerWebhookController.handleEvent(event);
-          return { status: 200, body: { success: true } };
-        }
-
-        // Handle different event types
-        switch (event.event) {
-          case 'room_started':
-            await this.handleRoomStarted(event);
-            break;
-
-          case 'room_finished':
-            await this.handleRoomFinished(event);
-            break;
-
-          case 'participant_joined':
-            await this.handleParticipantJoined(event);
-            break;
-
-          case 'participant_left':
-            await this.handleParticipantLeft(event);
-            break;
-
-          case 'track_published':
-            await this.handleTrackPublished(event);
-            break;
-
-          case 'egress_started':
-            await this.handleEgressStarted(event);
-            break;
-
-          case 'egress_ended':
-            await this.handleEgressEnded(event);
-            break;
-
-          default:
-            logger.info(`[LiveKit Webhook] Unhandled event type: ${event.event}`);
-        }
-
-        return { status: 200, body: { success: true } };
-      } catch (error) {
-        logger.error('[LiveKit Webhook] Error processing webhook:', error);
-        return { status: 500, body: { error: 'Failed to process webhook' } };
-      }
-    });
+    return await handleLivekitWebhookEventInCallWorkspaceData(workspaceId, event);
   };
+
+  /**
+   * Handles one verified LiveKit event; runs inside the call's workspace scope (opened by
+   * handleLivekitWebhookEventInCallWorkspaceData in bypassAcl/appCoreServices.ts).
+   */
+  async handleEventInWorkspace(event: WebhookEvent): Promise<{ status: number; body: { success: true } | { error: string } }> {
+    try {
+      // Global routing: NOTE_TAKER (HEADLESS / "Xyne Oats") rooms never have a
+      // channel/message/conversation, so their events go to noteTakerWebhookController.
+      // Egress events are shared: callRecordingService handles them by egressId.
+      const isEgressEvent = event.event === 'egress_started' || event.event === 'egress_ended';
+      if (!isEgressEvent && (await this.isNoteTakerRoom(event))) {
+        await noteTakerWebhookController.handleEvent(event);
+        return { status: 200, body: { success: true } };
+      }
+
+      // Handle different event types
+      switch (event.event) {
+        case 'room_started':
+          await this.handleRoomStarted(event);
+          break;
+
+        case 'room_finished':
+          await this.handleRoomFinished(event);
+          break;
+
+        case 'participant_joined':
+          await this.handleParticipantJoined(event);
+          break;
+
+        case 'participant_left':
+          await this.handleParticipantLeft(event);
+          break;
+
+        case 'track_published':
+          await this.handleTrackPublished(event);
+          break;
+
+        case 'egress_started':
+          await this.handleEgressStarted(event);
+          break;
+
+        case 'egress_ended':
+          await this.handleEgressEnded(event);
+          break;
+
+        default:
+          logger.info(`[LiveKit Webhook] Unhandled event type: ${event.event}`);
+      }
+
+      return { status: 200, body: { success: true } };
+    } catch (error) {
+      logger.error('[LiveKit Webhook] Error processing webhook:', error);
+      return { status: 500, body: { error: 'Failed to process webhook' } };
+    }
+  }
 
   /**
    * Determine whether a webhook event belongs to a NOTE_TAKER (HEADLESS) room.

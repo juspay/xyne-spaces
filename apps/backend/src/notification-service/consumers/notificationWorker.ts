@@ -1,7 +1,5 @@
 import Bull from 'bull';
-import { db } from '@/database/client';
-import { inWorkspace } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { processMobilePushJobInRecipientWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { NotificationStatus } from '@xyne/shared';
 import { mobilePushJob } from '@xyne/spec';
 import {
@@ -93,12 +91,12 @@ export class NotificationWorker {
   private setupPushWorkers(): void {
     // Mobile push queue processor  
     this.queue.process('mobile_push', 10, async (job) => {
-      return this.inJobWorkspace(job, () => this.processMobilePushJob(job));
+      return processMobilePushJobInRecipientWorkspaceData(job);
     });
 
     // Incoming call queue processor (High Priority)
     this.incomingCallQueue.process('incoming_call', 20, async (job) => {
-      return this.inJobWorkspace(job, () => this.processMobilePushJob(job));
+      return processMobilePushJobInRecipientWorkspaceData(job);
     });
 
     this.bindQueueListeners(this.queue, this.dlq, 'mobile_push');
@@ -129,22 +127,8 @@ export class NotificationWorker {
     }
   }
 
-  // The notification's workspace, as its recipient: from the job, else the recipient's user row.
-  private async inJobWorkspace<T>(job: Bull.Job<NotificationJobData>, fn: () => Promise<T>): Promise<T> {
-    const data = job.data as MobilePushJobData;
-    const workspaceId = data.workspaceId
-      ?? (await resolveWorkspaceIdFromModel(db, 'user', { id: data.userId }).catch(() => null));
-    if (!workspaceId) return fn();
-    return inWorkspace(
-      ['Notification', 'User'],
-      'notification worker: deliver one push and record its status, in the recipient\'s workspace',
-      { userId: data.userId, workspaceId },
-      async () => await fn(),
-    );
-  }
-
   // Refactored processor logic to be shared
-  private async processMobilePushJob(job: Bull.Job<NotificationJobData>) {
+  async processMobilePushJob(job: Bull.Job<NotificationJobData>) {
       let data: MobilePushJobData;
       try {
         data = eventFromWire(mobilePushJob, job.data) as MobilePushJobData;
