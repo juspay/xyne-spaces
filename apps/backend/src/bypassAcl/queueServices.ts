@@ -1059,6 +1059,7 @@ export function reassignOpenTicketsAwayFromUserInWorkspace(
   userId: string,
   userGroupId: string,
   workspaceId: string,
+  options: { onlyIfGroupAllows?: boolean } = {},
 ): Promise<void> {
   const prisma = DatabaseClient.getInstance();
   return asService(
@@ -1067,6 +1068,17 @@ export function reassignOpenTicketsAwayFromUserInWorkspace(
     'ticket-reassignment-queue',
     workspaceId,
     async () => {
+      if (options.onlyIfGroupAllows) {
+        const group = await prisma.userGroup.findUnique({
+          where: { id: userGroupId },
+          select: { reassignOnUnavailable: true },
+        });
+        if (group?.reassignOnUnavailable !== true) {
+          logger.info(`⏭️ [TICKET-REASSIGNMENT] Group ${userGroupId} does not reassign on unavailable; skipping user ${userId}`);
+          return;
+        }
+      }
+
       logger.info(`🔄 [TICKET-REASSIGNMENT] Processing open tickets for user ${userId} in group ${userGroupId}`);
 
       // Walk the ticket table forward by id in small pages so a user with a large
