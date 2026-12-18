@@ -12,8 +12,8 @@ export function findWorkflowExecutionForCallback(executionId: string) {
   return asSystem(
     ['WorkflowExecution'],
     'callback arrives with only an execution id — workspace must be resolved before a scope can open',
-    () =>
-      db.workflowExecution.findFirst({
+    async () =>
+      await db.workflowExecution.findFirst({
         where: { id: executionId, workflowType: WORKFLOWS_TYPE },
         select: { workspaceId: true, createdBy: true },
       }),
@@ -59,7 +59,7 @@ export function countWorkflowsInFolderQuery(folderId: string): Promise<number> {
   return asSystem(
     ['Workflow'],
     'folder deletion must be blocked by every workflow inside it, including ones the caller cannot see',
-    () => db.workflow.count({ where: { folderId, ...WORKFLOWS_SCOPE } }),
+    async () => await db.workflow.count({ where: { folderId, ...WORKFLOWS_SCOPE } }),
   );
 }
 
