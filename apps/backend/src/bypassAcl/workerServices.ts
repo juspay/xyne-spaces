@@ -40,8 +40,6 @@ import { isPollableSource, POLL_CATCH_UP_OPTIONS, type CatchUpOptions } from '@/
 import { toGooglePlayErrorResponse } from '@/integrations/adapters/social-media/google-play/client';
 import { reconcilePendingResponses } from '@/integrations/adapters/social-media/app-store';
 import { socialMediaService } from '@/integrations/social-media/socialMediaService';
-import { runMigration, resolveOrCreateChannel } from '@/migration/slack/slackConversationService';
-import { updateSheetLastSyncedDate } from '@/migration/slack/googleSheetsService';
 import { notificationService as callNotificationService } from '@/services/notificationService';
 import { notificationService } from '@/notification-service';
 import { nudgeEvaluationEngine } from '@/nudges/engine';
@@ -2273,67 +2271,69 @@ export function sendScheduledMessageInWorkspace(workspaceId: string, data: Sched
 }
 
 
-// ========== slackMigrationWorker ==========
-
-/** Moved from workers/slackMigrationWorker.ts. Resolves or creates the target Xyne channel for a Slack channel, as the service actor in the project's workspace. */
-export function resolveOrCreateSlackMigrationChannelInWorkspace(
-  workspaceId: string,
-  slackChannelName: string,
-  slackChannelId: string,
-  projectId: string,
-  slackBotToken: string,
-): Promise<string | null> {
-  return asService(
-    ['Channel', 'Project'],
-    'slack migration snapshot: resolve or create the target channel in the project\'s workspace',
-    'slack-migration-worker',
-    workspaceId,
-    async () => await resolveOrCreateChannel(
-      slackChannelName,
-      slackChannelId,
-      projectId,
-      workspaceId,
-      slackBotToken,
-    ),
-  );
-}
-
-/** Moved from workers/slackMigrationWorker.ts. Imports one Slack channel's messages into its target channel, as the service actor in that channel's workspace. */
-export function runSlackMigrationInWorkspace(
-  workspaceId: string,
-  job: {
-    syncDate: string;
-    syncEndDate: string | undefined;
-    slackChannelId: string;
-    xyneChannelId: string;
-    postNotification: boolean;
-    isDaily: boolean;
-    rowIndex: number;
-  },
-): ReturnType<typeof runMigration> {
-  const { syncDate, syncEndDate, slackChannelId, xyneChannelId, postNotification, isDaily, rowIndex } = job;
-  return asService(
-    ['Channel', 'Conversation', 'Message', 'User', 'MessageAttachment'],
-    'slack migration: import one Slack channel\'s messages into its target channel\'s workspace',
-    'slack-migration-worker',
-    workspaceId,
-    async () => await runMigration({
-      syncDate,
-      syncEndDate,
-      channelId: slackChannelId,
-      xyneSpaceChannelId: xyneChannelId,
-      userId: 'system-nightly',
-      syncOptions: ['include_threads', 'include_attachments', 'include_deactivated_users', 'include_bot_messages'],
-      postChannelAnnouncement: postNotification,
-      isDaily,
-      onBatchComplete: async (batchEndDate: string) => {
-        await updateSheetLastSyncedDate(rowIndex, batchEndDate).catch((e) =>
-          logger.error(`[SLACK-MIGRATION-WORKER] Per-batch lastSyncedDate writeback failed for row ${rowIndex}:`, e),
-        );
-      },
-    }),
-  );
-}
+// Unused: the Slack-migration worker (Google Sheet driven). Not started (app.ts, "Disabled (all workers)").
+// Kept commented out, with googleSheetsService.ts.
+// // ========== slackMigrationWorker ==========
+//
+// /** Moved from workers/slackMigrationWorker.ts. Resolves or creates the target Xyne channel for a Slack channel, as the service actor in the project's workspace. */
+// export function resolveOrCreateSlackMigrationChannelInWorkspace(
+//   workspaceId: string,
+//   slackChannelName: string,
+//   slackChannelId: string,
+//   projectId: string,
+//   slackBotToken: string,
+// ): Promise<string | null> {
+//   return asService(
+//     ['Channel', 'Project'],
+//     'slack migration snapshot: resolve or create the target channel in the project\'s workspace',
+//     'slack-migration-worker',
+//     workspaceId,
+//     async () => await resolveOrCreateChannel(
+//       slackChannelName,
+//       slackChannelId,
+//       projectId,
+//       workspaceId,
+//       slackBotToken,
+//     ),
+//   );
+// }
+//
+// /** Moved from workers/slackMigrationWorker.ts. Imports one Slack channel's messages into its target channel, as the service actor in that channel's workspace. */
+// export function runSlackMigrationInWorkspace(
+//   workspaceId: string,
+//   job: {
+//     syncDate: string;
+//     syncEndDate: string | undefined;
+//     slackChannelId: string;
+//     xyneChannelId: string;
+//     postNotification: boolean;
+//     isDaily: boolean;
+//     rowIndex: number;
+//   },
+// ): ReturnType<typeof runMigration> {
+//   const { syncDate, syncEndDate, slackChannelId, xyneChannelId, postNotification, isDaily, rowIndex } = job;
+//   return asService(
+//     ['Channel', 'Conversation', 'Message', 'User', 'MessageAttachment'],
+//     'slack migration: import one Slack channel\'s messages into its target channel\'s workspace',
+//     'slack-migration-worker',
+//     workspaceId,
+//     async () => await runMigration({
+//       syncDate,
+//       syncEndDate,
+//       channelId: slackChannelId,
+//       xyneSpaceChannelId: xyneChannelId,
+//       userId: 'system-nightly',
+//       syncOptions: ['include_threads', 'include_attachments', 'include_deactivated_users', 'include_bot_messages'],
+//       postChannelAnnouncement: postNotification,
+//       isDaily,
+//       onBatchComplete: async (batchEndDate: string) => {
+//         await updateSheetLastSyncedDate(rowIndex, batchEndDate).catch((e) =>
+//           logger.error(`[SLACK-MIGRATION-WORKER] Per-batch lastSyncedDate writeback failed for row ${rowIndex}:`, e),
+//         );
+//       },
+//     }),
+//   );
+// }
 
 
 // ========== socialMediaSyncWorker ==========
