@@ -92,7 +92,7 @@ async function extractHere(storageService: ReturnType<typeof getStorageService>,
   if (file.profile === 'text') {
     result = await new TextStrategy().parse(buffer, file.docId);
   } else {
-    const { FileProcessor } = await import('@/services/fileProcessor');
+    const { FileProcessor } = await import('@xyne/transform/file-processor');
     result = await FileProcessor.processBufferWithFallback(buffer, file.docId, file.fileName, file.mimeType);
   }
   return { result, size: buffer.length };
