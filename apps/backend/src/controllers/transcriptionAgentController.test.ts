@@ -38,6 +38,7 @@ jest.mock('@xyne/shared', () => ({
   TicketStatusV2: {},
 }));
 
+import { internalApi } from '@xyne/spec';
 import { transcriptionAgentController } from './transcriptionAgentController';
 
 const session = (body: Record<string, unknown>) => transcriptionAgentController.callSessionAnswer('room-1', body);
@@ -151,7 +152,10 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     });
 
     it('relays what the other services open, and no key of the agent', async () => {
-      expect(await session(ask)).toEqual({ status: 200, body: { success: true, ...split } });
+      const res = await session(ask);
+      expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, ...split } });
+      // The route sends what its contract lets through.
+      expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
       expect(openTranscriptionSession).toHaveBeenCalledWith({ workspaceId: 'ws-1', callId: 'room-1', proxyClient: { role: 'egress', version: 3 } });
       expect(credentialsForAgent).not.toHaveBeenCalled();
       expect(sealCallStorageKey).not.toHaveBeenCalled();

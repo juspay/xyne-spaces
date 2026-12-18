@@ -19,7 +19,7 @@ import (
 	"cloud.google.com/go/storage"
 )
 
-// bucket is one object behind the part of GCS's JSON and XML APIs the client uses.
+// bucket is one object behind the part of GCS's JSON API the client uses.
 type bucket struct {
 	mu         sync.Mutex
 	object     []byte
@@ -77,7 +77,7 @@ func TestTwoAgentsOfOneCallKeepEachOthersLines(t *testing.T) {
 	defer server.Close()
 	t.Setenv("STORAGE_EMULATOR_HOST", server.URL)
 	ctx := context.Background()
-	gcs, err := storage.NewClient(ctx)
+	gcs, err := storage.NewClient(ctx, storage.WithJSONReads())
 	if err != nil {
 		t.Fatal(err)
 	}

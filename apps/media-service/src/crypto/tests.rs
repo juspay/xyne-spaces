@@ -11,6 +11,10 @@ fn keypair() -> (String, String) {
     (hex, b64(point.as_bytes()))
 }
 
+pub fn opened(key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> Vec<u8> {
+    open(key, sealed, aad).unwrap()
+}
+
 /// Encrypts Opus packets as a LiveKit client with this shared key does.
 pub fn seal_frame(secret: &str) -> impl Fn(&[u8]) -> Vec<u8> {
     let key = CallKey::new(secret);

@@ -1,26 +1,30 @@
 # media-service
 
 Opens call audio for the split transcription pipeline. The call agent (`apps/call-agent-backend`)
-posts a call's encrypted frames; the answer says where the speech is, or is one utterance encrypted
+streams it a participant's encrypted frames and gets back what they said, piece by piece, encrypted
 for the gateway. It decides nothing about a call, calls no other service, and never sees text.
 
-| Request | Body | Answer |
-|---|---|---|
-| `POST /calls/{callId}/speech` | `{key, state?, frames, end}` | `{state, speech: [{start, end}], resume, keep}` |
-| `POST /calls/{callId}/utterance` | `{key, frames, start, end, hints}` | `{utterance}` |
-| `GET /healthz` | | |
+`GET /calls/{callId}/audio` is a WebSocket for one participant. Each message gets one answer:
+
+| | |
+|---|---|
+| agent | `{key?, hints?, frames, end}` |
+| answer | `{speech: [{start, sealed}], keep}` |
 
 - `frames`: `{seq, ts, payload}`, the RTP sequence number and timestamp and LiveKit's encrypted Opus
-  frame in base64. Times are RTP timestamps.
-- `key`: the call key, sealed for this service's transit key by the encryption service. The caller
-  only carries it. A call's opened key is kept in memory for five minutes after its last use.
-- `state`: the speech detector's memory (Silero VAD), sealed with a key derived from the call key.
-  The caller sends it back with the next frames, so any pod can answer any request.
-- `resume`, `keep`: where the next search starts, and the oldest frame that can still be needed.
-- `400`: the input can't be used (wrong call, damaged state). `401`: wrong token.
+  frame in base64: those after the last message's. `end`: the speech in progress ends here.
+- `key`: the call key, sealed for this service's transit key by the encryption service; in the first
+  message. The agent only carries it. `hints`: names to expect, when they changed.
+- `speech`: what was finished. `sealed` is its audio and the hints, which only the gateway opens.
+- `keep`: the agent can drop the frames from before this RTP timestamp.
 
-**Scale.** Nothing belongs to a pod: add pods on CPU (HPA), and lose one without losing a call.
-Searching costs about 1% of a core per speaker.
+When a connection is lost, the agent opens another, to any pod, and sends the frames it still has.
+They cover everything it got no answer for, so nothing is missed or heard twice. `401`: wrong token.
+`503`: this pod is full.
+
+**Scale.** A participant costs about 1% of a core while their microphone is on; a pod takes 80 per
+core. Add pods on CPU (HPA): new connections reach them at once, and the agent renews each one after
+ten minutes.
 
 | Variable | Default | |
 |---|---|---|
@@ -34,6 +38,6 @@ Searching costs about 1% of a core per speaker.
 Network: the call agent in, nothing out.
 
 ```
-cargo test
+cargo test   # with --include-ignored: real speech through lost connections (src/track/tests.rs)
 docker build -f apps/media-service/Dockerfile .   # from the repo root
 ```

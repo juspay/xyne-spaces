@@ -1,7 +1,6 @@
 //! The service's own key and the call's: opening the call key the encryption service encrypted to
 //! this service, LiveKit's frame encryption, and the sealed hop to the egress gateway.
 
-use crate::speech::State;
 use aes_gcm::aead::consts::U12;
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm, Nonce};
@@ -92,18 +91,17 @@ impl Transit {
                 .context("not a P-256 point")?
                 .as_affine(),
         );
-        Ok(hkdf(
-            Some(&salt.concat()),
-            shared.raw_secret_bytes(),
-            b"transit/v1",
-        ))
+        let mut key = [0; 32];
+        Hkdf::<Sha256>::new(Some(&salt.concat()), shared.raw_secret_bytes())
+            .expand(b"transit/v1", &mut key)
+            .expect("32 bytes is a valid HKDF length");
+        Ok(key)
     }
 }
 
 /// What a call's shared key opens.
 pub struct CallKey {
     frames: Aes128Gcm,
-    state: [u8; 32],
 }
 
 impl CallKey {
@@ -113,7 +111,6 @@ impl CallKey {
         let frames = pbkdf2::pbkdf2_hmac_array::<Sha256, 16>(secret.as_bytes(), salt, 100_000);
         Self {
             frames: Aes128Gcm::new(&frames.into()),
-            state: hkdf(None, secret.as_bytes(), b"media-service/speech-state/v1"),
         }
     }
 
@@ -138,16 +135,6 @@ impl CallKey {
             .map_err(|_| anyhow!("frame does not authenticate"))?;
         Ok([toc, &plain].concat())
     }
-
-    /// The state travels with the caller, who may neither read nor change it.
-    pub fn seal_state(&self, state: &State) -> Result<String> {
-        Ok(b64(&seal(&self.state, &serde_json::to_vec(state)?, b"")))
-    }
-
-    pub fn open_state(&self, sealed: &str) -> Result<State> {
-        let plain = open(&self.state, &unb64(sealed)?, b"").context("the state does not open")?;
-        Ok(serde_json::from_slice(&plain)?)
-    }
 }
 
 /// AES-256-GCM `iv ‖ ct ‖ tag` under `key` with `aad`.
@@ -165,14 +152,6 @@ fn open(key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
     Aes256Gcm::new(key.into())
         .decrypt(&nonce(iv), Payload { msg, aad })
         .map_err(|_| anyhow!("does not authenticate"))
-}
-
-fn hkdf(salt: Option<&[u8]>, secret: &[u8], info: &[u8]) -> [u8; 32] {
-    let mut key = [0; 32];
-    Hkdf::<Sha256>::new(salt, secret)
-        .expand(info, &mut key)
-        .expect("32 bytes is a valid HKDF length");
-    key
 }
 
 fn nonce(iv: &[u8]) -> Nonce<U12> {

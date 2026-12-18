@@ -1,8 +1,6 @@
-//! From a track's encrypted Opus frames to 16 kHz samples on the track's RTP timeline.
+//! From a track's Opus packets to 16 kHz samples on the track's RTP timeline.
 
-use crate::crypto::{CallKey, unb64};
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 
 pub const RATE: usize = 16_000;
 /// Opus RTP timestamps run at 48 kHz.
@@ -13,16 +11,15 @@ pub const MAX_GAP: usize = RATE;
 /// More packets lost in a row than this are silence, not worth concealing.
 const MAX_CONCEALED: u16 = 5;
 
-#[derive(Deserialize)]
-pub struct Frame {
+/// A frame, opened.
+pub struct Packet {
     pub seq: u16,
     pub ts: u32,
-    /// The RTP payload as LiveKit delivered it, base64.
-    pub payload: String,
+    pub opus: Vec<u8>,
 }
 
 /// RTP timestamps, the end exclusive.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq)]
 pub struct Range {
     pub start: u32,
     pub end: u32,
@@ -44,27 +41,20 @@ pub fn shift(ts: u32, samples: i64) -> u32 {
     ts.wrapping_add((samples * TICKS as i64) as u32)
 }
 
-/// Decodes `frames`, which are in sequence order. A lost packet is recovered from the next one's
-/// in-band FEC or concealed; one that does not decrypt counts as lost.
-pub fn decode(key: &CallKey, frames: &[Frame]) -> Result<Vec<Stretch>> {
+/// Decodes `packets`, which are in sequence order. A lost one is recovered from the next one's
+/// in-band FEC or concealed.
+pub fn decode(packets: &[Packet]) -> Result<Vec<Stretch>> {
     let mut decoder = Decoder::new()?;
     let mut out: Vec<Stretch> = Vec::new();
     let mut previous = None;
-    for frame in frames {
-        let opus = match key.open_frame(&unb64(&frame.payload)?) {
-            Ok(opus) => opus,
-            Err(e) => {
-                tracing::debug!(error = %e, "frame_dropped");
-                continue;
-            }
-        };
-        let lost = previous.map_or(0, |seq| frame.seq.wrapping_sub(seq).wrapping_sub(1));
-        previous = Some(frame.seq);
+    for Packet { seq, ts, opus } in packets {
+        let lost = previous.map_or(0, |previous| seq.wrapping_sub(previous).wrapping_sub(1));
+        previous = Some(*seq);
         let (at, stretch) = match out.last_mut() {
-            Some(s) if follows(s, frame.ts) => (samples_between(s.start, frame.ts) as usize, s),
+            Some(s) if follows(s, *ts) => (samples_between(s.start, *ts) as usize, s),
             _ => {
                 out.push(Stretch {
-                    start: frame.ts,
+                    start: *ts,
                     pcm: Vec::new(),
                 });
                 (0, out.last_mut().expect("just pushed"))
@@ -74,11 +64,11 @@ pub fn decode(key: &CallKey, frames: &[Frame]) -> Result<Vec<Stretch>> {
             for _ in 1..lost {
                 stretch.pcm.extend(decoder.conceal(&[]));
             }
-            stretch.pcm.extend(decoder.conceal(&opus));
+            stretch.pcm.extend(decoder.conceal(opus));
         }
-        // The frame belongs at its timestamp, whatever was concealed before it.
+        // The packet belongs at its timestamp, whatever was concealed before it.
         stretch.pcm.resize(at, 0);
-        stretch.pcm.extend(decoder.decode(&opus));
+        stretch.pcm.extend(decoder.decode(opus));
     }
     Ok(out)
 }

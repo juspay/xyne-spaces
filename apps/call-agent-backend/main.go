@@ -33,7 +33,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	gcs, err := storage.NewClient(ctx) // the pod's identity, or STORAGE_EMULATOR_HOST
+	// The pod's identity, or STORAGE_EMULATOR_HOST, which answers the JSON reads only.
+	gcs, err := storage.NewClient(ctx, storage.WithJSONReads())
 	if err != nil {
 		slog.Error("storage_client_failed", "error", err)
 		os.Exit(1)

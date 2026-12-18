@@ -4,7 +4,6 @@ use anyhow::{Result, anyhow};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
-use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::sync::LazyLock;
 
@@ -21,7 +20,6 @@ thread_local! {
 }
 
 /// What the model carries from window to window.
-#[derive(Clone, Serialize, Deserialize)]
 pub struct Memory(Vec<f32>);
 
 impl Default for Memory {
@@ -45,7 +43,7 @@ pub fn with<T>(path: &str, work: impl FnOnce(&mut Silero) -> Result<T>) -> Resul
 impl Silero {
     pub fn load(path: &str) -> Result<Self> {
         let env = ENV.as_ref().map_err(|e| anyhow!("onnxruntime: {e}"))?;
-        // One request is one thread's work: ONNX Runtime must not fan out.
+        // One message is one thread's work: ONNX Runtime must not fan out.
         let session = || -> ort::Result<Session> {
             Session::builder(env)?
                 .with_intra_threads(1)?

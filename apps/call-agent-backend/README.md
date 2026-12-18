@@ -6,15 +6,15 @@ encrypted.
 
 ```
 LiveKit ── encrypted audio ──► call-agent-backend ── encrypted captions ──► LiveKit
-                                  │  1. media service:       where is the speech? cut this utterance
-                                  │  2. gateway:             have it transcribed (Google)
+                                  │  1. media service:       a stream per participant: audio in, utterances out
+                                  │  2. gateway:             have it transcribed
                                   │  3. encryption service:  caption packet, sealed transcript
                                   └► backend: session, transcript-ready     bucket: transcripts
 ```
 
-- **Dispatch.** It registers with LiveKit under `AGENT_NAME`. Route users to it by config: a
-  `transcription_agent_roles` entry in CAC, `{ agentName, url: http://<service>/health }`, and the
-  `transcription_agent_role` flag. Everyone else stays on the transcription agent.
+- **Dispatch.** It registers with LiveKit under `AGENT_NAME`, `xyne-transcriber`. The backend's
+  `TRANSCRIPTION_AGENT_NAME` picks the agent for every call: this one or the transcription agent
+  (`xyne-automatic`). The backend health-checks `PYTHON_AGENT_URL` before either.
 - **Session.** `POST /internal/transcription-agent/:callId/session` with `keyRole: "media"` answers
   with the call key for the media service, the recogniser for the gateway and a grant for the
   encryption service. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
@@ -22,8 +22,11 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 - **Transcript.** The same sealed object as the transcription agent writes
   (`transcriptions/<call>.sealed`), stored every 5 s while there are new lines. Two agents on one call
   keep each other's lines: a write that loses the race reloads and merges.
+- **Audio.** A WebSocket to the media service for each participant, from when they are heard until
+  they fall silent (mute). New frames go out every 200 ms.
 - **When something fails.** Frames stay here (about two minutes of a speaker) until the media service
-  has searched them. Each request is retried; an utterance is given up after its retries.
+  has answered for them; after a lost connection the next one, to any pod, gets them again. Requests
+  to the other services are retried; an utterance is given up after its retries.
 - **Stopping.** On SIGTERM it finishes the speech in hand, stores it and leaves, and the backend
   dispatches another agent, which continues the transcript. Give the pod a 60 s grace period. An agent
   that dies instead loses what it had not yet stored and what is said until LiveKit drops it (about
@@ -32,7 +35,7 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | Variable | Default | |
 |---|---|---|
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | required | |
-| `AGENT_NAME` | required | the name the backend dispatches |
+| `AGENT_NAME` | required | `xyne-transcriber`, the name the backend dispatches |
 | `BACKEND_URL`, `TRANSCRIPTION_AGENT_API_KEY` | required | |
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
@@ -48,3 +51,10 @@ Network out: LiveKit, the four services above, GCS and the metadata server.
 go vet ./... && go test ./...
 docker build -f apps/call-agent-backend/Dockerfile .   # from the repo root
 ```
+
+## Run it locally
+
+It needs the encryption service and the gateway, which are in the private repository. That one's
+`node scripts/xyne-transcriber.mjs` starts them with this service and the media service
+(`docker-compose.dev.yml`, profile `xyne-transcriber`). Its `DEV_SETUP.md` has the three settings to
+put in `apps/backend/.env.local`.

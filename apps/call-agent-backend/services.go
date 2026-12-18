@@ -11,8 +11,14 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
+
+// How long the media service may take over one message.
+const mediaTimeout = 10 * time.Second
 
 // services are the four services a call needs. What they exchange is encrypted for one another:
 // the agent carries it and opens none of it.
@@ -45,31 +51,23 @@ type frame struct {
 	arrived time.Time
 }
 
-// span is a stretch of speech in RTP timestamps, the end exclusive.
-type span struct {
-	Start uint32 `json:"start"`
-	End   uint32 `json:"end"`
+// audio is one message to the media service.
+type audio struct {
+	Key    string   `json:"key,omitempty"`   // in a stream's first message
+	Hints  []string `json:"hints,omitempty"` // names the recogniser should expect, when they changed
+	Frames []frame  `json:"frames"`          // after the last message's
+	End    bool     `json:"end"`             // the speech in progress ends here
 }
 
-type speechRequest struct {
-	Key    string  `json:"key"`
-	State  string  `json:"state,omitempty"`
-	Frames []frame `json:"frames"`
-	End    bool    `json:"end"`
+// heard is its answer.
+type heard struct {
+	Speech []utterance `json:"speech"`
+	Keep   uint32      `json:"keep"` // no later utterance needs a frame from before this RTP timestamp
 }
 
-type speechAnswer struct {
-	State  string `json:"state"`
-	Speech []span `json:"speech"`
-	Resume uint32 `json:"resume"`
-	Keep   uint32 `json:"keep"`
-}
-
-type utteranceRequest struct {
-	Key    string  `json:"key"`
-	Frames []frame `json:"frames"`
-	span
-	Hints []string `json:"hints"`
+type utterance struct {
+	Start  uint32 `json:"start"`  // RTP timestamp
+	Sealed string `json:"sealed"` // its audio, for the gateway
 }
 
 // packet is a data packet encrypted with the call key, as everyone in the room expects it.
@@ -109,15 +107,42 @@ func (s *services) transcriptReady(ctx context.Context, callID string, report ma
 	return s.post(ctx, s.backend, "/"+url.PathEscape(callID)+"/transcript-ready", 15*time.Second, report, nil)
 }
 
-func (s *services) findSpeech(ctx context.Context, callID string, req speechRequest) (out speechAnswer, err error) {
-	err = s.post(ctx, s.media, "/calls/"+url.PathEscape(callID)+"/speech", 10*time.Second, req, &out)
+// stream is one participant's connection to the media service, which keeps what it has heard there.
+type stream struct {
+	conn   *websocket.Conn
+	opened time.Time
+	hints  []string
+}
+
+func (s *services) openStream(ctx context.Context, callID string) (*stream, error) {
+	ctx, cancel := context.WithTimeout(ctx, mediaTimeout)
+	defer cancel()
+	path := "/calls/" + url.PathEscape(callID) + "/audio"
+	header := http.Header{s.media.header: {s.media.secret}}
+	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(s.media.url, "http")+path, header)
+	if errors.Is(err, websocket.ErrBadHandshake) {
+		return nil, statusError{path, resp.StatusCode}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &stream{conn: conn, opened: time.Now()}, nil
+}
+
+// send has the media service listen to `a`. After an error the stream is of no more use.
+func (s *stream) send(a audio) (out heard, err error) {
+	_ = s.conn.SetWriteDeadline(time.Now().Add(mediaTimeout))
+	_ = s.conn.SetReadDeadline(time.Now().Add(mediaTimeout))
+	if err = s.conn.WriteJSON(a); err == nil {
+		err = s.conn.ReadJSON(&out)
+	}
 	return out, err
 }
 
-func (s *services) cutUtterance(ctx context.Context, callID string, req utteranceRequest) (string, error) {
-	var out struct{ Utterance string }
-	err := s.post(ctx, s.media, "/calls/"+url.PathEscape(callID)+"/utterance", 15*time.Second, req, &out)
-	return out.Utterance, err
+func (s *stream) close() {
+	bye := websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")
+	_ = s.conn.WriteControl(websocket.CloseMessage, bye, time.Now().Add(time.Second))
+	_ = s.conn.Close()
 }
 
 // transcribe returns the utterance's text, encrypted for the encryption service.

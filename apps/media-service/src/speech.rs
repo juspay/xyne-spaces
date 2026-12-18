@@ -1,11 +1,10 @@
-//! Where the speech is: the transcription agent's rules over Silero's probabilities. What must be
-//! remembered between requests travels with the caller, as `State`.
+//! Where the speech is: the transcription agent's rules over Silero's probabilities, with what
+//! must be remembered from one piece of audio to the next.
 
 pub use crate::audio::Range;
 use crate::audio::{MAX_GAP, RATE, Stretch, samples_between, shift};
 use crate::vad::{CONTEXT, Memory, Silero, WINDOW};
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 
 /// The agent's VAD settings (python-agent config/env.py).
 const ACTIVATION: f32 = 0.45;
@@ -19,7 +18,6 @@ const MAX_UTTERANCE: usize = RATE * 30;
 /// Audio decoded again before the part that matters, for the Opus decoder to settle.
 const WARM_UP: usize = RATE * 8 / 100;
 
-#[derive(Serialize, Deserialize)]
 pub struct State {
     /// Everything before this RTP timestamp has been through the VAD.
     position: u32,
@@ -29,7 +27,6 @@ pub struct State {
     memory: Memory,
 }
 
-#[derive(Serialize, Deserialize)]
 struct Speech {
     start: u32,
     voiced: usize,
@@ -40,11 +37,10 @@ struct Speech {
 /// speech in progress too.
 pub fn find(
     silero: &mut Silero,
-    state: Option<State>,
+    state: &mut State,
     audio: &[Stretch],
     end: bool,
-) -> Result<(State, Vec<Range>)> {
-    let mut state = state.unwrap_or_else(|| State::at(audio.first().map_or(0, |s| s.start)));
+) -> Result<Vec<Range>> {
     let mut found = Vec::new();
     for stretch in audio {
         if samples_between(state.position, stretch.start) > MAX_GAP as i64 {
@@ -64,11 +60,11 @@ pub fn find(
     if end {
         found.extend(state.finish(WINDOW));
     }
-    Ok((state, found))
+    Ok(found)
 }
 
 impl State {
-    fn at(ts: u32) -> Self {
+    pub fn at(ts: u32) -> Self {
         Self {
             position: ts,
             quiet_since: ts,
@@ -77,12 +73,12 @@ impl State {
         }
     }
 
-    /// The first frame the next request needs.
+    /// The first packet the next search needs.
     pub fn resume(&self) -> u32 {
         shift(self.position, -(WARM_UP as i64))
     }
 
-    /// The first frame an utterance may still need.
+    /// The first packet an utterance may still need.
     pub fn keep(&self) -> u32 {
         let start = self
             .speech

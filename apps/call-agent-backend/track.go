@@ -12,8 +12,12 @@ import (
 )
 
 const (
-	// How often a track's new audio is searched for speech.
-	searchEvery = 250 * time.Millisecond
+	// How often a track's new audio is sent to the media service.
+	sendEvery = 200 * time.Millisecond
+	// How long to wait after it failed.
+	retryAfter = time.Second
+	// A stream this old is replaced, so that new pods of the media service get their share.
+	renewAfter = 10 * time.Minute
 	// How long a late packet is waited for.
 	reorderFor = 60 * time.Millisecond
 	// A track silent this long (muted) has ended its speech.
@@ -22,20 +26,20 @@ const (
 	maxFrames = 6000
 )
 
-// track is one participant's microphone: its encrypted frames that may still hold speech, and how
-// far the media service has searched them.
+// track is one participant's microphone: its encrypted frames that may still hold speech. They
+// stay here until the media service has answered for them, so a lost stream loses nothing.
 type track struct {
 	call    *call
 	speaker func() speakerRef
+	names   func() []string // who is in the call
 
 	mu     sync.Mutex
 	frames []frame // in sequence order
 	quiet  bool    // no frame came since its speech was last ended
 
-	// Only listen uses these: where the last search ended.
-	state    string // the media service's, opaque here
-	resume   uint32 // RTP timestamp the next search starts at
-	searched uint16 // sequence number of the last frame searched
+	// Only listen uses these. A stream lasts until the track falls silent.
+	stream *stream
+	sent   uint16 // sequence number of the last frame it was sent
 }
 
 // read collects the track's packets until the track is gone.
@@ -71,10 +75,12 @@ func (t *track) add(f frame) {
 	}
 }
 
-// listen searches the track for speech until it is gone, and has each span of it transcribed.
+// listen streams the track to the media service until it is gone, and has what is said in it
+// transcribed.
 func (t *track) listen(ctx context.Context, gone <-chan struct{}) {
-	tick := time.NewTicker(searchEvery)
+	tick := time.NewTicker(sendEvery)
 	defer tick.Stop()
+	defer t.hangUp()
 	for {
 		last := false
 		select {
@@ -82,10 +88,10 @@ func (t *track) listen(ctx context.Context, gone <-chan struct{}) {
 			last = true
 		case <-tick.C:
 		}
-		err := t.search(ctx, last)
+		err := t.send(ctx, last)
 		if err != nil {
-			// Nothing is lost: the next search starts where the last good one ended.
-			slog.Warn("speech_search_failed", "call_id", t.call.id, "error", err)
+			slog.Warn("media_stream_lost", "call_id", t.call.id, "error", err)
+			sleep(ctx, retryAfter)
 		}
 		if last && (err == nil || ctx.Err() != nil) {
 			return
@@ -93,58 +99,100 @@ func (t *track) listen(ctx context.Context, gone <-chan struct{}) {
 	}
 }
 
-func (t *track) search(ctx context.Context, last bool) error {
-	frames, end := t.unsearched(last)
+// send streams the frames that are due. After an error, the next stream gets all that are left.
+func (t *track) send(ctx context.Context, last bool) (err error) {
+	if t.stream != nil && time.Since(t.stream.opened) > renewAfter {
+		t.hangUp()
+	}
+	frames, end := t.unsent(last)
 	if len(frames) == 0 && !end {
 		return nil
 	}
-	found, err := t.call.services.findSpeech(ctx, t.call.id, speechRequest{Key: t.call.session.MediaKey, State: t.state, Frames: frames, End: end})
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	defer func() {
+		if err != nil {
+			t.hangUp()
+			t.mu.Lock()
+			t.quiet = false
+			t.mu.Unlock()
+		}
+	}()
+	a := audio{Frames: frames, End: end}
+	if t.stream == nil {
+		a.Key = t.call.session.MediaKey
+		if t.stream, err = t.call.services.openStream(ctx, t.call.id); err != nil {
+			return err
+		}
+	}
+	if names := t.names(); !slices.Equal(names, t.stream.hints) {
+		a.Hints, t.stream.hints = names, names
+	}
+	heard, err := t.stream.send(a)
 	if err != nil {
-		t.quiet = false
 		return err
 	}
-	t.state, t.resume = found.State, found.Resume
 	if len(frames) > 0 {
-		t.searched = frames[len(frames)-1].Seq
+		t.sent = frames[len(frames)-1].Seq
 	}
-	for _, s := range found.Speech {
-		// The frames before it too: its first ones decode better with a run-up.
-		t.call.transcribe(t.speaker(), s, upTo(t.frames, s.End))
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, u := range heard.Speech {
+		t.call.transcribe(t.speaker(), u, t.arrived(u.Start))
 	}
-	t.frames = slices.Clone(from(t.frames, found.Keep))
+	if end {
+		t.frames = t.after(t.sent)
+		t.hangUp()
+	} else {
+		t.frames = slices.Clone(t.frames[indexOf(t.frames, heard.Keep):])
+	}
 	return nil
 }
 
-// unsearched returns the frames to search next, if there are new ones that had time to settle, and
-// whether the speech in them ends there.
-func (t *track) unsearched(last bool) (frames []frame, end bool) {
+func (t *track) hangUp() {
+	if t.stream != nil {
+		t.stream.close()
+		t.stream = nil
+	}
+}
+
+// unsent returns the frames the stream has not had, if they had time to settle, and whether the
+// speech in them ends there.
+func (t *track) unsent(last bool) (frames []frame, end bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.quiet || len(t.frames) == 0 {
 		return nil, false
 	}
 	end = last || !t.call.enabled.Load() || time.Since(t.frames[len(t.frames)-1].arrived) > idleAfter
-	settled := len(t.frames)
-	for !end && settled > 0 && time.Since(t.frames[settled-1].arrived) < reorderFor {
-		settled--
-	}
-	if !end && (settled == 0 || t.state != "" && t.frames[settled-1].Seq == t.searched) {
-		return nil, false
-	}
 	t.quiet = end
-	frames = slices.Clone(t.frames[:settled])
-	if t.state != "" {
-		frames = from(frames, t.resume)
+	frames = slices.Clone(t.frames)
+	if t.stream != nil {
+		frames = t.after(t.sent)
+	}
+	for !end && len(frames) > 0 && time.Since(frames[len(frames)-1].arrived) < reorderFor {
+		frames = frames[:len(frames)-1]
 	}
 	return frames, end
 }
 
-// from returns the frames at RTP timestamp `ts` and after; upTo, those before it.
-func from(frames []frame, ts uint32) []frame { return frames[indexOf(frames, ts):] }
-func upTo(frames []frame, ts uint32) []frame { return slices.Clone(frames[:indexOf(frames, ts)]) }
+// after returns the frames that follow the one numbered `seq`.
+func (t *track) after(seq uint16) []frame {
+	i := slices.IndexFunc(t.frames, func(f frame) bool { return int16(f.Seq-seq) > 0 })
+	if i < 0 {
+		i = len(t.frames)
+	}
+	return slices.Clone(t.frames[i:])
+}
 
+// arrived is when the frame at RTP timestamp `ts` did.
+func (t *track) arrived(ts uint32) time.Time {
+	if i := indexOf(t.frames, ts); i < len(t.frames) {
+		return t.frames[i].arrived
+	}
+	return time.Now()
+}
+
+// indexOf returns the first frame at RTP timestamp `ts` or after.
 func indexOf(frames []frame, ts uint32) int {
 	i := slices.IndexFunc(frames, func(f frame) bool { return int32(f.TS-ts) >= 0 })
 	if i < 0 {

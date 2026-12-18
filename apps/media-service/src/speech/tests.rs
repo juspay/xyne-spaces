@@ -1,6 +1,4 @@
 use super::*;
-use crate::audio::{decode, tests::encrypted};
-use crate::crypto::CallKey;
 
 const WINDOWS_PER_SECOND: usize = RATE / WINDOW; // 31
 
@@ -66,55 +64,4 @@ fn what_is_kept_covers_the_speech_in_progress() {
         samples_between(state.resume(), state.position),
         WARM_UP as i64
     );
-}
-
-/// Real speech asked for piece by piece, as the agent does, against all of it at once. Run with
-/// SILERO_MODEL_PATH and SPEECH_PCM (16-bit mono, 48 kHz): `cargo test --release -- --ignored`.
-#[test]
-#[ignore]
-fn pieces_give_the_same_speech_as_the_whole() {
-    let model = std::env::var("SILERO_MODEL_PATH").unwrap();
-    let raw = std::fs::read(std::env::var("SPEECH_PCM").unwrap()).unwrap();
-    let pcm: Vec<i16> = raw
-        .as_chunks::<6>()
-        .0
-        .iter()
-        .map(|s| i16::from_le_bytes([s[0], s[1]]))
-        .collect();
-    let (frames, key) = (encrypted("k", &pcm), CallKey::new("k"));
-    let mut silero = Silero::load(&model).unwrap();
-
-    let audio = decode(&key, &frames).unwrap();
-    let (_, whole) = find(&mut silero, None, &audio, true).unwrap();
-
-    let started = std::time::Instant::now();
-    let (mut state, mut pieces, mut resume) = (None, Vec::new(), frames[0].ts);
-    for sent in (0..frames.len()).step_by(12).chain([frames.len()]) {
-        let first = frames.partition_point(|f| samples_between(resume, f.ts) < 0);
-        let audio = decode(&key, &frames[first..sent.max(first)]).unwrap();
-        if audio.is_empty() {
-            continue;
-        }
-        let last = sent == frames.len();
-        let (next, found) = find(&mut silero, state, &audio, last).unwrap();
-        // The state survives the trip through the caller.
-        let next = key.open_state(&key.seal_state(&next).unwrap()).unwrap();
-        resume = next.resume();
-        state = Some(next);
-        pieces.extend(found);
-    }
-    let seconds = pcm.len() as f64 / RATE as f64;
-    println!(
-        "{} utterances in {seconds:.1}s of audio, {:?} of work",
-        pieces.len(),
-        started.elapsed()
-    );
-    assert!(!whole.is_empty());
-    assert_eq!(pieces.len(), whole.len());
-    for (a, b) in pieces.iter().zip(&whole) {
-        let off = samples_between(a.start, b.start)
-            .abs()
-            .max(samples_between(a.end, b.end).abs());
-        assert!(off <= 2 * WINDOW as i64, "{a:?} {b:?}");
-    }
 }

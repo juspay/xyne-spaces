@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,7 +35,7 @@ type call struct {
 	enabled    atomic.Bool
 
 	ctx     context.Context // until the work in hand must be done
-	working sync.WaitGroup  // tracks being searched and utterances being transcribed
+	working sync.WaitGroup  // tracks being streamed and utterances being transcribed
 
 	mu     sync.Mutex
 	tracks map[string]func() // by track SID: ends the track
@@ -162,7 +163,7 @@ func (c *call) follow(sid string, remote *webrtc.TrackRemote, rp *lksdk.RemotePa
 	}
 	gone := make(chan struct{})
 	c.tracks[sid] = sync.OnceFunc(func() { close(gone) })
-	t := &track{call: c, quiet: true, speaker: func() speakerRef { return speakerRef{Name: rp.Name(), Identity: rp.Identity()} }}
+	t := &track{call: c, quiet: true, names: c.names, speaker: func() speakerRef { return speakerRef{Name: rp.Name(), Identity: rp.Identity()} }}
 	slog.Info("track_followed", "call_id", c.id, "participant", rp.Identity())
 	go t.read(remote)
 	c.working.Go(func() { t.listen(c.ctx, gone) })
@@ -177,18 +178,11 @@ func (c *call) unfollow(sid string) {
 	}
 }
 
-// transcribe turns one span of speech into a caption in the room and a line of the transcript.
-func (c *call) transcribe(speaker speakerRef, s span, frames []frame) {
-	if len(frames) == 0 {
-		return
-	}
-	at := frames[0].arrived
-	if i := indexOf(frames, s.Start); i < len(frames) {
-		at = frames[i].arrived
-	}
+// transcribe turns an utterance, said `at`, into a caption in the room and a line of the transcript.
+func (c *call) transcribe(speaker speakerRef, u utterance, at time.Time) {
 	c.working.Go(func() {
 		started := time.Now()
-		if err := c.caption(speaker, s, frames, float64(at.UnixMilli())/1000); err != nil {
+		if err := c.caption(speaker, u, float64(at.UnixMilli())/1000); err != nil {
 			slog.Error("utterance_lost", "call_id", c.id, "error", err)
 			return
 		}
@@ -196,12 +190,8 @@ func (c *call) transcribe(speaker speakerRef, s span, frames []frame) {
 	})
 }
 
-func (c *call) caption(speaker speakerRef, s span, frames []frame, at float64) error {
-	utterance, err := c.services.cutUtterance(c.ctx, c.id, utteranceRequest{Key: c.session.MediaKey, Frames: frames, span: s, Hints: c.names()})
-	if err != nil {
-		return err
-	}
-	text, err := c.services.transcribe(c.ctx, c.session.STTTarget, utterance)
+func (c *call) caption(speaker speakerRef, u utterance, at float64) error {
+	text, err := c.services.transcribe(c.ctx, c.session.STTTarget, u.Sealed)
 	if err != nil {
 		return err
 	}
@@ -222,6 +212,7 @@ func (c *call) names() []string {
 			names = append(names, p.Name())
 		}
 	}
+	slices.Sort(names)
 	return names
 }
 
