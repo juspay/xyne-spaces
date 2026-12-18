@@ -162,7 +162,7 @@ describe('v3 remaining chrome vs v2', (): void => {
     assert.equal(/max-w-\[50%\]/.test(card), true);
     assert.equal(/border-ticket-priority-medium/.test(card), true);
     assert.equal(/text-ticket-priority-medium/.test(card), true);
-    assert.equal(/PriorityIndicator/.test(card), true);
+    assert.equal(/<TicketPriorityIcon priority=\{ticket\.priority\}/.test(card), true);
     assert.equal(/tracking-\[-0\.16px\]/.test(card), false);
     assert.equal(/text-\[10px\]/.test(card), false);
   });
@@ -173,9 +173,9 @@ describe('v3 remaining chrome vs v2', (): void => {
     const tokens = read('../../../../theme/useChatRenderTokens.ts');
     assert.match(input, /TicketStatusV2\.STARTED/);
     assert.match(input, /return 'In progress'/);
-    assert.match(card, /TriangleAlert/);
-    assert.match(card, /ticketPriorityCriticalColor/);
-    assert.match(card, /priority === 'CRITICAL'/);
+    const priorityIcon = read('../../../../ui/icons/ticket-marks.tsx');
+    assert.match(card, /TicketPriorityIcon/);
+    assert.match(priorityIcon, /CRITICAL: \{ lit: 0, role: 'danger' \}/);
     assert.match(tokens, /--color-ticket-priority-critical/);
   });
 
