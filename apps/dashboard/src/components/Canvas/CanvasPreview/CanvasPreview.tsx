@@ -104,8 +104,8 @@ const updatedLabel = (canvas: Canvas): string | null => {
 
 const CanvasCardHeader: React.FC<{ title: string; detail: string }> = ({ title, detail }) => (
   <div className='flex min-w-0 items-center gap-2.5 py-2.5 pl-3 pr-16'>
-    <div className='flex size-9 shrink-0 items-center justify-center rounded-lg border border-blue-600/20 bg-blue-600/10 [[data-theme=midnight]_&]:border-blue-400/25 [[data-theme=midnight]_&]:bg-blue-400/15'>
-      <FileText size={18} className='text-blue-600 [[data-theme=midnight]_&]:text-blue-400' />
+    <div className='flex size-9 shrink-0 items-center justify-center rounded-lg bg-blue-600'>
+      <FileText size={18} className='text-white' />
     </div>
     <div className='min-w-0'>
       <h4 className='truncate text-sm font-semibold text-foreground'>{title}</h4>
