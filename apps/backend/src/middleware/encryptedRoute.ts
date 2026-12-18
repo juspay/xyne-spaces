@@ -11,7 +11,7 @@ import {
 import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
-import type { TransitCaller } from '@/services/encryption';
+import type { ClawDoor, TransitCaller } from '@/services/encryption';
 import { decryptRequestBody, hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
 import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 
@@ -81,6 +81,8 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
     res: Response,
     next: NextFunction,
   ): Promise<void> {
+    // A Claw call as a user: its door step already transformed it (clawDoorTransform).
+    if (res.locals.clawDoor) return next();
     if (!config.enc.apiClientEncryptionEnabled) {
       recordEncTransformSkipped({ ...labels, reason: 'client_encryption_off' });
       return next();
@@ -114,6 +116,24 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
 }
 
 /**
+ * A Claw call as a user (/internal/claw/user/...), before its login: one transform-request that
+ * opens the call's door (`door`, the header Claw sends) and turns its Claw-lane fields into
+ * workspace-DEK ciphertext, as for any route. The opened door goes to `res.locals.clawDoor` for the
+ * login to check; a door that does not open is answered 401. No caller: the door is on the Claw
+ * lane (TransformRequestInput.door).
+ */
+export function clawDoorTransform(contract: RequestContract, options: EncryptedRouteOptions) {
+  const contractDerived = derivedNames(contract);
+  return (req: Request, res: Response, next: NextFunction, door: string): Promise<void> =>
+    transformRequestBody(req, res, next, options, {}, contractDerived, door);
+}
+
+/** What a Claw call's door step leaves for its login (clawDoorTransform). */
+export function openedClawDoor(res: Response): ClawDoor | undefined {
+  return res.locals.clawDoor as ClawDoor | undefined;
+}
+
+/**
  * Transform transit-encrypted fields by their manifest rule instead of decrypting them:
  * `MASTER_DEK` fields come back as workspace-DEK ciphertext the Prisma extension stores
  * as-is, `NONE` fields as plaintext. The controller never sees a MASTER_DEK plaintext. A request
@@ -128,20 +148,27 @@ async function transformRequestBody(
   options: EncryptedRouteOptions,
   caller: TransitCaller,
   contractDerived: Record<string, string[]>,
+  door?: string,
 ): Promise<void> {
   try {
     const sent = req.body && typeof req.body === 'object' ? req.body : {};
-    const entityId = await options.resolveWorkspaceId(req);
+    // A Claw call's fields go under the workspace its door's JWT names: there is no login yet.
+    const entityId = door ? undefined : await options.resolveWorkspaceId(req);
+    const owner = door ? { door } : entityId ? { entityId, entityType: WORKSPACE_ENTITY_TYPE } : {};
     const labels = { kind: 'api', name: options.operation ?? 'unnamed' } as const;
-    const { body, derived } = await measureEncTransform(labels, () => getEncryptionProvider().transformRequest({
+    const { body, derived, door: opened } = await measureEncTransform(labels, () => getEncryptionProvider().transformRequest({
       body: sent,
       ...caller,
       method: req.method,
       path: req.originalUrl,
       ...(options.operation ? { operation: options.operation } : {}),
       contractDerived,
-      ...(entityId ? { entityId, entityType: WORKSPACE_ENTITY_TYPE } : {}),
+      ...owner,
     }));
+    if (door) {
+      if (!opened) return refuseClawDoor(req, res, 'door not returned');
+      res.locals.clawDoor = opened;
+    }
     req.body = body;
     res.locals.encTransformRequest = labels.name;
 
@@ -192,6 +219,7 @@ async function transformRequestBody(
       res.status(status).json(body);
       return;
     }
+    if (door) return refuseClawDoor(req, res, 'door not opened');
     logger.error('[encryptedRoute] failed to transform request body', {
       method: sanitizeForLog(req.method),
       path: sanitizeForLog(req.path),
@@ -206,4 +234,10 @@ async function transformRequestBody(
     return next(new AppError('Failed to transform encrypted request body', 502));
   }
   next();
+}
+
+/** A Claw call whose door the encryption service did not open: not Claw's, as the login answers it. */
+function refuseClawDoor(req: Request, res: Response, reason: string): void {
+  logger.warn('[claw-user] call refused', { reason, method: sanitizeForLog(req.method), path: sanitizeForLog(req.path) });
+  res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
 }

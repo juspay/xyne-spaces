@@ -173,6 +173,16 @@ export const internal = route('/internal', {
    * reaches it (claw-auth has no access to the Spaces DB). Body `{ userId }`, checked by the
    * controller. Claw-only: `x-s2s-key` must be XYNE_CLAW_S2S_KEY.
    */
+  /**
+   * Claw's client manifest (the `claw` tag), encrypted to the Claw key `x-xyne-transit-proxy:
+   * claw;<version>` names: its data plane encrypts a user call's fields by these rules. Under the
+   * Claw user prefix, which Claw reaches; not a Claw route copy (clawUserPath skips it).
+   */
+  clawClientManifest: {
+    method: 'GET',
+    path: '/claw/user/client-manifest',
+    response: z.object({ clientManifest: z.string() }),
+  },
   clawUserProfile: {
     method: 'POST',
     path: '/claw/user-profile',

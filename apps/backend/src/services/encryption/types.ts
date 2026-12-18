@@ -440,10 +440,31 @@ export type TransformRequestInput<T> = TransitCaller & {
   /** Owner of the row the request writes: the workspace whose DEK its fields go under. */
   entityId?: string;
   entityType?: string;
+  /**
+   * A Claw call as a user: its `x-xyne-claw-envelope` header, transit ciphertext to the pinned
+   * Claw key of `{ jwt, iat, digest }`. Sent with no caller: the provider names the Claw lane
+   * (Claw's latest key, which the door names). The fields go under the workspace its JWT names
+   * (no `entityId`), and the opened door comes back (ClawDoor).
+   */
+  door?: string;
+};
+
+/** A Claw call's door, opened by the encryption service: only Claw's key makes one that opens. */
+export type ClawDoor = {
+  /** The user Claw acts as, as Claw sent it (verify it: clawUserTokenClaims). */
+  jwt: string;
+  /** When Claw made the call (ms since the epoch). */
+  iat: number;
+  /** base64url sha256 of `METHOD path\nbody` as Claw sent them. */
+  digest: string;
+  /** The pinned Claw key version: the call's answer is encrypted to it. */
+  version: number;
 };
 
 export type TransformRequestResult<T> = {
   body: T;
+  /** The opened door of a Claw call (TransformRequestInput.door). */
+  door?: ClawDoor;
   /**
    * Facts extracted from the plaintext of the contract's source fields, per field, as the
    * contract's `sourceToDerived` asks (`contractDerived`), so the backend acts on them without
@@ -500,27 +521,6 @@ export type ComposeInput = {
 
 /** Per item: the built value encrypted under the entity's key, or `unchanged` when it equals `current`. */
 export type ComposeItemResult = { unchanged: true } | { unchanged: false; value: string };
-
-/**
- * A call Claw makes as a user (/internal/claw/user/...), opened by the encryption service: one
- * transit ciphertext to the pinned Claw key of `{ jwt, iat, payload? }`.
- */
-export type OpenClawUserEnvelopeInput = {
-  envelope: string;
-  /** The route contract's encrypted top-level fields: sealed again for the Claw lane, never returned as plaintext. */
-  encryptFields?: string[];
-};
-
-export type OpenClawUserEnvelopeResult = {
-  /** As Claw sent it: the envelope opened with the pinned Claw key, so it is Claw's. */
-  jwt: string;
-  /** When Claw made the request (ms since the epoch). */
-  iat: number;
-  /** The payload; its encrypted fields are Claw-lane transit ciphertext for transformRequest. */
-  body: unknown;
-  /** The version of the pinned Claw key that opened it (Claw's latest): the call's later encryption steps name it. */
-  version: number;
-};
 
 export type TransitEncryptResult<T> = {
   body: T;
@@ -649,8 +649,6 @@ export interface EncryptionProvider {
    * the backend never sees the plaintext.
    */
   transformResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
-  /** Opens a Claw user call's envelope (see OpenClawUserEnvelopeInput). */
-  openClawUserEnvelope(input: OpenClawUserEnvelopeInput): Promise<OpenClawUserEnvelopeResult>;
   /**
    * A random key for `(keyType, keyValue)`, wrapped. Created on the first request and the
    * same for every later one.

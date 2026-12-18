@@ -35,7 +35,7 @@ import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { authenticateClawService } from '@/claw/serviceAuth';
 import { inWorkspaceRoute } from '@/bypassAcl/base';
-import { encryptedRoute } from '@/middleware/encryptedRoute';
+import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
 import { recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
@@ -789,12 +789,13 @@ const defOf = (schema: unknown): ZodDef | undefined => (schema as { _zod?: { def
 /**
  * The client manifest tag whose REQUEST rules a route follows, as the encryption service picks it
  * for transform-request (encryption-rust api.rs `manifest_tag`): a call through the ingress transit
- * proxy, or Claw calling as a user (both name a `proxyClient`), takes `apps`; any other caller
+ * proxy takes `apps`, Claw calling as a user (`claw-user`) its own `claw` rules, any other caller
  * `default`. The route's login decides here: `app`, `slack-app` and `guest` routes are the proxy's,
  * and the manifest keeps their rules (skipTransform ones too) under `apps`.
  */
-function manifestTagOf(auth: MountAuth): 'apps' | 'default' {
-  return auth === 'app' || auth === 'slack-app' || auth === 'guest' || auth === 'claw-user' ? 'apps' : 'default';
+function manifestTagOf(auth: MountAuth): 'apps' | 'claw' | 'default' {
+  if (auth === 'claw-user') return 'claw';
+  return viaTransitProxy(auth) ? 'apps' : 'default';
 }
 
 /** The logins whose callers come through the ingress transit proxy: bots, and guests. */
@@ -807,7 +808,7 @@ const RUN_ENCRYPTION_STEPS = Symbol('runEncryptionSteps');
 type GatedRequest = Request & { [RUN_ENCRYPTION_STEPS]?: boolean };
 
 /** Every gated route, for the boot check (checkRequestRules). */
-type GatedRoute = { route: string; tag: 'apps' | 'default'; name: string; encrypted: boolean };
+type GatedRoute = { route: string; tag: 'apps' | 'claw' | 'default'; name: string; encrypted: boolean };
 const gatedRoutes: GatedRoute[] = [];
 
 /**
@@ -915,6 +916,17 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
     operation: name,
     resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
+    afterTransform: contractFieldsAndFacts(contract, encryption),
+  });
+}
+
+/** A Claw user route's door step: the route's transform-request, made before its login (clawUserLogin). */
+function clawDoorStep(contract: AnyRouteContract, name: string | undefined) {
+  const encryption = encryptionContractOf(contract);
+  return clawDoorTransform(encryption, {
+    operation: name,
+    resolveWorkspaceId: loginWorkspace,
+    transitProxyIngress: false,
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
 }
@@ -1149,13 +1161,14 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     ...(behindTransitProxy(contract.path, auth) ? [requireTransitProxyIngress] : []),
     ...(impl.rawBody
       ? rawBodyParser(impl.rawBody.limit ?? '10mb')
-      : impl.keepRawBody
-        ? keepRawBodyParser(impl.keepRawBody)
+      : impl.keepRawBody || auth === 'claw-user'
+        // A Claw user call's door digest covers the JSON body's bytes as sent.
+        ? keepRawBodyParser(impl.keepRawBody ?? { jsonLimit: '10mb', urlencodedLimit: '10mb' })
         : impl.bodyLimit
         ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
         : parseBody),
     encryptResponseBodyMiddleware as RequestHandler,
-    ...(auth === 'claw-user' ? [clawUserLogin(requestContractOf(contract)?.unreadableFields ?? [])] : AUTH_STEPS[auth]),
+    ...(auth === 'claw-user' ? clawUserLogin(clawDoorStep(contract, ruleName), (req) => rawBodies.get(req)) : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)] : []),
     ...(impl.upload ? [impl.upload] : []),
