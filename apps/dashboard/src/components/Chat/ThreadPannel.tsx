@@ -845,7 +845,7 @@ export const ThreadMessages = ({
     const title = conversation?.title?.trim() ?? '';
     return title && !isUndecryptableMessage(title) ? title : '';
   }, [conversation?.title]);
-  const canRenameThread = !!conversation && !conversation.ticketId && !isTicketThread;
+  const canRenameThread = isMember && !!conversation && !conversation.ticketId && !isTicketThread;
   useThreadArtifacts(conversation?.conversationId, conversation?.lastAgentActivityAt);
   const threadArtifactsPane = useThreadArtifactsPane(conversation?.conversationId);
   const initialMessageSender = useUser(initialMessage?.senderId || '');

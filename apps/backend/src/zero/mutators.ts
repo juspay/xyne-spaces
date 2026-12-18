@@ -3167,6 +3167,15 @@ export function createMutators(
           if (conversation.ticketId) {
             throw new Error('Ticket threads keep their ticket title');
           }
+          const membership = await tx.run(
+            zql.channel_participants
+              .where('channelId', conversation.channelId)
+              .where('userId', authData.sub)
+              .one(),
+          );
+          if (!membership) {
+            throw new Error('Only channel members can rename this thread');
+          }
 
           await tx.mutate.conversations.update({
             conversationId,
