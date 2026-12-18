@@ -4,10 +4,10 @@ The half of the split transcription pipeline that holds keys. For each call the 
 streams to it, it decrypts the audio, decodes Opus, finds speech with Silero VAD, cuts it into
 utterances, has each one transcribed through the gateway, publishes captions back into the call
 encrypted, and keeps the transcript sealed in the bucket. **It has no internet**: speech to
-text runs in the gateway (`transit-proxy` egress, `POST /stt`), which never sees a call key.
+text goes through the gateway (`transit-proxy` egress, `POST /deliver`), which never sees a call key.
 
 ```
-call-receiver ──encrypted frames──► audio-pool ──sealed utterance──► gateway /stt ──► Google STT
+call-receiver ──encrypted frames──► audio-pool ──sealed utterance──► gateway ──► Deepgram
                                        │   ◄──────── sealed text ─────────┘
                                        ├─► backend: call key + transcript key, transcript-ready
                                        └─► bucket: transcriptions/<call>.sealed (XEF1)
@@ -17,6 +17,9 @@ call-receiver ──encrypted frames──► audio-pool ──sealed utterance�
   encryption service gives the call key and the transcript key grant to the `audio` transit role
   only (`PROXY_AUDIO_CLIENT_KEYS`). The session key is derived from the pool's transit key, the
   same on every pod, so a call can move between pods.
+- **Speech to text.** As for call AI, the vendor's URL and key live in the encryption service
+  (`STT_TARGET`). The session brings them sealed for the gateway (`sttTarget`); the pool sends that
+  with each utterance, which it encrypts for the gateway, and only the pool can open the text.
 - **Transcript.** Same object, format and stats as the transcription agent (`sealed.py`), so the
   backend and the dashboard read it unchanged. Stored within a second of each new line (at most
   one write a second) and at the end; a write that loses a race (`ifGenerationMatch`) reloads

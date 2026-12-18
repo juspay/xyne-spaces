@@ -186,6 +186,11 @@ export type SealEventTarget =
    * egress proxy encrypts every string of the answer for this lane.
    */
   | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
+  /**
+   * A call's speech to text: the encryption service's `STT_TARGET` (URL and key), for the audio pool's
+   * key `audioKeyVersion`, which sends it to the egress proxy with each utterance.
+   */
+  | { type: 'stt'; callId: string; audioKeyVersion: number }
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
   /**

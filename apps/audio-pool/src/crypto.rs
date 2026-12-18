@@ -68,13 +68,21 @@ impl Transit {
     /// HKDF-SHA256(ECDH(self, peer), salt = self point ‖ peer point, info): the transit scheme
     /// (encryption-rust `transit_keys.rs`), with this pool as the client.
     pub fn derive(&self, peer: &[u8], info: &[u8]) -> Result<[u8; 32]> {
+        self.agree(peer, &[&self.point, peer], info)
+    }
+
+    /// The key shared with the egress gateway: the same scheme, with the gateway as the client.
+    pub fn gateway_key(&self, gateway: &[u8]) -> Result<[u8; 32]> {
+        self.agree(gateway, &[gateway, &self.point], b"transit/v1")
+    }
+
+    fn agree(&self, peer: &[u8], salt: &[&[u8]; 2], info: &[u8]) -> Result<[u8; 32]> {
         let shared = p256::ecdh::diffie_hellman(
             self.secret.to_nonzero_scalar(),
             PublicKey::from_sec1_bytes(peer)?.as_affine(),
         );
-        let salt = [self.point.as_slice(), peer].concat();
         let mut key = [0u8; 32];
-        Hkdf::<Sha256>::new(Some(&salt), shared.raw_secret_bytes())
+        Hkdf::<Sha256>::new(Some(&salt.concat()), shared.raw_secret_bytes())
             .expand(info, &mut key)
             .map_err(|_| anyhow!("hkdf"))?;
         Ok(key)
@@ -259,137 +267,4 @@ fn nonce(iv: &[u8]) -> Nonce<aes_gcm::aead::consts::U12> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn keypair() -> (String, String) {
-        let secret = SecretKey::random(&mut OsRng);
-        let hex: String = secret
-            .to_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        (
-            hex,
-            B64.encode(secret.public_key().to_encoded_point(false).as_bytes()),
-        )
-    }
-
-    #[test]
-    fn both_sides_derive_the_same_key() {
-        let (a_hex, a_pub) = keypair();
-        let (b_hex, b_pub) = keypair();
-        let a = Transit::parse(&format!("1:{a_hex}"), &format!("1:{b_pub}")).unwrap();
-        let b = Transit::parse(&format!("1:{b_hex}"), &format!("1:{a_pub}")).unwrap();
-        // The salt is client ‖ server, so only the same role order agrees.
-        let from_a = a.derive(a.server_point(1).unwrap(), b"x").unwrap();
-        let mut salt = B64.decode(&a_pub).unwrap();
-        salt.extend(B64.decode(&b_pub).unwrap());
-        let shared = p256::ecdh::diffie_hellman(
-            b.secret.to_nonzero_scalar(),
-            PublicKey::from_sec1_bytes(&B64.decode(&a_pub).unwrap())
-                .unwrap()
-                .as_affine(),
-        );
-        let mut from_b = [0u8; 32];
-        Hkdf::<Sha256>::new(Some(&salt), shared.raw_secret_bytes())
-            .expand(b"x", &mut from_b)
-            .unwrap();
-        assert_eq!(from_a, from_b);
-    }
-
-    #[test]
-    fn opens_a_call_key_only_for_its_call() {
-        let (client_hex, _) = keypair();
-        let (_, server_pub) = keypair();
-        let pool = Transit::parse(&format!("3:{client_hex}"), &format!("7:{server_pub}")).unwrap();
-        let key = pool
-            .derive(pool.server_point(7).unwrap(), b"transit/v1")
-            .unwrap();
-        let value = format!(
-            "ENC:v1|tk-7|{}",
-            B64.encode(seal(&key, br#"{"callId":"room-1","key":"k3y"}"#, b""))
-        );
-        assert_eq!(pool.open_call_key("room-1", &value).unwrap(), "k3y");
-        assert!(pool.open_call_key("room-2", &value).is_err());
-    }
-
-    /// A sealedKey made as the backend's sealKeyForAgent makes it (node:crypto), for the pool's key.
-    #[test]
-    fn unseals_a_derived_call_key() {
-        let (hex, server) = keypair();
-        let pool = Transit::parse(&format!("1:{hex}"), &format!("1:{server}")).unwrap();
-        let script = r#"
-            const c = require('crypto');
-            const [pub, room] = process.argv.slice(1);
-            const eph = c.generateKeyPairSync('x25519');
-            const peer = c.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: Buffer.from(pub, 'base64').toString('base64url') }, format: 'jwk' });
-            const wrap = Buffer.from(c.hkdfSync('sha256', c.diffieHellman({ privateKey: eph.privateKey, publicKey: peer }), Buffer.alloc(0), Buffer.from('xyne-agent-call-key:v1'), 32));
-            const nonce = c.randomBytes(12);
-            const ci = c.createCipheriv('aes-256-gcm', wrap, nonce); ci.setAAD(Buffer.from(room));
-            const ct = Buffer.concat([ci.update('derived-key', 'utf8'), ci.final(), ci.getAuthTag()]);
-            console.log(JSON.stringify({ ephemeralPublicKey: Buffer.from(eph.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64'), nonce: nonce.toString('base64'), ciphertext: ct.toString('base64') }));
-        "#;
-        let Ok(out) = std::process::Command::new("node")
-            .args(["-e", script, &pool.agent_public_key(), "room-1"])
-            .output()
-        else {
-            return;
-        };
-        let sealed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(
-            pool.unseal_call_key("room-1", &sealed).unwrap(),
-            "derived-key"
-        );
-        assert!(pool.unseal_call_key("room-2", &sealed).is_err());
-    }
-
-    #[test]
-    fn decrypts_a_livekit_frame_and_skips_injected_ones() {
-        let cipher = frame_cipher("shared-key");
-        let opus = [0x78u8, 1, 2, 3, 4];
-        let iv = [9u8; 12];
-        let ct = cipher
-            .encrypt(
-                &nonce(&iv),
-                Payload {
-                    msg: &opus[1..],
-                    aad: &opus[..1],
-                },
-            )
-            .unwrap();
-        let frame = [&opus[..1], &ct, &iv, &[12, 0]].concat();
-        assert_eq!(
-            decrypt_frame(Some(&cipher), &frame, b"SIF")
-                .unwrap()
-                .unwrap(),
-            opus
-        );
-        assert!(decrypt_frame(Some(&cipher), b"\xf8\xff\xfeSIF", b"SIF").is_none());
-        assert!(decrypt_frame(Some(&cipher), b"", b"SIF").is_none());
-        assert!(
-            decrypt_frame(Some(&frame_cipher("other")), &frame, b"SIF")
-                .unwrap()
-                .is_err()
-        );
-        assert_eq!(decrypt_frame(None, &opus, b"SIF").unwrap().unwrap(), opus);
-    }
-
-    #[test]
-    fn data_packets_are_livekit_encrypted_packet_payloads() {
-        let cipher = frame_cipher("k");
-        let (iv, value) = encrypt_data(&cipher, "transcriptions", b"{}");
-        let plain = cipher.decrypt(&nonce(&iv), value.as_slice()).unwrap();
-        // field 1 (user) ⊃ field 2 (payload "{}") + field 4 (topic)
-        assert_eq!(
-            plain,
-            [
-                &[0x0a, 20, 0x12, 2][..],
-                b"{}",
-                &[0x22, 14],
-                b"transcriptions"
-            ]
-            .concat()
-        );
-    }
-}
+mod tests;

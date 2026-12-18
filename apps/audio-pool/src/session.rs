@@ -168,10 +168,10 @@ async fn serve(app: &App, call_id: &str, socket: WebSocket) -> Result<()> {
             u = utterances.recv(), if !media_done => match u {
                 Some(u) => {
                     in_flight += 1;
-                    let (gateway, transit, texts_tx, id) = (app.gateway.clone(), app.transit.clone(), texts_tx.clone(), call_id.to_owned());
+                    let (gateway, transit, target, texts_tx, id) = (app.gateway.clone(), app.transit.clone(), keys.stt_target.clone(), texts_tx.clone(), call_id.to_owned());
                     let hints: Vec<String> = speakers.values().map(|s| s.name.clone()).filter(|n| !n.is_empty()).collect();
                     tokio::spawn(async move {
-                        let text = gateway.transcribe(&transit, &id, &u.pcm, &hints).await.unwrap_or_else(|e| {
+                        let text = gateway.transcribe(&transit, &target, &id, &u.pcm, &hints).await.unwrap_or_else(|e| {
                             tracing::warn!(call_id = id, error = %format!("{e:#}"), "stt_failed");
                             String::new()
                         });

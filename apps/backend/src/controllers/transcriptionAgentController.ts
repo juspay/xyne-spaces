@@ -205,6 +205,8 @@ class TranscriptionAgentController {
       // Xyne Colleague stores no transcript, and the grant is for the transcription agent's key
       // (role transcription), which the colleague's own key could not open: it gets none.
       let transcriptKey: CallStorageKey | undefined;
+      // The audio pool also gets the speech-to-text vendor's URL and key, sealed for the egress proxy.
+      let sttTarget: string | undefined;
       if (config.internal.transcriptSealingEnabled && !isVoiceAgent) {
         if (!transitKeyVersion) {
           logger.error(`[${callId}] agent_call_session_refused | reason=no_agent_transit_key, transcript_sealing=true`);
@@ -216,6 +218,13 @@ class TranscriptionAgentController {
             callId,
             proxyClient: { role: transitRole, version: transitKeyVersion },
           });
+          if (transitRole === 'audio') {
+            ({ sealed: sttTarget } = await getEncryptionProvider().sealEvent({
+              proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+              body: '',
+              target: { type: 'stt', callId, audioKeyVersion: transitKeyVersion },
+            }));
+          }
         } catch (error) {
           logger.error(`[${callId}] agent_call_session_failed | reason=transcript_key, dispatch_id=${dispatchId}`, error);
           return { status: 503, body: { success: false, error: 'Transcript key unavailable' } };
@@ -231,6 +240,7 @@ class TranscriptionAgentController {
               grant: transcriptKey.grant,
               keyVersion: transcriptKey.keyVersion,
             },
+            ...(sttTarget ? { sttTarget } : {}),
           }
         : {};
       logger.info(`[${callId}] e2ee: backend_agent_key_relayed`, {

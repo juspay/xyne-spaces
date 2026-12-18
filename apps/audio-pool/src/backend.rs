@@ -18,6 +18,8 @@ pub struct CallKeys {
     pub grant: String,
     pub wrapped_key: String,
     pub grant_version: u32,
+    /// The speech-to-text vendor's URL and key, sealed for the gateway.
+    pub stt_target: String,
 }
 
 impl Backend {
@@ -48,6 +50,10 @@ impl Backend {
             wrapped_key: String::from_utf8(unb64(
                 t["wrappedKeyBase64"].as_str().context("no wrapped key")?,
             )?)?,
+            stt_target: session["sttTarget"]
+                .as_str()
+                .context("no sttTarget")?
+                .to_owned(),
             grant_version: t["keyVersion"].as_u64().context("no grant key version")? as u32,
         })
     }

@@ -1,9 +1,10 @@
-//! Speech to text through the egress gateway, the only service that may reach a vendor. Each
-//! utterance is sealed to the gateway's pinned key; the text comes back sealed to the pool.
+//! Speech to text through the egress gateway, the only service that may reach a vendor. The
+//! session's `sttTarget` holds the vendor's URL and key, sealed for the gateway; each utterance goes
+//! beside it, encrypted for the gateway, and the text comes back encrypted for the pool.
 
 use crate::crypto::{Transit, b64, open, seal, unb64};
 use anyhow::{Context, Result, bail};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 pub struct Gateway {
@@ -18,44 +19,39 @@ impl Gateway {
     pub async fn transcribe(
         &self,
         transit: &Transit,
+        target: &str,
         call_id: &str,
         pcm: &[i16],
         hints: &[String],
     ) -> Result<String> {
-        let key = transit.derive(&self.point, b"stt/v1")?;
+        let key = transit.gateway_key(&self.point)?;
         let aad = format!("stt/v1|{call_id}");
-        let body = json!({
-            "callId": call_id,
-            "keyVersion": transit.version,
-            "sealed": b64(&seal(&key, &serde_json::to_vec(&json!({ "audio": b64(&wav(pcm)), "hints": hints }))?, aad.as_bytes())),
-        });
-        let mut attempt = 0;
-        let resp = loop {
-            attempt += 1;
-            match self
-                .http
-                .post(format!("{}/stt", self.url))
-                .json(&body)
-                .timeout(Duration::from_secs(60))
-                .send()
-                .await
-            {
-                Ok(r) if r.status().is_success() => break r,
-                Ok(r) if r.status().is_client_error() || attempt == 3 => {
-                    bail!("gateway answered {}", r.status())
+        let utterance = json!({ "audio": b64(&wav(pcm)), "hints": hints }).to_string();
+        let body = json!({ "sealed": target, "utterance": b64(&seal(&key, utterance.as_bytes(), aad.as_bytes())) });
+        for attempt in 1.. {
+            match self.deliver(&body).await {
+                Ok(text) => {
+                    let text = open(&key, &unb64(&text)?, aad.as_bytes())?;
+                    return Ok(String::from_utf8(text)?.trim().to_owned());
                 }
-                Err(e) if attempt == 3 => return Err(e.into()),
-                _ => tokio::time::sleep(Duration::from_millis(500 * attempt)).await,
+                Err(e) if attempt == 3 => return Err(e),
+                Err(_) => tokio::time::sleep(Duration::from_millis(500 * attempt)).await,
             }
-        };
-        let reply: serde_json::Value = resp.json().await?;
-        let plain = open(
-            &key,
-            &unb64(reply["sealed"].as_str().context("no sealed reply")?)?,
-            aad.as_bytes(),
-        )?;
-        let reply: serde_json::Value = serde_json::from_slice(&plain)?;
-        Ok(reply["text"].as_str().unwrap_or_default().trim().to_owned())
+        }
+        unreachable!("the last attempt returns")
+    }
+
+    async fn deliver(&self, body: &Value) -> Result<String> {
+        let request = self.http.post(format!("{}/deliver", self.url)).json(body);
+        let resp = request.timeout(Duration::from_secs(70)).send().await?;
+        if !resp.status().is_success() {
+            bail!("gateway answered {}", resp.status());
+        }
+        let answer: Value = resp.json().await?;
+        let text = answer["body"].as_str();
+        Ok(text
+            .with_context(|| format!("the vendor answered {}", answer["status"]))?
+            .to_owned())
     }
 }
 
