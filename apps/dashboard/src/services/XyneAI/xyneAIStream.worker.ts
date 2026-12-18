@@ -279,11 +279,13 @@ async function executeStream(
     // Spaces and claw-auth pass it on unchanged as the run's task.
     // The agent the run is for: the one this chat names, or the default the Spaces API gives a
     // chat that names none (the same constant).
+    // What is attached is signed too: the data plane scopes the run's Spaces calls to it.
     const deviceHeader = await runSignatureHeaders(
       sessionId,
       requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG,
       requestBody.query,
       transitKeyHeader['x-claw-transit-key'],
+      requestBody.attachedContext,
     ).catch(() => {
       throw new Error(CLAW_DEVICE_REQUIRED);
     });

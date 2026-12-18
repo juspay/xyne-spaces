@@ -454,7 +454,16 @@ interface DataPlaneRunInput {
   files?: RunFile[] | undefined;
   /** The browser request that started the run: on every audit line of the run. */
   client?: RunClient | undefined;
+  /**
+   * What the user attached, as their browser sent and signed it: the data plane scopes the run's
+   * Spaces calls to its channels, tickets and calls (plane/attached.rs). Only with a device
+   * signature over a task; the data plane refuses it otherwise.
+   */
+  attached?: AttachedRef[] | undefined;
 }
+
+/** An attached item, as runs/start takes it. */
+export type AttachedRef = { type: string; id: string; threadId?: string };
 
 export interface DataPlaneRun {
   runId: string;
@@ -493,6 +502,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
       ...(input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
       ...(input.client ? { client: input.client } : {}),
+      ...(input.attached?.length && input.approval && "deviceSignature" in input.approval && !input.approval.message ? { attached: input.attached } : {}),
       // None for a run the agent owns (lib/agent-owned-run.ts): no person to approve it.
       ...(input.approval ?? {}),
     },
