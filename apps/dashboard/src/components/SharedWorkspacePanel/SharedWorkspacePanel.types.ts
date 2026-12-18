@@ -44,6 +44,7 @@ export interface PanelCommandRequest {
 export interface SharedWorkspacePanelProps {
   panelKey: string;
   conversationId: string | null;
+  channelId?: string | null;
   openRequest?: PanelOpenRequest | null;
   linkRequest?: PanelLinkRequest | null;
   onLinkRequestHandled?: (seq: number) => void;
@@ -54,7 +55,7 @@ export interface SharedWorkspacePanelProps {
   onCollapse?: () => void;
 }
 
-export type HomeEntryId = 'changes' | 'previews' | 'artifacts' | 'files' | 'links';
+export type HomeEntryId = 'changes' | 'previews' | 'artifacts' | 'links';
 
 export interface HomeEntry {
   id: HomeEntryId;

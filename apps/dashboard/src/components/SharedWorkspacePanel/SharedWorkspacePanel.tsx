@@ -15,6 +15,7 @@ import { ViewerActionsProvider } from '../AIScreen/Workspace/viewerActions';
 import { artifactKindIcon } from '../AIScreen/Workspace/artifactKinds';
 import { isWorkspacePagePlaying } from '../AIScreen/Workspace/AiBrowserItemView';
 import { PanelHome } from './PanelHome/PanelHome';
+import { useChannelPanelItems } from './useChannelPanelItems';
 import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
 import { PanelArtifactActions, PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
 import type {
@@ -25,7 +26,12 @@ import type {
 } from './SharedWorkspacePanel.types';
 import type { PanelTabCommand } from '../../services/XyneAI/XyneAIArtifactsService';
 import { useShortcutById } from '../../shortcuts';
-import { fileArtifact, openTargetId, withAppItems } from './SharedWorkspacePanel.utils';
+import {
+  channelPanelFile,
+  fileArtifact,
+  openTargetId,
+  withAppItems,
+} from './SharedWorkspacePanel.utils';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
@@ -45,6 +51,7 @@ export function SharedWorkspacePanel(props: SharedWorkspacePanelProps): ReactEle
 function SharedWorkspacePanelInner({
   panelKey,
   conversationId,
+  channelId = null,
   openRequest,
   linkRequest,
   onLinkRequestHandled,
@@ -123,6 +130,13 @@ function SharedWorkspacePanelInner({
 
   const [sectionRequest, setSectionRequest] = useState<HomeSectionRequest | null>(null);
   const hasConversation = conversationId !== null;
+  const homeChannelId = hasConversation ? null : channelId;
+  const channelItems = useChannelPanelItems(homeChannelId);
+  const homeScope = hasConversation ? 'conversation' : homeChannelId ? 'channel' : null;
+  const channelItemsById = useMemo(
+    () => new Map(channelItems.items.map(item => [item.id, item] as const)),
+    [channelItems.items],
+  );
   const activeHomeId = activeTab?.kind === 'home' ? activeTab.id : null;
   const showSection = useCallback(
     (entryId: HomeEntryId): void => {
@@ -151,7 +165,7 @@ function SharedWorkspacePanelInner({
       } else {
         showHome();
         if ('section' in command) {
-          const entryId: HomeEntryId = command.section;
+          const entryId: HomeEntryId = command.section === 'files' ? 'artifacts' : command.section;
           setSectionRequest(previous => ({ entryId, seq: (previous?.seq ?? 0) + 1 }));
         }
       }
@@ -169,11 +183,15 @@ function SharedWorkspacePanelInner({
     onCommandsHandled?.(last.seq);
   }, [commandRequests, isLoading, runCommand, onCommandsHandled]);
   const sectionShortcut = { enabled: hasConversation, preventDefault: true };
+  const sharedSectionShortcut = { enabled: homeScope !== null, preventDefault: true };
   useShortcutById('workspacePanel.changes', () => showSection('changes'), sectionShortcut);
   useShortcutById('workspacePanel.previews', () => showSection('previews'), sectionShortcut);
-  useShortcutById('workspacePanel.artifacts', () => showSection('artifacts'), sectionShortcut);
-  useShortcutById('workspacePanel.files', () => showSection('files'), sectionShortcut);
-  useShortcutById('workspacePanel.links', () => showSection('links'), sectionShortcut);
+  useShortcutById(
+    'workspacePanel.artifacts',
+    () => showSection('artifacts'),
+    sharedSectionShortcut,
+  );
+  useShortcutById('workspacePanel.links', () => showSection('links'), sharedSectionShortcut);
   useShortcutById(
     'workspacePanel.browser',
     () => panel.openBrowser(null, activeHomeId ?? undefined),
@@ -253,15 +271,29 @@ function SharedWorkspacePanelInner({
 
   const activeArtifact = activeTab ? (tabArtifact(activeTab) ?? null) : null;
 
+  const openHomeItem = (itemId: string, homeTabId: string): void => {
+    const channelItem = channelItemsById.get(itemId);
+    if (!channelItem) {
+      panel.openArtifact(itemId, homeTabId);
+      return;
+    }
+    const file = channelPanelFile(channelItem);
+    if (file) {
+      openFile(file);
+      return;
+    }
+    if (channelItem.url) panel.openBrowser(channelItem.url, homeTabId);
+  };
+
   const renderTab = (tab: PanelTab, shown: boolean): ReactElement => {
     if (tab.kind === 'home') {
       return (
         <PanelHome
-          artifacts={artifacts}
-          isLoading={isLoading}
-          isError={isError}
-          showConversationItems={hasConversation}
-          onOpenArtifact={artifactId => panel.openArtifact(artifactId, tab.id)}
+          artifacts={homeScope === 'channel' ? channelItems.items : artifacts}
+          isLoading={homeScope === 'channel' ? channelItems.isLoading : isLoading}
+          isError={homeScope === 'channel' ? false : isError}
+          scope={homeScope}
+          onOpenArtifact={artifactId => openHomeItem(artifactId, tab.id)}
           onOpenBrowser={url => panel.openBrowser(url, tab.id)}
           sectionRequest={sectionRequest}
           onSectionShown={clearSectionRequest}

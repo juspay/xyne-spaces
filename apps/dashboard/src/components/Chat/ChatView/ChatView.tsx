@@ -506,6 +506,7 @@ const ChatView = (): ReactElement => {
       <ThreadArtifactsPane
         paneKey={channelPaneKey}
         conversationId={null}
+        channelId={channelId ?? null}
         onCollapse={channelPane.close}
         closeOnEscape={shouldStack}
       />

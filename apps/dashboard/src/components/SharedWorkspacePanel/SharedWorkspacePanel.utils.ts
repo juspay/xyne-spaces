@@ -321,13 +321,13 @@ const ENTRY_OF: Record<ConversationArtifactKind, HomeEntryId> = {
   SPEC: 'artifacts',
   REVIEW_ROOM: 'artifacts',
   LESSON: 'artifacts',
-  FILE: 'files',
-  UPLOAD: 'files',
+  FILE: 'artifacts',
+  UPLOAD: 'artifacts',
   LINK: 'links',
   PAGE: 'links',
 };
 
-const ENTRY_ORDER: HomeEntryId[] = ['changes', 'previews', 'artifacts', 'files', 'links'];
+const ENTRY_ORDER: HomeEntryId[] = ['changes', 'previews', 'artifacts', 'links'];
 
 export function homeEntries(artifacts: readonly ConversationArtifact[]): HomeEntry[] {
   const grouped = new Map<HomeEntryId, ConversationArtifact[]>();
@@ -393,4 +393,68 @@ export function openTargetId(artifacts: ConversationArtifact[], artifactId: stri
     artifact => artifact.kind === 'REACT_APP' && artifact.openRef.refId === appId,
   );
   return app?.id ?? artifactId;
+}
+
+export interface ChannelFileRow {
+  id: string;
+  originalFilename: string;
+  mimetype: string;
+  size: number;
+  createdAt: number;
+}
+
+export interface ChannelLinkRow {
+  id: string;
+  url: string;
+  title: string;
+  createdAt: number;
+}
+
+export const CHANNEL_ITEM_PREFIX = { file: 'channel-file:', link: 'channel-link:' } as const;
+
+export function channelFileItem(row: ChannelFileRow): ConversationArtifact {
+  const at = new Date(row.createdAt).toISOString();
+  return {
+    id: `${CHANNEL_ITEM_PREFIX.file}${row.id}`,
+    conversationId: '',
+    kind: 'FILE',
+    refService: 'SPACES',
+    refId: row.id,
+    mimeType: row.mimetype,
+    size: row.size,
+    title: row.originalFilename,
+    status: 'ACTIVE',
+    pinned: false,
+    createdAt: at,
+    updatedAt: at,
+    openRef: { kind: 'FILE', service: 'SPACES', refId: row.id },
+  };
+}
+
+export function channelLinkItem(row: ChannelLinkRow): ConversationArtifact {
+  const at = new Date(row.createdAt).toISOString();
+  return {
+    id: `${CHANNEL_ITEM_PREFIX.link}${row.id}`,
+    conversationId: '',
+    kind: 'LINK',
+    refService: 'EXTERNAL',
+    refId: row.id,
+    url: row.url,
+    title: row.title.trim() || row.url,
+    status: 'ACTIVE',
+    pinned: false,
+    createdAt: at,
+    updatedAt: at,
+    openRef: { kind: 'LINK', service: 'EXTERNAL', refId: row.id, url: row.url },
+  };
+}
+
+export function channelPanelFile(item: ConversationArtifact): PanelFile | null {
+  if (item.kind !== 'FILE' || !item.id.startsWith(CHANNEL_ITEM_PREFIX.file)) return null;
+  return {
+    attachmentId: item.refId,
+    fileName: item.title,
+    mimeType: item.mimeType ?? 'application/octet-stream',
+    size: item.size ?? 0,
+  };
 }

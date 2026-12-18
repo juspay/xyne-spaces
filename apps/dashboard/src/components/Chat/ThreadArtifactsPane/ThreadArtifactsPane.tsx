@@ -40,6 +40,7 @@ const isFocusInOverlay = (): boolean =>
 const ThreadArtifactsPane = ({
   paneKey,
   conversationId,
+  channelId = null,
   onCollapse,
   closeOnEscape = false,
 }: ThreadArtifactsPaneProps): ReactElement => {
@@ -120,6 +121,7 @@ const ThreadArtifactsPane = ({
         <SharedWorkspacePanel
           panelKey={paneKey}
           conversationId={conversationId}
+          channelId={channelId}
           openRequest={openRequest}
           linkRequest={linkRequest}
           onLinkRequestHandled={handleLinkRequestHandled}

@@ -15,7 +15,7 @@ import { artifactKindIcon, artifactKindLabel } from '../../AIScreen/Workspace/ar
 import type { ConversationArtifact } from '../../../services/XyneAI/XyneAIArtifactsService';
 import { filterByTitle, homeEntries } from '../SharedWorkspacePanel.utils';
 import type { HomeEntry, HomeEntryId } from '../SharedWorkspacePanel.types';
-import type { PanelHomeProps } from './PanelHome.types';
+import type { PanelHomeProps, PanelHomeScope } from './PanelHome.types';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 
@@ -34,7 +34,6 @@ const ENTRY_LABELS: Record<HomeEntryId, string> = {
   changes: 'Changes',
   previews: 'Previews',
   artifacts: 'Artifacts',
-  files: 'Files',
   links: 'Links',
 };
 
@@ -42,7 +41,6 @@ const ENTRY_ICONS: Record<HomeEntryId, typeof Globe> = {
   changes: GitCompare,
   previews: Monitor,
   artifacts: Shapes,
-  files: Folder,
   links: Link2,
 };
 
@@ -50,15 +48,37 @@ export const ENTRY_SHORTCUTS: Record<HomeEntryId, ShortcutId> = {
   changes: 'workspacePanel.changes',
   previews: 'workspacePanel.previews',
   artifacts: 'workspacePanel.artifacts',
-  files: 'workspacePanel.files',
   links: 'workspacePanel.links',
+};
+
+const CHANNEL_ENTRY_IDS: readonly HomeEntryId[] = ['artifacts', 'links'];
+
+const CHANNEL_ENTRY_LABELS: Partial<Record<HomeEntryId, string>> = { artifacts: 'Files' };
+
+const CHANNEL_ENTRY_ICONS: Partial<Record<HomeEntryId, typeof Globe>> = { artifacts: Folder };
+
+function entryLabel(id: HomeEntryId, scope: PanelHomeScope): string {
+  return (scope === 'channel' ? CHANNEL_ENTRY_LABELS[id] : undefined) ?? ENTRY_LABELS[id];
+}
+
+function entryIcon(id: HomeEntryId, scope: PanelHomeScope): typeof Globe {
+  return (scope === 'channel' ? CHANNEL_ENTRY_ICONS[id] : undefined) ?? ENTRY_ICONS[id];
+}
+
+const CHANNEL_EMPTY_MESSAGES: Partial<Record<HomeEntryId, string>> = {
+  artifacts: 'Files shared in this channel will appear here.',
+  links: 'Links saved to this channel will appear here.',
+};
+
+const LOAD_ERROR: Record<PanelHomeScope, string> = {
+  conversation: "Couldn't load this conversation's items.",
+  channel: "Couldn't load this channel's items.",
 };
 
 const EMPTY_MESSAGES: Record<HomeEntryId, string> = {
   changes: 'When the agent edits code in this conversation, its changes will appear here.',
   previews: 'When the agent builds and runs an app, its live preview will appear here.',
-  artifacts: 'Designs, specs, canvases and apps the agent makes will appear here.',
-  files: 'Files the agent shares in this conversation will appear here.',
+  artifacts: 'Designs, canvases, apps and files the agent makes or shares will appear here.',
   links: 'Docs, pull requests and pages the agent creates or opens will appear here.',
 };
 
@@ -130,29 +150,34 @@ function ArtifactCard({
   );
 }
 
-function EntryEmpty({ entry }: { entry: HomeEntry }): ReactElement {
-  const Icon = ENTRY_ICONS[entry.id];
+function EntryEmpty({ entry, scope }: { entry: HomeEntry; scope: PanelHomeScope }): ReactElement {
+  const Icon = entryIcon(entry.id, scope);
   return (
     <div className='flex flex-col items-center gap-2 px-6 py-12 text-center'>
       <span className='mb-1 flex size-10 items-center justify-center rounded-xl bg-muted'>
         <Icon className='size-5 text-muted-foreground' aria-hidden='true' />
       </span>
       <p className='text-sm font-medium text-foreground'>
-        No {ENTRY_LABELS[entry.id].toLowerCase()} yet
+        No {entryLabel(entry.id, scope).toLowerCase()} yet
       </p>
-      <p className='max-w-xs text-sm text-muted-foreground'>{EMPTY_MESSAGES[entry.id]}</p>
+      <p className='max-w-xs text-sm text-muted-foreground'>
+        {(scope === 'channel' ? CHANNEL_EMPTY_MESSAGES[entry.id] : undefined) ??
+          EMPTY_MESSAGES[entry.id]}
+      </p>
     </div>
   );
 }
 
 function EntryView({
   entry,
+  scope,
   isLoading,
   isError,
   onBack,
   onOpenArtifact,
 }: {
   entry: HomeEntry;
+  scope: PanelHomeScope;
   isLoading: boolean;
   isError: boolean;
   onBack: () => void;
@@ -160,7 +185,7 @@ function EntryView({
 }): ReactElement {
   const [query, setQuery] = useState('');
   const items = useMemo(() => filterByTitle(entry.items, query), [entry.items, query]);
-  const label = ENTRY_LABELS[entry.id];
+  const label = entryLabel(entry.id, scope);
   const searchLabel = `Search ${label.toLowerCase()}`;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -217,11 +242,9 @@ function EntryView({
           isLoading ? (
             <DelayedSpinner className='flex justify-center py-12' />
           ) : isError ? (
-            <p className='py-12 text-center text-sm text-muted-foreground'>
-              {"Couldn't load this conversation's items."}
-            </p>
+            <p className='py-12 text-center text-sm text-muted-foreground'>{LOAD_ERROR[scope]}</p>
           ) : (
-            <EntryEmpty entry={entry} />
+            <EntryEmpty entry={entry} scope={scope} />
           )
         ) : items.length === 0 ? (
           <p className='py-12 text-center text-sm text-muted-foreground'>
@@ -243,7 +266,7 @@ export function PanelHome({
   artifacts,
   isLoading,
   isError,
-  showConversationItems,
+  scope,
   onOpenArtifact,
   onOpenBrowser,
   sectionRequest,
@@ -251,8 +274,13 @@ export function PanelHome({
 }: PanelHomeProps): ReactElement {
   const [openEntryId, setOpenEntryId] = useState<HomeEntryId | null>(null);
   const entries = useMemo(
-    () => (showConversationItems ? homeEntries(artifacts) : []),
-    [artifacts, showConversationItems],
+    () =>
+      scope === null
+        ? []
+        : homeEntries(artifacts).filter(
+            entry => scope === 'conversation' || CHANNEL_ENTRY_IDS.includes(entry.id),
+          ),
+    [artifacts, scope],
   );
   const openEntry = entries.find(entry => entry.id === openEntryId) ?? null;
   const changes = entries.find(entry => entry.id === 'changes') ?? null;
@@ -267,12 +295,13 @@ export function PanelHome({
   }, [requestSeq, requestedEntryId, onSectionShown]);
 
   const entryRow = (entry: HomeEntry): ReactElement => {
-    const Icon = ENTRY_ICONS[entry.id];
+    const rowScope = scope ?? 'conversation';
+    const Icon = entryIcon(entry.id, rowScope);
     return (
       <MenuRow
         key={entry.id}
         icon={<Icon className={MENU_ICON} aria-hidden='true' />}
-        label={ENTRY_LABELS[entry.id]}
+        label={entryLabel(entry.id, rowScope)}
         count={entry.items.length}
         shortcut={ENTRY_SHORTCUTS[entry.id]}
         onClick={() => setOpenEntryId(entry.id)}
@@ -287,6 +316,7 @@ export function PanelHome({
         <EntryView
           key={openEntry.id}
           entry={openEntry}
+          scope={scope ?? 'conversation'}
           isLoading={isLoading}
           isError={isError}
           onBack={() => setOpenEntryId(null)}
@@ -304,10 +334,8 @@ export function PanelHome({
               trackName='HOME_OPEN_BROWSER'
             />
             {others.map(entryRow)}
-            {showConversationItems && isError && artifacts.length === 0 ? (
-              <p className='px-3 pt-4 text-sm text-muted-foreground'>
-                {"Couldn't load this conversation's items."}
-              </p>
+            {scope !== null && isError && artifacts.length === 0 ? (
+              <p className='px-3 pt-4 text-sm text-muted-foreground'>{LOAD_ERROR[scope]}</p>
             ) : null}
           </nav>
         </div>

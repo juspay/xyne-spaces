@@ -3,6 +3,9 @@ import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifacts
 import type { PanelFile, PanelTab } from './SharedWorkspacePanel.types';
 import {
   MAX_PANEL_TABS,
+  channelFileItem,
+  channelLinkItem,
+  channelPanelFile,
   closePanelTab,
   fileArtifact,
   filterByTitle,
@@ -283,15 +286,10 @@ describe('home entries', () => {
       artifact('new.csv', 'UPLOAD', { updatedAt: '2026-12-16T09:00:00.000Z' }),
       artifact('diff', 'DIFF'),
     ]);
-    expect(entries.map(entry => entry.id)).toEqual([
-      'changes',
-      'previews',
-      'artifacts',
-      'files',
-      'links',
-    ]);
+    expect(entries.map(entry => entry.id)).toEqual(['changes', 'previews', 'artifacts', 'links']);
     expect(entries.find(entry => entry.id === 'previews')?.items).toEqual([]);
-    expect(entries.find(entry => entry.id === 'files')?.items.map(row => row.id)).toEqual([
+    expect(entries.find(entry => entry.id === 'artifacts')?.items.map(row => row.id)).toEqual([
+      'design',
       'new.csv',
       'old.csv',
     ]);
@@ -307,7 +305,7 @@ describe('home entries', () => {
 
   it('keeps every entry, empty, when there is nothing', () => {
     expect(homeEntries([]).every(entry => entry.items.length === 0)).toBe(true);
-    expect(homeEntries([])).toHaveLength(5);
+    expect(homeEntries([])).toHaveLength(4);
   });
 
   it('filters an entry by title', () => {
@@ -437,5 +435,47 @@ describe('tabToClose', () => {
 
   it('finds nothing for an unknown name', () => {
     expect(tabToClose(state, 'slides', names)).toBeNull();
+  });
+});
+
+describe('channel panel items', () => {
+  const at = Date.UTC(2026, 11, 18, 9, 0, 0);
+
+  it('turns a channel file into an artifacts entry that opens as a file tab', () => {
+    const item = channelFileItem({
+      id: 'att1',
+      originalFilename: 'report.pdf',
+      mimetype: 'application/pdf',
+      size: 1200,
+      createdAt: at,
+    });
+    expect(homeEntries([item]).find(entry => entry.id === 'artifacts')?.items).toEqual([item]);
+    expect(item.createdAt).toBe('2026-12-18T09:00:00.000Z');
+    expect(channelPanelFile(item)).toEqual({
+      attachmentId: 'att1',
+      fileName: 'report.pdf',
+      mimeType: 'application/pdf',
+      size: 1200,
+    });
+  });
+
+  it('turns a saved channel link into a links entry, titled by its url when blank', () => {
+    const item = channelLinkItem({
+      id: 'l1',
+      url: 'https://example.com',
+      title: ' ',
+      createdAt: at,
+    });
+    expect(homeEntries([item]).find(entry => entry.id === 'links')?.items).toEqual([item]);
+    expect(item.title).toBe('https://example.com');
+    expect(channelPanelFile(item)).toBeNull();
+  });
+
+  it('does not treat a conversation file as a channel file', () => {
+    const file = fileArtifact(
+      { attachmentId: 'a', fileName: 'a.txt', mimeType: 'text/plain', size: 1 },
+      'c1',
+    );
+    expect(channelPanelFile(file)).toBeNull();
   });
 });
