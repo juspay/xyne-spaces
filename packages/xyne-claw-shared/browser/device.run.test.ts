@@ -63,6 +63,19 @@ describe("runSignature", () => {
     expect(await opened(await runSignature("chat-1", "helper", "hi", undefined, [{ type: "canvas", id: "cv-1" }]))).not.toHaveProperty("attached");
   });
 
+  it("hashes the same vector as the data plane (plane/attached.rs canonical_keeps_the_scoping_kinds_trimmed_and_once)", async () => {
+    const items = [
+      { type: "canvas", id: "c1" },
+      { type: "channel", id: " ch1 ", threadId: " " },
+      { type: "channel", id: "ch1", threadId: "t9" },
+      { type: "call", id: "c\tx" },
+      { type: "call", id: "cl", threadId: "t\nx" },
+      { type: "ticket", id: "tk1", threadId: "t1" },
+    ];
+    const payload = await opened(await runSignature("chat-1", "helper", "hi", undefined, items));
+    expect(payload["attached"]).toBe(await sha256Hex("channel\tch1\t\nticket\ttk1\tt1"));
+  });
+
   it("carries the transit key when there is one", async () => {
     const payload = await opened(await runSignature("chat-1", "helper", "hi", "key.abc"));
     expect(payload).toMatchObject({ transitKey: "key.abc", task: await sha256Hex("hi") });

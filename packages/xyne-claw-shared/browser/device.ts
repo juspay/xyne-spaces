@@ -448,17 +448,22 @@ const SCOPING_KINDS = new Set(["channel", "ticket", "call"]);
 
 /**
  * The signature's `attached` claim: SHA-256 hex of one `type\tid\tthreadId` line per channel,
- * ticket or call, trimmed and each kind and id once, in order (plane/attached.rs `claim`). None
- * when nothing attached scopes a call.
+ * ticket or call, trimmed of ASCII whitespace and each kind and id once, in order; an item with a
+ * tab or line break in its id or thread is left out (plane/attached.rs `canonical`, `claim`).
+ * None when nothing attached scopes a call.
  */
 export async function attachedClaim(items: readonly AttachedItem[] | undefined): Promise<string | undefined> {
+  const trim = (s: string) => s.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
+  const clean = (s: string) => !/[\t\n\r]/.test(s);
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const item of items ?? []) {
-    const id = item.id.trim();
-    if (!SCOPING_KINDS.has(item.type) || !id || seen.has(`${item.type}\t${id}`)) continue;
+    if (typeof item.id !== "string" || !SCOPING_KINDS.has(item.type)) continue;
+    const id = trim(item.id);
+    const threadId = typeof item.threadId === "string" ? trim(item.threadId) : "";
+    if (!id || !clean(id) || !clean(threadId) || seen.has(`${item.type}\t${id}`)) continue;
     seen.add(`${item.type}\t${id}`);
-    lines.push(`${item.type}\t${id}\t${item.threadId?.trim() ?? ""}`);
+    lines.push(`${item.type}\t${id}\t${threadId}`);
   }
   return lines.length ? sha256Hex(lines.join("\n")) : undefined;
 }

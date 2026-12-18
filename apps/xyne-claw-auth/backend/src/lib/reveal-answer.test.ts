@@ -79,6 +79,12 @@ describe("revealProgressBody", () => {
 });
 
 describe("finishAnswer", () => {
+  it("never takes an answer down to nothing, in its result or its parts", async () => {
+    revealRefs.mockResolvedValue({});
+    const payload = { sessionId: "s", parts: [{ type: "text", id: "1:0", text: m(T) }] };
+    expect(await finishAnswer("s", payload)).toEqual(payload);
+  });
+
   it("keeps an answer it couldn't open as it came, rather than posting it empty", async () => {
     dataPlaneRunFor.mockResolvedValue(null);
     const payload = { sessionId: "s", result: m(A) };

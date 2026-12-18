@@ -158,16 +158,16 @@ export function sanitizeAnswer<T>(payload: T): T {
 const Answer = z.looseObject({ result: z.string().optional().catch(undefined), parts: z.array(z.unknown()).optional().catch(undefined) });
 
 /**
- * The answer's text with the markers the data plane didn't reveal taken out: a tool result the
+ * The answer's text with the markers the data plane wouldn't open taken out: a tool result the
  * model quoted (never revealable) must not be posted as a raw marker. Tool cards keep theirs.
- * An answer that would be left empty (no data-plane run, an expired one) stays as it came.
+ * Only after the data plane answered (finishAnswer), and never down to an empty answer.
  */
 function dropUnrevealed<T>(payload: T): T {
   const p = Answer.safeParse(payload);
   if (!p.success) return payload;
   const drop = (text: string) => (text.includes("⟦ref:") ? text.replace(MARKER, "") : text);
-  if (p.data.result?.includes("⟦ref:") && !drop(p.data.result).trim()) return payload;
-  if (!p.data.result?.includes("⟦ref:") && !p.data.parts?.some((part) => TextPart.safeParse(part).data?.text.includes("⟦ref:"))) return payload;
+  const texts = [p.data.result, ...(p.data.parts ?? []).map((part) => TextPart.safeParse(part).data?.text)].filter((t): t is string => t !== undefined);
+  if (!texts.some((t) => t.includes("⟦ref:")) || !texts.some((t) => drop(t).trim())) return payload;
   return {
     ...p.data,
     ...(p.data.result !== undefined ? { result: drop(p.data.result) } : {}),
@@ -208,7 +208,10 @@ export async function finishAnswer<T>(sessionId: string | undefined, payload: T)
   }
   // A transit run's answer stays markers: the browser opens it (lib/transit.ts).
   if (sessionId && (await isTransitRun(sessionId))) return out;
-  return sanitizeAnswer(dropUnrevealed(await revealAnswer(sessionId, out)));
+  const revealed = await revealAnswer(sessionId, out);
+  // Markers left are ones the data plane wouldn't open, if it was asked (a run of the session).
+  const asked = !!sessionId && !!(await dataPlaneRunFor(sessionId));
+  return sanitizeAnswer(asked ? dropUnrevealed(revealed) : revealed);
 }
 
 /** A runtime post (a result, a progress update): the session it names, its tool card and file. */

@@ -4696,7 +4696,7 @@ const spacesSdlcWriteArtifact = sdlcTool({
       title: { type: "string", minLength: 1, maxLength: 255 },
       markdown: { type: "string", minLength: 1, maxLength: 5_000_000 },
       heading: { type: "string", minLength: 1, maxLength: 255, description: "Exact existing heading the section action targets." },
-      artifactTypeId: { type: "string", minLength: 1, description: `For create, and for move to change the type or file a non-SDLC canvas. ${SDLC_ARTIFACT_TYPE}` },
+      artifactTypeId: { type: "string", minLength: 1, description: `For create, and for move to change an artifact's type. ${SDLC_ARTIFACT_TYPE}` },
       trackId: { type: "string", minLength: 1, description: "Track id, for create." },
       trackFolderId: { type: "string", minLength: 1, description: `For create, optional: file the artifact in this folder of trackId instead of the track's top level. ${SDLC_TRACK_FOLDER}` },
       parentId: { type: "string", minLength: 1, description: "Artifact move target: a track folder id in the same track, or the track id for its top level. Omit for Hub Knowledge." },

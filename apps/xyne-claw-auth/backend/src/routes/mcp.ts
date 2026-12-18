@@ -22,7 +22,7 @@ import { GITHUB_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github
 import { GITHUB_INSIGHTS_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github-insights";
 import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafana";
 import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
-import { SDLC_TOOL_NAMES, type Citation } from "xyne-claw-shared";
+import { type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
 import {
   channelAgentTools,

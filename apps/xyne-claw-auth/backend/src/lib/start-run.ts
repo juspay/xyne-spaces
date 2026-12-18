@@ -1638,20 +1638,27 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
 }
 
 /**
- * The user's approval runs/start gets: the browser's device signature (with the message and the
- * card click it names), a scheduled job's delegation, or the approved run a /goal loop turn
- * continues.
+ * What the user attached, as runs/start takes it: the channels, tickets and calls, each item's
+ * kind, id and thread as the browser sent and signed them (the data plane leaves other kinds out
+ * of the claim too, plane/attached.rs).
  */
-/** What the user attached, as runs/start takes it: each item's kind, id and thread, as sent. */
 function attachedRefs(items: unknown): AttachedRef[] {
   if (!Array.isArray(items)) return [];
   return items.flatMap((i: unknown) => {
     const item = i as { type?: unknown; id?: unknown; threadId?: unknown } | null;
-    if (typeof item?.type !== "string" || typeof item.id !== "string") return [];
+    if (typeof item?.type !== "string" || !SCOPING_KINDS.has(item.type) || typeof item.id !== "string") return [];
     return [{ type: item.type, id: item.id, ...(typeof item.threadId === "string" ? { threadId: item.threadId } : {}) }];
   });
 }
 
+/** The attached kinds that scope a Spaces call. */
+const SCOPING_KINDS = new Set(["channel", "ticket", "call"]);
+
+/**
+ * The user's approval runs/start gets: the browser's device signature (with the message and the
+ * card click it names), a scheduled job's delegation, or the approved run a /goal loop turn
+ * continues.
+ */
 export function runApprovalFor(a: {
   deviceSignature?: string | undefined;
   signed?: RunSigned | undefined;
