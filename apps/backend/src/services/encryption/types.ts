@@ -158,6 +158,27 @@ export type SealCallStorageKeyInput = {
 };
 
 /**
+ * What the split transcription pipeline gets for a call. The call agent (apps/call-agent-backend)
+ * carries all three and can open none.
+ */
+export type TranscriptionSession = {
+  /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
+  mediaKey: string;
+  /** `STT_TARGET`, sealed for the egress proxy and this call. */
+  sttTarget: string;
+  /** The call's keys, which the encryption service takes back with each caption and transcript. */
+  grant: string;
+};
+
+export type OpenTranscriptionSessionInput = {
+  workspaceId: string;
+  /** The call's room name (externalId), as for the `CALL` key. */
+  callId: string;
+  /** The egress proxy, which has the speech transcribed. */
+  proxyClient: { role: 'egress'; version: number };
+};
+
+/**
  * A call recording's storage key for one of its two pinned clients: the recorder (egress),
  * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
  * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
@@ -626,6 +647,8 @@ export interface EncryptionProvider {
    * neither the key nor the transcript.
    */
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
+  /** Opens a call for the split transcription pipeline. */
+  openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend
