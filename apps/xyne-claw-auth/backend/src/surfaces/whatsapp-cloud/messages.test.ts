@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCloudWebhook } from "./messages.js";
+import { parseCloudStatuses, parseCloudWebhook } from "./messages.js";
 
 // The parser requires Meta's real envelope: object, field: "messages".
 const wrap = (message: Record<string, unknown>) => ({
@@ -76,5 +76,36 @@ describe("parseCloudWebhook forms", () => {
   it("drops a submission it cannot read rather than throwing", () => {
     expect(parseCloudWebhook(flowReply("not json"))).toEqual([]);
     expect(parseCloudWebhook(flowReply(JSON.stringify({ q0_one: "1" })))).toEqual([]);
+  });
+});
+
+describe("parseCloudStatuses", () => {
+  const statuses = (items: unknown[]) => ({
+    object: "whatsapp_business_account",
+    entry: [{ changes: [{ field: "messages", value: { statuses: items } }] }],
+  });
+
+  it("reads delivery receipts, with Meta's error on a failure", () => {
+    expect(
+      parseCloudStatuses(
+        statuses([
+          { id: "wamid.A", status: "delivered", recipient_id: "919" },
+          { id: "wamid.B", status: "failed", errors: [{ code: 131026, title: "Message undeliverable" }] },
+        ]),
+      ),
+    ).toEqual([
+      { messageId: "wamid.A", status: "delivered" },
+      { messageId: "wamid.B", status: "failed", errorCode: 131026, errorTitle: "Message undeliverable" },
+    ]);
+  });
+
+  it("skips anything it does not understand instead of throwing", () => {
+    expect(parseCloudStatuses(statuses([{ status: "delivered" }, { id: "wamid.C", status: "deleted" }, null]))).toEqual([]);
+    expect(parseCloudStatuses({ object: "page" })).toEqual([]);
+    expect(parseCloudStatuses(null)).toEqual([]);
+  });
+
+  it("finds no receipts in a payload that only carries messages", () => {
+    expect(parseCloudStatuses(wrap({ ...base, type: "text", text: { body: "hi" } }))).toEqual([]);
   });
 });
