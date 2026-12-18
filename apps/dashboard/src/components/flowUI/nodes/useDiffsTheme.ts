@@ -18,6 +18,9 @@ function getThemeAttribute(): string {
 export const DIFFS_TYPOGRAPHY =
   'text-xs [--diffs-font-family:var(--font-mono)] [--diffs-font-size:12.5px] [--diffs-line-height:20px] [--diffs-gap-inline:16px]';
 
+export const SOFT_DIFF_TINTS =
+  '[--diffs-bg-addition-override:rgb(34_197_94/0.08)] [--diffs-bg-deletion-override:rgb(239_68_68/0.08)] [--diffs-bg-addition-number-override:rgb(34_197_94/0.14)] [--diffs-bg-deletion-number-override:rgb(239_68_68/0.14)]';
+
 export function useDiffsTheme(): {
   theme: { light: string; dark: string };
   themeType: 'light' | 'dark';

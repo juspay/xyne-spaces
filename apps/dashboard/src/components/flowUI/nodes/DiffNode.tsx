@@ -8,7 +8,7 @@ import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { CARD_ICON_BUTTON, CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
 import { cn } from '../../../utils/classNames';
-import { DIFFS_TYPOGRAPHY, useDiffsTheme } from './useDiffsTheme';
+import { DIFFS_TYPOGRAPHY, SOFT_DIFF_TINTS, useDiffsTheme } from './useDiffsTheme';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
 
 function diffStat(patch: string): { added: number; removed: number } {
@@ -69,9 +69,6 @@ const RawPatch: React.FC<{ patch: string }> = ({ patch }) => (
 );
 
 const COLLAPSED_LINES = 10;
-
-const SOFT_DIFF_TINTS =
-  '[--diffs-bg-addition-override:rgb(34_197_94/0.08)] [--diffs-bg-deletion-override:rgb(239_68_68/0.08)] [--diffs-bg-addition-number-override:rgb(34_197_94/0.14)] [--diffs-bg-deletion-number-override:rgb(239_68_68/0.14)]';
 
 function hunkLineCount(patch: string): number {
   const lines = patch.split('\n');

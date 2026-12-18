@@ -17,6 +17,7 @@ import { filterByTitle, homeEntries } from '../SharedWorkspacePanel.utils';
 import type { HomeEntry, HomeEntryId } from '../SharedWorkspacePanel.types';
 import type { PanelHomeProps, PanelHomeScope } from './PanelHome.types';
 import { CardTile } from './CardTile';
+import { ChangesList } from './ChangesList';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 
@@ -248,6 +249,8 @@ function EntryView({
           <p className='py-12 text-center text-sm text-muted-foreground'>
             {`Nothing matches "${query.trim()}".`}
           </p>
+        ) : entry.id === 'changes' ? (
+          <ChangesList items={items} onOpenArtifact={onOpenArtifact} />
         ) : (
           <div className={CARD_GRID}>
             {items.map(artifact => (
