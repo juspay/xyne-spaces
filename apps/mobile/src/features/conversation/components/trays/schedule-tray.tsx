@@ -55,10 +55,15 @@ export function ScheduleTray(props: ScheduleMessageSheetProps): ReactElement | n
 }
 
 /**
- * Only the composer's schedule host draws this, and it only ever schedules a
- * new message, so the sheet's reschedule mode and start time go unused.
+ * The composer's schedule host schedules a new message; Drafts & Sent also
+ * moves a scheduled one, which only changes the title. The sheet's start time
+ * goes unused: a custom time always starts from now.
  */
-function ScheduleTrayCard({ onOpenChange, onConfirm }: ScheduleMessageSheetProps): ReactElement {
+function ScheduleTrayCard({
+  mode,
+  onOpenChange,
+  onConfirm,
+}: ScheduleMessageSheetProps): ReactElement {
   const closeHost = useCallback((): void => onOpenChange(false), [onOpenChange]);
   const { motion, dismiss } = useTrayClose(closeHost);
   // A custom time starts a quarter hour or so out, so Continue is never in the past.
@@ -72,7 +77,7 @@ function ScheduleTrayCard({ onOpenChange, onConfirm }: ScheduleMessageSheetProps
   return (
     <TrayCard
       motion={motion}
-      title='Schedule message'
+      title={mode === 'reschedule' ? 'Reschedule' : 'Schedule message'}
       // The iOS spinner turns on vertical drags, so the card holds still while it shows.
       dragToClose={picker.pickerMode === null}
       onDismiss={dismiss}
