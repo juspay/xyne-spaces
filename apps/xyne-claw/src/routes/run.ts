@@ -1894,6 +1894,8 @@ async function processBoundTask(
     if (eventType) meta["eventType"] = eventType;
     // Set by claw-auth start-run: scopes the sandbox profiles this run can use.
     if (typeof agentConfig?.["workspaceId"] === "string") meta["workspaceId"] = agentConfig["workspaceId"];
+    // Set by claw-auth start-run too: the agent's Claw org, whose shared read-only sandbox this run may use.
+    if (typeof agentConfig?.["orgId"] === "string") meta["orgId"] = agentConfig["orgId"];
     // Surface the originating scheduled-job row id so the scheduledJobControl
     // tool can resolve jobId:"current" (worker forwards it in the run body).
     if (scheduledJobId) meta["scheduledJobId"] = scheduledJobId;

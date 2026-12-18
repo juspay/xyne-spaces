@@ -39,15 +39,19 @@ const CONFIGS: Record<string, SharedSandboxProfile> = {
 describe("which shared sandboxes exist", () => {
   it("one per shared profile key that has no workspace owner, each described by its profile", () => {
     const found = sharedSandboxes(CONFIGS);
-    expect(found.map((s) => [s.profileKey, s.template, s.sessionKey])).toEqual([
-      ["sbx-git", "sbx-git-template", "sbx-git:shared"],
-      ["sbx-git-public", "sbx-git-public-template", "sbx-git-public:shared"],
+    expect(found.map((s) => [s.profileKey, s.template])).toEqual([
+      ["sbx-git", "sbx-git-template"],
+      ["sbx-git-public", "sbx-git-public-template"],
     ]);
     expect(found[0]!.repos).toEqual([
       { name: "billing", workDir: "/workspace/billing", repo: "git.example.test/pay/billing" },
       { name: "ledger", workDir: "/workspace/ledger", repo: "github.example.test/acme/ledger" },
     ]);
-    expect(sharedSandboxSessionKey("sbx-git")).toBe("sbx-git:shared");
+  });
+
+  it("each org's session is kept under its own key", () => {
+    expect(sharedSandboxSessionKey("sbx-git", "org-a")).toBe("sbx-git:shared:org-a");
+    expect(sharedSandboxSessionKey("sbx-git", "org-b")).not.toBe(sharedSandboxSessionKey("sbx-git", "org-a"));
   });
 
   it("a workspace's own profile under a shared key is not a shared sandbox", () => {
@@ -69,7 +73,7 @@ describe("which shared sandbox a run is sent to", () => {
 
   it("a profile whose repository is on the public list goes to the public one, whatever form its address has", () => {
     const picked = pickSharedSandbox("docsSite", CONFIGS);
-    expect(picked).toMatchObject({ ok: true, sandbox: { profileKey: "sbx-git-public", template: "sbx-git-public-template", sessionKey: "sbx-git-public:shared" }, repo: { name: "docs" } });
+    expect(picked).toMatchObject({ ok: true, sandbox: { profileKey: "sbx-git-public", template: "sbx-git-public-template" }, repo: { name: "docs" } });
   });
 
   it("a folder name works too, for each sandbox", () => {
