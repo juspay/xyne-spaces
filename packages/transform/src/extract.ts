@@ -623,7 +623,9 @@ export function extractResourceName(raw: string): string | null {
   return value.split('/').every((part) => part !== '' && part !== '.' && part !== '..') ? value : null;
 }
 
-const EMAIL_ADDRESS = /^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,63}$/;
+// Unicode allowed (internationalised local parts and domains); never spaces, angle brackets, `@` in a
+// part, or control characters.
+const EMAIL_ADDRESS = /^[^\s<>@\p{Cc}]{1,64}@[^\s<>@.\p{Cc}]+(\.[^\s<>@.\p{Cc}]+)*\.[^\s<>@.\p{Cc}\d]{2,63}$/u;
 
 /** An email address, as it came (trimmed): `local@domain.tld`, at most 254. Null otherwise. */
 export function extractEmailAddress(raw: string): string | null {
