@@ -6,7 +6,7 @@ import { useCopyButton } from '../../../hooks/useCopyButton';
 import { useFlow } from '../FlowContext';
 import { CARD_ICON_BUTTON, CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
 import { cn } from '../../../utils/classNames';
-import { useDiffsTheme } from './useDiffsTheme';
+import { DIFFS_TYPOGRAPHY, useDiffsTheme } from './useDiffsTheme';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
 
@@ -76,7 +76,8 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
 
       <div
         className={cn(
-          'border-t border-border text-xs [--diffs-gap-inline:16px]',
+          'border-t border-border',
+          DIFFS_TYPOGRAPHY,
           foldable && !showAll ? 'max-h-[256px] overflow-hidden' : 'max-h-[560px] overflow-auto',
         )}
       >
@@ -101,7 +102,7 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
         conversationId={conversationId ?? undefined}
         tracking={{ category: 'CODE_ARTIFACT', closeName: 'CLOSE_CODE_PREVIEW' }}
       >
-        <div className='overflow-auto rounded-xl border border-border text-xs [--diffs-gap-inline:16px]'>
+        <div className={cn('overflow-auto rounded-xl border border-border', DIFFS_TYPOGRAPHY)}>
           {fileView}
         </div>
       </WidgetPreview>

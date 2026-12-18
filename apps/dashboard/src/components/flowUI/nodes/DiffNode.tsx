@@ -8,7 +8,7 @@ import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { CARD_ICON_BUTTON, CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
 import { cn } from '../../../utils/classNames';
-import { useDiffsTheme } from './useDiffsTheme';
+import { DIFFS_TYPOGRAPHY, useDiffsTheme } from './useDiffsTheme';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
 
 function diffStat(patch: string): { added: number; removed: number } {
@@ -111,6 +111,7 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
     ...themeOptions,
     disableFileHeader: true,
     diffStyle: 'unified' as const,
+    diffIndicators: 'classic' as const,
     overflow: 'scroll' as const,
   };
 
@@ -157,7 +158,8 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
 
       <div
         className={cn(
-          'border-t border-border text-xs [--diffs-gap-inline:16px]',
+          'border-t border-border',
+          DIFFS_TYPOGRAPHY,
           SOFT_DIFF_TINTS,
           foldable && !showAll ? 'max-h-[216px] overflow-hidden' : 'max-h-[560px] overflow-auto',
         )}
@@ -191,7 +193,8 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
         </div>
         <div
           className={cn(
-            'overflow-auto rounded-xl border border-border text-xs [--diffs-gap-inline:16px]',
+            'overflow-auto rounded-xl border border-border',
+            DIFFS_TYPOGRAPHY,
             SOFT_DIFF_TINTS,
           )}
         >

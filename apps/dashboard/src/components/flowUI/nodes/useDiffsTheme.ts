@@ -15,6 +15,9 @@ function getThemeAttribute(): string {
   return document.documentElement.getAttribute('data-theme') ?? 'classic';
 }
 
+export const DIFFS_TYPOGRAPHY =
+  'text-xs [--diffs-font-family:var(--font-mono)] [--diffs-font-size:12.5px] [--diffs-line-height:20px] [--diffs-gap-inline:16px]';
+
 export function useDiffsTheme(): {
   theme: { light: string; dark: string };
   themeType: 'light' | 'dark';
