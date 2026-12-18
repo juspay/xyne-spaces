@@ -9,6 +9,7 @@ import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
+import { mintRevokeToken } from '@/claw/passkeyVouch';
 import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
@@ -2519,13 +2520,19 @@ async function dispatchClawAgent(
 /**
  * Revoke every Claw device and delegation of the user (logout, deactivation): their browsers'
  * device keys stop starting runs and opening history at once (Claw's data plane, devices.rs).
+ * Spaces signs it for the person (`spacesRevoke`, mintRevokeToken): the data plane revokes
+ * them only on Spaces' or the user's own word, never claw-auth's.
  */
-export async function revokeClawDevices(userId: string, workspaceId?: string): Promise<void> {
+export async function revokeClawDevices(userId: string, workspaceId?: string, memberId?: string): Promise<void> {
+  const person = memberId ?? (await db.user.findUnique({ where: { id: userId }, select: { orgMemberId: true } }))?.orgMemberId;
+  if (!person) return;
+  const spacesRevoke = mintRevokeToken(person);
+  if (!spacesRevoke) throw new Error('claw devices/revoke: Spaces has no signing key');
   const url = `${getClawBaseUrl()}/claw/api/v1/devices/revoke`;
   const response = await clawFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...extractUserIdHeader(userId, workspaceId) },
-    body: JSON.stringify({ all: true }),
+    body: JSON.stringify({ all: true, spacesRevoke }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`claw-auth devices/revoke: HTTP ${response.status}`);

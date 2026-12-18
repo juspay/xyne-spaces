@@ -31,7 +31,9 @@
  *                             with their passkey ("llm-endpoint" challenge). The data plane keeps the
  *                             list and checks it on every model call; claw-auth's llm_endpoints rows
  *                             are only the request queue (lib/llm-endpoints.ts).
- *   POST /devices/revoke    { deviceId | delegationId | all: true } | { passkeyId, deviceSignature }
+ *   POST /devices/revoke    { deviceId | delegationId | all: true, deviceSignature } (op "revoke",
+ *                             target "device:<id>" | "delegation:<id>" | "all") | { all: true,
+ *                             spacesRevoke } (Spaces, on logout) | { passkeyId, deviceSignature }
  *   POST /devices/delegate  { deviceSignature }       → { delegationId, expiresAt }
  *   POST /devices/delegate-connection         { deviceSignature }  a standing grant on one connection
  *        for one feature ("whatsapp" | "gmail-inbox" | "app-connectors" | "automation-approve"),
@@ -102,7 +104,7 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     challenge: b64,
     assertion: Assertion,
   }),
-  revoke: z.object({ deviceId: str, delegationId: str, all: z.literal(true).optional(), passkeyId: str, deviceSignature: str }),
+  revoke: z.object({ deviceId: str, delegationId: str, all: z.literal(true).optional(), passkeyId: str, deviceSignature: str, spacesRevoke: z.string().max(8192).optional() }),
   delegate: z.object({ deviceSignature: z.string() }),
   "delegate-connection": z.object({ deviceSignature: z.string() }),
   "connection-delegations": z.object({}),

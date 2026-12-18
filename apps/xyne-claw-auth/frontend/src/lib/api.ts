@@ -3671,7 +3671,10 @@ export async function llmEndpoints(userId: string): Promise<{ pending: string[];
 export async function changeLlmEndpoint(userId: string, orgId: string, origin: string, approve: boolean): Promise<void> {
   await devices.changeLlmEndpoint(currentPasskeyAccount(userId), orgId, approve ? "add" : "remove", origin);
 }
-export const revokeDevice = devices.revoke;
+/** Revoke a device, a delegation or all of them, signed by this browser's device (Touch ID first if it has none). */
+export async function revokeDevice(userId: string, target: { deviceId: string } | { delegationId: string } | { all: true }) {
+  return devices.revoke(currentPasskeyAccount(userId), target);
+}
 /** Approve this browser with the user's passkey (registers one the first time). From a click. */
 export async function approveThisBrowser(userId: string): Promise<void> {
   await devices.ensure(currentPasskeyAccount(userId), { recheck: true });

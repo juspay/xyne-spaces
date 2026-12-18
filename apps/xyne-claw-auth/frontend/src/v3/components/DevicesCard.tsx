@@ -34,7 +34,7 @@ export function DevicesCard({ userId }: { userId: string }) {
 
   const revoke = async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
     try {
-      await revokeDevice(target);
+      await revokeDevice(userId, target);
       if ("all" in target || ("deviceId" in target && target.deviceId === thisDevice)) await forgetDevice();
       await load();
     } catch {
