@@ -200,7 +200,18 @@ export const DraftsSentListItem = ({
       },
       { mode: getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi) },
     );
-  }, [channelId, conversationId, conversationUi, draft, navigation, router, scopeType, sent, tab, twin]);
+  }, [
+    channelId,
+    conversationId,
+    conversationUi,
+    draft,
+    navigation,
+    router,
+    scopeType,
+    sent,
+    tab,
+    twin,
+  ]);
 
   const handleSendDraft = useCallback(
     (event: GestureResponderEvent): void => {
