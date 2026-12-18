@@ -1,13 +1,15 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import type { z } from 'zod';
+import { parseDateToTimestamp, parseTimeKeyword } from '@/vespa/src/utils/dateParser';
 import { VespaQueryParams } from '@/vespa/src/utils/YqlBuilder';
 
 /**
  * Claw's Vespa tools (spaces-vespa-search, spaces-corpus-scan, spaces-evidence-pack, the profile
- * lookup): the YQL builders and the answer guard, pure. The ACL and workspace clauses come from
- * the authenticated principal, never from the request; every agent value is a bound parameter.
- * The tools' own registry in packages/xyne-claw-shared (vespa-search-areas.ts) must stay in step.
+ * lookup, the kb-* tools' reads): the YQL builders and the answer guard, pure. The ACL and
+ * workspace clauses come from the authenticated principal, never from the request; every agent
+ * value is a bound parameter. The tools' own registry in packages/xyne-claw-shared
+ * (vespa-search-areas.ts) must stay in step.
  */
 
 export class ClawVespaError extends Error {
@@ -841,17 +843,104 @@ export function buildActivityProfile(userId: string, principal: Principal, now =
   return vespaRequest('user', yql, '', 1, 0, 'unranked', undefined, params, now);
 }
 
+// ── The knowledge base (kb-search, kb-search-within-doc, kb-get-chunks) ─────────
+// A KB file is a `file` document of subApp "collections": its docId is the collection item's
+// fileId, clId its root collection, and its access the `file` area's. Its chunk text comes back as
+// Vespa holds it, so nothing here reads it: chunks are picked by rank scores and positions, and the
+// kb-* tools clean the text once Claw has opened it.
+
+const KB_FILES = ['docType contains "file"', 'subApp contains "collections"'];
+
+export interface KbSearchParams {
+  query: string;
+  collectionIds?: string[];
+  docIds?: string[];
+  createdBy?: string;
+  before?: string;
+  after?: string;
+  on?: string;
+  range?: string;
+  hits?: number;
+  offset?: number;
+}
+
+/** A scored query's retrieval over KB files: hybrid, as the `file` area scores one. */
+function kbRetrieval(hits: number): string {
+  const nn = (SEARCH_AREAS['file']!.embeddingFields ?? []).map((f) => `({targetHits:${Math.max(hits, 100)}} nearestNeighbor(${f}, e))`);
+  return nn.length ? `(${DEFAULT_NATIVE_USER_INPUT} or ${nn.join(' or ')})` : DEFAULT_NATIVE_USER_INPUT;
+}
+
+/** kb-search's date filters on createdAt, in cmd+K's formats (dateParser.ts) and with its bounds (YqlBuilder.ts). */
+function kbDateClauses(p: KbSearchParams): string[] {
+  const day = (name: string, value: string, boundary: 'start' | 'end'): number =>
+    parseDateToTimestamp(value, boundary) ?? bad(`kb-search: ${name} must be a date as YYYY-MM-DD, dd/mm/yy or "dd mon yy".`);
+  const c: string[] = [];
+  if (p.before) c.push(`createdAt < ${day('before', p.before, 'start')}`);
+  if (p.after) c.push(`createdAt > ${day('after', p.after, 'end')}`);
+  if (p.on) c.push(`createdAt >= ${day('on', p.on, 'start')}`, `createdAt <= ${day('on', p.on, 'end')}`);
+  if (p.range) {
+    const r = parseTimeKeyword(p.range) ?? bad('kb-search: range must be a time keyword such as today, yesterday, this week, last 7 days or last 30 days.');
+    c.push(`createdAt >= ${r.from}`, `createdAt <= ${r.to}`);
+  }
+  return c;
+}
+
+/** KB files matching `query`, each with its best term-matched chunks (the `claw` summary's claw_chunks). */
+export function buildKbSearch(p: KbSearchParams, principal: Principal, now = Date.now()): VespaRequest {
+  const query = (p.query ?? '').trim();
+  if (!query) bad('kb-search: a query is required.');
+  const params = new VespaQueryParams();
+  const hits = clampInt(p.hits, 1, 50, 20);
+  const guards = guardClauses(params, principal, 'file');
+  const scope = [
+    clauseForFieldOp(strField('collectionId', ['in'], 'clId'), 'in', p.collectionIds, params),
+    clauseForFieldOp(strField('docId', ['in']), 'in', p.docIds, params),
+    clauseForFieldOp(strField('createdBy', ['eq']), 'eq', p.createdBy, params),
+  ].filter((c): c is string => c !== null);
+  const clauses = [kbRetrieval(hits), ...KB_FILES, guards.workspace, ...scope, ...kbDateClauses(p), ...(guards.acl ? [guards.acl] : [])];
+  const yql = `select * from sources file where ${clauses.join(' and ')}`;
+  return vespaRequest('file', yql, query, hits, clampInt(p.offset, 0, 10_000, 0), 'default_native', 'claw', params, now);
+}
+
+/** One KB file by docId, under the caller's workspace and access. */
+function kbFileConditions(docId: string, principal: Principal, params: VespaQueryParams): string[] {
+  const guards = guardClauses(params, principal, 'file');
+  return [...KB_FILES, guards.workspace, `docId contains ${params.bind('docId', docId)}`, ...(guards.acl ? [guards.acl] : [])];
+}
+
+/**
+ * One KB file scored for `query` (kb-search-within-doc): its chunk_scores rank its chunks. The
+ * `default` summary carries the whole body (chunks_summary), which those indices point into.
+ */
+export function buildKbDocSearch(docId: string, query: string, principal: Principal, now = Date.now()): VespaRequest {
+  const q = query.trim();
+  if (!q) bad('kb-search-within-doc: a query is required.');
+  const params = new VespaQueryParams();
+  const yql = `select * from sources file where ${[kbRetrieval(1), ...kbFileConditions(docId, principal, params)].join(' and ')}`;
+  return vespaRequest('file', yql, q, 1, 0, 'default_native', 'default', params, now);
+}
+
+/** One KB file's whole body, unscored (kb-get-chunks): the `default` summary's chunks_summary. */
+export function buildKbFileRead(docId: string, principal: Principal, now = Date.now()): VespaRequest {
+  const params = new VespaQueryParams();
+  const yql = `select * from sources file where ${kbFileConditions(docId, principal, params).join(' and ')}`;
+  return vespaRequest('file', yql, '', 1, 0, 'unranked', 'default', params, now);
+}
+
 // ── Answers ───────────────────────────────────────────────────────────────────
 
 const hitFieldSchemas = api.vespaSearch.claw.areaSearch.response.shape.hits.element.shape.fields.shape;
 export type ClawHit = z.output<typeof api.vespaSearch.claw.areaSearch.response>['hits'][number];
 type RawHit = Record<string, unknown>;
 
-/** The fields the gateway keeps as workspace-key ciphertext twins (config/enc-fields.json; claw_chunks rides with chunks). */
+/**
+ * The fields the gateway keeps as workspace-key ciphertext twins (config/enc-fields.json; claw_chunks
+ * and chunks_summary ride with chunks).
+ */
 const ENC_TWINS: Record<string, ReadonlySet<string>> = {
   chat_message: new Set(['links', 'messageChannelName', 'text', 'threadSenders', 'username']),
   ticket: new Set(['assignedTo', 'channelName', 'description', 'formFields', 'initialMessage', 'threadSenders', 'title', 'xyneId']),
-  file: new Set(['chunks', 'claw_chunks', 'description', 'fileName', 'image_chunks', 'urlInternal', 'urlOriginal']),
+  file: new Set(['chunks', 'chunks_summary', 'claw_chunks', 'description', 'fileName', 'image_chunks', 'urlInternal', 'urlOriginal']),
   mail: new Set(['chunks', 'claw_chunks', 'from', 'mailChannelName', 'subject', 'ticketFormFieldValues', 'ticketFormFields', 'to', 'xyneId']),
   chat_container: new Set(['channelName', 'description', 'entityTypeDefs', 'topic']),
   user: new Set(['email', 'name']),
@@ -872,7 +961,7 @@ const HASHED_ONLY: Record<string, ReadonlySet<string>> = {
   ticket: new Set([
     'assignedToName', 'boardName', 'chunks', 'closedByName', 'createdByName', 'generatedTags', 'metadata', 'ownerEmail', 'projectName',
   ]),
-  file: new Set(['labels', 'metadata']),
+  file: new Set(['chunks_map', 'labels', 'metadata']),
   mail: new Set([
     'attachmentFilenames', 'bcc', 'cc', 'channelName', 'entityMerchants', 'entityPeople', 'entityProducts', 'generatedTags', 'labels',
   ]),
@@ -1093,4 +1182,122 @@ export function activityProfileOf(raw: unknown, policy: Omit<AnswerPolicy, 'sour
     userTimestamps: tensorRecord(fields['userTimestamps']),
     ...(typeof updated === 'number' && Number.isFinite(updated) ? { personalizationLastUpdated: updated } : {}),
   };
+}
+
+// ── Knowledge base answers ────────────────────────────────────────────────────
+
+/** How many chunks claw_chunks holds: claw_best_chunks in file.sd is `top(3, chunk_scores)`. */
+const CLAW_CHUNKS = 3;
+
+const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** A chunk's text under the policy: undefined when it may not go out, '' when there is none. */
+const chunkText = (field: string, v: unknown, policy: AnswerPolicy): string | undefined =>
+  typeof v === 'string' ? guardString(field, v, policy) : '';
+
+/** A hit's chunk scores (chunk index -> bm25 of the query terms in that chunk), best first. */
+function chunkScoresOf(fields: RawHit): Array<{ index: number; score: number }> {
+  const features = (fields['matchfeatures'] ?? {}) as RawHit;
+  return Object.entries(tensorRecord(features['chunk_scores']))
+    .map(([key, score]) => ({ index: Number(key), score }))
+    .filter((c) => Number.isInteger(c.index) && c.index >= 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+}
+
+/**
+ * claw_chunks are the best CLAW_CHUNKS chunks by chunk_scores, in document order and without their
+ * indices. The best indices, sorted ascending, line up with them, which gives each its index and
+ * puts them best first. When that cannot be done cleanly (no scores, a count mismatch, a tie at the
+ * cut) they keep document order, with no index.
+ */
+function clawChunksOf(scores: Array<{ index: number; score: number }>, texts: string[]): Array<{ index?: number; text: string }> {
+  const top = scores.slice(0, CLAW_CHUNKS);
+  const tieAtCut = scores.length > CLAW_CHUNKS && scores[CLAW_CHUNKS - 1]!.score === scores[CLAW_CHUNKS]!.score;
+  const ranked =
+    top.length === texts.length && !tieAtCut
+      ? [...top]
+          .sort((a, b) => a.index - b.index)
+          .map((s, i) => ({ ...s, text: texts[i]! }))
+          .sort((a, b) => b.score - a.score || a.index - b.index)
+          .map(({ index, text }): { index?: number; text: string } => ({ index, text }))
+      : texts.map((text) => ({ text }));
+  return ranked.filter((c) => c.text !== '');
+}
+
+/** kb-search's files, each with its best chunks, best first. */
+export function kbSearchAnswerOf(raw: unknown, policy: AnswerPolicy) {
+  const { totalCount, children } = rootOf(raw);
+  const hits = children.flatMap((hit) => {
+    const fields = (hit['fields'] ?? {}) as RawHit;
+    const docId = fields['docId'];
+    if (typeof docId !== 'string' || !docId) return [];
+    // The YQL guard is the real check; a hit of another workspace is dropped all the same.
+    if (typeof fields['workspaceId'] === 'string' && fields['workspaceId'] !== policy.workspaceId) return [];
+    // A text that may not go out keeps its place as '' so the rest still line up with their indices.
+    const texts = asList(fields['claw_chunks']).map((v) => chunkText('claw_chunks', v, policy) ?? '');
+    const clId = fields['clId'];
+    return [{
+      docId,
+      ...(typeof clId === 'string' && clId ? { collectionId: clId } : {}),
+      relevance: typeof hit['relevance'] === 'number' ? hit['relevance'] : 0,
+      chunks: clawChunksOf(chunkScoresOf(fields), texts),
+    }];
+  });
+  return { ...(totalCount !== undefined ? { totalCount } : {}), hits };
+}
+
+/** The one KB file a docId query answered, or null (none the caller can read, or another workspace's). */
+function kbFileOf(raw: unknown, policy: AnswerPolicy): RawHit | null {
+  const fields = rootOf(raw).children[0]?.['fields'] as RawHit | undefined;
+  if (!fields) return null;
+  if (typeof fields['workspaceId'] === 'string' && fields['workspaceId'] !== policy.workspaceId) return null;
+  return fields;
+}
+
+/**
+ * Each chunk's pages and labels from the file's chunk map. The gateway hashes the map, and the
+ * encrypted summaries leave it out, so this is empty behind it: the kb-* tools read the pages from
+ * the chunk text's `[Page N]` prefix instead.
+ */
+function chunkMapOf(fields: RawHit, policy: AnswerPolicy): Map<number, { pages?: number[]; labels?: string[] }> {
+  const out = new Map<number, { pages?: number[]; labels?: string[] }>();
+  for (const entry of asList(fields['chunks_map'])) {
+    const m = (entry ?? {}) as RawHit;
+    if (typeof m['chunk_index'] !== 'number') continue;
+    const pages = asList(m['page_numbers']).filter((n): n is number => Number.isInteger(n));
+    const labels = asList(m['block_labels']).flatMap((s) => (typeof s === 'string' ? (guardString('chunks_map', s, policy) ?? []) : []));
+    out.set(m['chunk_index'], { ...(pages.length ? { pages } : {}), ...(labels.length ? { labels } : {}) });
+  }
+  return out;
+}
+
+/** kb-search-within-doc: the file's best-scoring chunks (at most `limit`), best first, from its whole body. */
+export function kbDocSearchAnswerOf(raw: unknown, limit: number, policy: AnswerPolicy) {
+  const fields = kbFileOf(raw, policy);
+  if (!fields) return { hits: [] };
+  const body = asList(fields['chunks_summary']);
+  const map = chunkMapOf(fields, policy);
+  const hits = chunkScoresOf(fields)
+    .slice(0, limit)
+    .flatMap(({ index, score }) => {
+      const text = chunkText('chunks_summary', body[index], policy);
+      return text ? [{ index, score, text, ...map.get(index) }] : [];
+    });
+  return { totalChunks: body.length, hits };
+}
+
+/** kb-get-chunks: chunks start..start+limit-1 of the file's body, in order; null when the caller cannot read the file. */
+export function kbChunksOf(raw: unknown, range: { start: number; limit: number }, policy: AnswerPolicy) {
+  const fields = kbFileOf(raw, policy);
+  if (!fields) return null;
+  const body = asList(fields['chunks_summary']);
+  const { start, limit } = range;
+  if (body.length > 0 && start >= body.length) bad(`kb-get-chunks: start ${start} is past the end of the file (${body.length} chunks).`);
+  const map = chunkMapOf(fields, policy);
+  const window = body.slice(start, start + limit);
+  const chunks = window.flatMap((v, i) => {
+    const text = chunkText('chunks_summary', v, policy);
+    return text === undefined ? [] : [{ index: start + i, text, ...map.get(start + i) }];
+  });
+  return { totalChunks: body.length, start, end: start + window.length - 1, chunks };
 }
