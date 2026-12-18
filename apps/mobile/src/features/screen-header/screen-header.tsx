@@ -9,7 +9,7 @@ import { AppHeader } from '@/src/components/app-header';
 import Avatar from '@/src/components/ui/avatar';
 import { PresenceDot } from '@/src/components/ui/presence-dot';
 import { useAuth } from '@/src/contexts/AuthContext';
-import { ICON_SIZE } from '@/src/design-system';
+import { ICON_SIZE, cssVar, type SemanticRole } from '@/src/design-system';
 import type { GlobalSearchTab } from '@/src/features/global-search';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { haptics } from '@/src/utils/haptics';
@@ -36,6 +36,8 @@ type ScreenHeaderProps = {
   title: string;
   /** The category search opens on, matching what this screen lists. */
   searchTab: GlobalSearchTab;
+  /** The page colour the header frosts over. A screen of grouped cards passes `background-secondary`. */
+  background?: SemanticRole;
 };
 
 /**
@@ -49,9 +51,13 @@ type ScreenHeaderProps = {
  * first row clear of it by padding its top with `useScreenHeaderHeight`, and
  * the screen wraps the list — not the header — in a `BlurTarget`.
  */
-export function ScreenHeader({ title, searchTab }: ScreenHeaderProps): ReactElement {
+export function ScreenHeader({
+  title,
+  searchTab,
+  background: backgroundRole = 'background',
+}: ScreenHeaderProps): ReactElement {
   const insets = useSafeAreaInsets();
-  const background = useCSSVariable('--color-spaces-background') as string;
+  const background = useCSSVariable(cssVar(backgroundRole)) as string;
 
   return (
     // Takes its own touches: rows scroll under it now, and a tap on an empty

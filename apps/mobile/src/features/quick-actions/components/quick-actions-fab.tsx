@@ -9,6 +9,7 @@ import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
 import { entryHref, tabEntry } from '@/src/features/bottom-navigation';
 import { openCreateChannelScreen } from '@/src/features/create-channel/open-create-channel';
+import { openNewCallScreen } from '@/src/features/calls/open-new-call';
 import { openNewMessageScreen } from '@/src/features/new-message/open-new-message';
 import type { TabName } from '@/src/navigation/routes';
 
@@ -117,7 +118,8 @@ export function QuickActionsFab({ tab }: QuickActionsFabProps): ReactElement | n
           requestCreateSection();
           break;
         case 'instant-call':
-          openQuickActionSheet('instant-call');
+          // The full-screen New call when the new Calls screen is on, the sheet otherwise.
+          if (!openNewCallScreen(router)) openQuickActionSheet('instant-call');
           break;
         case 'record-note': {
           // Through the catalog rather than a second copy of the path, so the

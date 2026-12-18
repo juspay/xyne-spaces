@@ -45,4 +45,8 @@ export interface CallDisplayData {
   timeAgo: string;
   isChannelCall: boolean;
   channelVisibility: ChannelVisibility | null;
+  /** An AI summary was written for the call. */
+  hasSummary: boolean;
+  /** The call was recorded. */
+  hasRecording: boolean;
 }

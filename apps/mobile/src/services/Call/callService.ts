@@ -1,5 +1,10 @@
 import { getAuthToken } from '../../contexts/AuthContext';
-import { CallType, MeetingStatus, type CallEncryptionCredentials } from '@xyne/shared';
+import {
+  CallRingNotification,
+  CallType,
+  MeetingStatus,
+  type CallEncryptionCredentials,
+} from '@xyne/shared';
 import { apiGetText, apiPost, apiRequest } from '../apiClient';
 import { ALTERNATE_PUBLIC_DEEP_LINK_ORIGINS, PUBLIC_DEEP_LINK_ORIGIN } from '../../config';
 import { canonicalizePublicDeepLink } from '../../utils/publicDeepLink';
@@ -52,9 +57,30 @@ export interface ScheduleCallRequest {
   title: string;
   startsAt: number;
   endsAt: number;
+  /** The call's channel; everyone in it is invited. With `targetUserIds`, those are added too. */
   channelId?: string;
+  /** Without a channel, the backend finds or makes the DM or group DM with these people. */
   targetUserIds?: string[];
+  /** DISABLED: nobody's phone rings when it starts. Left out, it rings. */
+  ringNotification?: CallRingNotification;
+  /** Emails everyone invited the details. */
+  notifyParticipantsByEmail?: boolean;
+  /** Where the call's summary and action items are posted, besides its own channel. */
+  callUpdatesChannel?: string;
+  /** Guests outside the workspace, by email; they join from a link. Needs `invitation`. */
+  externalInvitees?: string[];
+  /** How guests get the invite; `standalone` is its own email. */
+  externalInviteDelivery?: 'standalone' | 'conversation_reply';
+  invitation?: CallInvitation;
 }
+
+/** The email guests get. The time in it comes from the call, shown in `timezone`. */
+// A type, not an interface, so it passes as JSON.
+export type CallInvitation = {
+  bodyHtml: string;
+  /** IANA zone, such as "Asia/Kolkata". */
+  timezone?: string;
+};
 
 export interface ScheduleCallResponse {
   success: boolean;
@@ -68,12 +94,22 @@ export interface CreateRecurringSeriesRequest {
   description?: string;
   channelId?: string;
   targetUserIds?: string[];
+  /** IANA zone the times are in. */
   timezone: string;
+  /** A bare RRULE, such as `FREQ=WEEKLY;BYDAY=MO,WE`. */
   recurrenceRule: string;
+  /** "HH:mm", 24-hour, in `timezone`. */
   startTime: string;
   endTime: string;
+  /** The first day, as epoch ms. */
   startsOn: number;
+  /** Nothing after this moment, as epoch ms. */
   endsOn?: number;
+  ringNotification?: CallRingNotification;
+  notifyParticipantsByEmail?: boolean;
+  callUpdatesChannel?: string;
+  externalInvitees?: string[];
+  invitation?: CallInvitation;
 }
 
 export interface CreateRecurringSeriesResponse {
@@ -82,15 +118,24 @@ export interface CreateRecurringSeriesResponse {
   channelId: string;
 }
 
-export interface UpdateScheduleCallRequest {
+/** Changes to one scheduled call; only what is set changes. A type, so it passes as JSON. */
+export type UpdateScheduleCallRequest = {
   title?: string;
   startsAt?: number;
   endsAt?: number;
+  /** The whole list: anyone left out is taken off. */
   targetUserIds?: string[];
   channelId?: string;
-}
+  callUpdatesChannel?: string;
+  /** The whole guest list. */
+  externalInvitees?: string[];
+  notifyParticipantsByEmail?: boolean;
+  /** Null turns ringing back on; left out, it stays as it is. */
+  ringNotification?: CallRingNotification | null;
+};
 
-export interface UpdateRecurringSeriesRequest {
+/** Changes to every call in a series; only what is set changes. */
+export type UpdateRecurringSeriesRequest = {
   title?: string;
   recurrenceRule?: string;
   startTime?: string;
@@ -100,7 +145,11 @@ export interface UpdateRecurringSeriesRequest {
   timezone?: string;
   targetUserIds?: string[];
   channelId?: string;
-}
+  callUpdatesChannel?: string;
+  externalInvitees?: string[];
+  notifyParticipantsByEmail?: boolean;
+  ringNotification?: CallRingNotification | null;
+};
 
 export interface ApiErrorResponse {
   error: string;
@@ -389,21 +438,79 @@ class CallServiceWrapper {
   }
 
   /**
-   * Schedule a call for a future time
-   * Not implemented in base service - placeholder
+   * Schedule a one-off call for a future time (POST /calls/schedule).
+   * Sends only what is set, as the web app does.
    */
-  async scheduleCall(_data: ScheduleCallRequest): Promise<ScheduleCallResponse> {
-    throw new ApiError('Scheduled calls not yet supported', 501, 'NOT_IMPLEMENTED');
+  async scheduleCall(data: ScheduleCallRequest): Promise<ScheduleCallResponse> {
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiPost<ScheduleCallResponse & { error?: string }>(
+      '/calls/schedule',
+      {
+        title: data.title,
+        startsAt: data.startsAt,
+        endsAt: data.endsAt,
+        ...(data.channelId ? { channelId: data.channelId } : {}),
+        ...(data.targetUserIds?.length ? { targetUserIds: data.targetUserIds } : {}),
+        ...(data.ringNotification ? { ringNotification: data.ringNotification } : {}),
+        ...(data.notifyParticipantsByEmail ? { notifyParticipantsByEmail: true } : {}),
+        ...(data.callUpdatesChannel ? { callUpdatesChannel: data.callUpdatesChannel } : {}),
+        ...(data.externalInvitees?.length
+          ? {
+              externalInvitees: data.externalInvitees,
+              externalInviteDelivery: data.externalInviteDelivery ?? 'standalone',
+              invitation: data.invitation,
+            }
+          : {}),
+      },
+      { token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to schedule call', 400, 'API_ERROR');
+    }
+    return response;
   }
 
   /**
-   * Create a recurring call series
-   * Not implemented in base service - placeholder
+   * Create a recurring call series (POST /calls/series). The backend makes
+   * the coming calls up front, so they show as scheduled calls.
+   * Sends only what is set, as the web app does.
    */
   async createRecurringSeries(
-    _data: CreateRecurringSeriesRequest,
+    data: CreateRecurringSeriesRequest,
   ): Promise<CreateRecurringSeriesResponse> {
-    throw new ApiError('Recurring calls not yet supported', 501, 'NOT_IMPLEMENTED');
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiPost<CreateRecurringSeriesResponse & { error?: string }>(
+      '/calls/series',
+      {
+        title: data.title,
+        timezone: data.timezone,
+        recurrenceRule: data.recurrenceRule,
+        startTime: data.startTime,
+        endTime: data.endTime,
+        startsOn: data.startsOn,
+        ...(data.endsOn !== undefined ? { endsOn: data.endsOn } : {}),
+        ...(data.description ? { description: data.description } : {}),
+        ...(data.channelId ? { channelId: data.channelId } : {}),
+        ...(data.targetUserIds?.length ? { targetUserIds: data.targetUserIds } : {}),
+        ...(data.ringNotification ? { ringNotification: data.ringNotification } : {}),
+        ...(data.notifyParticipantsByEmail ? { notifyParticipantsByEmail: true } : {}),
+        ...(data.callUpdatesChannel ? { callUpdatesChannel: data.callUpdatesChannel } : {}),
+        ...(data.externalInvitees?.length
+          ? { externalInvitees: data.externalInvitees, invitation: data.invitation }
+          : {}),
+      },
+      { token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to create the repeating call', 400, 'API_ERROR');
+    }
+    return response;
   }
 
   /**
@@ -422,51 +529,76 @@ class CallServiceWrapper {
 
   /**
    * Cancel a single scheduled call instance
-   * Marks the instance as CANCELLED (DELETE /calls/:callId)
+   * Marks the instance as CANCELLED (DELETE /calls/:callId, by its external id).
+   * `notifyParticipantsByEmail` emails everyone invited that it's off, as on the web.
    */
-  async cancelScheduledCall(callId: string): Promise<void> {
+  async cancelScheduledCall(
+    callId: string,
+    options: { notifyParticipantsByEmail?: boolean } = {},
+  ): Promise<void> {
     const authToken = await getAuthToken();
     if (!authToken) {
       throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
     }
-    await apiRequest<{ success: boolean; error?: string }>(`/calls/${encodeURIComponent(callId)}`, {
-      method: 'DELETE',
-      token: authToken,
-    });
+    const query = options.notifyParticipantsByEmail ? '?notifyParticipantsByEmail=true' : '';
+    await apiRequest<{ success: boolean; error?: string }>(
+      `/calls/${encodeURIComponent(callId)}${query}`,
+      { method: 'DELETE', token: authToken },
+    );
   }
 
   /**
    * Cancel an entire recurring call series
    * Marks all future instances as CANCELLED (DELETE /calls/series/:seriesId)
    */
-  async cancelRecurringSeries(seriesId: string): Promise<void> {
+  async cancelRecurringSeries(
+    seriesId: string,
+    options: { notifyParticipantsByEmail?: boolean } = {},
+  ): Promise<void> {
     const authToken = await getAuthToken();
     if (!authToken) {
       throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
     }
+    const query = options.notifyParticipantsByEmail ? '?notifyParticipantsByEmail=true' : '';
     await apiRequest<{ success: boolean; error?: string }>(
-      `/calls/series/${encodeURIComponent(seriesId)}`,
+      `/calls/series/${encodeURIComponent(seriesId)}${query}`,
       { method: 'DELETE', token: authToken },
     );
   }
 
   /**
-   * Update a single scheduled call instance
-   * Not implemented in base service - placeholder
+   * Update a single scheduled call instance (PATCH /calls/:callId, by its
+   * external id). For a call in a series, only this one changes.
    */
-  async updateScheduledCall(_callId: string, _data: UpdateScheduleCallRequest): Promise<void> {
-    throw new ApiError('Update scheduled call not yet supported', 501, 'NOT_IMPLEMENTED');
+  async updateScheduledCall(callId: string, data: UpdateScheduleCallRequest): Promise<void> {
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiRequest<{ success: boolean; error?: string }>(
+      `/calls/${encodeURIComponent(callId)}`,
+      { method: 'PATCH', body: data, token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to update the call', 400, 'API_ERROR');
+    }
   }
 
   /**
-   * Update a recurring call series
-   * Not implemented in base service - placeholder
+   * Update every call in a series (PATCH /calls/series/:seriesId).
    */
-  async updateRecurringSeries(
-    _seriesId: string,
-    _data: UpdateRecurringSeriesRequest,
-  ): Promise<void> {
-    throw new ApiError('Update recurring series not yet supported', 501, 'NOT_IMPLEMENTED');
+  async updateRecurringSeries(seriesId: string, data: UpdateRecurringSeriesRequest): Promise<void> {
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiRequest<{ success: boolean; error?: string }>(
+      `/calls/series/${encodeURIComponent(seriesId)}`,
+      { method: 'PATCH', body: data, token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to update the series', 400, 'API_ERROR');
+    }
   }
 
   /**

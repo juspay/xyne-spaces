@@ -78,6 +78,14 @@ export const FLAGS = {
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
   },
+  'ui.calls': {
+    label: 'New Calls screen',
+    description: 'The redesigned Calls tab, with full screens to start, schedule and join calls.',
+    default: false,
+    removeBy: '2027-03-31',
+    // Same reason as the DMs screen: search lives in the new bottom bar.
+    requires: 'ui.shell',
+  },
   'ui.draftsSent': {
     label: 'New Drafts & Sent screen',
     description:

@@ -9,7 +9,6 @@ import {
   type TextInputProps,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { LucideProps } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar, tileGlyph, tileGradient, type TileGradient } from '@/src/design-system';
@@ -44,7 +43,8 @@ export function SettingsCard({ children }: { children: ReactNode }): ReactElemen
 }
 
 type SettingsIconTileProps = {
-  icon: ComponentType<LucideProps>;
+  /** A lucide icon, or one of the app's own glyphs (which keep their own line width). */
+  icon: ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
   color: TileGradient;
 };
 
