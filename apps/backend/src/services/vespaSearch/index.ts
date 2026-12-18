@@ -1,3 +1,4 @@
+import { WorkspaceRole } from '@xyne/shared';
 import { createVespaService, type VespaDependencies } from 'vespa/src';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { logger } from '@/utils/logger';
@@ -206,7 +207,7 @@ const parseJsonObject = <T extends Record<string, unknown>>(value: unknown): T |
  */
 export async function searchVespa(input: {
   query: Record<string, any>;
-  user: { id?: string; email?: string; workspaceId?: string } | undefined;
+  user: { id?: string; email?: string; workspaceId?: string; role?: string } | undefined;
   userAgent: string;
 }): Promise<{ status: number; body: any }> {
   try {
@@ -1009,7 +1010,9 @@ export async function searchVespa(input: {
 
     // My-channels toggle: when true, scope chat results to channels the user is a
     // member of (drop the public-non-member access branch in YqlBuilder).
-    options.slack.onlyMyChannels = String(onlyMyChannels) === 'true';
+    // Always on for guests: they only see channels they belong to (guestChannelAccessWhere).
+    options.slack.onlyMyChannels =
+      String(onlyMyChannels) === 'true' || input.user?.role === WorkspaceRole.GUEST;
 
     // Sort by timestamp: force flat (ungrouped) results so ORDER BY applies cleanly.
     if (orderBy === 'newest' || orderBy === 'oldest') {

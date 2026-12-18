@@ -276,10 +276,17 @@ export const emailAlias = controller(api.channels.emailAlias, async (input) => {
   }
 });
 
-/** GET /channels/:channelId/vespa-participants: user ids from the search index's channel permissions. */
+/**
+ * GET /channels/:channelId/vespa-participants: user ids from the search index's channel permissions.
+ * Members only. A non-member gets an empty list, so the mention picker falls back to the Zero
+ * participants query.
+ */
 export const vespaParticipants = controller(api.channels.vespaParticipants, async (input) => {
   try {
-    const userIds = await vespaService.channelService.getChannelParticipants(input.params.channelId, input.user!.id);
+    const { channelId } = input.params;
+    const userId = input.user!.id;
+    if (!(await channelParticipantRepository.isParticipant(channelId, userId))) return { success: true as const, data: { userIds: [] } };
+    const userIds = await vespaService.channelService.getChannelParticipants(channelId, userId);
     return { success: true as const, data: { userIds } };
   } catch (error) {
     throw internal(error, 'Error in getVespaParticipants:', failed('Internal server error'));
