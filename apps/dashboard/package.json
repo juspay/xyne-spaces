@@ -97,7 +97,7 @@
     "@tanstack/react-table": "8.21.3",
     "@tanstack/react-virtual": "3.14.9",
     "@terrastruct/d2": "0.1.33",
-    "@tiptap/core": "3.29.2",
+    "@tiptap/core": "3.30.5",
     "@tiptap/extension-blockquote": "3.29.2",
     "@tiptap/extension-bold": "3.29.2",
     "@tiptap/extension-bullet-list": "3.29.2",
