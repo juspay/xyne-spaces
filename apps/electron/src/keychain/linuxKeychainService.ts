@@ -11,7 +11,7 @@ import { devicePasswordPopup } from '../services/enrollmentMetrics';
 import { safeRecordMetric } from '../services/telemetry';
 import { IKeychain } from './IKeychain';
 import { config } from '../app/config';
-import { deviceCaCommonName, isIssuedByDeviceCa } from './deviceCa';
+import { deviceCaCommonName, isCurrentlyValid, isIssuedByDeviceCa } from './deviceCa';
 
 const execAsync = promisify(exec);
 // Shell-free variant (argument array, no /bin/sh) for commands that handle a value parsed out of
@@ -334,17 +334,19 @@ class LinuxKeychainService implements IKeychain {
 
     /**
      * Certificates in one NSS database issued by the device CA. The "u" trust flag marks
-     * a certificate whose private key is in the database.
+     * a certificate whose private key is in the database; `valid` marks one valid now.
      */
-    private async findDeviceCertificates(dir: string): Promise<{ nickname: string; hasKey: boolean }[]> {
+    private async findDeviceCertificates(dir: string): Promise<{ nickname: string; hasKey: boolean; valid: boolean }[]> {
         const { stdout } = await execFileAsync('certutil', ['-d', `sql:${dir}`, '-L']);
-        const found: { nickname: string; hasKey: boolean }[] = [];
+        const found: { nickname: string; hasKey: boolean; valid: boolean }[] = [];
         for (const { nickname, flags } of this.parseNicknames(stdout)) {
             try {
                 const { stdout: pem } = await execFileAsync('certutil', ['-d', `sql:${dir}`, '-L', '-n', nickname, '-a']);
-                const certificates = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
-                if (certificates.some(isIssuedByDeviceCa)) {
-                    found.push({ nickname, hasKey: flags.includes('u') });
+                const certificates = (pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [])
+                    .filter(isIssuedByDeviceCa);
+                if (certificates.length > 0) {
+                    // One nickname can hold several certificates (re-enrollment under the same label).
+                    found.push({ nickname, hasKey: flags.includes('u'), valid: certificates.some((c) => isCurrentlyValid(c)) });
                 }
             } catch {
                 // Could not inspect this cert, skip
@@ -354,14 +356,15 @@ class LinuxKeychainService implements IKeychain {
     }
 
     /**
-     * Checks if a certificate issued by the device CA, with its private key, is in the NSS database.
+     * Checks if a certificate issued by the device CA, valid now and with its private key, is in
+     * the NSS database. An expired one counts as none: the gateway refuses it.
      */
     async checkIdentity(): Promise<boolean> {
         let issuer = '';
         try {
             issuer = deviceCaCommonName();
             log.info(`Checking for an identity issued by "${issuer}"...`);
-            const found = (await this.findDeviceCertificates(this.getNssDbDir())).some((entry) => entry.hasKey);
+            const found = (await this.findDeviceCertificates(this.getNssDbDir())).some((entry) => entry.hasKey && entry.valid);
 
             // Check for partial enrollment
             if (!found && this.privateKeyPem) {

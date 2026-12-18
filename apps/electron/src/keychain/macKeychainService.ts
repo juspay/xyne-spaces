@@ -11,7 +11,7 @@ import { safeRecordMetric } from '../services/telemetry';
 import { app } from 'electron';
 import { IKeychain } from './IKeychain';
 import { config } from '../app/config';
-import { deviceCaCommonName, isIssuedByDeviceCa } from './deviceCa';
+import { deviceCaCommonName, isCurrentlyValid, isIssuedByDeviceCa } from './deviceCa';
 
 const execAsync = promisify(exec);
 // Shell-free variant (argument array, no /bin/sh) for commands that must handle values parsed
@@ -37,8 +37,9 @@ class MacKeychainService implements IKeychain {
 
     /**
      * SHA-1 hashes of the certificates in the keychain search list issued by the device CA.
+     * With `validOnly`, only those valid now (expired ones are left for deleteIdentity).
      */
-    private async findDeviceCertificates(): Promise<Set<string>> {
+    private async findDeviceCertificates({ validOnly = false } = {}): Promise<Set<string>> {
         const { stdout } = await execFileAsync(SECURITY, ['find-certificate', '-a', '-Z', '-p'], {
             maxBuffer: 64 * 1024 * 1024,
         });
@@ -46,7 +47,7 @@ class MacKeychainService implements IKeychain {
         for (const block of stdout.split(/(?=SHA-256 hash:)/)) {
             const sha1 = block.match(/SHA-1 hash:\s*([0-9A-F]+)/i)?.[1];
             const pem = block.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/)?.[0];
-            if (sha1 && pem && isIssuedByDeviceCa(pem)) {
+            if (sha1 && pem && isIssuedByDeviceCa(pem) && (!validOnly || isCurrentlyValid(pem))) {
                 hashes.add(sha1.toUpperCase());
             }
         }
@@ -350,7 +351,9 @@ class MacKeychainService implements IKeychain {
         try {
             issuer = deviceCaCommonName();
             log.info(`Checking for an identity issued by "${issuer}"...`);
-            const deviceCertificates = await this.findDeviceCertificates();
+            // Valid now only: find-identity without -v also lists expired identities
+            // (CSSMERR_TP_CERT_EXPIRED), which the gateway refuses.
+            const deviceCertificates = await this.findDeviceCertificates({ validOnly: true });
 
             // find-identity lists certificates that have a matching private key, by SHA-1 hash.
             // No -p policy: `-p ssl-client` evaluates the chain as an SSL server certificate

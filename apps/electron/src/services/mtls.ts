@@ -5,7 +5,7 @@ import log from 'electron-log/main';
 import { Logger } from './logger/Logger';
 import { EnrollmentEvent } from './logger/enrollment-events';
 import { config } from '../app/config';
-import { deviceCaCommonName, deviceCaPath } from '../keychain/deviceCa';
+import { deviceCaCommonName, deviceCaPath, isWithinValidity } from '../keychain/deviceCa';
 
 export function normalizeCertificateRequestHostname(target: string): string | null {
     const value = target.trim();
@@ -33,19 +33,22 @@ export function certificateRequestIsAllowed(target: string, allowedHosts: Readon
 
 // Only the device identity, a certificate issued by the device CA, is presented. Other
 // client certificates on the machine (e.g. an MDM identity in the System keychain) are
-// never offered: macOS would prompt for admin credentials to use their keys. When a
-// re-enrollment left more than one behind, the most recently issued wins.
-export function selectClientCertificate<T extends { issuer: { commonName: string }; validStart: number }>(
+// never offered: macOS would prompt for admin credentials to use their keys. An expired
+// one is skipped: the gateway refuses it. When a re-enrollment left more than one behind,
+// the most recently issued wins. validStart and validExpiry are in seconds.
+export function selectClientCertificate<T extends { issuer: { commonName: string }; validStart: number; validExpiry: number }>(
     target: string,
     allowedHosts: ReadonlySet<string>,
     certificates: readonly T[],
     deviceCaName: string,
+    now: Date = new Date(),
 ): T | undefined {
     if (!certificateRequestIsAllowed(target, allowedHosts)) {
         return undefined;
     }
     return certificates
         .filter((cert) => cert.issuer.commonName === deviceCaName)
+        .filter((cert) => isWithinValidity(new Date(cert.validStart * 1000), new Date(cert.validExpiry * 1000), now))
         .reduce<T | undefined>((newest, cert) => (!newest || cert.validStart > newest.validStart ? cert : newest), undefined);
 }
 
@@ -111,7 +114,7 @@ export async function setupMTLS() {
             }
             const cert = deviceCaName ? selectClientCertificate(url, allowlist, list, deviceCaName) : undefined;
             if (!cert) {
-                log.warn(`[mTLS] No client certificate issued by "${deviceCaName}" among ${list.length} candidates.`);
+                log.warn(`[mTLS] No valid client certificate issued by "${deviceCaName}" among ${list.length} candidates.`);
                 Logger.warn(EnrollmentEvent.CERTIFICATE_INVALID, {
                     url,
                     error: 'no_matching_identity_certificate',
