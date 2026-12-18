@@ -62,8 +62,14 @@ export async function encryptSdkMutation(body: string): Promise<string> {
   if (!entry || !rule) return body;
 
   // Every leaf the rule has the client encrypt, at any depth; `field` is its path ("content", "a.b.c").
-  const { body: encrypted } = await encryptBodyWithRule(args as Record<string, unknown>, rule, (value, field) =>
-    encryptField(entry.mentionFields.includes(field) ? expandMentionShorthand(value) : value, keyring),
+  const { body: encrypted } = await encryptBodyWithRule(
+    args as Record<string, unknown>,
+    rule,
+    (value, field) =>
+      encryptField(
+        entry.mentionFields.includes(field) ? expandMentionShorthand(value) : value,
+        keyring,
+      ),
   );
   return JSON.stringify({ ...(call as Record<string, unknown>), args: encrypted });
 }
