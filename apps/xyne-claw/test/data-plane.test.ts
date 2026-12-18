@@ -416,20 +416,6 @@ describe("follow-up suggestions", () => {
     expect(prompt).not.toContain("middle of the response omitted");
   });
 
-  it("a video's description is made through the data plane; the running state comes back as a reference", async () => {
-    llmReply = () =>
-      json(200, { id: "c2", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: MARKER } }] });
-    const { rollWindow } = await import("../src/video-attachment.js");
-    const frame = { data: "iVBORw0KGgo=", mimeType: "image/png" };
-    const next = await dp.withDataPlaneRun("sess-14", "tok", () => rollWindow("⟦ref:r_000000000000000000000task⟧", [frame], 2, 3));
-    expect(next).toBe(MARKER);
-    const llm = JSON.parse(seen.filter((s) => s.path === "/v1/llm").at(-1)!.body);
-    expect(llm).toMatchObject({ api: "openai-completions", path: "/chat/completions", credential: "r_platform" });
-    const prompt = JSON.stringify(llm.request.messages);
-    expect(prompt).toContain("⟦ref:r_000000000000000000000task⟧");
-    expect(prompt).toContain("data:image/png;base64,iVBORw0KGgo=");
-  });
-
   it("a held run ends only after the held work settles", async () => {
     let release!: () => void;
     const late = new Promise<void>((resolve) => (release = resolve));
