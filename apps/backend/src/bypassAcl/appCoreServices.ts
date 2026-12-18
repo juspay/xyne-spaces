@@ -29,7 +29,10 @@ import { forEachWorkspace, resolveWorkspaceIdFromModel } from './tenantUtils';
 import { ensureSelfDmForUserData, getWorkspaceLandingChannelData } from './authServices';
 
 const prisma = DatabaseClient.getInstance();
-const userService = new UserService();
+// Built on first use: services/userService().ts imports bypassAcl modules that import this one, so a
+// module-level instance would run before the UserService class is defined.
+let userServiceInstance: UserService | undefined;
+const userService = (): UserService => (userServiceInstance ??= new UserService());
 
 // ─── app.ts ────────────────────────────────────────────────────────────────────
 
@@ -96,7 +99,7 @@ export function getElectronExchangeOrgRoleData(userId: string, workspaceId: stri
     ['OrgMember'],
     "electron exchange: the user's org role, in the workspace being logged into",
     { userId, workspaceId },
-    async () => await userService.getOrgRole(orgMemberId),
+    async () => await userService().getOrgRole(orgMemberId),
   );
 }
 
@@ -138,7 +141,7 @@ export function loginToWorkspaceData(args: {
     workspaceId,
     async (): Promise<LoginToWorkspaceResult> => {
       // Create workspace-scoped user (or get existing)
-      const { user: workspaceUser, isNewUser } = await userService.createOrGetWorkspaceUser({
+      const { user: workspaceUser, isNewUser } = await userService().createOrGetWorkspaceUser({
         providerUserId: (oauthUserData.providerUserId || oauthUserData.googleId)!,
         email: oauthUserData.email,
         name: oauthUserData.name,
@@ -154,7 +157,7 @@ export function loginToWorkspaceData(args: {
       }
 
       // Ensure user presence for workspace-scoped user
-      await userService.ensureUserPresence(workspaceUser.id, workspaceId);
+      await userService().ensureUserPresence(workspaceUser.id, workspaceId);
       const selfDmChannelId = await ensureSelfDmForUserData(workspaceUser.id, workspaceId);
 
       const workspace = await getWorkspaceLandingChannelData(workspaceId);
@@ -180,7 +183,7 @@ export function loginToWorkspaceData(args: {
       }
 
       const orgRole = workspaceUser.orgMemberId
-        ? (await userService.getOrgRole(workspaceUser.orgMemberId)) ?? ''
+        ? (await userService().getOrgRole(workspaceUser.orgMemberId)) ?? ''
         : '';
       return { kind: 'ok', workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace };
     },

@@ -17,8 +17,7 @@ import type { FacebookCredentials } from '@/integrations/adapters/social-media/f
 import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/access';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { ContractError, controller } from '@/framework/api';
-import { deactivateFacebookUserSourcesInWorkspace, findFacebookSourcesByFbUser, handleFacebookOAuthCallbackInStateWorkspace } from '@/bypassAcl/apiRouteServices';
-import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
+import { deactivateFacebookUserSourcesInWorkspace, findWorkspacesWithFacebookUserData, handleFacebookOAuthCallbackInStateWorkspace } from '@/bypassAcl/apiRouteServices';
 
 
 const TAG = '[FacebookRoutes]';
@@ -244,13 +243,7 @@ export const handleFacebookDataDeletion = controller(api.integrations.socialMedi
       // a tenant, so the match runs one workspace at a time, and the work for what it finds runs
       // as the service in that workspace.
       const fbUserId = payload.user_id;
-      const findMatching = async () => await findFacebookSourcesByFbUser(fbUserId);
-      const workspaceIds = await findWorkspacesWhere(
-        ['ExternalSource'],
-        'facebook data deletion: find the workspaces holding this Facebook user',
-        'facebook-data-deletion',
-        findMatching,
-      );
+      const workspaceIds = await findWorkspacesWithFacebookUserData(fbUserId);
       let deactivated = 0;
       for (const matchedWorkspaceId of workspaceIds) {
         deactivated += await deactivateFacebookUserSourcesInWorkspace(matchedWorkspaceId, fbUserId);

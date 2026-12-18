@@ -27,7 +27,7 @@ import {
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
-import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { findWorkspacesWhere, forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
 import { createEtaBreachSystemMessage, commitStageEtaDecision, dispatchStageEtaNotifications } from '@/bypassAcl/ticketEtaServices';
 import { markTicketsStageOverdue } from '@/bypassAcl/ticketServices';
@@ -3118,3 +3118,24 @@ export function processVespaJobInWorkspace(workspaceId: string, job: Bull.Job<Ve
   );
 }
 
+// ─── workers/aiProvisioningWorker.ts: find the workspace to provision in ───
+
+/** ai provisioning (org): the workspaces of the org, checked one workspace at a time. */
+export function findWorkspacesOfOrgForProvisioningData(orgId: string): Promise<string[]> {
+  return findWorkspacesWhere(
+    ['Organization'],
+    'ai provisioning (org): find a workspace of the org, one workspace at a time',
+    'ai-provisioning',
+    async () => await db.organization.findUnique({ where: { orgId }, select: { orgId: true } }),
+  );
+}
+
+/** ai provisioning (user): the workspaces where the org member has an active user. */
+export function findWorkspacesWithActiveMemberUserData(orgMemberId: string): Promise<string[]> {
+  return findWorkspacesWhere(
+    ['User'],
+    'ai provisioning (user): find the workspaces where the org member has an active user',
+    'ai-provisioning',
+    async () => await db.user.findFirst({ where: { orgMemberId, leftAt: null }, select: { id: true } }),
+  );
+}

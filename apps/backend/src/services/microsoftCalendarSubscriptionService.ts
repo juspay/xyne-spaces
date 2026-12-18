@@ -11,8 +11,7 @@
  */
 
 import { logger } from '@/utils/logger';
-import { findMicrosoftCalendarSubscriptionInWorkspace } from '@/bypassAcl/serviceLayerServices';
-import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
+import { findMicrosoftCalendarSubscriptionInWorkspace, findWorkspaceByMsSubscriptionIdData } from '@/bypassAcl/serviceLayerServices';
 import { AuthProvider } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
@@ -256,14 +255,7 @@ export class MicrosoftCalendarSubscriptionService {
    * workspace is checked in turn; the first that has it wins. Null when none does.
    */
   static async findWorkspaceByMsSubscriptionId(msSubscriptionId: string): Promise<string | null> {
-    const [workspaceId] = await findWorkspacesWhere(
-      ['ExternalSource'],
-      'microsoft calendar push: find the workspace owning the subscription',
-      'microsoft-calendar-webhook',
-      async () =>
-        await repositories.externalSources.findCalendarSourceByExternalIdentifier(msSubscriptionId),
-    );
-    return workspaceId ?? null;
+    return findWorkspaceByMsSubscriptionIdData(msSubscriptionId);
   }
 
   /** The subscription row, read as the service in the workspace found by findWorkspaceByMsSubscriptionId. */

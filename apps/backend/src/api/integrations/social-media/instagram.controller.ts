@@ -18,8 +18,7 @@ import { authorizeSocialMediaManager, canAccessSocialMediaChannel } from '@/inte
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { ContractError, controller } from '@/framework/api';
 import { html } from '@/framework/api';
-import { deactivateInstagramUserSourcesInWorkspace, findActiveInstagramSourcesByIgUser, handleInstagramOAuthCallbackInStateWorkspace } from '@/bypassAcl/apiRouteServices';
-import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
+import { deactivateInstagramUserSourcesInWorkspace, findWorkspacesWithInstagramUserData, handleInstagramOAuthCallbackInStateWorkspace } from '@/bypassAcl/apiRouteServices';
 
 
 const TAG = '[InstagramRoutes]';
@@ -420,13 +419,7 @@ export const handleInstagramDataDeletion = controller(api.integrations.socialMed
         // externalIdentifier stores igUserId directly (set at channel creation) — no decryption needed.
         // Nothing ties the request to a tenant, so the lookup runs one workspace at a time, and the
         // work for what it finds runs as the service in that workspace.
-        const findActive = async () => await findActiveInstagramSourcesByIgUser(igUserId);
-        const workspaceIds = await findWorkspacesWhere(
-          ['ExternalSource'],
-          'instagram data deletion: find the workspaces holding this Instagram user',
-          'instagram-data-deletion',
-          findActive,
-        );
+        const workspaceIds = await findWorkspacesWithInstagramUserData(igUserId);
         // One at a time, so only a source this request actually flipped is notified about.
         let deactivated = 0;
         for (const matchedWorkspaceId of workspaceIds) {

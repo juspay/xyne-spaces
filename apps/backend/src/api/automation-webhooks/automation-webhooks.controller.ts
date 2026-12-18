@@ -1,7 +1,6 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
-import { findActiveWebhookWorkflowBySeries, triggerAutomationWebhookInWorkspace } from '@/bypassAcl/apiRouteServices';
+import { findWorkspacesOwningWebhookSeriesData, triggerAutomationWebhookInWorkspace } from '@/bypassAcl/apiRouteServices';
 import { webhookLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 
@@ -16,13 +15,7 @@ export const automationWebhookTrigger = controller(api.automationWebhooks.trigge
   try {
     // The URL carries only the series id, which is not tied to a tenant: find the workspace that owns
     // it one workspace at a time, then do the work as the service in that workspace.
-    const findWorkflow = async () => await findActiveWebhookWorkflowBySeries(seriesId);
-    const workspaceIds = await findWorkspacesWhere(
-      ['Workflow'],
-      'automation webhook: find the workspace owning the series',
-      'automation-webhook',
-      findWorkflow,
-    );
+    const workspaceIds = await findWorkspacesOwningWebhookSeriesData(seriesId);
     // Same answer for an unknown series and a wrong secret, so the URL is not an oracle.
     if (workspaceIds.length === 0) {
       throw new ContractError(401, { success: false, error: 'Invalid webhook URL' });

@@ -546,3 +546,14 @@ export function createOrganizationWithUserAsSystem(
     async () => await userService.createOrganizationWithUserInScope(userData, orgName, workspaceName, authProvider),
   );
 }
+
+/** microsoft calendar push: the workspace owning the subscription (the push carries no workspace). */
+export async function findWorkspaceByMsSubscriptionIdData(msSubscriptionId: string): Promise<string | null> {
+  const [workspaceId] = await findWorkspacesWhere(
+    ['ExternalSource'],
+    'microsoft calendar push: find the workspace owning the subscription',
+    'microsoft-calendar-webhook',
+    async () => await repositories.externalSources.findCalendarSourceByExternalIdentifier(msSubscriptionId),
+  );
+  return workspaceId ?? null;
+}

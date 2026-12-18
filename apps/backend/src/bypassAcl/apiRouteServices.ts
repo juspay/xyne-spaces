@@ -16,7 +16,7 @@ import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@x
 import type { resolveSdlcAgentRepositorySchema } from '@xyne/shared';
 import type { RouteDefinition, RouteRequest, RouteResponse } from '@xyne/workflow-sdk';
 import { asService, inWorkspace, type TableName } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { findWorkspacesWhere, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { createAutomationExecutionForWebhook } from '@/bypassAcl/automationServices';
 import {
   processAmazonSnsIncoming,
@@ -2698,4 +2698,36 @@ export function writeInternalCanvasContent(canvasId: string, asParam: unknown, u
     throw contentError(error, 'write');
   }
   });
+}
+
+// ─── workspace lookups for unauthenticated webhooks (one workspace at a time, as the service) ───
+
+/** automation webhook: the workspaces owning the series (the URL carries no workspace). */
+export function findWorkspacesOwningWebhookSeriesData(seriesId: string): Promise<string[]> {
+  return findWorkspacesWhere(
+    ['Workflow'],
+    'automation webhook: find the workspace owning the series',
+    'automation-webhook',
+    async () => await findActiveWebhookWorkflowBySeries(seriesId),
+  );
+}
+
+/** facebook data deletion: the workspaces holding this Facebook user. */
+export function findWorkspacesWithFacebookUserData(fbUserId: string): Promise<string[]> {
+  return findWorkspacesWhere(
+    ['ExternalSource'],
+    'facebook data deletion: find the workspaces holding this Facebook user',
+    'facebook-data-deletion',
+    async () => await findFacebookSourcesByFbUser(fbUserId),
+  );
+}
+
+/** instagram data deletion: the workspaces holding this Instagram user. */
+export function findWorkspacesWithInstagramUserData(igUserId: string): Promise<string[]> {
+  return findWorkspacesWhere(
+    ['ExternalSource'],
+    'instagram data deletion: find the workspaces holding this Instagram user',
+    'instagram-data-deletion',
+    async () => await findActiveInstagramSourcesByIgUser(igUserId),
+  );
 }

@@ -48,7 +48,9 @@ declare -a LABELS=(
   "inWorkspace( (wrap it in a named op in bypassAcl/)"
   "inWorkspaceRoute( (wrap it in a named op in bypassAcl/)"
   "forEachWorkspace( (wrap it in a named op in bypassAcl/)"
-  "importing a bypassAcl scope helper (asSystem/asService/inWorkspace/inWorkspaceRoute/forEachWorkspace) outside bypassAcl/"
+  "findWorkspacesWhere( (runs a callback as the service in every workspace; wrap it in a named op in bypassAcl/)"
+  "importing a bypassAcl scope helper (asSystem/asService/inWorkspace/inWorkspaceRoute/forEachWorkspace/findWorkspacesWhere) outside bypassAcl/, by any path or alias"
+  "namespace or dynamic import of bypassAcl/base or bypassAcl/tenantUtils (reaches the scope helpers as acl.asService(...))"
 )
 declare -a PATTERNS=(
   'runAsSystem\('
@@ -68,7 +70,9 @@ declare -a PATTERNS=(
   '(^|[^A-Za-z0-9_$.])inWorkspace\('
   '(^|[^A-Za-z0-9_$.])inWorkspaceRoute\('
   '(^|[^A-Za-z0-9_$.])forEachWorkspace\('
-  '(^|[^A-Za-z0-9_$])(asSystem|asService|inWorkspace|inWorkspaceRoute|forEachWorkspace)([^A-Za-z0-9_$]|$).*from[[:space:]]*["'"'"']@/bypassAcl/|^[[:space:]]*(asSystem|asService|inWorkspace|inWorkspaceRoute|forEachWorkspace),?[[:space:]]*$'
+  '(^|[^A-Za-z0-9_$.])findWorkspacesWhere\('
+  '(^|[^A-Za-z0-9_$])(asSystem|asService|inWorkspace|inWorkspaceRoute|forEachWorkspace|findWorkspacesWhere)([^A-Za-z0-9_$]|$).*from[[:space:]]*["'"'"'](@/|(\.\.?/)+)bypassAcl/|^[[:space:]]*(asSystem|asService|inWorkspace|inWorkspaceRoute|forEachWorkspace|findWorkspacesWhere)([[:space:]]+as[[:space:]]+[A-Za-z0-9_$]+)?,?[[:space:]]*$'
+  'import[[:space:]]+\*[[:space:]]+as[[:space:]]+[A-Za-z0-9_$]+[[:space:]]+from[[:space:]]*["'"'"'](@/|(\.\.?/)+)bypassAcl/(base|tenantUtils)["'"'"']|(import|require)\([[:space:]]*["'"'"'](@/|(\.\.?/)+)bypassAcl/(base|tenantUtils)["'"'"']'
 )
 # Zero's own read engine: this file runs SQL that Zero's compiler generates from ZQL on Zero's pg
 # pool. Its access control is Zero's, not Prisma's: each query's defineQuery folds the per-table

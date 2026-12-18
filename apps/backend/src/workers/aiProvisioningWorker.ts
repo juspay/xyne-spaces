@@ -11,7 +11,7 @@ import {
   provisionAiUserInWorkspace,
   provisionAiWorkspaceById,
 } from '@/bypassAcl/workerServices';
-import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
+import { findWorkspacesOfOrgForProvisioningData, findWorkspacesWithActiveMemberUserData } from '@/bypassAcl/workerServices';
 import {
   AI_PROVISIONING_JOB_NAME,
   AIProvisioningJobData,
@@ -131,16 +131,7 @@ class AIProvisioningWorker {
   private async provisionSubject(subjectType: string, subjectId: string): Promise<void> {
     switch (subjectType) {
       case AIProvisioningSubjectType.ORG: {
-        const [orgWorkspaceId] = await findWorkspacesWhere(
-          ['Organization'],
-          'ai provisioning (org): find a workspace of the org, one workspace at a time',
-          'ai-provisioning',
-          async () =>
-            await this.prisma.organization.findUnique({
-              where: { orgId: subjectId },
-              select: { orgId: true },
-            }),
-        );
+        const [orgWorkspaceId] = await findWorkspacesOfOrgForProvisioningData(subjectId);
         if (!orgWorkspaceId) {
           throw new Error(`[AiProvisioning] No workspace found for org ${subjectId}`);
         }
@@ -152,16 +143,7 @@ class AIProvisioningWorker {
         await provisionAiWorkspaceById(subjectId);
         return;
       case AIProvisioningSubjectType.USER: {
-        const memberWorkspaceIds = await findWorkspacesWhere(
-          ['User'],
-          'ai provisioning (user): find the workspaces where the org member has an active user',
-          'ai-provisioning',
-          async () =>
-            await this.prisma.user.findFirst({
-              where: { orgMemberId: subjectId, leftAt: null },
-              select: { id: true },
-            }),
-        );
+        const memberWorkspaceIds = await findWorkspacesWithActiveMemberUserData(subjectId);
         // provisionUser takes the member's OLDEST active user: pick the workspace holding it.
         let oldest: { workspaceId: string; createdAt: Date } | null = null;
         for (const workspaceId of memberWorkspaceIds) {
