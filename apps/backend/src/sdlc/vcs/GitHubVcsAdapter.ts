@@ -1,5 +1,4 @@
 import type {
-  FirstParentHistory,
   ParsedRepository,
   PullRequestInput,
   PullRequestInspection,
@@ -12,7 +11,7 @@ import type {
 } from './types';
 import { createHash } from 'crypto';
 import { VcsProviderError } from './types';
-import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
+// import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
 
 const API_URL = 'https://api.github.com';
 const REPOSITORY_LIST_TTL_MS = 60_000;
@@ -40,7 +39,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   // GitHub has no name search scoped to a token, so search filters a cached listing.
   private readonly repositoryLists = new Map<string, { at: number; repositories: ParsedRepository[] }>();
 
-  constructor(private readonly git: GitRunner = defaultGitRunner) {}
+  // constructor(private readonly git: GitRunner = defaultGitRunner) {}
 
   parseRepositoryUrl(raw: string): ParsedRepository {
     let value = raw.trim();
@@ -327,25 +326,26 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     return ref.object.sha;
   }
 
-  async listFirstParentHistory(
-    token: string | undefined,
-    repository: ParsedRepository,
-    branch: string
-  ): Promise<FirstParentHistory> {
-    return listFirstParentHistoryWithGit(this.git, {
-      cloneUrl: repository.cloneUrl,
-      branch,
-      ...(token
-        ? {
-            authorization: {
-              url: 'https://github.com/',
-              header: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
-            },
-          }
-        : {}),
-      errorPrefix: 'GITHUB',
-    });
-  }
+  // Unused: first-parent history was read for the SDLC wiki (#1781), whose caller is gone. Kept commented out.
+  // async listFirstParentHistory(
+  //   token: string | undefined,
+  //   repository: ParsedRepository,
+  //   branch: string
+  // ): Promise<FirstParentHistory> {
+  //   return listFirstParentHistoryWithGit(this.git, {
+  //     cloneUrl: repository.cloneUrl,
+  //     branch,
+  //     ...(token
+  //       ? {
+  //           authorization: {
+  //             url: 'https://github.com/',
+  //             header: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+  //           },
+  //         }
+  //       : {}),
+  //     errorPrefix: 'GITHUB',
+  //   });
+  // }
 
   validatePullRequestUrl(repository: ParsedRepository, raw: string): boolean {
     try {

@@ -573,14 +573,15 @@ export class SdlcVcsService implements SdlcVcs {
     }
   }
 
-  async listBaseBranchFirstParentHistory(repoId: string) {
-    const { adapter, repository, token, baseBranch } = await this.repositoryAccessById(repoId);
-    try {
-      return await adapter.listFirstParentHistory(token, repository, baseBranch);
-    } catch (error) {
-      throw this.toAppError(this.providerError(error));
-    }
-  }
+  // Unused: first-parent history was read for the SDLC wiki (#1781), whose caller is gone. Kept commented out.
+  // async listBaseBranchFirstParentHistory(repoId: string) {
+  //   const { adapter, repository, token, baseBranch } = await this.repositoryAccessById(repoId);
+  //   try {
+  //     return await adapter.listFirstParentHistory(token, repository, baseBranch);
+  //   } catch (error) {
+  //     throw this.toAppError(this.providerError(error));
+  //   }
+  // }
 
   private async repositoryAccessById(repoId: string) {
     const repo = await this.prisma.repo.findUnique({ where: { id: repoId } });

@@ -1,7 +1,6 @@
 import { createHash } from 'crypto';
 import type {
   CapabilityEvidence,
-  FirstParentHistory,
   ParsedRepository,
   PullRequestInput,
   PullRequestInspection,
@@ -12,9 +11,9 @@ import type {
   VcsProviderAdapter,
 } from './types';
 import { VcsProviderError } from './types';
-import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
+// import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
 import { repositoryHost } from './repositoryHost';
-import { assertHostIsExternal, safeWebhookFetch, SsrfBlockedError } from '@/utils/ssrfGuard';
+import { safeWebhookFetch, SsrfBlockedError } from '@/utils/ssrfGuard';
 
 const hostNotAllowedError = (): VcsProviderError =>
   new VcsProviderError('BITBUCKET_HOST_NOT_ALLOWED', 'This Bitbucket host is not reachable from Xyne Spaces', 400);
@@ -55,7 +54,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
 
   constructor(
     readonly host: string,
-    private readonly git: GitRunner = defaultGitRunner
+    // private readonly git: GitRunner = defaultGitRunner (the unused first-parent history's)
   ) {}
 
   parseRepositoryUrl(raw: string): ParsedRepository {
@@ -366,33 +365,34 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
     return match.latestCommit;
   }
 
-  async listFirstParentHistory(
-    token: string | undefined,
-    repository: ParsedRepository,
-    branch: string
-  ): Promise<FirstParentHistory> {
-    // git reaches the host through HTTPS_PROXY (Squid); this check also covers a direct
-    // connection and fails fast with a clear error.
-    try {
-      await assertHostIsExternal(this.host);
-    } catch (error) {
-      if (!(error instanceof SsrfBlockedError)) throw error;
-      throw hostNotAllowedError();
-    }
-    return listFirstParentHistoryWithGit(this.git, {
-      cloneUrl: repository.cloneUrl,
-      branch,
-      ...(token
-        ? {
-            authorization: {
-              url: `https://${this.host}/`,
-              header: `AUTHORIZATION: Bearer ${token}`,
-            },
-          }
-        : {}),
-      errorPrefix: 'BITBUCKET',
-    });
-  }
+  // Unused: first-parent history was read for the SDLC wiki (#1781), whose caller is gone. Kept commented out.
+  // async listFirstParentHistory(
+  //   token: string | undefined,
+  //   repository: ParsedRepository,
+  //   branch: string
+  // ): Promise<FirstParentHistory> {
+  //   // git reaches the host through HTTPS_PROXY (Squid); this check also covers a direct
+  //   // connection and fails fast with a clear error.
+  //   try {
+  //     await assertHostIsExternal(this.host);
+  //   } catch (error) {
+  //     if (!(error instanceof SsrfBlockedError)) throw error;
+  //     throw hostNotAllowedError();
+  //   }
+  //   return listFirstParentHistoryWithGit(this.git, {
+  //     cloneUrl: repository.cloneUrl,
+  //     branch,
+  //     ...(token
+  //       ? {
+  //           authorization: {
+  //             url: `https://${this.host}/`,
+  //             header: `AUTHORIZATION: Bearer ${token}`,
+  //           },
+  //         }
+  //       : {}),
+  //     errorPrefix: 'BITBUCKET',
+  //   });
+  // }
 
   validatePullRequestUrl(repository: ParsedRepository, raw: string): boolean {
     try {
