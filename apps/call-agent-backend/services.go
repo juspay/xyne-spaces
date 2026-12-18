@@ -98,7 +98,7 @@ type transcriptAnswer struct {
 func (s *services) session(ctx context.Context, callID, dispatchID string) (out session, err error) {
 	claim := make([]byte, 32)
 	rand.Read(claim)
-	body := map[string]any{"dispatchId": dispatchID, "publicKey": claim, "keyRole": "media"}
+	body := map[string]any{"dispatchId": dispatchID, "publicKey": claim}
 	err = s.post(ctx, s.backend, "/"+url.PathEscape(callID)+"/session", 15*time.Second, body, &out, http.StatusForbidden)
 	return out, err
 }

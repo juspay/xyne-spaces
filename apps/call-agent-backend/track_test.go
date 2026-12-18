@@ -153,3 +153,81 @@ func TestALostStreamLosesNothing(t *testing.T) {
 		}
 	}
 }
+
+const spacing = 20 * time.Millisecond
+
+// paced has a packet arrive every 20 ms for `lasting`, or at arrive(i), the i-th stamped stamp(i) into
+// the audio. It returns the audio the media service would then go through, and the packets dropped.
+func paced(lasting time.Duration, stamp, arrive func(i int) time.Duration) (audio time.Duration, dropped int) {
+	start, last := time.Now(), time.Duration(0)
+	p := pace{last: frame{arrived: start}}
+	for i := range int(lasting / spacing) {
+		at := stamp(i)
+		f := frame{TS: uint32(1<<32-48_000) + uint32(at*opusRate/time.Second), arrived: start.Add(arrive(i))}
+		if !p.allows(f) {
+			dropped++
+			continue
+		}
+		if step := at - last; step > time.Second {
+			audio += longestPacket // a new stretch
+		} else if step > 0 {
+			audio += step
+		}
+		last = at
+	}
+	return audio, dropped
+}
+
+func steady(i int) time.Duration { return time.Duration(i) * spacing }
+
+func TestAudioCannotOutrunTheClock(t *testing.T) {
+	for _, step := range []time.Duration{2 * spacing, 500 * time.Millisecond, time.Second, 3 * time.Second} {
+		audio, _ := paced(time.Minute, func(i int) time.Duration { return time.Duration(i) * step }, steady)
+		if audio > 78*time.Second { // the minute, its extra tenth and what may arrive at once
+			t.Errorf("packets %s apart: a minute carried %s of audio", step, audio)
+		}
+	}
+}
+
+func TestHonestAudioKeepsPace(t *testing.T) {
+	after := func(i int, jump time.Duration) time.Duration {
+		if i > 500 {
+			return steady(i) + jump
+		}
+		return steady(i)
+	}
+	for name, c := range map[string]struct{ stamp, arrive func(i int) time.Duration }{
+		"steady":         {steady, steady},
+		"a fast clock":   {func(i int) time.Duration { return steady(i) * 1001 / 1000 }, steady},
+		"late packets":   {func(i int) time.Duration { return steady(i ^ 1) }, steady},
+		"sparse silence": {func(i int) time.Duration { return steady(i) * 20 }, func(i int) time.Duration { return steady(i) * 20 }},
+		"a mute":         {func(i int) time.Duration { return after(i, time.Hour) }, func(i int) time.Duration { return after(i, time.Hour) }},
+		"another device": {func(i int) time.Duration { return after(i, time.Hour) }, steady},
+		"an 8 s stall": {steady, func(i int) time.Duration {
+			if i > 500 && i < 900 {
+				return steady(900)
+			}
+			return steady(i)
+		}},
+	} {
+		if _, dropped := paced(time.Hour, c.stamp, c.arrive); dropped > 0 {
+			t.Errorf("%s: %d packets dropped", name, dropped)
+		}
+	}
+}
+
+func TestAnUnreadableSettingKeepsTheHostsChoice(t *testing.T) {
+	for _, c := range []struct {
+		metadata      string
+		current, want bool
+	}{
+		{`{"transcriptionEnabled":false}`, true, false},
+		{`{"transcriptionEnabled":true}`, false, true},
+		{"", false, false}, {"{", false, false}, {"{}", false, false}, {`{"transcriptionEnabled":"x"}`, false, false},
+		{"", true, true}, {"{}", true, true},
+	} {
+		if got := transcriptionEnabled(c.metadata, c.current); got != c.want {
+			t.Errorf("%q while %v: %v", c.metadata, c.current, got)
+		}
+	}
+}

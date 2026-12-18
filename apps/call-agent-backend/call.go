@@ -96,7 +96,7 @@ func runCall(shutdown context.Context, cfg config, s *services, bucket *storage.
 	}
 	defer c.room.Disconnect()
 	c.sif = c.room.SifTrailer()
-	c.enabled.Store(transcriptionEnabled(c.room.Metadata()))
+	c.enabled.Store(transcriptionEnabled(c.room.Metadata(), true))
 	close(joined)
 	slog.Info("call_joined", "call_id", c.id, "job_id", job.Id, "resumed", c.transcript.stored != nil)
 	c.announce()
@@ -106,7 +106,7 @@ func runCall(shutdown context.Context, cfg config, s *services, bucket *storage.
 	for over := false; ; {
 		select {
 		case m := <-metadata:
-			if enabled := transcriptionEnabled(m); c.enabled.Swap(enabled) != enabled {
+			if enabled := transcriptionEnabled(m, c.enabled.Load()); c.enabled.Swap(enabled) != enabled {
 				c.announce()
 			}
 			continue
@@ -242,12 +242,16 @@ func (c *call) publish(p packet) {
 	}
 }
 
-// transcriptionEnabled: on, unless the room metadata (the backend's, changed by the host) says off.
-func transcriptionEnabled(metadata string) bool {
+// transcriptionEnabled is what the room metadata (the backend's, changed by the host) says. When it
+// cannot be read or says nothing, the host's last choice, `current`, stands.
+func transcriptionEnabled(metadata string, current bool) bool {
 	var m struct {
 		TranscriptionEnabled *bool `json:"transcriptionEnabled"`
 	}
-	return json.Unmarshal([]byte(metadata), &m) != nil || m.TranscriptionEnabled == nil || *m.TranscriptionEnabled
+	if json.Unmarshal([]byte(metadata), &m) != nil || m.TranscriptionEnabled == nil {
+		return current
+	}
+	return *m.TranscriptionEnabled
 }
 
 // roomOpen reports whether the call's room still exists: a room deleted under the agent can reach

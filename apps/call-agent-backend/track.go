@@ -24,6 +24,13 @@ const (
 	idleAfter = time.Second
 	// Frames held while the media service cannot be reached: about two minutes.
 	maxFrames = 6000
+
+	opusRate      = 48_000 // RTP timestamps in a second
+	longestPacket = 120 * time.Millisecond
+	// The media service fills gaps of up to a second; more than that, with its rounding.
+	fillable = 2 * time.Second
+	// What may arrive at once after the network stalled.
+	maxAhead = 10 * time.Second
 )
 
 // track is one participant's microphone: its encrypted frames that may still hold speech. They
@@ -44,6 +51,7 @@ type track struct {
 
 // read collects the track's packets until the track is gone.
 func (t *track) read(remote *webrtc.TrackRemote) {
+	pace := pace{last: frame{arrived: time.Now()}}
 	for {
 		pkt, _, err := remote.ReadRTP()
 		if err != nil {
@@ -51,10 +59,44 @@ func (t *track) read(remote *webrtc.TrackRemote) {
 		}
 		// The server fills a mute with frames of its own, which end with the room's trailer.
 		injected := len(t.call.sif) > 0 && bytes.HasSuffix(pkt.Payload, t.call.sif)
-		if len(pkt.Payload) > 0 && !injected && t.call.enabled.Load() {
-			t.add(frame{Seq: pkt.SequenceNumber, TS: pkt.Timestamp, Payload: pkt.Payload, arrived: time.Now()})
+		if len(pkt.Payload) == 0 || injected || !t.call.enabled.Load() {
+			continue
+		}
+		f := frame{Seq: pkt.SequenceNumber, TS: pkt.Timestamp, Payload: pkt.Payload, arrived: time.Now()}
+		if pace.allows(f) {
+			t.add(f)
+		} else if !pace.warned {
+			pace.warned = true
+			slog.Warn("audio_faster_than_time", "call_id", t.call.id, "speaker", t.speaker().Identity)
 		}
 	}
+}
+
+// pace holds a track's audio to the time that passes. The sender sets the RTP timestamps, and the
+// media service fills short gaps between them with silence: packets stamped a second apart but sent
+// together would cost it as much work as many speakers.
+type pace struct {
+	last   frame         // the latest one allowed
+	ahead  time.Duration // how far its audio has run ahead of the clock
+	warned bool
+}
+
+// allows reports whether the next packet to arrive keeps pace; one that does not is to be dropped.
+func (p *pace) allows(f frame) bool {
+	audio := time.Duration(int32(f.TS-p.last.TS)) * time.Second / opusRate
+	if audio <= 0 && audio > -fillable {
+		return true // late or repeated: no new audio
+	}
+	if audio < 0 || audio > fillable {
+		audio = longestPacket // a new stretch (a mute, another device): nothing is filled in
+	}
+	// The clock counts a tenth extra, so that a sender's fast clock never adds up.
+	ahead := max(0, p.ahead-f.arrived.Sub(p.last.arrived)*11/10) + audio
+	if ahead > maxAhead {
+		return false
+	}
+	p.last, p.ahead = f, ahead
+	return true
 }
 
 func (t *track) add(f frame) {

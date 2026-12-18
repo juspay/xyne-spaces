@@ -40,11 +40,6 @@ const callSessionBodySchema = z.object({
   dispatchId: z.string().min(1).max(128),
   /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
   transitKeyVersion: z.number().int().min(1).optional(),
-  /**
-   * `media`: the call agent of the split pipeline (apps/call-agent-backend) asks. It gets no key of
-   * its own, only what the media service, the egress proxy and the encryption service open.
-   */
-  keyRole: z.literal('media').optional(),
 });
 
 /**
@@ -185,7 +180,7 @@ class TranscriptionAgentController {
         return { status: 409, body: { success: false, error: 'Call is not running' } };
       }
 
-      const { dispatchId, publicKey, transitKeyVersion, keyRole } = parsed.data;
+      const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
       const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
@@ -194,11 +189,14 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
-      // Xyne Colleague's dispatches get the call key on its own pinned key (role voice-agent).
-      const isVoiceAgent = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent';
-      if (keyRole === 'media' && !isVoiceAgent) {
+      // The role this backend recorded at dispatch decides, never the caller. xyne-transcriber's
+      // (media) get no key of their own, whatever the call; Xyne Colleague's (voice-agent) get the
+      // call key on its own pinned key.
+      const role = await redisService.agentDispatchRole(dispatchId);
+      if (role === 'media') {
         return await this.mediaSessionAnswer(call, dispatchId);
       }
+      const isVoiceAgent = role === 'voice-agent';
 
       // Sealed transcripts: the call's transcript key, as a grant only the agent's pinned key
       // opens. Without it the agent would store plaintext, so a session that should carry one

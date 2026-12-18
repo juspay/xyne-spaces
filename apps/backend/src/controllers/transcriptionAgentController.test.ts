@@ -143,10 +143,11 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-9|xyz' } });
   });
 
-  describe('for the call agent of the split pipeline (keyRole media)', () => {
+  describe('for the call agent of the split pipeline (dispatch role media)', () => {
     const split = { mediaKey: 'ENC:v1|tk-4|m', sttTarget: 'ENC:v1|tk-4|s', grant: '4.g' };
-    const ask = { publicKey: 'pk', dispatchId: 'd-1', keyRole: 'media' };
+    const ask = { publicKey: 'pk', dispatchId: 'd-1' };
     beforeEach(() => {
+      agentDispatchRole.mockResolvedValue('media');
       isServiceKeyedForJoin.mockResolvedValue(true);
       openTranscriptionSession.mockResolvedValue(split);
     });
@@ -175,12 +176,13 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
       expect((await session(ask)).status).toBe(503);
     });
 
-    it('leaves a voice agent its own role, and refuses a role it does not know', async () => {
-      agentDispatchRole.mockResolvedValue('voice-agent');
-      credentialsForVoiceAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-9|xyz' });
-      expect((await session(ask)).body).toMatchObject({ encryptedKey: 'ENC:v1|tk-9|xyz' });
-      expect(openTranscriptionSession).not.toHaveBeenCalled();
-      expect((await session({ ...ask, keyRole: 'egress' })).status).toBe(400);
+    it('gets no key by asking as the transcription agent does, even for a call whose key the backend derives', async () => {
+      isServiceKeyedForJoin.mockResolvedValue(false);
+      credentialsForAgent.mockResolvedValue({ key: 'derived' });
+      const res = await session({ ...ask, transitKeyVersion: 2 });
+      expect(res.status).toBe(409);
+      expect(res.body).not.toHaveProperty('sealedKey');
+      expect(credentialsForAgent).not.toHaveBeenCalled();
     });
   });
 

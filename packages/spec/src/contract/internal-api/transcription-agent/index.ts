@@ -26,7 +26,7 @@ export const transcriptionAgent = route('/transcription-agent', {
   },
   /**
    * The call key for an agent job before it joins the room (`publicKey`, `dispatchId`, optional
-   * `transitKeyVersion`, `keyRole`): service-encrypted (`encryptedKey`) or sealed to the job's key
+   * `transitKeyVersion`): service-encrypted (`encryptedKey`) or sealed to the job's key
    * (`sealedKey`). Every answer after the call lookup is `Cache-Control: no-store`.
    */
   session: {
@@ -44,7 +44,7 @@ export const transcriptionAgent = route('/transcription-agent', {
       // service) as base64, so the answer step does not take it for stored data to convert.
       transcriptKey: z.object({ wrappedKeyBase64: z.string(), grant: z.string(), keyVersion: z.number() }).optional(),
       /**
-       * `keyRole: 'media'`, instead of the keys above: the call for the split pipeline's other services.
+       * For xyne-transcriber's dispatches, instead of the keys above: the call for the split pipeline's other services.
        * The call agent carries them and opens none: the call key for the media service, the recogniser
        * for the egress proxy, and the encryption service's own grant.
        */
