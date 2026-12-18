@@ -53,6 +53,64 @@ const decryptValue = async (ciphertext: string, keyring: TransitKeyring): Promis
   }
 };
 
+/** JSON kept in a text column, with transit ciphertext inside. */
+const isUnreadableJsonText = (value: unknown): value is string =>
+  typeof value === 'string' && (value.startsWith('{') || value.startsWith('[')) && value.includes(TRANSIT_VALUE_MARKER);
+
+/** The transit ciphertext values under `value`, a row's column: the value itself, or inside its JSON, at any depth. */
+function countUnreadable(value: unknown): number {
+  if (isTransitCiphertextValue(value)) return 1;
+  if (isUnreadableJsonText(value)) return countUnreadable(parseJson(value));
+  if (!value || typeof value !== 'object') return 0;
+  return Object.values(value).reduce<number>((count, item) => count + countUnreadable(item), 0);
+}
+
+function parseJson(text: string): unknown {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `value` with each transit ciphertext under it replaced by what `open` gives; unchanged parts are kept as they are. */
+async function openUnreadable(value: unknown, open: (ciphertext: string) => Promise<string>): Promise<unknown> {
+  if (isTransitCiphertextValue(value)) return open(value);
+  if (isUnreadableJsonText(value)) {
+    const json = parseJson(value);
+    const opened = await openUnreadable(json, open);
+    return opened === json ? value : JSON.stringify(opened);
+  }
+  if (!value || typeof value !== 'object') return value;
+  const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await openUnreadable(item, open)] as const));
+  if (entries.every(([key, item]) => item === (value as Record<string, unknown>)[key])) return value;
+  return Array.isArray(value) ? entries.map(([, item]) => item) : Object.fromEntries(entries);
+}
+
+/**
+ * openUnreadable for values already at hand: `open` gives a ciphertext's plaintext, or `undefined` to
+ * keep it. For the rows a poke left encrypted (useQuery).
+ */
+export function mapUnreadable(value: unknown, open: (ciphertext: string) => string | undefined): unknown {
+  if (isTransitCiphertextValue(value)) return open(value) ?? value;
+  if (isUnreadableJsonText(value)) {
+    const json = parseJson(value);
+    const opened = mapUnreadable(json, open);
+    return opened === json ? value : JSON.stringify(opened);
+  }
+  if (!value || typeof value !== 'object') return value;
+  let out: unknown[] | Record<string, unknown> | undefined;
+  for (const [key, item] of Object.entries(value)) {
+    const mapped = mapUnreadable(item, open);
+    if (mapped === item) continue;
+    out ??= Array.isArray(value) ? [...value] : { ...value };
+    // Defined, not assigned: an own key named `__proto__` (JSON.parse makes one) must not reach the prototype setter.
+    Object.defineProperty(out, key, { value: mapped, enumerable: true, configurable: true, writable: true });
+  }
+  return out ?? value;
+}
+
 interface PokeDecryption {
   /** The message with its fields decrypted, or null when nothing changed. */
   message: unknown | null;
@@ -75,26 +133,30 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null): Pr
       if (!key) return patch;
       const row = op[key] as Record<string, unknown>;
       const tagged = TABLE_NAME_KEY in row;
-      const fields = Object.entries(row).filter(([, value]) => isTransitCiphertextValue(value));
+      const fields = Object.entries(row).filter(([, value]) => countUnreadable(value) > 0);
       if (fields.length === 0 && !tagged) return patch;
 
       const decrypted = { ...row };
-      let rowFailed = keyring ? 0 : fields.length;
+      let rowFailed = keyring ? 0 : fields.reduce((count, [, value]) => count + countUnreadable(value), 0);
       if (keyring) {
         await Promise.all(
           fields.map(async ([field, value]) => {
-            try {
-              decrypted[field] = await decryptValue(value as string, keyring);
-              changed = true;
-            } catch (error) {
-              rowFailed += 1;
-              getCryptoLogger().warn(LogEvent.ENCRYPTION_WS_MESSAGE_DECRYPT, {
-                outcome: 'failed',
-                table: String(op.tableName ?? 'unknown'),
-                field,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            }
+            decrypted[field] = await openUnreadable(value, async (ciphertext) => {
+              try {
+                const plaintext = await decryptValue(ciphertext, keyring);
+                changed = true;
+                return plaintext;
+              } catch (error) {
+                rowFailed += 1;
+                getCryptoLogger().warn(LogEvent.ENCRYPTION_WS_MESSAGE_DECRYPT, {
+                  outcome: 'failed',
+                  table: String(op.tableName ?? 'unknown'),
+                  field,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+                return ciphertext;
+              }
+            });
           }),
         );
       }
