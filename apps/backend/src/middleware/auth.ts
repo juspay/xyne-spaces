@@ -6,7 +6,7 @@ import { jwtService, type JwtPayload } from '../services/jwtService';
 import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/accessTokenService';
 import { authSessionService } from '../services/authSessionService';
 import { bearerToken, isSessionJwt } from './bearerToken';
-import { loadTokenUserAndOrgMemberData } from '@/bypassAcl/appCoreServices';
+import { loadTokenUserAndOrgMemberData } from '@/bypassAcl/requestAuthServices';
 import '../types/express';
 import { config } from '@/config/env';
 import {

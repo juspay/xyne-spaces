@@ -25,7 +25,7 @@ import { getFrontendUrl, getBackendUrl, type UrlRequest } from '@/utils/publicUr
 import { getAuthCallbackTx } from '@/bypassAcl/transactions/googleAuth';
 import { config } from '@/config/env';
 import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
-import { runGoogleAuthCallbackInWorkspace } from '@/bypassAcl/serviceLayerServices';
+import { runGoogleAuthCallbackInWorkspace } from '@/bypassAcl/googleAuthServices';
 
 const TAG = '[GoogleAuth]';
 

@@ -1,5 +1,4 @@
 import type Bull from 'bull';
-import type { RequestHandler } from 'express';
 import type { WebhookEvent } from 'livekit-server-sdk';
 import { AuthProvider, UserStatus } from '@xyne/shared';
 import { config } from '@/config/env';
@@ -25,7 +24,7 @@ import type { TagGenerationJobData } from '@/tags/types';
 import { livekitWebhookController } from '@/controllers/livekitWebhookController';
 import { notificationWorker } from '@/notification-service/consumers/notificationWorker';
 import type { NotificationJobData, MobilePushJobData } from '@/notification-service/types';
-import { asSystem, asService, inWorkspace, inWorkspaceRoute, type TableName } from './base';
+import { asSystem, asService, inWorkspace, type TableName } from './base';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from './tenantUtils';
 import { ensureSelfDmForUserData, getWorkspaceLandingChannelData } from './authServices';
 
@@ -45,39 +44,6 @@ export async function syncBotUsersInEveryWorkspaceData(): Promise<void> {
     'bot-user-sync',
     async (workspaceId) => await unifiedBotUserService.syncAllBotUsers(workspaceId),
   );
-}
-
-// ─── apps/middelware/authenticator.ts ──────────────────────────────────────────
-
-type TokenWorkspaceScope = { userId: string; workspaceId: string } | null;
-const APP_AUTH_TABLES: TableName[] = ['InstalledApps', 'Apps', 'AppPermission', 'User', 'OrgMember'];
-const APP_AUTH_REASON = "app auth: load the token's app, permissions, user and org member, in the token user's workspace";
-
-/** Relocated from apps/middelware/authenticator.ts. The token's installed-app lookup runs in its user's workspace. */
-export function findInstalledAppForAppTokenData(scope: TokenWorkspaceScope, appId: string, userId: string) {
-  return inWorkspace(APP_AUTH_TABLES, APP_AUTH_REASON, scope, async () => await repositories.installedApps.findFirst({
-    where: { appId, userId },
-  }));
-}
-
-/** Relocated from apps/middelware/authenticator.ts. The token's app lookup (signing secret) runs in its user's workspace. */
-export function findAppForAppTokenData(scope: TokenWorkspaceScope, appId: string) {
-  return inWorkspace(APP_AUTH_TABLES, APP_AUTH_REASON, scope, async () => await repositories.apps.findById(appId));
-}
-
-/** Relocated from apps/middelware/authenticator.ts. The token's granted permissions load in its user's workspace. */
-export function getGrantedPermissionsForAppTokenData(scope: TokenWorkspaceScope, installedAppId: string) {
-  return inWorkspace(APP_AUTH_TABLES, APP_AUTH_REASON, scope, async () => await repositories.appPermissions.getGrantedPermissionsWithMeta(installedAppId));
-}
-
-/** Relocated from apps/middelware/authenticator.ts. The token's user loads in its user's workspace. */
-export function findUserForAppTokenData(scope: TokenWorkspaceScope, userId: string) {
-  return inWorkspace(APP_AUTH_TABLES, APP_AUTH_REASON, scope, async () => await repositories.users.findById(userId));
-}
-
-/** Relocated from apps/middelware/authenticator.ts. The token user's org member loads in its user's workspace. */
-export function findOrgMemberForAppTokenData(scope: TokenWorkspaceScope, orgMemberId: string) {
-  return inWorkspace(APP_AUTH_TABLES, APP_AUTH_REASON, scope, async () => await repositories.orgMembers.findById(orgMemberId));
 }
 
 // ─── automations/queue/automation.worker.ts ────────────────────────────────────
@@ -219,17 +185,6 @@ export function loginToWorkspaceData(args: {
       return { kind: 'ok', workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace };
     },
   );
-}
-
-// ─── controllers/callAdminController.ts + framework/api.ts ─────────────────────
-
-/**
- * Relocated from framework/api.ts. A typed route declared `workspaceScoped`: the whole handler
- * acts FOR the workspace (admin sweeps, group and call administration), so the route's contract
- * key names the reason. The calls admin panel (callAdminController) is mounted this way.
- */
-export function typedRouteWorkspaceScope(contractKey: string): RequestHandler {
-  return inWorkspaceRoute(`typed route ${contractKey} declared workspaceScoped`);
 }
 
 // ─── controllers/csatController.ts ─────────────────────────────────────────────
@@ -440,39 +395,6 @@ export function recorderEndedInRecordedCallWorkspaceData(room: string, egressId:
       return { status: 500, body: { success: false, error: 'Failed to finish the recording' } };
     }
   });
-}
-
-// ─── middleware/auth.ts ────────────────────────────────────────────────────────
-
-/** Relocated from middleware/auth.ts. The verified token's user and org member, scoped to the token's workspace. */
-export function loadTokenUserAndOrgMemberData(userId: string, workspaceId: string, memberId: string) {
-  return inWorkspace(
-    ['User', 'OrgMember'],
-    'auth: load the token\'s user and org member, scoped to the token\'s workspace',
-    { userId, workspaceId },
-    async () => await Promise.all([
-      db.user.findUnique({
-        where: { id: userId },
-        select: {
-          id: true,
-          role: true,
-          email: true,
-          name: true,
-          displayName: true,
-          status: true,
-          leftAt: true,
-          workspaceId: true,
-          orgMemberId: true,
-          providerUserId: true,
-          authProvider: true,
-        },
-      }),
-      db.orgMember.findUnique({
-        where: { memberId },
-        select: { role: true, leftAt: true },
-      }),
-    ]),
-  );
 }
 
 // ─── notification-service/consumers/notificationWorker.ts ──────────────────────

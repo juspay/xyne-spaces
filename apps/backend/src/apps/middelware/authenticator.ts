@@ -11,7 +11,7 @@ import {
   findOrgMemberForAppTokenData,
   findUserForAppTokenData,
   getGrantedPermissionsForAppTokenData,
-} from '@/bypassAcl/appCoreServices';
+} from '@/bypassAcl/requestAuthServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 

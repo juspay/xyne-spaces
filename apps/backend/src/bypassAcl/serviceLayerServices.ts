@@ -30,7 +30,6 @@ import {
   type ScheduledCallAutoEndData,
 } from '@/services/scheduledCallNotificationService';
 import { UserService } from '@/services/userService';
-import { authCallbackInScope } from '@/integrations/routes/google-auth';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -545,23 +544,5 @@ export function createOrganizationWithUserAsSystem(
     ['Organization', 'OrganizationDomain', 'Workspace', 'WorkspaceOrganization', 'OrgMember', 'OrgMemberCredential', 'User', 'Project', 'Channel', 'ChannelParticipant'],
     'signup create-org: new org, workspace and owner before login; name, domain and membership checks are cross-org',
     async () => await userService.createOrganizationWithUserInScope(userData, orgName, workspaceName, authProvider),
-  );
-}
-
-/**
- * Relocated from integrations/routes/google-auth.ts's authCallback. Runs the OAuth callback in the
- * workspace, and as the user, that started the authorization (both stored in the OAuth state);
- * with no scope it runs unscoped (it can only answer with an error).
- */
-export function runGoogleAuthCallbackInWorkspace(
-  scope: { userId: string; workspaceId: string } | null,
-  input: Parameters<typeof authCallbackInScope>[0],
-  reply: Parameters<typeof authCallbackInScope>[1],
-) {
-  return inWorkspace(
-    ['ExternalSource', 'Channel', 'User', 'ChannelParticipant'],
-    'google integration oauth callback: connect the account, in the workspace that started it',
-    scope,
-    async () => await authCallbackInScope(input, reply),
   );
 }
