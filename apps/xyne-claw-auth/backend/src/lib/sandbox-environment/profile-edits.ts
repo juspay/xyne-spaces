@@ -5,7 +5,7 @@
  * a change of an existing sandbox profile that needs no new machine files, asked for by one org admin and approved by
  * another. It goes through the same queue as a new environment (requests.ts); this file says what such a change may be.
  *
- *   may change    the display name, the description, the two timeouts, the boot steps
+ *   may change    the display name, the description, the two timeouts, the boot steps, the branches a sandbox may push
  *   may be added  repositories, after the ones the profile has, and a workspace when it has none
  *   never         everything else, with one answer: ask for a new environment. A built-in profile, and a row that
  *                 overrides one, changes only in code (repo-configs.ts)
@@ -69,6 +69,8 @@ export const profileChangesShape = z.strictObject({
   sessionTimeoutMs: positiveMs.nullable().optional(),
   idleTimeoutMs: positiveMs.nullable().optional(),
   steps: z.array(z.looseObject({ type: z.string() })).optional(),
+  /** The whole map, by repo (host/path). null: left out again, so claw/* only. */
+  pushBranches: z.record(z.string(), z.array(z.string())).nullable().optional(),
   addRepos: z
     .array(z.strictObject({ url: z.string().trim().min(1).max(512), branch: z.string().refine(isBranchName, "must be a branch name"), folder: z.string().regex(FOLDER_PATTERN, "must be letters, digits, '.', '_' or '-', and not start with a dot").optional() }))
     .max(MOST_REPOS)
@@ -118,7 +120,7 @@ export function editableProfile(profiles: OrgProfiles, key: string): { ok: true;
 export function editedConfig(stored: Config, changes: ProfileChanges): Record<string, unknown> {
   const config = unchanged(stored);
   for (const field of ["name", "description", "steps"] as const) if (changes[field] !== undefined) config[field] = changes[field];
-  for (const field of ["sessionTimeoutMs", "idleTimeoutMs"] as const) {
+  for (const field of ["sessionTimeoutMs", "idleTimeoutMs", "pushBranches"] as const) {
     if (changes[field] === null) delete config[field];
     else if (changes[field] !== undefined) config[field] = changes[field];
   }
@@ -239,6 +241,9 @@ export function editProblems(profiles: OrgProfiles, profile: EditableProfile, co
         break;
       case "steps":
         problems.push(...stepProblems(was, after));
+        break;
+      case "pushBranches":
+        // checked with the whole config, below: each repo must be the profile's, as it will be (parseRepoSetupConfigForSave)
         break;
       case "auxRepos": {
         const added = addedRepos(was, after);

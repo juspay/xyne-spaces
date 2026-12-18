@@ -16,6 +16,7 @@
  *
  * Rule used : two values are the same when their canonical JSON is (the order of keys says nothing; of a list, it does).
  */
+import { isPushBranchPattern } from "../git-scope/push-branches.js";
 import { canonicalJson } from "../mcp/canonical-json.js";
 
 export interface ProfileChange {
@@ -80,6 +81,8 @@ export function isAllowedChange({ field, before, after }: ProfileChange): boolea
       return after === undefined || positive(after);
     case "steps":
       return Array.isArray(after) && after.every((step) => isRecord(step) && typeof step["type"] === "string");
+    case "pushBranches":
+      return after === undefined || (isRecord(after) && Object.values(after).every((branches) => Array.isArray(branches) && branches.length > 0 && branches.every(isPushBranchPattern)));
     case "auxRepos":
       return addedRepos(before, after) !== null;
     default:

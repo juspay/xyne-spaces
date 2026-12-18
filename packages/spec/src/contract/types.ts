@@ -286,6 +286,7 @@ export interface SandboxProfileConfig {
   name: string;
   description: string;
   repoUrl?: string;
+  pushBranches?: Record<string, string[]>;
   defaultBranch: string;
   cloneDepth?: number;
   cloneTimeoutMs?: number;

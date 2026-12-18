@@ -401,6 +401,7 @@ const FIELD_TEXT: Record<string, string> = {
   idleTimeoutMs: 'Idle timeout',
   steps: 'Boot steps (run at every start)',
   auxRepos: 'Repositories',
+  pushBranches: 'Branches agents can push',
 };
 
 /** A repository of a profile in one line; one that is not exactly that (an old entry, an odd member) as JSON. */
@@ -416,9 +417,21 @@ function listedRepoText(entry: unknown): string {
     : JSON.stringify(entry);
 }
 
+/** The branches a sandbox may push, one repository a line. */
+function pushBranchesText(value: unknown): string {
+  if (value === undefined) return 'claw/* only';
+  if (!isRecord(value)) return JSON.stringify(value, null, 2);
+  const lines = Object.entries(value).map(
+    ([repo, branches]) =>
+      `${repo}: ${Array.isArray(branches) ? branches.map(String).join(', ') : JSON.stringify(branches)}`,
+  );
+  return [...lines, 'any other repository: claw/*'].join('\n');
+}
+
 /** A profile field's value, all of it, as the reviewer reads it. */
 function valueText(field: string, value: unknown): string {
   if (field.endsWith('TimeoutMs')) return timeoutText(value);
+  if (field === 'pushBranches') return pushBranchesText(value);
   if (value === undefined) return 'None';
   if (field === 'steps' && Array.isArray(value)) return stepsText(value) || 'None';
   if (field === 'auxRepos' && Array.isArray(value)) {

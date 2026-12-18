@@ -205,7 +205,8 @@ describe("decideGitScope", () => {
       if (!decision.ok) throw new Error(decision.error);
       return decision.repos;
     };
-    const unowned = { "sbx-git": SBX, "sbx-git-public": profile("sbx-git-public", undefined, "sbx-git-public-template", ["https://github.com/acme/open.git"]) };
+    // branches named on a shared sandbox's repos change nothing: its list stays fetch-only
+    const unowned = { "sbx-git": { ...SBX, pushBranches: { "github.com/acme/alpha": ["dev"] } }, "sbx-git-public": profile("sbx-git-public", undefined, "sbx-git-public-template", ["https://github.com/acme/open.git"]) };
     expect(access(signWith(unowned, { profile: "sbx-git", template: "sbx-git-template" }), "sbx-git-template")).toEqual([
       { repo: "bitbucket.example.net/lp/torana", access: "r" },
       { repo: "github.com/acme/alpha", access: "r" },
@@ -342,5 +343,26 @@ describe("decideGitScope", () => {
     const decision = decide({ profile: "broken" }, { workspaceId: "ws-a" });
     expect(decision).toMatchObject({ ok: false, status: 500 });
     if (!decision.ok) expect(decision.error).not.toContain("s3cret");
+  });
+});
+
+describe("the branches a sandbox may push", () => {
+  const APP = "github.com/acme/gamma";
+  const listed = (pushBranches?: RepoSetupConfig["pushBranches"]) => {
+    const config = { ...profile("gamma", "https://github.com/acme/gamma.git"), ...(pushBranches ? { pushBranches } : {}) };
+    const result = decide({ profile: "gamma" }, { workspaceId: "ws-a" }, [{ key: "gamma", workspaceId: "ws-a", enabled: true, config }]);
+    return result.ok ? result.repos : result;
+  };
+
+  it("go on the list when the profile names them", () => {
+    expect(listed({ [APP]: ["fix/*"] })).toEqual([{ repo: APP, access: "rw", push: ["fix/*"] }]);
+  });
+
+  it("stay off it when the profile names none: the gateway then allows claw/* only", () => {
+    expect(listed()).toEqual([{ repo: APP, access: "rw" }]);
+  });
+
+  it("a stored row with branches that are not allowed gets no list", () => {
+    for (const bad of [["main"], ["*"], []]) expect(listed({ [APP]: bad })).toMatchObject({ ok: false, status: 500 });
   });
 });
