@@ -15,27 +15,47 @@ import { encodeRow } from './wireRow';
 /*
  * The app network's way to Vespa. With ORCHESTRATOR_URL (indexing in its own network), the lanes send each fetched row
  * to the orchestrator, which builds the document and writes it (buildInOrchestrator), and every other Vespa write and
- * document read goes there too (orchestratorWrites). Two ways in, each with its own window per process: files to
- * POST /index-files (ORCHESTRATOR_FILE_PUSH_WINDOW), everything else to POST /index (ORCHESTRATOR_PUSH_WINDOW).
+ * document read goes there too (orchestratorWrites). Two ways in: files to POST /index-files
+ * (ORCHESTRATOR_FILE_PUSH_WINDOW), everything else to POST /index (ORCHESTRATOR_PUSH_WINDOW); lane builds and other
+ * writes (thread syncs, memory, ...) each have their own window of that size, so a big thread sync never holds up
+ * live indexing.
  * Without it, everything is written to Vespa from this process.
  */
 
-let normalClient: OrchestratorClient | null = null;
-let fileClient: OrchestratorClient | null = null;
+/**
+ * How long one file may take: Enc's extraction alone may take EXTRACTOR_FILE_TIMEOUT_MS (5 minutes by default), then
+ * the gateway embeds every chunk and Enc turns the twins into DEK. Waiting less makes the worker give up and redo a
+ * file the orchestrator is still writing.
+ */
+const FILE_TIMEOUT_MS = 15 * 60 * 1000;
 
-/** The orchestrator's way in for a schema: files apart from the normal flow. Null when ORCHESTRATOR_URL is unset. */
-function orchestratorClient(schema: string): OrchestratorClient | null {
+/** What a request is for: lane builds and every other write each have their own window, so neither waits on the other. */
+type Use = 'build' | 'write';
+
+const clients = new Map<string, OrchestratorClient>();
+
+/**
+ * The orchestrator's way in for a schema and use: files go to POST /index-files with ORCHESTRATOR_FILE_PUSH_WINDOW and
+ * a longer timeout, everything else to POST /index with ORCHESTRATOR_PUSH_WINDOW. Null when ORCHESTRATOR_URL is unset.
+ */
+function orchestratorClient(schema: string, use: Use = 'write'): OrchestratorClient | null {
   const url = config.vespa.orchestratorUrl;
   if (!url) {
     return null;
   }
-  const token = config.vespa.orchestratorToken;
-  if (schema === fileSchema) {
-    fileClient ??= createOrchestratorClient({ url, token, window: config.vespa.orchestratorFilePushWindow, path: FILE_INDEX_PATH });
-    return fileClient;
+  const isFile = schema === fileSchema;
+  const key = `${use}:${isFile ? 'file' : 'normal'}`;
+  let client = clients.get(key);
+  if (!client) {
+    const token = config.vespa.orchestratorToken;
+    if (isFile) {
+      client = createOrchestratorClient({ url, token, window: config.vespa.orchestratorFilePushWindow, path: FILE_INDEX_PATH, timeoutMs: FILE_TIMEOUT_MS });
+    } else {
+      client = createOrchestratorClient({ url, token, window: config.vespa.orchestratorPushWindow, path: INDEX_PATH });
+    }
+    clients.set(key, client);
   }
-  normalClient ??= createOrchestratorClient({ url, token, window: config.vespa.orchestratorPushWindow, path: INDEX_PATH });
-  return normalClient;
+  return client;
 }
 
 /** Whether documents are built and written by the orchestrator rather than in this process. */
@@ -44,7 +64,7 @@ export function buildsInOrchestrator(): boolean {
 }
 
 function remote(schema: string): OrchestratorClient {
-  const target = orchestratorClient(schema);
+  const target = orchestratorClient(schema, 'build');
   if (!target) {
     throw new Error('ORCHESTRATOR_URL is not set');
   }

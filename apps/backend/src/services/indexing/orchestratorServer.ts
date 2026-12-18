@@ -16,7 +16,7 @@ import VespaClient from '@/vespa/src/client/vespaClient';
 import { CRUDService } from '@/vespa/src/services/crudService';
 import { VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
-import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { documentBuildDeps } from './documentBuild';
 import { decodeRow } from './wireRow';
 
@@ -84,12 +84,29 @@ async function buildItem(deps: BuildDeps, item: BuildItem): Promise<IndexItemRes
   }
 }
 
+/**
+ * With client encryption on, every document carries ciphertext only the Vespa gateway can open: without the gateway or
+ * its key the orchestrator would fail every document, so it refuses to start instead.
+ */
+function assertEncryptionConfig(): void {
+  if (!config.enc.apiClientEncryptionEnabled) {
+    return;
+  }
+  if (!config.vespa.gatewayUrl) {
+    throw new Error('client encryption is on and VESPA_GATEWAY_URL is not set');
+  }
+  if (!indexesBehindEncryption()) {
+    throw new Error('client encryption is on and VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set');
+  }
+}
+
 /** Starts the orchestrator on ORCHESTRATOR_PORT. */
 export function startOrchestratorServer(): Server {
   const port = config.vespa.orchestratorPort;
   if (!port) {
     throw new Error('ORCHESTRATOR_PORT is not set');
   }
+  assertEncryptionConfig();
   if (server) {
     return server;
   }

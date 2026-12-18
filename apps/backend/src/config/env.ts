@@ -41,7 +41,8 @@ const envSchema = Joi.object({
   LOG_FLUENT_HOST: Joi.string().default('localhost'),
   LOG_FLUENT_PORT: Joi.number().default(24224),
   LOG_USER_SESSION_CHANGES: Joi.boolean().default(true),
-  DATABASE_URL: Joi.string().required(),
+  // The orchestrator process (ORCHESTRATOR_PORT) never connects to Postgres, so it runs without a database URL.
+  DATABASE_URL: Joi.string().empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
   DATABASE_READ_REPLICA_POOL_URL: Joi.string().optional().default(''),
   // Common DB (separate instance for cross-cutting shared state, e.g. entity sequences)
   COMMON_DATABASE_URL: Joi.string().allow('').default(''),
@@ -526,8 +527,9 @@ const envSchema = Joi.object({
   JIRA_MIGRATION_BOT_AUTH_TOKEN: Joi.string().allow('').default(''),
   ENCRYPTION_KEY: Joi.string().allow('').default(''),
   // 32 random bytes as 64 hex characters. HMAC key for form_entity_values.textHash, which text
-  // custom-field filters match on. Changing it means recomputing every stored textHash.
-  FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).required(),
+  // custom-field filters match on. Changing it means recomputing every stored textHash. Not needed by the
+  // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
+  FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
   ZERO_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
