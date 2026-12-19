@@ -19,6 +19,7 @@ import { useFallbackQuery } from './useFallbackQuery.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
 import { decryptionCache } from '../crypto/decryption-cache.js';
 import { isTransitCiphertextValue } from '../crypto/field-decrypt.js';
+import { mapUnreadable } from '../crypto/sync-decrypt.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { wasInterrupted } from './metricValidity.js';
 import type { MetricsRecorder } from '../logger/index.js';
@@ -66,6 +67,26 @@ function decryptResultData<TData>(
     const copy: Record<string, unknown> = {};
 
     for (const [field, value] of Object.entries(record)) {
+      if (!isTransitCiphertextValue(value)) {
+        // The text inside a JSON column, or inside JSON kept as text.
+        const opened = mapUnreadable(value, (ciphertext) => {
+          fieldsProcessed++;
+          const cached = decryptionCache.get(ciphertext);
+          if (cached !== undefined) {
+            cacheHits++;
+            return cached;
+          }
+          if (keyring) void decryptionCache.prefetch(ciphertext, keyring);
+          recordPending = true;
+          cacheMisses++;
+          return undefined;
+        });
+        if (opened !== value) {
+          copy[field] = opened;
+          modified = true;
+        }
+        continue;
+      }
       if (isTransitCiphertextValue(value)) {
         fieldsProcessed++;
         const encryptedValue = value as string;

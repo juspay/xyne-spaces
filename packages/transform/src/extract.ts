@@ -165,10 +165,9 @@ export function runExtractors(text: string, names: readonly ExtractorName[]): Fi
  * its contract entry names are computed from the field's text, and the results are keyed by
  * field. Nothing is merged across fields. A field is skipped when it is not a non-empty
  * string or is already ciphertext (`ENC:`). A nested field (`values[].textValue`) gets facts per
- * element, keyed by its indexed path (`values[0].textValue`), as the encryption service files
- * them. This is the backend's stand-in for the encryption service's transform when the client
- * did not encrypt, so a handler reads the same `derived` either way. Returns undefined when no
- * field produced facts.
+ * element, keyed by its indexed path (`values[0].textValue`). This is the backend's path for a
+ * body the client did not encrypt, so a handler reads the same `derived` either way. Returns
+ * undefined when no field produced facts.
  */
 export function deriveFactsFromPlaintext(
   body: Record<string, unknown>,
