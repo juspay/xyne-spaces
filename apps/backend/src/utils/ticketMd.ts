@@ -1,10 +1,5 @@
-import {
-  serializeSubTicketsMd,
-  resolveConversationAnchorType,
-  buildTicketCardSummary,
-  SUB_TICKETS_MD_LIMIT,
-} from '@xyne/shared';
-import { parentMessageMdTemplate, ticketMdTemplate } from '@xyne/spec';
+import { resolveConversationAnchorType, SUB_TICKETS_MD_LIMIT } from '@xyne/shared';
+import { joinTextTemplate, parentMessageMdTemplate, subTicketsMdTemplate, ticketMdTemplate } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
 import type { TicketCardSummary, ParentMessageSummary } from '@xyne/shared';
 import type { Db, DbTicket } from '@/database/db';
@@ -16,8 +11,8 @@ type PrismaTransaction = Omit<
   '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'
 >;
 
-/** The ticket card fields of `conversation.ticket_md` other than its id and sealed description. */
-type TicketMdOverrides = Omit<Partial<TicketCardSummary>, 'description' | 'id'>;
+/** The ticket card fields of `conversation.ticket_md` other than its id and sealed title and description. */
+type TicketMdOverrides = Omit<Partial<TicketCardSummary>, 'title' | 'description' | 'id'>;
 
 /**
  * `conversation.ticket_md`, the ticket card snapshot, for `ticket`: built through compose
@@ -117,33 +112,47 @@ export const syncConversationSubTicketsMd = async (
     }),
     tx.ticket.count({ where: { id: { in: mappedTicketIds } } }),
   ]);
-  const summaries = children.map((child) =>
-    buildTicketCardSummary({
-      id: child.id,
-      title: child.title,
-      description: null,
-      statusV2: child.statusV2 as TicketCardSummary['statusV2'],
-      priority: child.priority as TicketCardSummary['priority'],
-      assignedTo: child.assignedTo ?? null,
-      createdBy: child.createdBy,
-      createdAt: child.createdAt,
-      eta: child.eta,
-      xyneId: child.xyneId,
-      stageName: child.stageName,
-      ticketType: child.ticketType ?? null,
-      channelId: child.channelId,
-      conversationId: child.conversationId,
-    })
-  );
-
-  const subTicketsMd = serializeSubTicketsMd(totalChildren, summaries);
-
   const conversation = await tx.conversation.findUnique({
     where: { conversationId: parent.conversationId },
-    select: { sub_tickets_md: true },
+    select: { sub_tickets_md: true, workspaceId: true },
   });
   if (!conversation) return;
-  if ((conversation.sub_tickets_md ?? null) === subTicketsMd) return;
+
+  // sub_tickets_md is sealed (each card carries its ticket's sealed title): composed
+  // (subTicketsMdTemplate) and skipped when it equals the stored one; no children → null.
+  let subTicketsMd: UnreadableString | null = null;
+  if (totalChildren > 0) {
+    const result = await composeSafe(
+      {
+        template: subTicketsMdTemplate,
+        inputs: {
+          total: totalChildren,
+          items: children.map((child) => ({
+            id: child.id,
+            title: child.title,
+            description: null,
+            statusV2: child.statusV2,
+            priority: child.priority,
+            assignedTo: child.assignedTo ?? null,
+            createdBy: child.createdBy,
+            createdAt: child.createdAt.getTime(),
+            eta: child.eta ? child.eta.getTime() : null,
+            xyneId: child.xyneId,
+            stageName: child.stageName,
+            ticketType: child.ticketType ?? null,
+            channelId: child.channelId,
+            conversationId: child.conversationId,
+          })),
+        },
+        current: conversation.sub_tickets_md,
+      },
+      { workspaceId: conversation.workspaceId },
+    );
+    if (result.unchanged) return;
+    subTicketsMd = result.value;
+  } else if (conversation.sub_tickets_md === null) {
+    return;
+  }
 
   await tx.conversation.update({
     where: { conversationId: parent.conversationId },
@@ -151,10 +160,17 @@ export const syncConversationSubTicketsMd = async (
   });
 };
 
+/** A sub-ticket anchor's text, `<xyneId> · <title>`: the title is sealed, so the line is composed. */
+export async function subTicketAnchorContent(xyneId: string, title: UnreadableString, workspaceId: string): Promise<UnreadableString> {
+  const result = await composeSafe({ template: joinTextTemplate, inputs: { parts: [`${xyneId} · `, { sealed: title }] } }, { workspaceId });
+  if (result.unchanged) throw new Error('sub-ticket anchor: compose returned unchanged without a current value');
+  return result.value;
+}
+
 export const writeConversationAnchor = async (
   tx: PrismaTransaction,
   conversationId: string,
-  summary: ParentMessageSummary,
+  summary: Omit<ParentMessageSummary, 'content'> & { content: string | UnreadableString },
 ): Promise<void> => {
   if (summary.conversationId && summary.conversationId === conversationId) return;
 
@@ -185,7 +201,7 @@ export const writeConversationAnchor = async (
         conversationId: summary.conversationId ?? null,
         channelId: summary.channelId ?? null,
         senderId: summary.senderId,
-        content: UnreadableString.make(summary.content),
+        content: summary.content instanceof UnreadableString ? summary.content : UnreadableString.make(summary.content),
         msgType: summary.msgType,
         createdAt: summary.createdAt,
         anchorType: summary.anchorType ?? null,
@@ -223,6 +239,7 @@ export const linkSubTicketConversationToParent = async (
       channelId: true,
       xyneId: true,
       title: true,
+      workspaceId: true,
       createdBy: true,
       createdAt: true,
     },
@@ -242,7 +259,7 @@ export const linkSubTicketConversationToParent = async (
     conversationId: parent.conversationId,
     channelId: parent.channelId,
     senderId: parent.createdBy,
-    content: `${parent.xyneId} · ${parent.title}`,
+    content: await subTicketAnchorContent(parent.xyneId, parent.title, parent.workspaceId),
     msgType: 'SYSTEM' as ParentMessageSummary['msgType'],
     createdAt: parent.createdAt.getTime(),
     anchorType: 'SUBTICKET',

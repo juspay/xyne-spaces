@@ -145,7 +145,7 @@ export function addEmailToConversationTx(self: EmailService, emailData: { create
     return created;
   }, { maxWait: 5_000, timeout: 15_000 });
 }
-export function createConversationFromEmailTx(self: EmailService, projectId: string, ticketTitle: string, emailBody: UnreadableString, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
+export function createConversationFromEmailTx(self: EmailService, projectId: string, ticketTitle: UnreadableString, emailBody: UnreadableString, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
   return transaction(['Project', 'Ticket'], 'createConversationFromEmail: ticket id sequence plus ticket insert must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     // Generate xyneId using project-scoped format
     const xyneId = await generateTicketId(tx, projectId);
