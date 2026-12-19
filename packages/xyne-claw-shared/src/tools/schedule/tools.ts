@@ -102,8 +102,8 @@ export const scheduleTask: ToolDefinition = {
     }
 
     try {
-      // claw-auth's /scheduled-jobs is gated by requireAuth: the runtime's
-      // service assertion plus this run's session token (which names the user).
+      // claw-auth's /scheduled-jobs takes the runtime's service assertion plus
+      // this run's session token, which names the user and agent (requireAgentRun).
       const url = `${authUrl}/claw/api/v1/scheduled-jobs`;
       const res = await fetch(url, {
         method: "POST",
@@ -160,10 +160,9 @@ type ListedScheduledJob = {
 
 /**
  * Backs scheduled-job-control action='list'. Reuses claw-auth's GET
- * /scheduled-jobs: on the S2S path it scopes to every id alias of the
- * `userId` query param, the same identity the control actions already send
- * in the body (scheduled-jobs.ts resolveScopedUserIdFilter). Filtered to the
- * calling agent so one agent never surfaces another agent's schedules.
+ * /scheduled-jobs, which scopes to the user this run's token names
+ * (scheduled-jobs.ts resolveScopedUserIdFilter). Filtered to the calling
+ * agent so one agent never surfaces another agent's schedules.
  */
 export async function listScheduledJobs(opts: {
   authUrl: string;
