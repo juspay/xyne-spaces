@@ -2,31 +2,48 @@
  * Calendar Token Refresh & Credential Retrieval
  *
  * Shared utilities for both Google and Microsoft calendar sync.
- * Credentials are stored in ExternalSource.credentials; this module
- * refreshes access tokens when needed and updates the stored copy.
+ * Google: the tokens live in ExternalSource's sealed columns (accessToken, refreshToken) and are refreshed through the
+ * egress gateway (googleOAuth), so the backend never holds them as text; a legacy row's tokens still in `credentials`
+ * keep working, and its access token moves to the sealed column at its next refresh.
+ * Microsoft: the tokens are stored in ExternalSource.credentials and refreshed directly, as before.
+ * The rest of `credentials` (expiry, watch channel) stays readable.
  */
 
 import { DatabaseClient } from '@/database/client';
 import { AuthProvider } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import {
   getCalendarSourceType,
   parseCalendarCredentials,
+  sealedOAuthTokenColumns,
   serializeCalendarCredentials,
   type CalendarProvider,
   type CalendarSourceCredentials,
 } from '@/database/repositories/externalSourceRepository';
 import { config } from '@/config/env';
+import { refreshGoogleAccessToken } from '@/services/googleOAuth';
 
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 const TOKEN_REFRESH_RETRY_DELAY_MS = 500;
 
+/** A token as a calendar source holds it: sealed (Google, through the gateway) or text (Microsoft, legacy Google). */
+export type CalendarToken = string | UnreadableString;
+
+/** A Microsoft token, always text (only Google's are sealed). */
+export function textToken(token: CalendarToken): string {
+  if (typeof token !== 'string') throw new Error('A Microsoft calendar token is never sealed');
+  return token;
+}
+
 export interface CalendarCredentials {
-  refreshToken: string;
-  accessToken: string;
+  refreshToken: CalendarToken;
+  accessToken: CalendarToken;
   sourceId: string;
   userId: string;
   email: string;
+  /** The source's workspace: a sealed token opens only inside a seal for it. */
+  workspaceId: string;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -54,38 +71,14 @@ async function fetchTokenWithRetry(url: string, initFactory: () => RequestInit):
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+/** A Google access token through the gateway: back sealed. */
 async function refreshGoogleToken(
-  refreshToken: string
-): Promise<{ accessToken: string; accessTokenExpiry: Date }> {
-  const clientId = config.email.clientId;
-  const clientSecret = config.email.clientSecret;
-
-  if (!clientId || !clientSecret) {
-    throw new Error('GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required');
-  }
-
-  const res = await fetchTokenWithRetry('https://oauth2.googleapis.com/token', () => ({
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token',
-    }),
-    signal: AbortSignal.timeout(15_000),
-  }));
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Google token refresh failed: ${res.status} ${text}`);
-  }
-
-  const tokens = (await res.json()) as { access_token: string; expires_in: number };
-  return {
-    accessToken: tokens.access_token,
-    accessTokenExpiry: new Date(Date.now() + tokens.expires_in * 1000),
-  };
+  refreshToken: CalendarToken,
+  workspaceId: string,
+): Promise<{ accessToken: UnreadableString; accessTokenExpiry: Date | undefined }> {
+  const refreshed = await refreshGoogleAccessToken(refreshToken, workspaceId);
+  if (!refreshed.accessToken) throw new Error('Google token refresh returned no access token');
+  return { accessToken: refreshed.accessToken, accessTokenExpiry: refreshed.accessTokenExpiry };
 }
 
 async function refreshMicrosoftToken(
@@ -160,13 +153,18 @@ async function readStoredCalendarSource(
   });
 }
 
+/** A token kept as text in `credentials` (Microsoft, legacy Google); a sealed one goes to its column instead. */
+function asText(token: CalendarToken | undefined): string | undefined {
+  return typeof token === 'string' ? token : undefined;
+}
+
 function buildCredentials(
-  tokens: { refreshToken: string; accessToken?: string; accessTokenExpiry?: Date },
+  tokens: { refreshToken: CalendarToken; accessToken?: CalendarToken; accessTokenExpiry?: Date },
   existingCreds: CalendarSourceCredentials | null
 ): CalendarSourceCredentials {
   return {
-    refreshToken: tokens.refreshToken,
-    accessToken: tokens.accessToken ?? existingCreds?.accessToken,
+    refreshToken: asText(tokens.refreshToken),
+    accessToken: tokens.accessToken === undefined ? existingCreds?.accessToken : asText(tokens.accessToken),
     accessTokenExpiry: tokens.accessTokenExpiry?.toISOString() ?? existingCreds?.accessTokenExpiry,
     resourceId: existingCreds?.resourceId,
     channelToken: existingCreds?.channelToken,
@@ -185,8 +183,8 @@ async function persistCalendarCredentials(
   params: {
     provider: AuthProvider;
     email: string;
-    refreshToken: string;
-    accessToken?: string;
+    refreshToken: CalendarToken;
+    accessToken?: CalendarToken;
     accessTokenExpiry?: Date;
     ownerUserId: string;
   }
@@ -205,6 +203,7 @@ async function persistCalendarCredentials(
         name: calendarSourceName(params.ownerUserId, params.provider),
         displayName: params.email,
         credentials: serializeCalendarCredentials(credentials),
+        ...sealedOAuthTokenColumns(params),
         ownerUserId: params.ownerUserId,
       },
     });
@@ -222,6 +221,7 @@ async function persistCalendarCredentials(
       sourceType,
       displayName: params.email,
       credentials: serializeCalendarCredentials(buildCredentials(params, null)),
+      ...sealedOAuthTokenColumns(params),
       ownerUserId: params.ownerUserId,
       isActive: true,
       workspaceId: owner.workspaceId,
@@ -234,8 +234,8 @@ async function persistCalendarCredentials(
 export async function persistCalendarOAuthCredentials(params: {
   provider: AuthProvider;
   email: string;
-  refreshToken?: string | null;
-  accessToken?: string | null;
+  refreshToken?: CalendarToken | null;
+  accessToken?: CalendarToken | null;
   accessTokenExpiry?: Date;
   ownerUserId?: string;
 }): Promise<string | null> {
@@ -245,7 +245,7 @@ export async function persistCalendarOAuthCredentials(params: {
     ownerUserId: params.ownerUserId,
   });
   const existingCreds = source ? parseCalendarCredentials(source.credentials) : null;
-  const refreshToken = params.refreshToken ?? existingCreds?.refreshToken;
+  const refreshToken = params.refreshToken ?? source?.refreshToken ?? existingCreds?.refreshToken;
 
   if (!refreshToken) return null;
 
@@ -253,7 +253,7 @@ export async function persistCalendarOAuthCredentials(params: {
     provider: params.provider,
     email: params.email,
     refreshToken,
-    accessToken: params.accessToken ?? existingCreds?.accessToken,
+    accessToken: params.accessToken ?? source?.accessToken ?? existingCreds?.accessToken,
     accessTokenExpiry: params.accessTokenExpiry,
     ownerUserId: params.ownerUserId,
   });
@@ -267,15 +267,17 @@ export async function getCalendarCredentialsBySourceId(
 
   if (source) {
     const creds = parseCalendarCredentials(source.credentials);
-    if (creds?.refreshToken) {
+    // The sealed column first; a legacy row's token still in `credentials` otherwise.
+    const refreshToken: CalendarToken | undefined = source.refreshToken ?? creds?.refreshToken;
+    if (refreshToken) {
       const resolvedUserId = source.ownerUserId;
 
       if (!resolvedUserId) return null;
 
-      let accessToken = creds.accessToken;
+      let accessToken: CalendarToken | undefined = source.accessToken ?? creds?.accessToken;
       const isExpired =
         !accessToken ||
-        !creds.accessTokenExpiry ||
+        !creds?.accessTokenExpiry ||
         new Date(creds.accessTokenExpiry).getTime() - Date.now() < TOKEN_REFRESH_BUFFER_MS;
 
       if (isExpired) {
@@ -284,14 +286,18 @@ export async function getCalendarCredentialsBySourceId(
           userId: resolvedUserId,
           email: source.displayName,
         });
-        const refreshed = await (provider === AuthProvider.GOOGLE
-          ? refreshGoogleToken(creds.refreshToken)
-          : refreshMicrosoftToken(creds.refreshToken));
+        let refreshed: { accessToken: CalendarToken; accessTokenExpiry: Date | undefined };
+        if (provider === AuthProvider.GOOGLE) {
+          refreshed = await refreshGoogleToken(refreshToken, source.workspaceId);
+        } else {
+          if (typeof refreshToken !== 'string') throw new Error('Microsoft calendar refresh token is not text');
+          refreshed = await refreshMicrosoftToken(refreshToken);
+        }
         accessToken = refreshed.accessToken;
         await persistCalendarCredentials(source.id, {
           provider,
           email: source.displayName,
-          refreshToken: creds.refreshToken,
+          refreshToken,
           accessToken,
           accessTokenExpiry: refreshed.accessTokenExpiry,
           ownerUserId: resolvedUserId,
@@ -307,11 +313,12 @@ export async function getCalendarCredentialsBySourceId(
       if (!accessToken) return null;
 
       return {
-        refreshToken: creds.refreshToken,
+        refreshToken,
         accessToken,
         sourceId: source.id,
         userId: resolvedUserId,
         email: source.displayName,
+        workspaceId: source.workspaceId,
       };
     }
   }

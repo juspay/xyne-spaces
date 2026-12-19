@@ -9,12 +9,14 @@ import { buildChannelAppSourceName, resolveAppDeskInstalledAppId } from '@/integ
 import { encrypt, decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import type { DbExternalSource } from '@/database/db';
+import { UnreadableString } from '@xyne/spec';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 
 export type CalendarProvider = 'GOOGLE' | 'MICROSOFT';
 
 export interface CalendarSourceCredentials {
-  refreshToken: string;
+  /** Microsoft, and a legacy Google row's: a Google source's refresh token is in the sealed ExternalSource.refreshToken. */
+  refreshToken?: string;
   accessToken?: string;
   accessTokenExpiry?: string;
   resourceId?: string;     // Google Calendar resource id
@@ -48,6 +50,17 @@ export function serializeCalendarCredentials(
   credentials: CalendarSourceCredentials,
 ): string {
   return encrypt(JSON.stringify(credentials));
+}
+
+/**
+ * The sealed OAuth tokens to write to ExternalSource's columns (the database layer stores them as they are); a text
+ * token (Microsoft, a legacy Google row) is left to `credentials`.
+ */
+export function sealedOAuthTokenColumns(tokens: { refreshToken?: string | UnreadableString | null; accessToken?: string | UnreadableString | null }) {
+  return {
+    ...(tokens.refreshToken instanceof UnreadableString ? { refreshToken: tokens.refreshToken } : {}),
+    ...(tokens.accessToken instanceof UnreadableString ? { accessToken: tokens.accessToken } : {}),
+  };
 }
 
 /** Mailbox-level source types that can carry a desk's email history (apps excluded). */
@@ -454,8 +467,8 @@ export class ExternalSourceRepository {
     resourceId: string;
     channelToken: string;
     expiration: Date;
-    refreshToken: string;
-    accessToken?: string;
+    refreshToken: string | UnreadableString;
+    accessToken?: string | UnreadableString;
     accessTokenExpiry?: Date;
   }): Promise<DbExternalSource> {
     const sourceType = getCalendarSourceType('GOOGLE');
@@ -464,9 +477,10 @@ export class ExternalSourceRepository {
       ? parseCalendarCredentials(existing.credentials)
       : null;
 
+    // A sealed token goes to its column (sealedOAuthTokenColumns); only a text one (legacy) stays in `credentials`.
     const credentials: CalendarSourceCredentials = {
-      refreshToken: params.refreshToken,
-      accessToken: params.accessToken ?? existingCreds?.accessToken,
+      refreshToken: typeof params.refreshToken === 'string' ? params.refreshToken : undefined,
+      accessToken: params.accessToken === undefined ? existingCreds?.accessToken : typeof params.accessToken === 'string' ? params.accessToken : undefined,
       accessTokenExpiry: params.accessTokenExpiry
         ? params.accessTokenExpiry.toISOString()
         : existingCreds?.accessTokenExpiry,
@@ -483,6 +497,7 @@ export class ExternalSourceRepository {
         externalIdentifier: params.channelId,
         isActive: true,
         credentials: serializeCalendarCredentials(credentials),
+        ...sealedOAuthTokenColumns(params),
       });
     }
 
@@ -493,6 +508,7 @@ export class ExternalSourceRepository {
       ownerUserId: params.ownerUserId,
       externalIdentifier: params.channelId,
       credentials: serializeCalendarCredentials(credentials),
+      ...sealedOAuthTokenColumns(params),
       isActive: true,
     });
   }
