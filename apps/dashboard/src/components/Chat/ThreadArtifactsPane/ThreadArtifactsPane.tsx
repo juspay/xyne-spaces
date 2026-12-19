@@ -127,30 +127,28 @@ const ThreadArtifactsPane = ({
     <div
       ref={containerRef}
       data-component='ThreadArtifactsPane'
-      className='h-full w-full overflow-hidden bg-background'
+      className='h-full w-full bg-background'
     >
-      <div className='h-full w-full animate-in fade-in-0 slide-in-from-right-3 duration-200 ease-out motion-reduce:animate-none'>
-        <ThreadPanelBoundary
-          key={loadAttempt}
-          fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}
-          onRetry={retryPanelLoad}
-          onClose={onCollapse}
-        >
-          <Panel
-            panelKey={paneKey}
-            conversationId={conversationId}
-            channelId={channelId}
-            openRequest={openRequest}
-            linkRequest={linkRequest}
-            onLinkRequestHandled={handleLinkRequestHandled}
-            fileRequest={fileRequest}
-            onFileRequestHandled={handleFileRequestHandled}
-            commandRequests={panelCommands}
-            onCommandsHandled={handleCommandsHandled}
-            onCollapse={onCollapse}
-          />
-        </ThreadPanelBoundary>
-      </div>
+      <ThreadPanelBoundary
+        key={loadAttempt}
+        fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}
+        onRetry={retryPanelLoad}
+        onClose={onCollapse}
+      >
+        <Panel
+          panelKey={paneKey}
+          conversationId={conversationId}
+          channelId={channelId}
+          openRequest={openRequest}
+          linkRequest={linkRequest}
+          onLinkRequestHandled={handleLinkRequestHandled}
+          fileRequest={fileRequest}
+          onFileRequestHandled={handleFileRequestHandled}
+          commandRequests={panelCommands}
+          onCommandsHandled={handleCommandsHandled}
+          onCollapse={onCollapse}
+        />
+      </ThreadPanelBoundary>
     </div>
   );
 };
