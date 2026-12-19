@@ -13,6 +13,7 @@ import { BrowserTabsScreen } from './BrowserTabsScreen';
 import { BrowserPageLayer } from './BrowserTabsScreen/BrowserPageLayer';
 import { getLastActiveWorkspaceId } from '../machines/authMachine';
 import { RequireClawAdmin } from './AIScreen/screens/RequireClawAdmin';
+import { sandboxRoutes } from './AIScreen/screens/sandboxRoutes';
 import { LegacyKbRedirect } from '../components/knowledgeBaseV2/LegacyKbRedirect';
 import SdlcWindow, { SdlcWindowHost } from './SdlcScreen/SdlcWindow';
 import { SupportListRestore } from './SupportScreen/SupportListRestore';
@@ -293,7 +294,6 @@ const MigrationsIndexRedirect = lazy(() =>
 );
 const AIScreen = lazy(() => import('./AIScreen/AIScreen'));
 const AILibraryScreen = lazy(() => import('./AIScreen/screens/AILibraryScreen'));
-const AISandboxProfileScreen = lazy(() => import('./AIScreen/screens/AISandboxProfileScreen'));
 const AIAdminScreen = lazy(() => import('./AIScreen/screens/AIAdminScreen'));
 const AIAgentCreateScreen = lazy(() => import('./AIScreen/screens/AIAgentCreateScreen'));
 const AISubagentCreateScreen = lazy(() => import('./AIScreen/screens/AISubagentCreateScreen'));
@@ -1255,8 +1255,7 @@ export const router = createBrowserRouter([
                   { path: 'library', element: <AILibraryScreen /> },
                   // Sandbox profiles now live in Admin; keep old links working.
                   { path: 'environments', element: <Navigate to='../admin?tab=sandbox' replace /> },
-                  { path: 'environments/profile/new', element: <AISandboxProfileScreen /> },
-                  { path: 'environments/profile/:key/edit', element: <AISandboxProfileScreen /> },
+                  ...sandboxRoutes,
                   {
                     path: 'admin',
                     element: (

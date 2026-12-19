@@ -104,6 +104,7 @@
  * n - s). A token is a list, not an identifier; do not key anything on its bytes.
  */
 export * from "./push-branches.js";
+export * from "./branch-prefix.js";
 export * from "./repos.js";
 export * from "./template-rule.js";
 export * from "./token.js";
