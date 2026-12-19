@@ -16,6 +16,7 @@ import { useAgentProgress } from '../../../hooks/useAgentProgress';
 import { cn } from '../../../utils/classNames';
 import { MarkdownMessageRenderer } from '../../ui/MessageBubble/MarkdownMessageRenderer';
 import { createMarkdownComponents } from '../../../utils/markdownComponents';
+import { usePlanStepsFold } from './usePlanStepsFold';
 
 /**
  * Plan artifact — an agent-authored, interactive plan card.
@@ -320,7 +321,7 @@ const ExecutingPlan: React.FC<{
   const meta = props as typeof props & PlanCardMeta;
 
   const isDone = props.phase === 'done';
-  const [stepsOpen, setStepsOpen] = useState(!isDone);
+  const { open: stepsOpen, toggle: toggleSteps } = usePlanStepsFold(isDone);
   const stepCount = props.todos.length;
   const stepsLabel = stepCount === 1 ? 'step' : 'steps';
   const failedCount = props.todos.filter(t => t.status === 'failed').length;
@@ -385,7 +386,7 @@ const ExecutingPlan: React.FC<{
           stepCount > 0 && (
             <CardFoldButton
               expanded={stepsOpen}
-              onToggle={() => setStepsOpen(open => !open)}
+              onToggle={toggleSteps}
               label={stepsLabel}
               trackCategory='PLAN_ARTIFACT'
             />
