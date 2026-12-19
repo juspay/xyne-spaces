@@ -262,7 +262,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
   const [savedSubagentMode, setSavedSubagentMode] = useState<"parent" | "spaces">(seedSubagentMode);
 
   /**
-   * Which provider AUTOMATION / SCHEDULED / error-pipeline runs use.
+   * Which provider AUTOMATION / SCHEDULED runs use.
    * These headless bulk paths fire on every PR, feedback message, and cron
    * tick — they can burn ~90% of an agent's premium quota. "platform"
    * downgrades ONLY those runs to the platform default model; human chat and
@@ -882,10 +882,10 @@ export function ProviderTabV3({ agent, userId }: Props) {
                   <div className="text-[13px] font-medium text-xyne-fg-primary">Automations &amp; scheduled runs</div>
                   <p className="mt-1 text-[12px] text-xyne-fg-secondary leading-relaxed">
                     {automationMode === "default"
-                      ? "Same as chat — automation, scheduled, and error-pipeline runs use this agent's full provider order."
+                      ? "Same as chat — automation and scheduled runs use this agent's full provider order."
                       : automationMode === "platform"
-                        ? "Platform default — automation, scheduled, and error-pipeline runs use the platform model; chat and mentions keep the premium provider."
-                        : `${PROVIDER_DISPLAY[automationMode] ?? automationMode} — automation, scheduled, and error-pipeline runs go to this provider only; chat and mentions keep the premium provider.`}
+                        ? "Platform default — automation and scheduled runs use the platform model; chat and mentions keep the premium provider."
+                        : `${PROVIDER_DISPLAY[automationMode] ?? automationMode} — automation and scheduled runs go to this provider only; chat and mentions keep the premium provider.`}
                   </p>
                 </div>
                 <select

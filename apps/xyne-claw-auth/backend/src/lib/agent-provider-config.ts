@@ -261,8 +261,8 @@ export async function resolveAgentProviderConfigs(
     log.info(`Provider resolution: agent=${agent.id} fast-mode profile → order=[${(cfg["providerOrder"] as string[]).join(",")}]`);
   }
 
-  // Per-agent model downgrade for headless bulk traffic (automations, the
-  // error pipeline, scheduled jobs). These paths fire on every PR / message /
+  // Per-agent model downgrade for headless bulk traffic (automations,
+  // scheduled jobs). These paths fire on every PR / message /
   // cron tick and were observed burning ~88% of an agent's premium-provider
   // quota (doctor-agent: 3,063 of 3,499 daily LLM turns from automations).
   // `automationProvider` in agent config redirects ONLY these dispatches:

@@ -65,7 +65,6 @@ import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js
 import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
 import { surfaceInternalRouter } from "../routes/surface-internal.js";
 import { pagePanelRouter } from "../routes/page-panel.js";
-import { errorPipelineIngestRouter, errorPipelineInternalRouter } from "../routes/error-pipeline.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
 import { agentCreateCheckRouter } from "../routes/agent-create-check.js";
@@ -245,8 +244,6 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/spaces-sync`, requireSpacesService, spacesSyncRouter);
   // Off: Spaces thread mentions only (2026-11-12).
   // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
-  app.use(`${BASE}/error-pipeline`, errorPipelineIngestRouter); // Grafana webhook ingest (JWT-authed inside)
-  app.use(`${BASE}/internal/error-pipeline`, requireRuntime, errorPipelineInternalRouter); // run-result callback from xyne-claw (runtime only)
   app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
   app.use(`${BASE}/internal/sandbox-repos`, requireRuntime, sandboxReposInternalRouter);
   app.use(`${BASE}/internal/sandbox-profiles`, requireSpacesService, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor

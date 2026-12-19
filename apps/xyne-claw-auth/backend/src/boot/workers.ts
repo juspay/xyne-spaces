@@ -2,8 +2,6 @@ import { createLogger } from "../logger.js";
 import { extension } from "../http/extension.js";
 import { initEvalSweeper, closeEvalSweeper } from "../queue/eval-sweeper.js";
 import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift-sweeper.js";
-import { ERROR_PIPELINE } from "../config.js";
-import { runner as errorPipelineRunner } from "../error-pipeline/runner/runner.js";
 import { connectDb } from "../db.js";
 import { closeAwakeningQueues } from "../queue/awakening-queue.js";
 import { closeAwakeningTickWorker } from "../queue/awakening-tick-worker.js";
@@ -175,13 +173,6 @@ export function bootWorkers(): void {
     }
   })();
 
-  if (ERROR_PIPELINE.isRunnerPod) {
-    log.info("[boot] runner pod — starting pipeline workers, skipping all other background workers/crons");
-    errorPipelineRunner.start();
-    return;
-  }
-
-  // Normal API pod: the full background fleet, no runner.
   for (const worker of WORKERS) {
     worker.init?.();
   }
@@ -207,13 +198,8 @@ export function bootWorkers(): void {
 }
 
 export async function shutdownWorkers(): Promise<void> {
-  if (ERROR_PIPELINE.isRunnerPod) {
-    errorPipelineRunner.stop();
-    return;
-  }
-
   await extension?.stop?.().catch(() => {});
-  // API pod: drain the background fleet (none of it ran on the runner pod).
+  // Drain the background fleet.
   for (const name of SHUTDOWN_SEQUENCE) {
     const worker = WORKERS.find((entry) => entry.name === name);
     if (worker === undefined) continue;
