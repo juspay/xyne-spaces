@@ -15,7 +15,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, messageRunSignature, runSignature, runSignatureHeaders, sha256Hex } = await import("./device");
+const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, messageRunSignature, runSignature, runSignatureHeaders, sha256Hex } = await import("./device");
 
 let publicKey: CryptoKey;
 beforeAll(async () => {
@@ -126,5 +126,17 @@ describe("cardRunSignature", () => {
     const a = await opened(await cardRunSignature("c", "m", { action: "x", values: { a: 1, b: [2] } }));
     const b = await opened(await cardRunSignature("c", "m", { action: "x", values: { b: [2], a: 1 } }));
     expect(a["card"]).toEqual(b["card"]);
+  });
+});
+
+// The data plane stores a scheduled job's approval only with an end at most 90 days ahead.
+describe("delegationSignature", () => {
+  it("names the job's agent, task and when the approval ends: 90 days from now", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = await opened(await delegationSignature({ agentId: "agent-1", jobId: "job-1", task: "digest" }));
+    expect(payload).toMatchObject({ op: "delegate", agent: "agent-1", job: "job-1", task: await sha256Hex("digest") });
+    expect(payload["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
+    expect(payload["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
+    expect(DELEGATION_SECONDS).toBe(90 * 24 * 3600);
   });
 });
