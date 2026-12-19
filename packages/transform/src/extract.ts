@@ -175,6 +175,7 @@ export function runExtractors(text: string, names: readonly ExtractorName[], par
 export function deriveFactsFromPlaintext(
   body: Record<string, unknown>,
   selection: Readonly<Record<string, readonly string[] | undefined>>,
+  params: ExtractorParams = {},
 ): DerivedFacts | undefined {
   const fields: Record<string, FieldFacts> = {};
   for (const field of Object.keys(selection).sort()) {
@@ -184,7 +185,7 @@ export function deriveFactsFromPlaintext(
       // An unreadableJson() field sent as the value itself (no client encryption): its JSON text.
       const value = found !== null && typeof found === 'object' ? JSON.stringify(found) : found;
       if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
-      fields[key] = runExtractors(value, names);
+      fields[key] = runExtractors(value, names, params);
     }
   }
   return Object.keys(fields).length === 0 ? undefined : { version: 2, fields };

@@ -4,7 +4,7 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { chatMessages, externalBody, sendExternal, type ExternalRequest, type ExternalResponse, type UnreadableChatMessage, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
-import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
+import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type ExtractorParams, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { holdsUnreadable } from '@/services/llm/unreadablePrompt';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
@@ -402,8 +402,9 @@ export async function gatewayAnswerFacts(
   name: GatewayAnswerName,
   response: ExternalResponse,
   workspaceId: string,
+  extractorParams?: ExtractorParams,
 ): Promise<Record<string, FieldFacts>> {
-  return (await gatewayAnswerUnreadable(name, response, workspaceId)).facts;
+  return (await gatewayAnswerUnreadable(name, response, workspaceId, extractorParams)).facts;
 }
 
 /**
@@ -416,6 +417,8 @@ export async function gatewayAnswerUnreadable(
   name: GatewayAnswerName,
   response: ExternalResponse,
   workspaceId: string,
+  /** Public inputs a fact needs besides the text (verifiedIdToken's keys, audience and issuers). */
+  extractorParams?: ExtractorParams,
 ): Promise<{ facts: Record<string, FieldFacts>; sealed: Record<string, UnreadableString> }> {
   const { path, contract } = GATEWAY_ANSWERS[name];
   const derived = derivedNames(contract);
@@ -429,7 +432,7 @@ export async function gatewayAnswerUnreadable(
       ),
     );
   if (!response.viaGateway) {
-    return { facts: deriveFactsFromPlaintext(body, derived)?.fields ?? {}, sealed: boxed(body) };
+    return { facts: deriveFactsFromPlaintext(body, derived, extractorParams)?.fields ?? {}, sealed: boxed(body) };
   }
   // A variable, not a literal: the public and private TransformRequestInput differ in `environment`.
   const input = {
@@ -439,6 +442,7 @@ export async function gatewayAnswerUnreadable(
     operation: `gatewayAnswers.${name}`,
     body,
     contractDerived: derived,
+    ...(extractorParams ? { extractorParams } : {}),
     environment: config.env === 'production' ? 'production' : 'development',
     entityId: workspaceId,
     entityType: 'WORKSPACE',

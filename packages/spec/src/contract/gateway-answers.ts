@@ -557,6 +557,27 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
+  // ── Google's OAuth token endpoint: tokens stored sealed, the ID token read only as checked facts ──
+  /**
+   * `POST https://oauth2.googleapis.com/token` (an authorization code, or a refresh): the access, refresh and ID
+   * tokens come back as the workspace stores them (ExternalSource's sealed columns), never as text; the ID token's
+   * identity is a fact only when its signature, issuer, audience and expiry check out (verifiedIdToken, with Google's
+   * keys as extractorParams). `expires_in` is a number, plain.
+   */
+  googleOAuthToken: {
+    path: '/internal/gateway-answers/google-oauth-token',
+    contract: defineRequestContract({
+      schema: z.object({
+        access_token: unreadableString().optional(),
+        refresh_token: unreadableString().optional(),
+        id_token: unreadableString().optional(),
+        expires_in: z.number().optional(),
+      }),
+      sourceToDerived: {
+        id_token: { verifiedIdToken: derive.verifiedIdToken },
+      },
+    }),
+  },
   /** A watch channel (`POST …/events/watch`): its id, resource id and expiry (ms since 1970, as text). */
   googleCalendarChannel: {
     path: '/internal/gateway-answers/google-calendar-channel',
