@@ -121,7 +121,7 @@ export async function currentClawDeviceId(): Promise<string | undefined> {
  */
 export async function revokeClawDevice(target: ClawDeviceRevokeTarget): Promise<void> {
   const current = await currentClawDeviceId();
-  await devices.revoke(target);
+  await devices.revoke(passkeyUser(signedInPasskeyUser()), target);
   if ('all' in target || ('deviceId' in target && target.deviceId === current))
     await forgetDevice();
 }

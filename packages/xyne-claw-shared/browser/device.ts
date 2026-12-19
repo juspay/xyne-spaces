@@ -390,8 +390,15 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const proof = await passkeyProof(api, user, vouch, "llm-endpoint", { action, origin }, [org, action, origin]);
       return api("llm-endpoints-change", { action, origin, ...proof }, LlmEndpointList);
     },
-    revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
-      await api("revoke", target, z.unknown());
+    /**
+     * Revoke a device, a delegation or all of them, signed by this browser's device (op "revoke",
+     * naming exactly that): the data plane revokes only on the user's own word, or Spaces' on
+     * logout. Approves this browser first when it has no device (`user`, Touch ID).
+     */
+    revoke: async (user: User, target: { deviceId: string } | { delegationId: string } | { all: true }) => {
+      await ensure(user);
+      const named = "all" in target ? "all" : "deviceId" in target ? `device:${target.deviceId}` : `delegation:${target.delegationId}`;
+      await api("revoke", { ...target, deviceSignature: await deviceSignature({ op: "revoke", target: named }) }, z.unknown());
     },
     /**
      * Approve one scheduled job of `agentId` once, when it is made: it may then start runs

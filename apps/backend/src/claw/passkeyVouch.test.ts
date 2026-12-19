@@ -47,7 +47,7 @@ jest.mock('@/database/client', () => ({
   },
 }));
 
-import { bindClawUser, mintPasskeyVouch } from './passkeyVouch';
+import { bindClawUser, mintPasskeyVouch, mintRevokeToken } from './passkeyVouch';
 
 const claimsOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString());
 const headerOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[0], 'base64url').toString());
@@ -117,5 +117,17 @@ describe('bindClawUser', () => {
     mockSessions['s-1'].createdAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
     expect(await bindClawUser(user, 'claw-user-a')).toEqual({ ok: true });
     expect(await bindClawUser({ ...user, sid: undefined }, 'claw-user-b')).toEqual({ ok: false, status: 403, error: 'sign-in-again' });
+  });
+});
+
+describe('mintRevokeToken', () => {
+  it("names the person for the data plane's revoke-all, signed by Spaces, once", () => {
+    const token = mintRevokeToken('om-1');
+    if (!token) throw new Error('not signed');
+    expect(headerOf(token)).toMatchObject({ alg: 'ES256', typ: 'claw-revoke+jwt', kid: 'spaces-1' });
+    const c = claimsOf(token);
+    expect(c).toMatchObject({ iss: 'xyne-spaces', aud: 'xyne-claw-data-plane', prp: 'claw-revoke-all', om: 'om-1' });
+    expect(c.exp - c.iat).toBe(300);
+    expect(claimsOf(mintRevokeToken('om-1')!).jti).not.toBe(c.jti);
   });
 });

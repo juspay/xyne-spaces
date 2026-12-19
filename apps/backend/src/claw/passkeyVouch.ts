@@ -23,6 +23,7 @@ import { AuthSessionStatus } from '@/services/authSessionService';
 import { DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from './jwt';
 
 const VOUCH_TYP = 'claw-passkey-vouch+jwt';
+const REVOKE_TYP = 'claw-revoke+jwt';
 const LIFETIME_SECONDS = 300;
 
 export const VouchBody = z.object({ challenge: z.base64url().min(16).max(128) });
@@ -72,6 +73,21 @@ export async function bindClawUser(user: SignedInUser, clawUserId: string): Prom
     const now = await db.clawUserBinding.findUnique({ where: { clawUserId }, select: { orgMemberId: true } });
     return now ? { ok: true } : { ok: false, status: 409, error: 'bound-to-another-person' };
   }
+}
+
+/**
+ * Spaces' word that person `memberId` signed out or was deactivated: Claw's data plane revokes
+ * the devices and scheduled-job delegations of a Claw user whose first passkey Spaces vouched for
+ * that person, and nothing on claw-auth's word alone (plane/devices.rs spaces_revoke).
+ * Claims: iss, aud as the vouch, typ "claw-revoke+jwt", prp "claw-revoke-all", om, iat, exp, jti.
+ * Undefined when Spaces has no signing key configured.
+ */
+export function mintRevokeToken(memberId: string): string | undefined {
+  const now = Math.floor(Date.now() / 1000);
+  return signSpacesJwt(
+    { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, prp: 'claw-revoke-all', om: memberId, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID() },
+    REVOKE_TYP
+  );
 }
 
 /** The vouch for `challenge`, for the user signed in with session `sid`. */
