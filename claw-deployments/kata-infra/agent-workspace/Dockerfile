@@ -86,6 +86,7 @@ ENV NODE_PATH=/usr/local/lib/node_modules
 ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/lib/playwright-browsers
 RUN mkdir -p ${PLAYWRIGHT_BROWSERS_PATH} \
  && npm install -g --cache /tmp/root-npm-cache playwright \
+ && npm install -g --cache /tmp/root-npm-cache @playwright/mcp@0.0.86 \
  && npx --yes --cache /tmp/root-npm-cache playwright install chromium-headless-shell \
  && rm -rf /tmp/root-npm-cache \
  && chown -R ${user}:${group} ${PLAYWRIGHT_BROWSERS_PATH} /home/${user}/.npm /home/${user}/.cache 2>/dev/null || true
@@ -112,5 +113,5 @@ RUN echo 'source $HOME/.bashrc' > /home/${user}/.profile \
 
 USER 1000:1000
 WORKDIR /home/${user}
-EXPOSE 8888 6080 8443 9223
+EXPOSE 8888 6080 8443 9223 8931
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
