@@ -2,8 +2,8 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { DEFAULT_REPO_CONFIGS, type RepoSetupConfig } from "xyne-claw-shared";
 import { HttpError, asyncHandler, badRequest, notFound, ok } from "../lib/http.js";
 import { isOrgAdmin } from "../middleware/agent-acl.js";
-import { loadProfiles } from "../lib/sandbox-profile-store.js";
-import { loadEffectiveRepoConfigs, parseStoredRepoSetupConfig, resetTurnsOn, sameRepoConfig, switchProfile } from "../lib/sandbox-repo-configs.js";
+import { loadProfiles, setProfileEnabled } from "../lib/sandbox-profile-store.js";
+import { loadEffectiveRepoConfigs, parseRepoSetupConfig } from "../lib/sandbox-repo-configs.js";
 import { listSandboxTemplates } from "../lib/sandbox-templates.js";
 import { resolveWorkspaceOrg, spacesWorkspaceFacts } from "../lib/spaces-mapping.js";
 import { createLogger } from "../logger.js";
@@ -29,10 +29,6 @@ export interface SandboxProfileRow {
   config: RepoSetupConfig;
   enabled: boolean;
   builtIn: boolean;
-  /** A built-in whose stored copy (this org's) differs from the code version. */
-  overridden: boolean;
-  /** Off, and turned on by a reset (lib/sandbox-repo-configs.ts). */
-  resetTurnsOn: boolean;
   workspaceId: string | null;
   createdByUserId: string | null;
 }
@@ -67,7 +63,7 @@ function actorOrgId(req: Request): string {
   return p.orgId;
 }
 
-/** Built-ins (with the org's override, if any) plus the workspace's own rows, disabled ones included. */
+/** Built-ins (each on or off, as the org has it) plus the workspace's own rows, disabled ones included. */
 sandboxProfilesInternalRouter.get(
   "/",
   guard({ who: ["service:xyne-spaces"] }),
@@ -79,35 +75,18 @@ sandboxProfilesInternalRouter.get(
     const orgId = userId ? (await spacesUserOrg(userId, workspaceId))?.orgId ?? null : await activeWorkspaceOrg(workspaceId, req);
     const rows = new Map((await loadProfiles(orgId)).rows.map((row) => [row.key, row]));
     const profiles: SandboxProfileRow[] = [];
-    for (const [key, builtIn] of Object.entries(DEFAULT_REPO_CONFIGS)) {
-      // only a row with no workspace owner overrides a built-in; a workspace's own row under that key is ignored
-      const stored = rows.get(key);
-      const row = stored && !stored.workspaceId ? stored : undefined;
-      const parsed = row ? parseStoredRepoSetupConfig(row.config) : undefined;
-      const config = parsed?.ok ? parsed.config : builtIn;
-      profiles.push({
-        key,
-        config,
-        enabled: row?.enabled ?? true,
-        builtIn: true,
-        overridden: !sameRepoConfig(config, builtIn),
-        resetTurnsOn: resetTurnsOn(key, row),
-        workspaceId: null,
-        createdByUserId: null,
-      });
+    for (const [key, config] of Object.entries(DEFAULT_REPO_CONFIGS)) {
+      profiles.push({ key, config, enabled: rows.get(key)?.enabled ?? true, builtIn: true, workspaceId: null, createdByUserId: null });
     }
     for (const row of rows.values()) {
       if (isBuiltIn(row.key) || row.workspaceId !== workspaceId) continue;
-      // addresses cleaned as everywhere stored rows are read, so what Spaces shows and sends back on an edit is clean
-      const parsed = parseStoredRepoSetupConfig(row.config);
+      const parsed = parseRepoSetupConfig(row.config);
       if (!parsed.ok) continue;
       profiles.push({
         key: row.key,
         config: parsed.config,
         enabled: row.enabled,
         builtIn: false,
-        overridden: false,
-        resetTurnsOn: false,
         workspaceId: row.workspaceId,
         createdByUserId: row.createdByUserId,
       });
@@ -156,7 +135,7 @@ sandboxProfilesInternalRouter.post(
     const row = (await loadProfiles(orgId)).rows.find((candidate) => candidate.key === key);
     // a workspace's own row, or 404: a key from another workspace or org must look missing
     if (!isBuiltIn(key) && row?.workspaceId !== workspaceId) throw notFound(`no sandbox profile "${key}"`, "sandbox_profile_not_found");
-    const switched = await switchProfile({ actor: { org: orgId, user: actorUserId }, key, enabled: false, row });
+    const switched = await setProfileEnabled({ actor: { org: orgId, user: actorUserId }, key, enabled: false });
     log.info(`[sandbox-profiles] ${actorUserId} switched "${key}" off (org ${orgId})`);
     ok(res, switched);
   }),

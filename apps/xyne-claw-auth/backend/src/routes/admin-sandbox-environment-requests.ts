@@ -10,7 +10,7 @@
  * an approved environment: a change that needs new files is a new environment under a new name.
  *
  * A change of an existing profile that needs no new files (its name, description, timeouts, boot steps, an added
- * repository, a first workspace) is a request too: GET /profiles/:key gives the profile to start from, POST
+ * repository) is a request too: GET /profiles/:key gives the profile to start from, POST
  * /profiles/:key/edits sends the change, and it is approved as below, with a passkey for sandbox-profile-edit on
  * `<id>:<sha256 of the edit>`. It is the only way a profile's config changes.
  *

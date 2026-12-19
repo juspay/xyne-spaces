@@ -109,8 +109,8 @@ const log = createLogger("sandbox-environment-requests");
  * A request for a name that is taken (by any org; the refusal never says whose) is refused. A change that needs new
  * machine files is a new environment under a new name.
  *
- * A change that needs none (a profile's name, description, timeouts, boot steps, an added repository, a first
- * workspace: profile-edits.ts) is a request of its own (submitEdit), kept in the same queue under the profile's key,
+ * A change that needs none (a profile's name, description, timeouts, boot steps, an added repository:
+ * profile-edits.ts) is a request of its own (submitEdit), kept in the same queue under the profile's key,
  * one at a time, and approved by the same rules and in the same two steps: prepare gives the browser the whole edit,
  * approve has the data plane make it. It has no files. The audit entry is the record of what it changed.
  *
@@ -246,7 +246,7 @@ export interface ApprovalPlane {
 
 export const defaultApprovalPlane: ApprovalPlane = { approve: approveSandboxEnvironment, keepAsk: keepSandboxAsk, keepToken: keepPendingOrgToken, dropPending: dropPendingRequest, replaceToken: replaceSandboxOrgToken, editProfile: editSandboxProfile };
 
-/** The queue's workspace for a request that belongs to none: a git org's token, or a change of a profile with no workspace. */
+/** The queue's workspace for a request that belongs to none: a git org's token. */
 const NO_WORKSPACE = "-";
 
 /** The id a browser's device signed what it sends for: one of ours (a random UUID, POST /orgs), checked again to be unused. */
@@ -600,8 +600,6 @@ export async function submitReplacement(
 /** A profile as the form that changes it starts from. */
 export interface EditableView {
   key: string;
-  generated: boolean;
-  workspaceId: string | null;
   /** Names the config this was read from: a change sent with it is refused once the profile changed. */
   baseHash: string;
   /** The config exactly as the vault keeps it: the browser checks that `baseHash` is its hash, makes the change on it and signs the whole. */
@@ -615,9 +613,9 @@ export interface EditableView {
 export async function profileToEdit(store: RequestStore, key: string): Promise<EditableView> {
   const found = editableProfile(await store.vaultProfiles(), key);
   if (!found.ok) throw conflict(found.problem);
-  const { row, stored, config } = found.profile;
+  const { stored, config } = found.profile;
   const active = await store.activeForKey(key);
-  return { key, generated: row.generated, workspaceId: row.workspaceId, baseHash: configHash(stored), stored, config, waitingRequestId: active?.status === "pending" ? active.id : null };
+  return { key, baseHash: configHash(stored), stored, config, waitingRequestId: active?.status === "pending" ? active.id : null };
 }
 
 /**
@@ -636,7 +634,7 @@ export async function submitEdit(
   const profiles = await store.vaultProfiles();
   const found = editableProfile(profiles, key);
   if (!found.ok) throw conflict(found.problem);
-  const { row, stored } = found.profile;
+  const { stored, workspaceId } = found.profile;
   const { baseHash, changes } = asked;
   if (configHash(stored) !== baseHash) throw conflict("This profile was changed after you opened it; open it again and make your change from there", "profile-changed");
   if ((await store.activeForKey(key))?.status === "pending") throw conflict(`a change of "${key}" is already waiting for review; it must be approved or rejected first`);
@@ -649,16 +647,15 @@ export async function submitEdit(
   }
   const { requestId, ask, tokens } = sent;
   const orgTokens = sentHashes(tokens);
-  const edit = { baseHash, config, ...(changes.workspaceId === undefined ? {} : { workspaceId: changes.workspaceId }) };
+  const edit = { baseHash, config };
   const fields = { ...editFields(edit), ...(tokens.length > 0 ? { orgTokens } : {}) };
   const state = editState(profiles, { key, fields, requestedByUserId: userId }, orgTokens, platform);
   if (state.done) throw badRequest("this changes nothing");
   if (state.problems.length > 0) throw badRequest(state.problems.join("\n"));
-  if (changes.workspaceId !== undefined) await ownWorkspaceOrRefuse(store, changes.workspaceId);
   if (state.orgs.length > 0 || tokens.length > 0) await checkSentTokens(store, platform, state.orgs, tokens.map((token) => token.org));
   await signedOrRefuse(ask, () => profileEditAskHash({ key, ...edit, orgTokens }));
   const saved = await keepThen(store, plane, { ...sent, environment: key }, () =>
-    store.create({ id: requestId, key, workspaceId: row.workspaceId ?? changes.workspaceId ?? NO_WORKSPACE, fields: fields as unknown as Prisma.InputJsonValue, requestedByUserId: userId }),
+    store.create({ id: requestId, key, workspaceId, fields: fields as unknown as Prisma.InputJsonValue, requestedByUserId: userId }),
   );
   return (await views(store, [saved], userId))[0]!;
 }
@@ -778,7 +775,7 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
   if (replacedOrg(row)) return { ...view!, ...nothing, warnings: await approvalWarnings(store, { id: rowId, workspaceId: null, requestedByUserId, settings: null }) };
   if (isEditRequest(row)) {
     const { state, orgs, problems } = await editOfRow(store, platform, row);
-    const warnings = await approvalWarnings(store, { id: rowId, workspaceId: state.workspaceId ?? state.edit?.workspaceId ?? null, requestedByUserId, settings: null, change: { orgs: state.newOrgs }, withToken: alreadyWithToken(orgs) });
+    const warnings = await approvalWarnings(store, { id: rowId, workspaceId: state.workspaceId, requestedByUserId, settings: null, change: { orgs: state.newOrgs }, withToken: alreadyWithToken(orgs) });
     return { ...view!, ...nothing, orgs, warnings, edit: { proposal: state.edit, before: state.before, workspaceId: state.workspaceId, problems }, alreadyApproved: state.done !== null };
   }
   // the request is still shown when the data plane can't be read; it can't be approved then either
@@ -925,7 +922,6 @@ const editedAudit = (row: RequestRow, edit: SandboxProfileEdit, approver: string
     name: row.key,
     requestedByUserId: row.requestedByUserId,
     orgTokens: edit.orgTokens ?? {},
-    ...(edit.workspaceId === undefined ? {} : { newWorkspaceId: edit.workspaceId }),
     ...(before
       ? { changes: profileChanges(before, edit.config).map((change) => ({ field: change.field, before: change.before ?? null, after: change.after ?? null })) }
       : { config: splitApprovedConfig(edit.config).config }),

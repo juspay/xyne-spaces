@@ -12,9 +12,9 @@
  *   sandbox-org-token-replace  on <requestId>:<org>:<box hash>   a replace request approved: the org's new token takes
  *                                                    the old one's place ("<org>" is "<host>/<org>", repo-orgs.ts)
  *   sandbox-org-token-copy     on <org>               "copy for gateway": the org's token, encrypted for the git gateway
- *   sandbox-profile-edit  on <requestId>:<sha256 of the canonical edit>   edit = { key, baseHash, config, workspaceId,
- *                                                                        requestedBy, orgTokens } (profile_edit.rs):
- *                                                                        a change of an existing profile
+ *   sandbox-profile-edit  on <requestId>:<sha256 of the canonical edit>   edit = { key, baseHash, config, requestedBy,
+ *                                                                        orgTokens } (profile_edit.rs): a change of
+ *                                                                        an existing profile
  *   sandbox-profile-enable  on <key>                  a profile turned on (off needs no passkey)
  *   sandbox-profile-reset   on <key>                  a built-in profile back to its version in code
  *
@@ -122,17 +122,15 @@ export interface SandboxProfileEdit {
   baseHash: string;
   /** The whole config as it is to be. */
   config: Record<string, unknown>;
-  /** Only for a profile that has no workspace yet. */
-  workspaceId?: string;
   /** Who asked for it (never the approver). */
   requestedBy: string;
   /** The orgs of added repositories whose first git token comes with this change. */
   orgTokens?: OrgTokenHashes;
 }
 
-/** What a change of a profile is, without who asks for it: no workspace and an empty `orgTokens` are left out; everything else as given. */
-export function profileEditMembers({ key, baseHash, config, workspaceId, orgTokens }: Omit<SandboxProfileEdit, "requestedBy">): Omit<SandboxProfileEdit, "requestedBy"> {
-  return { key, baseHash, config, ...(workspaceId === undefined ? {} : { workspaceId }), ...someTokens(orgTokens) };
+/** What a change of a profile is, without who asks for it: an empty `orgTokens` is left out; everything else as given. */
+export function profileEditMembers({ key, baseHash, config, orgTokens }: Omit<SandboxProfileEdit, "requestedBy">): Omit<SandboxProfileEdit, "requestedBy"> {
+  return { key, baseHash, config, ...someTokens(orgTokens) };
 }
 
 /** The edit as the data plane hashes it. */

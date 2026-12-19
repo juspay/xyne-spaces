@@ -34,10 +34,10 @@ vi.mock("../middleware/agent-acl.js", () => ({
 vi.mock("../lib/users-jit.js", () => ({ userIdAliasesFor: vi.fn(async (id: string) => [id]) }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 // every profile row is the vault's (lib/sandbox-profile-store.ts): the org's rows, and the switch
-vi.mock("../lib/sandbox-profile-store.js", async (original) => ({ ...((await original()) as Record<string, unknown>), loadProfiles: m.load }));
-vi.mock("../lib/sandbox-repo-configs.js", async (original) => ({
+vi.mock("../lib/sandbox-profile-store.js", async (original) => ({
   ...((await original()) as Record<string, unknown>),
-  switchProfile: vi.fn(async (...args: unknown[]) => {
+  loadProfiles: m.load,
+  setProfileEnabled: vi.fn(async (...args: unknown[]) => {
     const { currentPrincipal } = await import("../acl/principal.js");
     m.actingAs.push(currentPrincipal());
     return m.switched(...args);
@@ -85,7 +85,7 @@ beforeEach(() => {
 describe("sandbox profile changes need an org admin, in claw-auth", () => {
   it("lets an org admin switch their org's built-in off, acting as themselves", async () => {
     expect((await call("post", "/:key/enabled", { actorUserId: "spaces-a", workspaceId: "ws-1", enabled: false })).status).toBe(200);
-    expect(m.switched).toHaveBeenCalledWith({ actor: { org: "org-1", user: "spaces-a" }, key: builtIn, enabled: false, row: undefined });
+    expect(m.switched).toHaveBeenCalledWith({ actor: { org: "org-1", user: "spaces-a" }, key: builtIn, enabled: false });
     expect(m.actingAs).toEqual([expect.objectContaining({ kind: "user", userId: "user-a", orgId: "org-1" })]);
   });
 

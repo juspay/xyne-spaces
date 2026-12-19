@@ -1,10 +1,7 @@
 import { connectorCredentialsBody } from './clawMcpService';
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
 import { clawAdminPasskeyHeaders } from './clawDevice';
-import {
-  SANDBOX_PROFILE_ENABLE_ACTION,
-  SANDBOX_PROFILE_RESET_ACTION,
-} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
+import { SANDBOX_PROFILE_ENABLE_ACTION } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -220,20 +217,6 @@ export async function turnOnSandboxProfile(userId: string, key: string): Promise
     method: 'POST',
     headers,
     body: JSON.stringify({ enabled: true }),
-  });
-}
-
-/**
- * Puts a built-in sandbox profile back to its version in code, on. Asks for the admin's passkey (from the click), as
- * turnOnSandboxProfile does.
- */
-export async function resetSandboxProfile(userId: string, key: string): Promise<void> {
-  const headers = await clawAdminPasskeyHeaders(SANDBOX_PROFILE_RESET_ACTION, key);
-  await clawApiRequest<unknown>(`/admin/sandbox-repos/${encodeURIComponent(key)}/reset`, {
-    userId,
-    method: 'POST',
-    headers,
-    body: '{}',
   });
 }
 

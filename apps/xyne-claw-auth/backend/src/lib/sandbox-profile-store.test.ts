@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 
 /** The data plane's answers, set per test: rows, or an error to throw (unreachable, refused). */
 const dp = vi.hoisted(() => ({ rows: [] as unknown[], error: null as null | Error, filesError: null as null | Error, files: {} as Record<string, string>, fingerprint: "", asked: [] as unknown[] }));
+const logged = vi.hoisted(() => [] as string[]);
+vi.mock("../logger.js", async (original) => ({
+  ...((await original()) as Record<string, unknown>),
+  createLogger: () => ({ info: () => {}, error: () => {}, debug: () => {}, warn: (...args: unknown[]) => void logged.push(JSON.stringify(args)) }),
+}));
 vi.mock("./data-plane.js", async (original) => ({
   ...((await original()) as Record<string, unknown>),
   listSandboxProfiles: vi.fn(async () => {
@@ -28,23 +34,18 @@ vi.mock("../repositories/index.js", () => ({
 
 const { DataPlaneError } = await import("./data-plane.js");
 const store = await import("./sandbox-profile-store.js");
+const { loadEffectiveRepoConfigs, loadRuntimeRepoConfigs } = await import("./sandbox-repo-configs.js");
 const { requestStoreOf } = await import("./sandbox-environment/requests.js");
 
 const at = new Date(0);
 const ORG = "org-1";
-const row = (key: string, generated: Record<string, unknown> | null = null, clawOrg = ORG) => ({
-  clawOrg,
-  key,
-  generated: generated !== null,
-  config: { template: `${key}-workspace-template` },
-  enabled: true,
-  workspaceId: "ws_1",
-  createdBy: null,
-  updatedBy: null,
-  createdAt: at,
-  updatedAt: at,
-  ...(generated ?? {}),
-});
+const listed = { clawOrg: ORG, createdBy: null, updatedBy: null, createdAt: at, updatedAt: at };
+/** An approved environment's row, with `over` in it. */
+const row = (key: string, over: Record<string, unknown>, clawOrg = ORG) => ({ ...listed, clawOrg, key, generated: true, config: { template: `${key}-workspace-template` }, enabled: true, workspaceId: "ws_1", ...over });
+const builtInKey = "xyne-spaces";
+const builtIn = DEFAULT_REPO_CONFIGS[builtInKey]!;
+/** The row that says a built-in is switched off, with `over` in it. */
+const offMark = (over: Record<string, unknown> = {}) => ({ ...listed, key: builtInKey, generated: false, config: {}, enabled: false, workspaceId: null, ...over });
 const summaries = [{ path: "a.yaml", sha256: "0".repeat(64), bytes: 8 }];
 /** The config an approval sends: the profile, and claw-auth's own record of the approval. */
 const config = {
@@ -64,20 +65,23 @@ const who = { actor: { org: "org-1", user: "admin" }, passkey: { challenge: "TES
 
 describe("the one profile store: every read from the data plane, failing closed", () => {
   beforeEach(() => {
-    dp.rows = [row("hand-made"), row("acme-web", environment)];
+    dp.rows = [row("acme-web", environment), offMark()];
     dp.error = null;
     dp.filesError = null;
     dp.files = { "a.yaml": "kind: x\n" };
     dp.fingerprint = createHash("sha256").update(canonicalJson(dp.files)).digest("hex");
     dp.asked.length = 0;
+    logged.length = 0;
   });
 
   it("reads every row once, and the generated environments among them", async () => {
     const { rows, environments } = await store.loadProfiles(ORG);
-    expect(rows.map((entry) => [entry.key, entry.generated, entry.approvedRequestId])).toEqual([
-      ["acme-web", true, "req-1"],
-      ["hand-made", false, null],
+    expect(rows.map((entry) => [entry.key, entry.generated, entry.approvedRequestId, entry.offMark, entry.invalid])).toEqual([
+      ["acme-web", true, "req-1", false, false],
+      [builtInKey, false, null, true, false],
     ]);
+    // an off mark reads as the built-in it switches off
+    expect(rows[1]).toMatchObject({ config: builtIn, enabled: false, workspaceId: null });
     expect(environments).toEqual([
       {
         orgId: ORG,
@@ -103,19 +107,19 @@ describe("the one profile store: every read from the data plane, failing closed"
   });
 
   it("one org's profiles only: another org's row is nowhere, and only the cluster's own questions read every org's", async () => {
-    dp.rows = [row("hand-made"), row("acme-web", environment), row("their-web", { ...environment, requestId: "req-2" }, "org-2"), { clawOrg: "org-2", key: "their-broken", recordInvalid: true }];
+    dp.rows = [offMark(), row("acme-web", environment), row("their-web", { ...environment, requestId: "req-2" }, "org-2"), { clawOrg: "org-2", key: "their-broken", recordInvalid: true }];
     const own = await store.loadProfiles(ORG);
-    expect([own.rows.map((entry) => entry.key), own.environments.map((entry) => entry.key), [...own.stored.keys()]]).toEqual([["acme-web", "hand-made"], ["acme-web"], ["hand-made", "acme-web"]]);
+    expect([own.rows.map((entry) => entry.key), own.environments.map((entry) => entry.key), [...own.stored.keys()]]).toEqual([["acme-web", builtInKey], ["acme-web"], ["acme-web"]]);
     expect((await store.profileRows("org-2")).map((entry) => entry.key)).toEqual(["their-broken", "their-web"]);
     expect((await store.approvedEnvironments("org-2")).map((entry) => [entry.orgId, entry.id])).toEqual([["org-2", "req-2"]]);
     for (const none of [null, "", "org-3"]) expect(await store.loadProfiles(none)).toEqual({ rows: [], environments: [], stored: new Map() });
-    expect((await store.loadEveryOrgsProfiles()).rows.map((entry) => [entry.orgId, entry.key])).toEqual([[ORG, "acme-web"], [ORG, "hand-made"], ["org-2", "their-broken"], ["org-2", "their-web"]]);
+    expect((await store.loadEveryOrgsProfiles()).rows.map((entry) => [entry.orgId, entry.key])).toEqual([[ORG, "acme-web"], ["org-2", "their-broken"], ["org-2", "their-web"], [ORG, builtInKey]]);
     // the request queue of each org, the same way
     const [ours, theirs] = [requestStoreOf(ORG), requestStoreOf("org-2")];
     expect([await ours.find("req-2"), await ours.approvedOf("req-2"), await ours.activeForKey("their-web"), (await ours.list()).map((entry) => entry.id)]).toEqual([null, null, null, ["req-1"]]);
     expect([await theirs.find("req-1"), (await theirs.list("approved")).map((entry) => entry.id), (await theirs.approvedInUse()).length]).toEqual([null, ["req-2"], 1]);
     // a name is taken for both
-    expect((await theirs.profilesOfEveryOrg()).map((entry) => entry.key)).toEqual(["acme-web", "hand-made", "their-broken", "their-web"]);
+    expect((await theirs.profilesOfEveryOrg()).map((entry) => entry.key)).toEqual(["acme-web", "their-broken", "their-web", builtInKey]);
     expect(Object.keys(await theirs.diskRecord())).not.toContain("acme-web (approved request)");
   });
 
@@ -150,8 +154,41 @@ describe("the one profile store: every read from the data plane, failing closed"
     }
   });
 
-  it("a row that no longer checks keeps its name and is switched off; a record that does not check is never part of the profile", async () => {
-    dp.rows = [row("hand-made"), row("acme-web", environment), { clawOrg: ORG, key: "broken", recordInvalid: true }];
+  it("a row that is neither an environment nor an off mark is never used, for nobody, and only its key is logged", async () => {
+    const usable = { slug: "x", name: "SECRET-NAME", description: "", repoUrl: "https://github.com/acme/web.git", defaultBranch: "main", workDir: "/workspace/web", template: "x-workspace-template", steps: [] };
+    const login = "https://bot:TEST-ONLY-login@github.com/acme/web.git";
+    const aux = (url: string) => [{ name: "lib", url, defaultBranch: "main", workDir: "/workspace/lib" }];
+    const none = { generated: false, requestId: undefined };
+    const others: Record<string, Record<string, unknown>> = {
+      "a workspace's row no approval made": row("mine", { config: usable, ...none }),
+      "a row of no workspace": row("mine", { config: usable, ...none, workspaceId: null }),
+      "an empty row that is no built-in's": offMark({ key: "mine" }),
+      "a config over a built-in": offMark({ config: { ...builtIn }, enabled: true }),
+      "a config over a built-in that is off": offMark({ config: { ...builtIn } }),
+      "an off mark that is on": offMark({ enabled: true }),
+      "an off mark with a workspace": offMark({ workspaceId: "ws_1" }),
+      "an environment under a built-in's key": row(builtInKey, { ...environment, config: usable }),
+      "an environment with a login in its address": row("mine", { ...environment, config: { ...usable, repoUrl: login } }),
+      "an environment with a login in an extra address": row("mine", { ...environment, config: { ...usable, auxRepos: aux(login) } }),
+      "an environment with a web page for an address": row("mine", { ...environment, config: { ...usable, repoUrl: "https://github.com/acme/web/tree/main" } }),
+    };
+    for (const [what, other] of Object.entries(others)) {
+      dp.rows = [other];
+      logged.length = 0;
+      const { rows, environments, stored } = await store.loadProfiles(ORG);
+      expect([rows.length, rows[0], environments, stored.size], what).toEqual([1, expect.objectContaining({ key: other["key"], enabled: false, invalid: true, offMark: false, generated: false, config: {}, workspaceId: null, approvedRequestId: null }), [], 0]);
+      expect([logged.length, logged[0]], what).toEqual([1, expect.stringContaining(`\\"${other["key"] as string}\\"`)]);
+      expect(logged.join(), what).not.toMatch(/SECRET-NAME|TEST-ONLY-login|github\.com/);
+      // no run gets it: a built-in stays as it is in code for the runtime, and is off for the org the row is in
+      const [org, runtime] = [await loadEffectiveRepoConfigs(ORG, "ws_1"), await loadRuntimeRepoConfigs()];
+      expect([Object.hasOwn(org, other["key"] as string), runtime], what).toEqual([false, DEFAULT_REPO_CONFIGS]);
+      // and its name stays taken
+      expect((await requestStoreOf("org-2").profilesOfEveryOrg()).map((entry) => entry.key), what).toEqual([other["key"]]);
+    }
+  });
+
+  it("a row that doesn't check keeps its name and is switched off; a record that does not check is never part of the profile", async () => {
+    dp.rows = [row("acme-web", environment), { clawOrg: ORG, key: "broken", recordInvalid: true }];
     const { rows, environments } = await store.loadProfiles(ORG);
     expect(rows.find((entry) => entry.key === "broken")).toMatchObject({ enabled: false, invalid: true, generated: false, config: {} });
     expect(environments.map((entry) => entry.key)).toEqual(["acme-web"]);

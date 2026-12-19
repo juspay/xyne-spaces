@@ -18,7 +18,6 @@ import {
   GitBranch,
   HelpCircle,
   Pencil,
-  RotateCcw,
   Plus,
   Search,
   Server,
@@ -55,7 +54,6 @@ import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import { useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import {
   profileSwitchErrorText,
-  useResetSandboxProfile,
   useSandboxProfiles,
   useSetSandboxProfileEnabled,
 } from './useSandboxProfiles';
@@ -371,7 +369,6 @@ function SandboxPanel({
 }): ReactElement {
   const [tab, setTab] = useState('overview');
   const setEnabled = useSetSandboxProfileEnabled();
-  const reset = useResetSandboxProfile();
   const { user } = useAuth();
   // asked before the passkey prompt: claw-auth takes "on" and "off" from an org admin only, and Spaces offers
   // the switch (canEdit) to an org admin only
@@ -392,7 +389,6 @@ function SandboxPanel({
               {profile.key}
             </code>
             {profile.builtIn && <Chip>Built-in</Chip>}
-            {profile.overridden && <OverrideBadge />}
           </div>
           {url ? (
             <a
@@ -428,7 +424,7 @@ function SandboxPanel({
                   aria-label={profile.enabled ? 'Disable profile' : 'Enable profile'}
                   onCheckedChange={enabled =>
                     setEnabled.mutate(
-                      { key: profile.key, enabled, resetTurnsOn: profile.resetTurnsOn },
+                      { key: profile.key, enabled },
                       {
                         onSuccess: () =>
                           toast.success(enabled ? 'Profile enabled' : 'Profile disabled'),
@@ -440,26 +436,6 @@ function SandboxPanel({
                 />
               </span>
             </Tooltip>
-          )}
-          {profile.canEdit && profile.builtIn && profile.overridden && (
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={reset.isPending}
-              title='Removes the saved copy, so the built-in version from code counts again. Asks for your passkey.'
-              onClick={() =>
-                reset.mutate(profile.key, {
-                  onSuccess: () => toast.success('Reset to the built-in version'),
-                  onError: err =>
-                    toast.error(profileSwitchErrorText(err, 'Could not reset the profile')),
-                })
-              }
-              data-track-category='Environments'
-              data-track-name='Reset sandbox profile to built-in'
-            >
-              <RotateCcw className='size-3.5' />
-              Reset to built-in
-            </Button>
           )}
           {onEdit && (
             <Button
@@ -526,20 +502,6 @@ function Chip({ children, className }: { children: ReactNode; className?: string
   );
 }
 
-function OverrideBadge(): ReactElement {
-  return (
-    <Tooltip
-      side='bottom'
-      content='A saved copy replaces the built-in version, so code updates to this profile do not apply.'
-      className='max-w-xs p-3 text-xs'
-    >
-      <span className='shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-500'>
-        Override
-      </span>
-    </Tooltip>
-  );
-}
-
 function SandboxRow({
   profile,
   active,
@@ -581,7 +543,6 @@ function SandboxRow({
       </span>
       <span className='flex shrink-0 items-center gap-1.5'>
         {profile.builtIn && <Chip>Built-in</Chip>}
-        {profile.overridden && <OverrideBadge />}
         {profile.enabled ? (
           <Chip className='bg-emerald-500/15 text-emerald-500'>Active</Chip>
         ) : (

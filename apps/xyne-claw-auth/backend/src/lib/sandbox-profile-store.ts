@@ -2,9 +2,15 @@
  *
  * Human explanation of this file :
  *
- * the one place claw-auth reads and writes sandbox profiles. Every profile row (a built-in's override, a hand-made
- * profile, a generated environment) is the vault's (its sandbox_repo_configs); claw-auth owns no profile table and
- * keeps no copy. It asks the data plane:
+ * the one place claw-auth reads and writes sandbox profiles. Every profile row is the vault's (its
+ * sandbox_repo_configs); claw-auth owns no profile table and keeps no copy. A row is one of two things:
+ *
+ *   a generated environment  -> made by an approved request, for one workspace; its config is what was approved, with
+ *                               the approved changes since
+ *   a built-in's off mark    -> an empty config, no workspace: that built-in is switched off for its org
+ *
+ * Any other row is never used: its name stays taken, it is off, and only its key is logged. claw-auth asks the data
+ * plane:
  *
  *   loadProfiles(orgId)        -> one Claw org's rows, and the generated environments among them; ONE read. No org: none
  *   profileRows(orgId) / approvedEnvironments(orgId)
@@ -21,26 +27,20 @@
  * A profile belongs to one Claw org, as an agent or a member does: no other org sees it, changes it or runs it. A
  * built-in's row is one org's switch of it, and counts for that org only.
  *
- * Every reader goes through here: a run's list, Spaces' list, the admin page, the template rule, the claim
- * route, name and proxy-port reservation, and a generated environment's files and verify. Built-in profiles still
- * come from code, merged with these rows as effectiveRepoConfigsFromRows does. A generated environment's config
+ * Every reader goes through here: a run's list, Spaces' list, the admin page, the template rule, name and
+ * proxy-port reservation, and a generated environment's files and verify. Built-in profiles come from code, merged
+ * with these rows as effectiveRepoConfigsFromRows does. A generated environment's config
  * also holds claw-auth's own record of its approval (sandbox-environment/approved-record.ts); it is taken out here, so
  * no reader and no run gets it as part of the profile. A change of a profile needs the config exactly as the vault
  * keeps it, that member included: loadProfiles gives it apart from the rows, as `stored`.
  *
- * A built-in that is switched off and has no config of its own is a row with an empty config: its profile is the one
- * in code, switched off.
- *
  * Fails closed: when the data plane can't be reached, or answers anything unexpected, every read here throws (502),
  * so no caller can take it for "no such profile" or "that name is free"; a write that fails changes nothing. A row the
  * vault lists as invalid keeps its name taken and is switched off here: the vault gives no claim a bundle for it.
- *
- * The old claw-auth table sandbox_repo_configs is left in place, unused: the vault imports its rows once at deploy,
- * and dropping it is a later migration, after that import is checked.
  */
 import type { OrgTokenHashes } from "xyne-claw-shared/sandbox-env/passkey-actions";
 import { createHash } from "node:crypto";
-import { DEFAULT_REPO_CONFIGS, GitScopeError, cleanRepoAddress, gitScopeReposForProfile } from "xyne-claw-shared";
+import { DEFAULT_REPO_CONFIGS, GitScopeError, gitScopeReposForProfile, repoAddressProblem } from "xyne-claw-shared";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import { HttpError } from "./http.js";
 import { dataPlaneRefusal } from "./sandbox-environment/data-plane-refusal.js";
@@ -57,6 +57,9 @@ import {
   type SandboxProfileListing,
   type SandboxProfileSwitch,
 } from "./data-plane.js";
+import { createLogger } from "../logger.js";
+
+const log = createLogger("sandbox-profile-store");
 
 /** A profile row as every reader sees it. `approvedRequestId` / `approvedConfig` are set for a generated environment only. */
 export interface ProfileRow {
@@ -75,7 +78,7 @@ export interface ProfileRow {
   createdAt: Date;
   updatedAt: Date;
   generated: boolean;
-  /** The vault says this row no longer checks: nothing but its key is known, and it is never used. */
+  /** Not a row that can be: the vault says it doesn't check, or it is neither an environment nor an off mark. Never used. */
   invalid: boolean;
   /** The row only says that a built-in is switched off (an empty config); `config` is the built-in's. */
   offMark: boolean;
@@ -111,10 +114,8 @@ function failed(what: string, err: unknown): HttpError {
   return new HttpError(502, `${what}: the data plane could not be asked (${reason}); refused`);
 }
 
-const isInvalid = (listing: SandboxProfileListing | InvalidProfileListing): listing is InvalidProfileListing => "recordInvalid" in listing;
-
-/** A row that doesn't check: its name stays taken, and it is off. */
-function invalidRow({ clawOrg, key }: InvalidProfileListing): ProfileRow {
+/** A row that is never used: its name stays taken, and it is off. */
+function invalidRow({ clawOrg, key }: Pick<InvalidProfileListing, "clawOrg" | "key">): ProfileRow {
   return {
     orgId: clawOrg,
     key,
@@ -142,7 +143,7 @@ function auxReposOf(config: unknown): Array<{ entry: unknown; repo: string | nul
     const url = entry && typeof entry === "object" && "url" in entry ? entry.url : null;
     if (typeof url !== "string") return { entry, repo: null };
     try {
-      return { entry, repo: gitScopeReposForProfile({ repoUrl: cleanRepoAddress(url) })[0] ?? null };
+      return { entry, repo: gitScopeReposForProfile({ repoUrl: url })[0] ?? null };
     } catch (err) {
       if (err instanceof GitScopeError) return { entry, repo: null };
       throw err;
@@ -161,9 +162,16 @@ function asBuilt(config: unknown, approvedRepos: readonly string[]): unknown {
 
 const approvedReposOf = (listing: SandboxProfileListing): string[] => (listing.settings?.repos ?? []).map((entry) => entry.repo);
 
-/** A built-in's row with an empty config: it only says that the built-in is switched off. */
+/** A built-in's row that says it is switched off, and nothing else. */
 const isOffMark = (listing: SandboxProfileListing): boolean =>
-  !listing.generated && !listing.enabled && Object.keys(listing.config).length === 0 && Object.hasOwn(DEFAULT_REPO_CONFIGS, listing.key);
+  !listing.generated && !listing.enabled && !listing.workspaceId && Object.keys(listing.config).length === 0 && Object.hasOwn(DEFAULT_REPO_CONFIGS, listing.key);
+
+/** An approved environment: never under a built-in's key, and every repository address a plain clone address (no login). */
+function isEnvironment(listing: SandboxProfileListing): boolean {
+  const { repoUrl, auxRepos } = listing.config;
+  const urls = [...(repoUrl === undefined ? [] : [repoUrl]), ...(Array.isArray(auxRepos) ? auxRepos.map((entry: unknown) => (entry as { url?: unknown } | null)?.url) : [])];
+  return listing.generated && !Object.hasOwn(DEFAULT_REPO_CONFIGS, listing.key) && urls.every((url) => typeof url === "string" && repoAddressProblem(url) === null);
+}
 
 function asRow(listing: SandboxProfileListing): ProfileRow {
   const offMark = isOffMark(listing);
@@ -187,8 +195,7 @@ function asRow(listing: SandboxProfileListing): ProfileRow {
   };
 }
 
-function asEnvironment(listing: SandboxProfileListing): ApprovedEnvironmentRecord | null {
-  if (!listing.generated) return null;
+function asEnvironment(listing: SandboxProfileListing): ApprovedEnvironmentRecord {
   const { config, record } = splitApprovedConfig(listing.config);
   // the listing's parse made sure a generated row has all of these
   return {
@@ -219,8 +226,8 @@ export interface Profiles {
 /** One org's profiles. */
 export interface OrgProfiles extends Profiles {
   /**
-   * Each row's config exactly as the vault keeps it, by key: only for a change of that profile, which is made from it
-   * and names its hash. Never for a reader or a run: it may hold a login an old address was saved with.
+   * Each environment's config exactly as the vault keeps it, by key: only for a change of that profile, which is made
+   * from it and names its hash. Never for a reader or a run: it holds claw-auth's record of the approval too.
    */
   stored: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
 }
@@ -236,16 +243,24 @@ async function listed(): Promise<Listing[]> {
   }
 }
 
+const environmentsOf = (listings: readonly Listing[]): SandboxProfileListing[] => listings.flatMap((listing) => (!("recordInvalid" in listing) && isEnvironment(listing) ? [listing] : []));
+
 const profilesOf = (listings: readonly Listing[]): Profiles => ({
-  rows: listings.map((listing) => (isInvalid(listing) ? invalidRow(listing) : asRow(listing))).sort((a, b) => a.key.localeCompare(b.key)),
-  environments: listings.flatMap((listing) => (isInvalid(listing) ? [] : (asEnvironment(listing) ?? []))),
+  rows: listings
+    .map((listing) => {
+      if (!("recordInvalid" in listing) && (isOffMark(listing) || isEnvironment(listing))) return asRow(listing);
+      log.warn(`[sandbox-profile-store] the row "${listing.key}" is neither an approved environment nor a built-in's off mark; it is not used`);
+      return invalidRow(listing);
+    })
+    .sort((a, b) => a.key.localeCompare(b.key)),
+  environments: environmentsOf(listings).map(asEnvironment),
 });
 
 /** `orgId`'s profiles and no other org's; none without an org. */
 export async function loadProfiles(orgId: string | null): Promise<OrgProfiles> {
   if (!orgId) return { rows: [], environments: [], stored: new Map() };
   const own = (await listed()).filter((listing) => listing.clawOrg === orgId);
-  return { ...profilesOf(own), stored: new Map(own.flatMap((listing) => (isInvalid(listing) ? [] : [[listing.key, listing.config] as const]))) };
+  return { ...profilesOf(own), stored: new Map(environmentsOf(own).map((listing) => [listing.key, listing.config] as const)) };
 }
 
 /** Every org's profiles: for the names, templates and ports taken in the cluster, and nothing else. */

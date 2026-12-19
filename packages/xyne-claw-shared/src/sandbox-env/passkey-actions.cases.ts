@@ -31,8 +31,8 @@ export const SANDBOX_ENV_APPROVE_TARGET_CASE = {
 
 /**
  * TEST ONLY: the data plane contract's own example of an edit ("v12 as built"): the hash of the stored config, and the
- * edit's digest, worked out by the vault's side, not by this code. `digestWithMore` (with a workspace and an org token)
- * is worked out outside this code too (Python, as above).
+ * edit's digest, worked out by the vault's side, not by this code. `digestWithMore` (with an org token) is worked out
+ * outside this code too (Python, as above).
  */
 export const SANDBOX_PROFILE_EDIT_CASE = {
   stored: { slug: "team-web", name: "Team web" },
@@ -44,11 +44,11 @@ export const SANDBOX_PROFILE_EDIT_CASE = {
     requestedBy: "user-2",
   },
   digest: "f6c6509476cad3d21fcc8de0434b543d139fc4e5897e047da5658c047f698bfc",
-  withMore: { workspaceId: "ws-1", orgTokens: { "github.com/acme": "44fd4ca1c7a01e92c8698ea8f392511e94734340240aa7706fc7314bf6687610" } },
-  digestWithMore: "eb8f9132123b1e96d78ac77ae1d05ead37a0bd521269a476f992c3c38ec4d951",
+  withMore: { orgTokens: { "github.com/acme": "44fd4ca1c7a01e92c8698ea8f392511e94734340240aa7706fc7314bf6687610" } },
+  digestWithMore: "5e531cb39cd5844eb12b6c186bfeb38aa430bb26825e2f37372a4b8f53c1a4f1",
   /** what the person who asks for each signs (asks.ts): the same edit without `requestedBy`, worked out as above */
   askHash: "0a5ef678c792dd18d65d68fc621fc4ac0ebc8defcb73bb48a41ad2ca2cb0d6cb",
-  askHashWithMore: "0447a5951490b40cc09ae3a9b16a37d6e726d976e1c48d7fe169be133f6955c6",
+  askHashWithMore: "76d19ec646739a3203551e348eb4b8c808841b8eff3c1bfe501bd6ede9265622",
 };
 
 /**

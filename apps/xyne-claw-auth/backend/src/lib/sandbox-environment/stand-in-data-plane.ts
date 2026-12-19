@@ -28,7 +28,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
-import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
+import { DEFAULT_REPO_CONFIGS, gitScopeReposForProfile } from "xyne-claw-shared";
 import { isOrgTokenBox } from "xyne-claw-shared/sandbox-env/org-tokens";
 import { canonicalApproval, canonicalProfileEdit, sandboxEnvApproveTargetOf, type OrgTokenHashes, type SandboxEnvApproval, type SandboxEnvApprovalSettings, type SandboxProfileEdit } from "xyne-claw-shared/sandbox-env/passkey-actions";
 import { APPROVED_RECORD_MEMBER } from "xyne-claw-shared/sandbox-env/environment-approval";
@@ -86,16 +86,35 @@ export interface StandInProfile {
   };
 }
 
-/** A hand-made or built-in override row, for a test's starting store (put it there with addProfile). */
-export function standInProfile(key: string, config: unknown, owner: { clawOrg?: string; workspaceId?: string | null; enabled?: boolean } = {}): StandInProfile {
+/** An approved environment's row, for a test's starting store (put it there with addProfile): request `req-<key>`, one made-up file. */
+export function standInEnvironment(key: string, config: Record<string, unknown>, owner: { clawOrg?: string; workspaceId: string; enabled?: boolean }): StandInProfile {
   const at = new Date(0).toISOString();
-  return { clawOrg: owner.clawOrg ?? TEST_CLAW_ORG, key, config, enabled: owner.enabled ?? true, workspaceId: owner.workspaceId ?? null, createdByUserId: "test-only-admin", updatedByUserId: "test-only-admin", createdAt: at, updatedAt: at, environment: null };
+  const repos = gitScopeReposForProfile(config).map((repo) => ({ repo, access: "rw" as const }));
+  return {
+    clawOrg: owner.clawOrg ?? TEST_CLAW_ORG,
+    key,
+    config,
+    enabled: owner.enabled ?? true,
+    workspaceId: owner.workspaceId,
+    createdByUserId: "test-only-admin",
+    updatedByUserId: "test-only-admin",
+    createdAt: at,
+    updatedAt: at,
+    environment: { requestId: `req-${key}`, settings: { repos, network: "none" }, files: { [`${key}/note.txt`]: "TEST ONLY\n" }, requestedByUserId: "user-1", approvedByUserId: "admin-1", approvedAt: at },
+  };
 }
+
+const isBuiltIn = (key: string): boolean => Object.hasOwn(DEFAULT_REPO_CONFIGS, key);
+
+/** A built-in's row that says it is switched off for its org, and nothing else. */
+const isOffMark = (row: StandInProfile): boolean => isBuiltIn(row.key) && !row.environment && !row.enabled && row.workspaceId === null && Object.keys(row.config as object).length === 0;
+
+const STORED_INVALID = "stored-record-invalid: the profile's row in the vault doesn't check";
 
 /** The fields each call's body has, and no other (the data plane's deny_unknown_fields). */
 const BODY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "/v1/sandbox-env/approve": ["actor", "passkey", "requestId", "settings", "config", "files", "requestedBy"],
-  "/v1/sandbox-env/profile-edit": ["actor", "passkey", "requestId", "key", "baseHash", "config", "workspaceId", "requestedBy", "orgTokens"],
+  "/v1/sandbox-env/profile-edit": ["actor", "passkey", "requestId", "key", "baseHash", "config", "requestedBy", "orgTokens"],
   "/v1/sandbox-env/ask": ["actor", "environment", "requestId", "hash", "deviceSignature"],
   "/v1/sandbox-env/org-token": ["actor", "environment", "requestId", "org", "box", "deviceSignature"],
   "/v1/sandbox-env/reject": ["actor", "environment", "requestId"],
@@ -230,32 +249,31 @@ export function standInDataPlane() {
   /** sandbox-env/profile-edit (sandbox_profiles.rs profile-edit): the fields that may change, on a row as it was read. */
   function profileEditCall(body: Record<string, unknown>): Reply {
     const { actor, requestId, ...sent } = body as unknown as { actor: Actor; requestId: string } & SandboxProfileEdit;
-    const { key, baseHash, config, workspaceId, requestedBy, orgTokens: brought = {} } = sent;
-    const edit: SandboxProfileEdit = { key, baseHash, config, requestedBy, orgTokens: brought, ...(workspaceId === undefined ? {} : { workspaceId }) };
+    const { key, baseHash, config, requestedBy, orgTokens: brought = {} } = sent;
+    const edit: SandboxProfileEdit = { key, baseHash, config, requestedBy, orgTokens: brought };
     const refused = passkeyRefusal(body, "sandbox-profile-edit", `${requestId}:${sha256Hex(canonicalProfileEdit(edit))}`);
     if (refused) return refused;
     if (actor.user === requestedBy) return refuse(403, "self-approval: the person who asked for this change can't approve it");
     const { requestedBy: _asker, ...asked } = edit;
     const notAsked = askRefusal(actor.org, key, requestId, requestedBy, canonicalJson({ ...asked, ...(Object.keys(brought).length > 0 ? {} : { orgTokens: undefined }) }));
     if (notAsked) return notAsked;
-    if (Object.hasOwn(config, "workspaceId")) return refuse(400, "config.workspaceId belongs beside the config");
     const row = profileOf(actor.org, key);
     if (!row) return refuse(404, "not-found");
-    if (Object.hasOwn(DEFAULT_REPO_CONFIGS, key) && !row.environment) return refuse(409, "built-in-profile: it changes in code");
+    if (isBuiltIn(key)) return refuse(409, "built-in-profile: it changes in code");
+    if (!row.environment) return refuse(409, STORED_INVALID);
     if (sha256Hex(canonicalJson(row.config)) !== baseHash) return refuse(409, "profile-changed: the profile changed since this edit was made");
-    const { workspaceId: _row, ...was } = row.config as Record<string, unknown>;
+    const was = row.config as Record<string, unknown>;
     const same = (a: unknown, b: unknown): boolean => canonicalJson([a ?? null]) === canonicalJson([b ?? null]);
     const changed = [...new Set([...Object.keys(was), ...Object.keys(config)])].filter((field) => !same(was[field], config[field]));
     const other = changed.find((field) => !["name", "description", "sessionTimeoutMs", "idleTimeoutMs", "steps", "auxRepos"].includes(field));
     if (other) return refuse(400, `needs-new-environment: config.${other} can't be changed on an existing profile; ask for a new environment`);
     const [kept, next] = [was, config].map((from) => (from["auxRepos"] ?? []) as unknown[]) as [unknown[], unknown[]];
     if (kept.some((entry, index) => !same(entry, next[index]))) return refuse(400, "needs-new-environment: a repo the profile has can't be changed on an existing profile; ask for a new environment");
-    if (workspaceId !== undefined && row.workspaceId !== null) return refuse(400, "needs-new-environment: the workspace can't be changed on an existing profile; ask for a new environment");
-    if (changed.length === 0 && workspaceId === undefined) return refuse(400, "no-change");
+    if (changed.length === 0) return refuse(400, "no-change");
     const when = now();
     const tokenProblem = takeTokens(actor, key, requestId, brought, requestedBy, when);
     if (tokenProblem) return tokenProblem;
-    const edited: StandInProfile = { ...row, config, workspaceId: workspaceId ?? row.workspaceId, updatedByUserId: actor.user, updatedAt: when };
+    const edited: StandInProfile = { ...row, config, updatedByUserId: actor.user, updatedAt: when };
     addProfile(edited);
     return { status: 200, body: { key, requestId, profile: summary(edited) } };
   }
@@ -330,11 +348,12 @@ export function standInDataPlane() {
 
   const fingerprint = (files: Record<string, string>): string => sha256Hex(canonicalJson(files));
 
-  /** A row as the vault's summary lists it (sandbox_profiles.rs `summary`: flat, unix seconds). */
+  /** A row as the vault's summary lists it (sandbox_profiles.rs `summary`: flat, unix seconds); its key alone when it is neither an environment nor an off mark. */
   function summary(row: StandInProfile): Record<string, unknown> {
     const seconds = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
     const base = { clawOrg: row.clawOrg, key: row.key, generated: row.environment !== null, config: row.config, enabled: row.enabled, workspaceId: row.workspaceId, createdBy: row.createdByUserId, updatedBy: row.updatedByUserId, createdAt: seconds(row.createdAt), updatedAt: seconds(row.updatedAt) };
-    if (!row.environment) return base;
+    if (isOffMark(row)) return base;
+    if (!row.environment || isBuiltIn(row.key)) return { clawOrg: row.clawOrg, key: row.key, recordInvalid: true };
     const env = row.environment;
     return { ...base, requestId: env.requestId, requestedBy: env.requestedByUserId, approvedBy: env.approvedByUserId, approvedAt: seconds(env.approvedAt), filesFingerprint: fingerprint(env.files), settings: env.settings };
   }
@@ -345,23 +364,23 @@ export function standInDataPlane() {
     return { status: 200, body: { profiles: [...profiles.values()].filter((row) => workspace === undefined || row.workspaceId === workspace).map(summary) } };
   }
 
-  const isBuiltIn = (key: string): boolean => Object.hasOwn(DEFAULT_REPO_CONFIGS, key);
-
-  /** sandbox-profiles/enabled, on with a passkey. A built-in that is on has no row: off writes one with an empty config, on drops it. */
+  /** sandbox-profiles/enabled, on with a passkey. A built-in that is on has no row: off writes its off mark, on drops it. */
   function profileEnableCall(body: Record<string, unknown>): Reply {
     const { key, enabled } = body as { key: string; enabled: boolean };
     const refused = enabled ? passkeyRefusal(body, "sandbox-profile-enable", key) : null;
     if (refused) return refused;
     const { org, user } = actorOf(body);
     const existing = profileOf(org, key);
-    if (!existing && !isBuiltIn(key)) return refuse(404, "not-found");
-    const onlyOff = existing && isBuiltIn(key) && !existing.environment && Object.keys(existing.config as object).length === 0;
-    if (enabled && (!existing || onlyOff)) profiles.delete(at(org, key));
-    else addProfile({ ...(existing ?? standInProfile(key, {}, { clawOrg: org })), enabled, updatedByUserId: user, updatedAt: now() });
+    const when = now();
+    if (existing?.environment && !isBuiltIn(key)) addProfile({ ...existing, enabled, updatedByUserId: user, updatedAt: when });
+    else if (existing && !isOffMark(existing)) return refuse(409, STORED_INVALID);
+    else if (!isBuiltIn(key)) return refuse(404, "not-found");
+    else if (enabled) profiles.delete(at(org, key));
+    else if (!existing) addProfile({ clawOrg: org, key, config: {}, enabled, workspaceId: null, createdByUserId: user, updatedByUserId: user, createdAt: when, updatedAt: when, environment: null });
     return { status: 200, body: { key, enabled } };
   }
 
-  /** sandbox-profiles/reset, with a passkey: the org's row of a built-in dropped; no other key's, and never a generated one. */
+  /** sandbox-profiles/reset, with a passkey: a built-in's off mark dropped, and no other row. */
   function profileResetCall(body: Record<string, unknown>): Reply {
     const key = body["key"] as string;
     const refused = passkeyRefusal(body, "sandbox-profile-reset", key);
@@ -371,6 +390,7 @@ export function standInDataPlane() {
     if (!isBuiltIn(key)) return refuse(409, "not-built-in: only a built-in profile can be reset");
     if (!existing) return refuse(404, "not-found");
     if (existing.environment) return refuse(409, "generated-environment: it is switched off, never reset");
+    if (!isOffMark(existing)) return refuse(409, STORED_INVALID);
     profiles.delete(at(org, key));
     return { status: 200, body: { key } };
   }

@@ -8046,8 +8046,6 @@ export interface SandboxRepoConfigRow {
   workspaceId: string | null;
   /** Made from an approved sandbox environment request. */
   generated: boolean;
-  /** Off, with an unedited copy of the built-in stored: resetting it turns it on. */
-  resetTurnsOn: boolean;
 }
 
 export async function listSandboxRepoConfigs(userId: string): Promise<SandboxRepoConfigRow[]> {
@@ -8067,12 +8065,11 @@ async function adminPasskeyHeader(userId: string, action: string, target: string
  * Switches a profile on or off: the only change there is here. Any other is asked for in Spaces, Environments. On asks
  * for the admin's passkey, for exactly this profile; the data plane checks it (shared sandbox-env/passkey-actions.ts).
  */
-export async function setSandboxRepoEnabled(userId: string, row: Pick<SandboxRepoConfigRow, "key" | "resetTurnsOn">, enabled: boolean): Promise<void> {
-  const reset = enabled && row.resetTurnsOn;
-  const passkey = enabled ? await adminPasskeyHeader(userId, reset ? "sandbox-profile-reset" : "sandbox-profile-enable", row.key) : {};
+export async function setSandboxRepoEnabled(userId: string, key: string, enabled: boolean): Promise<void> {
+  const passkey = enabled ? await adminPasskeyHeader(userId, "sandbox-profile-enable", key) : {};
   await request(
-    `${AUTH_API_URL}/api/v1/admin/sandbox-repos/${encodeURIComponent(row.key)}/${reset ? "reset" : "enabled"}`,
-    { method: "POST", headers: { "x-user-id": userId, "Content-Type": "application/json", ...passkey }, body: JSON.stringify(reset ? {} : { enabled }) },
+    `${AUTH_API_URL}/api/v1/admin/sandbox-repos/${encodeURIComponent(key)}/enabled`,
+    { method: "POST", headers: { "x-user-id": userId, "Content-Type": "application/json", ...passkey }, body: JSON.stringify({ enabled }) },
   );
 }
 

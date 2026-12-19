@@ -92,7 +92,7 @@ vi.mock("../middleware/agent-acl.js", async (original) => ({
   isOrgAdmin: vi.fn(async (userId: string, orgId: string | undefined) => !!userId && !!orgId),
 }));
 
-const { standInDataPlane, standInProfile } = await import("../lib/sandbox-environment/stand-in-data-plane.js");
+const { standInDataPlane, standInEnvironment } = await import("../lib/sandbox-environment/stand-in-data-plane.js");
 const { environmentApproval, environmentFieldProblems } = await import("xyne-claw-shared/sandbox-env/environment-approval");
 const { gatewayOrgsOf } = await import("xyne-claw-shared/sandbox-env/repo-orgs");
 const { environmentAskHash, profileEditAskHash } = await import("xyne-claw-shared/sandbox-env/asks");
@@ -286,7 +286,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
   it("gives an admin of another org nothing of this one, with any passkey: no request, file, token or profile", async () => {
     const theirs = { "x-org-id": "org-2" };
     plane.dp!.state.orgAdmins = { "org-1": ["admin"], "org-2": ["their-admin"] };
-    plane.dp!.addProfile(standInProfile("team-web", { slug: "team-web", name: "Team web", description: "", repoUrl: "https://github.com/acme-org/web.git", defaultBranch: "main", workDir: "/workspace/web", template: "kata-workspace-template", steps: [] }, { workspaceId: "ws_1" }));
+    plane.dp!.addProfile(standInEnvironment("team-web", { slug: "team-web", name: "Team web", description: "", repoUrl: "https://github.com/acme-org/web.git", defaultBranch: "main", workDir: "/workspace/web", template: "team-web-workspace-template", steps: [] }, { workspaceId: "ws_1" }));
     const passkeys = (action: string, target: string) => ({ ...theirs, ...header(plane.dp!.passkey("their-admin", action, target)) });
     const { approval } = await prepare();
     const tries = async () => {
@@ -496,17 +496,16 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       repoUrl: "https://github.com/acme-org/web.git",
       defaultBranch: "main",
       workDir: "/workspace/web",
-      template: "kata-workspace-template",
+      template: "team-web-workspace-template",
       steps: [{ type: "run", label: "install", cmd: "npm ci" }],
     };
     const stored = () => plane.dp!.profiles.get("org-1:team-web")!;
-    type Form = { baseHash: string; stored: Record<string, unknown>; workspaceId: string | null; config: Record<string, unknown>; waitingRequestId: string | null };
+    type Form = { baseHash: string; stored: Record<string, unknown>; config: Record<string, unknown>; waitingRequestId: string | null };
     const open = async () => (await call("GET", "/profiles/team-web", "asker")).json().data as unknown as Form;
     /** A change as the person's browser sends it: made on the profile as it was opened, and signed. */
     const bodyOf = async (key: string, form: Form, changes: Record<string, unknown>, more: { orgTokens?: Array<{ org: string; box: string }> } & Record<string, unknown> = {}) => {
-      const { workspaceId, ...rest } = changes as { workspaceId?: string };
       const tokens = Object.fromEntries((more.orgTokens ?? []).map((sent) => [sent.org, createHash("sha256").update(sent.box).digest("hex")]));
-      const hash = await profileEditAskHash({ key, baseHash: form.baseHash, config: editedConfig(form.stored, rest), ...(workspaceId ? { workspaceId } : {}), orgTokens: tokens });
+      const hash = await profileEditAskHash({ key, baseHash: form.baseHash, config: editedConfig(form.stored, changes), orgTokens: tokens });
       return { baseHash: form.baseHash, changes, requestId: randomUUID(), ask: { hash, deviceSignature: "TEST-ONLY-signature" }, ...more };
     };
     const send = async (changes: Record<string, unknown>, more: Parameters<typeof bodyOf>[3] = {}) => call("POST", "/profiles/team-web/edits", "asker", {}, await bodyOf("team-web", await open(), changes, more));
@@ -515,12 +514,12 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
 
     beforeEach(() => {
       queue.rows = [];
-      plane.dp!.addProfile(standInProfile("team-web", profile, { workspaceId: "ws_1" }));
+      plane.dp!.addProfile(standInEnvironment("team-web", profile, { workspaceId: "ws_1" }));
     });
 
     it("is made only by another admin's passkey for exactly this change", async () => {
       const form = await open();
-      expect(form).toEqual({ key: "team-web", generated: false, workspaceId: "ws_1", baseHash: await sandboxProfileConfigHash(profile), stored: profile, config: profile, waitingRequestId: null });
+      expect(form).toEqual({ key: "team-web", baseHash: await sandboxProfileConfigHash(profile), stored: profile, config: profile, waitingRequestId: null });
       const sent = await send({ name: "Team", idleTimeoutMs: 60_000, steps: [...profile.steps, { type: "services", cmd: "pg_ctl start", healthCheck: { cmd: "pg_isready", successCondition: "all-up", intervalMs: 500, timeoutMs: 5000 } }] });
       expect([sent.status, sent.json().data["kind"], sent.json().data["name"], sent.json().data["status"]]).toEqual([200, "profile-edit", "team-web", "pending"]);
       const id = sent.json().data["id"] as string;
@@ -560,13 +559,11 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     });
 
     it("refuses everything that needs a new environment, by name, and saves nothing", async () => {
-      for (const [field, value] of Object.entries({ repoUrl: "https://github.com/acme-org/x.git", template: "other-template", defaultBranch: "dev", workDir: "/workspace/x", ports: { web: 1 }, auxRepos: [], enabled: false, approvedRequest: {}, slug: "x" })) {
+      for (const [field, value] of Object.entries({ repoUrl: "https://github.com/acme-org/x.git", template: "other-template", defaultBranch: "dev", workDir: "/workspace/x", ports: { web: 1 }, auxRepos: [], enabled: false, approvedRequest: {}, slug: "x", workspaceId: "ws_2" })) {
         const res = await send({ name: "Team", [field]: value });
         expect([res.status, res.json().code], field).toEqual([400, "needs-new-environment"]);
         expect(res.json().error, field).toContain(`"${field}" can't be changed on an existing profile; ask for a new environment instead`);
       }
-      const moved = await send({ workspaceId: "ws_2" });
-      expect([moved.status, moved.json().error]).toEqual([400, expect.stringContaining("ask for a new environment")]);
       expect((await send({})).json().error).toContain("changes nothing");
       expect((await send({ name: "Team web" })).json().error).toContain("changes nothing");
       // a key in the clear is refused, never read
@@ -639,15 +636,15 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect([queue.rows, queue.audits.map((entry) => [entry.eventType, entry.actorUserId])]).toEqual([[], [["SANDBOX_PROFILE_EDITED", "admin"]]]);
     });
 
-    it("gives a profile with no workspace one, and a generated environment's own record stays in its config, unseen", async () => {
-      plane.dp!.addProfile(standInProfile("team-web", profile));
-      const id = (await send({ workspaceId: "ws_7" })).json().data["id"] as string;
-      const edit = await prepareEdit(id);
-      expect([edit.workspaceId, edit.config]).toEqual(["ws_7", profile]);
-      expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(200);
-      expect(stored().workspaceId).toBe("ws_7");
+    it("the data plane takes no workspace with a change", async () => {
+      const edit = { key: "team-web", baseHash: await sandboxProfileConfigHash(profile), config: { ...profile, name: "Team" }, requestedBy: "asker" };
+      const passkey = plane.dp!.passkey("admin", EDIT, await sandboxProfileEditTarget(ID, edit));
+      const answer = await plane.dp!.handle("/v1/sandbox-env/profile-edit", { actor: { org: "org-1", user: "admin" }, passkey, requestId: ID, ...edit, workspaceId: "ws_2" }, "TEST-ONLY-scope-token:admin");
+      expect(answer).toEqual({ status: 400, body: { error: "unknown field `workspaceId`" } });
+      expect(stored()).toMatchObject({ workspaceId: "ws_1", config: profile });
+    });
 
-      // an environment, approved from its request, then changed
+    it("keeps an environment's own record in its config, unseen, through a change", async () => {
       queue.rows = [{ id: "req-1", orgId: "org-1", key: "acme-web", workspaceId: "ws_1", fields: fixtures.testSettings(), status: "pending", requestedByUserId: "asker", reviewedByUserId: null, reviewedAt: null, reviewNote: null, files: null, filesFingerprint: null, createdAt: new Date(0), updatedAt: new Date(0) }];
       await signed();
       const { approval } = await prepare();
@@ -677,16 +674,20 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect(JSON.stringify(row.approvedConfig)).not.toContain("acme-org/later");
     });
 
-    it("changes no built-in profile, no row over one, and no row the vault says is broken", async () => {
+    it("changes no built-in profile, on or off, and no row the vault says is broken", async () => {
       const { DEFAULT_REPO_CONFIGS } = await import("xyne-claw-shared");
       const [builtIn, config] = Object.entries(DEFAULT_REPO_CONFIGS)[0]!;
-      for (const override of [false, true]) {
-        if (override) plane.dp!.addProfile(standInProfile(builtIn, { ...config, description: "changed" }));
+      const { environment: _environment, ...unapproved } = standInEnvironment(builtIn, profile, { workspaceId: "ws_1" });
+      const row = { ...unapproved, environment: null };
+      for (const over of [null, { ...row, config: {}, enabled: false, workspaceId: null }, row]) {
+        if (over) plane.dp!.addProfile(over);
         expect((await call("GET", `/profiles/${builtIn}`, "asker")).json().error).toContain("changes only in code");
         const res = await call("POST", `/profiles/${builtIn}/edits`, "asker", {}, await bodyOf(builtIn, { baseHash: await sandboxProfileConfigHash(config), stored: config as unknown as Record<string, unknown> } as Form, { name: "x" }));
         expect([res.status, res.json().error]).toEqual([409, expect.stringContaining("changes only in code")]);
       }
       expect((await call("GET", "/profiles/nobody", "asker")).status).toBe(409);
+      plane.dp!.addProfile({ ...row, key: "team-web" });
+      expect((await call("GET", "/profiles/team-web", "asker")).json().error).toContain("can't be changed");
       expect(queue.rows).toEqual([]);
     });
   });

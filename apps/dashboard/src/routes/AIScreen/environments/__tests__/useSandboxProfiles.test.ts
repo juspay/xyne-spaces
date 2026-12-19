@@ -21,12 +21,10 @@ vi.mock('@/services/claw/sandboxEnvironmentRequestsService', () => ({
 const { profileSwitchErrorText, switchSandboxProfile } = await import('../useSandboxProfiles');
 const of = (
   enabled: boolean,
-  resetTurnsOn = false,
   userId: string | undefined = 'claw-admin',
 ): Parameters<typeof switchSandboxProfile>[0] => ({
   key: 'acme web',
   enabled,
-  resetTurnsOn,
   userId,
 });
 
@@ -64,21 +62,9 @@ describe('switching a sandbox profile', () => {
     ]);
   });
 
-  it('on is a reset, with the passkey for that, when an unedited copy of the built-in is stored', async () => {
-    await switchSandboxProfile(of(true, true));
-    expect(asked).toEqual([
-      'passkey sandbox-profile-reset acme web',
-      'claw /claw/api/v1/admin/sandbox-repos/acme%20web/reset TEST-ONLY-proof {}',
-    ]);
-    asked.length = 0;
-    await switchSandboxProfile(of(false, true));
-    expect(asked).toEqual([expect.stringContaining('spaces ')]);
-  });
-
   it('changes nothing when the passkey is not given', async () => {
     passkey.mockRejectedValue(new Error('passkey-cancelled'));
     await expect(switchSandboxProfile(of(true))).rejects.toThrow('passkey-cancelled');
-    await expect(switchSandboxProfile(of(true, true))).rejects.toThrow('passkey-cancelled');
     await expect(switchSandboxProfile({ ...of(true), userId: undefined })).rejects.toThrow(
       'Sign in again',
     );

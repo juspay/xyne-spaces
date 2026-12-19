@@ -2,13 +2,13 @@
  *
  * Human explanation of this file :
  *
- * a change of an existing sandbox profile that needs no new machine files, asked for by one org admin and approved by
- * another. It goes through the same queue as a new environment (requests.ts); this file says what such a change may be.
+ * a change of an approved sandbox environment that needs no new machine files, asked for by one org admin and approved
+ * by another. It goes through the same queue as a new environment (requests.ts); this file says what such a change may be.
  *
  *   may change    the display name, the description, the two timeouts, the boot steps
- *   may be added  repositories, after the ones the profile has, and a workspace when it has none
- *   never         everything else, with one answer: ask for a new environment. A built-in profile, and a row that
- *                 overrides one, changes only in code (repo-configs.ts)
+ *   may be added  repositories, after the ones the profile has
+ *   never         everything else, with one answer: ask for a new environment. A built-in profile changes only in code
+ *                 (repo-configs.ts)
  *
  *   editableProfile -> a profile as it can be changed now, or why it can't be
  *   editProblems    -> why this new config can't be asked for or approved: run when the request is sent and again when
@@ -27,12 +27,12 @@
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { DEFAULT_REPO_CONFIGS, GitScopeError, isSharedSandboxProfileKey, repoAddressProblem, templateRuleProblem, type RepoConfigMap, type RepoSetupConfig } from "xyne-claw-shared";
+import { DEFAULT_REPO_CONFIGS, GitScopeError, isSharedSandboxProfileKey, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import type { OrgTokenHashes, SandboxProfileEdit } from "xyne-claw-shared/sandbox-env/passkey-actions";
-import { addedRepos, isBroughtStep, profileChanges, unchangedConfig, type AddedRepo } from "xyne-claw-shared/sandbox-env/profile-changes";
+import { addedRepos, isBroughtStep, profileChanges, type AddedRepo } from "xyne-claw-shared/sandbox-env/profile-changes";
 import { gatewayOrgsOf } from "xyne-claw-shared/sandbox-env/repo-orgs";
-import { effectiveRepoConfigsFromRows, parseRepoSetupConfigForSave, parseStoredRepoSetupConfig, templateDiskRecordFromRows, withCleanAddresses } from "../sandbox-repo-configs.js";
+import { parseRepoSetupConfig, parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
 import type { OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
 import { splitApprovedConfig } from "./approved-record.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
@@ -73,7 +73,6 @@ export const profileChangesShape = z.strictObject({
     .array(z.strictObject({ url: z.string().trim().min(1).max(512), branch: z.string().refine(isBranchName, "must be a branch name"), folder: z.string().regex(FOLDER_PATTERN, "must be letters, digits, '.', '_' or '-', and not start with a dot").optional() }))
     .max(MOST_REPOS)
     .optional(),
-  workspaceId: z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/, "must be a workspace id").optional(),
 });
 export type ProfileChanges = z.infer<typeof profileChangesShape>;
 
@@ -87,6 +86,8 @@ const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonical
 
 export interface EditableProfile {
   row: ProfileRow;
+  /** The one workspace whose runs may use it. */
+  workspaceId: string;
   /** Exactly as the vault keeps it. */
   stored: Config;
   /** As a run reads it. */
@@ -99,12 +100,10 @@ export function editableProfile(profiles: OrgProfiles, key: string): { ok: true;
   const row = profiles.rows.find((candidate) => candidate.key === key);
   if (!row) return no(`no sandbox profile "${key}"`);
   const stored = profiles.stored.get(key);
-  if (row.invalid || !stored) return no("the vault says this profile's record no longer checks, so it can't be changed");
-  // the import and every approval keep plain clone addresses only, and the person who asks is given this config whole
-  if (!same(withCleanAddresses(stored), stored)) return no("a repository address of this profile holds a login or is not a plain clone address, so it can't be changed here");
-  const parsed = parseStoredRepoSetupConfig(row.config);
+  if (!stored || !row.workspaceId) return no("the vault says this profile's record no longer checks, so it can't be changed");
+  const parsed = parseRepoSetupConfig(row.config);
   if (!parsed.ok) return no(`the stored profile can't be read (${parsed.error}), so it can't be changed here`);
-  return { ok: true, profile: { row, stored, config: parsed.config } };
+  return { ok: true, profile: { row, workspaceId: row.workspaceId, stored, config: parsed.config } };
 }
 
 const listOf = (value: unknown): unknown[] | null => (value === undefined || value === null ? [] : Array.isArray(value) ? value : null);
@@ -169,39 +168,12 @@ const holdsSecret = (value: unknown): boolean => {
   return value !== null && typeof value === "object" && Object.values(value).some(holdsSecret);
 };
 
-/**
- * The template rule for the profile as it would be, and for every other one. A profile with no workspace is part of
- * what its template is on record with, so a change of it can take the template away from another profile.
- */
-function templateProblems(profiles: OrgProfiles, row: ProfileRow, config: unknown, workspaceId: string | null): string[] {
-  const { rows } = profiles;
-  const { orgId } = row;
-  const checked = parseRepoSetupConfigForSave(config, row.key, templateDiskRecordFromRows(orgId, rows, DEFAULT_REPO_CONFIGS, row.key), workspaceId === null);
-  if (!checked.ok) return [checked.error];
-  const refused = (record: RepoConfigMap, profile: RepoSetupConfig, key: string): boolean => {
-    try {
-      return templateRuleProblem(record, profile, key) !== null;
-    } catch (err) {
-      if (err instanceof GitScopeError) return true;
-      throw err;
-    }
-  };
-  const recordNow = templateDiskRecordFromRows(orgId, rows);
-  const recordThen = templateDiskRecordFromRows(orgId, rows.map((other) => (other.key === row.key ? { ...other, config, workspaceId } : other)));
-  const broken = Object.entries(effectiveRepoConfigsFromRows(orgId, rows))
-    .filter(([key, profile]) => key !== row.key && !refused(recordNow, profile, key) && refused(recordThen, profile, key))
-    .map(([key]) => key);
-  return broken.length > 0 ? [`this change would stop ${broken.map((key) => `"${key}"`).join(", ")} from starting: it uses the same template, whose disk is on record with this profile's repositories`] : [];
-}
-
-/** Why `config` (and `workspaceId`) can't be this profile's change, each line naming its field. Never a value. */
-export function editProblems(profiles: OrgProfiles, profile: EditableProfile, config: Config, workspaceId: string | undefined, platform: SandboxEnvironmentPlatform): string[] {
+/** Why `config` can't be this profile's change, each line naming its field. Never a value. */
+export function editProblems(profiles: OrgProfiles, profile: EditableProfile, config: Config, platform: SandboxEnvironmentPlatform): string[] {
   const { row, stored } = profile;
-  const before = unchangedConfig(stored);
   const problems: string[] = [];
-  const changes = profileChanges(before, config);
-  if (workspaceId !== undefined && row.workspaceId !== null) problems.push(needsNewEnvironment("the workspace"));
-  if (changes.length === 0 && workspaceId === undefined) problems.push("this changes nothing");
+  const changes = profileChanges(stored, config);
+  if (changes.length === 0) problems.push("this changes nothing");
   for (const { field, before: was, after } of changes) {
     unstorableText(after, field, problems);
     switch (field) {
@@ -220,7 +192,7 @@ export function editProblems(profiles: OrgProfiles, profile: EditableProfile, co
         break;
       case "auxRepos": {
         const added = addedRepos(was, after);
-        problems.push(...(added ? repoProblems(before, added, platform) : [needsNewEnvironment("a repository the profile has")]));
+        problems.push(...(added ? repoProblems(stored, added, platform) : [needsNewEnvironment("a repository the profile has")]));
         break;
       }
       default:
@@ -229,7 +201,9 @@ export function editProblems(profiles: OrgProfiles, profile: EditableProfile, co
     if (field === "steps" ? (listOf(after) ?? []).filter(isBroughtStep(was)).some(holdsSecret) : holdsSecret(after)) problems.push(`${field}: looks like it holds a secret; a profile is kept as plain text and shown to everyone who can see it`);
   }
   if (problems.length > 0) return problems;
-  return templateProblems(profiles, row, splitApprovedConfig(config).config, workspaceId ?? row.workspaceId);
+  // the whole profile as it would be saved, and the template rule: it still lists every repository its disk holds
+  const checked = parseRepoSetupConfigForSave(splitApprovedConfig(config).config, row.key, templateDiskRecordFromRows(row.orgId, profiles.rows));
+  return checked.ok ? [] : [checked.error];
 }
 
 // ── In the queue ──
@@ -237,9 +211,8 @@ export function editProblems(profiles: OrgProfiles, profile: EditableProfile, co
 interface SavedEdit {
   baseHash: string;
   config: Record<string, unknown>;
-  workspaceId?: string | undefined;
 }
-const SavedEdit = z.strictObject({ baseHash: z.string().regex(/^[0-9a-f]{64}$/), config: z.record(z.string(), z.unknown()), workspaceId: z.string().min(1).optional() });
+const SavedEdit = z.strictObject({ baseHash: z.string().regex(/^[0-9a-f]{64}$/), config: z.record(z.string(), z.unknown()) });
 
 /** What a change saves in the queue, under its profile's key. An environment's settings can't have this member. */
 export const editFields = (edit: SavedEdit): { editProfile: SavedEdit } => ({ editProfile: edit });
@@ -255,7 +228,7 @@ function savedEdit(fields: unknown): SavedEdit | null {
 export interface EditState {
   /** Exactly what an approval sends the data plane; null when the saved change no longer reads. */
   edit: SandboxProfileEdit | null;
-  /** The profile as it is now, in the shape the change leaves it; null when there is nothing to compare with. */
+  /** The profile as it is now; null when there is nothing to compare with. */
   before: Record<string, unknown> | null;
   /** The profile's workspace now. */
   workspaceId: string | null;
@@ -278,17 +251,15 @@ export function editState(profiles: OrgProfiles, request: { key: string; fields:
     key: request.key,
     baseHash: saved.baseHash,
     config: saved.config,
-    ...(saved.workspaceId === undefined ? {} : { workspaceId: saved.workspaceId }),
     requestedBy: request.requestedByUserId,
     ...(Object.keys(orgTokens).length > 0 ? { orgTokens } : {}),
   };
   const found = editableProfile(profiles, request.key);
   if (!found.ok) return { ...nothing, edit, problems: [found.problem] };
-  const { row, stored } = found.profile;
-  const now = { ...nothing, edit, workspaceId: row.workspaceId };
-  if (same(stored, saved.config) && (saved.workspaceId === undefined || saved.workspaceId === row.workspaceId)) return { ...now, done: { approvedByUserId: row.updatedByUserId } };
+  const { row, workspaceId, stored } = found.profile;
+  const now = { ...nothing, edit, workspaceId };
+  if (same(stored, saved.config)) return { ...now, done: { approvedByUserId: row.updatedByUserId } };
   if (configHash(stored) !== saved.baseHash) return { ...now, problems: [PROFILE_CHANGED] };
-  const before = unchangedConfig(stored);
   const orgsOfRepos = (urls: readonly unknown[]): string[] => [
     ...new Set(
       urls.flatMap((url) => {
@@ -301,7 +272,7 @@ export function editState(profiles: OrgProfiles, request: { key: string; fields:
       }),
     ),
   ].sort();
-  const orgs = orgsOfRepos((addedRepos(before["auxRepos"], saved.config["auxRepos"]) ?? []).map((repo) => repo.url));
-  const had = orgsOfRepos([before["repoUrl"], ...(listOf(before["auxRepos"]) ?? []).map((entry) => (entry as { url?: unknown } | null)?.url)]);
-  return { ...now, before, problems: editProblems(profiles, found.profile, saved.config, saved.workspaceId, platform), orgs, newOrgs: orgs.filter((org) => !had.includes(org)) };
+  const orgs = orgsOfRepos((addedRepos(stored["auxRepos"], saved.config["auxRepos"]) ?? []).map((repo) => repo.url));
+  const had = orgsOfRepos([stored["repoUrl"], ...(listOf(stored["auxRepos"]) ?? []).map((entry) => (entry as { url?: unknown } | null)?.url)]);
+  return { ...now, before: { ...stored }, problems: editProblems(profiles, found.profile, saved.config, platform), orgs, newOrgs: orgs.filter((org) => !had.includes(org)) };
 }

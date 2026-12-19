@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GitScopeError } from "../git-scope/repos.js";
-import { addedRepos, editedConfig, isAllowedChange, isBroughtStep, profileChanges, unchangedConfig } from "./profile-changes.js";
+import { addedRepos, editedConfig, isAllowedChange, isBroughtStep, profileChanges } from "./profile-changes.js";
 
 const repo = (name: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({ name, url: `https://github.com/acme/${name}.git`, defaultBranch: "main", workDir: `/workspace/${name}`, ...over });
 const before = { name: "Web", description: "", steps: [{ type: "run", label: "a", cmd: "b", old: 1 }], auxRepos: [repo("lib", { old: true })] };
@@ -22,7 +22,7 @@ describe("what a change of a profile may change", () => {
   });
 
   it("refuses any other field, and a shape the screen would not show in full", () => {
-    for (const field of ["template", "repoUrl", "workDir", "ports", "approvedRequest", "brandNew"]) expect(allowed(field, "x"), field).toBe(false);
+    for (const field of ["template", "repoUrl", "workDir", "ports", "approvedRequest", "workspaceId", "brandNew"]) expect(allowed(field, "x"), field).toBe(false);
     for (const [field, after] of [["name", ""], ["name", 1], ["name", undefined], ["description", null], ["sessionTimeoutMs", "Platform default"], ["idleTimeoutMs", 0], ["steps", {}], ["steps", ["x"]], ["steps", [{ cmd: "x" }]]] as const) expect(allowed(field, after), `${field} ${String(after)}`).toBe(false);
     for (const after of [[], [repo("lib")], [repo("api")], [...before.auxRepos, repo("api", { hook: "id" })], [...before.auxRepos, repo("api", { workDir: "/etc" })], [...before.auxRepos, repo("api", { url: 1 })], [...before.auxRepos, null], {}]) expect(allowed("auxRepos", after), JSON.stringify(after)).toBe(false);
   });
@@ -35,7 +35,7 @@ describe("what a change of a profile may change", () => {
 });
 
 describe("a profile with a person's changes", () => {
-  const stored = { ...before, workspaceId: "ws_old", sessionTimeoutMs: 5, approvedRequest: { files: [] } };
+  const stored = { ...before, sessionTimeoutMs: 5, approvedRequest: { files: [] } };
 
   it("is the stored one with only what changes, added repositories last", () => {
     const frozen = JSON.stringify(stored);
@@ -48,13 +48,12 @@ describe("a profile with a person's changes", () => {
       auxRepos: [...before.auxRepos, repo("api"), repo("manual", { url: "https://github.com/acme/docs.git", defaultBranch: "v2" })],
     });
     expect(JSON.stringify(stored)).toBe(frozen);
-    expect(profileChanges(unchangedConfig(stored), config).every(isAllowedChange)).toBe(true);
+    expect(profileChanges(stored, config).every(isAllowedChange)).toBe(true);
   });
 
-  it("is unchanged without one, and has no workspace in it", () => {
-    const { workspaceId: _row, ...rest } = stored;
-    expect(editedConfig(stored, {})).toEqual(rest);
-    expect(editedConfig(stored, { name: undefined, steps: undefined, addRepos: [] })).toEqual(rest);
+  it("is unchanged without one", () => {
+    expect(editedConfig(stored, {})).toEqual(stored);
+    expect(editedConfig(stored, { name: undefined, steps: undefined, addRepos: [] })).toEqual(stored);
   });
 
   it("refuses an address that is no repository's", () => {

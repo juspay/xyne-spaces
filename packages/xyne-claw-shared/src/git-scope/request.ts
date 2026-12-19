@@ -205,8 +205,8 @@ export type GitRequestDecision =
  * May this sandbox make this request? Fetch needs the repository on the list
  * ("r" or "rw"); push needs it there with "rw".
  *
- * `scope` must be the payload verifyGitScope returned. This function does not
- * look at the clock: verify again (or compare `exp`) before reusing a scope.
+ * `scope` must be a list git-gateway checked. This function does not look at the
+ * clock: check it again (or compare `exp`) before reusing a scope.
  */
 export function decideGitRequest(scope: VerifiedGitScope, request: GitGatewayRequest): GitRequestDecision {
   if (request.op !== "fetch" && request.op !== "push") {

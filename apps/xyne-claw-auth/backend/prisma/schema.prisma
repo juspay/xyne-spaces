@@ -284,7 +284,6 @@ model Organization {
   subagentDefinitions SubagentDefinition[]
   surfaceTenantLinks  SurfaceTenantLink[]
   customConnectors    CustomConnector[]
-  sandboxRepoConfigs  SandboxRepoConfig[]
   sandboxRequests     SandboxRepoConfigRequest[]
 
   @@map("organizations")
@@ -2889,29 +2888,6 @@ model GatewayServiceRequest {
   @@index([tenantUniqueId, status])
   @@index([requestedByUserId])
   @@map("gateway_service_requests")
-}
-
-// One org's sandbox profile: its override of a built-in (key of a built-in, no workspace) or a workspace's own.
-// No longer read or written by claw-auth: every profile row is the vault's (lib/sandbox-profile-store.ts). Kept until
-// the vault's one-time import of these rows is checked; dropping it is a later migration.
-model SandboxRepoConfig {
-  id              String        @id @default(cuid())
-  orgId           String
-  organization    Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  key             String
-  config          Json
-  enabled         Boolean       @default(true)
-  // Spaces workspace that owns it. Null: shows nowhere until assigned, unless the key overrides a built-in.
-  workspaceId     String?
-  createdByUserId String?
-  updatedByUserId String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-
-  @@unique([orgId, key])
-  @@index([orgId])
-  @@index([workspaceId])
-  @@map("sandbox_repo_configs")
 }
 
 /// Xyne Colleague's prompts (one row, id "default"), edited by claw admins. A null prompt means the worker's built-in one.

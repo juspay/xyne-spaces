@@ -426,8 +426,6 @@ export async function submitSandboxEnvironmentRequest(
 /** A profile as a change of it starts from. */
 export interface SandboxProfileToEdit {
   key: string;
-  generated: boolean;
-  workspaceId: string | null;
   /** Names the profile as it was read: a change of one that changed since is refused. */
   baseHash: string;
   /** The whole profile as it is stored: what the person signs is this with their change in it. */
@@ -456,8 +454,6 @@ export interface SandboxProfileChanges {
   idleTimeoutMs?: number | null;
   steps?: SandboxSetupStep[];
   addRepos?: Array<{ url: string; branch: string; folder?: string }>;
-  /** Only for a profile that has none. */
-  workspaceId?: string;
 }
 
 const profilePath = (key: string): string => `${BASE}/profiles/${encodeURIComponent(key)}`;
@@ -477,7 +473,6 @@ export interface SandboxProfileForm {
   idleTimeoutMs: number | undefined;
   steps: SandboxSetupStep[];
   addRepos: Array<{ url: string; branch: string; folder: string }>;
-  workspaceId: string;
 }
 
 /**
@@ -485,7 +480,7 @@ export interface SandboxProfileForm {
  * it; a new or changed one without its empty optional fields.
  */
 export function sandboxProfileChanges(
-  { config, workspaceId }: SandboxProfileToEdit,
+  { config }: SandboxProfileToEdit,
   form: SandboxProfileForm,
 ): SandboxProfileChanges {
   const known = new Set(config.steps.map(step => canonicalJson(step)));
@@ -524,9 +519,6 @@ export function sandboxProfileChanges(
           })),
         }
       : {}),
-    ...(workspaceId === null && form.workspaceId.trim()
-      ? { workspaceId: form.workspaceId.trim() }
-      : {}),
   };
 }
 
@@ -546,7 +538,6 @@ export async function submitSandboxProfileEdit(
   tokens: Readonly<Record<string, string>> = {},
 ): Promise<SandboxEnvironmentRequest> {
   const { key, baseHash, stored } = profile;
-  const { workspaceId, ...ofConfig } = changes;
   if (!isObject(stored) || !(await isStoredProfile(stored, { baseHash }))) {
     throw new Error(SANDBOX_PROFILE_CHANGED_TEXT);
   }
@@ -557,8 +548,7 @@ export async function submitSandboxProfileEdit(
   const hash = await profileEditAskHash({
     key,
     baseHash,
-    config: editedConfig(stored, ofConfig),
-    ...(workspaceId === undefined ? {} : { workspaceId }),
+    config: editedConfig(stored, changes),
     orgTokens: hashes,
   });
   const ask = await clawSandboxAsk({ environment: key, requestId, hash });
@@ -569,10 +559,7 @@ export async function submitSandboxProfileEdit(
   });
 }
 
-/**
- * Whether `before` is the stored profile the change names. False for an old profile whose address still holds a login:
- * it is shown without it, so its hash is another one.
- */
+/** Whether `before` is the stored profile the change names. */
 export async function isStoredProfile(
   before: Record<string, unknown>,
   { baseHash }: Pick<SandboxProfileEdit, 'baseHash'>,
@@ -736,14 +723,7 @@ export const addedRepoUrls = (
   after: Record<string, unknown>,
 ): string[] => (addedRepos(before['auxRepos'], after['auxRepos']) ?? []).map(repo => repo.url);
 
-const EDIT_MEMBERS = new Set([
-  'key',
-  'baseHash',
-  'config',
-  'workspaceId',
-  'requestedBy',
-  'orgTokens',
-]);
+const EDIT_MEMBERS = new Set(['key', 'baseHash', 'config', 'requestedBy', 'orgTokens']);
 
 /**
  * The change of a profile as it was shown, or null when the screen can't have shown all of it: nothing to compare with,
@@ -756,7 +736,7 @@ function editOfShown(shown: SandboxEnvironmentRequestDetail): SandboxProfileEdit
   if (!isObject(proposal) || !isObject(before) || !isObject(proposal.config)) return null;
   if (!Array.isArray(problems) || problems.length > 0) return null;
   if (!Object.keys(proposal).every(member => EDIT_MEMBERS.has(member))) return null;
-  const { key, config, workspaceId } = proposal;
+  const { key, config } = proposal;
   if (
     key !== name ||
     proposal.requestedBy !== requestedBy.id ||
@@ -765,18 +745,8 @@ function editOfShown(shown: SandboxEnvironmentRequestDetail): SandboxProfileEdit
     return null;
   }
   const changes = profileChanges(before, config);
-  if (!changes.every(isAllowedChange)) return null;
-  // a workspace is only ever given to a profile that has none, and that is how the screen says it
-  if (
-    workspaceId === undefined
-      ? changes.length === 0
-      : typeof workspaceId !== 'string' || edit.workspaceId !== null
-  ) {
-    return null;
-  }
-  if (holdsHiddenCharacter([key, workspaceId ?? '', changes.map(change => change.after ?? null)])) {
-    return null;
-  }
+  if (changes.length === 0 || !changes.every(isAllowedChange)) return null;
+  if (holdsHiddenCharacter([key, changes.map(change => change.after ?? null)])) return null;
   try {
     return orgsAgree(addedRepoUrls(before, config), shown) ? proposal : null;
   } catch {

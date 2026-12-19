@@ -15,8 +15,6 @@ export interface ClawSandboxProfile {
   config: SandboxProfileConfig;
   enabled: boolean;
   builtIn: boolean;
-  overridden: boolean;
-  resetTurnsOn: boolean;
   workspaceId: string | null;
   createdByUserId: string | null;
 }

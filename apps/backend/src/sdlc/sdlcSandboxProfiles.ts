@@ -78,8 +78,6 @@ export async function listSandboxProfiles(
       config: canEdit ? profile.config : overview(profile.config),
       enabled: profile.enabled,
       builtIn: profile.builtIn,
-      overridden: profile.overridden,
-      resetTurnsOn: profile.resetTurnsOn,
       canEdit,
     };
   });

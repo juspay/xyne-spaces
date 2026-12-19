@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { generateKeyPairSync } from "node:crypto";
 import {
   GIT_GATEWAY_MAX_TARGET_LENGTH,
   GIT_GATEWAY_REFUSALS,
   decideGitRequest,
   gitScopeReposForProfile,
   parseGitGatewayRequest,
-  signGitScope,
-  verifyGitScope,
   type GitGatewayHostMap,
   type GitGatewayOp,
   type GitGatewayRefusal,
@@ -72,19 +69,11 @@ function refusal(method: unknown, target: unknown, hostMap?: GitGatewayHostMap):
   return result.ok ? "accepted" : result.reason;
 }
 
-const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const NOW = 1_790_000_000;
-/** A verified list, the only thing decideGitRequest takes. */
+/** A checked list, the only thing decideGitRequest takes. */
 function scopeOf(repos: readonly GitScopeRepo[]): VerifiedGitScope {
   const payload: GitScopePayload = { v: 1, claim: "sbx-7f3a9c", ns: "sandboxes", tpl: "agent-workspace-template", profile: "example-profile", iat: NOW - 10, exp: NOW + 3600, repos };
-  const token = signGitScope(payload, keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(), "signer-1");
-  const result = verifyGitScope(token, {
-    keys: { "signer-1": keys.publicKey.export({ type: "spki", format: "pem" }).toString() },
-    now: NOW,
-    expected: { claim: "sbx-7f3a9c", namespace: "sandboxes", template: "agent-workspace-template" },
-  });
-  if (!result.ok) throw new Error(result.reason);
-  return result.scope;
+  return payload as VerifiedGitScope;
 }
 
 describe("parseGitGatewayRequest", () => {
@@ -474,7 +463,7 @@ describe("decideGitRequest", () => {
     const fetch: GitGatewayRequest = { ...request, op: "fetch" };
     expect(() => decideGitRequest(scope, { ...request, op: "clone" as GitGatewayOp })).toThrow(TypeError);
     expect(() => decideGitRequest(scope, request as GitGatewayRequest)).toThrow(TypeError);
-    // An object that did not come from verifyGitScope is refused by the type; if forced through, an unknown access allows nothing.
+    // An object git-gateway did not check is refused by the type; if forced through, an unknown access allows nothing.
     const unverified = { repos: [{ repo: "github.com/example-org/app", access: "admin" }] };
     // @ts-expect-error an unverified object is not a VerifiedGitScope
     expect(decideGitRequest(unverified, fetch)).toEqual({ allowed: false, reason: "fetch-only" });
