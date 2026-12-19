@@ -165,7 +165,7 @@ interface ProjectCaller {
 /**
  * Projects are not conversation-scoped, so orgId cannot be taken from an owning
  * chat row the way title/pin do it. Use the header, falling back to the
- * caller's own org — the same order resolveCallbackOrgId uses.
+ * caller's own org.
  * Writes the error response itself and returns null when it cannot resolve.
  */
 async function requireProjectCaller(req: Request, res: Response): Promise<ProjectCaller | null> {

@@ -18,6 +18,10 @@ vi.mock("./service-assertion.js", () => ({
   serviceAuthHeaders: (aud: string, method: string, path: string) => ({ "x-service-assertion": `${aud} ${method} ${path}` }),
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
+vi.mock("./session-tokens.js", async (orig) => ({
+  ...(await orig<typeof import("./session-tokens.js")>()),
+  mintSessionToken: (c: { sessionId: string; userId: string }) => `tok-${c.sessionId}-${c.userId}`,
+}));
 vi.mock("../config.js", () => ({
   CONFIG: { clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key" },
 }));
@@ -30,7 +34,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -78,10 +82,6 @@ function fakePlane(status = 200) {
         });
       }
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
-      if (path === "/v1/refs/copy") {
-        const refs = body["refs"] as string[];
-        return json({ copied: refs.filter((r) => r !== "r_gone"), missing: refs.filter((r) => r === "r_gone"), failed: [] });
-      }
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
       const items = body["items"] as Array<{ text: string }>;
@@ -317,21 +317,6 @@ describe("run approvals", () => {
   });
 });
 
-describe("copyRefs", () => {
-  it("sends the ids in batches with the transfer token and adds up the outcome", async () => {
-    fakePlane();
-    const refs = [...Array.from({ length: 600 }, (_, i) => `r_${i}`), "r_gone"];
-    expect(await copyRefs("transfer-jwt", refs)).toEqual({ copied: 600, missing: 1, failed: 0 });
-    expect(calls.map((c) => [c.path, (c.body["refs"] as string[]).length, c.headers["x-claw-transfer-token"]])).toEqual([
-      ["/v1/refs/copy", 500, "transfer-jwt"],
-      ["/v1/refs/copy", 101, "transfer-jwt"],
-    ]);
-    vi.unstubAllGlobals();
-    fakePlane(401);
-    await expect(copyRefs("bad", ["r_1"])).rejects.toMatchObject({ status: 401 });
-  });
-});
-
 describe("codex OAuth", () => {
   it("passes the ChatGPT account id the data plane read from the token, never a token", async () => {
     fakePlane();
@@ -349,7 +334,7 @@ describe("reply streaming", () => {
     fakePlane();
     const progress = progressTargetOf({ progressUrl: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope(), progress });
-    expect(await progressTargetFor("sess-1", "run_1")).toEqual({ url: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
+    expect(await progressTargetFor("sess-1", "run_1")).toEqual({ url: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a", userId: "u1" });
     expect(await progressTargetFor("sess-1", "run_other")).toBeNull();
     expect(await progressTargetFor("sess-2", "run_1")).toBeNull();
     expect(progressTargetOf({ conversationId: "conv-1", agentSlug: "a" })).toBeUndefined();
@@ -357,22 +342,29 @@ describe("reply streaming", () => {
 
   it("posts each delta in order, in the runtime's old progress shape", async () => {
     const posted: Array<Record<string, unknown>> = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+    const tokens: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string; headers: Record<string, string> }) => {
       posted.push(JSON.parse(init.body) as Record<string, unknown>);
+      tokens.push(init.headers["x-session-token"]);
       return new Response("{}", { status: posted.length === 2 ? 500 : 200 });
     }));
-    const delivered = await forwardReplyDeltas({ url: "http://claw-auth/progress", conversationId: "conv-1" }, "sess-1", [
+    const delivered = await forwardReplyDeltas({ url: "http://claw-auth/progress", conversationId: "conv-1", userId: "u1" }, "sess-1", [
       { kind: "reasoning", partId: "1:0", text: "thinking" },
       { kind: "text", partId: "1:1", text: "Hello" },
     ]);
     expect(posted).toEqual([
-      { conversationId: "conv-1", sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
-      { conversationId: "conv-1", sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
+      { sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
+      { sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
     ]);
+    expect(tokens).toEqual(["tok-sess-1-u1", "tok-sess-1-u1"]);
     expect(delivered).toBe(false);
+    // With no user stored for the run, nothing is posted: the progress routes take its token.
+    posted.length = 0;
+    expect(await forwardReplyDeltas({ url: "http://claw-auth/progress" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(posted).toEqual([]);
     // Only to configured internal origins: a run's progressUrl can't send it anywhere else.
     posted.length = 0;
-    expect(await forwardReplyDeltas({ url: "http://169.254.169.254/x" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(await forwardReplyDeltas({ url: "http://169.254.169.254/x", userId: "u1" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
     expect(posted).toEqual([]);
   });
 });

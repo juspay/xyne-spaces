@@ -78,8 +78,8 @@ const Approved = z.object({ deviceId: z.string(), expiresAt: z.number() });
 export const DeviceList = z.object({
   passkeys: z.array(z.object({ id: z.string(), name: z.string(), createdAt: z.number() })),
   devices: z.array(z.object({ id: z.string(), label: z.string(), createdAt: z.number(), expiresAt: z.number() })),
-  // A scheduled job allowed to run without a browser; kept until revoked (no expiry).
-  delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), createdAt: z.number() })),
+  // A scheduled job allowed to run without a browser, until `until` (unix s) or revoked.
+  delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), until: z.number(), createdAt: z.number() })),
 });
 export type DeviceList = z.infer<typeof DeviceList>;
 /**
@@ -394,9 +394,9 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       await api("revoke", target, z.unknown());
     },
     /**
-     * Approve one scheduled job of `agentId` once, when it is made: it may then start runs
-     * without a browser, only with the task and context approved here, until revoked (no
-     * expiry). A new approval for the job replaces the old one. Other runs with no browser
+     * Approve one scheduled job of `agentId`: it may then start runs without a browser, only
+     * with the task and context approved here, for 90 days or until revoked. A new approval for
+     * the job replaces the old one, so renewing is approving again. Other runs with no browser
      * (Slack, WhatsApp, automations) are refused.
      */
     delegate: async (user: User, job: ScheduledJob) => {
@@ -534,9 +534,13 @@ export async function openSignature(conversationId: string, transitKey: string, 
   return deviceSignature({ op: "open", conversation: conversationId, transitKey, refs: await sha256Hex(refs.join("\n")) });
 }
 
+/** How long a scheduled job's approval lasts: an hour under the data plane's 90 days, so a
+ *  device clock a little fast is still within it. */
+export const DELEGATION_SECONDS = 90 * 24 * 3600 - 3600;
+
 /**
  * A signed delegation: `job` may start runs of its agent without this browser, only with this
- * task and context (the data plane compares their SHA-256), until revoked.
+ * task and context (the data plane compares their SHA-256), for 90 days or until revoked.
  */
 export async function delegationSignature(job: ScheduledJob): Promise<string> {
   return deviceSignature({
@@ -546,6 +550,7 @@ export async function delegationSignature(job: ScheduledJob): Promise<string> {
     task: await sha256Hex(job.task),
     ...(job.context !== undefined ? { context: await sha256Hex(job.context) } : {}),
     ...(job.label ? { label: job.label } : {}),
+    until: nowSeconds() + DELEGATION_SECONDS,
   });
 }
 /** SHA-256 hex of a write's canonical arguments (`canonicalJson`): the `args` a tool signature names. */
@@ -641,6 +646,12 @@ async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
 export async function credentialSignature(c: { path: string; kind: string; agent?: string | undefined; box?: string; flow?: string }): Promise<string> {
   const sealed = c.box !== undefined ? await sha256HexBytes(unb64url(c.box)) : (c.flow ?? "");
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
+}
+
+/** This device's signature for forking `conversationId` into another of this user's conversations
+ *  with the same agent (op "refs-copy"): the data plane copies its history only with it. */
+export async function forkSignature(conversationId: string): Promise<string> {
+  return deviceSignature({ op: "refs-copy", from: conversationId });
 }
 
 /** This device's signature copying one model key to a shared row (op "share"). */

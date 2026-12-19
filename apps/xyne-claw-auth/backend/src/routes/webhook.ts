@@ -87,6 +87,7 @@ import {
   handleRunCompletion,
   classifyRunRecoveryCallback,
   cancelRunRecovery,
+  getRecoveryContextForSession,
   type RecoverySessionContext,
 } from "../queue/run-recovery-worker.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
@@ -107,7 +108,7 @@ import { persistBase64ChatAttachments, type Base64Attachment } from "../services
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
-import { requireResultToken } from "../middleware/require-auth.js";
+import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
 import {
@@ -6130,7 +6131,7 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
 // The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
 router.post("/agent-conversation", requireSpacesService, handleAgentConversationTurn);
 router.post("/agent-conversation/cancel", requireSpacesService, handleAgentConversationCancel);
-router.post("/agent-conversation/:sessionId/progress", requireRuntime, handleAgentConversationProgress);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
@@ -6465,10 +6466,10 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireRuntime, revealProgressBody, async (req: Request, res: Response) => {
+router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request, res: Response) => {
   // Acknowledge immediately — we never block xyne-claw
   res.json({ success: true });
-  await handleRunProgress(req.body);
+  await handleRunProgress({ ...req.body, sessionId: resultRun(res).sid });
 });
 
 /**
@@ -6476,7 +6477,7 @@ router.post("/progress", requireRuntime, revealProgressBody, async (req: Request
  * Also called in-process by run-stream.ts for the same events, never by a request back to
  * claw-auth: the mesh doesn't let claw-auth call itself.
  */
-export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId, conversationId, agentSlug } = body as {
+export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId } = body as {
     sessionId?: string;
     toolLabel?: string;
     toolInvocation?: unknown;
@@ -6484,12 +6485,17 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     sandboxCodePreviewUrl?: string;
     sandboxTermUrl?: string;
     sandboxId?: string;
-    // Conversation identity claw ships on progress callbacks that need ctx
-    // (sandbox-preview announce, label updates), mirroring /result. Lets the
-    // conv-keyed fallback fire when a refired run minted a fresh sessionId.
-    conversationId?: string | null;
-    agentSlug?: string | null;
   };
+  // The run's own conversation and agent (its session, a refired run's recovery context, else
+  // its row), never ones the body names: a run's progress can't attach it to another
+  // conversation. For progress that needs ctx (sandbox-preview announce, label updates).
+  const own = sessionId
+    ? (await getSession(sessionId).catch(() => null))
+      ?? (await getRecoveryContextForSession(sessionId).catch(() => null))
+      ?? (await agentRunRepository.findBySessionId(sessionId).catch(() => null))
+    : null;
+  const conversationId = own?.conversationId ?? null;
+  const agentSlug = own?.agentSlug ?? null;
 
 
   // Keep the mid-run message-queue slot alive: a progress callback proves this

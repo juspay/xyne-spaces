@@ -101,6 +101,7 @@ export function DevicesCard({ userId }: { userId: string }) {
                 <p className="truncate text-[13px] text-xyne-fg-primary">{d.label || "Scheduled job"}</p>
                 <p className="text-[11px] text-xyne-fg-muted">
                   Runs on schedule for {agents.find((a) => a.id === d.agent)?.name || "an agent"} · approved {date(d.createdAt)}
+                  {d.until * 1000 > Date.now() ? ` · until ${date(d.until)}` : " · ended"}
                 </p>
               </div>
               <Button variant="ghost" size="sm" onClick={() => void revoke({ delegationId: d.id })}>
@@ -117,7 +118,8 @@ export function DevicesCard({ userId }: { userId: string }) {
       )}
       {list && list.delegations.length > 0 && (
         <p className="mt-2 text-[11px] text-xyne-fg-muted">
-          Scheduled jobs keep running without you until you revoke them. Sign out everywhere revokes them too.
+          Scheduled jobs run without you for 90 days from approval, until you revoke them. Renew one
+          from its job with "Approve to run". Sign out everywhere revokes them too.
         </p>
       )}
       {list && list.passkeys.length > 0 && (

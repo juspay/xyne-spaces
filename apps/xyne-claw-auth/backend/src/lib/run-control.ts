@@ -14,7 +14,7 @@ import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
-import { cancelDataPlaneRun, copyRefs } from "./data-plane.js";
+import { cancelDataPlaneRun } from "./data-plane.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
@@ -247,9 +247,9 @@ export async function clearSession(body: Record<string, unknown>): Promise<RunCo
   }
 }
 
-/** xyne-claw's reply; `refs`: the data-plane references the cloned history points at. */
+/** xyne-claw's reply. */
 const CloneReply = z
-  .object({ success: z.boolean(), error: z.string(), targetExisted: z.boolean(), refs: z.array(z.string()) })
+  .object({ success: z.boolean(), error: z.string(), targetExisted: z.boolean() })
   .partial()
   .catch({});
 
@@ -257,18 +257,24 @@ export interface CloneSessionArgs {
   sourceConversationId: string;
   targetConversationId: string;
   branchMode: "lastUser" | "beforeLastUser" | "full";
-  /** Re-seals a sealed session for the target's owner (encryption-scope-token.ts); required to copy one across conversations. */
+  /** Re-seals a sealed session for the target conversation, same user and agent (encryption-scope-token.ts); required to copy one across conversations. */
   encryptionTransferToken?: string | undefined;
+  /** The user's device asking for this fork (op "refs-copy", or the fork tool's approval): the
+   *  runtime hands it to the data plane, which copies a sealed history only with it. */
+  forkSignature?: string | undefined;
 }
 
 /**
  * Copy a conversation's runtime session to another conversation (chat
  * branching). claw-auth doesn't own the session files, so xyne-claw makes the
- * copy; the data-plane references its history points at are then copied for the
- * target, or the copy is dropped.
+ * copy; for a sealed one it also has the data plane copy the references the
+ * history points at (sessions/fork), or drops the copy.
  */
 export async function cloneSession(args: CloneSessionArgs): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
-  const { sourceConversationId, targetConversationId, branchMode, encryptionTransferToken } = args;
+  const { sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature } = args;
+  // A sealed history is copied only with the user's device asking: without it the data plane
+  // refuses the references, so don't clone a session nobody could read.
+  if (encryptionTransferToken && !forkSignature) return { success: false, error: "The fork needs the user's device signature" };
   const url = `${CONFIG.xyneClawUrl}/clone-session`;
   try {
     const clawRes = await internalFetch(url, {
@@ -278,32 +284,11 @@ export async function cloneSession(args: CloneSessionArgs): Promise<{ success: b
         sourceConversationId,
         targetConversationId,
         branchMode,
-        ...(encryptionTransferToken ? { encryptionTransferToken } : {}),
+        ...(encryptionTransferToken ? { encryptionTransferToken, forkSignature } : {}),
       }),
     });
     const body = CloneReply.parse(await clawRes.json().catch(() => ({})));
     if (!clawRes.ok) return { success: false, error: body.error ?? `clone-session HTTP ${clawRes.status}` };
-    const refs = body.refs ?? [];
-    if (body.success === true && body.refs && encryptionTransferToken) {
-      try {
-        const copied = await copyRefs(encryptionTransferToken, refs);
-        if (copied.missing > 0) log.warn(`[run-control] clone-session ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
-        if (copied.failed > 0) throw new Error(`${copied.failed} of ${refs.length} references could not be re-sealed`);
-      } catch (err) {
-        log.error(`[run-control] clone-session ${targetConversationId}: copying references failed: ${errMsg(err)}`);
-        // Drop the clone: its history would point at references the target can't open, and
-        // every model call there would fail. The caller falls back to starting fresh.
-        const clearUrl = `${CONFIG.xyneClawUrl}/clear-session`;
-        await internalFetch(clearUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", clearUrl) },
-          body: JSON.stringify({ conversationId: targetConversationId }),
-        })
-          .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
-          .catch((e: unknown) => log.error(`[run-control] clone-session ${targetConversationId}: could not drop the clone: ${errMsg(e)}`));
-        return { success: false, error: "The history was cloned but its references could not be copied; the clone was dropped" };
-      }
-    }
     if (body.success !== true) return { success: false, error: body.error ?? "clone-session failed" };
     return { success: true, ...(body.targetExisted ? { targetExisted: true } : {}) };
   } catch (err) {

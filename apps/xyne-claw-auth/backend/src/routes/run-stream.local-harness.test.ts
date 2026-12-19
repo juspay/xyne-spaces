@@ -41,6 +41,12 @@ vi.mock("../middleware/require-auth.js", () => ({
   resultRun: (res: Response) => res.locals["resultRun"],
 }));
 
+// Each stream is bound to the run it starts (lib/callback-binding.ts): the harness result names it.
+vi.mock("../lib/callback-binding.js", () => ({
+  bindRun: vi.fn(async () => undefined),
+  boundRun: vi.fn(async () => ({ sid: "harness-session", userId: "user-1", orgId: "org-1", conversationId: "conv-1", agentSlug: "assistant" })),
+}));
+
 vi.mock("../middleware/agent-acl.js", () => ({
   getRequesterId: vi.fn(() => "user-1"),
   getAgentEditAccess: vi.fn(async () => null),
@@ -75,7 +81,6 @@ vi.mock("../repositories/index.js", () => ({
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
     partialParts: vi.fn(async () => null),
-    isRunPlaceholder: vi.fn(async () => true),
   },
   agentRunRepository: {
     start: vi.fn(async (args: Record<string, unknown>) => {

@@ -19,14 +19,14 @@ vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRu
 vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
-vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun, copyRefs: vi.fn() }));
+vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun }));
 vi.mock("./run-bridge.js", () => ({
   armHeadlessFinalizeCheck: m.armHeadlessFinalizeCheck,
   isScheduledOrAutomationEvent: (t?: string) => t === "scheduled",
   postBrokenSseTerminalCallback: m.postBrokenSseTerminalCallback,
 }));
 
-const { runFor, openRunStream, cancelRun } = await import("./run-control.js");
+const { runFor, openRunStream, cancelRun, cloneSession } = await import("./run-control.js");
 
 const sse = (...frames: string[]) =>
   new ReadableStream<Uint8Array>({
@@ -133,5 +133,17 @@ describe("run-control", () => {
   it("cancelRun without a user is refused before reaching the runtime", async () => {
     await expect(cancelRun("s1", " ")).resolves.toMatchObject({ status: 400 });
     expect(m.internalFetch).not.toHaveBeenCalled();
+  });
+
+  it("cloneSession forks a sealed history only with the user's device asking, and hands the signature to the runtime", async () => {
+    const fork = { sourceConversationId: "a", targetConversationId: "b", branchMode: "full" as const, encryptionTransferToken: "t" };
+    expect(await cloneSession(fork)).toMatchObject({ success: false });
+    expect(m.internalFetch).not.toHaveBeenCalled();
+
+    m.internalFetch.mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    expect(await cloneSession({ ...fork, forkSignature: "d.p.s" })).toEqual({ success: true });
+    expect(JSON.parse(String(m.internalFetch.mock.calls[0]![1].body))).toEqual({
+      sourceConversationId: "a", targetConversationId: "b", branchMode: "full", encryptionTransferToken: "t", forkSignature: "d.p.s",
+    });
   });
 });

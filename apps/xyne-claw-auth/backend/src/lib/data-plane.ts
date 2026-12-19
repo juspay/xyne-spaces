@@ -312,9 +312,11 @@ export async function dataPlaneRunFor(sessionId: string): Promise<string | null>
  * The progress target of `sessionId`'s run, when `runId` is that run. The data plane names
  * both; a run id that isn't the session's current one gets nothing.
  */
-export async function progressTargetFor(sessionId: string, runId: string): Promise<ProgressTarget | null> {
+export async function progressTargetFor(sessionId: string, runId: string): Promise<(ProgressTarget & { userId?: string }) | null> {
   const run = await storedRun(sessionId);
-  return run && run.runId === runId ? (run.progress ?? null) : null;
+  if (!run || run.runId !== runId || !run.progress) return null;
+  // The run's user: the relay posts with the run's token (lib/data-plane-reply.ts).
+  return { ...run.progress, ...(run.token?.userId ? { userId: run.token.userId } : {}) };
 }
 
 /** The stored credentials `configs` use, each once (by handle). */
@@ -585,28 +587,6 @@ export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
     log.warn(`[data-plane] cancel failed session=${sessionId}: ${errMsg(err)}`);
     return false;
   }
-}
-
-const COPY_BATCH = 500;
-
-/**
- * A fork: re-seal `refs` (the ids the cloned history points at) from the transfer token's
- * source conversation for its target, under the same ids, and the source's saved tool
- * results with their names (the first call asks for those). `missing` were not found for the
- * source (expired or never stored). Throws when the data plane refuses or can't be reached.
- */
-export async function copyRefs(transferToken: string, refs: string[]): Promise<{ copied: number; missing: number; failed: number }> {
-  const out = { copied: 0, missing: 0, failed: 0 };
-  const ids = z.array(z.unknown()).catch([]);
-  const CopyReply = z.object({ copied: ids, missing: ids, failed: ids });
-  let i = 0;
-  do {
-    const body = { refs: refs.slice(i, i + COPY_BATCH), ...(i === 0 ? { files: true } : {}) };
-    const res = await call("/v1/refs/copy", body, CopyReply, { "x-claw-transfer-token": transferToken });
-    for (const k of ["copied", "missing", "failed"] as const) out[k] += res[k].length;
-    i += COPY_BATCH;
-  } while (i < refs.length);
-  return out;
 }
 
 /** The texts of `refs` the model wrote in `runId` (lib/reveal-answer.ts); others are left out. */

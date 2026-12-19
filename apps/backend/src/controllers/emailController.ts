@@ -962,6 +962,7 @@ export class EmailController {
         targetConversationId,
         userId,
         spacesWorkspaceId: input.user?.workspaceId,
+        deviceSignature: input.body?.deviceSignature,
       });
 
       if (!forked.success) {

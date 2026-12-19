@@ -37,7 +37,7 @@ describe("forkMessage", () => {
 describe("applyConversationFork", () => {
   it("starts a thread in a channel and copies the session into it", async () => {
     const d = deps({ posted: { conversationId: "conv-new" } });
-    const result = await applyConversationFork({ channelId: "ch-dst", summary: "what I know" }, source, d);
+    const result = await applyConversationFork({ channelId: "ch-dst", summary: "what I know" }, { ...source, forkSignature: "d.p.s" }, d);
     expect(d.post).toHaveBeenCalledWith({
       channelId: "ch-dst",
       markdownText: expect.stringContaining("https://example.org/chat/dir/ch-src/conv-src"),
@@ -46,6 +46,7 @@ describe("applyConversationFork", () => {
       sourceConversationId: "conv-src_architect",
       targetConversationId: "conv-new_architect",
       branchMode: "full",
+      forkSignature: "d.p.s",
     });
     expect(result).toMatchObject({
       ok: true,

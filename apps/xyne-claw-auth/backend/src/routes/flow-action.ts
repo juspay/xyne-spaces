@@ -1181,6 +1181,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             agentSlug: agent.slug,
             userId: writeUserId,
             owner: { orgId: agent.orgId, agentId: agent.id, clawUserId: writeClawUserId },
+            forkSignature: deviceSignature,
           },
           { post: (body) => postAsSpacesApp(forkBot, "/chat/postMessage", body) as Promise<{ conversationId?: string }> },
         );
