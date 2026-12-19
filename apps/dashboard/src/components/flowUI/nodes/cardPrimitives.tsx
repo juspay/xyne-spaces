@@ -105,7 +105,7 @@ export const CardActions: React.FC<{ children: React.ReactNode; className?: stri
   children,
   className,
 }) => (
-  <div className={cn('ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2', className)}>
+  <div className={cn('ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2', className)}>
     {children}
   </div>
 );

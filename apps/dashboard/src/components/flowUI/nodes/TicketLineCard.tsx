@@ -130,7 +130,9 @@ export const TicketLineCard: React.FC<TicketLineCardProps> = ({
       meta={chip}
       actions={
         <>
-          <TicketStatusPriority status={status} priority={priority} />
+          <span className='hidden @min-[36rem]:flex'>
+            <TicketStatusPriority status={status} priority={priority} />
+          </span>
           <span className='ml-4 flex items-center'>
             <TicketAssignee assigneeId={assigneeId} />
           </span>
@@ -146,8 +148,25 @@ export const TicketLineCard: React.FC<TicketLineCardProps> = ({
     />
   );
 
+  const details = (statusMeta(status) || priorityLabel(priority)) && (
+    <div className='-mt-1.5 pb-2.5 pl-10 pr-4 @min-[36rem]:hidden'>
+      <TicketStatusPriority status={status} priority={priority} />
+    </div>
+  );
+
+  const body = (
+    <>
+      {header}
+      {details}
+    </>
+  );
+
   return (
-    <CardShell style={style} testId={ticketId ? `ticket-card-${ticketId}` : undefined}>
+    <CardShell
+      style={style}
+      className='@container'
+      testId={ticketId ? `ticket-card-${ticketId}` : undefined}
+    >
       {onOpen ? (
         <div
           role='button'
@@ -163,10 +182,10 @@ export const TicketLineCard: React.FC<TicketLineCardProps> = ({
           data-track-category={trackCategory}
           data-track-name={trackName}
         >
-          {header}
+          {body}
         </div>
       ) : (
-        header
+        body
       )}
     </CardShell>
   );
