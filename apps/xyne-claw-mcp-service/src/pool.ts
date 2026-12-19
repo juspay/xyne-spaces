@@ -10,6 +10,7 @@ import type { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validatio
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { childBaseEnv } from "./child-env.js";
+import { childSandboxFromEnv, sandboxed } from "./child-sandbox.js";
 import { resolveStdioCommand } from "./installed.js";
 import { createLogger } from "xyne-claw-shared";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
@@ -135,6 +136,9 @@ function enforceCap(): void {
  * Hosts in MCP_ALLOWED_HTTP_HOSTS are trusted, as in the launch policy.
  */
 const httpFetch = createStreamingFetch({ allowHosts: policyFromEnv().httpHosts });
+/** How stdio servers are started: each in its own bubblewrap sandbox, or directly (child-sandbox.ts). */
+const childSandbox = childSandboxFromEnv();
+log.info(`[mcp-pool] stdio servers sandbox: ${childSandbox.mode}`);
 
 async function startSession(target: SessionTarget, launch: LaunchSpec): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
@@ -162,13 +166,10 @@ async function startSession(target: SessionTarget, launch: LaunchSpec): Promise<
       removeDir(filesDir);
       throw err;
     }
-    transport = new StdioClientTransport({
-      command: started.command,
-      args: started.args,
-      // Only harmless parent variables, then the server's own.
-      env: { ...childBaseEnv(), ...prepared.env, ...(builtin ? { LOG_STREAM: "stderr" } : {}) },
-      cwd: "/tmp",
-    });
+    // Only harmless parent variables, then the server's own.
+    const env = { ...childBaseEnv(), ...prepared.env, ...(builtin ? { LOG_STREAM: "stderr" } : {}) };
+    const run = sandboxed(childSandbox, started.command, started.args, { env, filesDir });
+    transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp" });
     log.info(`[mcp-pool] spawning stdio session for ${target.key}`);
   }
 

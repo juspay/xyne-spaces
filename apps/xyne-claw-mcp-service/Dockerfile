@@ -76,6 +76,15 @@ RUN uv python install 3.13 \
          || exit 1; \
        done
 
+# bubblewrap for MCP_CHILD_SANDBOX=bwrap (src/child-sandbox.ts): the binary and the shared
+# libraries it links that the distroless runtime lacks, at their own paths under /out/bwrap.
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /out/bwrap/usr/bin && cp /usr/bin/bwrap /out/bwrap/usr/bin/bwrap \
+    && ldd /usr/bin/bwrap | awk '/=> \// { print $3 }' | while read -r lib; do \
+         case "$lib" in */libc.so.*|*/libm.so.*|*/ld-linux*) ;; *) cp --parents -L "$lib" /out/bwrap ;; esac; \
+       done
+
 # Runtime stage.
 FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:39c66687298417dbf3ff2fb8b6012c20554494e16414ef7afd07b9abbb45b501
 WORKDIR /app
@@ -85,6 +94,7 @@ WORKDIR /app
 COPY --from=builder /repo/apps/xyne-claw-mcp-service/dist /app/dist
 COPY --from=builder /out/node_modules /app/node_modules
 COPY --from=builder /opt/mcp /opt/mcp
+COPY --from=builder /out/bwrap/ /
 
 ENV NODE_ENV=production \
     MCP_NPM_DIR=/opt/mcp/npm \

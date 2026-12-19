@@ -10,9 +10,13 @@
  *   MCP_HTTP_ONLY_LISTED        "true": http launches only to MCP_ALLOWED_HTTP_HOSTS
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
+ *   MCP_CHILD_SANDBOX           "bwrap": each stdio MCP server in its own bubblewrap sandbox
+ *                               (child-sandbox.ts); unset or "off": run directly
+ *   MCP_BWRAP_PATH              the bwrap binary (default /usr/bin/bwrap)
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' canvas and attachment ingest relay
  *                               (default http://localhost:3003)
- *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call
+ *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call (this process only;
+ *                               not passed to MCP servers)
  *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
  */
 import { createLogger } from "xyne-claw-shared";
