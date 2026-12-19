@@ -10,7 +10,7 @@ Langfuse on its side.
 
 Data: each segment carries the transcript text, the participant's identity and display name,
 and timings. It goes to the NeuroLink deployment that transcribes the call audio when NeuroLink
-is the STT (NEUROLINK_STT_URL, or a flag URL whose host is in NEUROLINK_STT_ALLOWED_HOSTS).
+is the STT (NEUROLINK_STT_URL, or the call's flag URL).
 
 Endpoint: POST {NeuroLink base URL}{NEUROLINK_STT_EVAL_PATH} through the STT gateway, the call's NeuroLink ticket as the bearer.
 

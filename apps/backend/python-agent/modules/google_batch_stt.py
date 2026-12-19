@@ -117,9 +117,7 @@ def _storage_client(cfg: Config, speech_project: str) -> storage.Client:
 
     Uses the same storage credentials as the transcription bucket (GCS_CREDENTIALS_PATH
     + GCS_PROJECT_ID) when configured — that identity already owns the buckets in the
-    storage project. Otherwise the agent's own identity (Application Default Credentials:
-    Workload Identity on GKE). The Speech API reads the object separately, as its own
-    project's service agent; the agent itself never calls Speech except through the gateway.
+    storage project. Otherwise the agent's own identity (ADC). Speech is only reached through the gateway.
     """
     if cfg.gcs_credentials_path:
         creds, _ = load_credentials_from_file(
@@ -217,8 +215,7 @@ async def transcribe_with_google_batch(
     language: str,
     job_id: str = "",
 ) -> Tuple[str, str, str]:
-    """Whole-file transcription via BatchRecognize, through the STT gateway (and its polling of
-    the long-running operation too). Returns (text, language, model)."""
+    """Whole-file BatchRecognize through the STT gateway. Returns (text, language, model)."""
     tag = f"[google-batch] jobId={job_id or '-'}"
     project_id = cfg.google_stt_project_id
     if not project_id:

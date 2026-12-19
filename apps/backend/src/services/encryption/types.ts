@@ -225,18 +225,15 @@ export type SttProviderName = 'google' | 'deepgram' | 'neurolink' | 'azure' | 'e
 export type IssueSttTicketInput = {
   proxyClient: { role: 'egress'; version: number };
   provider: SttProviderName;
-  /** Who the ticket is for, as the STT gateway logs it: a call (its room), a user (the input box) or a job (a recording). */
+  /** Who it is for; the gateway logs it. */
   scope: { type: 'call' | 'user' | 'job'; id: string };
-  /** Bind the ticket to one of the provider's hosts (a workspace's NeuroLink); default: all of them. */
+  /** One of the provider's hosts (a workspace's NeuroLink); default: all. */
   host?: string;
-  /** Seconds, 1 to 12 hours; default 10 minutes. */
+  /** Seconds; at most 4 h for a call, 1 h otherwise; default 10 min. */
   ttlSecs?: number;
 };
 
-/**
- * An STT ticket: the provider's hosts and credential, the scope and the expiry, sealed to the
- * egress proxy's pinned key (its STT gateway, port 3022). Whoever carries it holds no key.
- */
+/** Sealed for the STT gateway only; opaque to everyone else. */
 export type SttTicket = { ticket: string; expiresAt: number };
 
 export type SealEventInput = {
@@ -628,12 +625,7 @@ export interface EncryptionProvider {
    * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
-  /**
-   * An STT ticket for the STT gateway: the encryption service seals the provider's entry of
-   * `STT_PROVIDERS` (hosts and credential, or Google's "use your own Workload Identity") with the
-   * scope and expiry to the pinned egress proxy key. The backend and the transcription agent
-   * send it where the provider's key used to go; only the gateway opens it.
-   */
+  /** A ticket callers send to the STT gateway where the provider key used to go. */
   issueSttTicket(input: IssueSttTicketInput): Promise<SttTicket>;
   /**
    * Rule-driven counterpart of decryptRequest. Transit-encrypted fields the rule marks

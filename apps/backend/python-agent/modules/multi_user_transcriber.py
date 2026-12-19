@@ -397,10 +397,9 @@ class MultiUserTranscriber:
         *,
         # STT Provider Selection ('azure' or 'chutes')
         stt_provider: str = "azure",
-        # Every STT call goes through the STT gateway, with the call's tickets (infra/stt_gateway.py).
-        # None: the backend sent no tickets, so no STT runs.
+        # The call's STT gateway and tickets; None: no STT.
         stt_gateway: Optional[SttGateway] = None,
-        # Azure OpenAI STT Configuration (no key: the gateway adds it)
+        # Azure OpenAI STT Configuration
         azure_api_version: str,
         azure_deployment: str,
         stt_model: str = "azure",
@@ -427,7 +426,7 @@ class MultiUserTranscriber:
         Args:
             ctx: JobContext from livekit-agents
             event_bus: EventBus for emitting transcription events
-            stt_gateway: The STT gateway and this call's tickets; no provider key is ever here
+            stt_gateway: The STT gateway and this call's tickets
             azure_api_version: Azure OpenAI API version
             azure_deployment: Azure OpenAI Whisper deployment name
             stt_model: STT provider to use ('google', 'azure', or 'deepgram', default: 'google')
@@ -538,8 +537,7 @@ class MultiUserTranscriber:
     
     def _create_google_stt_instance(self) -> google.STT:
         """
-        Helper to create Google STT instance, over gRPC through the STT gateway: the agent has no
-        Google credentials, the gateway signs in as its own Workload Identity.
+        Helper to create Google STT instance, through the STT gateway.
         """
         language_codes = [lang.strip() for lang in self._google_stt_language.split(',')]
 
@@ -648,7 +646,6 @@ class MultiUserTranscriber:
                     filler_words=True,
                     sample_rate=16000,
                     endpointing_ms=25,
-                    # The gateway's URL (ws:// for the stream) and the ticket where the key goes
                     base_url=self._stt_gateway.http_url("/v1/listen"),
                     api_key=self._stt_gateway.ticket("deepgram"),
                     keyterms=hot_words if is_nova3 else NOT_GIVEN,
@@ -1163,9 +1160,7 @@ class MultiUserTranscriber:
     def set_neurolink_base_url(self, url: Optional[str]):
         """Use this NeuroLink base URL for the call (from feature flags) instead of NEUROLINK_STT_URL.
 
-        Only its path is used: the call goes through the STT gateway, to the host the call's
-        NeuroLink ticket is bound to (the backend binds it to this URL's host, which must be one
-        of the encryption service's STT_PROVIDERS NeuroLink hosts)."""
+        Only its path is used; the host is the one the call's NeuroLink ticket is bound to."""
         url = (url or "").strip().rstrip("/")
         if not url:
             return
@@ -1282,8 +1277,7 @@ class MultiUserTranscriber:
             await self._eval.aclose(timeout=EVAL_FINAL_POST_SECONDS)
 
     def _stt_model_available(self, model: str) -> bool:
-        """Whether the provider behind an STT model name can run: the call has a ticket for it
-        (the backend issues one per provider the call uses) and the agent its non-secret settings."""
+        """Whether the call has a ticket for the model's provider and the agent its settings."""
         if self._stt_gateway is None or not self._stt_gateway.has(model):
             return False
         if model == "neurolink":
@@ -1297,7 +1291,7 @@ class MultiUserTranscriber:
         return False
 
     def _neurolink_gateway_base(self) -> str:
-        """The gateway URL with the NeuroLink URL's path (the host is the ticket's)."""
+        """The gateway URL with the NeuroLink URL's path."""
         path = urlparse(self._neurolink_url).path.rstrip("/") if self._neurolink_url else ""
         return self._stt_gateway.http_url(path) if self._stt_gateway else ""
 

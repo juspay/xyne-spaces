@@ -432,22 +432,6 @@ const envSchema = Joi.object({
   ELEVENLABS_TTS_MODEL: Joi.string().default('eleven_flash_v2_5'),
   ELEVENLABS_TTS_VOICE_ID: Joi.string().allow('').default(''),
   VOICE_INPUT_STT_STREAM_PROVIDER: Joi.string().valid('google', 'elevenlabs').default('google'),
-  // STT gateway: the egress transit proxy's STT port (e.g. http://xyne-transit-proxy-egress:3022).
-  // Every speech-to-text call (call transcription, live captions, the voice recorder, the input
-  // box) goes through it with an STT ticket the encryption service seals for it
-  // (POST /internal/transit/stt-ticket, needs TRANSIT_PROXY_EGRESS_KEY_VERSION): no STT key is in
-  // the backend or the transcription agent. Empty: no tickets, so no STT.
-  STT_GATEWAY_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
-  // Providers the agent's REST jobs (/transcribe-audio, /transcribe-recording) get tickets for:
-  // the agent's VOICE_INPUT_STT_MODEL / STT_MODEL, and google for recordings (BatchRecognize).
-  STT_GATEWAY_REST_PROVIDERS: Joi.string().allow('').default('google'),
-  // Input-box dictation on Google (streaming through the gateway; mirrors the agent's former
-  // /transcribe-stream). The project's Speech recognizers are used as the gateway's identity.
-  GOOGLE_STT_PROJECT_ID: Joi.string().allow('').default(''),
-  GOOGLE_STT_STREAM_MODEL: Joi.string().default('chirp_2'),
-  // chirp_2 (with streaming speech adaptation) is regional, not in the "us" multi-region.
-  GOOGLE_STT_STREAM_LOCATION: Joi.string().default('us-central1'),
-  GOOGLE_STT_VOICE_INPUT_LANGUAGE: Joi.string().default('en-IN,hi-IN'),
   TTS_PROVIDER: Joi.string().valid('azure', 'elevenlabs').default('azure'),
   // Genius Bot API Configuration
   GENIUS_API_URL: Joi.string().uri().default('http://localhost:8000'),
@@ -1342,14 +1326,6 @@ export const config = {
   },
   voiceInputStream: {
     provider: envVars.VOICE_INPUT_STT_STREAM_PROVIDER as 'google' | 'elevenlabs',
-    googleProjectId: (envVars.GOOGLE_STT_PROJECT_ID as string).trim(),
-    googleStreamModel: envVars.GOOGLE_STT_STREAM_MODEL as string,
-    googleStreamLocation: (envVars.GOOGLE_STT_STREAM_LOCATION as string).trim(),
-    googleLanguages: (envVars.GOOGLE_STT_VOICE_INPUT_LANGUAGE as string).split(',').map(l => l.trim()).filter(Boolean),
-  },
-  sttGateway: {
-    url: (envVars.STT_GATEWAY_URL as string).trim().replace(/\/+$/, ''),
-    restProviders: (envVars.STT_GATEWAY_REST_PROVIDERS as string).split(',').map(p => p.trim().toLowerCase()).filter(Boolean),
   },
   tts: {
     provider: envVars.TTS_PROVIDER as 'azure' | 'elevenlabs',

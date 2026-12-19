@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from infra.stt_gateway import SttGateway, SttGatewayError, google_speech_host
+from infra.stt_gateway import SttGateway, SttGatewayError, gateway_google_stt, google_speech_host
 
 T = "ENC:v1|tk-1|abc"
 
@@ -35,10 +35,19 @@ def test_gateway_url_is_required():
 def test_tickets_header():
     raw = base64.b64encode(json.dumps({"google": T}).encode()).decode()
     gw = SttGateway.from_headers("http://gw:3022", {"X-Xyne-Stt-Tickets": raw})
-    assert gw.ticket("google") == T
+    assert (gw.url, gw.ticket("google")) == ("http://gw:3022", T)
     with pytest.raises(SttGatewayError):
         SttGateway.from_headers("http://gw:3022", {"X-Xyne-Stt-Tickets": "%%%"})
     assert not SttGateway.from_headers("http://gw:3022", {}).tickets
+
+
+def test_google_plugin_internals_we_override_still_exist():
+    """gateway_google_stt relies on livekit-plugins-google private names; fail loudly on upgrade."""
+    from livekit.plugins import google
+
+    assert callable(getattr(google.STT, "_create_client", None))
+    stt = gateway_google_stt(SttGateway("http://gw:3022", {"google": T}), project="p", location="us")
+    assert stt._location == "us" and stt._config.version in (1, 2)
 
 
 def test_google_hosts():

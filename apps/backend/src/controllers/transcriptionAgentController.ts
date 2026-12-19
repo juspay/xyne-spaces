@@ -13,7 +13,7 @@ import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl
 import { config } from '@/config/env';
 import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
 import { livekitService } from '@/services/liveKitService';
-import { issueCallSttTickets, sttGatewayConfigured, type CallSttChoice } from '@/services/sttTicketService';
+import { issueCallSttTickets, type CallSttChoice } from '@/services/sttTicketService';
 // import { CallController } from './callController';
 
 /**
@@ -234,8 +234,7 @@ class TranscriptionAgentController {
         backendHoldsKey: false,
       });
 
-      // STT tickets for the providers this call runs (the room metadata's STT choice): the agent
-      // has no STT key, it sends these to the STT gateway instead. Xyne Colleague runs no STT here.
+      // Xyne Colleague runs no STT here.
       const stt = isVoiceAgent ? {} : await this.callSttTickets(callId);
 
       const encryption = isVoiceAgent
@@ -259,13 +258,8 @@ class TranscriptionAgentController {
     }
   };
 
-  /**
-   * `{ stt: { tickets } }` for the /session answer: one STT ticket per provider the call runs, as
-   * its room metadata says (callSttRouting.ts). Empty when the STT gateway isn't configured; a
-   * failure here never fails the session (the agent joins and logs that it has no STT).
-   */
+  /** `{ stt: { tickets } }` for /session; a failure leaves the call without STT, never fails it. */
   private async callSttTickets(callId: string): Promise<{ stt?: { tickets: Record<string, string> } }> {
-    if (!sttGatewayConfigured()) return {};
     try {
       const room = await livekitService.getRoomInfo(callId);
       let choice: CallSttChoice = {};
@@ -275,6 +269,7 @@ class TranscriptionAgentController {
         choice = {};
       }
       const tickets = await issueCallSttTickets(callId, choice);
+      if (!tickets) return {};
       logger.info(`[${callId}] stt_tickets_issued | providers=${Object.keys(tickets).sort().join(',') || 'none'}`);
       return { stt: { tickets } };
     } catch (error) {

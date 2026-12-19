@@ -51,7 +51,6 @@ config = Config.load()
 import multiprocessing as _mp
 if _mp.current_process().name == "MainProcess":
     logger.info(f"Connecting to LiveKit at: {config.livekit_url}")
-    logger.info(f"STT gateway: {config.stt_gateway_url or '(not configured: no STT)'}")
     logger.info(f"Azure OpenAI STT Model: {config.azure_stt_model}")
     logger.info(f"STT Provider: {config.stt_provider}")
     logger.info(f"Diarization Enabled: {config.diarization_enabled}")
@@ -168,7 +167,6 @@ async def entrypoint(ctx: JobContext):
         ctx=ctx,
         event_bus=event_bus,
         stt_provider=config.stt_provider,
-        # The STT gateway with this call's tickets (from the /session answer): no STT key here
         stt_gateway=call_session.stt,
         azure_api_version=config.azure_stt_api_version,
         azure_deployment=config.azure_stt_model,  # Model name is deployment name for Azure
