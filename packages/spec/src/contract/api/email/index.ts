@@ -82,12 +82,13 @@ export const email = route('/email', {
       ratingByMsgId: z.record(z.string(), z.unknown()).optional(),
     }),
   },
-  /** Forks the auto-draft session into a private thread for the caller. */
+  /** Forks the auto-draft session into a private thread for the caller. `deviceSignature`: the
+   *  caller's Claw device asking for the fork (op "refs-copy"), passed on to Claw. */
   autoDraftContinue: {
     method: 'POST',
     path: '/:conversationId/autodraft-continue',
     params: conversationId,
-    body: z.object({ channelId: field }),
+    body: z.object({ channelId: field, deviceSignature: z.string().min(1).max(4096).optional() }),
     response: z.object({ conversationId: z.string(), agentSlug: z.string() }),
   },
   /** Attachments for a reply in a conversation: multipart, up to 10 `files`; no text fields. */

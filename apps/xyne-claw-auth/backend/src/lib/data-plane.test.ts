@@ -30,7 +30,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -78,10 +78,6 @@ function fakePlane(status = 200) {
         });
       }
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
-      if (path === "/v1/refs/copy") {
-        const refs = body["refs"] as string[];
-        return json({ copied: refs.filter((r) => r !== "r_gone"), missing: refs.filter((r) => r === "r_gone"), failed: [] });
-      }
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
       const items = body["items"] as Array<{ text: string }>;
@@ -314,21 +310,6 @@ describe("run approvals", () => {
     expect(calls[0]!.body).toEqual({ continues: "run_origin", turn: "goal-next", maxTurns: 10 });
     expect(run.taskMeta.command).toBeUndefined();
     expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_origin" });
-  });
-});
-
-describe("copyRefs", () => {
-  it("sends the ids in batches with the transfer token and adds up the outcome", async () => {
-    fakePlane();
-    const refs = [...Array.from({ length: 600 }, (_, i) => `r_${i}`), "r_gone"];
-    expect(await copyRefs("transfer-jwt", refs)).toEqual({ copied: 600, missing: 1, failed: 0 });
-    expect(calls.map((c) => [c.path, (c.body["refs"] as string[]).length, c.headers["x-claw-transfer-token"]])).toEqual([
-      ["/v1/refs/copy", 500, "transfer-jwt"],
-      ["/v1/refs/copy", 101, "transfer-jwt"],
-    ]);
-    vi.unstubAllGlobals();
-    fakePlane(401);
-    await expect(copyRefs("bad", ["r_1"])).rejects.toMatchObject({ status: 401 });
   });
 });
 
