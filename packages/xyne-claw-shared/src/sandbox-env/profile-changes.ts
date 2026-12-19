@@ -101,15 +101,9 @@ export interface AskedProfileChanges {
   addRepos?: readonly EnvironmentRepo[] | undefined;
 }
 
-/** A stored profile as a change may leave it, with nothing changed yet: no workspace in it (its row has that). */
-export function unchangedConfig(stored: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const { workspaceId: _row, ...config } = stored;
-  return config;
-}
-
 /** The whole new profile: the stored one with these changes. Throws GitScopeError for an address that is no repository's. */
 export function editedConfig(stored: Readonly<Record<string, unknown>>, changes: AskedProfileChanges): Record<string, unknown> {
-  const config = unchangedConfig(stored);
+  const config: Record<string, unknown> = { ...stored };
   for (const field of ["name", "description", "steps"] as const) if (changes[field] !== undefined) config[field] = changes[field];
   for (const field of ["sessionTimeoutMs", "idleTimeoutMs"] as const) {
     if (changes[field] === null) delete config[field];

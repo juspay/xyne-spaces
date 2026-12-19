@@ -602,13 +602,14 @@ describe("the sandbox calls, as the data plane takes them", () => {
     expect(calls.map((c) => [c.path, c.headers["x-claw-scope-token"], c.body])).toEqual([["/v1/sandbox-profiles/files", "scope-admin-1-0-creds", { actor, passkey, requestId: "req-1" }]]);
   });
 
-  it("lists every row as the vault sums it up, a row that no longer checks by its key alone, and names itself as the reader", async () => {
-    const { requestId: _r, requestedBy: _b, approvedBy: _a, approvedAt: _t, filesFingerprint: _f, settings: _s, ...handMade } = { ...generated, key: "mine", generated: false, workspaceId: null, createdBy: null };
-    answer({ profiles: [generated, handMade, { clawOrg: "org-b", key: "broken", recordInvalid: true }] });
+  it("lists every row as the vault sums it up, a row that doesn't check by its key alone, and names itself as the reader", async () => {
+    const { requestId: _r, requestedBy: _b, approvedBy: _a, approvedAt: _t, filesFingerprint: _f, settings: _s, ...plain } = generated;
+    const offMark = { ...plain, key: "lotus", generated: false, config: {}, enabled: false, workspaceId: null };
+    answer({ profiles: [generated, offMark, { clawOrg: "org-b", key: "broken", recordInvalid: true }] });
     const at = new Date(1_797_000_000_000);
     expect(await listSandboxProfiles()).toEqual([
       { ...generated, createdAt: at, updatedAt: at, approvedAt: at },
-      { ...handMade, createdAt: at, updatedAt: at },
+      { ...offMark, createdAt: at, updatedAt: at },
       { clawOrg: "org-b", key: "broken", recordInvalid: true },
     ]);
     expect(calls.map((c) => [c.path, c.headers["x-claw-scope-token"], c.body])).toEqual([["/v1/sandbox-profiles/list", "scope-claw-auth-0-creds", { actor: { org: "claw-auth", user: "claw-auth" } }]]);
@@ -633,11 +634,11 @@ describe("the sandbox calls, as the data plane takes them", () => {
   it("sends a profile's change with exactly the fields the data plane takes, and leaves out what there is none of", async () => {
     answer({ key: "mine", requestId: "req-3", profile: {} });
     const edit = { key: "mine", baseHash: "a".repeat(64), config: { name: "Mine" }, requestedBy: "asker" };
-    await editSandboxProfile({ actor, passkey, requestId: "req-3", ...edit, orgTokens: {}, create: true } as never);
-    await editSandboxProfile({ actor, passkey, requestId: "req-3", ...edit, workspaceId: "ws-1", orgTokens: { "github.com/acme": "0".repeat(64) } });
+    await editSandboxProfile({ actor, passkey, requestId: "req-3", ...edit, orgTokens: {}, create: true, workspaceId: "ws-1" } as never);
+    await editSandboxProfile({ actor, passkey, requestId: "req-3", ...edit, orgTokens: { "github.com/acme": "0".repeat(64) } });
     expect(calls.map((c) => [c.path, c.headers["x-claw-scope-token"], c.body])).toEqual([
       ["/v1/sandbox-env/profile-edit", "scope-admin-1-0-creds", { actor, passkey, requestId: "req-3", ...edit }],
-      ["/v1/sandbox-env/profile-edit", "scope-admin-1-0-creds", { actor, passkey, requestId: "req-3", ...edit, workspaceId: "ws-1", orgTokens: { "github.com/acme": "0".repeat(64) } }],
+      ["/v1/sandbox-env/profile-edit", "scope-admin-1-0-creds", { actor, passkey, requestId: "req-3", ...edit, orgTokens: { "github.com/acme": "0".repeat(64) } }],
     ]);
   });
 

@@ -22,9 +22,8 @@ function errorText(err: unknown): string {
 /** Where this profile comes from, and how it is changed. */
 function origin(row: SandboxRepoConfigRow): { label: string; text: string } {
   if (row.hasDefault && row.source === "default") return { label: "Default", text: "Built in. It changes in code." };
-  if (row.hasDefault) return { label: "Override", text: "A stored copy in place of the built-in one. To go back to the built-in, reset it in Spaces, Environments." };
   if (row.generated) return { label: "Generated", text: "Made from an approved request. To change it, ask in Spaces, Environments." };
-  return { label: "Custom", text: "To change it, ask in Spaces, Environments." };
+  return { label: "Unusable", text: "What is stored under this name is not an approved environment, so no run uses it." };
 }
 
 export function SandboxReposTab({ userId }: Props) {
@@ -53,7 +52,7 @@ export function SandboxReposTab({ userId }: Props) {
   const switchTo = async (row: SandboxRepoConfigRow, enabled: boolean) => {
     setSwitching(true);
     try {
-      await setSandboxRepoEnabled(userId, row, enabled);
+      await setSandboxRepoEnabled(userId, row.key, enabled);
       showSnackbar({ variant: "success", title: `"${row.key}" is ${enabled ? "on" : "off"}`, description: "Agents pick it up within about a minute." });
       await load();
     } catch (err) {
@@ -90,9 +89,6 @@ export function SandboxReposTab({ userId }: Props) {
                 <span className="truncate font-medium">{row.key}</span>
                 <span className="flex shrink-0 gap-1">
                   <Badge as="span" size="sm" variant={row.source === "database" ? "info" : "neutral"} label={origin(row).label} />
-                  {row.source === "database" && !row.hasDefault && !row.workspaceId && (
-                    <Badge as="span" size="sm" variant="warning" label="Unowned" />
-                  )}
                   {!row.enabled ? (
                     <Badge as="span" size="sm" variant="warning" label="Off" />
                   ) : (

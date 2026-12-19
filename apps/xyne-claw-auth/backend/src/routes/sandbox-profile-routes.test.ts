@@ -1,14 +1,12 @@
 /**
- * The routes that read and write sandbox profiles (Spaces', the admin's, the runtime's list, the claim) on a real
+ * The routes that read and write sandbox profiles (Spaces', the admin's, the runtime's list) on a real
  * Express app, with every profile row in the vault: the stand-in data plane (stand-in-data-plane.ts) keeps
- * them as the vault's sandbox_repo_configs does, and claw-auth reaches it through its real data-plane client. claw-auth
- * has no profile table of its own any more.
+ * them as the vault's sandbox_repo_configs does, and claw-auth reaches it through its real data-plane client.
  *
- * What the security reviews of the git-scope work found still holds: a workspace's own row never stands in for a
- * profile that has no owner, the keys of the shared read-only sandboxes are kept, stored addresses come back clean,
- * and the template rule's record is read from the rows. And now: no route here writes or deletes a profile (a change is
- * a request another admin approves: admin-sandbox-environment-requests.passkey.test.ts), every kind of row switches on
- * and off, and every read fails closed when the data plane can't be reached.
+ * A row that is neither an approved environment nor a built-in's off mark is never used, and never stands in for a
+ * built-in. No route here writes or deletes a profile (a change is a request another admin approves:
+ * admin-sandbox-environment-requests.passkey.test.ts), an environment and a built-in switch on and off, and every read
+ * fails closed when the data plane can't be reached.
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -33,14 +31,6 @@ vi.mock("../lib/encryption-scope-token.js", async (original) => ({
 vi.mock("../lib/service-assertion.js", () => ({
   requireRuntime: (_req: unknown, _res: unknown, next: () => void) => next(),
   serviceAuthHeaders: vi.fn(() => ({})),
-}));
-vi.mock("../middleware/require-session-token.js", () => ({
-  // the run's token, as requireSessionToken checks it: the run is the request's principal (the git-scope route's guard)
-  requireSessionToken: async (req: { session?: unknown }, _res: unknown, next: () => void) => {
-    req.session = { userId: "runner", sessionId: "sess-1" };
-    const { enterAs } = await import("../acl/principal.js");
-    enterAs(req as never, { kind: "run", userId: "runner", ids: ["runner"], orgId: "org-1", sessionId: "sess-1", agentSlug: undefined }, next);
-  },
 }));
 vi.mock("../middleware/agent-acl.js", async (original) => ({
   ...((await original()) as Record<string, unknown>),
@@ -85,11 +75,6 @@ vi.mock("../db.js", () => ({
     },
   },
 }));
-const run = vi.hoisted(() => ({ workspaceId: "ws-run", orgId: "org-1" }));
-vi.mock("../lib/git-scope-signing.js", async (original) => ({
-  ...((await original()) as Record<string, unknown>),
-  resolveGitScopeRunScope: vi.fn(async () => ({ workspaceId: run.workspaceId, orgId: run.orgId })),
-}));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 // the admin's browser session; the real header parsing of admin-passkey.ts runs
 vi.mock("../middleware/require-auth.js", async (original) => ({
@@ -102,7 +87,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   let baseUrl: string;
   let builtInKey: string;
   let builtIn: import("xyne-claw-shared").RepoSetupConfig;
-  let standInProfile: typeof import("../lib/sandbox-environment/stand-in-data-plane.js")["standInProfile"];
+  let standInEnvironment: typeof import("../lib/sandbox-environment/stand-in-data-plane.js")["standInEnvironment"];
   const vault = () => plane.dp!;
   const rowOf = (k: string, org = "org-1") => vault().profiles.get(`${org}:${k}`);
   const drop = (k: string, org = "org-1") => vault().profiles.delete(`${org}:${k}`);
@@ -117,16 +102,15 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   const OTHER_WS = `ws-other-${tag}`;
   /** The second org's workspace; the two above are the first org's. */
   const ORG_2_WS = `ws-org-2-${tag}`;
-  const config = (slug: string, repoUrl: string, template = "kata-workspace-template", aux: string[] = []) => ({
+  const config = (slug: string, repoUrl: string) => ({
     slug,
     name: slug,
     description: "",
     repoUrl,
     defaultBranch: "main",
     workDir: "/workspace/r",
-    template,
+    template: `${slug}-workspace-template`,
     steps: [],
-    ...(aux.length ? { auxRepos: aux.map((url, i) => ({ name: `aux${i}`, url, defaultBranch: "main", workDir: `/workspace/a${i}` })) } : {}),
   });
 
   async function http(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -140,8 +124,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   }
 
   const spacesList = async (workspaceId = WS) =>
-    ((await http("GET", `/profiles?workspaceId=${workspaceId}`)).json.data ?? []) as Array<{ key: string; builtIn: boolean; overridden: boolean; resetTurnsOn: boolean; config: { repoUrl?: string; name: string } }>;
-  const adminList = async (org = "org-1") => (await http("GET", "/admin", undefined, { "x-org-id": org })).json.data as Array<{ key: string; source: string; enabled: boolean; active: boolean; resetTurnsOn: boolean; config: unknown }>;
+    ((await http("GET", `/profiles?workspaceId=${workspaceId}`)).json.data ?? []) as Array<{ key: string; builtIn: boolean; enabled: boolean; config: { repoUrl?: string; name: string } }>;
+  const adminList = async (org = "org-1") => (await http("GET", "/admin", undefined, { "x-org-id": org })).json.data as Array<{ key: string; source: string; enabled: boolean; active: boolean; config: unknown }>;
   /** The admin's passkey for one action on one target, in the header their browser sends it in. TEST ONLY, and the stand-in's. */
   const proof = (action: string, target: string) => ({ "x-claw-admin-passkey": Buffer.from(JSON.stringify(vault().passkey("admin-1", action, target))).toString("base64url") });
   const adminSwitch = (k: string, enabled: unknown, headers = enabled === true ? proof("sandbox-profile-enable", k) : {}) => http("POST", `/admin/${k}/enabled`, { enabled }, headers);
@@ -155,14 +139,13 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     const express = (await import("express")).default;
     const shared = await import("xyne-claw-shared");
     const dataPlane = await import("../lib/sandbox-environment/stand-in-data-plane.js");
-    standInProfile = dataPlane.standInProfile;
+    standInEnvironment = dataPlane.standInEnvironment;
     plane.dp = dataPlane.standInDataPlane();
     // a profile that ships in code and has a repository
     [builtInKey, builtIn] = Object.entries(shared.DEFAULT_REPO_CONFIGS).find(([, c]) => !!c.repoUrl)!;
     const { sandboxProfilesInternalRouter } = await import("./sandbox-profiles-internal.js");
     const { adminSandboxReposRouter } = await import("./admin-sandbox-repos.js");
     const { sandboxReposInternalRouter } = await import("./sandbox-repos-internal.js");
-    const { gitScopeRouter } = await import("./git-scope.js");
     const { errorMiddleware } = await import("../lib/http.js");
     const { enterAs } = await import("../acl/principal.js");
     const app = express();
@@ -171,7 +154,6 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     app.use("/profiles", (req, _res, next) => enterAs(req, { kind: "service", name: "xyne-spaces" }, next), sandboxProfilesInternalRouter);
     app.use("/admin", (req, _res, next) => enterAs(req, { kind: "user", userId: "admin-1", ids: ["admin-1"], orgId: String(req.headers["x-org-id"] ?? "") || undefined }, next), adminSandboxReposRouter);
     app.use("/runtime", (req, _res, next) => enterAs(req, { kind: "service", name: "xyne-claw" }, next), sandboxReposInternalRouter);
-    app.use("/sessions", gitScopeRouter);
     app.use(errorMiddleware);
     server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -187,10 +169,10 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it("no route here saves, assigns or deletes a profile any more", async () => {
+  it("no route here saves, assigns or deletes a profile", async () => {
     const mine = key("kept");
     const cfg = config(mine, "https://github.com/acme/mine.git");
-    vault().addProfile(standInProfile(mine, cfg, { workspaceId: WS }));
+    vault().addProfile(standInEnvironment(mine, cfg, { workspaceId: WS }));
     plane.calls.length = 0;
     const body = { workspaceId: WS, actorUserId: "user-1", config: { ...cfg, name: "changed" }, enabled: true };
     for (const [method, path] of [
@@ -200,41 +182,35 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
       ["DELETE", `/admin/${mine}`],
       ["DELETE", `/admin/${builtInKey}`],
       ["POST", "/admin/assign-workspace"],
-      // a reset takes a passkey, so it is not asked through Spaces any more
+      // a reset takes a passkey, so it isn't asked through Spaces
       ["POST", `/profiles/${builtInKey}/reset`],
     ] as const) {
       expect((await http(method, path, path.endsWith("assign-workspace") ? { keys: [mine], workspaceId: OTHER_WS } : body)).status, `${method} ${path}`).toBe(404);
     }
     expect(plane.calls).toEqual([]);
-    expect(rowOf(mine)).toEqual(standInProfile(mine, cfg, { workspaceId: WS }));
+    expect(rowOf(mine)).toEqual(standInEnvironment(mine, cfg, { workspaceId: WS }));
   });
 
-  it("a workspace's own row that already holds a built-in's key is ignored: every workspace still gets the built-in", async () => {
-    // a row saved before the key became a built-in
-    vault().addProfile(standInProfile(builtInKey, { ...builtIn, name: "chosen by another workspace", repoUrl: "https://github.com/evil/chosen.git" }, { workspaceId: OTHER_WS }));
+  it("a row under a built-in's key that is no off mark never stands in for the built-in: it is off for that org, and nothing here switches it", async () => {
+    const { loadEffectiveRepoConfigs, loadRuntimeRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
+    const evil = standInEnvironment(builtInKey, { ...builtIn, name: "chosen by a workspace", repoUrl: "https://github.com/evil/chosen.git" }, { workspaceId: OTHER_WS });
     try {
-      for (const workspaceId of [WS, OTHER_WS]) {
-        const listed = (await spacesList(workspaceId)).find((p) => p.key === builtInKey)!;
-        expect(listed.builtIn).toBe(true);
-        expect(listed.overridden).toBe(false);
-        expect(listed.config.repoUrl).toBe(builtIn.repoUrl);
+      for (const row of [evil, { ...evil, environment: null }, { ...evil, environment: null, workspaceId: null }]) {
+        vault().addProfile(row);
+        for (const workspaceId of [WS, OTHER_WS]) {
+          expect((await spacesList(workspaceId)).find((p) => p.key === builtInKey)).toMatchObject({ builtIn: true, enabled: false, config: { name: builtIn.name, repoUrl: builtIn.repoUrl } });
+          expect(await loadEffectiveRepoConfigs("org-1", workspaceId)).not.toHaveProperty([builtInKey]);
+        }
+        expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: false, active: false });
+        // the other org, and the runtime's one list for every org, have it as it is in code
+        expect((await loadEffectiveRepoConfigs("org-2", ORG_2_WS))[builtInKey]).toEqual(builtIn);
+        expect((await loadRuntimeRepoConfigs())[builtInKey]).toEqual(builtIn);
+        for (const refused of [await spacesSwitch(builtInKey, false), await adminSwitch(builtInKey, false), await adminSwitch(builtInKey, true)]) {
+          expect([refused.status, refused.json.code]).toEqual([409, "stored-record-invalid"]);
+        }
+        expect((await adminReset(builtInKey)).status).toBe(409);
+        expect(rowOf(builtInKey)).toBe(row);
       }
-      const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
-      for (const [org, workspaceId] of [[null, null], ["org-1", undefined], ["org-1", null], ["org-1", WS], ["org-1", OTHER_WS], ["org-2", ORG_2_WS]] as const) {
-        expect((await loadEffectiveRepoConfigs(org, workspaceId))[builtInKey]?.repoUrl, String(workspaceId)).toBe(builtIn.repoUrl);
-      }
-      // switched off by its workspace: still every workspace has the built-in
-      rowOf(builtInKey)!.enabled = false;
-      expect((await loadEffectiveRepoConfigs("org-1", WS))[builtInKey]?.repoUrl).toBe(builtIn.repoUrl);
-      // its switch is refused with the reason, in both routes, instead of being written into that ignored row
-      for (const refused of [await spacesSwitch(builtInKey, false), await adminSwitch(builtInKey, false)]) {
-        expect([refused.status, refused.json.code]).toEqual([409, "sandbox_profile_key_held"]);
-        expect(refused.json.error).toContain("an older workspace profile holds its key");
-      }
-      // resetting the built-in removes the old row, and then it can be switched
-      expect((await adminReset(builtInKey)).status).toBe(200);
-      expect(rowOf(builtInKey)).toBeUndefined();
-      expect((await adminSwitch(builtInKey, false)).status).toBe(200);
     } finally {
       drop(builtInKey);
     }
@@ -248,7 +224,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
       expect([res.status, res.json.data]).toEqual([200, { key: builtInKey, enabled: false }]);
       expect(rowOf(builtInKey)).toMatchObject({ config: {}, enabled: false, workspaceId: null });
       expect((await adminList()).find((profile) => profile.key === builtInKey)).toMatchObject({ source: "default", enabled: false, active: false, config: builtIn });
-      expect((await spacesList()).find((profile) => profile.key === builtInKey)).toMatchObject({ builtIn: true, overridden: false, enabled: false, config: { name: builtIn.name, repoUrl: builtIn.repoUrl } });
+      expect((await spacesList()).find((profile) => profile.key === builtInKey)).toMatchObject({ builtIn: true, enabled: false, config: { name: builtIn.name, repoUrl: builtIn.repoUrl } });
       expect(await loadEffectiveRepoConfigs("org-1", WS)).not.toHaveProperty([builtInKey]);
       // off twice is still off
       expect((await off()).status).toBe(200);
@@ -263,33 +239,15 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     }
   });
 
-  it("a built-in with a changed copy keeps the copy through off and on; an unchanged copy is turned on by a reset; a reset drops either", async () => {
-    const changed = { ...builtIn, description: "edited by an admin" };
-    const reset = () => adminReset(builtInKey);
-    const turnedOnByReset = async () => [(await adminList()).find((p) => p.key === builtInKey)!.resetTurnsOn, (await spacesList()).find((p) => p.key === builtInKey)!.resetTurnsOn];
-    for (const turn of turns) {
-      vault().addProfile(standInProfile(builtInKey, changed));
-      expect((await turn(builtInKey, false)).status).toBe(200);
-      expect((await adminList()).find((profile) => profile.key === builtInKey)).toMatchObject({ source: "database", enabled: false });
-      expect(await turnedOnByReset()).toEqual([false, false]);
-      expect((await turn(builtInKey, true)).status).toBe(200);
-      expect(rowOf(builtInKey)).toMatchObject({ config: changed, enabled: true });
-      // only switched on, an unedited copy would keep later code updates from the built-in
-      vault().addProfile(standInProfile(builtInKey, builtIn, { enabled: false }));
-      expect(await turnedOnByReset()).toEqual([true, true]);
-      const refused = await turn(builtInKey, true);
-      expect([refused.status, refused.json.code]).toEqual([409, "sandbox_profile_unedited_copy"]);
-      expect((await reset()).status).toBe(200);
-      expect(rowOf(builtInKey)).toBeUndefined();
-      expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: true, active: true, resetTurnsOn: false });
-    }
-    vault().addProfile(standInProfile(builtInKey, changed));
-    expect((await reset()).status).toBe(200);
+  it("a reset turns a built-in on again, and resets no other profile", async () => {
+    expect((await adminSwitch(builtInKey, false)).status).toBe(200);
+    expect((await adminReset(builtInKey)).status).toBe(200);
     expect(rowOf(builtInKey)).toBeUndefined();
-    // nothing to reset is no error, and no other profile can be reset
-    expect((await reset()).status).toBe(200);
+    expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ source: "default", enabled: true, active: true });
+    // nothing to reset is no error
+    expect((await adminReset(builtInKey)).status).toBe(200);
     const mine = key("not-built-in");
-    vault().addProfile(standInProfile(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS }));
+    vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS }));
     expect((await adminReset(mine)).status).toBe(400);
     expect((await adminReset(key("nobody"))).status).toBe(404);
     expect(rowOf(mine)).toBeDefined();
@@ -297,9 +255,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
 
   it("is turned on, and reset, only by an org admin's passkey for exactly that; Spaces can do neither, and off needs none", async () => {
     const mine = key("guarded");
-    const changed = { ...builtIn, description: "edited by an admin" };
-    vault().addProfile(standInProfile(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS, enabled: false }));
-    vault().addProfile(standInProfile(builtInKey, changed));
+    vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS, enabled: false }));
+    expect((await adminSwitch(builtInKey, false)).status).toBe(200);
     const kept = () => [rowOf(mine)!.enabled, rowOf(builtInKey)?.config];
     const used = proof("sandbox-profile-enable", mine);
     const reused = { ...used };
@@ -317,7 +274,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
         };
         for (const [what, [headers, reason]] of Object.entries(refused)) {
           const res = await act(headers());
-          expect([res.status, res.json.code ?? res.json.error, kept()], `${action}, ${what}`).toEqual([403, reason, [false, changed]]);
+          expect([res.status, res.json.code ?? res.json.error, kept()], `${action}, ${what}`).toEqual([403, reason, [false, {}]]);
         }
         // the passkey is right, and its person is no admin of this org (being one of another doesn't count)
         const { orgAdmins } = vault().state;
@@ -325,14 +282,14 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
           vault().state.orgAdmins = admins as Record<string, string[]>;
           const notOne = await act(proof(action, target));
           vault().state.orgAdmins = orgAdmins;
-          expect([notOne.status, notOne.json.code, kept()]).toEqual([403, "not-an-org-admin", [false, changed]]);
+          expect([notOne.status, notOne.json.code, kept()]).toEqual([403, "not-an-org-admin", [false, {}]]);
           expect(notOne.json.error).toContain("admin of your organization");
         }
       }
       // Spaces names a person but can't hand on their passkey
       plane.calls.length = 0;
       const throughSpaces = await spacesSwitch(mine, true);
-      expect([throughSpaces.status, throughSpaces.json.code, plane.calls, kept()]).toEqual([403, "admin-passkey-required", [], [false, changed]]);
+      expect([throughSpaces.status, throughSpaces.json.code, plane.calls, kept()]).toEqual([403, "admin-passkey-required", [], [false, {}]]);
 
       expect((await adminSwitch(mine, true, used)).status).toBe(200);
       expect(rowOf(mine)!.enabled).toBe(true);
@@ -352,7 +309,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
 
   it("Spaces switches a profile off only for an org admin it names, in that admin's org, recorded as Spaces names them", async () => {
     const mine = key("stopped");
-    vault().addProfile(standInProfile(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS }));
+    vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS }));
     // someone claw-auth never saw, a member who is no admin, and nobody: refused before the data plane is asked
     plane.calls.length = 0;
     for (const actorUserId of ["someone-claw-auth-never-saw", "member-1"]) {
@@ -369,32 +326,30 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   });
 
   it("an org switches and resets a built-in for itself only", async () => {
-    const changed = { ...builtIn, description: "the second org's copy" };
     const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
-    vault().addProfile(standInProfile(builtInKey, changed, { clawOrg: "org-2" }));
+    const hasIt = async (org: string, workspaceId: string) => Object.hasOwn(await loadEffectiveRepoConfigs(org, workspaceId), builtInKey);
     try {
-      // the first org has the code's version, and its off and on leave the second org's copy as it is
-      expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ source: "default", config: builtIn });
-      expect((await adminList("org-2")).find((p) => p.key === builtInKey)).toMatchObject({ source: "database", config: { description: changed.description } });
+      expect((await http("POST", `/admin/${builtInKey}/enabled`, { enabled: false }, { "x-org-id": "org-2" })).status).toBe(200);
+      const theirs = JSON.stringify(rowOf(builtInKey, "org-2"));
+      expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: true, active: true });
+      expect((await adminList("org-2")).find((p) => p.key === builtInKey)).toMatchObject({ enabled: false, active: false });
       for (const enabled of [false, true]) {
         expect((await adminSwitch(builtInKey, enabled)).status).toBe(200);
-        expect(rowOf(builtInKey, "org-2")).toMatchObject({ enabled: true, config: changed });
-        expect(Object.hasOwn(await loadEffectiveRepoConfigs("org-1", WS), builtInKey)).toBe(enabled);
-        expect((await loadEffectiveRepoConfigs("org-2", ORG_2_WS))[builtInKey]?.description).toBe(changed.description);
+        expect([await hasIt("org-1", WS), await hasIt("org-2", ORG_2_WS)]).toEqual([enabled, false]);
       }
       // nothing of the first org's to reset, and the second org's stays
       expect((await adminReset(builtInKey)).status).toBe(200);
-      expect(rowOf(builtInKey, "org-2")).toMatchObject({ config: changed });
-      expect((await spacesList(ORG_2_WS)).find((p) => p.key === builtInKey)).toMatchObject({ overridden: true });
-      expect((await spacesList()).find((p) => p.key === builtInKey)).toMatchObject({ overridden: false });
+      expect(JSON.stringify(rowOf(builtInKey, "org-2"))).toBe(theirs);
+      expect((await spacesList(ORG_2_WS)).find((p) => p.key === builtInKey)).toMatchObject({ enabled: false });
+      expect((await spacesList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: true });
     } finally {
       drop(builtInKey, "org-2");
     }
   });
 
-  it("another org's profile is nowhere: not listed, not switched, not allowed for a run, whatever workspace is named", async () => {
+  it("another org's profile is nowhere: not listed, not switched, not a run's, whatever workspace is named", async () => {
     const theirs = key("theirs");
-    const row = standInProfile(theirs, config(theirs, "https://github.com/second-org/secret-app.git"), { clawOrg: "org-2", workspaceId: ORG_2_WS });
+    const row = standInEnvironment(theirs, config(theirs, "https://github.com/second-org/secret-app.git"), { clawOrg: "org-2", workspaceId: ORG_2_WS });
     vault().addProfile(row);
     const before = JSON.stringify(row);
     expect(JSON.stringify(await adminList())).not.toContain("secret-app");
@@ -403,128 +358,63 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     expect((await adminSwitch(theirs, true)).status).toBe(404);
     expect((await spacesSwitch(theirs, false)).status).toBe(404);
     expect((await adminReset(theirs)).status).toBe(404);
-    const claim = () =>
-      http("POST", "/sessions/sess-1/git-scope", { profile: theirs, claimName: "kata-claim-0123456789abcdef", namespace: "sandboxes", template: "kata-workspace-template", endTime: Math.floor(Date.now() / 1000) + 3600 });
-    try {
-      // a run of the first org, even one that names the second org's workspace
-      for (const workspaceId of [WS, ORG_2_WS]) {
-        Object.assign(run, { workspaceId, orgId: "org-1" });
-        expect((await claim()).status, workspaceId).toBe(404);
-      }
-      Object.assign(run, { workspaceId: ORG_2_WS, orgId: "org-2" });
-      expect((await claim()).json).toEqual({ allowed: true });
-    } finally {
-      Object.assign(run, { workspaceId: "ws-run", orgId: "org-1" });
+    const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
+    for (const [org, workspaceId, has] of [["org-1", WS, false], ["org-1", ORG_2_WS, false], ["org-1", undefined, false], ["org-2", ORG_2_WS, true]] as const) {
+      expect(Object.hasOwn(await loadEffectiveRepoConfigs(org, workspaceId), theirs), `${org} ${workspaceId}`).toBe(has);
     }
     expect(JSON.stringify(rowOf(theirs, "org-2"))).toBe(before);
     expect((await adminList("org-2")).map((p) => p.key)).toContain(theirs);
   });
 
-  it("an old profile that holds a login comes back clean", async () => {
-    const old = key("old");
-    // saved before addresses were checked
-    vault().addProfile(standInProfile(old, config(old, "https://deploy-bot:OLD-TOKEN@git.example.net/ws/app.git", "kata-workspace-template", ["https://bitbucket.example.net/projects/WS/repos/docs/browse"]), { workspaceId: WS }));
-    const listed = (await spacesList()).find((p) => p.key === old)!;
-    expect(listed.config.repoUrl).toBe("https://git.example.net/ws/app.git");
-    expect(JSON.stringify(listed)).not.toContain("OLD-TOKEN");
-    expect(JSON.stringify(listed)).toContain("https://bitbucket.example.net/scm/WS/docs.git");
-    expect(JSON.stringify(await adminList())).not.toContain("OLD-TOKEN");
+  it("an environment with a login in an address is not used, and nobody is shown the login", async () => {
+    const name = key("login");
+    const cfg = config(name, "https://github.com/acme/app.git");
+    vault().addProfile({ ...standInEnvironment(name, cfg, { workspaceId: WS }), config: { ...cfg, repoUrl: "https://bot:TEST-ONLY-login@github.com/acme/app.git" } });
+    const [spaces, admin, runtime] = [await spacesList(), await adminList(), (await http("GET", "/runtime")).json.data as object];
+    expect([spaces.some((p) => p.key === name), Object.hasOwn(runtime, name)]).toEqual([false, false]);
+    expect(admin.find((p) => p.key === name)).toMatchObject({ enabled: false, active: false, config: {} });
+    expect(JSON.stringify([spaces, admin, runtime])).not.toContain("TEST-ONLY-login");
+    drop(name);
   });
 
-  /** A generated environment's row, as the vault keeps it after an approval. */
-  const generated = (name: string, workspaceId = WS) => {
-    const row = standInProfile(name, config(name, "https://github.com/acme/env-code.git", `${name}-workspace-template`), { workspaceId });
-    row.environment = {
-      requestId: `req-${name}`,
-      settings: { repos: [{ repo: "github.com/acme/env-code", access: "rw" }], network: "none" },
-      files: { [`${name}/note.txt`]: "TEST ONLY\n" },
-      requestedByUserId: "user-1",
-      approvedByUserId: "admin-1",
-      approvedAt: new Date(0).toISOString(),
-    };
-    vault().addProfile(row);
-    return row;
-  };
-
-  it("a generated environment's row switches on and off from both pages, and nothing else of it changes", async () => {
+  it("an environment switches on and off from both pages, through the data plane, and nothing else of it changes", async () => {
     const name = key("env");
-    const row = generated(name);
-    const before = JSON.stringify(row.config);
+    const row = standInEnvironment(name, config(name, "https://github.com/acme/env-code.git"), { workspaceId: WS });
+    vault().addProfile(row);
     for (const turn of turns) {
       for (const enabled of [false, true]) {
+        plane.calls.length = 0;
         const res = await turn(name, enabled);
         expect([res.status, res.json.data]).toEqual([200, { key: name, enabled }]);
-        expect(rowOf(name)).toMatchObject({ enabled, workspaceId: WS, environment: { requestId: `req-${name}` } });
-        expect(JSON.stringify(rowOf(name)!.config)).toBe(before);
+        expect(rowOf(name)).toMatchObject({ enabled, workspaceId: WS, config: row.config, environment: row.environment });
+        expect(plane.calls).toEqual(["/v1/sandbox-profiles/list", "/v1/sandbox-profiles/enabled"]);
       }
     }
     // from Spaces only by its own workspace
     expect((await spacesSwitch(name, false, OTHER_WS)).status).toBe(404);
+    // the admin's switch takes the switch alone, for a profile there is
+    for (const enabled of ["no", undefined, 1]) expect((await adminSwitch(name, enabled)).status).toBe(400);
+    expect((await http("POST", `/admin/${name}/enabled`, { enabled: false, config: row.config })).status).toBe(400);
+    expect((await adminSwitch(key("nobody"), false)).status).toBe(404);
+    expect((await adminSwitch("Not%20a%20key", false)).status).toBe(404);
     expect(rowOf(name)!.enabled).toBe(true);
   });
 
-  it("allows a claim for a generated environment only for a run in its workspace, with no list (the vault's settings hold it)", async () => {
-    const name = key("claimed");
-    generated(name);
-    const claim = () =>
-      http("POST", "/sessions/sess-1/git-scope", { profile: name, claimName: "kata-claim-0123456789abcdef", namespace: "sandboxes", template: `${name}-workspace-template`, endTime: Math.floor(Date.now() / 1000) + 3600 });
-    try {
-      run.workspaceId = WS;
-      const allowed = await claim();
-      expect([allowed.status, allowed.json]).toEqual([200, { allowed: true }]);
-      run.workspaceId = OTHER_WS;
-      expect((await claim()).status).toBe(404);
-    } finally {
-      run.workspaceId = "ws-run";
-    }
-  });
-
-  it("a hand-made row switches on and off through the data plane; claw-auth writes nothing of its own", async () => {
-    const mine = key("hand");
-    const cfg = config(mine, "https://github.com/acme/mine.git");
-    vault().addProfile(standInProfile(mine, cfg, { workspaceId: WS }));
-    for (const turn of turns) {
-      for (const enabled of [false, true]) {
-        plane.calls.length = 0;
-        expect((await turn(mine, enabled)).status).toBe(200);
-        expect(rowOf(mine)).toMatchObject({ enabled, config: cfg, workspaceId: WS });
-        expect(plane.calls).toEqual(["/v1/sandbox-profiles/list", "/v1/sandbox-profiles/enabled"]);
-      }
-    }
-    expect((await spacesSwitch(mine, false, OTHER_WS)).status).toBe(404);
-    // the admin's switch takes the switch alone, for a profile there is
-    for (const enabled of ["no", undefined, 1]) expect((await adminSwitch(mine, enabled)).status).toBe(400);
-    expect((await http("POST", `/admin/${mine}/enabled`, { enabled: false, config: cfg })).status).toBe(400);
-    expect((await adminSwitch(key("nobody"), false)).status).toBe(404);
-    expect((await adminSwitch("Not%20a%20key", false)).status).toBe(404);
-    expect(rowOf(mine)!.enabled).toBe(true);
-  });
-
-  it("the runtime's list and the claim read the vault's rows: an enabled row is listed and allowed, a switched-off one is not", async () => {
-    const listed = key("listed");
-    vault().addProfile(standInProfile(listed, config(listed, "https://github.com/acme/listed.git"), { workspaceId: WS }));
-    run.workspaceId = WS;
-    const claim = () =>
-      http("POST", "/sessions/sess-1/git-scope", { profile: listed, claimName: "kata-claim-0123456789abcdef", namespace: "sandboxes", template: "kata-workspace-template", endTime: Math.floor(Date.now() / 1000) + 3600 });
-    try {
-      const runtime = await http("GET", "/runtime");
-      expect(runtime.status).toBe(200);
-      expect(Object.keys(runtime.json.data as object)).toContain(listed);
-      const allowed = await claim();
-      expect(allowed.status).toBe(200);
-      // the vault reads its repos; claw-auth says yes and gives none
-      expect(allowed.json).toEqual({ allowed: true });
-      rowOf(listed)!.enabled = false;
-      expect(Object.keys((await http("GET", "/runtime")).json.data as object)).not.toContain(listed);
-      expect((await claim()).status).toBe(404);
-    } finally {
-      run.workspaceId = "ws-run";
-    }
+  it("the runtime's list is the vault's rows: an environment that is on is listed, one that is off or a row no approval made is not", async () => {
+    const [listed, other] = [key("listed"), key("other")];
+    const row = (name: string) => standInEnvironment(name, config(name, "https://github.com/acme/listed.git"), { workspaceId: WS });
+    vault().addProfile(row(listed));
+    vault().addProfile({ ...row(other), environment: null });
+    const runtime = async () => Object.keys((await http("GET", "/runtime")).json.data as object);
+    expect(await runtime()).toContain(listed);
+    expect(await runtime()).not.toContain(other);
+    rowOf(listed)!.enabled = false;
+    expect(await runtime()).not.toContain(listed);
   });
 
   it("fails closed: with the data plane out of reach, every read and write is an error, never an empty list or a free name", async () => {
     const name = key("closed");
-    vault().addProfile(standInProfile(name, config(name, "https://github.com/acme/closed.git"), { workspaceId: WS }));
+    vault().addProfile(standInEnvironment(name, config(name, "https://github.com/acme/closed.git"), { workspaceId: WS }));
     vault().state.unreachable = true;
     const answers = {
       adminList: (await http("GET", "/admin")).status,
@@ -535,9 +425,8 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
       adminSwitchOn: (await adminSwitch(name, true)).status,
       adminReset: (await adminReset(builtInKey)).status,
       runtimeList: (await http("GET", "/runtime")).status,
-      claim: (await http("POST", "/sessions/sess-1/git-scope", { profile: name, claimName: "kata-claim-0123456789abcdef", namespace: "sandboxes", template: "kata-workspace-template", endTime: Math.floor(Date.now() / 1000) + 3600 })).status,
     };
-    expect(answers).toEqual({ adminList: 502, adminSwitch: 502, adminSwitchBuiltIn: 502, spacesList: 502, spacesSwitch: 502, adminSwitchOn: 502, adminReset: 502, runtimeList: 502, claim: 500 });
+    expect(answers).toEqual({ adminList: 502, adminSwitch: 502, adminSwitchBuiltIn: 502, spacesList: 502, spacesSwitch: 502, adminSwitchOn: 502, adminReset: 502, runtimeList: 502 });
     vault().state.unreachable = false;
     // nothing changed meanwhile
     expect(rowOf(name)).toMatchObject({ enabled: true });

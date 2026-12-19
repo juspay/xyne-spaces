@@ -1023,8 +1023,8 @@ const ApprovedSettings = z.object({
 
 /**
  * One sandbox profile row as the data plane lists it (the vault's summary, sandbox_profiles.rs `summary`), with the Claw
- * org it belongs to: a built-in's override, a hand-made profile, or a generated environment (`generated`; its config is what its approval
- * sent). Never a file and never a token.
+ * org it belongs to: a generated environment (`generated`; its config is what its approval sent, with the approved
+ * changes since) or a built-in's off mark. Never a file and never a token.
  */
 export const SandboxProfileListing = z
   .object({
@@ -1053,7 +1053,7 @@ export const SandboxProfileListing = z
   });
 export type SandboxProfileListing = z.infer<typeof SandboxProfileListing>;
 
-/** A row that no longer checks in the vault: only its org and key are listed, and no claim gets a bundle for it. */
+/** A row that doesn't check in the vault: only its org and key are listed, and no claim gets a bundle for it. */
 const InvalidProfileListing = z.strictObject({ clawOrg: ClawOrgId, key: z.string().min(1).max(64), recordInvalid: z.literal(true) });
 export type InvalidProfileListing = z.infer<typeof InvalidProfileListing>;
 
@@ -1081,17 +1081,17 @@ export async function listSandboxProfiles(): Promise<Array<SandboxProfileListing
 
 /**
  * A change of an existing profile approved (sandbox-env/profile-edit), the body flat as the data plane takes it: `{ actor,
- * passkey, requestId, key, baseHash, config, workspaceId?, requestedBy, orgTokens? }` (any other member is refused
+ * passkey, requestId, key, baseHash, config, requestedBy, orgTokens? }` (any other member is refused
  * there). The data plane checks the admin's passkey for `sandbox-profile-edit` on `<requestId>:<sha256 of the canonical
  * edit>` and refuses an approver who is `requestedBy` (403 self-approval). The vault works out what the edit changes
  * from its own row, and refuses a row that changed since `baseHash` (409 profile-changed) and every change that needs a
  * new environment (400). It is the only way a profile's config ever changes.
  */
 export async function editSandboxProfile(input: { actor: SandboxActor; passkey: AdminPasskeyProof; requestId: string } & SandboxProfileEdit): Promise<void> {
-  const { actor, passkey, requestId, key, baseHash, config, workspaceId, requestedBy, orgTokens } = input;
+  const { actor, passkey, requestId, key, baseHash, config, requestedBy, orgTokens } = input;
   await call(
     "/v1/sandbox-env/profile-edit",
-    { actor, passkey, requestId, key, baseHash, config, ...(workspaceId === undefined ? {} : { workspaceId }), requestedBy, ...(orgTokens && Object.keys(orgTokens).length > 0 ? { orgTokens } : {}) },
+    { actor, passkey, requestId, key, baseHash, config, requestedBy, ...(orgTokens && Object.keys(orgTokens).length > 0 ? { orgTokens } : {}) },
     Dropped,
     sandboxActorHeaders(actor),
   );

@@ -75,8 +75,8 @@ interface LiveRow {
   key: string;
   config: unknown;
   enabled: boolean;
-  workspaceId: string | null;
-  approvedRequestId: string | null;
+  workspaceId: string;
+  approvedRequestId: string;
   approvedConfig?: unknown;
   filesFingerprint: string;
   createdByUserId: string;
@@ -207,7 +207,7 @@ function memoryStore() {
       },
       vaultProfiles: async () => {
         askVault();
-        return { rows: ours(live).map((row) => ({ ...row, approvedConfig: row.approvedConfig ?? null, createdAt: at, updatedAt: at, generated: row.approvedRequestId !== null, invalid: false, offMark: false })), environments: [], stored: new Map(ours(live).map((row) => [row.key, row.config as Record<string, unknown>])) };
+        return { rows: ours(live).map((row) => ({ ...row, approvedConfig: row.approvedConfig ?? null, createdAt: at, updatedAt: at, generated: true, invalid: false, offMark: false })), environments: [], stored: new Map(ours(live).map((row) => [row.key, row.config as Record<string, unknown>])) };
       },
       orgTokens: async () => {
         askVault();
@@ -542,13 +542,13 @@ describe("the security rules of a request", () => {
   beforeEach(() => {
     db = memoryStore();
   });
-  const liveRow = (key: string, template: string, workspaceId: string | null = "ws_other", orgId = ORG): LiveRow => ({
-    orgId,
+  const liveRow = (key: string, template: string): LiveRow => ({
+    orgId: ORG,
     key,
     config: { slug: `${key}-setup`, name: key, template, repoUrl: "https://github.com/other-org/other.git", steps: [] },
     enabled: true,
-    workspaceId,
-    approvedRequestId: null,
+    workspaceId: "ws_other",
+    approvedRequestId: `req-${key}`,
     filesFingerprint: "",
     createdByUserId: "someone",
     updatedByUserId: "someone",
@@ -563,7 +563,7 @@ describe("the security rules of a request", () => {
     db.live.push(liveRow("their-profile", "acme-web-workspace-template"));
     await expect(submitRequest(db.store, PLATFORM, "asker", testSettings())).rejects.toThrow("the template of an existing environment");
     db.live.length = 0;
-    db.live.push(liveRow("their-copy", "acme-web-workspace-template-b", null));
+    db.live.push(liveRow("their-copy", "acme-web-workspace-template-b"));
     await expect(submitRequest(db.store, PLATFORM, "asker", testSettings())).rejects.toThrow("or a copy of it");
     expect(db.requests).toEqual([]);
   });
@@ -584,12 +584,11 @@ describe("the security rules of a request", () => {
     expect(db.live).toHaveLength(1);
   });
 
-  it("an approved environment is the record for its own template, so its list can be signed", async () => {
+  it("an approved environment is the record for its own template, so a change of it passes the template rule", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
     const record = templateDiskRecordFromRows(ORG, db.live, {});
     expect(Object.keys(record)).toEqual(["acme-web (approved request)"]);
-    // what the signer runs for a run on this profile
     expect(templateRuleProblem(record, db.live[0]!.config as never, "acme-web")).toBeNull();
   });
 
@@ -608,8 +607,8 @@ describe("the security rules of a request", () => {
     await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
     const row = db.live[0]!;
     const { auxRepos: _dropped, ...smaller } = row.config as Record<string, unknown>;
-    // the check of a change, with the row it would replace left out (profile-edits.ts)
-    const save = parseRepoSetupConfigForSave(smaller, "acme-web", templateDiskRecordFromRows(ORG, db.live, {}, "acme-web"));
+    // the check of a change (profile-edits.ts)
+    const save = parseRepoSetupConfigForSave(smaller, "acme-web", templateDiskRecordFromRows(ORG, db.live, {}));
     expect(save).toMatchObject({ ok: false });
     expect(save.ok ? "" : save.error).toContain("github.com/acme-org/shared-lib");
   });
@@ -625,8 +624,6 @@ describe("the security rules of a request", () => {
     const foreign = { ...row, approvedConfig: { ...(row.approvedConfig as object), template: "lotus-workspace-template" } };
     expect(templateDiskRecordFromRows(ORG, [foreign], {})).toEqual({});
     expect(templateDiskRecordFromRows(ORG, [{ ...row, approvedConfig: null }], {})).toEqual({});
-    // a workspace's own row that no approval wrote is still never part of the record
-    expect(templateDiskRecordFromRows(ORG, [liveRow("mine", "acme-web-workspace-template", "ws_1")], {})).toEqual({});
   });
 
   it("refuses a secret in the build commands or a boot step, without repeating it", async () => {
@@ -719,7 +716,7 @@ describe("an approval through the data plane", () => {
 
   it("does not ask the data plane when the name was taken meanwhile", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
-    db.live.push({ orgId: ORG, key: "acme-web", config: {}, enabled: true, workspaceId: "ws_other", createdByUserId: "x", updatedByUserId: "x", approvedRequestId: null } as never);
+    db.live.push({ orgId: ORG, key: "acme-web", config: {}, enabled: true, workspaceId: "ws_other", createdByUserId: "x", updatedByUserId: "x", approvedRequestId: "req-x" } as never);
     await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane))).rejects.toThrow();
     expect(dp.calls).toEqual([]);
   });

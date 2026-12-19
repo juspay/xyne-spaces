@@ -44,14 +44,12 @@ const STORED = {
   defaultBranch: 'main',
   workDir: '/workspace/web',
   sessionTimeoutMs: 3_600_000,
-  // an old row: an empty folder stays as it is, or the change would touch a step nobody changed
+  // an empty folder stays as it is, or the change would touch a step nobody changed
   steps: [{ type: 'run' as const, label: 'start', cmd: 'make up', cwd: '' }],
 };
 
 const profile = (over: Partial<SandboxProfileToEdit> = {}): SandboxProfileToEdit => ({
   key: 'acme-web',
-  generated: false,
-  workspaceId: 'ws-1',
   baseHash: 'a'.repeat(64),
   stored: STORED,
   config: STORED,
@@ -66,7 +64,6 @@ const form = (over: Partial<SandboxProfileForm> = {}): SandboxProfileForm => ({
   idleTimeoutMs: undefined,
   steps: STORED.steps,
   addRepos: [],
-  workspaceId: '',
   ...over,
 });
 
@@ -135,14 +132,6 @@ describe('what the form sends of a changed profile', () => {
       { type: 'devserver', name: 'web', cmd: 'make web', cwd: '/workspace/web' },
     ]);
   });
-
-  it('names a workspace only for a profile that has none', () => {
-    const typed = form({ workspaceId: 'ws-2' });
-    expect(sandboxProfileChanges(profile(), typed)).toEqual({});
-    expect(sandboxProfileChanges(profile({ workspaceId: null }), typed)).toEqual({
-      workspaceId: 'ws-2',
-    });
-  });
 });
 
 describe('sending a change', () => {
@@ -155,11 +144,11 @@ describe('sending a change', () => {
   it('signs the whole profile after the change, made of the stored one, and sends only what changed', async () => {
     choices();
     // what the form does not show is signed and stays too: here the record of an environment's request
-    const stored = { ...STORED, approvedRequest: { fields: {}, files: [] }, workspaceId: 'ws-1' };
+    const stored = { ...STORED, approvedRequest: { fields: {}, files: [] } };
     const baseHash = await sandboxProfileConfigHash(stored);
     const opened = profile({ baseHash, stored });
     await submitSandboxProfileEdit('u1', opened, { name: 'Acme', sessionTimeoutMs: null });
-    const { sessionTimeoutMs: _gone, workspaceId: _row, ...kept } = stored;
+    const { sessionTimeoutMs: _gone, ...kept } = stored;
     const hash = await profileEditAskHash({
       key: 'acme-web',
       baseHash,
@@ -184,21 +173,15 @@ describe('sending a change', () => {
     ]);
   });
 
-  it('signs an added repository, the first token of its org and a workspace with it', async () => {
+  it('signs an added repository and the first token of its org', async () => {
     choices([{ org: ORG, state: 'missing' }]);
     const addRepos = [{ url: 'https://github.com/acme/docs.git', branch: 'main' }];
     const baseHash = await sandboxProfileConfigHash(STORED);
     const token = `github_pat_${'TESTONLY'.repeat(4)}`;
-    await submitSandboxProfileEdit(
-      'u1',
-      profile({ baseHash }),
-      { addRepos, workspaceId: 'ws-2' },
-      { [ORG]: token },
-    );
+    await submitSandboxProfileEdit('u1', profile({ baseHash }), { addRepos }, { [ORG]: token });
     const hash = await profileEditAskHash({
       key: 'acme-web',
       baseHash,
-      workspaceId: 'ws-2',
       config: {
         ...STORED,
         auxRepos: [
@@ -215,7 +198,7 @@ describe('sending a change', () => {
     expect(calls[0]?.body).toEqual({ repos: [addRepos[0]!.url], forEdit: true });
     expect(calls[1]?.body).toEqual({
       baseHash,
-      changes: { addRepos, workspaceId: 'ws-2' },
+      changes: { addRepos },
       requestId: 'r1',
       ask: { hash, deviceSignature: 'TEST-ONLY-ask' },
       orgTokens: [{ org: ORG, box: 'TEST-ONLY-box', deviceSignature: 'TEST-ONLY-signature' }],
@@ -278,7 +261,7 @@ describe('approving a change of a profile', () => {
   it.each<[string, (proposal: SandboxProfileEdit) => object]>([
     ['another command', p => ({ edit: { ...p, config: { ...p.config, steps: [] } } })],
     ['another profile', p => ({ edit: { ...p, key: 'other' } })],
-    ['a workspace nobody saw', p => ({ edit: { ...p, workspaceId: 'ws-9' } })],
+    ['a workspace, which no change has', p => ({ edit: { ...p, workspaceId: 'ws-9' } })],
     [
       'a git token nobody saw',
       p => ({ edit: { ...p, orgTokens: { 'github.com/acme': '0'.repeat(64) } } }),

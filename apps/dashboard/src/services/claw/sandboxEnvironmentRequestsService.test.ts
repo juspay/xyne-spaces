@@ -736,7 +736,7 @@ describe('sandbox environment requests in the dashboard service', () => {
           { config: BEFORE, orgTokens: undefined },
           { orgTokens: {}, orgs: [] },
         ),
-        'a workspace, for a profile that has one': otherEdit({ workspaceId: 'ws-2' }),
+        'a workspace': otherEdit({ workspaceId: 'ws-2' }),
         'the kind of an environment': shownEdit({
           kind: 'environment',
           preview: shownRequest().preview,
@@ -785,13 +785,6 @@ describe('sandbox environment requests in the dashboard service', () => {
     const target = (edit: SandboxProfileEdit): Promise<string> =>
       sandboxProfileEditTarget('req-test-only-1', edit);
     await approves(shownEdit(), { edit: EDIT }, ['sandbox-profile-edit', await target(EDIT)]);
-    // a profile that belonged to no workspace gets one, and nothing else changes
-    const { orgTokens: _t, ...owned } = { ...EDIT, config: BEFORE, workspaceId: 'ws-1' };
-    await approves(
-      shownEdit({ orgTokens: {}, orgs: [] }, { proposal: owned, workspaceId: null }),
-      { edit: owned },
-      ['sandbox-profile-edit', await target(owned)],
-    );
   });
 
   it('finishes a request that was approved already, with no passkey', async () => {

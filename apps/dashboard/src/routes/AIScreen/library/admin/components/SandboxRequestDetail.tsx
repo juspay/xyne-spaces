@@ -403,7 +403,7 @@ const FIELD_TEXT: Record<string, string> = {
   auxRepos: 'Repositories',
 };
 
-/** A repository of a profile in one line; one that is not exactly that (an old entry, an odd member) as JSON. */
+/** A repository of a profile in one line; one that is not exactly that (an odd member) as JSON. */
 function listedRepoText(entry: unknown): string {
   if (!isRecord(entry)) return JSON.stringify(entry);
   const { name, url, defaultBranch, workDir, ...other } = entry;
@@ -491,9 +491,8 @@ function ProfileEdit({
     );
   }
   const { before, after } = profiles;
-  const { proposal } = edit;
+  const { workspaceId } = edit;
   const changes = profileChanges(before, after);
-  const workspaceId = proposal.workspaceId ?? edit.workspaceId;
   const steps = Array.isArray(after['steps']) ? (after['steps'] as unknown[]) : [];
   // a step the profile has already is not checked again, unless it isn't sure that it has it
   const isBrought = isStored ? isBroughtStep(before['steps']) : (): boolean => true;
@@ -515,11 +514,6 @@ function ProfileEdit({
       {changes.map(change => (
         <Change key={change.field} change={change} />
       ))}
-      {proposal.workspaceId !== undefined && (
-        <span className='text-xs text-foreground'>
-          The profile belongs to no workspace now. After approval it belongs to this one, for good:
-        </span>
-      )}
       {workspaceId && <Workspace id={visible(workspaceId)} warnings={warnings} />}
       <GitOrgs
         orgs={shownOrgs(addedRepoUrls(before, after), detail)}
@@ -530,9 +524,8 @@ function ProfileEdit({
       {!isStored && (
         <Notice title='The values under "Now" are not exactly the stored profile'>
           <span className='text-xs text-muted-foreground'>
-            That is so when an old address in it still holds a login, which the change removes. It
-            can also mean that something else changes than what is shown above. Read all of it: this
-            is the whole profile after approval.
+            Something else can change than what is shown above. Read all of it: this is the whole
+            profile after approval.
           </span>
           <pre className={code}>{JSON.stringify(visible(after), null, 2)}</pre>
         </Notice>

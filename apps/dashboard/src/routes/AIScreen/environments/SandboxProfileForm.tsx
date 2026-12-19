@@ -3,9 +3,9 @@
  * Human explanation of this file :
  *
  * the form that asks for a change of an existing sandbox profile (org admins only). It sends only what can change
- * without new machine files: the name, the description, the timeouts, the boot steps, repositories to add, and a
- * workspace for a profile that has none. Nothing is changed here: another admin of the org approves the request, with
- * the values before and after in front of them. Everything else of a profile needs a new environment; a built-in profile
+ * without new machine files: the name, the description, the timeouts, the boot steps, and repositories to add.
+ * Nothing is changed here: another admin of the org approves the request, with the values before and after in front of
+ * them. Everything else of a profile needs a new environment; a built-in profile
  * changes in code. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
  */
 import { useState, type ReactElement, type ReactNode } from 'react';
@@ -479,7 +479,6 @@ const FIELD_LABELS: Array<[RegExp, string]> = [
   [/^(?:changes\.)?description: /, 'Description: '],
   [/^(?:changes\.)?sessionTimeoutMs: /, 'Session: '],
   [/^(?:changes\.)?idleTimeoutMs: /, 'Idle: '],
-  [/^(?:changes\.)?workspaceId: /, 'Workspace: '],
 ];
 
 /** claw-auth's answer with the form's own names for the fields. */
@@ -511,7 +510,6 @@ function EditForm({
     idleTimeoutMs: config.idleTimeoutMs,
     steps: config.steps,
     addRepos: [],
-    workspaceId: '',
   }));
   const [problems, setProblems] = useState<string[]>([]);
   // git org tokens as typed, by org: only here, and each is encrypted before it is sent
@@ -623,18 +621,6 @@ function EditForm({
                 rows={3}
               />
             </Row>
-            {profile.workspaceId === null && (
-              <Row
-                label='Workspace'
-                hint='This profile belongs to no workspace. Give the id of the one whose runs may use it; it cannot be changed later. Leave it empty to keep it as it is.'
-              >
-                <Text
-                  mono
-                  value={form.workspaceId}
-                  onChange={workspaceId => patch({ workspaceId })}
-                />
-              </Row>
-            )}
           </Section>
 
           <Section title='Lifetime' hint='Minutes. Empty uses the platform default.'>

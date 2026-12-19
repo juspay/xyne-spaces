@@ -21,9 +21,9 @@ import { Router } from "express";
 import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
 import { asyncHandler, badRequest, notFound, ok } from "../lib/http.js";
 import { requireRequester, requireSessionOrg } from "../middleware/agent-acl.js";
-import { loadProfiles, resetProfile, type ProfileRow } from "../lib/sandbox-profile-store.js";
+import { loadProfiles, resetProfile, setProfileEnabled, type ProfileRow } from "../lib/sandbox-profile-store.js";
 import { adminPasskeyActor } from "../lib/admin-passkey.js";
-import { SANDBOX_REPO_KEY_PATTERN, effectiveRepoConfigsFromRows, resetTurnsOn, switchProfile, withCleanAddresses } from "../lib/sandbox-repo-configs.js";
+import { SANDBOX_REPO_KEY_PATTERN, effectiveRepoConfigsFromRows } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { guard } from "../acl/guard.js";
@@ -50,10 +50,7 @@ adminSandboxReposRouter.get(
         hasDefault: key in DEFAULT_REPO_CONFIGS,
         enabled: row ? row.enabled : true,
         active: key in effective,
-        // the page asks for the passkey of a reset then, not of "on"
-        resetTurnsOn: resetTurnsOn(key, row),
-        // without a login an old address was saved with
-        config: row ? withCleanAddresses(row.config as Record<string, unknown>) : DEFAULT_REPO_CONFIGS[key],
+        config: row ? row.config : DEFAULT_REPO_CONFIGS[key],
         updatedAt: row?.updatedAt ?? null,
         updatedByUserId: row?.updatedByUserId ?? null,
         workspaceId: row?.workspaceId ?? null,
@@ -84,8 +81,8 @@ adminSandboxReposRouter.post(
     const orgId = requireSessionOrg(req);
     const row = await profileRow(orgId, key);
     const switched = enabled
-      ? await switchProfile({ ...(await adminPasskeyActor(req)), key, enabled, row })
-      : await switchProfile({ actor: { org: orgId, user: requesterId }, key, enabled, row });
+      ? await setProfileEnabled({ ...(await adminPasskeyActor(req)), key, enabled })
+      : await setProfileEnabled({ actor: { org: orgId, user: requesterId }, key, enabled });
     log.info(`[admin-sandbox-repos] ${requesterId} switched "${key}" ${enabled ? "on" : "off"}`);
     void writeAuditLog({
       actorUserId: requesterId,
