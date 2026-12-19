@@ -15,8 +15,8 @@
  *    gets the identical machinery a chat turn gets: answer-so-far persisted on a
  *    ~1s debounce, tool invocations merged under an advisory lock, the terminal
  *    write guarded by a Redis SETNX, and every event republished on the live
- *    bus. Those handlers already read `assistantMessageId` from the query string
- *    because a callback may land on a pod that never held the SSE — a dispatch
+ *    bus. Those handlers take the placeholder from the run bound to the stream
+ *    (lib/callback-binding.ts) because a callback may land on a pod that never held the SSE — a dispatch
  *    with no SSE consumer at all is just the limiting case of that.
  *
  *  - **Resync needs no client state.** The conversation id is a pure function of
@@ -42,6 +42,8 @@ import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
+import { bindRun } from "../lib/callback-binding.js";
+import { mintChatSessionId } from "../lib/chat-run-record.js";
 import { createLogger } from "../logger.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 
@@ -501,9 +503,13 @@ async function dispatchRun(input: {
 
   const callbackId = randomUUID();
   const base = `${CONFIG.internalUrl}/claw/api/v1/internal/agent-chat/${encodeURIComponent(input.agentSlug)}/chat/${encodeURIComponent(input.conversationId)}`;
-  const query = `callbackId=${callbackId}&assistantMessageId=${assistantMsg.id}`;
+  const query = `callbackId=${callbackId}`;
 
+  // The run's session, chosen here so its stream is bound before it starts (lib/callback-binding.ts).
+  const sessionId = mintChatSessionId();
+  await bindRun(callbackId, { sid: sessionId, userId: input.userId, orgId: input.agentRow.orgId, conversationId: input.conversationId, agentSlug: input.agentSlug, assistantMessageId: assistantMsg.id });
   const dispatchPayload = {
+    sessionId,
     userId: input.userId,
     task: input.prompt,
     agentSlug: input.agentSlug,

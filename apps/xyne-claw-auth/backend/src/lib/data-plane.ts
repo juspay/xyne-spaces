@@ -312,9 +312,11 @@ export async function dataPlaneRunFor(sessionId: string): Promise<string | null>
  * The progress target of `sessionId`'s run, when `runId` is that run. The data plane names
  * both; a run id that isn't the session's current one gets nothing.
  */
-export async function progressTargetFor(sessionId: string, runId: string): Promise<ProgressTarget | null> {
+export async function progressTargetFor(sessionId: string, runId: string): Promise<(ProgressTarget & { userId?: string }) | null> {
   const run = await storedRun(sessionId);
-  return run && run.runId === runId ? (run.progress ?? null) : null;
+  if (!run || run.runId !== runId || !run.progress) return null;
+  // The run's user: the relay posts with the run's token (lib/data-plane-reply.ts).
+  return { ...run.progress, ...(run.token?.userId ? { userId: run.token.userId } : {}) };
 }
 
 /** The stored credentials `configs` use, each once (by handle). */

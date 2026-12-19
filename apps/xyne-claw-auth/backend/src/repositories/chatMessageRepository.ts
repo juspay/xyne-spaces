@@ -92,10 +92,6 @@ export const chatMessageRepository = {
       return ids;
     }),
 
-  /** Whether `conversationId` has a message of one of `userIds`: a run's result goes only to its user's conversation. */
-  hasMessageBy: async (conversationId: string, userIds: string[]): Promise<boolean> =>
-    !!(await prisma.chatMessage.findFirst({ where: { conversationId, userId: { in: userIds } }, select: { id: true } })),
-
   /** Whether `id` is an assistant message of one of `userIds` in `conversationId`: a callback's placeholder must be its run's. */
   isRunPlaceholder: async (id: string, conversationId: string, userIds: string[]): Promise<boolean> =>
     !!(await prisma.chatMessage.findFirst({ where: { id, conversationId, role: "assistant", userId: { in: userIds } }, select: { id: true } })),
