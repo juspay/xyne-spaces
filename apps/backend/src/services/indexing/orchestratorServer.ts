@@ -144,7 +144,7 @@ export function startOrchestratorServer(): Server {
     logger.error(message, { error });
   }
 
-  server = serveOrchestrator({ port, token: config.vespa.orchestratorToken, index, get, search, logError });
+  server = serveOrchestrator({ port, index, get, search, logError });
   logger.info(`[ORCHESTRATOR] Building and writing documents (/index), serving /get and /search on port ${port}`);
   return server;
 }
