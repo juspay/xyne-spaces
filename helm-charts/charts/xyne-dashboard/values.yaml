@@ -79,11 +79,15 @@ resources:
   limits:
     memory: 1Gi
 
+# The image is nginxinc/nginx-unprivileged: it runs as uid 101 and /var/cache/nginx
+# is owned by 101. Any other runAsUser crash-loops the pod with
+# `mkdir() "/var/cache/nginx/client_temp" failed (13: Permission denied)`,
+# because fsGroup only chowns mounted volumes, never the image's own layers.
 podSecurityContext:
-  fsGroup: 1001
+  fsGroup: 101
 securityContext:
   runAsNonRoot: true
-  runAsUser: 1001
+  runAsUser: 101
   allowPrivilegeEscalation: false
   capabilities:
     drop:
