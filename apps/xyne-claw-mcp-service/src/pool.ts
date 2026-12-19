@@ -3,8 +3,8 @@
  * session per key, and passes tools/list and tools/call through.
  */
 import path from "node:path";
+import type { Stream } from "node:stream";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -80,7 +80,8 @@ function materialiseFiles(launch: Extract<LaunchSpec, { transport: "stdio" }>): 
 } {
   const files = Object.entries(launch.files ?? {});
   if (files.length === 0) return { args: launch.args, env: launch.env };
-  const dir = mkdtempSync(path.join(tmpdir(), "mcp-files-"));
+  // Always under /tmp: a sandboxed server sees a fresh /tmp, so no other server's files.
+  const dir = mkdtempSync(path.join("/tmp", "mcp-files-"));
   const paths = new Map<string, string>();
   for (const [name, content] of files) {
     const filePath = path.join(dir, path.basename(name));
@@ -93,6 +94,18 @@ function materialiseFiles(launch: Extract<LaunchSpec, { transport: "stdio" }>): 
     env: Object.fromEntries(Object.entries(launch.env).map(([k, v]) => [k, swap(v)])),
     dir,
   };
+}
+
+/** A server's stderr into this service's log, each line (capped) marked with its session. */
+function logStderr(stream: Stream | null, key: string): void {
+  if (!stream) return;
+  let rest = "";
+  stream.on("data", (chunk: Buffer | string) => {
+    const lines = (rest + chunk.toString()).split("\n");
+    rest = lines.pop() ?? "";
+    if (rest.length > 4000) rest = rest.slice(0, 4000);
+    for (const line of lines) if (line.trim()) log.info(`[mcp-pool] ${key} stderr: ${JSON.stringify(line.slice(0, 2000))}`);
+  });
 }
 
 /** The service has no usable session for this key and needs the launch spec. */
@@ -169,7 +182,9 @@ async function startSession(target: SessionTarget, launch: LaunchSpec): Promise<
     // Only harmless parent variables, then the server's own.
     const env = { ...childBaseEnv(), ...prepared.env, ...(builtin ? { LOG_STREAM: "stderr" } : {}) };
     const run = sandboxed(childSandbox, started.command, started.args, { env, filesDir });
-    transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp" });
+    transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe" });
+    // The server's stderr, line by line under its session: it can't write lines of its own here.
+    logStderr(transport.stderr, target.key);
     log.info(`[mcp-pool] spawning stdio session for ${target.key}`);
   }
 

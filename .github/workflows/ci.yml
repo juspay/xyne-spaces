@@ -481,6 +481,51 @@ jobs:
         run: pnpm --filter xyne-claw run typecheck
 
   # ---------------------------------------------------------------------------
+  # xyne-claw-mcp-service: unit tests, with bubblewrap installed and user
+  # namespaces allowed, so the MCP server sandbox (src/child-sandbox.ts) runs for
+  # real instead of skipping. GitHub's runner: it needs sudo for both.
+  # ---------------------------------------------------------------------------
+  xyne-claw-mcp-service:
+    name: xyne-claw-mcp-service tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - name: Check if affected
+        id: affected
+        uses: $/.github/actions/ci-affected
+        with:
+          package: xyne-claw-mcp-service
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: steps.affected.outputs.run == 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      # Ubuntu 24.04 keeps unprivileged user namespaces behind AppArmor; bwrap needs them.
+      - name: Install bubblewrap
+        if: steps.affected.outputs.run == 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Install dependencies
+        if: steps.affected.outputs.run == 'true'
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install ${{ env.PNPM_FLAGS }} --filter xyne-claw-mcp-service...
+
+      - name: Test xyne-claw-mcp-service
+        if: steps.affected.outputs.run == 'true'
+        run: pnpm --filter xyne-claw-mcp-service run test
+
+  # ---------------------------------------------------------------------------
   # meet-bot: the Xyne Automatic Meet bot (Chrome + Playwright). Typecheck and
   # unit tests; no browser is needed (the browser-driven parts aren't unit-tested).
   # ---------------------------------------------------------------------------

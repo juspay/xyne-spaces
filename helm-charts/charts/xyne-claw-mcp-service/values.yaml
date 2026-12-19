@@ -58,6 +58,11 @@ env:
   DOCUSIGN_ENVIRONMENT: ""
   BITBUCKET_BASE_URL: ""
   OTEL_SERVICE_NAME: xyne-claw-mcp-service
+  # Each stdio MCP server in its own bubblewrap sandbox (src/child-sandbox.ts). Needs
+  # runtimeClassName: gvisor (GKE Sandbox) below: a runc pod can't mount a fresh /proc. The
+  # service refuses to start when it's set and a sandbox can't run.
+  # MCP_CHILD_SANDBOX: bwrap
+  # MCP_CHILD_TMPFS_MB: "256"
 
 secretEnv:
   # Public keys of the callers, {"<kid>": "<SPKI PEM>"}.
@@ -130,6 +135,7 @@ affinity: {}
 podAntiAffinityPreset: soft
 topologySpreadConstraints: []
 priorityClassName: ""
+# gvisor (GKE Sandbox) for MCP_CHILD_SANDBOX=bwrap.
 runtimeClassName: ""
 terminationGracePeriodSeconds: 60
 hostAliases: []
