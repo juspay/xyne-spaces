@@ -1,12 +1,17 @@
 import {
   ReactElement,
+  memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
 } from 'react';
+import { useVirtualizer, type VirtualItem, type Virtualizer } from '@tanstack/react-virtual';
 import { queries } from '../../../zero/queries';
 import { QueryResultType } from '@rocicorp/zero';
 import { useAuthContext } from '../../../providers/AuthProvider';
@@ -27,6 +32,12 @@ import { findLastEditableMessage, isEventFromEmptyInput } from '../../../utils/c
 import { ArrowDown, ArrowUp, ChevronUp } from 'lucide-react';
 import { AttachmentRef } from '../../../machines/attachmentViewerMachine';
 import { useThreadReadTracking } from '../../../hooks/useThreadReadTracking';
+import {
+  findThreadMessageElement,
+  registerThreadMessageReveal,
+  threadMessageElementId,
+  type RevealAlign,
+} from './threadMessageReveal';
 
 type ThreadListProps = {
   channelId: string;
@@ -71,6 +82,88 @@ const SELECTION_VIEWPORT_PADDING = 8;
  */
 const SELECTION_SCROLL_TOP_OFFSET = 36;
 
+const THREAD_LIST_PADDING_TOP = 16;
+const ESTIMATED_ROW_HEIGHT = 88;
+const ROW_OVERSCAN = 8;
+const SELECTION_REVEAL_ATTEMPTS = 3;
+
+const MemoChatBubble = memo(ChatBubble);
+
+const MAX_REMEMBERED_THREAD_LAYOUTS = 30;
+const rememberedThreadLayouts = new Map<string, VirtualItem[]>();
+
+const rememberThreadLayout = (conversationId: string, layout: VirtualItem[]): void => {
+  rememberedThreadLayouts.delete(conversationId);
+  rememberedThreadLayouts.set(conversationId, layout);
+  if (rememberedThreadLayouts.size <= MAX_REMEMBERED_THREAD_LAYOUTS) return;
+  const oldest = rememberedThreadLayouts.keys().next().value;
+  if (oldest !== undefined) rememberedThreadLayouts.delete(oldest);
+};
+
+type ThreadVirtualRowsProps = {
+  conversationId: string;
+  count: number;
+  getItemKey: (index: number) => string;
+  renderRow: (index: number) => ReactNode;
+  scrollContainerRef: RefObject<HTMLDivElement | null>;
+  contentRef: RefObject<HTMLDivElement | null>;
+  virtualizerRef: RefObject<Virtualizer<HTMLDivElement, Element> | null>;
+};
+
+const ThreadVirtualRows = ({
+  conversationId,
+  count,
+  getItemKey,
+  renderRow,
+  scrollContainerRef,
+  contentRef,
+  virtualizerRef,
+}: ThreadVirtualRowsProps): ReactElement => {
+  const virtualizer = useVirtualizer({
+    count,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT,
+    getItemKey,
+    overscan: ROW_OVERSCAN,
+    paddingStart: THREAD_LIST_PADDING_TOP,
+    paddingEnd: ACTIVITY_BAR_PADDING,
+    initialMeasurementsCache: rememberedThreadLayouts.get(conversationId) ?? [],
+    directDomUpdates: true,
+    useFlushSync: false,
+  });
+
+  useLayoutEffect(() => {
+    virtualizerRef.current = virtualizer;
+    return (): void => {
+      rememberThreadLayout(conversationId, virtualizer.measurementsCache);
+      if (virtualizerRef.current === virtualizer) virtualizerRef.current = null;
+    };
+  }, [conversationId, virtualizer, virtualizerRef]);
+
+  const setContainer = useCallback(
+    (node: HTMLDivElement | null): void => {
+      virtualizer.containerRef(node);
+      contentRef.current = node;
+    },
+    [virtualizer, contentRef],
+  );
+
+  return (
+    <div ref={setContainer} style={{ position: 'relative', width: '100%' }}>
+      {virtualizer.getVirtualItems().map(item => (
+        <div
+          key={item.key}
+          data-index={item.index}
+          ref={virtualizer.measureElement}
+          style={{ position: 'absolute', top: 0, left: 0, width: '100%' }}
+        >
+          {renderRow(item.index)}
+        </div>
+      ))}
+    </div>
+  );
+};
+
 const ThreadList = ({
   channelId,
   conversationId,
@@ -94,10 +187,23 @@ const ThreadList = ({
   const { user } = useAuthContext();
   const { isEditingMessage, isEditingHere, requestEdit } = useMessageEdit();
   const location = useLocation();
+  const isThreadsRoute =
+    location.pathname.includes('/chat/threads') || location.pathname.includes('/chat/dir/threads');
+  const isVirtualized = !enableCollapsing && !isThreadsRoute;
   const activityNavigationNonce =
     (location.state as { activityNavigationNonce?: number } | null)?.activityNavigationNonce ?? 0;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const scrollContentRef = useRef<HTMLDivElement>(null);
+  const scrollContentRef = useRef<HTMLDivElement | null>(null);
+  const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null);
+  const rowIndexByMessageIdRef = useRef<ReadonlyMap<string, number>>(new Map());
+
+  const revealRow = useCallback((messageId: string, align: RevealAlign): boolean => {
+    const virtualizer = virtualizerRef.current;
+    const index = rowIndexByMessageIdRef.current.get(messageId);
+    if (!virtualizer || index === undefined) return false;
+    virtualizer.scrollToIndex(index, { align });
+    return true;
+  }, []);
   // Container for the shared hover toolbar overlay (one toolbar per list).
   const hoverToolbarContainerRef = useRef<HTMLDivElement>(null);
   const hasAppliedInitialScrollRef = useRef(false);
@@ -142,11 +248,9 @@ const ThreadList = ({
     if (!message) return;
 
     const scrollToMessage = (): void => {
-      const elementId = `thread-message-${conversationId}-${message.messageId}`;
-      const targetElement = document.getElementById(elementId);
-      if (targetElement) {
+      findThreadMessageElement(conversationId, message.messageId, targetElement => {
         targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      });
     };
 
     if (isEditingMessage(message.messageId)) {
@@ -248,9 +352,8 @@ const ThreadList = ({
     hasAppliedInitialScrollRef,
     setIsNearBottom,
     matchedMessageId: matchedMessageId ?? null,
+    revealMessage: revealRow,
   });
-  const isThreadsRoute =
-    location.pathname.includes('/chat/threads') || location.pathname.includes('/chat/dir/threads');
 
   // Handle collapsible thread logic - when on /chat/threads route or  when enableCollapsing is true
   const shouldCollapse = (enableCollapsing || isThreadsRoute) && !isExpanded;
@@ -310,6 +413,42 @@ const ThreadList = ({
     return map;
   }, [threadMessages]);
 
+  const ticketItems = isTicketThread && messagesWithSeparators ? messagesWithSeparators : null;
+  const rowCount = ticketItems ? ticketItems.length : visibleMessages.length;
+
+  const getRowKey = useCallback(
+    (index: number): string => {
+      if (ticketItems) {
+        const item = ticketItems[index];
+        if (!item) return `row-${index}`;
+        return item.type === 'date-separator' ? `date-separator-${index}` : item.data.messageId;
+      }
+      return visibleMessages[index]?.messageId ?? `row-${index}`;
+    },
+    [ticketItems, visibleMessages],
+  );
+
+  const rowIndexByMessageId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (ticketItems) {
+      ticketItems.forEach((item, index) => {
+        if (item.type === 'message') map.set(item.data.messageId, index);
+      });
+    } else {
+      visibleMessages.forEach((message, index) => map.set(message.messageId, index));
+    }
+    return map;
+  }, [ticketItems, visibleMessages]);
+
+  useLayoutEffect(() => {
+    rowIndexByMessageIdRef.current = rowIndexByMessageId;
+  }, [rowIndexByMessageId]);
+
+  useEffect(() => {
+    if (!isVirtualized) return undefined;
+    return registerThreadMessageReveal(conversationId, revealRow);
+  }, [conversationId, isVirtualized, revealRow]);
+
   const firstUnreadReplyIndex = useMemo(() => {
     const lastReadAt = conversationParticipant?.lastReadAt;
     if (typeof lastReadAt !== 'number' || !visibleMessages || visibleMessages.length <= 1) {
@@ -344,31 +483,40 @@ const ThreadList = ({
   }, []);
 
   /** Scrolls only when the row is not already readable, then parks it at the top. */
-  const scrollSelectionIntoView = useCallback((messageId: string): void => {
-    const container = scrollContainerRef.current;
-    const row = container?.querySelector<HTMLElement>(
-      `[data-message-id="${CSS.escape(messageId)}"]`,
-    );
-    if (!container || !row) return;
+  const scrollSelectionIntoView = useCallback(
+    (messageId: string, attemptsLeft: number = SELECTION_REVEAL_ATTEMPTS): void => {
+      const container = scrollContainerRef.current;
+      const row = container?.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(messageId)}"]`,
+      );
+      if (!container) return;
+      if (!row) {
+        if (attemptsLeft > 0 && revealRow(messageId, 'start')) {
+          requestAnimationFrame(() => scrollSelectionIntoView(messageId, attemptsLeft - 1));
+        }
+        return;
+      }
 
-    const containerRect = container.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
-    const top = containerRect.top + SELECTION_VIEWPORT_PADDING;
-    const bottom = containerRect.bottom - SELECTION_VIEWPORT_PADDING;
-    // A row taller than the viewport can never be fully contained, so any
-    // overlap counts for those.
-    const isReadable =
-      rowRect.height >= containerRect.height
-        ? rowRect.top < bottom && rowRect.bottom > top
-        : rowRect.top >= top && rowRect.bottom <= bottom;
-    if (isReadable) return;
+      const containerRect = container.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const top = containerRect.top + SELECTION_VIEWPORT_PADDING;
+      const bottom = containerRect.bottom - SELECTION_VIEWPORT_PADDING;
+      // A row taller than the viewport can never be fully contained, so any
+      // overlap counts for those.
+      const isReadable =
+        rowRect.height >= containerRect.height
+          ? rowRect.top < bottom && rowRect.bottom > top
+          : rowRect.top >= top && rowRect.bottom <= bottom;
+      if (isReadable) return;
 
-    // scrollTop rather than scrollIntoView: this panel is mounted inside
-    // dialogs and split views, and scrollIntoView walks every ancestor
-    // scroller on its way up. Assigning past either end is clamped by the
-    // browser, so the last replies land as far down as the content allows.
-    container.scrollTop += rowRect.top - containerRect.top - SELECTION_SCROLL_TOP_OFFSET;
-  }, []);
+      // scrollTop rather than scrollIntoView: this panel is mounted inside
+      // dialogs and split views, and scrollIntoView walks every ancestor
+      // scroller on its way up. Assigning past either end is clamped by the
+      // browser, so the last replies land as far down as the content allows.
+      container.scrollTop += rowRect.top - containerRect.top - SELECTION_SCROLL_TOP_OFFSET;
+    },
+    [revealRow],
+  );
 
   const selectMessageAtIndex = useCallback(
     (index: number): void => {
@@ -536,7 +684,7 @@ const ThreadList = ({
     const observer = new ResizeObserver(() => {
       const wasNearBottom = isNearBottomRef.current;
       recomputeOverflow();
-      if (wasNearBottom) {
+      if (wasNearBottom && hasAppliedInitialScrollRef.current) {
         container.scrollTop = container.scrollHeight - container.clientHeight;
         setIsNearBottom(true);
       }
@@ -549,7 +697,7 @@ const ThreadList = ({
     return (): void => {
       observer.disconnect();
     };
-  }, [threadMessages, location.key, location.hash, activityNavigationNonce]);
+  }, [threadMessages, location.key, location.hash, activityNavigationNonce, isVirtualized]);
 
   /**
    * Track scroll position changes for persistence (debounced)
@@ -610,142 +758,164 @@ const ThreadList = ({
     };
   }, [saveScrollPosition]);
 
-  // Render with date separators for ticket threads
-  if (isTicketThread && messagesWithSeparators) {
+  const renderTicketRow = (index: number): ReactNode => {
+    const items = messagesWithSeparators ?? [];
+    const item = items[index];
+    if (!item) return null;
+    if (item.type === 'date-separator') {
+      return <DatePill dateText={item.dateText} />;
+    }
+
+    const threadMessage = item.data;
+    const messageIndex = messageIndexById.get(threadMessage.messageId) ?? -1;
+    const previousMessage = threadMessages[messageIndex - 1];
+    const prevMsgMetadataasRecord = previousMessage?.metadata as Record<string, unknown> | null;
+    const isPreviousMessageAnActivity =
+      previousMessage?.msgType === MessageType.SYSTEM &&
+      prevMsgMetadataasRecord?.['isTicketActivity'] === true;
+
+    const isActivityItem = (neighbor: ThreadListItemWithSeparator | undefined): boolean => {
+      if (!neighbor || neighbor.type !== 'message') return false;
+      const neighborMetadata = neighbor.data.metadata as Record<string, unknown> | null;
+      return (
+        neighbor.data.msgType === MessageType.SYSTEM &&
+        neighborMetadata?.['isTicketActivity'] === true
+      );
+    };
+    const isPrevRenderedItemAnActivity = isActivityItem(items[index - 1]);
+    const isNextRenderedItemAnActivity = isActivityItem(items[index + 1]);
+
+    const showAvatar =
+      messageIndex < 2 ||
+      !threadMessage ||
+      threadMessages[messageIndex - 1]?.senderId !== threadMessage.senderId ||
+      isPreviousMessageAnActivity ||
+      isPreviousMessageSystem(messageIndex, threadMessages) ||
+      (!!threadMessages[messageIndex - 1] &&
+        Math.abs(
+          new Date(threadMessage.createdAt).getTime() -
+            new Date(threadMessages[messageIndex - 1]!.createdAt).getTime(),
+        ) > 300000);
+
     return (
-      <div
-        ref={hoverToolbarContainerRef}
-        className='relative min-h-0 max-h-full bg-background isolate overflow-hidden'
-      >
-        {/* ONE shared hover-actions toolbar for the thread (zero-render hover). */}
-        <MessageHoverToolbar
-          containerRef={hoverToolbarContainerRef}
-          keyboardSelectedMessageId={keyboardSelectedMessageId}
-        />
-        {messageNavigationFocusTarget}
-        <div
-          data-component='ThreadList'
-          ref={scrollContainerRef}
-          onClickCapture={handleMessageListClick}
-          className='h-full overflow-auto no-scrollbar pt-4'
-          style={{ paddingBottom: ACTIVITY_BAR_PADDING }}
-        >
-          <div ref={scrollContentRef}>
-            {messagesWithSeparators.map((item, index) => {
-              if (item.type === 'date-separator') {
-                return <DatePill key={`date-separator-${index}`} dateText={item.dateText} />;
-              }
-
-              const threadMessage = item.data;
-              const messageIndex = messageIndexById.get(threadMessage.messageId) ?? -1;
-              const previousMessage = threadMessages[messageIndex - 1];
-              const prevMsgMetadataasRecord = previousMessage?.metadata as Record<
-                string,
-                unknown
-              > | null;
-              const isPreviousMessageAnActivity =
-                previousMessage?.msgType === MessageType.SYSTEM &&
-                prevMsgMetadataasRecord?.['isTicketActivity'] === true;
-
-              const isActivityItem = (
-                neighbor: ThreadListItemWithSeparator | undefined,
-              ): boolean => {
-                if (!neighbor || neighbor.type !== 'message') return false;
-                const neighborMetadata = neighbor.data.metadata as Record<string, unknown> | null;
-                return (
-                  neighbor.data.msgType === MessageType.SYSTEM &&
-                  neighborMetadata?.['isTicketActivity'] === true
-                );
-              };
-              const isPrevRenderedItemAnActivity = isActivityItem(
-                messagesWithSeparators[index - 1],
-              );
-              const isNextRenderedItemAnActivity = isActivityItem(
-                messagesWithSeparators[index + 1],
-              );
-
-              const showAvatar =
-                messageIndex < 2 ||
-                !threadMessage ||
-                threadMessages[messageIndex - 1]?.senderId !== threadMessage.senderId ||
-                isPreviousMessageAnActivity ||
-                isPreviousMessageSystem(messageIndex, threadMessages) ||
-                (!!threadMessages[messageIndex - 1] &&
-                  Math.abs(
-                    new Date(threadMessage.createdAt).getTime() -
-                      new Date(threadMessages[messageIndex - 1]!.createdAt).getTime(),
-                  ) > 300000);
-
-              return (
-                <div key={threadMessage.messageId}>
-                  <div id={`thread-message-${conversationId}-${threadMessage.messageId}`}>
-                    <ChatBubble
-                      message={threadMessage}
-                      channelId={channelId}
-                      showAvatar={showAvatar}
-                      context='thread'
-                      showIntentSuggestion
-                      {...(onUserClick && { onUserClick })}
-                      {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
-                      isFirstInThread={messageIndex === 0}
-                      isTicketThread={isTicketThread}
-                      channelScopeType={channelScopeType}
-                      allThreadAttachments={allThreadAttachments}
-                      isPrevActivity={isPrevRenderedItemAnActivity}
-                      isNextActivity={isNextRenderedItemAnActivity}
-                      {...(disableAskAI !== undefined && { disableAskAI })}
-                      {...(conversation && { conversation })}
-                      highlightMessageId={matchedMessageId ?? null}
-                      inspectedTag={inspectedTag}
-                    />
-                  </div>
-                  {messageIndex === 0 && threadMessages.length > 1 && (
-                    <div className='flex items-center my-3 pl-2 gap-2'>
-                      <span className='flex text-xs text-muted-foreground'>
-                        {threadMessages.length - 1}{' '}
-                        {threadMessages.length - 1 === 1 ? 'reply' : 'replies'}
-                      </span>
-                      <div className='flex-1 bg-border w-full h-px'></div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+      <>
+        <div id={threadMessageElementId(conversationId, threadMessage.messageId)}>
+          <MemoChatBubble
+            message={threadMessage}
+            channelId={channelId}
+            showAvatar={showAvatar}
+            context='thread'
+            showIntentSuggestion
+            {...(onUserClick && { onUserClick })}
+            {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
+            isFirstInThread={messageIndex === 0}
+            isTicketThread={isTicketThread}
+            channelScopeType={channelScopeType}
+            allThreadAttachments={allThreadAttachments}
+            isPrevActivity={isPrevRenderedItemAnActivity}
+            isNextActivity={isNextRenderedItemAnActivity}
+            {...(disableAskAI !== undefined && { disableAskAI })}
+            {...(conversation && { conversation })}
+            highlightMessageId={matchedMessageId ?? null}
+            inspectedTag={inspectedTag}
+          />
         </div>
-        {showFab && (
-          <button
-            onClick={handleJumpToLatest}
-            className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
-            aria-label='Scroll to bottom'
-            data-track-category='THREAD_PANEL'
-            data-track-name='THREAD_SCROLL_TO_BOTTOM'
-          >
-            <ArrowDown className='w-5 h-5 text-foreground' />
-          </button>
+        {messageIndex === 0 && threadMessages.length > 1 && (
+          <div className='flex items-center my-3 pl-2 gap-2'>
+            <span className='flex text-xs text-muted-foreground'>
+              {threadMessages.length - 1} {threadMessages.length - 1 === 1 ? 'reply' : 'replies'}
+            </span>
+            <div className='flex-1 bg-border w-full h-px'></div>
+          </div>
         )}
-        {showScrollToTopFab && (
-          <button
-            onClick={handleScrollToTop}
-            className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50`}
-            aria-label='Scroll to top'
-            data-track-category='THREAD_PANEL'
-            data-track-name='THREAD_SCROLL_TO_TOP'
-          >
-            <ArrowUp className='w-5 h-5 text-foreground' />
-          </button>
-        )}
-      </div>
+      </>
     );
-  }
+  };
 
-  // Default render without date separators
+  const renderDefaultRow = (index: number): ReactNode => {
+    const threadMessage = visibleMessages[index];
+    if (!threadMessage) return null;
+    const showAvatar =
+      enableCollapsing ||
+      index < 2 ||
+      visibleMessages[index - 1]?.senderId !== threadMessage.senderId ||
+      isPreviousMessageSystem(index, visibleMessages) ||
+      (!!visibleMessages[index - 1] &&
+        Math.abs(
+          new Date(threadMessage.createdAt).getTime() -
+            new Date(visibleMessages[index - 1]!.createdAt).getTime(),
+        ) > 300000);
+
+    const shouldShowCollapseButton = index === 0 && hiddenCount > 0;
+
+    return (
+      <>
+        {index === firstUnreadReplyIndex && (
+          <div className='relative py-3'>
+            <div className='absolute left-0 right-0 top-1/2 h-px bg-destructive z-0'></div>
+            <div className='relative flex items-center justify-center'>
+              <span className='text-xs text-destructive bg-background px-2 font-medium'>
+                New Messages
+              </span>
+            </div>
+          </div>
+        )}
+        <div id={threadMessageElementId(conversationId, threadMessage.messageId)}>
+          <MemoChatBubble
+            message={threadMessage}
+            channelId={channelId}
+            showAvatar={showAvatar}
+            context='thread'
+            showIntentSuggestion
+            {...(onUserClick && { onUserClick })}
+            {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
+            isFirstInThread={index === 0}
+            isTicketThread={isTicketThread}
+            channelScopeType={channelScopeType}
+            allThreadAttachments={allThreadAttachments}
+            {...(disableAskAI !== undefined && { disableAskAI })}
+            {...(conversation && { conversation })}
+            highlightMessageId={matchedMessageId ?? null}
+            inspectedTag={inspectedTag}
+          />
+          <PendingSendStatus messageId={threadMessage.messageId} className='pl-10' />
+        </div>
+        {!enableCollapsing && !isThreadsRoute && index === 0 && visibleMessages.length > 1 && (
+          <div className='flex items-center pb-2 pl-2 gap-2'>
+            <span className='flex text-xs text-muted-foreground'>
+              {visibleMessages.length - 1} {visibleMessages.length - 1 === 1 ? 'reply' : 'replies'}
+            </span>
+            <div className='flex-1 bg-border w-full h-px'></div>
+          </div>
+        )}
+        {shouldShowCollapseButton && (
+          <div className='flex items-center my-1 px-2 gap-2'>
+            <button
+              onClick={() => setIsExpanded(true)}
+              className='flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors'
+              data-track-category='THREAD_PANEL'
+              data-track-name='EXPAND_THREAD'
+              data-track-metadata={JSON.stringify({ hiddenCount })}
+            >
+              <span className='mr-0.5'>↳</span>
+              <span>
+                Show {hiddenCount} older {hiddenCount === 1 ? 'reply' : 'replies'}
+              </span>
+            </button>
+            <div className='flex-1 bg-border h-px'></div>
+          </div>
+        )}
+      </>
+    );
+  };
+
+  const renderRow = ticketItems ? renderTicketRow : renderDefaultRow;
+
   return (
     <div
       ref={hoverToolbarContainerRef}
       className='relative min-h-0 max-h-full bg-background isolate overflow-hidden'
     >
-      {/* ONE shared hover-actions toolbar for the thread (zero-render hover). */}
       <MessageHoverToolbar
         containerRef={hoverToolbarContainerRef}
         keyboardSelectedMessageId={keyboardSelectedMessageId}
@@ -755,105 +925,41 @@ const ThreadList = ({
         data-component='ThreadList'
         ref={scrollContainerRef}
         onClickCapture={handleMessageListClick}
-        className='h-full overflow-auto no-scrollbar pt-4'
-        style={{ paddingBottom: ACTIVITY_BAR_PADDING }}
+        className={`h-full overflow-auto no-scrollbar ${isVirtualized ? '' : 'pt-4'}`}
+        style={isVirtualized ? undefined : { paddingBottom: ACTIVITY_BAR_PADDING }}
       >
-        <div ref={scrollContentRef}>
-          {visibleMessages.map((threadMessage, index) => {
-            const showAvatar =
-              enableCollapsing ||
-              index < 2 ||
-              !threadMessage ||
-              visibleMessages[index - 1]?.senderId !== threadMessage.senderId ||
-              isPreviousMessageSystem(index, visibleMessages) ||
-              (!!visibleMessages[index - 1] &&
-                Math.abs(
-                  new Date(threadMessage.createdAt).getTime() -
-                    new Date(visibleMessages[index - 1]!.createdAt).getTime(),
-                ) > 300000);
-
-            const shouldShowCollapseButton = index === 0 && hiddenCount > 0;
-
-            return (
-              <div key={threadMessage.messageId}>
-                {index === firstUnreadReplyIndex && (
-                  <div className='relative py-3'>
-                    <div className='absolute left-0 right-0 top-1/2 h-px bg-destructive z-0'></div>
-                    <div className='relative flex items-center justify-center'>
-                      <span className='text-xs text-destructive bg-background px-2 font-medium'>
-                        New Messages
-                      </span>
-                    </div>
-                  </div>
-                )}
-                <div id={`thread-message-${conversationId}-${threadMessage.messageId}`}>
-                  <ChatBubble
-                    message={threadMessage}
-                    channelId={channelId}
-                    showAvatar={showAvatar}
-                    context='thread'
-                    showIntentSuggestion
-                    {...(onUserClick && { onUserClick })}
-                    {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
-                    isFirstInThread={index === 0}
-                    isTicketThread={isTicketThread}
-                    channelScopeType={channelScopeType}
-                    allThreadAttachments={allThreadAttachments}
-                    {...(disableAskAI !== undefined && { disableAskAI })}
-                    {...(conversation && { conversation })}
-                    highlightMessageId={matchedMessageId ?? null}
-                    inspectedTag={inspectedTag}
-                  />
-                  <PendingSendStatus messageId={threadMessage.messageId} className='pl-10' />
-                </div>
-                {!enableCollapsing &&
-                  !isThreadsRoute &&
-                  index === 0 &&
-                  visibleMessages.length > 1 && (
-                    <div className='flex items-center pb-2 pl-2 gap-2'>
-                      <span className='flex text-xs text-muted-foreground'>
-                        {visibleMessages.length - 1}{' '}
-                        {visibleMessages.length - 1 === 1 ? 'reply' : 'replies'}
-                      </span>
-                      <div className='flex-1 bg-border w-full h-px'></div>
-                    </div>
-                  )}
-                {/* Show collapse/expand button after first message when in collapsed mode */}
-                {shouldShowCollapseButton && (
-                  <div className='flex items-center my-1 px-2 gap-2'>
-                    <button
-                      onClick={() => setIsExpanded(true)}
-                      className='flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors'
-                      data-track-category='THREAD_PANEL'
-                      data-track-name='EXPAND_THREAD'
-                      data-track-metadata={JSON.stringify({ hiddenCount })}
-                    >
-                      <span className='mr-0.5'>↳</span>
-                      <span>
-                        Show {hiddenCount} older {hiddenCount === 1 ? 'reply' : 'replies'}
-                      </span>
-                    </button>
-                    <div className='flex-1 bg-border h-px'></div>
-                  </div>
-                )}
+        {isVirtualized ? (
+          <ThreadVirtualRows
+            key={conversationId}
+            conversationId={conversationId}
+            count={rowCount}
+            getItemKey={getRowKey}
+            renderRow={renderRow}
+            scrollContainerRef={scrollContainerRef}
+            contentRef={scrollContentRef}
+            virtualizerRef={virtualizerRef}
+          />
+        ) : (
+          <div ref={scrollContentRef}>
+            {Array.from({ length: rowCount }, (_, index) => (
+              <div key={getRowKey(index)}>{renderRow(index)}</div>
+            ))}
+            {!ticketItems && isExpanded && isThreadsRoute && (
+              <div className='flex items-center my-1.5 px-2 gap-2'>
+                <button
+                  onClick={() => setIsExpanded(false)}
+                  className='flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent rounded-md transition-colors group'
+                  data-track-category='THREAD_PANEL'
+                  data-track-name='COLLAPSE_THREAD'
+                >
+                  <ChevronUp className='w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground' />
+                  <span>Collapse thread</span>
+                </button>
+                <div className='flex-1 bg-border h-px'></div>
               </div>
-            );
-          })}
-          {isExpanded && isThreadsRoute && (
-            <div className='flex items-center my-1.5 px-2 gap-2'>
-              <button
-                onClick={() => setIsExpanded(false)}
-                className='flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent rounded-md transition-colors group'
-                data-track-category='THREAD_PANEL'
-                data-track-name='COLLAPSE_THREAD'
-              >
-                <ChevronUp className='w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground' />
-                <span>Collapse thread</span>
-              </button>
-              <div className='flex-1 bg-border h-px'></div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
       {showFab && (
         <button

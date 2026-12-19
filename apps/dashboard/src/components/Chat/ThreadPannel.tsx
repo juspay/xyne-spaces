@@ -59,6 +59,7 @@ import { AddToStreamMenuItem } from '../Streams/components/AddToStreamMenu/AddTo
 import { ChatInput } from './ChatInput';
 import { discussionTitleOf } from './ChatInput/ChatInput.utils';
 import ThreadList from './ThreadList/ThreadList';
+import { findThreadMessageElement } from './ThreadList/threadMessageReveal';
 import { useDragAndDropAreaRef } from '../../hooks/useDragAndDropAreaRef';
 import { DragAndDropOverlay } from './DragAndDropOverlay';
 import { ConversationSubscription } from './ConversationSubscription';
@@ -550,15 +551,16 @@ export const ThreadMessages = ({
       const onJump =
         srcId && derivedConversationId
           ? () => {
-              const el = document.getElementById(
-                `thread-message-${derivedConversationId}-${srcId}`,
-              );
-              if (!el) return;
-              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              el.animate(
-                [{ backgroundColor: 'rgba(99,102,241,0.14)' }, { backgroundColor: 'transparent' }],
-                { duration: 1400, easing: 'ease-out' },
-              );
+              findThreadMessageElement(derivedConversationId, srcId, el => {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                el.animate(
+                  [
+                    { backgroundColor: 'rgba(99,102,241,0.14)' },
+                    { backgroundColor: 'transparent' },
+                  ],
+                  { duration: 1400, easing: 'ease-out' },
+                );
+              });
             }
           : undefined;
       return {
