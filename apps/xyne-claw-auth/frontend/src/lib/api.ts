@@ -3703,7 +3703,7 @@ const RENEW_DELEGATION_SECONDS = 7 * 24 * 3600;
 export async function approvedScheduledJobIds(): Promise<Set<string>> {
   const list = await devices.list();
   const renewBy = Math.floor(Date.now() / 1000) + RENEW_DELEGATION_SECONDS;
-  return new Set(list.delegations.filter((d) => (d.until ?? 0) > renewBy).map((d) => d.job));
+  return new Set(list.delegations.filter((d) => d.until > renewBy).map((d) => d.job));
 }
 
 export async function sendChatMessage(

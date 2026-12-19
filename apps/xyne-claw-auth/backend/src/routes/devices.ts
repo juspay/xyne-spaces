@@ -32,7 +32,9 @@
  *                             list and checks it on every model call; claw-auth's llm_endpoints rows
  *                             are only the request queue (lib/llm-endpoints.ts).
  *   POST /devices/revoke    { deviceId | delegationId | all: true } | { passkeyId, deviceSignature }
- *   POST /devices/delegate  { deviceSignature }       → { delegationId, expiresAt }
+ *   POST /devices/delegate  { deviceSignature }       → { delegationId }: one scheduled job, signed
+ *                             { op: "delegate", agent, job, task, context?, label?, until }, until at
+ *                             most 90 days ahead
  *   POST /devices/delegate-connection         { deviceSignature }  a standing grant on one connection
  *        for one feature ("whatsapp" | "gmail-inbox" | "app-connectors" | "automation-approve"),
  *        signed { op: "delegate-connection", server, feature, until? }

@@ -1,4 +1,4 @@
-import { DelayedError, Worker, type Job } from "bullmq";
+import { DelayedError, UnrecoverableError, Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -22,6 +22,7 @@ import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { notificationSurfaceInstructions } from "../surfaces/messaging/dispatch.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
+import { JOB_APPROVAL_ENDED } from "../lib/start-run.js";
 const log = createLogger("scheduled-jobs-worker");
 
 let worker: Worker<ScheduledJobData> | undefined;
@@ -186,6 +187,8 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
         completedAt: new Date(),
       },
     });
+    // An ended approval stays ended until its owner approves again: don't retry this fire.
+    if (body.error === JOB_APPROVAL_ENDED) throw new UnrecoverableError(body.error);
     throw new Error(`/run failed: ${body.error ?? "unknown"}`);
   }
 

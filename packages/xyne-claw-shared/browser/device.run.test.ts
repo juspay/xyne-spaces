@@ -137,6 +137,6 @@ describe("delegationSignature", () => {
     expect(payload).toMatchObject({ op: "delegate", agent: "agent-1", job: "job-1", task: await sha256Hex("digest") });
     expect(payload["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
     expect(payload["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
-    expect(DELEGATION_SECONDS).toBe(90 * 24 * 3600);
+    expect(DELEGATION_SECONDS).toBeLessThan(90 * 24 * 3600);
   });
 });

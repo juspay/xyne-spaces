@@ -79,7 +79,7 @@ export const DeviceList = z.object({
   passkeys: z.array(z.object({ id: z.string(), name: z.string(), createdAt: z.number() })),
   devices: z.array(z.object({ id: z.string(), label: z.string(), createdAt: z.number(), expiresAt: z.number() })),
   // A scheduled job allowed to run without a browser, until `until` (unix s) or revoked.
-  delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), until: z.number().optional(), createdAt: z.number() })),
+  delegations: z.array(z.object({ id: z.string(), agent: z.string(), job: z.string(), label: z.string(), until: z.number(), createdAt: z.number() })),
 });
 export type DeviceList = z.infer<typeof DeviceList>;
 /**
@@ -534,8 +534,9 @@ export async function openSignature(conversationId: string, transitKey: string, 
   return deviceSignature({ op: "open", conversation: conversationId, transitKey, refs: await sha256Hex(refs.join("\n")) });
 }
 
-/** How long a scheduled job's approval lasts: the data plane allows at most 90 days. */
-export const DELEGATION_SECONDS = 90 * 24 * 3600;
+/** How long a scheduled job's approval lasts: an hour under the data plane's 90 days, so a
+ *  device clock a little fast is still within it. */
+export const DELEGATION_SECONDS = 90 * 24 * 3600 - 3600;
 
 /**
  * A signed delegation: `job` may start runs of its agent without this browser, only with this
