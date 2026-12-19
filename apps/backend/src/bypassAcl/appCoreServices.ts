@@ -190,6 +190,49 @@ export function loginToWorkspaceData(args: {
   );
 }
 
+/**
+ * Relocated from controllers/authV2Controller.ts performSingleWorkspaceAutoLogin. The OAuth
+ * callback found exactly one workspace for the member: create or load their user in it and
+ * issue the session, inside that workspace's scope (the callback has no tenant context).
+ */
+export function autoLoginSingleWorkspaceData(args: {
+  req: Parameters<typeof completeLogin>[0];
+  res: Parameters<typeof completeLogin>[1];
+  workspaceId: string;
+  oauthUserData: { googleId: string; email: string; name: string; picture?: string };
+  providerTokens: Parameters<typeof completeLogin>[2]['providerTokens'];
+  cookieOptions: Parameters<typeof completeLogin>[2]['cookieOptions'];
+}): Promise<{
+  workspaceUser: Awaited<ReturnType<UserService['createOrGetWorkspaceUser']>>['user'];
+  isNewUser: boolean;
+  login: Awaited<ReturnType<typeof completeLogin>>;
+}> {
+  const { req, res, workspaceId, oauthUserData, providerTokens, cookieOptions } = args;
+  return asService(
+    ['User', 'Workspace', 'Invitation', 'OrgMember', 'AuthSession'],
+    "single-workspace auto-login: create or load the member's user in their only workspace and issue the session",
+    'login-workspace',
+    workspaceId,
+    async () => {
+      const { user: workspaceUser, isNewUser } = await userService().createOrGetWorkspaceUser({
+        providerUserId: oauthUserData.googleId,
+        email: oauthUserData.email,
+        name: oauthUserData.name,
+        picture: oauthUserData.picture,
+        workspaceId,
+        authProvider: AuthProvider.GOOGLE,
+      });
+      const login = await completeLogin(req, res, {
+        user: { ...workspaceUser, workspaceId },
+        loginMethod: 'AUTO_LOGIN',
+        providerTokens,
+        cookieOptions,
+      });
+      return { workspaceUser, isNewUser, login };
+    },
+  );
+}
+
 // ─── controllers/csatController.ts ─────────────────────────────────────────────
 
 const CSAT_REASON = "csat: read or record one ticket's rating, in the ticket's workspace";

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import {
+  autoLoginSingleWorkspaceData,
   getElectronExchangeOrgRoleData,
   getLastWorkspaceAccessForRefreshData,
   hasWorkspaceAccessForRefreshData,
@@ -148,24 +149,16 @@ export class AuthV2Controller {
     res: CookieWriter,
     cookieOptions?: AccessCookieOverrides,
   ): Promise<AutoLoginResult> {
-    // Create/get workspace user
-    const { user: workspaceUser, isNewUser } = await this.userService.createOrGetWorkspaceUser({
-      providerUserId: googleUserData.googleId,
-      email: googleUserData.email,
-      name: googleUserData.name,
-      picture: googleUserData.picture,
+    const { workspaceUser, isNewUser, login } = await autoLoginSingleWorkspaceData({
+      req,
+      res,
       workspaceId,
-      authProvider: AuthProvider.GOOGLE,
-    });
-
-    const { sessionId, accessToken } = await completeLogin(req, res, {
-      user: { ...workspaceUser, workspaceId },
-      loginMethod: 'AUTO_LOGIN',
+      oauthUserData: googleUserData,
       providerTokens,
       cookieOptions,
     });
 
-    return { workspaceUser, sessionId, isNewUser, accessTokenExpiresAt: accessToken.expiresAt };
+    return { workspaceUser, sessionId: login.sessionId, isNewUser, accessTokenExpiresAt: login.accessToken.expiresAt };
   }
 
   /**
