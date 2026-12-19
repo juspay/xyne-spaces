@@ -1,7 +1,7 @@
 import { type Express, type NextFunction, type Request, type Response } from "express";
 import { scheduledJobsRouter } from "../routes/scheduled-jobs.js";
 import { requestLogger } from "../middleware/requestLogger.js";
-import { errorMiddleware } from "../lib/http.js";
+import { asyncHandler, errorMiddleware } from "../lib/http.js";
 import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
@@ -65,10 +65,10 @@ import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js
 import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
 import { surfaceInternalRouter } from "../routes/surface-internal.js";
 import { pagePanelRouter } from "../routes/page-panel.js";
-import { errorPipelineIngestRouter, errorPipelineInternalRouter } from "../routes/error-pipeline.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
 import { agentCreateCheckRouter } from "../routes/agent-create-check.js";
+import { finishFromApp, oauthFinishRouter } from "../lib/oauth-state.js";
 import { googleOAuthRouter, googleCallbackRouter } from "../routes/google-oauth.js";
 import { microsoftOAuthRouter, microsoftCallbackRouter } from "../routes/microsoft-oauth.js";
 import { calendlyOAuthRouter, calendlyCallbackRouter } from "../routes/calendly-oauth.js";
@@ -113,7 +113,7 @@ import { slackRouter } from "../surfaces/slack/routes/index.js";
 // import { mcpGatewayRouter } from "../mcpgateway/index.js";
 import { requireAuth, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
-import { apiLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
+import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
@@ -244,8 +244,6 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/spaces-sync`, requireSpacesService, spacesSyncRouter);
   // Off: Spaces thread mentions only (2026-11-12).
   // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
-  app.use(`${BASE}/error-pipeline`, errorPipelineIngestRouter); // Grafana webhook ingest (JWT-authed inside)
-  app.use(`${BASE}/internal/error-pipeline`, requireRuntime, errorPipelineInternalRouter); // run-result callback from xyne-claw (runtime only)
   app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
   app.use(`${BASE}/internal/sandbox-repos`, requireRuntime, sandboxReposInternalRouter);
   app.use(`${BASE}/internal/sandbox-profiles`, requireSpacesService, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
@@ -269,6 +267,10 @@ function mountCoreApi(app: Express): void {
 
 function mountOAuthProviders(app: Express): void {
   // The per-provider routers serve authorize/callback only: no route hands a stored token out.
+  // Every provider's callback ends here, for the signed-in person who started it.
+  app.use(BASE, oauthFinishRouter);
+  // The desktop app finishing a sign-in its system browser handed back.
+  app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, asyncHandler(finishFromApp));
   app.use(`${BASE}/users`, requireAuth, googleOAuthRouter);
   app.use(BASE, googleCallbackRouter);
   app.use(`${BASE}/users`, requireAuth, microsoftOAuthRouter);
@@ -286,9 +288,9 @@ function mountOAuthProviders(app: Express): void {
   // OAuth flow on someone else's behalf or hit the `/:userId/oauth/*/token`
   // endpoint to exfiltrate a stored access token. Matches the docusign /
   // egnyte / calendly / jotform pattern above. The corresponding `/callback`
-  // routers stay unauthenticated because the OAuth provider hits them
-  // directly with no session cookie — they self-protect by verifying the
-  // `state` parameter against the in-flight session.
+  // routers stay unauthenticated: the browser arrives from the provider's site,
+  // so Spaces' SameSite=Strict cookie isn't sent. They only park the code;
+  // /oauth/finish stores it for the signed-in user (lib/oauth-state.ts).
   app.use(`${BASE}/users`, requireAuth, miroOAuthRouter);
   app.use(BASE, miroCallbackRouter);
   app.use(`${BASE}/users`, requireAuth, webflowOAuthRouter);

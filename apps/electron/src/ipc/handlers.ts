@@ -247,6 +247,12 @@ export function setupIpcHandlers(): void {
     event.returnValue = FIRST_PARTY_HOSTS;
   });
 
+  // The scheme this build's deep links use (xyne-spaces, -dev, -sandbox): a connector
+  // sign-in names it so the system browser can hand the sign-in back to this app.
+  ipcMain.on('get-deep-link-scheme', (event) => {
+    event.returnValue = config.DEEP_LINK_PROTOCOL;
+  });
+
   // Focus the embedder. A <webview> guest holds focus in its own web contents,
   // and nothing in the renderer can take it back — window.focus() and blurring
   // the element both leave it where it is. Until focus returns, the first click

@@ -203,10 +203,7 @@ export function ModelCard({ agent, canEdit }: { agent: Agent; canEdit: boolean }
           />
         </DetailRow>
 
-        <DetailRow
-          title='Automated runs'
-          hint='Scheduled jobs, automations and error-pipeline runs'
-        >
+        <DetailRow title='Automated runs' hint='Scheduled jobs and automations'>
           <RowSelect
             value={draft.automationMode}
             options={AUTOMATION_OPTIONS}

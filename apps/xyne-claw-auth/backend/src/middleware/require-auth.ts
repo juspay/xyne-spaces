@@ -152,6 +152,26 @@ async function resolveSpacesIdentity(req: Request): Promise<SpacesIdentity> {
   return identity;
 }
 
+/**
+ * The Claw user this browser request's own Spaces session names: undefined when it names none,
+ * "unavailable" when Spaces could not be asked. Only the session counts, never a delegation or a
+ * service caller: for routes a browser reaches by navigation, such as an OAuth sign-in's last step.
+ */
+export async function signedInUserId(req: Request): Promise<string | undefined | "unavailable"> {
+  const identity = await resolveSpacesIdentity(req);
+  if (identity.kind === "unavailable") return "unavailable";
+  if (identity.kind !== "user") return undefined;
+  // As requireAuth: a user new to this workspace gets their link to the Claw user first.
+  await ensureUserExists(identity.userId, "require-auth").catch((err) => {
+    log.warn(`[require-auth] ensureUserExists(${identity.userId}) failed:`, err instanceof Error ? err.message : err);
+  });
+  try {
+    return (await resolveClawUserIdForSpacesIdentity(identity.userId, identity.workspaceId)) ?? identity.userId;
+  } catch {
+    return "unavailable";
+  }
+}
+
 async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdentity> {
   const cookie = req.headers.cookie;
   if (!cookie) return { kind: "anonymous" };

@@ -2916,27 +2916,6 @@ model GatewayServiceRequest {
   @@map("gateway_service_requests")
 }
 
-// Error-pipeline bucket taxonomy + routing rules (Grafana → Claw auto-fix).
-// The classifier in xyne-claw fetches these at runtime: marker regexes give
-// the deterministic fast-path, descriptions feed the LLM fallback's prompt,
-// mode gates the future runner. Editable without a deploy (admin UI/API).
-// mode is a plain string (auto | review | drop) — no Postgres enum, per the
-// enum→text convention.
-model ErrorBucket {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  description String   @default("") // one-liner for the LLM prompt
-  keywords    String[] @default([]) // literal phrases (auto-escaped, case-insensitive) — the friendly editor
-  markers     String   @default("") // advanced: raw regex, unioned with keywords. Escape hatch for power patterns.
-  matchOrder  Int      @default(20) // pattern-check order, ascending (1 = tried first; default bucket = 25). NOT urgency.
-  enabled     Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  @@index([enabled, matchOrder])
-  @@map("error_buckets")
-}
-
 // One org's sandbox profile: its override of a built-in (key of a built-in, no workspace) or a workspace's own.
 model SandboxRepoConfig {
   id              String        @id @default(cuid())

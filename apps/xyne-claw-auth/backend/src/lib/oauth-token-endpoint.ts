@@ -20,8 +20,9 @@ export interface OAuthTokenProvider {
 }
 
 export interface OAuthAuthorizeOptions {
-  redirectUri?: string | undefined;
   returnTo?: string | undefined;
+  /** The desktop app's hand-back, `{ scheme, proof }` (lib/oauth-state.ts); checked there. */
+  app?: unknown;
   /** Only honoured by providers whose route accepts a scope override. */
   scope?: string | undefined;
 }

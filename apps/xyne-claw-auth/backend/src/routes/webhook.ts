@@ -2634,7 +2634,7 @@ export async function handleAutomationWebhook(
 
   // Read-only enforcement for automation runs lives in CODE (isReadOnlyJob), so
   // the write EXCEPTION is code-driven too — the CALLER declares it. When the
-  // dispatch asks for it (the error-pipeline runner sets allowWriteInReadOnlyJob
+  // dispatch asks for it (an agent that sets allowWriteInReadOnlyJob
   // so it can fix → build → push → PR), we merge it into the forwarded
   // agentConfig; claw already honors that flag on both gates (tool-palette strip
   // + sbx-git routing). Any caller that doesn't send it stays read-only, and no
@@ -2683,8 +2683,8 @@ export async function handleAutomationWebhook(
   let providerOrder: Awaited<ReturnType<typeof resolveAgentProviderConfigs>>["providerOrder"] = [];
   let providerParent: string | undefined;
   try {
-    // headlessBulk: this handler serves automations, external webhooks, and
-    // the error-pipeline runner — the per-agent automationProvider downgrade
+    // headlessBulk: this handler serves automations and external webhooks —
+    // the per-agent automationProvider downgrade
     // applies here (never to human chat/mention dispatches).
     ({
       providerConfigs,
@@ -2919,7 +2919,7 @@ async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
-  /** The run's user: an internal target (error-pipeline /run-result) takes the run's token. */
+  /** The run's user: an internal target (a claw run-result callback) takes the run's token. */
   runUserId?: string,
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
@@ -3025,8 +3025,8 @@ async function forwardResult(
  * Persist the callback's base64 attachments as chat_attachments rows on an
  * assistant message (GCS upload + row per file) — mirrors what the run-stream
  * (interactive chat) persist does. Without this, files produced by headless
- * runs (automations, the error-pipeline doctor) exist only as Spaces posts
- * and the claw chat / error-pipeline UIs have nothing to show.
+ * runs (automations) exist only as Spaces posts and the claw chat has
+ * nothing to show.
  * Best-effort per file: one bad attachment never blocks the rest.
  */
 async function persistCallbackAttachments(
@@ -4030,7 +4030,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         // Files the agent produced must land in chat_attachments too — the
         // run-stream (interactive chat) path persists them, but this branch
         // silently dropped them, so pipeline/automation runs never showed
-        // their reports (e.g. the error-pipeline RCA .html) as attachments.
+        // their reports as attachments.
         .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments, ctx.conversationId) }))
         .then(async ({ msg, created }) => {
           const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created);

@@ -2,12 +2,10 @@ import { Router, type Request, type Response } from "express";
 import { sealMcpCredentials } from "./mcp-credential-vault.js";
 import { prisma } from "../db.js";
 import { type OAuthAuthorizeOptions, type OAuthTokenProvider } from "./oauth-token-endpoint.js";
-import { signOAuthState, verifyOAuthState, OAuthStateError } from "./oauth-state.js";
-import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "./oauth-return.js";
+import { oauthCallback, onOAuthFinish, startOAuth } from "./oauth-state.js";
 import { oauthLimiter } from "../middleware/rate-limiters.js";
 import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
-import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
-import { asyncHandler, ok, badRequest, HttpError } from "./http.js";
+import { asyncHandler, ok, HttpError } from "./http.js";
 import { createLogger } from "../logger.js";
 import { safeFetch } from "./safe-fetch.js";
 
@@ -94,20 +92,33 @@ export function createClassicOAuthProvider(config: ClassicOAuthConfig): ClassicO
     }
   }
 
-  async function authorize(userId: string, opts: OAuthAuthorizeOptions = {}): Promise<string> {
-    const callbackUri = opts.redirectUri ?? `${process.env["AUTH_SERVICE_URL"] ?? "http://localhost:3003"}/claw/api/v1/${type}/callback`;
+  function callbackUri(): string {
+    return `${process.env["AUTH_SERVICE_URL"] ?? "http://localhost:3003"}/claw/api/v1/${type}/callback`;
+  }
 
+  async function authorize(userId: string, opts: OAuthAuthorizeOptions = {}): Promise<string> {
     const { clientId } = getCredentials();
 
     const url = new URL(resolve(config.authUrl));
     url.searchParams.set("client_id", clientId);
-    url.searchParams.set("redirect_uri", callbackUri);
+    url.searchParams.set("redirect_uri", callbackUri());
     url.searchParams.set("response_type", "code");
     url.searchParams.set("scope", config.scope);
     for (const [k, v] of Object.entries(config.extraAuthParams ?? {})) url.searchParams.set(k, v);
-    url.searchParams.set("state", signOAuthState(userId, { returnTo: resolveOAuthReturn(opts.returnTo) }));
+    url.searchParams.set("state", await startOAuth(type, userId, opts));
     return url.toString();
   }
+
+  onOAuthFinish(type, async (userId, code) => {
+    let creds: ClassicTokens;
+    try {
+      creds = await exchangeCode(code, callbackUri());
+    } catch {
+      return { ok: false, error: "token_exchange_failed" };
+    }
+    await storeTokens(userId, creds);
+    return { ok: true };
+  });
 
   const provider: OAuthTokenProvider = {
     serverType: type,
@@ -119,96 +130,12 @@ export function createClassicOAuthProvider(config: ClassicOAuthConfig): ClassicO
 
   router.post(`/:userId/oauth/${type}/authorize`, oauthLimiter, asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
     const { userId } = req.params;
-    const { redirectUri, returnTo } = req.body as { redirectUri?: string; returnTo?: string };
-    // Sign the CANONICAL Claw id into the state: connection rows are keyed by
-    // it, while the URL param may carry the user's raw Spaces alias.
-    ok(res, { authUrl: await authorize(await resolveCanonicalUserIdOrSelf(userId), { redirectUri, returnTo }) });
-  }));
-
-  router.post(`/:userId/oauth/${type}/callback`, asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
-    const { userId } = req.params;
-    const { code, redirectUri } = req.body as { code?: string; redirectUri?: string };
-
-    if (!code || !redirectUri) {
-      throw badRequest("code and redirectUri are required");
-    }
-
-    const creds = await exchangeCode(code, redirectUri);
-    const canonicalUserId = await resolveCanonicalUserIdOrSelf(userId);
-    await storeTokens(canonicalUserId, creds);
-
-    log.info(`[${type}-oauth] Stored ${label} credentials for user ${canonicalUserId}`);
-    ok(res, { message: `${label} account connected successfully` });
+    const { returnTo, app } = req.body as { returnTo?: string; app?: unknown };
+    ok(res, { authUrl: await authorize(userId, { returnTo, app }) });
   }));
 
   const callbackRouter = Router();
-
-  callbackRouter.get(`/${type}/callback`, async (req: Request, res: Response) => {
-    // Stays the default until the state is verified below: an unverified state
-    // must never steer the redirect.
-    let frontendUrl = defaultOAuthReturn();
-
-    try {
-      const { code, state, error: oauthError } = req.query as { code?: string; state?: string; error?: string };
-
-      if (oauthError) {
-        log.error(`[${type}-oauth] OAuth error: ${oauthError}`);
-        res.redirect(withOAuthResult(frontendUrl, `${type}_error`, oauthError));
-        return;
-      }
-
-      if (!code || !state) {
-        res.redirect(withOAuthResult(frontendUrl, `${type}_error`, "missing_code_or_state"));
-        return;
-      }
-
-      let userId: string;
-      try {
-        const verified = verifyOAuthState(state);
-        userId = verified.userId;
-        // Signed, so this is the origin that actually started the flow.
-        frontendUrl = resolveOAuthReturn(verified.extra?.["returnTo"]);
-      } catch (err) {
-        const reason = err instanceof OAuthStateError ? err.reason : "malformed";
-        log.error(`[${type}-oauth] state ${reason}`);
-        res.redirect(withOAuthResult(frontendUrl, `${type}_error`, "invalid_state"));
-        return;
-      }
-
-      const redirectUri = `${process.env["AUTH_SERVICE_URL"] ?? "http://localhost:3003"}/claw/api/v1/${type}/callback`;
-
-      let creds: ClassicTokens;
-      try {
-        creds = await exchangeCode(code, redirectUri);
-      } catch {
-        res.redirect(withOAuthResult(frontendUrl, `${type}_error`, "token_exchange_failed"));
-        return;
-      }
-
-      // Tolerate states minted before canonical signing: resolve the (possibly
-      // raw Spaces) id so the row lands under the canonical Claw id.
-      const canonicalUserId = await resolveCanonicalUserIdOrSelf(userId);
-
-      const server = await ensureServer();
-      const existing = await prisma.userMcpConnection.findFirst({ where: { userId: canonicalUserId, mcpServerId: server.id } });
-      if (!existing) {
-        const user = await prisma.user.findUnique({ where: { id: canonicalUserId } });
-        if (!user) {
-          log.error(`[${type}-oauth] User not found: ${canonicalUserId}`);
-          res.redirect(withOAuthResult(frontendUrl, `${type}_error`, "user_not_found"));
-          return;
-        }
-      }
-
-      await storeTokens(canonicalUserId, creds);
-
-      log.info(`[${type}-oauth] Stored ${label} credentials for user ${canonicalUserId} via browser callback`);
-      res.redirect(withOAuthResult(frontendUrl, `${type}_connected`, "true"));
-    } catch (err) {
-      log.error(`[${type}-oauth] browser callback error:`, err);
-      res.redirect(withOAuthResult(frontendUrl, `${type}_error`, "internal_error"));
-    }
-  });
+  callbackRouter.get(`/${type}/callback`, oauthCallback(type));
 
   return { router, callbackRouter, provider };
 }

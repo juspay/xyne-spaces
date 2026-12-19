@@ -12,7 +12,6 @@ interface EncryptionKeys {
   data: Buffer;
   actionSigning: Buffer;
   sessionSigning: Buffer;
-  oauthStateSigning: Buffer;
   legacySessionSigning: Buffer;
 }
 
@@ -38,7 +37,6 @@ export function encryptionKeys(): EncryptionKeys {
     data,
     actionSigning: derivePurposeKey(root, "action-approval/hmac-sha256/v1"),
     sessionSigning: derivePurposeKey(root, "session-token/hmac-sha256/v1"),
-    oauthStateSigning: derivePurposeKey(root, "oauth-state/hmac-sha256/v1"),
     legacySessionSigning: createHmac("sha256", root).update("xyne-claw-auth/session-token/v1").digest(),
   };
   return derived;
@@ -87,17 +85,11 @@ export const CONFIG = {
   get sessionSigningKey(): Buffer {
     return encryptionKeys().sessionSigning;
   },
-  get oauthStateSigningKey(): Buffer {
-    return encryptionKeys().oauthStateSigning;
-  },
   get legacyActionSigningKey(): Buffer {
     return encryptionKeys().root;
   },
   get legacySessionSigningKey(): Buffer {
     return encryptionKeys().legacySessionSigning;
-  },
-  get legacyOauthStateSigningKey(): Buffer {
-    return encryptionKeys().root;
   },
   xyneClawUrl: process.env["XYNE_CLAW_URL"] ?? "http://localhost:3002",
   // Public base URL of the claw SPA, used for post-OAuth browser redirects.
@@ -493,22 +485,6 @@ if (CONFIG.localHarnessEnabled && CONFIG.isProduction && !CONFIG.clawServicePriv
     "(the local-harness MCP relay and run callbacks are signed with it).",
   );
 }
-
-// Grafana → error auto-fix pipeline (lives here — claw stays stateless; the
-// queues + fix records ride this service's existing Redis).
-export const ERROR_PIPELINE = {
-  jwtSecret: process.env["ERROR_PIPELINE_JWT_SECRET"] ?? "",
-  isRunnerPod: (process.env["ERROR_PIPELINE_RUNNER_POD"] ?? "false") === "true",
-  itemTimeoutMs: 60 * 60 * 1000,
-  maxAttempts: 3,
-  dedupTtlSeconds: 2 * 24 * 60 * 60,
-  maxStreamLen: 1000,
-  runnerPollMs: 3000,
-  agentSlug: process.env["ERROR_PIPELINE_AGENT_SLUG"] ?? "doctor-agent",
-  // Identity the agent runs as; resolved from the agent row
-  agentUserId: process.env["ERROR_PIPELINE_AGENT_USER_ID"] ?? "",
-  agentTimeoutMs: 30 * 60 * 1000,
-} as const;
 
 export const CLAUDE_OAUTH = {
   clientId: process.env["CLAUDE_OAUTH_CLIENT_ID"] ?? "",
