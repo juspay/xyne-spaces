@@ -2,6 +2,7 @@ import axios from 'axios';
 import FormData from 'form-data';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { restSttTicketsHeader } from '@/services/sttTicketService';
 
 interface PythonTranscriptionResponse {
   text: string;
@@ -15,6 +16,8 @@ export class VoiceInputService {
     options?: {
       language?: string;
       hints?: string[];
+      /** Whose dictation it is: the STT ticket's scope, as the gateway logs it. */
+      userId?: string;
     },
   ): Promise<PythonTranscriptionResponse> {
     const pythonAgentUrl = config.pythonAgentUrl;
@@ -48,7 +51,8 @@ export class VoiceInputService {
         `${pythonAgentUrl}/transcribe-audio`,
         form,
         {
-          headers: form.getHeaders(),
+          // The agent has no STT key: it sends this ticket to the STT gateway.
+          headers: { ...form.getHeaders(), ...(await restSttTicketsHeader({ type: 'user', id: options?.userId ?? 'unknown' })) },
           timeout: 60_000,
         },
       );

@@ -12,6 +12,8 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
+import { livekitService } from '@/services/liveKitService';
+import { issueCallSttTickets, type CallSttChoice } from '@/services/sttTicketService';
 // import { CallController } from './callController';
 
 /**
@@ -232,26 +234,49 @@ class TranscriptionAgentController {
         backendHoldsKey: false,
       });
 
+      // Xyne Colleague runs no STT here.
+      const stt = isVoiceAgent ? {} : await this.callSttTickets(callId);
+
       const encryption = isVoiceAgent
         ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
         : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: false, ...sealing } };
+        return { status: 200, body: { success: true, encrypted: false, ...sealing, ...stt } };
       }
 
       if (encryption.encryptedKey) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing } };
+        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing, ...stt } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
       logger.info(`[${callId}] agent_call_session_issued | encrypted=true, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing } };
+      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing, ...stt } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };
     }
   };
+
+  /** `{ stt: { tickets } }` for /session; a failure leaves the call without STT, never fails it. */
+  private async callSttTickets(callId: string): Promise<{ stt?: { tickets: Record<string, string> } }> {
+    try {
+      const room = await livekitService.getRoomInfo(callId);
+      let choice: CallSttChoice = {};
+      try {
+        choice = room?.metadata ? (JSON.parse(room.metadata) as CallSttChoice) : {};
+      } catch {
+        choice = {};
+      }
+      const tickets = await issueCallSttTickets(callId, choice);
+      if (!tickets) return {};
+      logger.info(`[${callId}] stt_tickets_issued | providers=${Object.keys(tickets).sort().join(',') || 'none'}`);
+      return { stt: { tickets } };
+    } catch (error) {
+      logger.error(`[${callId}] stt_tickets_failed`, error);
+      return {};
+    }
+  }
 
   /**
    * GET /internal/transcription-agent/:callId/my-tickets

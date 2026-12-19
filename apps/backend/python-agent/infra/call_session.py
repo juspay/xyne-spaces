@@ -21,6 +21,7 @@ from livekit import rtc
 
 from config.logging import get_logger
 from infra.agent_transit import AgentTransit, AgentTransitError, agent_transit
+from infra.stt_gateway import SttGateway, SttGatewayError
 from transcription.sealed import SealedTranscriptError, TranscriptKey
 
 logger = get_logger(__name__)
@@ -41,9 +42,11 @@ class CallSession:
     # The call's transcript key (encryption service grant, relayed by the backend), or None when
     # the backend sent none: everything stored for the call is sealed with it (transcription.sealed).
     transcript_key: Optional[TranscriptKey] = None
+    # The call's STT gateway and tickets; None: no STT.
+    stt: Optional[SttGateway] = None
 
     def __repr__(self) -> str:  # keep the keys out of any accidental log line
-        return f"CallSession(encrypted={self.call_key is not None}, sealed={self.transcript_key is not None})"
+        return f"CallSession(encrypted={self.call_key is not None}, sealed={self.transcript_key is not None}, stt={self.stt is not None})"
 
     def encryption_options(self) -> Optional[rtc.E2EEOptions]:
         if self.call_key is None:
@@ -100,7 +103,20 @@ def _unseal(room_name: str, private_key: X25519PrivateKey, sealed: dict) -> str:
     return plaintext.decode("utf-8")
 
 
-async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dispatch_id: str) -> CallSession:
+def _stt_gateway(room_name: str, stt_gateway_url: Optional[str], data: dict) -> Optional[SttGateway]:
+    try:
+        gateway = SttGateway.from_session_answer(stt_gateway_url, data)
+    except SttGatewayError as e:
+        logger.error(f"[{room_name}] stt_gateway_unavailable | error={e}")
+        return None
+    if gateway is None:
+        logger.warning(f"[{room_name}] stt_tickets_absent | transcription=off")
+    return gateway
+
+
+async def fetch_call_session(
+    backend_url: str, api_key: str, room_name: str, dispatch_id: str, stt_gateway_url: Optional[str] = None
+) -> CallSession:
     """Raises CallSessionError if the backend refuses or can't be reached."""
     if not backend_url or not api_key:
         raise CallSessionError("backend URL or API key not configured")
@@ -137,18 +153,21 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                     if response.status == 200:
                         data = await response.json()
                         transcript_key = _open_transcript_key(room_name, transit, data)
+                        stt = _stt_gateway(room_name, stt_gateway_url, data)
                         if not data.get("encrypted"):
-                            return CallSession(call_key=None, transcript_key=transcript_key)
+                            return CallSession(call_key=None, transcript_key=transcript_key, stt=stt)
                         if data.get("encryptedKey"):
                             if transit is None:
                                 raise CallSessionError(transit_error)
                             return CallSession(
                                 call_key=transit.open_call_key(room_name, data["encryptedKey"]),
                                 transcript_key=transcript_key,
+                                stt=stt,
                             )
                         return CallSession(
                             call_key=_unseal(room_name, private_key, data["sealedKey"]),
                             transcript_key=transcript_key,
+                            stt=stt,
                         )
                     reason = ""
                     if response.status == 403:

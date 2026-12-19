@@ -15,9 +15,10 @@ import { logger } from '@/utils/logger';
  *
  * - CAC `call_stt_neurolink_url`: the NeuroLink base URL for a workspace, read only when
  *   NeuroLink runs and written to the room metadata as `neurolinkUrl` (a host name, not a
- *   secret: the token stays in the agent). Empty means the agent's own NEUROLINK_STT_URL
- *   applies. Only https/wss is accepted, and the agent only uses a URL whose host is in its
- *   NEUROLINK_STT_ALLOWED_HOSTS, since it sends its token and transcripts there.
+ *   secret). Empty means the agent's own NEUROLINK_STT_URL applies. Only https/wss is accepted.
+ *   The call's NeuroLink STT ticket is bound to this host (sttTicketService.ts), and the
+ *   encryption service issues one only for a host in its STT_PROVIDERS, since the agent's audio
+ *   and transcripts go there.
  *
  * The reads sit on the call-start path, so each is capped at FLAG_READ_TIMEOUT_MS; a slow or
  * failing flag service means the defaults (existing behaviour).

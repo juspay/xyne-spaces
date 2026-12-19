@@ -25,6 +25,7 @@ from typing import Optional, Tuple
 from google.api_core import exceptions as gexc
 
 from config import Config, get_logger
+from infra.stt_gateway import SttGateway
 from modules.google_batch_stt import transcribe_with_google_batch
 
 logger = get_logger(__name__)
@@ -89,7 +90,7 @@ def _is_unsupported_media(exc: BaseException) -> bool:
     return _status_from_message(exc) in (400, 415)
 
 
-async def _transcribe_with_retry(path: str, cfg: Config, language: str, job_id: str) -> Tuple[str, str, str]:
+async def _transcribe_with_retry(path: str, cfg: Config, gateway: SttGateway, language: str, job_id: str) -> Tuple[str, str, str]:
     """BatchRecognize wrapped in a bounded retry. Returns (text, language, model).
 
     Raises TranscriptionError(unsupported_media, permanent) when Google rejects the
@@ -100,7 +101,7 @@ async def _transcribe_with_retry(path: str, cfg: Config, language: str, job_id: 
     last: Optional[BaseException] = None
     for attempt in range(1, _MAX_ATTEMPTS + 1):
         try:
-            return await transcribe_with_google_batch(path, cfg, language, job_id)
+            return await transcribe_with_google_batch(path, cfg, gateway, language, job_id)
         except TranscriptionError:
             raise  # already classified by the provider (e.g. batch operation timeout)
         except Exception as e:  # noqa: BLE001 — classified below
@@ -134,6 +135,7 @@ def _get_semaphore(cfg: Config) -> asyncio.Semaphore:
 async def transcribe_audio_file(
     path: str,
     cfg: Config,
+    gateway: SttGateway,
     *,
     language: str = "",
     job_id: str = "",
@@ -150,7 +152,7 @@ async def transcribe_audio_file(
     size = os.path.getsize(path)
 
     async with _get_semaphore(cfg):
-        text, _, model_name = await _transcribe_with_retry(path, cfg, language, job_id)
+        text, _, model_name = await _transcribe_with_retry(path, cfg, gateway, language, job_id)
 
     text = (text or "").strip()
     logger.info(

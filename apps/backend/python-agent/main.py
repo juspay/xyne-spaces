@@ -31,7 +31,6 @@ from events import EventBus
 from modules import MultiUserTranscriber
 from tools import create_ticket_creation_tool, create_get_my_tickets_tool, create_invite_user_tool
 from health_server import start_health_server
-import tempfile
 
 # Configure logging
 setup_logging()
@@ -52,7 +51,6 @@ config = Config.load()
 import multiprocessing as _mp
 if _mp.current_process().name == "MainProcess":
     logger.info(f"Connecting to LiveKit at: {config.livekit_url}")
-    logger.info(f"Azure OpenAI STT Endpoint: {config.azure_stt_endpoint}")
     logger.info(f"Azure OpenAI STT Model: {config.azure_stt_model}")
     logger.info(f"STT Provider: {config.stt_provider}")
     logger.info(f"Diarization Enabled: {config.diarization_enabled}")
@@ -94,45 +92,6 @@ async def entrypoint(ctx: JobContext):
     # This must be done here (not at module level) because livekit adds handlers
     # after cli.run_app() starts worker processes
     _cleanup_duplicate_handlers()
-    # Create secure Google credentials file from JSON environment variable
-    # Google Cloud SDKs read credentials from GOOGLE_APPLICATION_CREDENTIALS file path
-    if config.google_voice_credentials_json:
-        try:
-            # Validate JSON and log project info
-            if isinstance(config.google_voice_credentials_json, str):
-                parsed = json.loads(config.google_voice_credentials_json)
-                logger.info(
-                    f"[Google STT] Valid credentials JSON, project={parsed.get('project_id')}"
-                )
-            else:
-                parsed = config.google_voice_credentials_json
-                logger.info(
-                    f"[Google STT] Credentials dict format, project={parsed.get('project_id')}"
-                )
-            
-            # Create secure temporary file for credentials
-            # delete=False keeps file after close, we'll clean it up on agent shutdown
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
-                json.dump(parsed, f, indent=2, ensure_ascii=False)
-                credentials_file = f.name
-            
-            # Set file permissions to 600 (owner read/write only) for security
-            os.chmod(credentials_file, 0o600)
-            
-            # Set environment variable to file path for Google SDK auto-discovery
-            os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = credentials_file
-            logger.info(f"[Google STT] Credentials file created at {credentials_file}")
-            
-        except json.JSONDecodeError as e:
-            logger.error(
-                f"[Google STT] JSON parsing failed at position {e.pos}"
-            )
-        except Exception as e:
-            logger.error(f"[Google STT] Failed to setup credentials: {e}")
-    else:
-        # No key: Google STT uses Application Default Credentials (Workload Identity on GKE).
-        logger.info("[Google STT] No key configured; using Application Default Credentials if available")
-    
     # Get the room name (call_id) for file storage
     call_id = ctx.room.name
 
@@ -151,7 +110,8 @@ async def entrypoint(ctx: JobContext):
     # is the only source of the call key. No answer means no join (never join unencrypted).
     try:
         call_session = await fetch_call_session(
-            config.backend_url, config.transcription_agent_api_key, call_id, ctx.job.dispatch_id
+            config.backend_url, config.transcription_agent_api_key, call_id, ctx.job.dispatch_id,
+            stt_gateway_url=config.stt_gateway_url,
         )
     except CallSessionError as e:
         logger.error(f"call_session_unavailable | error={e}, action=not_joining")
@@ -160,6 +120,7 @@ async def entrypoint(ctx: JobContext):
     transcript_key = call_session.transcript_key
     logger.info(
         f"call_session_ready | encrypted={call_session.call_key is not None}, "
+        f"stt_providers={sorted(call_session.stt.tickets) if call_session.stt else []}, "
         f"transcript_sealed={transcript_key is not None}, sealing_required={config.transcript_sealing_required}"
     )
 
@@ -206,19 +167,15 @@ async def entrypoint(ctx: JobContext):
         ctx=ctx,
         event_bus=event_bus,
         stt_provider=config.stt_provider,
-        azure_endpoint=config.azure_stt_endpoint,
-        azure_api_key=config.azure_stt_api_key,
+        stt_gateway=call_session.stt,
         azure_api_version=config.azure_stt_api_version,
         azure_deployment=config.azure_stt_model,  # Model name is deployment name for Azure
         stt_model=config.stt_model,
-        google_voice_credentials_json=config.google_voice_credentials_json,
         google_stt_model=config.google_stt_model,
         google_stt_language=config.google_stt_realtime_language,
-        deepgram_api_key=config.deepgram_api_key,
+        google_stt_project=config.google_stt_project_id,
         deepgram_model=config.deepgram_model,
         deepgram_language=config.deepgram_language,
-        chutes_stt_base_url=config.chutes_stt_base_url,
-        chutes_stt_api_key=config.chutes_stt_api_key,
         vad_activation_threshold=config.vad_activation_threshold,
         vad_min_speech_duration=config.vad_min_speech_duration,
         vad_min_silence_duration=config.vad_min_silence_duration,

@@ -221,6 +221,23 @@ export type CanvasRef = {
   aad?: 'content' | 'raw';
 };
 
+/** A speech-to-text provider named in the encryption service's `STT_PROVIDERS`. */
+export type SttProviderName = 'google' | 'deepgram' | 'neurolink' | 'azure' | 'elevenlabs' | 'chutes';
+
+export type IssueSttTicketInput = {
+  proxyClient: { role: 'egress'; version: number };
+  provider: SttProviderName;
+  /** Who it is for; the gateway logs it. */
+  scope: { type: 'call' | 'user' | 'job'; id: string };
+  /** One of the provider's hosts (a workspace's NeuroLink); default: all. */
+  host?: string;
+  /** Seconds; at most 4 h for a call, 1 h otherwise; default 10 min. */
+  ttlSecs?: number;
+};
+
+/** Sealed for the STT gateway only; opaque to everyone else. */
+export type SttTicket = { ticket: string; expiresAt: number };
+
 export type SealEventInput = {
   proxyClient: { role: 'egress'; version: number };
   /** The request body exactly as the target will receive it. */
@@ -680,6 +697,8 @@ export interface EncryptionProvider {
    * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
+  /** A ticket callers send to the STT gateway where the provider key used to go. */
+  issueSttTicket(input: IssueSttTicketInput): Promise<SttTicket>;
   /**
    * Rule-driven counterpart of decryptRequest. Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to

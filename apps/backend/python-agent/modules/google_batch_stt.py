@@ -27,7 +27,6 @@ import uuid
 from typing import List, Optional, Tuple
 
 from google.api_core import exceptions as gexc
-from google.api_core.client_options import ClientOptions
 from google.auth import load_credentials_from_file
 from google.cloud import storage
 from google.cloud.speech_v2 import SpeechAsyncClient
@@ -45,10 +44,10 @@ from google.cloud.speech_v2.types import (
 )
 
 from config import Config, get_logger
+from infra.stt_gateway import SttGateway, google_speech_client
 from transcribe_audio_handler import (
     _GOOGLE_BATCH_PHRASE_LIMIT,
     _HOT_WORDS,
-    _build_google_credentials,
 )
 
 logger = get_logger(__name__)
@@ -113,13 +112,12 @@ def diarization_supported(codes: List[str]) -> bool:
     return all(c.lower() in DIARIZATION_LANGUAGES for c in codes)
 
 
-def _storage_client(cfg: Config, speech_creds, speech_project: str) -> storage.Client:
+def _storage_client(cfg: Config, speech_project: str) -> storage.Client:
     """Client for the scratch bucket.
 
     Uses the same storage credentials as the transcription bucket (GCS_CREDENTIALS_PATH
     + GCS_PROJECT_ID) when configured — that identity already owns the buckets in the
-    storage project. Falls back to the Speech credentials otherwise. The Speech API
-    reads the object separately, as its own project's service agent.
+    storage project. Otherwise the agent's own identity (ADC). Speech is only reached through the gateway.
     """
     if cfg.gcs_credentials_path:
         creds, _ = load_credentials_from_file(
@@ -127,7 +125,7 @@ def _storage_client(cfg: Config, speech_creds, speech_project: str) -> storage.C
             scopes=["https://www.googleapis.com/auth/cloud-platform"],
         )
         return storage.Client(project=cfg.gcs_project_id or speech_project, credentials=creds)
-    return storage.Client(project=cfg.gcs_project_id or speech_project, credentials=speech_creds)
+    return storage.Client(project=cfg.gcs_project_id or speech_project)
 
 
 def _build_adaptation() -> Optional[SpeechAdaptation]:
@@ -213,12 +211,15 @@ def format_transcript(results) -> Tuple[str, bool]:
 async def transcribe_with_google_batch(
     path: str,
     cfg: Config,
+    gateway: SttGateway,
     language: str,
     job_id: str = "",
 ) -> Tuple[str, str, str]:
-    """Whole-file transcription via BatchRecognize. Returns (text, language, model)."""
+    """Whole-file BatchRecognize through the STT gateway. Returns (text, language, model)."""
     tag = f"[google-batch] jobId={job_id or '-'}"
-    creds, project_id = await _build_google_credentials(cfg)
+    project_id = cfg.google_stt_project_id
+    if not project_id:
+        raise ValueError("Google batch STT requires GOOGLE_STT_PROJECT_ID")
 
     bucket_name = cfg.recording_gcs_bucket or cfg.gcs_bucket_name
     if not bucket_name:
@@ -229,10 +230,6 @@ async def transcribe_with_google_batch(
     gs_uri = f"gs://{bucket_name}/{object_name}"
 
     location = cfg.google_stt_location or "us"
-    client_options = (
-        ClientOptions(api_endpoint=f"{location}-speech.googleapis.com")
-        if location != "global" else None
-    )
     recognizer = f"projects/{project_id}/locations/{location}/recognizers/_"
 
     codes = language_codes(language, cfg)
@@ -240,7 +237,7 @@ async def transcribe_with_google_batch(
     if cfg.recording_google_diarization and not diarize:
         logger.info(f"{tag} | diarization skipped: not supported for languages={codes}")
 
-    blob = _storage_client(cfg, creds, project_id).bucket(bucket_name).blob(object_name)
+    blob = _storage_client(cfg, project_id).bucket(bucket_name).blob(object_name)
     size = os.path.getsize(path)
 
     started = time.monotonic()
@@ -256,7 +253,7 @@ async def transcribe_with_google_batch(
         )
         upload_s = time.monotonic() - started
 
-        speech = SpeechAsyncClient(credentials=creds, client_options=client_options)
+        speech = google_speech_client(gateway, location)
         try:
             response = await _run_batch(speech, _build_request(recognizer, gs_uri, cfg, codes, diarize), cfg, tag)
         except gexc.InvalidArgument as e:
