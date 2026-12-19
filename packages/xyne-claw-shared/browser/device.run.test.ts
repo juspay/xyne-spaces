@@ -15,7 +15,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex, credentialSignature, sandboxSignature } =
   await import("./device");
 
 let publicKey: CryptoKey;
@@ -194,6 +194,21 @@ describe("prepareChatTurn", () => {
 
   it("rejects when the text cannot be sealed to the key named", async () => {
     await expect(turn("bad-key", "hello", intakeFetch(200, { publicKey: "AAAA" }))).rejects.toThrow();
+  });
+});
+
+// The data plane takes a sandbox request, or a typed git token, only under its own op (plane/devices.rs check_sandbox).
+describe("sandboxSignature", () => {
+  it.each(["sandbox-ask", "sandbox-org-token"] as const)("%s is the op, with the path and the hash", async (op) => {
+    const payload = await opened(await sandboxSignature({ op, path: `${op}/acme-web/req-1`, hash: "ab".repeat(32) }));
+    expect(payload).toEqual({ op, path: `${op}/acme-web/req-1`, hash: "ab".repeat(32), v: 1, exp: expect.any(Number), nonce: expect.any(String) });
+  });
+
+  it("a model account's signature can't be made into one, whatever claw-auth names to sign", async () => {
+    const named = { op: "sandbox-ask", path: "sandbox-ask/acme-web/req-1", kind: "sandbox-ask", hash: "ab".repeat(32) };
+    const payload = await opened(await credentialSignature({ ...named, flow: "ab".repeat(32) }));
+    expect(payload).toMatchObject({ op: "credential" });
+    expect(payload).not.toHaveProperty("hash");
   });
 });
 

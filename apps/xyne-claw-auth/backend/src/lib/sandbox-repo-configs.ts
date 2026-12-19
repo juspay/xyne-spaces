@@ -13,7 +13,10 @@ import {
   type RepoConfigOverride,
   type RepoSetupConfig,
 } from "xyne-claw-shared";
-import { sandboxRepoConfigRepository } from "../repositories/index.js";
+import { environmentTemplate } from "xyne-claw-shared/sandbox-env/environment-approval";
+import type { SandboxProfileSwitch } from "./data-plane.js";
+import { conflict } from "./http.js";
+import { profileRows, setProfileEnabled, type ProfileRow } from "./sandbox-profile-store.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("sandbox-repo-configs");
@@ -29,7 +32,7 @@ const healthCheckSchema = z.looseObject({
   timeoutMs: positiveMs,
 });
 
-const setupStepSchema = z.discriminatedUnion("type", [
+export const setupStepSchema = z.discriminatedUnion("type", [
   z.looseObject({ type: z.literal("install"), packages: z.array(z.string()), cmd: z.string().optional() }),
   z.looseObject({
     type: z.literal("services"),
@@ -110,6 +113,10 @@ export interface StoredRepoConfigRow {
   config: unknown;
   enabled: boolean;
   workspaceId: string | null;
+  /** Set only by the approval of a sandbox environment request, together with approvedConfig. */
+  approvedRequestId?: string | null;
+  /** The profile with the repositories it was approved with: what that environment's builder puts on its disk. A repository added later is not in it. */
+  approvedConfig?: unknown;
 }
 
 /**
@@ -127,7 +134,17 @@ export interface StoredRepoConfigRow {
  * A workspace's own row is never part of the record: a workspace cannot say
  * what a disk holds. With no profiles in code the record is the unowned rows.
  *
- * `exceptKey` leaves out the stored row with that key: the row a save is about
+ * One more source: an APPROVED sandbox environment (the vault's record, read
+ * from the data plane as a row: sandbox-profile-store.ts). Its builder was
+ * generated from the approved settings, so what its disk holds is known: the
+ * profile with the approved repositories (approvedConfig). Such a row puts exactly one template on record, its own, the
+ * one derived from its name, and never through its live config. So:
+ *  - an approved environment can be signed for, though it has a workspace owner;
+ *  - a change that dropped one of those repositories would be refused, because
+ *    the record still lists it and the disk still holds it;
+ *  - it can never put another environment's template on record.
+ *
+ * `exceptKey` leaves out the stored row with that key: the row a change is about
  * to replace must not be held against its own new content.
  */
 export function templateDiskRecordFromRows(
@@ -138,6 +155,16 @@ export function templateDiskRecordFromRows(
 ): RepoConfigMap {
   const record: RepoConfigMap = { ...codeProfiles };
   for (const row of ofOrg(orgId, rows)) {
+    if (row.approvedRequestId) {
+      // not left out for `exceptKey`: a change of this row is held against what was approved
+      const approved = parseStoredRepoSetupConfig(row.approvedConfig);
+      if (approved.ok && approved.config.template === environmentTemplate(row.key)) {
+        record[`${row.key} (approved request)`] = approved.config;
+      } else {
+        log.warn(`[sandbox-repo-configs] approved environment "${row.key}" has no usable approved record; its template is not on record`);
+      }
+      continue;
+    }
     if (row.workspaceId || row.key === exceptKey) continue;
     const parsed = parseStoredRepoSetupConfig(row.config);
     if (!parsed.ok) {
@@ -149,9 +176,12 @@ export function templateDiskRecordFromRows(
   return record;
 }
 
-/** templateDiskRecordFromRows over the org's rows as they are now. One read; callers load it once per request. */
+/**
+ * templateDiskRecordFromRows over the org's rows as they are now: its stored rows and its approved environments (all
+ * the vault's; profileRows refuses when the data plane can't be asked). One read; callers load it once per request.
+ */
 export async function templateDiskRecord(orgId: string | null, exceptKey?: string): Promise<RepoConfigMap> {
-  return templateDiskRecordFromRows(orgId, await orgRows(orgId), DEFAULT_REPO_CONFIGS, exceptKey);
+  return templateDiskRecordFromRows(orgId, await profileRows(orgId), DEFAULT_REPO_CONFIGS, exceptKey);
 }
 
 /** The rows of `orgId`; none without an org. */
@@ -159,12 +189,8 @@ function ofOrg<T extends StoredRepoConfigRow>(orgId: string | null, rows: readon
   return orgId ? rows.filter((row) => row.orgId === orgId) : [];
 }
 
-async function orgRows(orgId: string | null) {
-  return orgId ? sandboxRepoConfigRepository.list(orgId) : [];
-}
-
 /**
- * parseRepoSetupConfig for a profile that is about to be SAVED. On top of the
+ * parseRepoSetupConfig for a profile as an edit request would leave it. On top of the
  * shape:
  *  - no repo address may carry a login, a query or a fragment, and each must
  *    be the plain clone address of one repository (not a web page link, no
@@ -178,12 +204,12 @@ async function orgRows(orgId: string | null) {
  *  - the template rule (templateRuleProblem): the template's contents must be
  *    on record, and it must hold no code other than this profile's repos (the
  *    signer repeats it, with the same function, for rows saved before the rule).
- * Both save routes use this. Stored rows are still read with
+ * Edit requests use this (sandbox-environment/profile-edits.ts). Stored rows are still read with
  * parseRepoSetupConfig, so nothing already saved disappears.
  *
  * `diskRecord` is what each template's disk holds (templateDiskRecord, loaded by
  * the caller once for the request, leaving out the row being replaced).
- * `ownerless` says the row being saved has no workspace owner. Such a profile
+ * `ownerless` says the row will have no workspace owner. Such a profile
  * is itself part of the record, so its template is on record through it; it
  * still has to list everything the other ownerless profiles on that template
  * list. A workspace's own profile never puts a template on record.
@@ -241,6 +267,18 @@ export function parseStoredRepoSetupConfig(input: unknown): RepoConfigParseResul
   };
 }
 
+/**
+ * A stored config with its repo addresses cleaned and nothing else looked at: what a change of a profile starts from
+ * (profile-edits.ts), and what the admin page shows, also of a config that no longer reads. What isn't text stays.
+ */
+export function withCleanAddresses(config: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const clean = (holder: Readonly<Record<string, unknown>>, field: string): Record<string, unknown> => (typeof holder[field] === "string" ? { ...holder, [field]: cleanRepoAddress(holder[field]) } : { ...holder });
+  const cleaned = clean(config, "repoUrl");
+  const aux = cleaned["auxRepos"];
+  if (!Array.isArray(aux)) return cleaned;
+  return { ...cleaned, auxRepos: aux.map((entry: unknown) => (entry && typeof entry === "object" && !Array.isArray(entry) ? clean(entry as Record<string, unknown>, "url") : entry)) };
+}
+
 export function repoConfigOverridesFromRows(orgId: string | null, rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
   return overridesOf(ofOrg(orgId, rows));
 }
@@ -264,7 +302,7 @@ function overridesOf(rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[]
 }
 
 export async function loadRepoConfigOverrides(orgId: string | null): Promise<RepoConfigOverride[]> {
-  return repoConfigOverridesFromRows(orgId, await orgRows(orgId));
+  return repoConfigOverridesFromRows(orgId, await profileRows(orgId));
 }
 
 /** The effective profiles of `orgId` from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
@@ -282,7 +320,7 @@ export function effectiveRepoConfigsFromRows(
  * the code's built-ins only.
  */
 export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId?: string | null): Promise<RepoConfigMap> {
-  return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);
+  return effectiveRepoConfigsFromRows(orgId, await profileRows(orgId), workspaceId);
 }
 
 function canonical(value: unknown): unknown {
@@ -301,4 +339,34 @@ function canonical(value: unknown): unknown {
 /** Same config regardless of key order: tells a stored copy of a built-in from a real edit. */
 export function sameRepoConfig(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
+/**
+ * Whether turning this profile on is done by resetting it: a built-in that is off with an unedited copy of it stored
+ * (older versions saved one at every switch). Only turned on, that copy would stay in front of later code updates, and
+ * dropping it is a reset, with a passkey for that. The lists tell the pages, which ask for the right one.
+ */
+export function resetTurnsOn(key: string, row: ProfileRow | undefined): boolean {
+  return Object.hasOwn(DEFAULT_REPO_CONFIGS, key) && row !== undefined && !row.enabled && !row.workspaceId && !row.offMark && !row.generated && sameRepoConfig(row.config, DEFAULT_REPO_CONFIGS[key]);
+}
+
+/**
+ * Switches a profile on or off: hand-made, generated and built-in alike. `row` is the profile's row as just read, when
+ * it has one. The vault keeps no row for a built-in that is on, so read the profile again for what it is now.
+ */
+export async function switchProfile(input: SandboxProfileSwitch & { row: ProfileRow | undefined }): Promise<{ key: string; enabled: boolean }> {
+  const { row, ...to } = input;
+  const { key } = to;
+  // A workspace's own row saved under this key before it became a built-in. It is ignored everywhere, and so would
+  // its switch be, so say so instead.
+  if (Object.hasOwn(DEFAULT_REPO_CONFIGS, key) && row?.workspaceId) {
+    throw conflict(
+      `built-in sandbox profile "${key}" cannot be switched while an older workspace profile holds its key; reset the built-in first (in Spaces, Environments), which removes the old row`,
+      "sandbox_profile_key_held",
+    );
+  }
+  if (to.enabled && resetTurnsOn(key, row)) {
+    throw conflict(`built-in sandbox profile "${key}" has an old copy of itself stored, so it is turned on by resetting it. Reload the page, then try again`, "sandbox_profile_unedited_copy");
+  }
+  return setProfileEnabled(to);
 }

@@ -1,6 +1,7 @@
 /**
- * Spaces relays sandbox profile changes for a named actor; claw-auth itself requires that actor to
- * be an org admin, and changes only their own org. A: admin of org-1; B: member of org-1; C: admin of org-2.
+ * Spaces relays a sandbox profile's switch-off for a named actor (the only change it relays); claw-auth itself
+ * requires that actor to be an org admin, and switches only in their own org. A: admin of org-1; B: member of
+ * org-1; C: admin of org-2.
  */
 import type { NextFunction, Request, Response } from "express";
 import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
@@ -9,10 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   people: { "spaces-a": { userId: "user-a", orgId: "org-1" }, "spaces-b": { userId: "user-b", orgId: "org-1" }, "spaces-c": { userId: "user-c", orgId: "org-2" } } as Record<string, { userId: string; orgId: string }>,
   admins: new Set(["user-a:org-1", "user-c:org-2"]),
-  find: vi.fn(),
-  remove: vi.fn(),
-  setEnabled: vi.fn(),
-  upsert: vi.fn(),
+  load: vi.fn(),
+  switched: vi.fn(),
   actingAs: [] as unknown[],
 }));
 
@@ -34,17 +33,15 @@ vi.mock("../middleware/agent-acl.js", () => ({
 }));
 vi.mock("../lib/users-jit.js", () => ({ userIdAliasesFor: vi.fn(async (id: string) => [id]) }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
-vi.mock("../repositories/index.js", () => ({
-  sandboxRepoConfigRepository: {
-    find: m.find,
-    delete: vi.fn(async (...args: unknown[]) => {
-      const { currentPrincipal } = await import("../acl/principal.js");
-      m.actingAs.push(currentPrincipal());
-      return m.remove(...args);
-    }),
-    setEnabled: m.setEnabled,
-    upsert: m.upsert,
-  },
+// every profile row is the vault's (lib/sandbox-profile-store.ts): the org's rows, and the switch
+vi.mock("../lib/sandbox-profile-store.js", async (original) => ({ ...((await original()) as Record<string, unknown>), loadProfiles: m.load }));
+vi.mock("../lib/sandbox-repo-configs.js", async (original) => ({
+  ...((await original()) as Record<string, unknown>),
+  switchProfile: vi.fn(async (...args: unknown[]) => {
+    const { currentPrincipal } = await import("../acl/principal.js");
+    m.actingAs.push(currentPrincipal());
+    return m.switched(...args);
+  }),
 }));
 
 const { sandboxProfilesInternalRouter } = await import("./sandbox-profiles-internal.js");
@@ -81,36 +78,32 @@ function call(method: string, path: string, body: Record<string, unknown>) {
 beforeEach(() => {
   vi.clearAllMocks();
   m.actingAs = [];
-  m.find.mockImplementation(async (orgId: string, key: string) => ({ orgId, key, workspaceId: null, enabled: true, config: {} }));
+  m.load.mockImplementation(async () => ({ rows: [], environments: [] }));
+  m.switched.mockImplementation(async ({ key, enabled }: { key: string; enabled: boolean }) => ({ key, enabled }));
 });
 
 describe("sandbox profile changes need an org admin, in claw-auth", () => {
-  it("lets an org admin reset their org's built-in, acting as themselves", async () => {
-    expect((await call("post", "/:key/reset", { actorUserId: "spaces-a", workspaceId: "ws-1" })).status).toBe(200);
-    expect(m.remove).toHaveBeenCalledWith("org-1", builtIn);
+  it("lets an org admin switch their org's built-in off, acting as themselves", async () => {
+    expect((await call("post", "/:key/enabled", { actorUserId: "spaces-a", workspaceId: "ws-1", enabled: false })).status).toBe(200);
+    expect(m.switched).toHaveBeenCalledWith({ actor: { org: "org-1", user: "spaces-a" }, key: builtIn, enabled: false, row: undefined });
     expect(m.actingAs).toEqual([expect.objectContaining({ kind: "user", userId: "user-a", orgId: "org-1" })]);
   });
 
-  it("refuses a member who is not an admin, for every change, and changes nothing", async () => {
-    const actor = { actorUserId: "spaces-b", workspaceId: "ws-1" };
-    expect((await call("post", "/:key/reset", actor)).status).toBe(404);
-    expect((await call("post", "/:key/enabled", { ...actor, enabled: false })).status).toBe(404);
-    expect((await call("put", "/:key", { ...actor, config: {} })).status).toBe(404);
-    expect(m.find).not.toHaveBeenCalled();
-    expect(m.remove).not.toHaveBeenCalled();
-    expect(m.setEnabled).not.toHaveBeenCalled();
-    expect(m.upsert).not.toHaveBeenCalled();
+  it("refuses a member who is not an admin, and changes nothing", async () => {
+    expect((await call("post", "/:key/enabled", { actorUserId: "spaces-b", workspaceId: "ws-1", enabled: false })).status).toBe(404);
+    expect(m.load).not.toHaveBeenCalled();
+    expect(m.switched).not.toHaveBeenCalled();
   });
 
   it("keeps another org's admin to their own org", async () => {
     expect((await call("post", "/:key/enabled", { actorUserId: "spaces-c", workspaceId: "ws-1", enabled: false })).status).toBe(200);
-    expect(m.find).toHaveBeenCalledWith("org-2", builtIn);
-    expect(m.setEnabled).toHaveBeenCalledWith("org-2", builtIn, false, "spaces-c");
+    expect(m.load).toHaveBeenCalledWith("org-2");
+    expect(m.switched).toHaveBeenCalledWith(expect.objectContaining({ actor: { org: "org-2", user: "spaces-c" }, key: builtIn, enabled: false }));
   });
 
   it("refuses an actor claw-auth doesn't know, and a change with no actor", async () => {
-    expect((await call("post", "/:key/reset", { actorUserId: "spaces-x" })).status).toBe(404);
-    expect((await call("post", "/:key/reset", {})).status).toBe(400);
-    expect(m.remove).not.toHaveBeenCalled();
+    expect((await call("post", "/:key/enabled", { actorUserId: "spaces-x", workspaceId: "ws-1", enabled: false })).status).toBe(404);
+    expect((await call("post", "/:key/enabled", { workspaceId: "ws-1", enabled: false })).status).toBe(400);
+    expect(m.switched).not.toHaveBeenCalled();
   });
 });

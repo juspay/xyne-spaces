@@ -57,6 +57,12 @@ describe("mintEncryptionScopeToken", () => {
 describe("runEncryptionScopeToken", () => {
   const run = { sessionId: "run-1", orgId: "org-a", userId: "u1", agentId: "a1", conversationId: "c1", ttlSeconds: 6 * 3600 };
 
+  it("names the run's workspace (ws) when the run has one, and leaves it out when it has none", () => {
+    expect(decode(runEncryptionScopeToken({ ...run, workspaceId: "ws-1" })!).payload["ws"]).toBe("ws-1");
+    expect(decode(runEncryptionScopeToken(run)!).payload).not.toHaveProperty("ws");
+    expect(decode(runEncryptionScopeToken({ ...run, workspaceId: undefined })!).payload).not.toHaveProperty("ws");
+  });
+
   it("gives a run encrypt and decrypt on its own scope", () => {
     const { payload } = decode(runEncryptionScopeToken(run)!);
     expect(payload).toMatchObject({ sid: "run-1", org: "org-a", sub: "u1", agt: "a1", conv: "c1", ops: ["encrypt", "decrypt"] });
