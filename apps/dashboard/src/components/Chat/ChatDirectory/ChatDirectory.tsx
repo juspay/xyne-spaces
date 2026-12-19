@@ -93,6 +93,7 @@ import {
   ChannelType,
   ChannelScopeType,
   ChannelFilterMode,
+  ChannelSortOrder,
   isDeskChannelType,
   NotificationLevel,
   DEFAULT_ACTIVE_WINDOW_DAYS,
@@ -108,7 +109,7 @@ import { Accordion } from 'radix-ui';
 import { createPortal } from 'react-dom';
 import SortableSection from './SortableSection';
 import SectionSettingsMenu, { MENU_ROW } from './SectionSettingsMenu';
-import SortableChannelItem from './SortableChannelItem';
+import SidebarChannelList from './SidebarChannelList';
 import ChannelItemV2 from './ChannelItemV2';
 import Tooltip from '../../ui/Tooltip';
 import { ShortcutHint } from '../../ui/ShortcutHint';
@@ -297,8 +298,6 @@ const CHAT_NAV_SHORTCUTS: Partial<Record<InboxItemKey, ShortcutId>> = {
   threads: 'global.openThreads',
 };
 
-const NO_SECTIONS: ChannelSection[] = [];
-
 const ChatDirectory = ({
   channelData,
   allChannelsUserStatus,
@@ -382,6 +381,30 @@ const ChatDirectory = ({
     activeChannelId,
     currentUserId: context.userID,
   });
+  // Rows and sections get this flag rather than channelSections: the list gets a new identity on
+  // every section write (collapsing one included), which would re-render every row in the sidebar.
+  const hasSections = (channelSections?.length ?? 0) > 0;
+  // Stable so the memoized SortableSection doesn't re-render for a new function each time.
+  const openNewSectionForm = useCallback((): void => {
+    setAddSectionSource('channels');
+    setShowAddSectionForm(true);
+  }, []);
+  const setSectionSortOrder = useCallback(
+    (sectionId: string, order: ChannelSortOrder | null): void => {
+      void zero.mutate(
+        mutators.channelSection.update({ id: sectionId, sortOrder: order, timestamp: Date.now() }),
+      );
+    },
+    [zero],
+  );
+  const setSectionFilterMode = useCallback(
+    (sectionId: string, mode: ChannelFilterMode): void => {
+      void zero.mutate(
+        mutators.channelSection.update({ id: sectionId, filterMode: mode, timestamp: Date.now() }),
+      );
+    },
+    [zero],
+  );
 
   const [suggestionDismissed, setSuggestionDismissed] = useState(() =>
     readFlag(SECTION_SUGGESTION_DISMISSED_KEY),
@@ -1418,16 +1441,13 @@ const ChatDirectory = ({
                         {starredDisplayChannels.length === 0 ? (
                           <div className='px-2 py-1 text-xs italic'>Drop here to star</div>
                         ) : (
-                          starredDisplayChannels.map(channel => (
-                            <SortableChannelItem
-                              key={channel.id}
-                              channel={channel}
-                              unreadCount={unreadCounts[channel.id] ?? 0}
-                              isActive={activeChannelId === channel.id}
-                              sections={channelSections ?? NO_SECTIONS}
-                              onMoveToSection={moveChannelToSection}
-                            />
-                          ))
+                          <SidebarChannelList
+                            channels={starredDisplayChannels}
+                            unreadCounts={unreadCounts}
+                            activeChannelId={activeChannelId}
+                            hasSections={hasSections}
+                            onMoveToSection={moveChannelToSection}
+                          />
                         )}
                       </div>
                     </Accordion.Content>
@@ -1445,36 +1465,17 @@ const ChatDirectory = ({
                     key={section.id}
                     section={section}
                     channels={sectionChannels}
-                    sections={channelSections ?? NO_SECTIONS}
+                    hasSections={hasSections}
                     unreadCounts={unreadCounts}
                     sectionUnreadCount={sectionUnreadCounts[section.id] ?? 0}
                     activeChannelId={activeChannelId}
                     onRename={setSectionToRename}
                     onDelete={setSectionToDelete}
                     onManageChannels={setSectionToManage}
-                    onCreateSection={() => {
-                      setAddSectionSource('channels');
-                      setShowAddSectionForm(true);
-                    }}
+                    onCreateSection={openNewSectionForm}
                     onMoveChannelToSection={moveChannelToSection}
-                    onSetSortOrder={(sectionId, order) => {
-                      void zero.mutate(
-                        mutators.channelSection.update({
-                          id: sectionId,
-                          sortOrder: order,
-                          timestamp: Date.now(),
-                        }),
-                      );
-                    }}
-                    onSetFilterMode={(sectionId, mode) => {
-                      void zero.mutate(
-                        mutators.channelSection.update({
-                          id: sectionId,
-                          filterMode: mode,
-                          timestamp: Date.now(),
-                        }),
-                      );
-                    }}
+                    onSetSortOrder={setSectionSortOrder}
+                    onSetFilterMode={setSectionFilterMode}
                   />
                 ))}
               </SortableContext>
@@ -1619,16 +1620,13 @@ const ChatDirectory = ({
                     id={`section-drop-${DEFAULT_CONTAINER}`}
                     className='min-h-[4px]'
                   >
-                    {defaultDisplayChannels.map(channel => (
-                      <SortableChannelItem
-                        key={channel.id}
-                        channel={channel}
-                        unreadCount={unreadCounts[channel.id] ?? 0}
-                        isActive={activeChannelId === channel.id}
-                        sections={channelSections ?? NO_SECTIONS}
-                        onMoveToSection={moveChannelToSection}
-                      />
-                    ))}
+                    <SidebarChannelList
+                      channels={defaultDisplayChannels}
+                      unreadCounts={unreadCounts}
+                      activeChannelId={activeChannelId}
+                      hasSections={hasSections}
+                      onMoveToSection={moveChannelToSection}
+                    />
                   </ContainerDropZone>
                 </Accordion.Content>
               </Accordion.Item>
@@ -1714,16 +1712,13 @@ const ChatDirectory = ({
                 </Accordion.Header>
                 <Accordion.Content data-testid='dm-list'>
                   <ContainerDropZone id={`section-drop-${DM_CONTAINER}`} className='min-h-[4px]'>
-                    {dmDisplayChannels.map(channel => (
-                      <SortableChannelItem
-                        key={channel.id}
-                        channel={channel}
-                        unreadCount={unreadCounts[channel.id] ?? 0}
-                        isActive={activeChannelId === channel.id}
-                        sections={channelSections ?? NO_SECTIONS}
-                        onMoveToSection={moveChannelToSection}
-                      />
-                    ))}
+                    <SidebarChannelList
+                      channels={dmDisplayChannels}
+                      unreadCounts={unreadCounts}
+                      activeChannelId={activeChannelId}
+                      hasSections={hasSections}
+                      onMoveToSection={moveChannelToSection}
+                    />
                   </ContainerDropZone>
                 </Accordion.Content>
               </Accordion.Item>
