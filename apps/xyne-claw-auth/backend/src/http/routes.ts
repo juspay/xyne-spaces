@@ -111,7 +111,7 @@ import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { mcpGatewayRouter } from "../mcpgateway/index.js";
-import { requireAuth, requireUserAuth } from "../middleware/require-auth.js";
+import { requireAgentRun, requireAuth, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
@@ -236,7 +236,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
-  app.use(`${BASE}/internal/surface`, requireRuntime, surfaceInternalRouter);       // app-control calls from xyne-claw → the user's desktop window
+  app.use(`${BASE}/internal/surface`, requireAgentRun, surfaceInternalRouter);      // app-control calls from a run → its user's desktop window (the run's token)
   app.use(`${BASE}/internal/sessions`, requireRuntime, sessionsArchiveRouter);     // archive/restore session JSONLs to GCS — runtime only (transcripts)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
   // authenticates with a Spaces service assertion and drives the
@@ -247,8 +247,8 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
   app.use(`${BASE}/internal/sandbox-repos`, requireRuntime, sandboxReposInternalRouter);
   app.use(`${BASE}/internal/sandbox-profiles`, requireSpacesService, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
-  app.use(`${BASE}/internal/connectors`, requireRuntime, connectorsInternalRouter); // connector availability lookup for xyne-claw (runtime only)
-  app.use(`${BASE}/internal/providers`, requireRuntime, providersInternalRouter); // AI provider availability lookup for xyne-claw (runtime only)
+  app.use(`${BASE}/internal/connectors`, requireAgentRun, connectorsInternalRouter); // connector availability for a run's user and agent (the run's token)
+  app.use(`${BASE}/internal/providers`, requireAgentRun, providersInternalRouter); // AI provider availability for a run's user (the run's token)
   app.use(`${BASE}/internal/llm-usage`, requireRuntime, usageInternalRouter); // claw runtime's LLM usage reports (runtime only)
   app.use(`${BASE}/internal/agent-create`, requireRuntime, agentCreateCheckRouter);
   // A running agent acting for its user: every route here is guarded by
