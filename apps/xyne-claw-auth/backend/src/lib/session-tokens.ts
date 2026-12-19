@@ -11,6 +11,8 @@ export interface SessionTokenPayload {
   appid?: string;
   iat: number;
   exp: number;
+  /** When the run's first token was issued; a refreshed token keeps it (refreshRunToken). */
+  oiat?: number;
 }
 
 function b64url(input: Buffer | string): string {
@@ -33,6 +35,11 @@ function signLegacy(payloadB64: string): string {
   return b64url(sig);
 }
 
+function encodeToken(payload: SessionTokenPayload): string {
+  const payloadB64 = b64url(JSON.stringify(payload));
+  return `${payloadB64}.${sign(payloadB64)}`;
+}
+
 export function mintSessionToken(
   args: { sessionId: string; userId: string; agentSlug?: string; spacesAppId?: string; ttlSeconds: number },
 ): string {
@@ -46,8 +53,30 @@ export function mintSessionToken(
     iat: now,
     exp: now + Math.max(60, Math.floor(args.ttlSeconds)),
   };
-  const payloadB64 = b64url(JSON.stringify(payload));
-  return `${payloadB64}.${sign(payloadB64)}`;
+  return encodeToken(payload);
+}
+
+/** A run's token as start-run.ts mints it; a shorter-lived one (a callback's own) is not refreshed. */
+const RUN_TOKEN_SECONDS = 6 * 3600;
+/** A run's token is refreshed for at most this long after its first was issued. */
+const REFRESH_LIMIT_SECONDS = 30 * 3600;
+
+/**
+ * A run's token, re-issued for 6 h from now with the same claims, for a run that waited in the
+ * runtime's queue: its token's clock starts when it is queued, the run's own deadline only when
+ * it starts. A reason instead when `raw` is not run `sessionId`'s token (past the result grace),
+ * not a run's, or the run's first token was issued more than 30 h ago.
+ */
+export function refreshRunToken(raw: string | undefined, sessionId: string): { token: string } | { refused: string } {
+  const run = verifySessionToken(raw, RESULT_GRACE_SECONDS);
+  if (typeof run === "string") return { refused: run };
+  if (run.sid !== sessionId) return { refused: "sid-mismatch" };
+  if (!run.oiat && run.exp - run.iat < RUN_TOKEN_SECONDS) return { refused: "not-a-run-token" };
+  const now = Math.floor(Date.now() / 1000);
+  const oiat = run.oiat ?? run.iat;
+  const exp = Math.min(now + RUN_TOKEN_SECONDS, oiat + REFRESH_LIMIT_SECONDS);
+  if (exp <= now) return { refused: "too-old" };
+  return { token: encodeToken({ ...run, iat: now, exp, oiat }) };
 }
 
 export type VerifyError = "malformed" | "bad-signature" | "bad-version" | "expired" | "bad-payload";

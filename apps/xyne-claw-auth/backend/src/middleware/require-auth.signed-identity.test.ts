@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import { createHash, generateKeyPairSync, randomUUID, sign as signRaw } from "node:crypto";
@@ -373,5 +373,34 @@ describe("requireResultToken", () => {
     } finally {
       at.mockRestore();
     }
+  });
+});
+
+describe("refreshRunToken: a queued run's token", () => {
+  afterEach(() => vi.useRealTimers());
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const at = (hours: number) => vi.setSystemTime(start + hours * 3600_000);
+
+  it("is re-issued for 6 h with the same claims, but never past 30 h from its first", async () => {
+    const { mintSessionToken, refreshRunToken, verifySessionToken } = await import("../lib/session-tokens.js");
+    vi.useFakeTimers();
+    at(0);
+    const queued = mintSessionToken({ sessionId: "s1", userId: "u1", agentSlug: "a1", ttlSeconds: 6 * 3600 });
+    at(8);
+    expect(refreshRunToken(queued, "s2")).toEqual({ refused: "sid-mismatch" });
+    const first = refreshRunToken(queued, "s1");
+    if (!("token" in first)) throw new Error(first.refused);
+    expect(verifySessionToken(first.token)).toMatchObject({ sid: "s1", uid: "u1", aslug: "a1", exp: start / 1000 + 14 * 3600, oiat: start / 1000 });
+    at(28);
+    const second = refreshRunToken(first.token, "s1");
+    if (!("token" in second)) throw new Error(second.refused);
+    expect(verifySessionToken(second.token)).toMatchObject({ exp: start / 1000 + 30 * 3600, oiat: start / 1000 });
+    at(30);
+    expect(refreshRunToken(second.token, "s1")).toEqual({ refused: "too-old" });
+  });
+
+  it("is not a callback's own short-lived token", async () => {
+    const { mintSessionToken, refreshRunToken } = await import("../lib/session-tokens.js");
+    expect(refreshRunToken(mintSessionToken({ sessionId: "s1", userId: "u1", ttlSeconds: 3600 }), "s1")).toEqual({ refused: "not-a-run-token" });
   });
 });
