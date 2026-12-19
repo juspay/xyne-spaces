@@ -3,6 +3,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SERVER } from "./config.js";
 import { resolveLoop, type LoopCloseCheck, type LoopCommandDef, type LoopKind } from "xyne-claw-shared";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 export interface ExperimentContext {
   id: string;
@@ -63,7 +64,7 @@ async function experimentFetch<T>(
   init?: RequestInit,
 ): Promise<T> {
   const url = experimentUrl(id, suffix);
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     ...init,
     headers: {
       "content-type": "application/json",
@@ -85,7 +86,7 @@ async function experimentPostNoData(
   payload: Record<string, unknown>,
 ): Promise<void> {
   const url = experimentUrl(id, suffix);
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "content-type": "application/json",

@@ -22,6 +22,7 @@ import { isQuotaExhaustedError, isTransientProviderError } from "./agent.js";
 import { createHash } from "node:crypto";
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { gatewayFetch, isGatewayOrigin, publicFetch, SafeFetchError } from "./safe-fetch.js";
 
 const log = createLogger("provider-probe");
 
@@ -121,7 +122,8 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
     return { state: "permanent", detail: `no probe target for provider "${input.provider}" (need providerConfig or platform litellm)` };
   }
 
-  const cacheKey = `${input.provider}:${target.model}:${keyFingerprint(target.apiKey)}`;
+  // The endpoint is part of the target: the same key and model at another base URL is another probe.
+  const cacheKey = `${input.provider}:${target.model}:${keyFingerprint(target.apiKey)}:${keyFingerprint(target.url)}`;
   const cached = probeCache.get(cacheKey);
   const now = Date.now();
   if (cached && now - cached.at < PROBE_CACHE_TTL_MS) return cached.result;
@@ -129,7 +131,10 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
   let result: ProbeResult;
   try {
     const startedAt = Date.now();
-    const res = await fetch(target.url, {
+    // The configured gateway as configured; any other base URL must be a public https address
+    // (the other internal services are not probe targets).
+    const send = isGatewayOrigin(target.url) ? gatewayFetch : publicFetch;
+    const res = await send(target.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${target.apiKey}`,
@@ -152,9 +157,16 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
     const body = res.ok ? "" : (await res.text().catch(() => "")).slice(0, 300);
     result = classify(res.status, body);
   } catch (err) {
-    // A timeout / socket error IS a capacity/transient signal here — keep polling.
-    const msg = err instanceof Error ? err.message : String(err);
-    result = { state: "capacity", detail: `probe request failed: ${msg.slice(0, 160)}` };
+    if (err instanceof SafeFetchError && err.code !== "dns") {
+      // A base URL the probe may not call stays that way; waiting won't change it. That
+      // includes a plain-http or private endpoint: claw-auth only saves a custom endpoint that
+      // is public https, so such a base URL is not one a run could have used.
+      result = { state: "permanent", detail: `probe target not allowed (${err.code})` };
+    } else {
+      // A timeout / socket error IS a capacity/transient signal here — keep polling.
+      const msg = err instanceof Error ? err.message : String(err);
+      result = { state: "capacity", detail: `probe request failed: ${msg.slice(0, 160)}` };
+    }
   }
 
   probeCache.set(cacheKey, { at: now, result });

@@ -35,6 +35,7 @@ import {
   underLowWater,
 } from "./pressure.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { callbackFetch } from "./safe-fetch.js";
 
 const clog = createLogger("run-queue-worker");
 
@@ -71,7 +72,7 @@ export async function postProgressLabel(payload: InternalRunPayload, toolLabel: 
     clog.warn(`[run-queue] ignoring non-allowlisted progressUrl session=${sessionId}`);
     return;
   }
-  const res = await fetch(dest, {
+  const res = await callbackFetch(dest, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

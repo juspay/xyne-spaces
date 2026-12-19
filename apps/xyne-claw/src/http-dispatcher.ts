@@ -2,7 +2,8 @@ import { Agent, EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 
 const DEFAULT_CONNECTIONS_PER_ORIGIN = 256;
 
-function proxyConfigured(): boolean {
+/** True when the deployment only lets traffic out through an egress proxy. */
+export function proxyConfigured(): boolean {
   return Boolean(
     process.env["HTTPS_PROXY"] || process.env["https_proxy"] || process.env["HTTP_PROXY"] || process.env["http_proxy"],
   );

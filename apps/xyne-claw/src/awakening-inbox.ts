@@ -24,6 +24,7 @@ import type { AgentMessage, BeforeToolCallContext, BeforeToolCallResult } from "
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("awakening-inbox");
 
@@ -69,7 +70,7 @@ async function drain(sessionId: string): Promise<InboxBatch[]> {
   const base = SERVER.authServiceUrl.replace(/\/$/, "");
   const url = `${base}/claw/api/v1/awakening/inbox/${encodeURIComponent(sessionId)}/drain`;
 
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
     signal: AbortSignal.timeout(DRAIN_TIMEOUT_MS),
