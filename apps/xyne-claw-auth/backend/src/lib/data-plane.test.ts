@@ -18,6 +18,10 @@ vi.mock("./service-assertion.js", () => ({
   serviceAuthHeaders: (aud: string, method: string, path: string) => ({ "x-service-assertion": `${aud} ${method} ${path}` }),
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
+vi.mock("./session-tokens.js", async (orig) => ({
+  ...(await orig<typeof import("./session-tokens.js")>()),
+  mintSessionToken: (c: { sessionId: string; userId: string }) => `tok-${c.sessionId}-${c.userId}`,
+}));
 vi.mock("../config.js", () => ({
   CONFIG: { clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key" },
 }));
@@ -330,7 +334,7 @@ describe("reply streaming", () => {
     fakePlane();
     const progress = progressTargetOf({ progressUrl: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope(), progress });
-    expect(await progressTargetFor("sess-1", "run_1")).toEqual({ url: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a" });
+    expect(await progressTargetFor("sess-1", "run_1")).toEqual({ url: "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress", conversationId: "conv-1", agentSlug: "agent-a", userId: "u1" });
     expect(await progressTargetFor("sess-1", "run_other")).toBeNull();
     expect(await progressTargetFor("sess-2", "run_1")).toBeNull();
     expect(progressTargetOf({ conversationId: "conv-1", agentSlug: "a" })).toBeUndefined();
@@ -338,22 +342,29 @@ describe("reply streaming", () => {
 
   it("posts each delta in order, in the runtime's old progress shape", async () => {
     const posted: Array<Record<string, unknown>> = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+    const tokens: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string; headers: Record<string, string> }) => {
       posted.push(JSON.parse(init.body) as Record<string, unknown>);
+      tokens.push(init.headers["x-session-token"]);
       return new Response("{}", { status: posted.length === 2 ? 500 : 200 });
     }));
-    const delivered = await forwardReplyDeltas({ url: "http://claw-auth/progress", conversationId: "conv-1" }, "sess-1", [
+    const delivered = await forwardReplyDeltas({ url: "http://claw-auth/progress", conversationId: "conv-1", userId: "u1" }, "sess-1", [
       { kind: "reasoning", partId: "1:0", text: "thinking" },
       { kind: "text", partId: "1:1", text: "Hello" },
     ]);
     expect(posted).toEqual([
-      { conversationId: "conv-1", sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
-      { conversationId: "conv-1", sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
+      { sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
+      { sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
     ]);
+    expect(tokens).toEqual(["tok-sess-1-u1", "tok-sess-1-u1"]);
     expect(delivered).toBe(false);
+    // With no user stored for the run, nothing is posted: the progress routes take its token.
+    posted.length = 0;
+    expect(await forwardReplyDeltas({ url: "http://claw-auth/progress" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(posted).toEqual([]);
     // Only to configured internal origins: a run's progressUrl can't send it anywhere else.
     posted.length = 0;
-    expect(await forwardReplyDeltas({ url: "http://169.254.169.254/x" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(await forwardReplyDeltas({ url: "http://169.254.169.254/x", userId: "u1" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
     expect(posted).toEqual([]);
   });
 });

@@ -2365,11 +2365,44 @@ router.post("/:slug/chat/:convId/regenerate", async (req: Request<{ slug: string
   }
 });
 
-// POST /agents/:slug/chat/:convId/progress — tool progress from xyne-claw (internal, no auth)
-internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+/** Progress checks a run passed, for a minute: the same for every delta of the run. */
+const progressVerdicts = new Map<string, { at: number; placeholderOk: boolean }>();
+const PROGRESS_VERDICT_MS = 60_000;
+
+// POST /agents/:slug/chat/:convId/progress — tool progress from xyne-claw (internal; the run's own token)
+internalRouter.post("/:slug/chat/:convId/progress", requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+  const callbackId = req.query["callbackId"] as string | undefined;
+  // The run its token names: its own stream, in a conversation of its user's (as the callback
+  // below; the agent may be a callee's, so not checked). Once per run, not per delta
+  // (progressVerdicts); a database error is a 503.
+  const run = resultRun(res);
+  const placeholder = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : "";
+  const key = `${run.sid}|${req.params.convId}|${callbackId ?? ""}|${placeholder}`;
+  let verdict = progressVerdicts.get(key);
+  if (!verdict || Date.now() - verdict.at > PROGRESS_VERDICT_MS) {
+    let allowed: boolean;
+    let placeholderOk = false;
+    try {
+      const userIds = await userIdAliasesFor(run.uid);
+      allowed = (!callbackId || await resultStreamIsRuns(callbackId, run.sid))
+        && await chatMessageRepository.hasMessageBy(req.params.convId, userIds);
+      placeholderOk = allowed && !!placeholder && await chatMessageRepository.isRunPlaceholder(placeholder, req.params.convId, userIds);
+    } catch {
+      res.status(503).json({ success: false, error: "try again" });
+      return;
+    }
+    if (!allowed) {
+      res.status(403).json({ success: false, error: "not this conversation's run" });
+      return;
+    }
+    verdict = { at: Date.now(), placeholderOk };
+    progressVerdicts.set(key, verdict);
+    if (progressVerdicts.size > 5000) progressVerdicts.delete(progressVerdicts.keys().next().value!);
+  }
+  // The placeholder the handlers below write to: only the run's user's message there.
+  const ownPlaceholder = placeholder && verdict.placeholderOk ? placeholder : undefined;
   res.json({ success: true });
 
-  const callbackId = req.query["callbackId"] as string | undefined;
   const { toolLabel, sessionId, toolInvocation, reasoningDelta, textDelta, partId, attachment, debugEvent } = req.body as {
     toolLabel?: string;
     sessionId?: string;
@@ -2408,7 +2441,7 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
   // band from `events` because converting + persisting is async.
   const progressBody = req.body as Record<string, unknown>;
   if (progressBody["kind"] === "ui-widget" && progressBody["widget"]) {
-    const assistantMessageId = req.query["assistantMessageId"] as string | undefined;
+    const assistantMessageId = ownPlaceholder;
     void (async () => {
       try {
         const { isUiWidget } = await import("xyne-claw-shared");
@@ -2431,7 +2464,7 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
 
   // PR card over the same transport. Display-only, so nothing routes back.
   if (progressBody["kind"] === "pr" && progressBody["pr"]) {
-    const assistantMessageId = req.query["assistantMessageId"] as string | undefined;
+    const assistantMessageId = ownPlaceholder;
     void (async () => {
       try {
         const { readPrProgressFact, renderXyneAiPrCard } = await import("../lib/pr-card-render.js");
@@ -2472,7 +2505,7 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
   if (sessionId && toolInvocation) {
     agentRunRepository.appendToolInvocation(sessionId, toolInvocation).catch(() => {});
     if (CONFIG.liveToolCallsEnabled) {
-      const assistantMessageId = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
+      const assistantMessageId = ownPlaceholder;
       pushToolPart(sessionId, req.params.convId, req.params.slug, assistantMessageId, toolInvocation as Record<string, unknown>);
       liveUserIdForSession(sessionId)
         .then((uid) => {
@@ -2499,7 +2532,7 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
   // persist. The driving tab is unaffected (its own stream already got these
   // above); applyLiveEvent's driving-tab guard prevents double-render.
   if (sessionId && CONFIG.liveToolCallsEnabled && ((typeof textDelta === "string" && textDelta) || (typeof reasoningDelta === "string" && reasoningDelta))) {
-    const assistantMessageId = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
+    const assistantMessageId = ownPlaceholder;
     pushDelta(sessionId, req.params.convId, req.params.slug, assistantMessageId, textDelta, reasoningDelta, undefined, typeof partId === "string" ? partId : undefined);
   }
 

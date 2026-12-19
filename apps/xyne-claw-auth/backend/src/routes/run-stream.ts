@@ -118,6 +118,8 @@ interface PendingStream {
 }
 
 interface StreamMeta {
+  /** The run's session: its result and progress name it (requireResultToken). */
+  sessionId?: string;
   userId: string;
   agentSlug: string;
   orgId: string;
@@ -1440,6 +1442,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // The result for this stream must be this run's (the /callback below checks it).
     await bindResultStream(streamId, runSessionId);
     streamMeta.set(streamId, {
+      sessionId: runSessionId,
       userId,
       agentSlug: slug,
       orgId,
@@ -2131,6 +2134,26 @@ publicRouter.post("/cancel", requireAuth, async (req: Request, res: Response): P
   }
 });
 
+/** Streams on other pods a run's progress was found to own, when: rechecked after a minute. */
+const streamVerdicts = new Map<string, number>();
+
+/**
+ * The run a progress card belongs to: the local stream's metadata, else the
+ * run's own row (by the session its token names); never the body's. A
+ * `?assistantMessageId` counts only when it is the run's user's message there.
+ */
+async function runIdentity(streamId: string, sessionId: string, queryMessageId: unknown): Promise<(StreamMeta & { assistantMessageId?: string }) | undefined> {
+  let meta: StreamMeta | undefined = streamMeta.get(streamId);
+  if (!meta) {
+    const run = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
+    if (!run?.conversationId) return undefined;
+    meta = { userId: run.userId, conversationId: run.conversationId, agentSlug: run.agentSlug, orgId: run.orgId, task: run.task ?? "" };
+  }
+  const own = typeof queryMessageId === "string" && queryMessageId &&
+    (await chatMessageRepository.isRunPlaceholder(queryMessageId, meta.conversationId, [meta.userId]).catch(() => false));
+  return { ...meta, ...(own ? { assistantMessageId: queryMessageId } : {}) };
+}
+
 /**
  * POST /claw/api/v1/internal/run-stream/:streamId/progress
  * Internal endpoint for xyne-claw to send progress updates.
@@ -2141,10 +2164,24 @@ publicRouter.post("/cancel", requireAuth, async (req: Request, res: Response): P
  * owning pod to forward. agent_run progress updates run on this pod
  * regardless — they're keyed on sessionId.
  */
-internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ streamId: string }>, res: Response) => {
-  res.json({ success: true });
-
+internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request<{ streamId: string }>, res: Response) => {
   const { streamId } = req.params;
+  // Only the stream of the run its token names (requireResultToken, lib/callback-binding.ts);
+  // a stream on this pod says so itself, another pod's once per minute (streamVerdicts).
+  const sid = resultRun(res).sid;
+  const key = `${streamId}|${sid}`;
+  const seen = streamVerdicts.get(key);
+  const own = streamMeta.get(streamId)?.sessionId === sid || (seen !== undefined && Date.now() - seen < 60_000)
+    || (await resultStreamIsRuns(streamId, sid).catch(() => undefined));
+  if (own === true && streamMeta.get(streamId)?.sessionId !== sid) {
+    streamVerdicts.set(key, Date.now());
+    if (streamVerdicts.size > 5000) streamVerdicts.delete(streamVerdicts.keys().next().value!);
+  }
+  if (own !== true) {
+    res.status(own === false ? 403 : 503).json({ success: false, error: own === false ? "not this stream's run" : "try again" });
+    return;
+  }
+  res.json({ success: true });
 
   try {
     const body = req.body as Record<string, unknown>;
@@ -2170,20 +2207,12 @@ internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ s
     } else if (Array.isArray(body.todos)) {
       events.push({ event: "plan", data: { todos: body.todos, ...(typeof body.planTitle === "string" ? { title: body.planTitle } : {}) } });
     } else if (body.kind === "ui-widget" && body.widget) {
-      // Async, so it can't join the `events` batch. streamMeta is a same-pod
-      // fast path only — a late card needs the identity on the body/URL.
-      const meta = streamMeta.get(streamId);
-      const bodyStr = (key: string): string | undefined =>
-        typeof body[key] === "string" && body[key] ? (body[key] as string) : undefined;
-      const widgetConversationId = bodyStr("conversationId") ?? meta?.conversationId;
-      const widgetAgentSlug = bodyStr("agentSlug") ?? meta?.agentSlug;
-      const queryAssistantMessageId = req.query["assistantMessageId"];
-      const widgetAssistantMessageId =
-        (typeof queryAssistantMessageId === "string" && queryAssistantMessageId
-          ? queryAssistantMessageId
-          : undefined) ?? meta?.assistantMessageId;
-      if (widgetConversationId && widgetAgentSlug) {
-        void (async () => {
+      // Async, so it can't join the `events` batch. The conversation is the
+      // run's (runIdentity), never the body's; the agent may be a callee's.
+      void (async () => {
+        const meta = await runIdentity(streamId, resultRun(res).sid, req.query["assistantMessageId"]);
+        const widgetAgentSlug = (typeof body["agentSlug"] === "string" && body["agentSlug"]) || meta?.agentSlug;
+        if (meta && widgetAgentSlug) {
           try {
             const { isUiWidget } = await import("xyne-claw-shared");
             if (!isUiWidget(body.widget)) return;
@@ -2191,10 +2220,10 @@ internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ s
             const flow = await deliverXyneAiWidget({
               widget: body.widget,
               agentSlug: widgetAgentSlug,
-              conversationId: widgetConversationId,
-              userId: meta?.userId,
-              orgId: meta?.orgId,
-              assistantMessageId: widgetAssistantMessageId,
+              conversationId: meta.conversationId,
+              userId: meta.userId,
+              orgId: meta.orgId,
+              assistantMessageId: meta.assistantMessageId,
             });
             if (!flow) return;
             const target = pendingStreams.get(streamId);
@@ -2203,33 +2232,24 @@ internalRouter.post("/:streamId/progress", revealProgressBody, (req: Request<{ s
           } catch (err) {
             log.warn(`[run-stream] ui-flow progress delivery failed: ${errMsg(err)}`);
           }
-        })();
-      } else {
-        log.warn(`[run-stream] ui-widget progress with no conversation identity stream=${streamId}; card dropped`);
-      }
+        } else {
+          log.warn(`[run-stream] ui-widget progress with no conversation identity stream=${streamId}; card dropped`);
+        }
+      })();
     } else if (body.kind === "pr" && body.pr) {
-      // Display-only, so nothing routes back. Same identity resolution as the
-      // ui-widget branch above.
-      const meta = streamMeta.get(streamId);
-      const queryAssistantMessageId = req.query["assistantMessageId"];
-      const prAssistantMessageId =
-        (typeof queryAssistantMessageId === "string" && queryAssistantMessageId
-          ? queryAssistantMessageId
-          : undefined) ?? meta?.assistantMessageId;
+      // Display-only, so nothing routes back. The run's identity, as for ui-widget above.
       void (async () => {
         try {
+          const meta = await runIdentity(streamId, resultRun(res).sid, req.query["assistantMessageId"]);
+          if (!meta) return;
           const { readPrProgressFact, renderXyneAiPrCard } = await import("../lib/pr-card-render.js");
           const fact = readPrProgressFact(body.pr);
           if (!fact) return;
           const { resolveXyneAiCardTarget } = await import("../lib/flow-card-delivery.js");
           const target = await resolveXyneAiCardTarget({
-            assistantMessageId: prAssistantMessageId,
-            conversationId:
-              (typeof body["conversationId"] === "string" ? body["conversationId"] : undefined) ??
-              meta?.conversationId,
-            agentSlug:
-              (typeof body["agentSlug"] === "string" ? body["agentSlug"] : undefined) ??
-              meta?.agentSlug,
+            assistantMessageId: meta.assistantMessageId,
+            conversationId: meta.conversationId,
+            agentSlug: (typeof body["agentSlug"] === "string" && body["agentSlug"]) || meta.agentSlug,
           });
           if (!target) return;
           const flow = await renderXyneAiPrCard({ pr: fact, target });
@@ -2986,12 +3006,12 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
       onSandboxPreview: (sessionId, payload) => {
         // The sandbox preview goes to /webhook/progress's handling, which posts the noVNC link
         // as a Spaces channel message: called here, not by a request to claw-auth itself.
-        runProgress({ sessionId, ...payload }).catch((err) => log.warn(`[run-stream/sse] sandbox preview failed: ${errMsg(err)}`));
+        runProgress({ ...payload, sessionId: expectedSessionId ?? sessionId }).catch((err) => log.warn(`[run-stream/sse] sandbox preview failed: ${errMsg(err)}`));
       },
       onProgressLabel: (sessionId, payload) => {
         // Same as onSandboxPreview: progress labels feed the Spaces ephemeral progress
         // signal through /webhook/progress's handling.
-        runProgress({ sessionId, ...payload }).catch((err) => log.warn(`[run-stream/sse] progress label failed: ${errMsg(err)}`));
+        runProgress({ ...payload, sessionId: expectedSessionId ?? sessionId }).catch((err) => log.warn(`[run-stream/sse] progress label failed: ${errMsg(err)}`));
         // Live tap for VIEWERS: the current tool label.
         const toolLabel = (payload as { toolLabel?: string })?.toolLabel;
         if (CONFIG.liveToolCallsEnabled && toolLabel) publishLiveEvent(convId, { type: "label", conversationId: convId, agentSlug: slug, userId, toolLabel, ts: Date.now() });

@@ -10,9 +10,12 @@ const key = (streamId: string) => `claw:result-stream:${streamId}`;
 /** As long as a run's result is taken: its token's 6 h and the 24 h grace (session-tokens.ts). */
 const BOUND_SECONDS = 31 * 3600;
 
-/** Before the run is dispatched: `streamId` is `sessionId`'s. With Redis down it isn't recorded. */
+/**
+ * Before the run is dispatched: `streamId` is `sessionId`'s. Throws when Redis can't record it,
+ * so the run doesn't start with a stream any run's result could land on.
+ */
 export async function bindResultStream(streamId: string, sessionId: string): Promise<void> {
-  await redisService.getConnection().set(key(streamId), sessionId, "EX", BOUND_SECONDS).catch(() => undefined);
+  await redisService.getConnection().set(key(streamId), sessionId, "EX", BOUND_SECONDS);
 }
 
 /**
