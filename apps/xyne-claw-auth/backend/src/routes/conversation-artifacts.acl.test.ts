@@ -8,12 +8,18 @@ const state = vi.hoisted(() => ({
   spacesAccess: new Set<string>(),
   accessChecks: [] as Array<{ conversationId: string; userId: string }>,
   attachments: [] as Array<{ id: string; metadata: unknown; mimeType: string; size: number; thumbnailUrl: string | null }>,
+  panelCommands: [] as Array<Record<string, unknown>>,
+  preference: null as string | null,
 }));
 
 // Keep the suite hermetic: these modules pull in the generated Prisma client
 // and Redis at import time, neither of which the ACL logic needs.
 vi.mock("../lib/users-jit.js", () => ({ orgIdForSpacesUser: vi.fn(async () => null) }));
 vi.mock("../lib/panel-signals.js", () => ({ signalArtifacts: vi.fn() }));
+vi.mock("../lib/panel-focus.js", () => ({
+  readPanelCommands: vi.fn(async () => state.panelCommands),
+  readThreadPreference: vi.fn(async () => state.preference),
+}));
 vi.mock("../lib/conversation-access.js", () => ({
   baseConversationId: (id: string | null | undefined) => (id ? id.split("__branch__")[0] : undefined),
   checkConversationAccess: vi.fn(async (conversationId: string, userId: string) => {
@@ -126,6 +132,8 @@ describe("conversation artifact route authorization", () => {
     state.spacesAccess = new Set();
     state.accessChecks = [];
     state.attachments = [];
+    state.panelCommands = [];
+    state.preference = null;
     vi.clearAllMocks();
   });
 
@@ -227,6 +235,25 @@ describe("conversation artifact route authorization", () => {
         body: { title: "hijacked" },
       });
       expect(patched.status).toBe(403);
+    });
+
+    it("sends the thread's panel commands and preference to a member who can read it", async () => {
+      state.spacesAccess.add("thread-1|spaces-d");
+      state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+      state.preference = "open";
+      const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-d", spacesUserId: "spaces-d" });
+      expect(listed.body["commands"]).toEqual([{ home: true }, { closeTab: "Plan" }]);
+      expect(listed.body["preference"]).toBe("open");
+    });
+
+    it("keeps the thread's panel commands and preference from a user Spaces denies", async () => {
+      state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+      state.preference = "open";
+      const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-e", spacesUserId: "spaces-e" });
+      expect(listed.status).toBe(200);
+      expect(listed.body["artifacts"]).toEqual([]);
+      expect(listed.body).not.toHaveProperty("commands");
+      expect(listed.body).not.toHaveProperty("preference");
     });
 
     it("hides the artifacts from a user Spaces denies", async () => {

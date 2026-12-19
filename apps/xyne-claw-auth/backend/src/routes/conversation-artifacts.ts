@@ -112,14 +112,16 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
       res.status(400).json({ success: false, error: "conversationId is required" });
       return;
     }
-    const rows = await listConversationArtifacts(conversationId, getRequesterAliases(req), spacesUserIdOf(req));
+    const requesterAliases = getRequesterAliases(req);
+    const canReadThread = await canReadConversation(conversationId, [...requesterAliases], spacesUserIdOf(req));
+    const rows = await listConversationArtifacts(conversationId, requesterAliases, canReadThread);
     const [files, commands, preference] = await Promise.all([
       clawFileDetails(rows).catch((err: unknown) => {
         log.warn("file details lookup failed", err);
         return new Map<string, ClawFileDetails>();
       }),
-      readPanelCommands(conversationId).catch(() => []),
-      readThreadPreference(conversationId).catch(() => null),
+      canReadThread ? readPanelCommands(conversationId).catch(() => []) : [],
+      canReadThread ? readThreadPreference(conversationId).catch(() => null) : null,
     ]);
     const visibleCommands = commands.filter(
       (command) => !("artifactId" in command) || rows.some((row) => row.id === command.artifactId),

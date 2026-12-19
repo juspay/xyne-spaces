@@ -234,11 +234,10 @@ export async function setArtifactVersionRef(args: {
 export async function listConversationArtifacts(
   conversationId: string,
   userIds: string | string[],
-  spacesUserId?: string,
+  canSeeAll: boolean,
 ): Promise<ConversationArtifact[]> {
   const ids = Array.isArray(userIds) ? userIds : [userIds];
   if (!conversationId || ids.length === 0 || ids.every((id) => !id)) return [];
-  const canSeeAll = await canReadConversation(conversationId, ids, spacesUserId);
   return prisma.conversationArtifact.findMany({
     where: {
       conversationId,
