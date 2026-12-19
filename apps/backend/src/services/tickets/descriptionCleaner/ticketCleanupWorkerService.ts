@@ -1,12 +1,17 @@
 import { VespaInsertionLogs } from '@prisma/client';
-import { VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
+import { VespaInsertionStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { ticketSchema } from '@/vespa/src/types';
 import { descCleanerSealed } from './index';
-import { claimFailedCleanupLogsTx } from '@/bypassAcl/transactions/ticketCleanupWorkerService';
+import {
+  claimFailedCleanupLogsTx,
+  markCleanupLogsAtMaxRetries,
+  processCleanupLogInWorkspace,
+  resetPendingCleanupLogs,
+} from '@/bypassAcl/transactions/ticketCleanupWorkerService';
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const MIN_INTERVAL_MS = 5000;
@@ -63,7 +68,7 @@ class TicketCleanupWorkerService {
     }
 
     this.currentInterval = MIN_INTERVAL_MS;
-    const results = await Promise.allSettled(logs.map(log => this.processLog(log)));
+    const results = await Promise.allSettled(logs.map(log => processCleanupLogInWorkspace(log)));
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length > 0) {
       logger.warn('[TicketCleanupWorker] Batch processing completed with failures', {
@@ -74,15 +79,7 @@ class TicketCleanupWorkerService {
   }
 
   private async resetProcessingOnStart(): Promise<void> {
-    const result = await db.vespaInsertionLogs.updateMany({
-      where: {
-        type: VespaOperationType.POST_INGEST_CLEAN,
-        status: VespaInsertionStatus.PENDING,
-      },
-      data: {
-        status: VespaInsertionStatus.FAILED,
-      },
-    });
+    const result = await resetPendingCleanupLogs();
 
     if (result.count > 0) {
       logger.warn('[TicketCleanupWorker] Reset PENDING cleanup logs on startup', {
@@ -92,24 +89,15 @@ class TicketCleanupWorkerService {
   }
 
   private async markMaxRetryFailures(): Promise<void> {
-    await db.vespaInsertionLogs.updateMany({
-      where: {
-        type: VespaOperationType.POST_INGEST_CLEAN,
-        status: VespaInsertionStatus.FAILED,
-        retryCount: { gte: MAX_RETRIES },
-      },
-      data: {
-        status: VespaInsertionStatus.FAILED_MAX_RETRIES,
-        resolvedAt: new Date(),
-      },
-    });
+    await markCleanupLogsAtMaxRetries();
   }
 
   private async claimFailedCleanupLogs(): Promise<VespaInsertionLogs[]> {
     return claimFailedCleanupLogsTx();
   }
 
-  private async processLog(log: VespaInsertionLogs): Promise<void> {
+  /** One log, unscoped: run it through processCleanupLogInWorkspace (bypassAcl), which sets the log's workspace. */
+  async processLog(log: VespaInsertionLogs): Promise<void> {
     try {
       const attempt = log.retryCount + 1;
 
