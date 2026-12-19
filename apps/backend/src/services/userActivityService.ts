@@ -49,8 +49,8 @@ export class UserActivityService {
       const conversationId = ticket?.conversationId;
       const [rd, ids] = conversationId ? await this.fetchConversationDetails(conversationId) : [{}, {}];
       relatedData = rd;
-      // No description: it is sealed (readers use ticketId).
-      contextMetadata = { ...contextMetadata, title: ticket?.title, channelId: ids.channelId, conversationId: conversationId, status: ticket?.status, assingnedTo: ticket?.assignedTo };
+      // No title or description: they are sealed (readers use ticketId / xyneId).
+      contextMetadata = { ...contextMetadata, xyneId: ticket?.xyneId, channelId: ids.channelId, conversationId: conversationId, status: ticket?.status, assingnedTo: ticket?.assignedTo };
     }
 
     return {
@@ -61,8 +61,8 @@ export class UserActivityService {
   }
 
   async fetchConversationDetails(conversationId: string): Promise<[{
-    // Sealed fields (ticket description, message content) are left out: this goes out as plain JSON.
-    ticket: { id: string; title: string; status: string; assignedTo: { id: string; name: string } | null } | null;
+    // Sealed fields (ticket title and description, message content) are left out: this goes out as plain JSON.
+    ticket: { id: string; xyneId: string; status: string; assignedTo: { id: string; name: string } | null } | null;
     messages: { id: string; sender: { id: string; name: string }; createdAt: Date }[];
     conversation: { id: string; channelId: string; createdBy: { id: string; name: string }; createdAt: Date; ticketId: string | null } | null;
   }, {conversationId: string, channelId: string}]> {
@@ -99,7 +99,7 @@ export class UserActivityService {
     if (ticket) {
       ticketWithAssignee = {
         id: ticket.id,
-        title: ticket.title,
+        xyneId: ticket.xyneId,
         status: ticket.statusV2,
         assignedTo: ticket.assignedTo ? {
           id: ticket.assignedTo,

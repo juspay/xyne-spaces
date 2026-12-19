@@ -20,12 +20,11 @@ const SubTicketSchema = z.object({
   status: z.string().nullable(),
 });
 
-// Ids only for sealed text: the description and sub-ticket titles are stored sealed, so they stay
+// Ids only for sealed text: the title, description and sub-ticket titles are stored sealed, so they stay
 // out of the step output (step outputs are plain JSON); a later step re-reads the row by id.
 const GetTicketOutputSchema = z.object({
   id: z.string(),
   xyneId: z.string(),
-  title: z.string(),
   boardId: z.string(),
   projectId: z.string(),
   channelId: z.string(),
@@ -76,7 +75,6 @@ export class GetTicketStep extends BaseActionStep<typeof GetTicketConfigSchema, 
     return {
       id: ticket.id,
       xyneId: ticket.xyneId,
-      title: ticket.title,
       boardId: ticket.boardId,
       projectId: ticket.projectId,
       channelId: ticket.channelId,

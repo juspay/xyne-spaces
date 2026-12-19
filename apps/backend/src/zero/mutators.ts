@@ -89,7 +89,6 @@ import {
   SDLC_TRACK_FLAT_RELATION,
   SDLC_TRACK_MEMBERSHIP_RELATION,
   withExtension,
-  updateSubTicketsMdFromZero,
   parseBoardEtaManagement,
   mergeBoardEtaManagement,
   parseTicketEtaManagement,
@@ -172,7 +171,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { contractMutators, defineContractMutator } from './encryptedMutation';
 import type { AnyTransaction, UnreadableTransaction } from './unreadableTransaction';
-import { composeSubTicketAnchorMd } from './mutation-sync/conversationMd';
+import { composeSubTicketAnchorMd, composeSubTicketsMd } from './mutation-sync/conversationMd';
 import { detectVcsProvider } from '@/utils/repoUrlParser';
 import { getStorageService } from '@/services/storage';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
@@ -6471,11 +6470,11 @@ export function createMutators(
           const ticketRecord = ticket as Record<string, unknown>;
           for (const field of fields) {
             const previousValue = ticketRecord[field];
-            // The description is unreadable and cannot be compared: clients send it only when it
-            // changed, so "sent" is "changed".
+            // The title and the description are unreadable and cannot be compared: clients send
+            // them only when they changed, so "sent" is "changed".
             const changed =
-              field === 'description'
-                ? params.description !== undefined
+              field === 'description' || field === 'title'
+                ? params[field] !== undefined
                 : params[field] !== undefined && params[field] !== previousValue;
             if (changed) {
               updateData[field] = params[field];
@@ -6492,9 +6491,9 @@ export function createMutators(
 
               activities.push({
                 activityType,
-                // Both are STATUS activities; `field` tells them apart. A DESCRIPTION activity
-                // carries no text: the description is encrypted and nothing renders old / new.
-                value: field === 'description'
+                // Both are STATUS activities; `field` tells them apart. A TITLE or DESCRIPTION
+                // activity carries no text: it is encrypted and nothing renders old / new.
+                value: field === 'description' || field === 'title'
                   ? {}
                   : field === 'stageName' || field === 'statusV2'
                     ? { field, oldValue: previousValue, newValue: params[field] }
@@ -7564,7 +7563,7 @@ export function createMutators(
               zql.ticket_sub_ticket_mappings.where('subTicketId', subTicketId),
             )) as Array<{ ticketId: string }>;
             for (const mapping of mappings) {
-              await updateSubTicketsMdFromZero(tx, zql, mapping.ticketId);
+              await composeSubTicketsMd(tx, mapping.ticketId);
             }
             if (mappedTicketId && mappings[0]) {
               // parent_message_md is stored encrypted: the encryption service builds the anchor.
@@ -9283,7 +9282,6 @@ export function createMutators(
               action: 'created',
               relationType,
               targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9293,8 +9291,7 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || targetTicketId;
+          const referenceTitle = targetTicket?.xyneId || targetTicketId;
           const relationLabel = formatTicketReferenceRelationLabel(relationType);
           const activityMessage = `${user.displayName || user.name} added related ticket "${referenceTitle}" (${relationLabel})`;
 
@@ -9353,7 +9350,6 @@ export function createMutators(
               relationType,
               oldRelationType: reference.relationType,
               targetTicketId: reference.targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9363,8 +9359,7 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || reference.targetTicketId;
+          const referenceTitle = targetTicket?.xyneId || reference.targetTicketId;
           const newLabel = formatTicketReferenceRelationLabel(relationType);
           const oldLabel = formatTicketReferenceRelationLabel(reference.relationType);
           const activityMessage = `${user.displayName || user.name} updated related ticket label from "${oldLabel}" to "${newLabel}" for "${referenceTitle}"`;
@@ -9420,7 +9415,6 @@ export function createMutators(
               action: 'removed',
               relationType: reference.relationType,
               targetTicketId: reference.targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9430,8 +9424,7 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || reference.targetTicketId;
+          const referenceTitle = targetTicket?.xyneId || reference.targetTicketId;
           const relationLabel = formatTicketReferenceRelationLabel(reference.relationType);
           const activityMessage = `${user.displayName || user.name} removed related ticket "${referenceTitle}" (${relationLabel})`;
 
@@ -14313,7 +14306,7 @@ export function createMutators(
               zql.tickets.where('id', row.releaseId).one(),
             );
             if (releaseTicket) {
-              const devTitle = devTicket?.title ?? 'dev ticket';
+              const devTitle = devTicket?.xyneId ?? 'dev ticket';
               const message = failureReason
                 ? `${devTitle} → ${stageName} (reason: ${failureReason})`
                 : `${devTitle} → ${stageName}`;

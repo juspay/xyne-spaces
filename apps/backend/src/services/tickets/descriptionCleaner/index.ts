@@ -62,7 +62,7 @@ export async function descCleaner(
 }
 
 /**
- * descCleaner for a stored (sealed) description, LLM path only: the description's HTML is
+ * descCleaner for a stored (sealed) title and description, LLM path only: the description's HTML is
  * stripped inside the compose that builds the prompt (the html-to-text cleaning and image
  * extraction need the text, so they are not run: `description_images` is empty). The model's
  * answer is the cleaned text. No LLM (no credential, empty description, a failed call) is
@@ -70,7 +70,7 @@ export async function descCleaner(
  */
 export async function descCleanerSealed(
   description: UnreadableString,
-  title: string,
+  title: UnreadableString,
   projectId: string | null,
   workspaceId: string,
 ): Promise<TicketDescriptionCleanerResult> {
@@ -88,7 +88,7 @@ export async function descCleanerSealed(
 
   try {
     const result = await cleanTicketDescriptionWithLlm(
-      { title: title || '', description: shaped(description, { steps: ['stripHtml'] }), description_images: [] },
+      { title, description: shaped(description, { steps: ['stripHtml'] }), description_images: [] },
       { projectId, workspaceId },
     );
     return { description_clean: result.description, description_images: [], usedLlm: true };

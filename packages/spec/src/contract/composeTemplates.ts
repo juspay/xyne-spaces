@@ -253,28 +253,40 @@ export const joinTextTemplate = declareComposeTemplate({
   inputs: z.object({ parts: z.array(joinTextPartSchema), maxLength: z.number().int().positive().optional() }),
 });
 
+/** A ticket card (TicketCardSummary): its title and description sealed, the rest plain ticket data. */
+const ticketCardInputs = z.object({
+  id: z.string().min(1),
+  title: unreadableString().nullable().optional(),
+  description: unreadableString().nullable().optional(),
+  statusV2: z.string().nullable().optional(),
+  priority: z.string().nullable().optional(),
+  assignedTo: z.string().nullable().optional(),
+  createdBy: z.string().nullable().optional(),
+  createdAt: z.number().nullable().optional(),
+  eta: z.number().nullable().optional(),
+  xyneId: z.string().nullable().optional(),
+  stageName: z.string().nullable().optional(),
+  ticketType: z.string().nullable().optional(),
+  channelId: z.string().nullable().optional(),
+  conversationId: z.string().nullable().optional(),
+});
+
 /**
  * `conversations.ticket_md`: the ticket card snapshot (serializeTicketMd), sealed because it
- * carries the ticket's description. Everything else in it is plain ticket data.
+ * carries the ticket's title and description.
  */
 export const ticketMdTemplate = declareComposeTemplate({
   name: 'ticketMd',
-  inputs: z.object({
-    id: z.string().min(1),
-    title: z.string().nullable().optional(),
-    description: unreadableString().nullable().optional(),
-    statusV2: z.string().nullable().optional(),
-    priority: z.string().nullable().optional(),
-    assignedTo: z.string().nullable().optional(),
-    createdBy: z.string().nullable().optional(),
-    createdAt: z.number().nullable().optional(),
-    eta: z.number().nullable().optional(),
-    xyneId: z.string().nullable().optional(),
-    stageName: z.string().nullable().optional(),
-    ticketType: z.string().nullable().optional(),
-    channelId: z.string().nullable().optional(),
-    conversationId: z.string().nullable().optional(),
-  }),
+  inputs: ticketCardInputs,
+});
+
+/**
+ * `conversations.sub_tickets_md`: the parent ticket's child cards (serializeSubTicketsMd), sealed
+ * because each card carries its ticket's title. `total` is how many children there are (> 0).
+ */
+export const subTicketsMdTemplate = declareComposeTemplate({
+  name: 'subTicketsMd',
+  inputs: z.object({ total: z.number().int().positive(), items: z.array(ticketCardInputs) }),
 });
 
 /**
@@ -345,7 +357,7 @@ export const slashArtifactPreviewTemplate = declareComposeTemplate({
 /**
  * `messages.link_preview_md` for a link to another message (serializeMessagePreviewMd): the linked
  * message's sealed content (cut to `contentMaxLength`), its attachments' sealed names (in the order
- * of `preview.attachments`), its ticket's sealed description and its own link preview (nested).
+ * of `preview.attachments`), its ticket's sealed title and description and its own link preview (nested).
  * `preview` carries every other, plain field of MessagePreviewData.
  */
 export const messagePreviewMdTemplate = declareComposeTemplate({
@@ -355,6 +367,7 @@ export const messagePreviewMdTemplate = declareComposeTemplate({
     content: unreadableString(),
     contentMaxLength: z.number().int().positive().optional(),
     attachmentNames: z.array(unreadableString()).optional(),
+    ticketTitle: unreadableString().nullable().optional(),
     ticketDescription: unreadableString().nullable().optional(),
     nestedLinkPreviewMd: unreadableString().nullable().optional(),
   }),
@@ -892,6 +905,7 @@ export const COMPOSE_TEMPLATES = {
   markdownContent: markdownContentTemplate,
   joinText: joinTextTemplate,
   ticketMd: ticketMdTemplate,
+  subTicketsMd: subTicketsMdTemplate,
   jsonText: jsonTextTemplate,
   slashArtifactEndedCall: slashArtifactEndedCallTemplate,
   slashArtifactPreview: slashArtifactPreviewTemplate,

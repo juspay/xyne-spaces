@@ -38,7 +38,7 @@ interface ReferenceMappingContext {
   targetTicketId: string;
   relationType: TicketReferenceRelation;
   ticket: { id: string; createdBy: string | null; assignedTo: string | null; channelId: string | null; conversationId: string | null };
-  targetTicket: { title: string | null; xyneId: string | null } | null;
+  targetTicket: { xyneId: string | null } | null;
   actorId: string;
   activityRecipients: string[];
   allActorIds: string[];
@@ -57,7 +57,7 @@ async function resolveReferenceMappingContext(
     }),
     db.ticket.findUnique({
       where: { id: targetTicketId },
-      select: { title: true, xyneId: true },
+      select: { xyneId: true },
     }),
   ]);
 
@@ -129,14 +129,14 @@ export class TicketReferenceMappingsSideEffectHandler extends BaseSideEffectHand
 
     // Send notifications to all actors
     const relationLabel = formatTicketReferenceRelationLabel(relationType);
-    const relatedTicketTitle = targetTicket?.title || targetTicket?.xyneId || targetTicketId;
+    const relatedTicketXyneId = targetTicket?.xyneId || targetTicketId;
 
     if (allActorIds.length > 0) {
       try {
         await notificationService.sendTicketRelatedTicketAddedNotification(
           sourceTicketId,
           allActorIds,
-          relatedTicketTitle,
+          relatedTicketXyneId,
           relationLabel,
           actorId,
         );
@@ -197,14 +197,14 @@ export class TicketReferenceMappingsSideEffectHandler extends BaseSideEffectHand
 
     // Send notifications to all actors
     const relationLabel = formatTicketReferenceRelationLabel(rt);
-    const relatedTicketTitle = targetTicket?.title || targetTicket?.xyneId || tid;
+    const relatedTicketXyneId = targetTicket?.xyneId || tid;
 
     if (allActorIds.length > 0) {
       try {
         await notificationService.sendTicketRelatedTicketRemovedNotification(
           sid,
           allActorIds,
-          relatedTicketTitle,
+          relatedTicketXyneId,
           relationLabel,
           actorId,
         );

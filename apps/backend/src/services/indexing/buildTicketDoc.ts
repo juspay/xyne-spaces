@@ -14,6 +14,8 @@ import type { TicketRow } from './fetchTicket';
  * are plaintext; with it, the text fields are the encryption service's ciphertext and the mentions come from its facts.
  */
 export interface TicketContentFields {
+  /** The title as stored, passed on unread. */
+  title: string;
   /** The description as stored, passed on unread. */
   description: string;
   /** The vespaTextChunks template's result: a JSON array of chunks, or its ciphertext. */
@@ -59,7 +61,7 @@ export function buildTicketDoc(row: TicketRow, content: TicketContentFields): Ti
     assignedTo: ticket.assignedTo || '',
     createdBy: ticket.createdBy,
     closedBy: ticket.closedBy || '',
-    title: ticket.title,
+    title: content.title,
     workflowType: '',
     description: content.description,
     chunks,

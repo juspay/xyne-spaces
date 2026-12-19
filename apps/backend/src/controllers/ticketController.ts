@@ -930,7 +930,6 @@ export class TicketController {
 
       void userActivityTrackingService.trackTicketCreated(userId, {
         ticketId: ticket.id,
-        title: ticket.title,
         boardId: ticket.boardId,
       });
 
@@ -1506,8 +1505,6 @@ export class TicketController {
         targetTicketId: target.id,
         sourceXyneId: source.xyneId,
         targetXyneId: target.xyneId,
-        sourceTitle: source.title,
-        targetTitle: target.title,
         actorId: userId,
         channelId: source.channelId,
       }).catch((err) => {
@@ -1565,8 +1562,6 @@ export class TicketController {
         targetTicketId: mapping.targetTicketId,
         sourceXyneId: ticket.xyneId,
         targetXyneId: mapping.targetTicket.xyneId,
-        sourceTitle: ticket.title,
-        targetTitle: mapping.targetTicket.title,
         actorId: userId,
         channelId: ticket.channelId,
       }).catch((err) => {
