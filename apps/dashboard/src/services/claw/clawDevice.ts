@@ -4,6 +4,17 @@
  * (WebAuthn); the stream worker signs.
  */
 import axios from 'axios';
+import { sha256Hex } from '../../../../../packages/xyne-claw-shared/src/mcp/canonical-json';
+import {
+  SANDBOX_ASK_OP,
+  sandboxAskPath,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/asks';
+import {
+  sealOrgToken,
+  type OrgTokenPublicKey,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/org-token-box';
+import { SANDBOX_ORG_TOKEN_OP } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/org-tokens';
+import type { SandboxEnvPasskeyAction } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
 import {
   cardRunSignature,
   connectionSignatureHeaders,
@@ -18,6 +29,7 @@ import {
   forgetDevice,
   forkSignature,
   HttpError,
+  sandboxSignature,
   toolSignature,
   type CardClick,
   type ConnectionDelegation,
@@ -70,12 +82,14 @@ export type ClawApprovalFailure =
   | 'passkey-cancelled'
   | 'sign-in-again'
   | 'passkeys-unsupported'
+  | 'challenge-not-bound'
   | 'failed';
 
 const APPROVAL_FAILURES: readonly ClawApprovalFailure[] = [
   'passkey-cancelled',
   'sign-in-again',
   'passkeys-unsupported',
+  'challenge-not-bound',
 ];
 
 /**
@@ -129,6 +143,13 @@ export async function revokeClawDevice(target: ClawDeviceRevokeTarget): Promise<
     await forgetDevice();
 }
 
+/**
+ * This browser works out itself what a passkey would sign (the shared device.ts ownChallenge). It was handed something
+ * else, and asked for no passkey.
+ */
+export const CHALLENGE_NOT_BOUND_TEXT =
+  'What your passkey would have approved is not what you asked for, so nothing was approved. Try again; if it happens again, tell whoever runs Claw.';
+
 /** What to tell the user when approving this browser for a signed action didn't work. */
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by the device client's reason codes */
 const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
@@ -137,6 +158,7 @@ const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
     'Setting up your first passkey needs a recent sign-in. Sign out and back in to Spaces, then try again.',
   'passkeys-unsupported':
     "This app can't use passkeys yet. Open Spaces in Chrome, Safari or Edge to approve this.",
+  'challenge-not-bound': CHALLENGE_NOT_BOUND_TEXT,
   failed: "Couldn't approve this browser. Try again.",
 };
 /* eslint-enable @typescript-eslint/naming-convention */
@@ -249,6 +271,48 @@ async function signedBox(
   return { ...box, deviceSignature };
 }
 
+/**
+ * A git org's token the user typed, for claw-auth to hand on: encrypted here for the git gateway with `key` (the
+ * dashboard's own build has it, gitOrgTokenKey.ts), which nobody else can open, for `clawOrg`'s use only, and the box's
+ * hash signed by this device for `path`. The box also names the person signed in here, so nobody else can hand it in as
+ * theirs, for another organization. Approves this browser first from the same click when it has to. The token never
+ * leaves the browser.
+ */
+export async function clawOrgTokenBox(
+  key: OrgTokenPublicKey,
+  typed: { path: string; clawOrg: string; org: string; token: string },
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<{ box: string; deviceSignature: string }> {
+  const { clawOrg, org } = typed;
+  // '' until the session's answer is here (authMachine.ts): sealOrgToken then refuses
+  const person = authActor.getSnapshot().context.user?.memberId ?? '';
+  const box = await sealOrgToken(key, { clawOrg, org, person }, typed.token);
+  const hash = await sha256Hex(box);
+  const deviceSignature = await signWithClawDevice(
+    () => sandboxSignature({ op: SANDBOX_ORG_TOKEN_OP, path: typed.path, hash }),
+    user,
+  );
+  return { box, deviceSignature };
+}
+
+/**
+ * What the person who asks for a sandbox environment, or for a change of a profile, signs with this device: `hash` is of
+ * all they ask for (asks.ts). The data plane takes an approval only of exactly this, asked by them. Approves this
+ * browser first from the same click when it has to.
+ */
+export async function clawSandboxAsk(
+  asked: { environment: string; requestId: string; hash: string },
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<{ hash: string; deviceSignature: string }> {
+  const { environment, requestId, hash } = asked;
+  const path = sandboxAskPath(environment, requestId);
+  const deviceSignature = await signWithClawDevice(
+    () => sandboxSignature({ op: SANDBOX_ASK_OP, path, hash }),
+    user,
+  );
+  return { hash, deviceSignature };
+}
+
 export type { CredentialIntake };
 
 /** What to sign to finish connecting an account, as claw-auth's start reply names it. */
@@ -316,7 +380,12 @@ export async function setClawConnectionDelegation(
 }
 
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
-export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
+export type ClawAdminAction =
+  | 'mcp-connector-on'
+  | 'mcp-connector-off'
+  | 'mcp-connector-revoke'
+  /** a sandbox environment's actions and targets: xyne-claw-shared sandbox-env/passkey-actions.ts */
+  | SandboxEnvPasskeyAction;
 
 /**
  * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
@@ -341,6 +410,9 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
   'passkey-cancelled': 'Passkey prompt cancelled.',
   'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
   'no-passkey': 'Add a passkey in Settings → Devices first.',
+  'challenge-not-bound': CHALLENGE_NOT_BOUND_TEXT,
+  'not-an-org-admin':
+    'Only an admin of your organization can do this, so nothing changed. Ask one of them to do it, or to make you an admin.',
 };
 /* eslint-enable @typescript-eslint/naming-convention */
 

@@ -158,7 +158,8 @@ export default function AdminV2(): ReactElement {
         ? 'All orgs'
         : (orgOptions.find(option => option.value === orgFilter)?.label ?? 'Organization');
 
-  // Connector reviews, org connector credentials and people are an org admin's, not an agent admin's.
+  // Connector reviews, org connector credentials, people and sandboxes are an org admin's, not an
+  // agent admin's.
   const { isOrgAdmin } = useClawAdminAccessQuery(userId || undefined);
 
   useQuery({
@@ -181,7 +182,7 @@ export default function AdminV2(): ReactElement {
       { id: 'usage', label: 'Usage' },
       { id: 'scheduled', label: 'Scheduled' },
       ...(isOrgAdmin ? [{ id: 'global-mcp', label: 'Global MCP' }] : []),
-      { id: 'sandbox', label: 'Sandbox' },
+      ...(isOrgAdmin ? [{ id: 'sandbox', label: 'Sandbox' }] : []),
       ...(isOrgAdmin ? [{ id: 'people', label: 'People' }] : []),
     ],
     [isOrgAdmin],
@@ -269,7 +270,7 @@ export default function AdminV2(): ReactElement {
             />
           )}
           {tab === 'global-mcp' && isOrgAdmin && <GlobalMcpTab userId={userId} />}
-          {tab === 'sandbox' && (
+          {tab === 'sandbox' && isOrgAdmin && (
             <div className='min-h-0 flex-1'>
               <EnvironmentsView inAdmin />
             </div>

@@ -1,0 +1,941 @@
+// Sandbox environment requests: an org admin asks for an environment, another
+// admin of the org approves it, and claw-auth then generates the deploy files and writes
+// the profile a run reads. These calls go straight to claw-auth, like the other
+// admin requests. Reject carries only the request's id; an approval has two
+// steps (approveSandboxEnvironmentRequest).
+//
+// The only keys a request takes are git org tokens: one for each git org of its
+// repositories that the Claw org has none for (claw-auth says which). Each is encrypted here for
+// the git gateway, with a key that is part of this dashboard's build, and the box
+// is signed by this browser's device for this request and org. Nothing between
+// here and the gateway can open it, so its form is checked here, before that.
+//
+// What is asked for is signed by this browser's device too, all of it
+// (xyne-claw-shared sandbox-env/asks.ts). The data plane takes an approval only
+// of exactly that, and only with this person as the one who asked.
+//
+// A change of an existing profile that needs no new machine files goes the same
+// way (submitSandboxProfileEdit): nothing else writes a profile.
+//
+// Approving a request, downloading its files and copying an org's token for the
+// git gateway each ask for the admin's passkey, for that action on that target,
+// as switching an MCP connector does. claw-auth hands the passkey on, and the
+// data plane checks it in the call that acts, for the same action names and
+// targets (xyne-claw-shared sandbox-env/passkey-actions.ts).
+import axios from 'axios';
+import {
+  clawAdminPasskeyHeaders,
+  clawOrgTokenBox,
+  clawProofErrorText,
+  clawSandboxAsk,
+} from './clawDevice';
+import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawErrorText } from './clawRequest';
+import { GIT_ORG_TOKEN_KEY } from './gitOrgTokenKey';
+import {
+  SANDBOX_ENV_APPROVE_ACTION,
+  SANDBOX_ENV_DOWNLOAD_ACTION,
+  SANDBOX_ORG_TOKEN_COPY_ACTION,
+  SANDBOX_ORG_TOKEN_REPLACE_ACTION,
+  SANDBOX_PROFILE_EDIT_ACTION,
+  sandboxEnvApproveTarget,
+  sandboxEnvDownloadTarget,
+  sandboxOrgTokenCopyTarget,
+  sandboxOrgTokenReplaceTarget,
+  sandboxProfileConfigHash,
+  sandboxProfileEditTarget,
+  type OrgTokenHashes,
+  type SandboxEnvApproval,
+  type SandboxEnvPasskeyAction,
+  type SandboxProfileEdit,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
+import {
+  environmentAskHash,
+  profileEditAskHash,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/asks';
+import {
+  environmentApproval,
+  environmentFieldProblems,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
+import { holdsHiddenCharacter } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/hidden-characters';
+import {
+  addedRepos,
+  editedConfig,
+  isAllowedChange,
+  profileChanges,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/profile-changes';
+import {
+  gatewayOrgsOf,
+  isGatewayOrg,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/repo-orgs';
+import {
+  GITHUB_HOST,
+  isOrgTokenBoxHash,
+  orgTokenValueProblem,
+  sandboxOrgTokenPath,
+} from '../../../../../packages/xyne-claw-shared/src/sandbox-env/org-tokens';
+import { repoAddressProblem } from '../../../../../packages/xyne-claw-shared/src/tools/sandbox/repo-url';
+import type { SandboxSetupStep } from '@xyne/shared';
+import {
+  canonicalJson,
+  sha256Hex,
+} from '../../../../../packages/xyne-claw-shared/src/mcp/canonical-json';
+
+const BASE = '/admin/sandbox-environment-requests';
+
+export interface SandboxEnvironmentResources {
+  requests: { cpu: string; memory: string; 'ephemeral-storage': string };
+  limits: { cpu: string; memory: string; 'ephemeral-storage': string };
+}
+
+/** What the form may offer. Fixed by the platform; a person picks from it. */
+export interface SandboxEnvironmentLists {
+  images: Record<string, { label: string }>;
+  diskSizes: string[];
+  resourceSizes: Record<
+    string,
+    { label: string; sandbox: SandboxEnvironmentResources; builder: SandboxEnvironmentResources }
+  >;
+  warmCount: { min: number; max: number };
+}
+
+export interface SandboxEnvironmentOptions {
+  /** null: requests are not set up on this deployment (see listProblems). */
+  lists: SandboxEnvironmentLists | null;
+  listProblems: string[];
+  /** false: requests can be made and read, but files cannot be generated yet (see clusterProblems). */
+  canGenerate: boolean;
+  clusterProblems: string[];
+}
+
+export type SandboxEnvironmentStep =
+  | { type: 'run'; label: string; cmd: string; cwd?: string }
+  | { type: 'devserver'; name: string; cmd: string; cwd: string }
+  | { type: 'services'; cmd: string }
+  | { type: 'install'; packages: string[]; cmd?: string };
+
+export interface SandboxEnvironmentFields {
+  name: string;
+  displayName: string;
+  description: string;
+  workspaceId: string;
+  repos: Array<{ url: string; branch: string; folder?: string }>;
+  steps: SandboxEnvironmentStep[];
+  ports: Record<string, number>;
+  sessionTimeoutMs?: number;
+  idleTimeoutMs?: number;
+  extraBuildCommands?: string;
+  image: string;
+  diskSize: string;
+  resources: string;
+  warmCount: number;
+  env: Array<{ name: string; value: string }>;
+  /** What its sandboxes reach besides git: the package sites the platform lets a workspace reach, or no site. */
+  network: SandboxEnvApproval['settings']['network'];
+  /** In a saved request only, put there by claw-auth: the git orgs whose token came with it (the request's `orgTokens`). */
+  orgTokens?: OrgTokenHashes;
+}
+
+/**
+ * A passkey refusal or cancel in plain words, else the usual claw error copy. A refusal with a reason code (claw-auth's
+ * own, or the data plane's that it hands on) already says what to do, so it is shown as it is.
+ */
+export function sandboxAdminActionErrorText(error: unknown, fallback: string): string {
+  const reason =
+    error instanceof Error ? ('reason' in error ? String(error.reason) : error.message) : '';
+  if (error instanceof ClawApiError && error.code) {
+    return clawProofErrorText(error.code) ?? error.message;
+  }
+  return clawProofErrorText(reason) ?? clawErrorText(error, fallback);
+}
+
+export interface SandboxEnvironmentPerson {
+  id: string;
+  name: string | null;
+  email: string | null;
+}
+
+export type SandboxEnvironmentRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface SandboxEnvironmentRequest {
+  id: string;
+  /**
+   * org-token: a request that only replaces one git org's token; its name is the org. profile-edit: a change of an
+   * existing profile; its name is the profile's key, and what it changes is in the detail's `edit`. Neither has `fields`.
+   */
+  kind: 'environment' | 'org-token' | 'profile-edit';
+  name: string;
+  /**
+   * The git orgs whose token came with it, each with the hash of its encrypted box (never a token): what an approval is
+   * for. Once approved, the git gateway needs each of them.
+   */
+  orgTokens: OrgTokenHashes;
+  workspaceId: string;
+  status: SandboxEnvironmentRequestStatus;
+  fields: SandboxEnvironmentFields;
+  requestedBy: SandboxEnvironmentPerson;
+  /**
+   * The signed-in admin asked for it (claw-auth compares its own ids). They may reject (withdraw) it, but another
+   * admin of the org must approve it: claw-auth refuses their approval.
+   */
+  requestedByYou: boolean;
+  reviewedBy: SandboxEnvironmentPerson | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+  filesFingerprint: string | null;
+  files: Array<{ path: string; sha256: string; bytes: number }> | null;
+}
+
+export interface SandboxEnvironmentFile {
+  path: string;
+  content: string;
+  sha256: string;
+}
+
+/** The files a waiting request would give. Generated to look at; nothing is saved until approval. */
+export type SandboxEnvironmentPreview =
+  | { ok: true; fingerprint: string; files: SandboxEnvironmentFile[] }
+  | { ok: false; problems: string[] };
+
+/**
+ * A git org of a request's repositories, and the Claw org's token for it (another Claw org's never counts). has-token:
+ * the gateway has one · new-token: comes with this request · missing: none, and this request brought none · taken: this request brought one, but another request's was
+ * approved first · unknown: the list could not be read.
+ */
+export interface SandboxOrgState {
+  org: string;
+  state: 'has-token' | 'new-token' | 'taken' | 'missing' | 'unknown';
+}
+
+/**
+ * What claw-auth points out about a waiting request. Only to read: nothing here stops an approval or changes it. The
+ * commands to look at twice are not in it: the screen finds those itself.
+ */
+export interface SandboxApprovalWarnings {
+  /** What the Claw org has not used yet. null: it could not be compared. */
+  isNew: { orgs: string[]; image: boolean } | null;
+  requester: {
+    place: {
+      member: boolean;
+      role: 'OWNER' | 'ADMIN' | 'MEMBER' | 'COMMUNITY_MEMBER' | null;
+    } | null;
+    otherPending: number | null;
+    approvedBefore: number | null;
+  };
+  /** null: claw-auth knows no workspace with this id. */
+  workspace: { name: string | null } | null;
+}
+
+export interface SandboxEnvironmentRequestDetail extends SandboxEnvironmentRequest {
+  preview: SandboxEnvironmentPreview | null;
+  orgs: SandboxOrgState[] | null;
+  warnings: SandboxApprovalWarnings | null;
+  /** A waiting change of a profile. */
+  edit: {
+    /** Exactly what an approval would send; null when the saved request no longer reads. */
+    proposal: SandboxProfileEdit | null;
+    /** The profile as it is now; null when there is nothing to compare with. */
+    before: Record<string, unknown> | null;
+    workspaceId: string | null;
+    /** Why it can't be approved. */
+    problems: string[];
+  } | null;
+  /** An approval was cut short after it took effect: approving again only takes the request off the list. */
+  alreadyApproved: boolean;
+}
+
+/** What approving a request sends the data plane, all of it; or the request, when it had taken effect already. */
+type PreparedApproval =
+  | { approval: SandboxEnvApproval }
+  | { edit: SandboxProfileEdit }
+  | { approved: SandboxEnvironmentRequest };
+
+export const personLabel = (person: SandboxEnvironmentPerson): string =>
+  person.name ?? person.email ?? person.id;
+
+export function getSandboxEnvironmentOptions(userId: string): Promise<SandboxEnvironmentOptions> {
+  return clawApiRequest<SandboxEnvironmentOptions>(`${BASE}/options`, { userId });
+}
+
+export function listSandboxEnvironmentRequests(
+  userId: string,
+  status?: SandboxEnvironmentRequestStatus,
+): Promise<SandboxEnvironmentRequest[]> {
+  return clawApiRequest<SandboxEnvironmentRequest[]>(status ? `${BASE}?status=${status}` : BASE, {
+    userId,
+  });
+}
+
+export function getSandboxEnvironmentRequest(
+  userId: string,
+  requestId: string,
+): Promise<SandboxEnvironmentRequestDetail> {
+  return clawApiRequest<SandboxEnvironmentRequestDetail>(
+    `${BASE}/${encodeURIComponent(requestId)}`,
+    { userId },
+  );
+}
+
+/** The git orgs of some repositories, and an id for a new request. */
+export interface SandboxOrgChoices {
+  requestId: string;
+  /**
+   * The Claw org a token is typed for: part of what it is encrypted with. The data plane checks it, not this
+   * browser: the typist must be an admin of that org, by its own list, and the same person of no other org.
+   */
+  clawOrg: string;
+  orgs: SandboxOrgState[];
+  /** The addresses on a git host that can't be used here, and why. */
+  refused: Array<{ url: string; problem: string }>;
+}
+
+/**
+ * Which git orgs these addresses belong to and which of them the Claw org needs a token for. An address that isn't one is left out.
+ * `forEdit`: they are added to a profile, so a sandbox clones them and no builder does.
+ */
+export function getSandboxOrgs(
+  userId: string,
+  repos: string[],
+  forEdit = false,
+): Promise<SandboxOrgChoices> {
+  return clawApiRequest<SandboxOrgChoices>(`${BASE}/orgs`, {
+    userId,
+    method: 'POST',
+    body: JSON.stringify({ repos, forEdit }),
+  });
+}
+
+/** Who makes tokens for an org, as its host calls it. */
+export const sandboxOrgLabel = (org: string): string =>
+  org.startsWith(`${GITHUB_HOST}/`) ? 'GitHub org' : 'Bitbucket project';
+
+/** Said where a git org is new for the Claw org: to the person who asks, and to the admin who approves. */
+export const NEW_GIT_ORG_TEXT =
+  'Only your organization’s own token is ever used, never another organization’s: a private repository works only if that token has access to it.';
+
+/** What a GitHub org's token must be. */
+const GITHUB_TOKEN_TEXT =
+  'For a GitHub org: make it from a bot account, limited to the repositories that sandboxes need, with read and write access to code only, and with an expiry date.';
+
+/**
+ * What a Bitbucket project's token must be: that project's own HTTP access token, which reaches that project only. A
+ * personal token reaches every repository its person can. Nothing here can tell the two apart, so the admin checks it.
+ */
+const BITBUCKET_TOKEN_TEXT =
+  'For a Bitbucket project: an HTTP access token of exactly that one project, never a personal token, which reaches every repository its person can. Give it read permission, or write if one of that project’s repositories is Read and write in any of your organization’s environments, and an expiry date. Nothing here can tell a project token from a personal one, so check it before you paste it.';
+
+/** Said wherever a token is typed for these git orgs: what the token of each kind of org among them must be. */
+export function orgTokenText(orgs: readonly string[]): string {
+  const labels = new Set(orgs.map(sandboxOrgLabel));
+  return [
+    'One token per GitHub org or Bitbucket project, for your organization only.',
+    ...(labels.has('GitHub org') ? [GITHUB_TOKEN_TEXT] : []),
+    ...(labels.has('Bitbucket project') ? [BITBUCKET_TOKEN_TEXT] : []),
+    'It is encrypted in this browser for the git gateway, the only place that can open it, and never shown again.',
+  ].join(' ');
+}
+
+/** Shown in place of the token field when this dashboard's build has no key to encrypt one with. */
+export const NO_ORG_TOKEN_KEY_TEXT =
+  'A git token can’t be entered here: this dashboard was built without the git gateway’s public key (VITE_GIT_ORG_TOKEN_PUBLIC_KEY). Whoever runs this deployment has to add it.';
+
+/** Whether a token can be typed at all. */
+export const canTypeOrgTokens = GIT_ORG_TOKEN_KEY !== null;
+
+/** Why a typed value can't be this org's token, or null. Never repeats the value. */
+export function sandboxOrgTokenProblem(org: string, value: string): string | null {
+  if (!canTypeOrgTokens) return NO_ORG_TOKEN_KEY_TEXT;
+  if (!value.trim()) return `${org} needs a git token.`;
+  const problem = orgTokenValueProblem(org, value.trim());
+  return problem && `The token for ${org} ${problem}.`;
+}
+
+/** One org's token as claw-auth hands it on: encrypted for the git gateway, and signed by this browser's device. */
+interface SentOrgToken {
+  org: string;
+  box: string;
+  deviceSignature: string;
+}
+
+async function sealedOrgToken(
+  { requestId, clawOrg }: Pick<SandboxOrgChoices, 'requestId' | 'clawOrg'>,
+  environment: string | null,
+  org: string,
+  value: string,
+): Promise<SentOrgToken> {
+  const problem = sandboxOrgTokenProblem(org, value);
+  if (problem || !GIT_ORG_TOKEN_KEY) throw new Error(problem ?? NO_ORG_TOKEN_KEY_TEXT);
+  const path = sandboxOrgTokenPath(environment, requestId, org);
+  return {
+    org,
+    ...(await clawOrgTokenBox(GIT_ORG_TOKEN_KEY, { path, clawOrg, org, token: value.trim() })),
+  };
+}
+
+/** The typed token of each org that has none, encrypted for this request. A token for any other org stays in this browser. */
+async function sealedOrgTokens(
+  choices: SandboxOrgChoices,
+  environment: string,
+  tokens: Readonly<Record<string, string>>,
+): Promise<{ sent: { orgTokens?: SentOrgToken[] }; hashes: OrgTokenHashes }> {
+  const orgTokens: SentOrgToken[] = [];
+  // one at a time: the first may ask to approve this browser
+  for (const { org, state } of choices.orgs) {
+    if (state !== 'missing') continue;
+    orgTokens.push(await sealedOrgToken(choices, environment, org, tokens[org] ?? ''));
+  }
+  const hashes = await Promise.all(
+    orgTokens.map(async ({ org, box }): Promise<[string, string]> => [org, await sha256Hex(box)]),
+  );
+  return { sent: orgTokens.length > 0 ? { orgTokens } : {}, hashes: Object.fromEntries(hashes) };
+}
+
+/**
+ * Sends a request for review, signed as it will be saved. `tokens`: the git org tokens typed for it, by org. Which orgs
+ * need one is asked again right before.
+ */
+export async function submitSandboxEnvironmentRequest(
+  userId: string,
+  fields: SandboxEnvironmentFields,
+  tokens: Readonly<Record<string, string>> = {},
+): Promise<SandboxEnvironmentRequest> {
+  // nothing can be signed for these; said as claw-auth says it, which names the field
+  const addresses = fields.repos.flatMap(({ url }, index) => {
+    const problem = repoAddressProblem(url);
+    return problem
+      ? [`repos.${index}.url: ${problem}; write the repository's plain clone address`]
+      : [];
+  });
+  if (addresses.length > 0) throw new Error(addresses.join('\n'));
+  const choices = await getSandboxOrgs(
+    userId,
+    fields.repos.map(repo => repo.url),
+  );
+  const { requestId } = choices;
+  const { sent, hashes } = await sealedOrgTokens(choices, fields.name, tokens);
+  const saved = { ...fields, ...(sent.orgTokens ? { orgTokens: hashes } : {}) };
+  const hash = await environmentAskHash({ requestId, fields: saved });
+  const ask = await clawSandboxAsk({ environment: fields.name, requestId, hash });
+  return clawApiRequest<SandboxEnvironmentRequest>(BASE, {
+    userId,
+    method: 'POST',
+    body: JSON.stringify({ fields, requestId, ask, ...sent }),
+  });
+}
+
+/** A profile as a change of it starts from. */
+export interface SandboxProfileToEdit {
+  key: string;
+  generated: boolean;
+  workspaceId: string | null;
+  /** Names the profile as it was read: a change of one that changed since is refused. */
+  baseHash: string;
+  /** The whole profile as it is stored: what the person signs is this with their change in it. */
+  stored: Record<string, unknown>;
+  config: {
+    name: string;
+    description: string;
+    repoUrl?: string;
+    defaultBranch: string;
+    workDir: string;
+    sessionTimeoutMs?: number;
+    idleTimeoutMs?: number;
+    steps: SandboxSetupStep[];
+    auxRepos?: Array<{ name: string; url: string; defaultBranch: string; workDir: string }>;
+  };
+  /** A change of it already waits for review. */
+  waitingRequestId: string | null;
+}
+
+/** What a request may change of a profile. Everything else needs a new environment, and claw-auth refuses it. */
+export interface SandboxProfileChanges {
+  name?: string;
+  description?: string;
+  /** null: back to the platform's default. */
+  sessionTimeoutMs?: number | null;
+  idleTimeoutMs?: number | null;
+  steps?: SandboxSetupStep[];
+  addRepos?: Array<{ url: string; branch: string; folder?: string }>;
+  /** Only for a profile that has none. */
+  workspaceId?: string;
+}
+
+const profilePath = (key: string): string => `${BASE}/profiles/${encodeURIComponent(key)}`;
+
+export function getSandboxProfileToEdit(
+  userId: string,
+  key: string,
+): Promise<SandboxProfileToEdit> {
+  return clawApiRequest<SandboxProfileToEdit>(profilePath(key), { userId });
+}
+
+/** The form's state of a profile's change. Timeouts in milliseconds; undefined: the platform's default. */
+export interface SandboxProfileForm {
+  name: string;
+  description: string;
+  sessionTimeoutMs: number | undefined;
+  idleTimeoutMs: number | undefined;
+  steps: SandboxSetupStep[];
+  addRepos: Array<{ url: string; branch: string; folder: string }>;
+  workspaceId: string;
+}
+
+/**
+ * Only what the form changes of the profile. A step the profile already has is sent exactly as it is, whatever is in
+ * it; a new or changed one without its empty optional fields.
+ */
+export function sandboxProfileChanges(
+  { config, workspaceId }: SandboxProfileToEdit,
+  form: SandboxProfileForm,
+): SandboxProfileChanges {
+  const known = new Set(config.steps.map(step => canonicalJson(step)));
+  const steps = form.steps.map(step =>
+    known.has(canonicalJson(step))
+      ? step
+      : (Object.fromEntries(
+          Object.entries(step).filter(
+            ([field, value]) =>
+              value !== undefined &&
+              (value !== '' ||
+                !(
+                  field === 'markerPath' ||
+                  (field === 'cwd' && step.type === 'run') ||
+                  (field === 'cmd' && step.type === 'install')
+                )),
+          ),
+        ) as unknown as SandboxSetupStep),
+  );
+  return {
+    ...(form.name.trim() !== config.name ? { name: form.name.trim() } : {}),
+    ...(form.description !== config.description ? { description: form.description } : {}),
+    ...(form.sessionTimeoutMs !== config.sessionTimeoutMs
+      ? { sessionTimeoutMs: form.sessionTimeoutMs ?? null }
+      : {}),
+    ...(form.idleTimeoutMs !== config.idleTimeoutMs
+      ? { idleTimeoutMs: form.idleTimeoutMs ?? null }
+      : {}),
+    ...(canonicalJson(steps) !== canonicalJson(config.steps) ? { steps } : {}),
+    ...(form.addRepos.length > 0
+      ? {
+          addRepos: form.addRepos.map(({ url, branch, folder }) => ({
+            url: url.trim(),
+            branch: branch.trim(),
+            ...(folder.trim() ? { folder: folder.trim() } : {}),
+          })),
+        }
+      : {}),
+    ...(workspaceId === null && form.workspaceId.trim()
+      ? { workspaceId: form.workspaceId.trim() }
+      : {}),
+  };
+}
+
+/** Shown when the profile the form was opened with is not the one its change would be of. */
+export const SANDBOX_PROFILE_CHANGED_TEXT =
+  'This profile is not the one a change would be made of, so nothing was sent. Open it again and make the change there.';
+
+/**
+ * Sends a change of a profile for review, signed: another admin of the org approves it. `tokens`: as for a new
+ * environment. What is signed is the whole profile after the change, so it starts from the stored one, and only from the
+ * one `baseHash` names.
+ */
+export async function submitSandboxProfileEdit(
+  userId: string,
+  profile: Pick<SandboxProfileToEdit, 'key' | 'baseHash' | 'stored'>,
+  changes: SandboxProfileChanges,
+  tokens: Readonly<Record<string, string>> = {},
+): Promise<SandboxEnvironmentRequest> {
+  const { key, baseHash, stored } = profile;
+  const { workspaceId, ...ofConfig } = changes;
+  if (!isObject(stored) || !(await isStoredProfile(stored, { baseHash }))) {
+    throw new Error(SANDBOX_PROFILE_CHANGED_TEXT);
+  }
+  const added = (changes.addRepos ?? []).map(repo => repo.url);
+  const choices = await getSandboxOrgs(userId, added, true);
+  const { requestId } = choices;
+  const { sent, hashes } = await sealedOrgTokens(choices, key, tokens);
+  const hash = await profileEditAskHash({
+    key,
+    baseHash,
+    config: editedConfig(stored, ofConfig),
+    ...(workspaceId === undefined ? {} : { workspaceId }),
+    orgTokens: hashes,
+  });
+  const ask = await clawSandboxAsk({ environment: key, requestId, hash });
+  return clawApiRequest<SandboxEnvironmentRequest>(`${profilePath(key)}/edits`, {
+    userId,
+    method: 'POST',
+    body: JSON.stringify({ baseHash, changes, requestId, ask, ...sent }),
+  });
+}
+
+/**
+ * Whether `before` is the stored profile the change names. False for an old profile whose address still holds a login:
+ * it is shown without it, so its hash is another one.
+ */
+export async function isStoredProfile(
+  before: Record<string, unknown>,
+  { baseHash }: Pick<SandboxProfileEdit, 'baseHash'>,
+): Promise<boolean> {
+  return (await sandboxProfileConfigHash(before)) === baseHash;
+}
+
+/** A git org the Claw org has a token for, in the vault. Never the token. */
+export interface SandboxOrgToken {
+  org: string;
+  version: number;
+  requestedBy: SandboxEnvironmentPerson;
+  approvedBy: SandboxEnvironmentPerson;
+  approvedAt: string;
+  /** A new token for it is waiting for review. */
+  replacementWaiting: boolean;
+}
+
+export interface SandboxOrgTokenList {
+  orgs: SandboxOrgToken[];
+  /** Orgs whose token an operator put on the git gateway by hand; it is replaced there. */
+  setUpByHand: string[];
+}
+
+export function listSandboxOrgTokens(userId: string): Promise<SandboxOrgTokenList> {
+  return clawApiRequest<SandboxOrgTokenList>(`${BASE}/org-tokens`, { userId });
+}
+
+/** Asks for an org's token to be replaced by `value`. The old one stays in use until another admin of the org approves. */
+export async function replaceSandboxOrgToken(
+  userId: string,
+  org: string,
+  value: string,
+): Promise<SandboxEnvironmentRequest> {
+  const choices = await getSandboxOrgs(userId, []);
+  const token = await sealedOrgToken(choices, null, org, value);
+  return clawApiRequest<SandboxEnvironmentRequest>(`${BASE}/org-tokens/replace`, {
+    userId,
+    method: 'POST',
+    body: JSON.stringify({ requestId: choices.requestId, ...token }),
+  });
+}
+
+/**
+ * "Copy for gateway": saves one org's token as the git gateway's file, `<claw org>.<host>.<org>.kms`: the box only the gateway can
+ * open, and the vault's signature that it was approved. Asks for the admin's passkey, for this org.
+ */
+export async function copySandboxOrgTokenForGateway(userId: string, org: string): Promise<void> {
+  const headers = await clawAdminPasskeyHeaders(
+    SANDBOX_ORG_TOKEN_COPY_ACTION,
+    sandboxOrgTokenCopyTarget(org),
+  );
+  const { file, content } = await clawApiRequest<{ file: string; content: string }>(
+    `${BASE}/org-tokens/copy`,
+    { userId, method: 'POST', headers, body: JSON.stringify({ org }) },
+  );
+  saveFile(new Blob([content], { type: 'application/octet-stream' }), file);
+}
+
+/** Why the Approve of one's own request is off, shown next to it. */
+export const OWN_SANDBOX_REQUEST_TEXT =
+  'You asked for this, so another admin of your organization must approve it. You can still reject it to withdraw it.';
+
+/** Shown when what would be approved is not what was on the screen. */
+export const SANDBOX_REQUEST_CHANGED_TEXT =
+  'What would be approved is not what was shown here: read the request again, then approve it';
+
+const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The git orgs of a request as the screen draws them: worked out here from its own repositories, never taken from
+ * claw-auth's list, and those whose token an approval brings (`orgTokens`, which the passkey covers). claw-auth's list
+ * only adds what it knows of the others. Null when an address can't be read.
+ */
+export function shownOrgs(
+  urls: readonly string[],
+  { orgs, orgTokens }: Pick<SandboxEnvironmentRequestDetail, 'orgs' | 'orgTokens'>,
+): SandboxOrgState[] | null {
+  let own: string[];
+  try {
+    own = gatewayOrgsOf(urls);
+  } catch {
+    return null;
+  }
+  const brought = Object.keys(orgTokens ?? {});
+  return [...new Set([...own, ...brought])].sort().map(org => {
+    if (brought.includes(org)) return { org, state: 'new-token' };
+    const said = orgs?.find(entry => entry.org === org)?.state;
+    return { org, state: said === undefined || said === 'new-token' ? 'unknown' : said };
+  });
+}
+
+/**
+ * Whether claw-auth's list of orgs and what the approval brings say the same: the orgs are those of the repositories,
+ * and the ones with a new token are exactly those of `orgTokens`.
+ */
+function orgsAgree(
+  urls: readonly string[],
+  { orgs, orgTokens }: Pick<SandboxEnvironmentRequestDetail, 'orgs' | 'orgTokens'>,
+): boolean {
+  if (!Array.isArray(orgs) || !isObject(orgTokens)) return false;
+  const brought = Object.keys(orgTokens).sort();
+  return (
+    same(orgs.map(({ org }) => org).sort(), gatewayOrgsOf(urls)) &&
+    same(orgs.flatMap(({ org, state }) => (state === 'new-token' ? [org] : [])).sort(), brought) &&
+    Object.values(orgTokens).every(isOrgTokenBoxHash)
+  );
+}
+
+/**
+ * The approval of a new environment, made here from the request as it was shown (its settings, every file letter by
+ * letter, the person who asked), with the function claw-auth makes it with. Null when the request is not one the screen
+ * shows all of.
+ */
+async function approvalOfShown(
+  shown: SandboxEnvironmentRequestDetail,
+): Promise<SandboxEnvApproval | null> {
+  const { id, kind, name, workspaceId, orgTokens, fields, preview, alreadyApproved } = shown;
+  if (kind !== 'environment' || alreadyApproved !== false || shown.edit || !preview?.ok)
+    return null;
+  if (environmentFieldProblems(fields).length > 0) return null;
+  if (
+    fields.name !== name ||
+    fields.workspaceId !== workspaceId ||
+    !same(fields.orgTokens ?? {}, orgTokens)
+  ) {
+    return null;
+  }
+  try {
+    if (
+      !orgsAgree(
+        fields.repos.map(repo => repo.url),
+        shown,
+      )
+    ) {
+      return null;
+    }
+    return environmentApproval({
+      requestId: id,
+      fields,
+      files: await Promise.all(
+        preview.files.map(async ({ path, content }) => ({
+          path,
+          content,
+          sha256: await sha256Hex(content),
+        })),
+      ),
+      requestedBy: shown.requestedBy.id,
+    });
+  } catch {
+    // an address no list can hold, two files under one path: claw-auth makes no approval of these either
+    return null;
+  }
+}
+
+/** The added repositories' addresses of a profile's change, as it is shown. */
+export const addedRepoUrls = (
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): string[] => (addedRepos(before['auxRepos'], after['auxRepos']) ?? []).map(repo => repo.url);
+
+const EDIT_MEMBERS = new Set([
+  'key',
+  'baseHash',
+  'config',
+  'workspaceId',
+  'requestedBy',
+  'orgTokens',
+]);
+
+/**
+ * The change of a profile as it was shown, or null when the screen can't have shown all of it: nothing to compare with,
+ * a field or a shape no change has, a text with a character nobody sees, or a token for an org it adds no repository of.
+ */
+function editOfShown(shown: SandboxEnvironmentRequestDetail): SandboxProfileEdit | null {
+  const { kind, name, requestedBy, orgTokens, edit, alreadyApproved } = shown;
+  if (kind !== 'profile-edit' || alreadyApproved !== false || shown.preview || !edit) return null;
+  const { proposal, before, problems } = edit;
+  if (!isObject(proposal) || !isObject(before) || !isObject(proposal.config)) return null;
+  if (!Array.isArray(problems) || problems.length > 0) return null;
+  if (!Object.keys(proposal).every(member => EDIT_MEMBERS.has(member))) return null;
+  const { key, config, workspaceId } = proposal;
+  if (
+    key !== name ||
+    proposal.requestedBy !== requestedBy.id ||
+    !same(proposal.orgTokens ?? {}, orgTokens)
+  ) {
+    return null;
+  }
+  const changes = profileChanges(before, config);
+  if (!changes.every(isAllowedChange)) return null;
+  // a workspace is only ever given to a profile that has none, and that is how the screen says it
+  if (
+    workspaceId === undefined
+      ? changes.length === 0
+      : typeof workspaceId !== 'string' || edit.workspaceId !== null
+  ) {
+    return null;
+  }
+  if (holdsHiddenCharacter([key, workspaceId ?? '', changes.map(change => change.after ?? null)])) {
+    return null;
+  }
+  try {
+    return orgsAgree(addedRepoUrls(before, config), shown) ? proposal : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether an opened request can be approved as it stands. */
+const isApprovable = (detail: SandboxEnvironmentRequestDetail): boolean =>
+  detail.alreadyApproved === true ||
+  (detail.kind === 'profile-edit'
+    ? Boolean(detail.edit?.proposal && detail.edit.before) && detail.edit?.problems.length === 0
+    : detail.preview?.ok === true);
+
+/** The passkey an approval needs: for what was shown, and only when claw-auth prepared exactly that and nothing beside it. */
+async function shownApprovalPasskey(
+  prepared: PreparedApproval,
+  shown: SandboxEnvironmentRequestDetail,
+): Promise<[action: SandboxEnvPasskeyAction, target: string]> {
+  const approval = await approvalOfShown(shown);
+  const edit = editOfShown(shown);
+  if (approval && same(prepared, { approval })) {
+    return [SANDBOX_ENV_APPROVE_ACTION, await sandboxEnvApproveTarget(approval)];
+  }
+  if (edit && same(prepared, { edit })) {
+    return [SANDBOX_PROFILE_EDIT_ACTION, await sandboxProfileEditTarget(shown.id, edit)];
+  }
+  throw new Error(SANDBOX_REQUEST_CHANGED_TEXT);
+}
+
+/** The hash of the new token's box of a request that only replaces an org's token; null when the request is not just that. */
+export function replacedTokenHash(shown: SandboxEnvironmentRequestDetail): string | null {
+  const { kind, name, orgTokens, fields, alreadyApproved } = shown;
+  const boxHash = isObject(orgTokens) && Object.hasOwn(orgTokens, name) ? orgTokens[name] : null;
+  const isIt =
+    kind === 'org-token' &&
+    alreadyApproved === false &&
+    !shown.preview &&
+    !shown.edit &&
+    isGatewayOrg(name) &&
+    isOrgTokenBoxHash(boxHash) &&
+    same(orgTokens, { [name]: boxHash }) &&
+    same(fields, { replaceOrgToken: name, boxHash });
+  return isIt && boxHash ? boxHash : null;
+}
+
+/**
+ * Approves a request as it is shown (`shown`: the detail drawn on the screen, never a copy read for this). Never one's
+ * own (claw-auth refuses it): stopped here before the passkey is asked. claw-auth first prepares the approval, all of
+ * what it would send the data plane. This browser makes the same from what it showed (approvalOfShown), and the two must
+ * be equal, every member of them. The admin's passkey (from the click) is then for sandbox-env-approve on `<id>:<sha256
+ * of this browser's approval>`, so the data plane refuses anything else. A change of a profile goes the same way, with
+ * sandbox-profile-edit on `<id>:<sha256 of the change>`.
+ *
+ * A request whose approval was cut short after it took effect is finished by the first step alone, with no passkey. One
+ * that was shown as such can only be finished: anything else claw-auth answers then was never on the screen.
+ *
+ * A request that only replaces a git org's token has nothing to prepare: its passkey is for sandbox-org-token-replace
+ * on `<id>:<org>:<hash of the token's box>`, and the data plane takes no other box.
+ */
+export async function approveSandboxEnvironmentRequest(
+  userId: string,
+  shown: SandboxEnvironmentRequestDetail,
+): Promise<SandboxEnvironmentRequest> {
+  const requestId = shown.id;
+  if (shown.requestedByYou !== false) throw new Error(OWN_SANDBOX_REQUEST_TEXT);
+  const path = `${BASE}/${encodeURIComponent(requestId)}`;
+  if (shown.kind === 'org-token') {
+    const boxHash = replacedTokenHash(shown);
+    if (!boxHash) throw new Error(SANDBOX_REQUEST_CHANGED_TEXT);
+    return clawApiRequest<SandboxEnvironmentRequest>(`${path}/approve`, {
+      userId,
+      method: 'POST',
+      headers: await clawAdminPasskeyHeaders(
+        SANDBOX_ORG_TOKEN_REPLACE_ACTION,
+        sandboxOrgTokenReplaceTarget(requestId, shown.name, boxHash),
+      ),
+      body: '{}',
+    });
+  }
+  if (!isApprovable(shown)) {
+    throw new Error('This request can no longer be approved as it is: its details say why');
+  }
+  const prepared = await clawApiRequest<PreparedApproval>(`${path}/approval`, {
+    userId,
+    method: 'POST',
+    body: '{}',
+  });
+  if (!isObject(prepared)) throw new Error(SANDBOX_REQUEST_CHANGED_TEXT);
+  // "Approved already" is taken only for a request that was shown as such: else nobody here approved what was read
+  if (
+    shown.alreadyApproved === true &&
+    'approved' in prepared &&
+    Object.keys(prepared).length === 1
+  )
+    return prepared.approved;
+  const headers = await clawAdminPasskeyHeaders(...(await shownApprovalPasskey(prepared, shown)));
+  return clawApiRequest<SandboxEnvironmentRequest>(`${path}/approve`, {
+    userId,
+    method: 'POST',
+    headers,
+    body: '{}',
+  });
+}
+
+export function rejectSandboxEnvironmentRequest(
+  userId: string,
+  requestId: string,
+  note?: string,
+): Promise<SandboxEnvironmentRequest> {
+  return clawApiRequest<SandboxEnvironmentRequest>(
+    `${BASE}/${encodeURIComponent(requestId)}/reject`,
+    { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
+  );
+}
+
+function saveFile(content: Blob, name: string): void {
+  const url = URL.createObjectURL(content);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Where the browser downloads an approved request's files from, as one tar file. */
+export const sandboxEnvironmentFilesUrl = (requestId: string): string =>
+  `${CLAW_API_BASE}/api/v1${BASE}/${encodeURIComponent(requestId)}/files.tar`;
+
+/**
+ * Downloads an approved request's files as one tar file. Asks for the admin's passkey (from the
+ * click), so the files come only with the header and never from a plain link.
+ */
+export async function downloadSandboxEnvironmentFiles(
+  userId: string,
+  request: { id: string; name: string },
+): Promise<void> {
+  const headers = await clawAdminPasskeyHeaders(
+    SANDBOX_ENV_DOWNLOAD_ACTION,
+    sandboxEnvDownloadTarget(request.id),
+  );
+  let tar: Blob;
+  try {
+    const response = await axios.get<Blob>(sandboxEnvironmentFilesUrl(request.id), {
+      responseType: 'blob',
+      withCredentials: true,
+      headers: { 'x-user-id': userId, ...headers },
+    });
+    tar = response.data;
+  } catch (error) {
+    // a refusal comes back as a blob too; read its { error } like every other claw call
+    if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+      const body = (await error.response.data
+        .text()
+        .then(text => JSON.parse(text) as { error?: string; code?: string })
+        .catch(() => ({}))) as { error?: string; code?: string };
+      throw new ClawApiError(error.response.status, body.error ?? 'Download failed', body.code);
+    }
+    throw error;
+  }
+  saveFile(tar, `${request.name}-sandbox-environment.tar`);
+}
