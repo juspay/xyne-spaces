@@ -71,6 +71,9 @@ const log = createLogger("run");
 
 /** start-run's error when the data plane refused the run for want of the user's approval. */
 export const RUN_APPROVAL_REQUIRED = "approval-required";
+/** A scheduled job's fire refused: its approval ended (or there is none). Its owner approves it
+ *  again from the job ("Approve to run"); retrying the fire can't help. */
+export const JOB_APPROVAL_ENDED = "This scheduled job's approval has ended. Approve it again from the job to keep it running.";
 
 export const RECORDING_MAX_BYTES = 1024 * 1024 * 1024;
 const RECORDING_REF_TTL_SECONDS = 6 * 60 * 60;
@@ -1280,6 +1283,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       // No (valid) approval from the user's browser: say so, so the surface can ask for their passkey.
       if (/\/v1\/runs\/start 403: (device|signature|continues)/.test(errMsg(err))) {
         return { ok: false, status: 403, error: RUN_APPROVAL_REQUIRED };
+      }
+      if (/\/v1\/runs\/start 403: (no-delegation|delegation-expired)/.test(errMsg(err))) {
+        return { ok: false, status: 403, error: JOB_APPROVAL_ENDED };
       }
       return { ok: false, status: 503, error: "Could not start the run" };
     }

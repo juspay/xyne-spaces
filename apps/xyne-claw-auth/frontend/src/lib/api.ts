@@ -3692,10 +3692,18 @@ export async function approveScheduledJob(userId: string, agentId: string, job: 
   );
 }
 
-/** The scheduled jobs this user has approved (their delegations at the data plane). */
+/** An approval ending within this many seconds asks to be renewed ("Approve to run" again). */
+const RENEW_DELEGATION_SECONDS = 7 * 24 * 3600;
+
+/**
+ * The scheduled jobs this user has approved (their delegations at the data plane), leaving out
+ * one that has ended or ends within a week: the job then offers "Approve to run" again, which
+ * renews it for another 90 days.
+ */
 export async function approvedScheduledJobIds(): Promise<Set<string>> {
   const list = await devices.list();
-  return new Set(list.delegations.map((d) => d.job));
+  const renewBy = Math.floor(Date.now() / 1000) + RENEW_DELEGATION_SECONDS;
+  return new Set(list.delegations.filter((d) => d.until > renewBy).map((d) => d.job));
 }
 
 export async function sendChatMessage(

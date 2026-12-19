@@ -13,6 +13,9 @@ import { prisma } from "../db.js";
 export type GoalStatus = "active" | "done" | "cancelled" | "failed";
 export type AuditState = "none" | "pending" | "done";
 
+/** Turns of a /goal, the first run included: the data plane's limit for one the device approved. */
+export const GOAL_MAX_TURNS = 5;
+
 export const activeGoalRepository = {
   findActiveByConversation(conversationId: string) {
     return prisma.activeGoal.findFirst({
@@ -32,7 +35,9 @@ export const activeGoalRepository = {
     maxTurns?: number;
     runPayload: Prisma.InputJsonValue;
   }) {
-    const max = args.maxTurns ?? Number(process.env["GOAL_MAX_TURNS_DEFAULT"] ?? 5);
+    // The data plane runs a /goal the user's device approved for 5 turns (loops.rs DEFAULT_TURNS):
+    // a limit above that would show turns it never starts.
+    const max = Math.min(args.maxTurns ?? GOAL_MAX_TURNS, GOAL_MAX_TURNS);
     return prisma.activeGoal.upsert({
       where: { conversationId: args.conversationId },
       update: {

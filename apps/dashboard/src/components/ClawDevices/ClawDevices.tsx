@@ -39,7 +39,8 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
           </div>
           <p className='mt-0.5 text-sm text-muted-foreground'>
             Browsers you approved with your passkey can start runs and open your history for 7 days.
-            Scheduled jobs you approved keep running without you until you revoke them.
+            Scheduled jobs you approved run without you for 90 days, or until you revoke them; renew
+            one by approving its job again.
           </p>
         </div>
         {hasAny && (
@@ -87,7 +88,11 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
                   key={delegation.id}
                   icon={<CalendarClock className='size-4 text-muted-foreground' />}
                   title={delegation.label || 'Scheduled job'}
-                  detail={`Runs on schedule without you · approved ${formatDay(delegation.createdAt)}`}
+                  detail={
+                    delegation.until * 1000 > Date.now()
+                      ? `Runs on schedule without you · until ${formatDay(delegation.until)}`
+                      : `Approval ended ${formatDay(delegation.until)} · approve the job again to keep it running`
+                  }
                   busy={isRevoking(revoking, target)}
                   onRevoke={() => void revokeAndReport(target, 'Scheduled job revoked')}
                 />
