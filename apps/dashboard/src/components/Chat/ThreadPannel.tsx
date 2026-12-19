@@ -1131,7 +1131,12 @@ export const ThreadMessages = ({
     navigate,
   ]);
 
-  const showArtifactsButton = canToggleThreadLayout && threadArtifactsPane.artifactCount > 0;
+  const showArtifactsButton =
+    canToggleThreadLayout &&
+    (threadArtifactsPane.artifactCount > 0 || threadArtifactsPane.loadFailed);
+  const artifactsCountLabel = threadArtifactsPane.loadFailed
+    ? ''
+    : ` (${threadArtifactsPane.artifactCount})`;
   const artifactsPaneShown = isFocusedThread && threadArtifactsPane.isOpen;
 
   const handleArtifactsClick = (): void => {
@@ -1597,23 +1602,21 @@ export const ThreadMessages = ({
 
       {showArtifactsButton && (
         <Tooltip
-          content={
-            artifactsPaneShown
-              ? `Hide artifacts (${threadArtifactsPane.artifactCount})`
-              : 'Show artifacts'
-          }
+          content={artifactsPaneShown ? `Hide artifacts${artifactsCountLabel}` : 'Show artifacts'}
         >
           <Button
             variant='ghost'
             size='sm'
             className={cn(
               'h-7 gap-1.5 rounded-lg text-xs',
-              artifactsPaneShown ? 'w-7 px-0' : 'px-2',
+              artifactsPaneShown
+                ? 'w-7 px-0'
+                : 'px-2 @max-[32rem]/threadhead:w-7 @max-[32rem]/threadhead:px-0',
               actionIconClass,
             )}
             onClick={handleArtifactsClick}
             aria-pressed={artifactsPaneShown}
-            aria-label={`${artifactsPaneShown ? 'Hide' : 'Show'} artifacts (${threadArtifactsPane.artifactCount})`}
+            aria-label={`${artifactsPaneShown ? 'Hide' : 'Show'} artifacts${artifactsCountLabel}`}
             data-track-category='THREAD_PANEL'
             data-track-name={artifactsPaneShown ? 'HIDE_THREAD_ARTIFACTS' : 'SHOW_THREAD_ARTIFACTS'}
           >
@@ -1622,7 +1625,9 @@ export const ThreadMessages = ({
             ) : (
               <>
                 <PanelRightOpen size={16} />
-                Artifacts ({threadArtifactsPane.artifactCount})
+                <span className='@max-[32rem]/threadhead:hidden'>
+                  Artifacts{artifactsCountLabel}
+                </span>
               </>
             )}
           </Button>
@@ -2154,7 +2159,7 @@ export const ThreadMessages = ({
             {/* Header with tabs for simpleView, or simple header for regular view */}
             {!hideHeader && !deskView && (
               <div
-                className='flex justify-between items-center w-full pl-2 pr-3 pt-3 gap-4'
+                className='@container/threadhead flex justify-between items-center w-full pl-2 pr-3 pt-3 gap-4'
                 style={isDraggableThreadPanel ? APP_DRAG_STYLE : undefined}
               >
                 {/* Title */}

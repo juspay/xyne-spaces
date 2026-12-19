@@ -18,6 +18,7 @@ import {
   requestThreadPanel,
   sendThreadPanelCommand,
   setThreadArtifactCount,
+  setThreadArtifactsLoadFailed,
 } from './useThreadArtifactsPane';
 
 const NO_ARTIFACTS: readonly ConversationArtifact[] = [];
@@ -117,7 +118,7 @@ export function useThreadArtifacts(
   const queryClient = useQueryClient();
   const agentActivityAt = lastAgentActivityAt ?? null;
   const watchedId = conversationId && agentActivityAt !== null ? conversationId : null;
-  const { artifacts, isLoading } = useConversationArtifacts(watchedId);
+  const { artifacts, isLoading, isError } = useConversationArtifacts(watchedId);
   const seenActivity = useRef<{ conversationId: string; at: number } | null>(null);
   const knownArtifacts = useRef<{ conversationId: string; ids: ReadonlySet<string> } | null>(null);
   const { showChannelAgentThreads, setShowChannelAgentThreads } = useShowChannelAgentThreads();
@@ -166,15 +167,19 @@ export function useThreadArtifacts(
     if (!conversationId || isLoading) {
       return;
     }
+    if (watchedId && isError && artifacts.length === 0) {
+      setThreadArtifactsLoadFailed(conversationId);
+      return;
+    }
     setThreadArtifactCount(conversationId, watchedId ? artifacts.length : 0);
-  }, [conversationId, watchedId, artifacts.length, isLoading]);
+  }, [conversationId, watchedId, artifacts.length, isLoading, isError]);
 
   useEffect(() => {
     if (!conversationId) {
       knownArtifacts.current = null;
       return;
     }
-    if (watchedId && isLoading) {
+    if (watchedId && (isLoading || (isError && artifacts.length === 0))) {
       return;
     }
     const current = watchedId ? artifacts : NO_ARTIFACTS;
@@ -190,5 +195,5 @@ export function useThreadArtifacts(
     if (created) {
       announceNewThreadArtifact(conversationId, created.id, artifactWorkspaceTab(created.kind));
     }
-  }, [conversationId, watchedId, artifacts, isLoading]);
+  }, [conversationId, watchedId, artifacts, isLoading, isError]);
 }

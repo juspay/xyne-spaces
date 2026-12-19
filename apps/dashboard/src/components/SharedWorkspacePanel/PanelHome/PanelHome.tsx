@@ -8,6 +8,8 @@ import {
 } from 'react';
 import { ArrowLeft, Folder, GitCompare, Globe, Link2, Monitor, Search, Shapes } from 'lucide-react';
 import { formatRelativeTime } from '../../../utils/dateUtils';
+import { cn } from '../../../utils/classNames';
+import { Button } from '../../ui/Button';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { ShortcutHint } from '../../ui/ShortcutHint';
 import type { ShortcutId } from '../../../shortcuts';
@@ -73,6 +75,33 @@ const LOAD_ERROR: Record<PanelHomeScope, string> = {
   conversation: "Couldn't load this conversation's items.",
   channel: "Couldn't load this channel's items.",
 };
+
+function LoadError({
+  scope,
+  onRetry,
+  className,
+}: {
+  scope: PanelHomeScope;
+  onRetry: (() => void) | undefined;
+  className: string;
+}): ReactElement {
+  return (
+    <div className={cn('flex flex-col items-center gap-3 text-center', className)}>
+      <p className='text-sm text-muted-foreground'>{LOAD_ERROR[scope]}</p>
+      {onRetry && (
+        <Button
+          size='sm'
+          variant='outline'
+          onClick={onRetry}
+          data-track-category='THREAD_PANEL'
+          data-track-name='PANEL_HOME_LOAD_RETRY'
+        >
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}
 
 const EMPTY_MESSAGES: Record<HomeEntryId, string> = {
   changes: 'When the agent edits code in this conversation, its changes will appear here.',
@@ -172,6 +201,7 @@ function EntryView({
   scope,
   isLoading,
   isError,
+  onRetry,
   onBack,
   onOpenArtifact,
 }: {
@@ -179,6 +209,7 @@ function EntryView({
   scope: PanelHomeScope;
   isLoading: boolean;
   isError: boolean;
+  onRetry: (() => void) | undefined;
   onBack: () => void;
   onOpenArtifact: (artifactId: string) => void;
 }): ReactElement {
@@ -241,7 +272,7 @@ function EntryView({
           isLoading ? (
             <DelayedSpinner className='flex justify-center py-12' />
           ) : isError ? (
-            <p className='py-12 text-center text-sm text-muted-foreground'>{LOAD_ERROR[scope]}</p>
+            <LoadError scope={scope} onRetry={onRetry} className='py-12' />
           ) : (
             <EntryEmpty entry={entry} scope={scope} />
           )
@@ -267,6 +298,7 @@ export function PanelHome({
   artifacts,
   isLoading,
   isError,
+  onRetry,
   scope,
   onOpenArtifact,
   onOpenBrowser,
@@ -320,6 +352,7 @@ export function PanelHome({
           scope={scope ?? 'conversation'}
           isLoading={isLoading}
           isError={isError}
+          onRetry={onRetry}
           onBack={() => setOpenEntryId(null)}
           onOpenArtifact={onOpenArtifact}
         />
@@ -336,7 +369,7 @@ export function PanelHome({
             />
             {others.map(entryRow)}
             {scope !== null && isError && artifacts.length === 0 ? (
-              <p className='px-3 pt-4 text-sm text-muted-foreground'>{LOAD_ERROR[scope]}</p>
+              <LoadError scope={scope} onRetry={onRetry} className='px-3 pt-4' />
             ) : null}
           </nav>
         </div>

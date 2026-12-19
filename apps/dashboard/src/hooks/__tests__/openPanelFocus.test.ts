@@ -15,6 +15,7 @@ vi.mock('../useThreadArtifactsPane', () => ({
   sendThreadPanelCommand: sendCommand,
   closeThreadPanel: closePanel,
   setThreadArtifactCount: vi.fn(),
+  setThreadArtifactsLoadFailed: vi.fn(),
 }));
 
 vi.mock('../useShowChannelAgentThreads', () => ({ useShowChannelAgentThreads: vi.fn() }));

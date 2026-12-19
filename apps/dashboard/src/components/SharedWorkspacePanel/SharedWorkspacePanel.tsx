@@ -70,7 +70,7 @@ function SharedWorkspacePanelInner({
   const { tabs, activeTab, openArtifact, openBrowser, openHome, openLink, openFile, prune } = panel;
   const { openCard } = panel;
   const { showHome, closeNamed } = panel;
-  const { artifacts: rows, isLoading, isError } = useConversationArtifacts(conversationId);
+  const { artifacts: rows, isLoading, isError, retry } = useConversationArtifacts(conversationId);
   const artifacts = useMemo(() => withAppItems(rows), [rows]);
   const reviewGuide = useReviewGuide(rows);
   const artifactsById = useMemo(
@@ -323,6 +323,7 @@ function SharedWorkspacePanelInner({
           artifacts={homeScope === 'channel' ? channelItems.items : artifacts}
           isLoading={homeScope === 'channel' ? channelItems.isLoading : isLoading}
           isError={homeScope === 'channel' ? false : isError}
+          onRetry={retry}
           scope={homeScope}
           onOpenArtifact={artifactId => openHomeItem(artifactId, tab.id)}
           onOpenBrowser={url => panel.openBrowser(url, tab.id)}
