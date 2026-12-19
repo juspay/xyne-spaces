@@ -89,6 +89,7 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
           : null;
     return (
       <TicketLineCard
+        ticketId={ticketId}
         xyneId={props.xyneId}
         title={props.title}
         status={props.status}

@@ -6,8 +6,10 @@ export const CardShell: React.FC<{
   children: React.ReactNode;
   style?: React.CSSProperties | undefined;
   className?: string;
-}> = ({ children, style, className }) => (
+  testId?: string | undefined;
+}> = ({ children, style, className, testId }) => (
   <section
+    data-testid={testId}
     className={cn(
       'flow-artifact-wide flex w-full max-w-chat-card flex-col overflow-hidden rounded-xl border border-border bg-background',
       className,

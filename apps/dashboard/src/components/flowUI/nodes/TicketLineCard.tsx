@@ -91,6 +91,7 @@ export const TicketAssignee: React.FC<{ assigneeId?: string | null | undefined }
   );
 
 export interface TicketLineCardProps {
+  ticketId?: string | null | undefined;
   xyneId?: string | null | undefined;
   title: string;
   status?: string | null | undefined;
@@ -104,6 +105,7 @@ export interface TicketLineCardProps {
 }
 
 export const TicketLineCard: React.FC<TicketLineCardProps> = ({
+  ticketId,
   xyneId,
   title,
   status,
@@ -145,7 +147,7 @@ export const TicketLineCard: React.FC<TicketLineCardProps> = ({
   );
 
   return (
-    <CardShell style={style}>
+    <CardShell style={style} testId={ticketId ? `ticket-card-${ticketId}` : undefined}>
       {onOpen ? (
         <div
           role='button'

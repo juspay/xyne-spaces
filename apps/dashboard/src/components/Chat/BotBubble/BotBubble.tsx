@@ -31,6 +31,7 @@ const TicketDisplayModeV2: React.FC<{
   return (
     <div className='w-full mt-2'>
       <TicketLineCard
+        ticketId={ticket.id}
         xyneId={ticket.xyneId}
         title={ticket.title ?? ''}
         status={ticket.statusV2}
@@ -83,6 +84,7 @@ const SubTicketsTree: React.FC<{
             >
               <div className={canOpen ? undefined : 'pointer-events-none opacity-60'}>
                 <TicketLineCard
+                  ticketId={child.id}
                   xyneId={child.xyneId}
                   title={child.title ?? ''}
                   status={child.statusV2}
