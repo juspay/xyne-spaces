@@ -44,6 +44,7 @@ import VideoViewer from '../../FileViewer/VideoViewer';
 import { QueryResultType } from '@rocicorp/zero';
 import { queries } from '../../../zero/queries';
 import { useAuthContext } from '../../../providers/AuthProvider';
+import useMeasure from '../../../hooks/useMeasure';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useWindowWidth } from '../../../hooks/useWindowWidth';
 import { toast } from 'sonner';
@@ -54,6 +55,7 @@ import { DeleteButton } from './DeleteButton';
 import { InlineCsvFile } from './InlineCsvFile';
 import { isCsvFile } from './csvPreview';
 import { getImageTileSize } from './imageTileSize';
+import { getVideoRatio } from './videoRowLayout';
 
 import { CopyCopied, CopyDefault } from '@xyne/icons';
 import { useClipboard } from '../../../hooks/useClipboard';
@@ -74,6 +76,7 @@ interface MessageAttachmentProps {
   fullSize?: boolean;
   /** When true (multiple image attachments in the same message), enforce uniform 256px height */
   isInMultiImageGroup?: boolean;
+  inVideoRow?: boolean;
   // Thread context props
   conversationId?: string;
   channelId?: string;
@@ -959,6 +962,7 @@ const InlineVideoPlayer: React.FC<{
   height?: number | undefined;
   width?: number | undefined;
   isInGrid?: boolean | undefined;
+  inVideoRow?: boolean | undefined;
   conversationId?: string;
   channelId?: string;
   replyCount?: number;
@@ -976,6 +980,7 @@ const InlineVideoPlayer: React.FC<{
   thumbnailUrl,
   fileSize,
   isInGrid,
+  inVideoRow,
   conversationId,
   channelId,
   replyCount,
@@ -991,6 +996,8 @@ const InlineVideoPlayer: React.FC<{
   const { isMobile } = usePlatform();
   const [loading, setLoading] = useState(true);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const rowBoxRef = useRef<HTMLDivElement | null>(null);
+  const rowBox = useMeasure({ ref: rowBoxRef, observeResize: Boolean(inVideoRow) });
   // Track whether THIS specific video was open in the modal.
   // Used to ensure we only resume playback when THIS video's modal closes,
   // not when any other video's modal fires SET_VIDEO_TIME events.
@@ -1119,6 +1126,11 @@ const InlineVideoPlayer: React.FC<{
     return { width: finalWidth, height: finalHeight };
   }, [width, height, isMobile, isInGrid]);
 
+  const playerSize =
+    inVideoRow && rowBox.width > 0 && rowBox.height > 0
+      ? { width: Math.round(rowBox.width), height: Math.round(rowBox.height) }
+      : dimensions;
+
   // Create inline menu content (3-dot menu for thumbnail state)
   const inlineMenuContent = (
     <Menu.Root>
@@ -1216,15 +1228,18 @@ const InlineVideoPlayer: React.FC<{
   return (
     <>
       <div
+        ref={rowBoxRef}
         className={isInGrid ? 'w-full h-full' : undefined}
         style={
           isInGrid
             ? { contain: 'layout' }
-            : { contain: 'layout', width: dimensions.width, height: dimensions.height }
+            : inVideoRow
+              ? { contain: 'layout', width: '100%', aspectRatio: getVideoRatio({ width, height }) }
+              : { contain: 'layout', width: dimensions.width, height: dimensions.height }
         }
       >
         <div
-          className={`relative bg-black rounded-lg overflow-hidden border border-border shadow-xs w-full h-full ${isInGrid ? '' : 'max-w-md'}`}
+          className={`relative bg-black rounded-lg overflow-hidden border border-border shadow-xs w-full h-full ${isInGrid || inVideoRow ? '' : 'max-w-md'}`}
         >
           {/* Show thumbnail on mobile or until user clicks to play on desktop */}
           {loading ? (
@@ -1313,8 +1328,8 @@ const InlineVideoPlayer: React.FC<{
                 attachmentId={attachmentId}
                 source={null}
                 fileName={fileName}
-                width={dimensions.width}
-                height={dimensions.height}
+                width={playerSize.width}
+                height={playerSize.height}
                 onExpand={() => openModal()}
                 menuContent={inlineMenuContent}
                 ref={videoRef}
@@ -1339,6 +1354,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
   isInGrid,
   fullSize,
   isInMultiImageGroup,
+  inVideoRow,
   conversationId,
   channelId,
   replyCount,
@@ -1491,6 +1507,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
         width={attachment.width ?? undefined}
         duration={metadata?.duration}
         isInGrid={isInGrid}
+        inVideoRow={inVideoRow}
         {...(conversationId && { conversationId })}
         {...(channelId && { channelId })}
         {...(replyCount !== undefined && { replyCount })}

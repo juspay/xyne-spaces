@@ -85,6 +85,7 @@ import { MessageHeader } from './MessageHeader';
 import { RunOriginChip } from './RunOriginChip';
 import { PhoneDefault } from '@xyne/icons';
 import { downloadAttachment } from '../../Chat/MessageAttachment/utils';
+import { getVideoRowLayout } from '../../Chat/MessageAttachment/videoRowLayout';
 import { PendingIcon } from '../../../assets/icons/PendingIcon';
 import { useIsCallActive } from '../../../hooks/useCalls';
 import { useUsers, useUser } from '../../../hooks/useUsers';
@@ -192,6 +193,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
 
   // Separate active attachments by type
   const videoAttachments = activeAttachments.filter(a => a.mimetype.startsWith('video/'));
+  const videoRow = getVideoRowLayout(videoAttachments);
   const imageAttachments = activeAttachments.filter(a => a.mimetype.startsWith('image/'));
   const audioAttachments = isMobile
     ? []
@@ -300,20 +302,45 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
         <div
           className={`flex flex-col gap-2 ${showHeader && (!startsWithMedia || !isMobile) ? 'mt-2' : ''}`}
         >
-          {/* Videos first - each in separate row */}
-          {videoAttachments.map(attachment => (
-            <div key={attachment.id} className='flex items-center gap-2 py-2 text-sm'>
-              <MessageAttachment
-                attachment={attachment}
-                allAttachments={orderedAttachments}
-                {...(conversationId && { conversationId })}
-                {...(channelId && { channelId })}
-                {...(replyCount !== undefined && { replyCount })}
-                {...(allThreadAttachments && { allThreadAttachments })}
-                {...(parentMessage && { parentMessage })}
-              />
-            </div>
-          ))}
+          {isMobile
+            ? videoAttachments.map(attachment => (
+                <div key={attachment.id} className='flex items-center gap-2 text-sm py-2'>
+                  <MessageAttachment
+                    attachment={attachment}
+                    allAttachments={orderedAttachments}
+                    {...(conversationId && { conversationId })}
+                    {...(channelId && { channelId })}
+                    {...(replyCount !== undefined && { replyCount })}
+                    {...(allThreadAttachments && { allThreadAttachments })}
+                    {...(parentMessage && { parentMessage })}
+                  />
+                </div>
+              ))
+            : videoAttachments.length > 0 && (
+                <div
+                  className='flex w-full flex-wrap gap-2'
+                  style={{ maxWidth: videoRow.maxWidth }}
+                >
+                  {videoRow.items.map(({ video: attachment, ratio, minWidth, maxWidth }) => (
+                    <div
+                      key={attachment.id}
+                      className='min-w-0'
+                      style={{ flex: `${ratio} 1 ${minWidth}px`, maxWidth }}
+                    >
+                      <MessageAttachment
+                        attachment={attachment}
+                        allAttachments={orderedAttachments}
+                        inVideoRow
+                        {...(conversationId && { conversationId })}
+                        {...(channelId && { channelId })}
+                        {...(replyCount !== undefined && { replyCount })}
+                        {...(allThreadAttachments && { allThreadAttachments })}
+                        {...(parentMessage && { parentMessage })}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
 
           {/* Images - use MessageAttachment with grid layout */}
           {imageAttachments.length > 0 && (
