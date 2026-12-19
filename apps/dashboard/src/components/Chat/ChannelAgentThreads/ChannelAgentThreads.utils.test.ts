@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { toAgentThreadRow } from './ChannelAgentThreads.utils';
+import { MessageType, serializeInitialMessageMd } from '@xyne/shared';
+import { toAgentThreadRow, toAgentThreadRows } from './ChannelAgentThreads.utils';
 import type { AgentThreadSource } from './ChannelAgentThreads.types';
 
 const source = (title: string | null): AgentThreadSource => ({
@@ -24,5 +25,41 @@ describe('toAgentThreadRow', () => {
     const row = toAgentThreadRow(source(null));
     expect(row?.customTitle).toBe('');
     expect(row?.text).not.toBe('');
+  });
+});
+
+const thread = (index: number, isDeleted = false): AgentThreadSource => ({
+  ...source(`Thread ${index}`),
+  conversationId: `c${index}`,
+  initial_message_md: serializeInitialMessageMd({
+    messageId: `m${index}`,
+    conversationId: `c${index}`,
+    senderId: 'u1',
+    content: 'hi',
+    msgType: MessageType.USER,
+    hasAttachment: false,
+    edited: false,
+    isDeleted,
+    showInChannel: true,
+    createdAt: index,
+  }),
+});
+
+describe('toAgentThreadRows', () => {
+  it('lists at most seven threads', () => {
+    const rows = toAgentThreadRows(Array.from({ length: 12 }, (_, index) => thread(index)));
+    expect(rows.map(row => row.conversationId)).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+  });
+
+  it('fills the seven from later threads when one was deleted', () => {
+    const rows = toAgentThreadRows(
+      Array.from({ length: 9 }, (_, index) => thread(index, index === 1)),
+    );
+    expect(rows).toHaveLength(7);
+    expect(rows.map(row => row.conversationId)).not.toContain('c1');
+  });
+
+  it('keeps a short list whole', () => {
+    expect(toAgentThreadRows([thread(0), thread(1)])).toHaveLength(2);
   });
 });

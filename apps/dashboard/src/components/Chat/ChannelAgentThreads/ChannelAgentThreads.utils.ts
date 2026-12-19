@@ -1,5 +1,5 @@
 import { marked } from 'marked';
-import { parseInitialMessageMd, parseRepliesMd } from '@xyne/shared';
+import { CHANNEL_AGENT_THREADS_SHOWN, parseInitialMessageMd, parseRepliesMd } from '@xyne/shared';
 import type { InitialMessageSummary } from '@xyne/shared';
 import { htmlToPlainText } from '../../../utils/sanitizer';
 import { isUndecryptableMessage } from '../../../utils/undecryptableMessage';
@@ -66,6 +66,13 @@ export function toAgentThreadRow(source: AgentThreadSource): AgentThreadRow | nu
     lastActivityAt: source.lastActivityAt,
     isUnread: lastReplyAt !== null && lastReplyAt > (participant?.lastReadAt ?? 0),
   };
+}
+
+export function toAgentThreadRows(sources: readonly AgentThreadSource[]): AgentThreadRow[] {
+  return sources
+    .map(toAgentThreadRow)
+    .filter(row => row !== null)
+    .slice(0, CHANNEL_AGENT_THREADS_SHOWN);
 }
 
 function isPresent(value: string | undefined): value is string {

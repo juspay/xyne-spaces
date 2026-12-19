@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { queries } from '../zero/queries';
-import { toAgentThreadRow } from '../components/Chat/ChannelAgentThreads/ChannelAgentThreads.utils';
+import { toAgentThreadRows } from '../components/Chat/ChannelAgentThreads/ChannelAgentThreads.utils';
 import type { AgentThreadRow } from '../components/Chat/ChannelAgentThreads/ChannelAgentThreads.types';
 import { useQuery } from './useQuery';
 
@@ -16,10 +16,7 @@ export const useChannelAgentThreadRows = (
   enabled: boolean,
 ): { rows: AgentThreadRow[] } => {
   const threads = useChannelAgentThreads(channelId, enabled);
-  const rows = useMemo(
-    () => (enabled ? threads.map(toAgentThreadRow).filter(row => row !== null) : []),
-    [enabled, threads],
-  );
+  const rows = useMemo(() => (enabled ? toAgentThreadRows(threads) : []), [enabled, threads]);
   return { rows };
 };
 
