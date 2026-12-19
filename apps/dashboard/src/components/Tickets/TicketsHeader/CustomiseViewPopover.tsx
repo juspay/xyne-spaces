@@ -1,5 +1,6 @@
 import { ReactElement, useMemo, useState } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
+import { HandoffPopoverContent } from '../../ui/Popover/Popover';
 import {
   CheckTickSingle as Check,
   ChevronLeft,
@@ -210,7 +211,7 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
         </PopoverPrimitive.Trigger>
       </Tooltip>
       <PopoverPrimitive.Portal>
-        <PopoverPrimitive.Content
+        <HandoffPopoverContent
           side='bottom'
           align='end'
           sideOffset={6}
@@ -490,7 +491,7 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
               Reset
             </button>
           </div>
-        </PopoverPrimitive.Content>
+        </HandoffPopoverContent>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>
   );

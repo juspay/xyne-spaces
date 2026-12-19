@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
+import { HandoffPopoverContent } from '../../ui/Popover/Popover';
 import { Mail, Plug, RefreshCw } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import type { ChannelFetchSource } from '../../../services/clients/deskSourcesApi';
@@ -36,7 +37,7 @@ export const FetchSourcePicker: React.FC<FetchSourcePickerProps> = ({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
+        <HandoffPopoverContent
           align='end'
           side='bottom'
           sideOffset={6}
@@ -98,7 +99,7 @@ export const FetchSourcePicker: React.FC<FetchSourcePickerProps> = ({
               <span className='truncate'>{source.displayName}</span>
             </button>
           ))}
-        </Popover.Content>
+        </HandoffPopoverContent>
       </Popover.Portal>
     </Popover.Root>
   );

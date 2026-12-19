@@ -8,12 +8,21 @@ import {
 } from '@xyne/ui/components/drawer';
 import { cn } from '../../../utils/classNames';
 import { useNativeDrawerBridge } from '../../../hooks/useNativeDrawerBridge';
+import { popupWasOpen, tooltipWasOpen } from '../overlayGuard';
+
+export interface DrawerChangeDetails {
+  reason: string;
+  event: Event;
+  cancel: () => void;
+  allowPropagation: () => void;
+}
 
 export interface DrawerProps {
   trigger?: ReactNode;
   children: ReactNode;
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  /** The second argument is Base UI's change details, so a caller can cancel a dismiss it wants to veto. */
+  onOpenChange?: (open: boolean, details?: DrawerChangeDetails) => void;
   title?: ReactNode;
   description?: ReactNode;
   focusRef?: RefObject<HTMLElement | null>;
@@ -54,7 +63,25 @@ export const Drawer = ({
   return (
     <XDrawer
       {...(open !== undefined && { open })}
-      {...(onOpenChange !== undefined && { onOpenChange: next => onOpenChange(next) })}
+      {...(onOpenChange !== undefined && {
+        onOpenChange: (next, details) => {
+          // Escape with a popup or tooltip open closes that, not the sheet; a press outside the sheet
+          // that lands on an open popup is the popup's own dismiss. Every other close (the close button,
+          // a swipe, the shell's back button through `useNativeDrawerBridge`, code) goes through.
+          if (!next) {
+            if (details.reason === 'escape-key' && (tooltipWasOpen() || popupWasOpen())) {
+              details.cancel();
+              details.allowPropagation();
+              return;
+            }
+            if (details.reason === 'outside-press' && popupWasOpen()) {
+              details.cancel();
+              return;
+            }
+          }
+          onOpenChange(next, details as DrawerChangeDetails);
+        },
+      })}
       modal
       swipeDirection='down'
     >

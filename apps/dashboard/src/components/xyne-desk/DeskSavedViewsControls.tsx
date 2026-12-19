@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, type ReactElement, type CSSProperties } from 'react';
 import * as Popover from '@radix-ui/react-popover';
+import { HandoffPopoverContent } from '../ui/Popover/Popover';
 import { toast } from '@/utils/toast';
 import { SavedConfigVisibility } from '@xyne/shared';
 import {
@@ -380,7 +381,7 @@ export function DeskSavedViewsControls({
           </button>
         </Popover.Trigger>
 
-        <Popover.Content
+        <HandoffPopoverContent
           side='bottom'
           align='end'
           sideOffset={6}
@@ -639,7 +640,7 @@ export function DeskSavedViewsControls({
                 />
               );
             })()}
-        </Popover.Content>
+        </HandoffPopoverContent>
       </Popover.Root>
 
       {/* Delete confirmation dialog */}

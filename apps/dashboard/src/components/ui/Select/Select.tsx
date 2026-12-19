@@ -3,9 +3,33 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import * as SelectPrimitive from '@radix-ui/react-select';
 
 import { cn } from '../../../utils/classNames';
+import { useOverlayFocusHandoff } from '../dropdown-menu';
 
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot='select' {...props} />;
+type HandoffHook = ReturnType<typeof useOverlayFocusHandoff>;
+const SelectHandoffContext = React.createContext<HandoffHook | null>(null);
+
+// eslint-disable-next-line @typescript-eslint/unbound-method -- a callback prop, not a method
+function Select({ onOpenChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  // Remembers which dialogs were up when the select opened, so SelectContent can leave focus with a
+  // dialog the chosen item opened (see useOverlayFocusHandoff).
+  const handoff = useOverlayFocusHandoff();
+  const { onOpenChange: noteOpened } = handoff;
+  // A select opened by its parent (controlled `open`) never calls onOpenChange(true).
+  React.useEffect(() => {
+    if (props.open) noteOpened(true);
+  }, [props.open]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <SelectHandoffContext.Provider value={handoff}>
+      <SelectPrimitive.Root
+        data-slot='select'
+        {...props}
+        onOpenChange={(open: boolean) => {
+          handoff.onOpenChange(open);
+          onOpenChange?.(open);
+        }}
+      />
+    </SelectHandoffContext.Provider>
+  );
 }
 
 function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.Value>) {
@@ -49,6 +73,7 @@ function SelectContent({
   position = 'popper',
   showScrollButtons = true,
   header,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content> & {
   showScrollButtons?: boolean;
@@ -58,10 +83,15 @@ function SelectContent({
    */
   header?: React.ReactNode;
 }) {
+  const handoff = React.useContext(SelectHandoffContext);
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         data-slot='select-content'
+        onCloseAutoFocus={(event: Event) => {
+          onCloseAutoFocus?.(event);
+          handoff?.onCloseAutoFocus(event);
+        }}
         className={cn(
           'relative z-70 flex max-h-[300px] min-w-32 flex-col overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md',
           'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',

@@ -1,5 +1,6 @@
 import { ReactElement, ReactNode, useEffect, useRef, useState } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
+import { HandoffPopoverContent } from '../../components/ui/Popover/Popover';
 import { format } from 'date-fns';
 import { Tooltip } from '../../components/ui/Tooltip/Tooltip';
 import { DndContext, useDraggable, useDroppable, type DragStartEvent } from '@dnd-kit/core';
@@ -260,7 +261,7 @@ function WeekViewCallCard({
         </button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
-        <PopoverPrimitive.Content
+        <HandoffPopoverContent
           sideOffset={6}
           avoidCollisions
           collisionPadding={16}
@@ -308,7 +309,7 @@ function WeekViewCallCard({
                 : undefined
             }
           />
-        </PopoverPrimitive.Content>
+        </HandoffPopoverContent>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>
   );

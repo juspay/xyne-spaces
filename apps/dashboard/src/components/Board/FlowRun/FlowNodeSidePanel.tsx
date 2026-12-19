@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useOverlayFocusHandoff } from '../../ui/dropdown-menu';
 import {
   ActivityType,
   FLOW_STAGE_NAMES,
@@ -339,8 +340,9 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
   const canBacklog = canSkip && !backlogged;
   const stepTitle = ticket?.title ?? planNode?.title ?? '';
   const stepTicketId = ticket?.id ?? '';
+  const menuHandoff = useOverlayFocusHandoff();
   const stepMoreActions = (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={menuHandoff.onOpenChange}>
       <DropdownMenu.Trigger asChild>
         <button
           type='button'
@@ -357,6 +359,7 @@ export const FlowNodeSidePanel: React.FC<FlowNodeSidePanelProps> = ({
         <DropdownMenu.Content
           sideOffset={6}
           align='end'
+          onCloseAutoFocus={menuHandoff.onCloseAutoFocus}
           className='z-50 w-(--radix-dropdown-menu-trigger-width) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md'
         >
           {canBacklog && (

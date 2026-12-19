@@ -25,6 +25,26 @@ interface TriggerChildProps {
   id?: string | undefined;
 }
 
+/**
+ * Escape with a tooltip showing closes only the tooltip. Base UI's tooltip, unlike Radix's, leaves the
+ * keydown unhandled, so an editor that cancels on Escape (the scheduled-message editor) closed its dialog
+ * in the same press. Marking the event handled makes ProseMirror and other `defaultPrevented` checks skip it.
+ */
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (
+        event.key === 'Escape' &&
+        document.querySelector('[data-slot="tooltip-content"][data-open]')
+      ) {
+        event.preventDefault();
+      }
+    },
+    true,
+  );
+}
+
 export interface TooltipProps {
   children: React.ReactNode;
   content: string | React.ReactNode;

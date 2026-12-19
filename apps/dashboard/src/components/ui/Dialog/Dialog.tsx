@@ -12,6 +12,7 @@ import { cn } from '../../../utils/classNames';
 import { OverlayZIndexContext } from '../../../contexts/OverlayZIndexContext';
 import { useOverlayEffect } from '../../../machines/stateMachine';
 import { useScope } from '../../../shortcuts';
+import { popupWasOpen, tooltipWasOpen } from '../overlayGuard';
 
 /**
  * Popups the dashboard still draws with Radix portal to `<body>`, outside the dialog's own tree, so
@@ -28,18 +29,27 @@ const KEEP_OPEN_SELECTOR = [
 ].join(', ');
 
 /**
- * A popup of any kind that is open on top of the dialog. A click on the dialog's backdrop while one is
- * open closes only that popup (it dismisses itself); the dialog stays until the next click (N1, as with
- * Radix). Radix popups and the package's Base UI Popover, Select and Combobox are listed.
+ * Radix's focus scope took focus back to the dialog when the focused element left the DOM (an editor
+ * that collapses its toolbar on blur, a button that unmounts on click), so Tab kept cycling inside.
+ * Base UI does not: focus drops to `<body>` and the next Tab escapes the dialog. This watches the popup
+ * for such a removal and puts focus on the popup itself.
  */
-const OPEN_POPUP_SELECTOR = [
-  '[data-radix-popper-content-wrapper]',
-  '[data-radix-select-content]',
-  '[data-radix-menu-content]',
-  '[data-slot="popover-content"][data-open]',
-  '[data-slot="select-content"][data-open]',
-  '[data-slot="combobox-content"][data-open]',
-].join(', ');
+const KeepFocusInside = (): React.ReactElement => {
+  const marker = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    const popup = marker.current?.closest<HTMLElement>('[role="dialog"]');
+    if (!popup) return;
+    const observer = new MutationObserver(() => {
+      const active = document.activeElement;
+      if ((active === null || active === document.body) && popup.isConnected) {
+        popup.focus({ preventScroll: true });
+      }
+    });
+    observer.observe(popup, { childList: true, subtree: true });
+    return (): void => observer.disconnect();
+  }, []);
+  return <span ref={marker} hidden />;
+};
 
 type ContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>;
 
@@ -150,18 +160,15 @@ export const Dialog = ({
   const handleOpenChange = useCallback(
     (
       next: boolean,
-      details: { reason: string; event: Event; cancel: () => void; allowPropagation: () => void },
+      details?: { reason: string; event: Event; cancel: () => void; allowPropagation: () => void },
     ): void => {
-      if (!next) {
+      if (!next && details) {
         if (details.reason === 'escape-key') {
           // A tooltip is open on top of the dialog: Escape closes only the tooltip, as Radix's
           // tooltip did. Base UI's dialog and tooltip each close on the same Escape (measured), so
           // the dialog steps aside and lets the keypress reach the tooltip.
           // The same holds for a Radix popover, select or menu open on top of the dialog.
-          if (
-            document.querySelector('[data-slot="tooltip-content"][data-open]') ||
-            document.querySelector(OPEN_POPUP_SELECTOR)
-          ) {
+          if (tooltipWasOpen() || popupWasOpen()) {
             details.cancel();
             details.allowPropagation();
             return;
@@ -174,7 +181,7 @@ export const Dialog = ({
           const target = details.event.target as Element | null;
           if (
             target?.closest?.(KEEP_OPEN_SELECTOR) ||
-            document.querySelector(OPEN_POPUP_SELECTOR) ||
+            popupWasOpen() ||
             dismissPrevented(
               'dismissableLayer.pointerDownOutside',
               details.event,
@@ -219,7 +226,9 @@ export const Dialog = ({
       <Drawer
         {...(trigger !== undefined && { trigger })}
         {...(open !== undefined && { open })}
-        {...(onOpenChange !== undefined && { onOpenChange })}
+        // Same Escape / outside-press rules as the desktop dialog (a Radix select open on top is
+        // closed by the press, not the sheet).
+        onOpenChange={handleOpenChange}
       >
         {children}
       </Drawer>
@@ -253,6 +262,7 @@ export const Dialog = ({
             .join(' '),
         )}
       >
+        <KeepFocusInside />
         {/* Hidden title and description for accessibility */}
         {title && <DialogTitle className='sr-only'>{title}</DialogTitle>}
         {description && <DialogDescription className='sr-only'>{description}</DialogDescription>}

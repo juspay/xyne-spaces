@@ -1,6 +1,7 @@
 import * as React from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { cn } from '../../../utils/classNames';
+import { useOverlayFocusHandoff } from '../dropdown-menu';
 
 export interface PopoverProps {
   trigger: React.ReactNode;
@@ -157,6 +158,34 @@ export interface PopoverProps {
  *   Fully configured popover
  * </Popover>
  */
+/**
+ * `@radix-ui/react-popover` Content for a popover built straight on the primitive whose items can open
+ * a dialog. The content mounts when the popover opens, so the dialogs already up at that moment are
+ * recorded on mount; on close, focus is left with a dialog that appeared since (the site's own
+ * `onCloseAutoFocus` runs first and can still prevent the default).
+ */
+export const HandoffPopoverContent = React.forwardRef<
+  React.ElementRef<typeof PopoverPrimitive.Content>,
+  React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
+>(({ onCloseAutoFocus, ...props }, ref) => {
+  const handoff = useOverlayFocusHandoff();
+  const { onOpenChange: noteOpened } = handoff;
+  React.useEffect(() => {
+    noteOpened(true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <PopoverPrimitive.Content
+      ref={ref}
+      {...props}
+      onCloseAutoFocus={event => {
+        onCloseAutoFocus?.(event);
+        handoff.onCloseAutoFocus(event);
+      }}
+    />
+  );
+});
+HandoffPopoverContent.displayName = 'HandoffPopoverContent';
+
 export const Popover = ({
   trigger,
   children,
@@ -196,6 +225,27 @@ export const Popover = ({
     (typeof document === 'undefined'
       ? undefined
       : (document.querySelector<HTMLElement>('[data-popover-portal-container]') ?? undefined));
+  // Dialogs that were up when the popover opened: an item that opens a new one keeps focus there.
+  const handoff = useOverlayFocusHandoff();
+  // A popover opened by its parent (controlled `open`) never calls onOpenChange(true).
+  const { onOpenChange: noteOpened } = handoff;
+  React.useEffect(() => {
+    if (open) noteOpened(true);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleOpenChange = React.useCallback(
+    (next: boolean) => {
+      handoff.onOpenChange(next);
+      onOpenChange?.(next);
+    },
+    [handoff, onOpenChange],
+  );
+  const handleCloseAutoFocus = React.useCallback(
+    (event: Event) => {
+      onCloseAutoFocus?.(event);
+      handoff.onCloseAutoFocus(event);
+    },
+    [handoff, onCloseAutoFocus],
+  );
   const handleOpenAutoFocus = React.useCallback(
     (event: Event) => {
       if (focusRef) {
@@ -212,7 +262,7 @@ export const Popover = ({
       data-slot='popover'
       {...(open !== undefined && { open })}
       {...(defaultOpen !== undefined && { defaultOpen })}
-      {...(onOpenChange !== undefined && { onOpenChange })}
+      onOpenChange={handleOpenChange}
       {...(modal !== undefined && { modal })}
     >
       {anchor && <PopoverPrimitive.Anchor virtualRef={anchor} />}
@@ -238,7 +288,7 @@ export const Popover = ({
           {...(onOpenAutoFocus !== undefined || focusRef !== undefined
             ? { onOpenAutoFocus: handleOpenAutoFocus }
             : undefined)}
-          {...(onCloseAutoFocus !== undefined && { onCloseAutoFocus })}
+          onCloseAutoFocus={handleCloseAutoFocus}
           {...(onEscapeKeyDown !== undefined && { onEscapeKeyDown })}
           {...(onPointerDownOutside !== undefined && { onPointerDownOutside })}
           {...(onFocusOutside !== undefined && { onFocusOutside })}

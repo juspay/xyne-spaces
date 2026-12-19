@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useOverlayFocusHandoff } from '../../ui/dropdown-menu';
 import Tooltip from '../../ui/Tooltip';
 
 /** Palette cycled per group so neighbouring groups read apart at a glance. */
@@ -164,9 +165,10 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
       {memberCount}
     </span>
   );
+  const menuHandoff = useOverlayFocusHandoff();
   const groupMenu =
     onMoveToBacklog || onSkipGroup ? (
-      <DropdownMenu.Root>
+      <DropdownMenu.Root onOpenChange={menuHandoff.onOpenChange}>
         <DropdownMenu.Trigger asChild>
           <button
             type='button'
@@ -185,6 +187,7 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
           <DropdownMenu.Content
             sideOffset={6}
             align='end'
+            onCloseAutoFocus={menuHandoff.onCloseAutoFocus}
             className='z-50 min-w-[230px] rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md'
           >
             {onMoveToBacklog && (

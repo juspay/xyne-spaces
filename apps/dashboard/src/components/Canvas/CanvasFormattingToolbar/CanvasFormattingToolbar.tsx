@@ -11,6 +11,7 @@ import {
 import { TextSelection, type Selection } from '@tiptap/pm/state';
 import { MessageSquarePlus, Ticket } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useOverlayFocusHandoff } from '../../ui/dropdown-menu';
 import type { FC, ReactElement } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { xyneAIActor, type SelectionInfo } from '../../../machines/xyneAIMachine';
@@ -142,6 +143,7 @@ export function CanvasToolbarAttachedActions({
     window.getSelection()?.removeAllRanges();
   }, [selectionText, readSelection, canvasId, canvasTitle]);
 
+  const menuHandoff = useOverlayFocusHandoff();
   const handleCreateTicket = useCallback((): void => {
     const selectedText = window.getSelection()?.toString().trim() || selectedTextRef.current;
     if (!selectedText) return;
@@ -211,7 +213,7 @@ export function CanvasToolbarAttachedActions({
         </button>
       )}
       {canCreateTicket && (
-        <DropdownMenu.Root>
+        <DropdownMenu.Root onOpenChange={menuHandoff.onOpenChange}>
           <DropdownMenu.Trigger asChild>
             <button
               type='button'
@@ -229,6 +231,7 @@ export function CanvasToolbarAttachedActions({
             <DropdownMenu.Content
               sideOffset={6}
               align='end'
+              onCloseAutoFocus={menuHandoff.onCloseAutoFocus}
               className='z-1000 min-w-44 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md'
             >
               <DropdownMenu.Item

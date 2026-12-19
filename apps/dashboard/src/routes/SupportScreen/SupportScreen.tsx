@@ -162,6 +162,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  useOverlayFocusHandoff,
 } from '../../components/ui/dropdown-menu';
 import { useMachine } from '@xstate/react';
 import { ticketFiltersMachine, clearTicketFilterParams } from '../../machines/ticketFiltersMachine';
@@ -1033,6 +1034,8 @@ const SupportScreen = (): ReactElement => {
   const [priorityOpen, setPriorityOpen] = useState(false);
   const [stagesOpen, setStagesOpen] = useState(false);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  // "Auto-label…" in this popover opens a dialog: focus belongs to it once the popover has closed.
+  const moreFiltersHandoff = useOverlayFocusHandoff();
   const [autoLabelWizardOpen, setAutoLabelWizardOpen] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null);
@@ -4097,7 +4100,13 @@ const SupportScreen = (): ReactElement => {
                             </Popover.Root>
                           )}
 
-                          <Popover.Root open={moreFiltersOpen} onOpenChange={setMoreFiltersOpen}>
+                          <Popover.Root
+                            open={moreFiltersOpen}
+                            onOpenChange={next => {
+                              moreFiltersHandoff.onOpenChange(next);
+                              setMoreFiltersOpen(next);
+                            }}
+                          >
                             <Popover.Trigger asChild>
                               <Button
                                 variant='outline'
@@ -4129,6 +4138,7 @@ const SupportScreen = (): ReactElement => {
                               side='bottom'
                               align='start'
                               sideOffset={6}
+                              onCloseAutoFocus={moreFiltersHandoff.onCloseAutoFocus}
                               className='w-56 bg-background border border-border rounded-lg shadow-lg z-50 max-h-[400px] overflow-y-auto'
                               onInteractOutside={e => {
                                 if (e.target === submenuPointerDownTargetRef.current) {

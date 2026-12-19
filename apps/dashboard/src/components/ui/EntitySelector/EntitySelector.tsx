@@ -5,6 +5,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import type { EntitySelectorProps, SelectorOption } from './EntitySelector.types';
 import { cn } from '../../../utils/classNames';
 import Tooltip from '../Tooltip';
+import { useOverlayFocusHandoff } from '../dropdown-menu';
 
 /**
  * EntitySelector - A generic, reusable single-select dropdown component
@@ -153,6 +154,13 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
   }, [highlightedIndex, isVirtualized]);
 
   // ==================== RENDER HELPER (DEFAULT) ====================
+
+  // An option that opens a dialog (a confirm step) keeps focus in that dialog once the list closes.
+  const handoff = useOverlayFocusHandoff();
+  const { onOpenChange: noteOpened } = handoff;
+  useEffect(() => {
+    if (open) noteOpened(true);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean): void => {
@@ -470,6 +478,8 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
             inputRef.current?.focus();
           }}
           onCloseAutoFocus={e => {
+            handoff.onCloseAutoFocus(e);
+            if (e.defaultPrevented) return;
             // Another picker opened while this one animated out — don't pull focus back from it.
             const active = document.activeElement;
             if (
