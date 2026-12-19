@@ -74,8 +74,11 @@ import { localHarnessSessionRepository } from "../repositories/localHarnessSessi
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { extractFollowUpSuggestionsFromInvocations } from "../lib/follow-up-suggestions.js";
 import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin } from "../middleware/agent-acl.js";
+import { requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { resultStreamIsRuns, bindResultStream } from "../lib/callback-binding.js";
+import { runCallbackHeaders } from "../lib/internal-service-auth.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
-import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
+import { resolveCanonicalUserIdOrSelf, userIdAliasesFor } from "../lib/users-jit.js";
 import { uploadChatAttachments } from "../services/chatAttachmentService.js";
 import {
   maybeGenerateConversationTitle,
@@ -675,9 +678,8 @@ function normalizeRunStatus(status: unknown): "completed" | "failed" | "cancelle
   return "failed";
 }
 
-async function resolveCallbackOrgId(req: Request, sessionId?: string, userId?: string): Promise<string | undefined> {
-  const headerOrgId = getOrgId(req);
-  if (headerOrgId) return headerOrgId;
+/** The run's org from its row, else its user's (never a header the caller chose). */
+async function resolveCallbackOrgId(sessionId?: string, userId?: string): Promise<string | undefined> {
   if (sessionId) {
     const run = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
     if (run?.orgId) return run.orgId;
@@ -1690,6 +1692,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     res.on("close", () => clearInterval(heartbeat));
 
     const callbackId = randomUUID();
+    // The result for this stream must be this run's (the /callback below checks it).
+    await bindResultStream(callbackId, runSessionId);
 
     // Create promise for final result
     const resultPromise = new Promise<{
@@ -2522,23 +2526,20 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
   }
 });
 
-// POST /agents/:slug/chat/:convId/callback — final result from xyne-claw (internal, no auth)
-internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
-  res.json({ success: true });
-
+// POST /agents/:slug/chat/:convId/callback — final result from xyne-claw (internal; the run's own token)
+internalRouter.post("/:slug/chat/:convId/callback", requireResultToken((req) => req.body?.sessionId), revealAnswerBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   const callbackId = req.query["callbackId"] as string | undefined;
   // assistantMessageId is the pre-created placeholder row id (branching). Read
   // from query because the callback may land on a different pod than the SSE
   // owner, so pendingStreams may not have it locally.
-  const queryAssistantMessageId = req.query["assistantMessageId"] as string | undefined;
-  const { result: rawResult, status, error, pendingActions, pendingResponses, sessionId, userId, toolsUsed, toolInvocations, attachments, llmCitations, provider, model, fastMode } = req.body as {
+  let queryAssistantMessageId = req.query["assistantMessageId"] as string | undefined;
+  const { result: rawResult, status, error, pendingActions, pendingResponses, sessionId, toolsUsed, toolInvocations, attachments, llmCitations, provider, model, fastMode } = req.body as {
     result?: string;
     status?: string;
     error?: string;
     pendingActions?: Array<Record<string, unknown>>;
     pendingResponses?: Array<{ responseId?: string; message?: string }>;
     sessionId?: string;
-    userId?: string;
     toolsUsed?: string[];
     toolInvocations?: unknown;
     tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
@@ -2548,6 +2549,28 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
     model?: string;
     fastMode?: boolean;
   };
+  // The run its token names (requireResultToken): its user, its agent, its own stream
+  // (lib/callback-binding.ts), in a conversation of that user's. Checked before the ack: a
+  // database error is a 503, which claw retries.
+  const run = resultRun(res);
+  const userId = run.uid;
+  let allowed: boolean;
+  try {
+    const userIds = await userIdAliasesFor(userId);
+    allowed = (!run.aslug || run.aslug === req.params.slug)
+      && (!callbackId || await resultStreamIsRuns(callbackId, run.sid))
+      && await chatMessageRepository.hasMessageBy(req.params.convId, userIds);
+    if (allowed && queryAssistantMessageId && !(await chatMessageRepository.isRunPlaceholder(queryAssistantMessageId, req.params.convId, userIds))) queryAssistantMessageId = undefined;
+  } catch {
+    res.status(503).json({ success: false, error: "try again" });
+    return;
+  }
+  if (!allowed) {
+    log.warn(`[agent-chat/result] session ${run.sid} is not a run of ${req.params.slug} in conversation ${req.params.convId}; result refused`);
+    res.status(403).json({ success: false, error: "not this conversation's run" });
+    return;
+  }
+  res.json({ success: true });
   // Terminal event — stop this session's delta coalescer FIRST so a late
   // debounced partial write can't clobber the final content persisted below.
   if (sessionId) endDeltaCoalescer(sessionId);
@@ -2560,7 +2583,7 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
       : pendingResponses?.length
         ? pendingResponses.map((pr) => pr.message ?? "").filter(Boolean).join("\n\n")
         : rawResult;
-  const callbackOrgId = await resolveCallbackOrgId(req, sessionId, userId);
+  const callbackOrgId = await resolveCallbackOrgId(sessionId, userId);
 
   // Per-agent citation toggle (see webhook.ts for the same pattern). Reads
   // `config.replyOptions.includeCitations` on the agent row; defaults to
@@ -2616,7 +2639,7 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
   }
 
   // Live tap: tell /live viewers the turn finished so they refetch the canonical
-  // transcript. userId comes from the callback body (the triggering user).
+  // transcript. userId is the run's, from its token (the triggering user).
   if (CONFIG.liveToolCallsEnabled && userId) {
     publishLiveEvent(req.params.convId, {
       type: "done",
@@ -4500,6 +4523,9 @@ async function runAgentChatViaSse(
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
   const liveUserId = typeof forwardBody["userId"] === "string" ? (forwardBody["userId"] as string) : "";
+  // The replays below go to our own /callback, which takes the run's token for the session they name.
+  const forwardedSessionId = typeof forwardBody["sessionId"] === "string" ? (forwardBody["sessionId"] as string) : "";
+  const replayHeaders = (sessionId: string) => runCallbackHeaders({ sessionId, userId: liveUserId, agentSlug: slug }, callbackUrl);
   return new Promise((resolve) => {
     let handed = false;
     const handoff = (body: { success: boolean; sessionId?: string; error?: string; deferred?: boolean }): void => {
@@ -4510,6 +4536,7 @@ async function runAgentChatViaSse(
 
     void (async () => {
       let capturedSessionId: string | undefined;
+      const sid = () => forwardedSessionId || capturedSessionId || "";
       try {
         const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser }, {
           ...(liveUserId
@@ -4637,15 +4664,12 @@ async function runAgentChatViaSse(
         // verbatim (status, result, pendingActions, toolInvocations,
         // tokenUsage, attachments, llmCitations, provider, model, etc.).
         if (consumeResult.result) {
-          const sid = capturedSessionId ?? (consumeResult.result["sessionId"] as string | undefined) ?? "";
-          const callbackBody = { ...consumeResult.result, sessionId: sid };
+          const doneSid = sid() || ((consumeResult.result["sessionId"] as string | undefined) ?? "");
+          const callbackBody = { ...consumeResult.result, sessionId: doneSid };
           try {
             const cbRes = await internalFetch(callbackUrl, {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...serviceAuthHeaders("xyne-claw-auth", "POST", callbackUrl),
-              },
+              headers: replayHeaders(doneSid),
               body: JSON.stringify(callbackBody),
             }, { timeoutMs: CALLBACK_TIMEOUT_MS });
             if (!cbRes.ok) {
@@ -4662,12 +4686,9 @@ async function runAgentChatViaSse(
           try {
             await internalFetch(callbackUrl, {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...serviceAuthHeaders("xyne-claw-auth", "POST", callbackUrl),
-              },
+              headers: replayHeaders(sid()),
               body: JSON.stringify({
-                sessionId: capturedSessionId ?? "",
+                sessionId: sid(),
                 status: "failed",
                 error: "Claw SSE stream ended without a done frame",
               }),
@@ -4687,12 +4708,9 @@ async function runAgentChatViaSse(
         try {
           await internalFetch(callbackUrl, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...serviceAuthHeaders("xyne-claw-auth", "POST", callbackUrl),
-            },
+            headers: replayHeaders(sid()),
             body: JSON.stringify({
-              sessionId: capturedSessionId ?? "",
+              sessionId: sid(),
               status: "failed",
               error: err instanceof Error ? err.message : "SSE consume failed",
             }),

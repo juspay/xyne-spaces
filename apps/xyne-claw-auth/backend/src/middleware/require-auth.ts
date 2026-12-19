@@ -4,7 +4,7 @@ import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { authenticateCaller } from "../lib/service-assertion.js";
-import { checkResultCallbackToken, verifySessionToken } from "../lib/session-tokens.js";
+import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
@@ -426,6 +426,11 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
  * the run's sessionId. The sessionId lives in different places per route (path
  * param vs body), so the caller supplies an extractor.
  */
+/** The run a result callback's token names (set by requireResultToken): its session, user and agent. */
+export function resultRun(res: Response): SessionTokenPayload {
+  return res.locals["resultRun"] as SessionTokenPayload;
+}
+
 export function requireResultToken(getSessionId: (req: Request) => string | string[] | undefined) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const raw = getSessionId(req);
@@ -436,6 +441,8 @@ export function requireResultToken(getSessionId: (req: Request) => string | stri
       res.status(401).json({ success: false, error: `session token ${check.reason}` });
       return;
     }
+    // The run the token names, for the route to take its user from (resultRun).
+    res.locals["resultRun"] = check.run;
     next();
   };
 }
