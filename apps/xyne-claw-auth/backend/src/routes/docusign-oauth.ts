@@ -8,16 +8,14 @@
  * default) and store both alongside the tokens.
  *
  * Endpoints:
- *   POST /:userId/oauth/docusign/authorize     → returns consent URL (signed state)
- *   POST /:userId/oauth/docusign/callback      → programmatic code exchange
+ *   POST /:userId/oauth/docusign/authorize     → returns consent URL
  *   GET  /docusign/callback                    → browser-redirect callback
  *
- * `state` is HMAC-signed via lib/oauth-state.ts so an attacker can't trigger a
- * callback for an arbitrary userId.
+ * The sign-in finishes only for the signed-in person who started it (lib/oauth-state.ts).
  */
 
 import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
-import { Router, type Request, type Response, type NextFunction } from "express";
+import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { evictSession } from "../mcp/runner.js";
 import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
@@ -29,10 +27,9 @@ import {
   docuSignBasicAuthHeader,
   getDocuSignClientCredentials,
 } from "../lib/docusign-config.js";
-import { signOAuthState, verifyOAuthState, OAuthStateError } from "../lib/oauth-state.js";
-import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "../lib/oauth-return.js";
+import { oauthCallback, onOAuthFinish, startOAuth } from "../lib/oauth-state.js";
 import { oauthLimiter } from "../middleware/rate-limiters.js";
-import { asyncHandler, ok, badRequest, forbidden, HttpError } from "../lib/http.js";
+import { asyncHandler, ok } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { safeFetch } from "../lib/safe-fetch.js";
@@ -88,136 +85,39 @@ export const docusignOAuthProvider: OAuthTokenProvider = {
 
 // ── Authorize endpoint ─────────────────────────────────────────────────────
 
-/**
- * POST /:userId/oauth/docusign/authorize
- * Returns the DocuSign consent URL with an HMAC-signed `state`.
- */
-router.post("/:userId/oauth/docusign/authorize", oauthLimiter, asyncHandler(async (req: Request<{ userId: string }>, res: Response, next?: NextFunction) => {
-  const { userId } = req.params;
-  const { redirectUri, returnTo } = req.body as { redirectUri?: string; returnTo?: string };
-  ok(res, { authUrl: await authorizeDocuSign(userId, { redirectUri, returnTo }) });
+/** POST /:userId/oauth/docusign/authorize: the DocuSign consent URL. */
+router.post("/:userId/oauth/docusign/authorize", oauthLimiter, asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+  const { returnTo, app } = req.body as { returnTo?: string; app?: unknown };
+  ok(res, { authUrl: await authorizeDocuSign(req.params.userId, { returnTo, app }) });
 }));
 
 /** The consent URL the route above returns; also `docusignOAuthProvider.authorize`. */
 async function authorizeDocuSign(userId: string, opts: OAuthAuthorizeOptions = {}): Promise<string> {
-  const callbackUri = opts.redirectUri ?? defaultCallbackUri();
-
   const { clientId } = getDocuSignClientCredentials();
 
   const authUrl = new URL(DOCUSIGN_AUTH_URL);
   authUrl.searchParams.set("client_id", clientId);
-  authUrl.searchParams.set("redirect_uri", callbackUri);
+  authUrl.searchParams.set("redirect_uri", defaultCallbackUri());
   authUrl.searchParams.set("response_type", "code");
   authUrl.searchParams.set("scope", DOCUSIGN_SCOPES);
-  authUrl.searchParams.set("state", signOAuthState(userId, { redirectUri: callbackUri, returnTo: resolveOAuthReturn(opts.returnTo) }));
+  authUrl.searchParams.set("state", await startOAuth("docusign", userId, opts));
   return authUrl.toString();
 }
 
-// ── Programmatic callback (POST) ───────────────────────────────────────────
-
-/**
- * POST /:userId/oauth/docusign/callback
- * Programmatic exchange — frontend passes code + state from the redirect URL.
- */
-router.post("/:userId/oauth/docusign/callback", asyncHandler(async (req: Request<{ userId: string }>, res: Response, next?: NextFunction) => {
-  const { userId } = req.params;
-  const { code, state } = req.body as { code?: string; state?: string };
-
-  if (!code || !state) {
-    throw badRequest("code and state are required");
-  }
-
-  let verified;
-  try {
-    verified = verifyOAuthState(state);
-  } catch (err) {
-    const reason = err instanceof OAuthStateError ? err.reason : "malformed";
-    throw badRequest(`Invalid state (${reason})`);
-  }
-
-  if (verified.userId !== userId) {
-    throw forbidden("State userId mismatch");
-  }
-
-  const redirectUri = (verified.extra?.["redirectUri"] as string | undefined) ?? defaultCallbackUri();
-  const result = await exchangeAndStore(userId, code, redirectUri);
-  if (!result.ok) {
-    throw new HttpError(result.status, result.error);
-  }
-
-  ok(res, { message: "DocuSign account connected successfully" });
-}));
-
-// ── Browser-redirect callback (GET) ───────────────────────────────────────
-
-/**
- * GET /docusign/callback
- * DocuSign redirects here with ?code=...&state=<signed-state>.
- */
+/** GET /docusign/callback: DocuSign's redirect back. */
 export const docusignCallbackRouter = Router();
+docusignCallbackRouter.get("/docusign/callback", oauthCallback("docusign"));
 
-docusignCallbackRouter.get("/docusign/callback", async (req: Request, res: Response) => {
-  // Default until the state verifies below — an unverified state must never
-  // steer the redirect.
-  let frontendUrl = defaultOAuthReturn();
-
-  try {
-    const { code, state, error: oauthError } = req.query as {
-      code?: string;
-      state?: string;
-      error?: string;
-    };
-
-    if (oauthError) {
-      log.error(`[docusign-oauth] OAuth error: ${oauthError}`);
-      res.redirect(withOAuthResult(frontendUrl, "docusign_error", oauthError));
-      return;
-    }
-
-    if (!code || !state) {
-      res.redirect(withOAuthResult(frontendUrl, "docusign_error", "missing_code_or_state"));
-      return;
-    }
-
-    let verified;
-    try {
-      verified = verifyOAuthState(state);
-    } catch (err) {
-      const reason = err instanceof OAuthStateError ? err.reason : "malformed";
-      log.error(`[docusign-oauth] state ${reason}`);
-      res.redirect(withOAuthResult(frontendUrl, "docusign_error", "invalid_state"));
-      return;
-    }
-
-    const userId = verified.userId;
-    frontendUrl = resolveOAuthReturn(verified.extra?.["returnTo"]);
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      log.error(`[docusign-oauth] User not found: ${userId}`);
-      res.redirect(withOAuthResult(frontendUrl, "docusign_error", "user_not_found"));
-      return;
-    }
-
-    const redirectUri = (verified.extra?.["redirectUri"] as string | undefined) ?? defaultCallbackUri();
-    const result = await exchangeAndStore(userId, code, redirectUri);
-    if (!result.ok) {
-      res.redirect(withOAuthResult(frontendUrl, "docusign_error", result.code));
-      return;
-    }
-
-    log.info(`[docusign-oauth] Stored DocuSign credentials for user ${userId} (accountId: ${result.accountId})`);
-    res.redirect(withOAuthResult(frontendUrl, "docusign_connected", "true"));
-  } catch (err) {
-    log.error("[docusign-oauth] browser callback error:", err);
-    res.redirect(withOAuthResult(frontendUrl, "docusign_error", "internal_error"));
-  }
+onOAuthFinish("docusign", async (userId, code) => {
+  const result = await exchangeAndStore(userId, code, defaultCallbackUri());
+  return result.ok ? { ok: true } : { ok: false, error: result.code };
 });
 
 // ── Shared exchange + persist ─────────────────────────────────────────────
 
 type ExchangeResult =
   | { ok: true; accountId: string }
-  | { ok: false; status: number; code: string; error: string };
+  | { ok: false; code: string };
 
 async function exchangeAndStore(userId: string, code: string, redirectUri: string): Promise<ExchangeResult> {
   const { clientId, clientSecret } = getDocuSignClientCredentials();
@@ -239,7 +139,7 @@ async function exchangeAndStore(userId: string, code: string, redirectUri: strin
   if (!tokenRes.ok) {
     const text = await tokenRes.text();
     log.error(`[docusign-oauth] Token exchange failed: ${tokenRes.status} ${text}`);
-    return { ok: false, status: 502, code: "token_exchange_failed", error: "DocuSign token exchange failed" };
+    return { ok: false, code: "token_exchange_failed" };
   }
 
   const tokens = (await tokenRes.json()) as {
@@ -257,7 +157,7 @@ async function exchangeAndStore(userId: string, code: string, redirectUri: strin
 
   if (!userInfoRes.ok) {
     log.error(`[docusign-oauth] userinfo fetch failed: ${userInfoRes.status}`);
-    return { ok: false, status: 502, code: "userinfo_failed", error: "DocuSign /oauth/userinfo failed" };
+    return { ok: false, code: "userinfo_failed" };
   }
 
   const userInfo = await userInfoRes.json() as {
@@ -268,7 +168,7 @@ async function exchangeAndStore(userId: string, code: string, redirectUri: strin
   const account = userInfo.accounts.find(a => a.is_default) ?? userInfo.accounts[0];
   if (!account) {
     log.error(`[docusign-oauth] No account found in userinfo for user ${userId}`);
-    return { ok: false, status: 400, code: "no_account_found", error: "DocuSign returned no accounts" };
+    return { ok: false, code: "no_account_found" };
   }
   if (userInfo.accounts.length > 1) {
     log.warn(`[docusign-oauth] User ${userId} has ${userInfo.accounts.length} DocuSign accounts; picked ${account.account_id}`);

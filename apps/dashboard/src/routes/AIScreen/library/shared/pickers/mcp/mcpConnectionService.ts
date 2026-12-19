@@ -1,4 +1,5 @@
 import { clawApiRequest } from '@/services/claw/clawRequest';
+import { appHandback } from '@/services/claw/clawOAuthHandback';
 import { currentOAuthReturnTo } from './oauthReturnTo';
 import { createMcpConnection } from '@/services/claw/clawMcpService';
 import type { CredentialField, McpServer } from '@/services/claw/clawMcpTypes';
@@ -8,10 +9,14 @@ export function getCredentialFields(): Promise<Record<string, CredentialField[]>
   return clawApiRequest<Record<string, CredentialField[]>>('/servers/credential-fields');
 }
 
-function startOAuth(userId: string, serverType: string): Promise<{ authUrl: string }> {
+async function startOAuth(userId: string, serverType: string): Promise<{ authUrl: string }> {
   return clawApiRequest<{ authUrl: string }>(
     `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    { method: 'POST', userId, body: JSON.stringify({ returnTo: currentOAuthReturnTo() }) },
+    {
+      method: 'POST',
+      userId,
+      body: JSON.stringify({ returnTo: currentOAuthReturnTo(), app: await appHandback() }),
+    },
   );
 }
 

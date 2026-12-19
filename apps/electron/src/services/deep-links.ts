@@ -272,7 +272,27 @@ async function handleDeepLink(url: string): Promise<void> {
     return;
   }
 
-  // 3. Generic Navigation Case
+  // 3. Connector sign-in handed back from the system browser
+  // e.g. xyne-spaces://oauth/finish?id=<id>&proof=<proof>. The renderer finishes it with the
+  // secret it kept when it started the sign-in (dashboard services/claw/clawOAuthHandback.ts).
+  if (url.startsWith(`${config.DEEP_LINK_PROTOCOL}://oauth/finish`)) {
+    const params = new URL(url).searchParams;
+    const id = params.get('id') ?? '';
+    const proof = params.get('proof') ?? '';
+    if (!/^[A-Za-z0-9_-]{43}$/.test(id) || !/^[A-Za-z0-9_-]{43}$/.test(proof)) {
+      log.warn('[DeepLinks] Rejected malformed connector sign-in hand-back');
+      return;
+    }
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      mainWindow.webContents.send('claw-oauth-finish', { id, proof });
+    }
+    return;
+  }
+
+  // 4. Generic Navigation Case
   // e.g. xyne-spaces://chat/123 or xyne-spaces:///chat/123
   if (url.startsWith(`${config.DEEP_LINK_PROTOCOL}://`)) {
     // Strip protocol
