@@ -15,7 +15,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, messageRunSignature, runSignature, runSignatureHeaders, sha256Hex } = await import("./device");
+const { cardRunSignature, cardValuesHash, credentialSignature, messageRunSignature, runSignature, runSignatureHeaders, sandboxSignature, sha256Hex } = await import("./device");
 
 let publicKey: CryptoKey;
 beforeAll(async () => {
@@ -63,6 +63,21 @@ describe("runSignature", () => {
 
   it("matches a known digest for a known task", async () => {
     expect(await sha256Hex("hello")).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+  });
+});
+
+// The data plane takes a sandbox request, or a typed git token, only under its own op (plane/devices.rs check_sandbox).
+describe("sandboxSignature", () => {
+  it.each(["sandbox-ask", "sandbox-org-token"] as const)("%s is the op, with the path and the hash", async (op) => {
+    const payload = await opened(await sandboxSignature({ op, path: `${op}/acme-web/req-1`, hash: "ab".repeat(32) }));
+    expect(payload).toEqual({ op, path: `${op}/acme-web/req-1`, hash: "ab".repeat(32), v: 1, exp: expect.any(Number), nonce: expect.any(String) });
+  });
+
+  it("a model account's signature can't be made into one, whatever claw-auth names to sign", async () => {
+    const named = { op: "sandbox-ask", path: "sandbox-ask/acme-web/req-1", kind: "sandbox-ask", hash: "ab".repeat(32) };
+    const payload = await opened(await credentialSignature({ ...named, flow: "ab".repeat(32) }));
+    expect(payload).toMatchObject({ op: "credential" });
+    expect(payload).not.toHaveProperty("hash");
   });
 });
 

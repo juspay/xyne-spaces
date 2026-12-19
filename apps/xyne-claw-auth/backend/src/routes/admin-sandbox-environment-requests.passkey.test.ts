@@ -1,0 +1,665 @@
+/**
+ * No sandbox environment action succeeds without a passkey proof the data plane accepted.
+ *
+ * The real routes, request code and data plane client, on a real Express app. Two things stand in: the data plane
+ * (stand-in-data-plane.ts, which checks a proof for the action and the target it builds from the call's own body, once,
+ * as plane/sandbox.rs does) and the request queue's table (kept in memory here). claw-auth checks no proof itself, so
+ * whatever these routes refuse, the data plane refused.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const plane = vi.hoisted(() => ({ dp: null as null | ReturnType<typeof import("../lib/sandbox-environment/stand-in-data-plane.js")["standInDataPlane"]>, calls: [] as string[] }));
+const queue = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown> & { id: string; orgId: string; key: string; status: string }>, audits: [] as Array<{ eventType: string; actorUserId: string; metadata?: Record<string, unknown> }> }));
+
+vi.mock("../lib/safe-fetch.js", () => ({
+  internalFetch: vi.fn(async (url: string, init: { body?: string; headers?: Record<string, string> }) => {
+    const path = new URL(url).pathname;
+    plane.calls.push(path);
+    const answer = await plane.dp!.handle(path, JSON.parse(init.body ?? "null") as Record<string, unknown>, init.headers?.["x-claw-scope-token"]);
+    const reply = answer ?? { status: 404, body: { error: "not-here" } };
+    return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } });
+  }),
+}));
+vi.mock("../lib/encryption-scope-token.js", async (original) => ({
+  ...((await original()) as Record<string, unknown>),
+  ENCRYPTION_SCOPE_TOKEN_HEADER: "x-claw-scope-token",
+  mintEncryptionScopeToken: vi.fn((scope: { userId: string }) => `TEST-ONLY-scope-token:${scope.userId}`),
+}));
+// the Claw org each Spaces workspace is mapped to
+vi.mock("../lib/workspace-org.js", () => ({ workspaceOrgId: async (workspaceId: string) => ({ ws_1: "org-1", ws_2: "org-1", ws_7: "org-1", ws_other: "org-2" })[workspaceId] ?? null }));
+vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: vi.fn(() => ({})) }));
+vi.mock("../config.js", async (original) => {
+  const actual = (await original()) as { CONFIG: Record<string, unknown> };
+  const set: Record<string, string> = { clawEncryptionUrl: "http://vault.test", clawDataPlaneUrl: "http://data-plane.test" };
+  return { ...actual, CONFIG: new Proxy(actual.CONFIG, { get: (target, key) => (typeof key === "string" && key in set ? set[key] : Reflect.get(target, key)) }) };
+});
+// a signed-in browser session of the user and org the test names, as requireAuth sets them; the real header parsing of admin-passkey.ts runs
+vi.mock("../middleware/require-auth.js", async (original) => ({
+  ...((await original()) as Record<string, unknown>),
+  verifiedUser: (req: { headers: Record<string, string> }) => ({ userId: req.headers["x-user-id"], orgId: req.headers["x-org-id"], via: "session" }),
+}));
+vi.mock("../repositories/index.js", async (original) => ({
+  ...((await original()) as Record<string, unknown>),
+  sandboxRepoConfigRequestRepository: {
+    find: async (orgId: string, id: string) => queue.rows.find((row) => row.orgId === orgId && row.id === id) ?? null,
+    list: async (orgId: string, status?: string) => queue.rows.filter((row) => row.orgId === orgId && (!status || row.status === status)),
+    activeForKey: async (orgId: string, key: string) => queue.rows.find((row) => row.orgId === orgId && row.key === key) ?? null,
+    waitingInAnyOrg: async (key: string) => queue.rows.find((row) => row.key === key)?.id ?? null,
+    otherPending: async () => 0,
+    workspacePlace: async () => null,
+    people: async () => [],
+    create: async (data: { id?: string; orgId: string; key: string }) => {
+      const at = new Date(0);
+      const row = { ...data, id: data.id ?? "req-new", status: "pending", reviewedByUserId: null, reviewedAt: null, reviewNote: null, files: null, filesFingerprint: null, createdAt: at, updatedAt: at };
+      queue.rows.push(row);
+      return row;
+    },
+    reject: async (orgId: string, input: { id: string; audit: (typeof queue.audits)[number] }, confirm: () => Promise<void>) => {
+      const at = queue.rows.findIndex((row) => row.orgId === orgId && row.id === input.id);
+      if (at < 0) return false;
+      await confirm();
+      queue.rows.splice(at, 1);
+      queue.audits.push(input.audit);
+      return true;
+    },
+    approve: async (orgId: string, input: { id: string; audit: (typeof queue.audits)[number] }, confirm: () => Promise<void>) => {
+      const at = queue.rows.findIndex((row) => row.orgId === orgId && row.id === input.id);
+      if (at < 0) return false;
+      await confirm();
+      queue.rows.splice(at, 1);
+      queue.audits.push(input.audit);
+      return true;
+    },
+  },
+}));
+const fixtures = await import("../lib/sandbox-environment/test-fixtures.js");
+vi.mock("../lib/sandbox-environment/platform.js", async (original) => {
+  const actual = (await original()) as typeof import("../lib/sandbox-environment/platform.js");
+  // (the fixtures import platform.js themselves: loaded when asked, not here)
+  const file = async () => (await import("../lib/sandbox-environment/test-fixtures.js")).TEST_PLATFORM_FILE;
+  return { ...actual, loadSandboxEnvironmentPlatform: async () => actual.parseSandboxEnvironmentPlatform(await file()) };
+});
+vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }) }));
+
+const { standInDataPlane, standInProfile } = await import("../lib/sandbox-environment/stand-in-data-plane.js");
+const { environmentApproval, environmentFieldProblems } = await import("xyne-claw-shared/sandbox-env/environment-approval");
+const { gatewayOrgsOf } = await import("xyne-claw-shared/sandbox-env/repo-orgs");
+const { environmentAskHash, profileEditAskHash } = await import("xyne-claw-shared/sandbox-env/asks");
+const { addedRepos, editedConfig, isAllowedChange, profileChanges } = await import("xyne-claw-shared/sandbox-env/profile-changes");
+const { canonicalApproval, sandboxEnvApproveTargetOf, sandboxProfileEditTarget, sandboxProfileConfigHash } = await import("xyne-claw-shared/sandbox-env/passkey-actions");
+type Approval = import("xyne-claw-shared/sandbox-env/passkey-actions").SandboxEnvApproval;
+type Edit = import("xyne-claw-shared/sandbox-env/passkey-actions").SandboxProfileEdit;
+
+const APPROVE = "sandbox-env-approve";
+const DOWNLOAD = "sandbox-env-download";
+const REPLACE = "sandbox-org-token-replace";
+const COPY = "sandbox-org-token-copy";
+const EDIT = "sandbox-profile-edit";
+/** The orgs of testSettings()'s two repositories. */
+const ORGS = ["git.example.net/acme", "github.com/acme-org"];
+const ID = "0b9f3a52-1111-4222-8333-444455556666";
+/** TEST ONLY: a git org token as a browser sends it; nothing here opens its box. */
+const box = fixtures.testOrgTokenBox;
+const token = (what: string) => ({ box: box(what), deviceSignature: "TEST-ONLY-signature" });
+const hashOf = (what: string): string => createHash("sha256").update(box(what), "utf8").digest("hex");
+
+describe("sandbox environment actions and the data plane's passkey check", () => {
+  let base = "";
+  let close: () => void;
+
+  beforeAll(async () => {
+    const express = (await import("express")).default;
+    const { adminSandboxEnvironmentRequestsRouter } = await import("./admin-sandbox-environment-requests.js");
+    const { errorMiddleware } = await import("../lib/http.js");
+    const app = express();
+    app.use(express.json());
+    app.use("/requests", adminSandboxEnvironmentRequestsRouter);
+    app.use(errorMiddleware);
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/requests`;
+    close = () => server.close();
+  });
+  afterAll(() => close());
+  beforeEach(() => {
+    plane.dp = standInDataPlane();
+    for (const org of ORGS) plane.dp.orgTokens.set(`org-1:${org}`, { box: box(`old ${org}`), version: 1, requestedBy: "asker", approvedBy: "admin", approvedAt: new Date(0).toISOString() });
+    plane.calls.length = 0;
+    queue.audits.length = 0;
+    const at = new Date(0);
+    queue.rows = [
+      { id: "req-1", orgId: "org-1", key: "acme-web", workspaceId: "ws_1", fields: fixtures.testSettings(), status: "pending", requestedByUserId: "asker", reviewedByUserId: null, reviewedAt: null, reviewNote: null, files: null, filesFingerprint: null, createdAt: at, updatedAt: at },
+    ];
+    return signed();
+  });
+
+  /** The data plane keeps what the first waiting request's person signed, for the form as the queue has it. */
+  const signed = async (by = "asker") => {
+    const { id, key, fields } = queue.rows[0]!;
+    plane.dp!.asks.set(`org-1:${key}:${id}`, { hash: await environmentAskHash({ requestId: id, fields }), by });
+  };
+  const ask = async (requestId: string, fields: unknown) => ({ hash: await environmentAskHash({ requestId, fields }), deviceSignature: "TEST-ONLY-signature" });
+
+  type Proof = ReturnType<NonNullable<typeof plane.dp>["passkey"]>;
+  /** A proof in the header the browser sends it in (base64url parts, as admin-passkey.ts reads them). */
+  const header = (proof: Proof) => ({ "x-claw-admin-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") });
+  const call = async (method: string, path: string, user: string, headers: Record<string, string> = {}, body?: unknown) => {
+    const res = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json", "x-user-id": user, "x-org-id": "org-1", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const text = await res.text();
+    return { status: res.status, text, json: () => JSON.parse(text) as { data: Record<string, unknown>; code?: string; error?: string } };
+  };
+  const targetOf = (approval: Approval) => sandboxEnvApproveTargetOf(approval.settings.requestId, createHash("sha256").update(canonicalApproval(approval)).digest("hex"));
+  const prepare = async (user = "admin") => {
+    const res = await call("POST", "/req-1/approval", user, {}, {});
+    expect(res.status).toBe(200);
+    return res.json().data as unknown as { approval: Approval };
+  };
+
+  it("approves and downloads with a proof for exactly that, and each proof works once", async () => {
+    const { approval } = await prepare();
+    expect(plane.dp!.profiles.size).toBe(0);
+    const approved = await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
+    expect([approved.status, approved.json().data["status"]]).toEqual([200, "approved"]);
+    // what the vault keeps is what the admin's browser was given, file by file
+    const kept = plane.dp!.profiles.get("org-1:acme-web")!;
+    expect([kept.config, kept.environment!.files, kept.environment!.requestedByUserId, kept.environment!.approvedByUserId]).toEqual([approval.config, approval.files, "asker", "admin"]);
+    expect([queue.rows, queue.audits.map((entry) => [entry.eventType, entry.actorUserId])]).toEqual([[], [["SANDBOX_ENVIRONMENT_APPROVED", "admin"]]]);
+
+    const proof = header(plane.dp!.passkey("admin", DOWNLOAD, "req-1"));
+    const files = await call("GET", "/req-1/files", "admin", proof);
+    expect(files.status).toBe(200);
+    expect((files.json().data["files"] as Array<{ path: string; content: string }>).map((file) => [file.path, file.content])).toEqual(Object.entries(approval.files));
+    expect((await call("GET", "/req-1/files", "admin", proof)).status).toBe(403);
+    expect((await call("GET", "/req-1/files.tar", "admin", header(plane.dp!.passkey("admin", DOWNLOAD, "req-1")))).status).toBe(200);
+    // claw-auth asked for no check of its own
+    expect(plane.calls).not.toContain("/v1/devices/admin-confirm");
+  });
+
+  it("prepares exactly what the approver's browser makes of the detail it showed, with git tokens and timeouts and without", async () => {
+    const shown = async () => (await call("GET", "/req-1", "admin")).json().data as Record<string, unknown> & { id: string; orgTokens: Record<string, string>; orgs: Array<{ org: string; state: string }>; requestedBy: { id: string }; preview: { files: Array<{ path: string; content: string }> } };
+    const check = async (tokens: Record<string, string>) => {
+      const detail = await shown();
+      // what the dashboard compares before it asks for a passkey (sandboxEnvironmentRequestsService.ts)
+      const fields = detail["fields"] as { name: string; workspaceId: string; repos: Array<{ url: string }>; orgTokens?: unknown };
+      expect(environmentFieldProblems(fields)).toEqual([]);
+      expect([detail["kind"], detail["alreadyApproved"], detail["edit"], detail["name"], detail["workspaceId"], detail.orgTokens, fields.orgTokens ?? {}]).toEqual(["environment", false, null, fields.name, fields.workspaceId, tokens, tokens]);
+      expect(detail.orgs.map((entry) => entry.org)).toEqual(gatewayOrgsOf(fields.repos.map((repo) => repo.url)));
+      expect(detail.orgs.filter((entry) => entry.state === "new-token").map((entry) => entry.org)).toEqual(Object.keys(tokens));
+      const files = detail.preview.files.map(({ path, content }) => ({ path, content, sha256: createHash("sha256").update(content).digest("hex") }));
+      expect(await prepare()).toEqual({ approval: environmentApproval({ requestId: detail.id, fields, files, requestedBy: detail.requestedBy.id }) });
+    };
+    await check({});
+    const tokens = { [ORGS[1]!]: hashOf("new") };
+    plane.dp!.orgTokens.delete(`org-1:${ORGS[1]!}`);
+    Object.assign(queue.rows[0]!, { fields: { ...fixtures.testSettings({ sessionTimeoutMs: 5_400_000, idleTimeoutMs: 60_000, ports: {} }), orgTokens: tokens } });
+    await check(tokens);
+  });
+
+  it("approves nothing with no proof, or one the data plane did not accept: the request stays, the vault has nothing", async () => {
+    const { approval } = await prepare();
+    const target = targetOf(approval);
+    const other = { ...approval, settings: { ...approval.settings, network: "none" as const } };
+    const used = plane.dp!.passkey("admin", APPROVE, "req-1:used");
+    // what each is refused with: no proof never leaves claw-auth, every other one is the data plane's refusal
+    const proofs: Record<string, [Record<string, string>, string]> = {
+      none: [{}, "admin-passkey-required"],
+      "not a proof": [{ "x-claw-admin-passkey": "bm90LWEtcHJvb2Y" }, "admin-passkey-required"],
+      "a challenge never given": [header({ ...used, challenge: "bm90LWdpdmVu" }), "challenge-unknown"],
+      "for the download": [header(plane.dp!.passkey("admin", DOWNLOAD, target)), "challenge-wrong-action"],
+      "for another request": [header(plane.dp!.passkey("admin", APPROVE, target.replace("req-1", "req-2"))), "challenge-wrong-action"],
+      "for other settings": [header(plane.dp!.passkey("admin", APPROVE, targetOf(other))), "challenge-wrong-action"],
+      "for other files": [header(plane.dp!.passkey("admin", APPROVE, targetOf({ ...approval, files: { ...approval.files, "extra.yaml": "kind: x\n" } }))), "challenge-wrong-action"],
+      "for another requester": [header(plane.dp!.passkey("admin", APPROVE, targetOf({ ...approval, requestedBy: "someone-else" }))), "challenge-wrong-action"],
+      "another admin's": [header(plane.dp!.passkey("other-admin", APPROVE, target)), "challenge-not-yours"],
+    };
+    for (const [what, [headers, reason]] of Object.entries(proofs)) {
+      plane.calls.length = 0;
+      const res = await call("POST", "/req-1/approve", "admin", headers, {});
+      expect([res.status, res.json().code ?? res.json().error], what).toEqual([403, reason]);
+      expect(plane.calls.includes("/v1/sandbox-env/approve"), what).toBe(reason !== "admin-passkey-required");
+      expect([plane.dp!.profiles.size, queue.rows.map((row) => row.status), queue.audits], what).toEqual([0, ["pending"], []]);
+    }
+    // the settings changed after they were shown: the proof for what was shown no longer fits
+    (queue.rows[0]!.fields as Record<string, unknown>)["description"] = "changed after it was shown";
+    const changed = await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, target)), {});
+    expect([changed.status, changed.json().code]).toEqual([403, "challenge-wrong-action"]);
+    expect([plane.dp!.profiles.size, queue.rows.length]).toEqual([0, 1]);
+  });
+
+  it("says in plain words when the passkey's person is no admin of the org, and changes nothing", async () => {
+    const { approval } = await prepare();
+    const approveProof = () => header(plane.dp!.passkey("admin", APPROVE, targetOf(approval)));
+    const refused = (res: Awaited<ReturnType<typeof call>>) => expect([res.status, res.json().code, res.json().error]).toEqual([403, "not-an-org-admin", expect.stringContaining("only an admin of your organization may do this")]);
+    // nobody here is one, or the admin is one of another org only
+    for (const orgAdmins of [{ "org-1": ["other-admin"] }, {}, { "org-2": ["admin"] }] as Array<Record<string, string[]>>) {
+      plane.dp!.state.orgAdmins = orgAdmins;
+      refused(await call("POST", "/req-1/approve", "admin", approveProof(), {}));
+      refused(await call("POST", "/org-tokens/copy", "admin", header(plane.dp!.passkey("admin", COPY, ORGS[0]!)), { org: ORGS[0] }));
+      expect([plane.dp!.profiles.size, queue.rows.map((row) => row.status), queue.audits]).toEqual([0, ["pending"], []]);
+    }
+    // an approved one's files
+    plane.dp!.state.orgAdmins = { "org-1": ["admin"] };
+    expect((await call("POST", "/req-1/approve", "admin", approveProof(), {})).status).toBe(200);
+    plane.dp!.state.orgAdmins = {};
+    refused(await call("GET", "/req-1/files", "admin", header(plane.dp!.passkey("admin", DOWNLOAD, "req-1"))));
+  });
+
+  it("approves only what the person named as the one who asked has signed: not for another person, nothing else, and not unsigned", async () => {
+    const { asks } = plane.dp!;
+    const place = "org-1:acme-web:req-1";
+    const own = asks.get(place)!;
+    const tries: Record<string, [() => Promise<unknown> | void, string]> = {
+      // the admin asked, and claw-auth names somebody else, so that they could approve it alone
+      "the approver's own, under another name": [() => signed("admin"), "asked-by-another"],
+      "something else than was signed": [() => void asks.set(place, { ...own, hash: "0".repeat(64) }), "ask-changed"],
+      "nothing signed": [() => void asks.delete(place), "ask-missing"],
+    };
+    for (const [what, [change, code]] of Object.entries(tries)) {
+      await change();
+      const { approval } = await prepare();
+      const res = await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
+      expect([res.status, res.json().code, plane.dp!.profiles.size, queue.rows.length, queue.audits], what).toEqual([409, code, 0, 1, []]);
+    }
+    await signed();
+    const { approval } = await prepare();
+    expect((await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {})).status).toBe(200);
+  });
+
+  it("gives an admin of another org nothing of this one, with any passkey: no request, file, token or profile", async () => {
+    const theirs = { "x-org-id": "org-2" };
+    plane.dp!.state.orgAdmins = { "org-1": ["admin"], "org-2": ["their-admin"] };
+    plane.dp!.addProfile(standInProfile("team-web", { slug: "team-web", name: "Team web", description: "", repoUrl: "https://github.com/acme-org/web.git", defaultBranch: "main", workDir: "/workspace/web", template: "kata-workspace-template", steps: [] }, { workspaceId: "ws_1" }));
+    const passkeys = (action: string, target: string) => ({ ...theirs, ...header(plane.dp!.passkey("their-admin", action, target)) });
+    const { approval } = await prepare();
+    const tries = async () => {
+      const state = () => JSON.stringify([queue.rows, queue.audits, [...plane.dp!.profiles], [...plane.dp!.orgTokens]]);
+      const before = state();
+      const answers = {
+        detail: await call("GET", "/req-1", "their-admin", theirs),
+        prepare: await call("POST", "/req-1/approval", "their-admin", theirs, {}),
+        approve: await call("POST", "/req-1/approve", "their-admin", passkeys(APPROVE, targetOf(approval)), {}),
+        reject: await call("POST", "/req-1/reject", "their-admin", theirs, {}),
+        files: await call("GET", "/req-1/files", "their-admin", passkeys(DOWNLOAD, "req-1")),
+        tar: await call("GET", "/req-1/files.tar", "their-admin", passkeys(DOWNLOAD, "req-1")),
+        copy: await call("POST", "/org-tokens/copy", "their-admin", passkeys(COPY, ORGS[0]!), { org: ORGS[0] }),
+        replace: await call("POST", "/org-tokens/replace", "their-admin", theirs, { org: ORGS[0], requestId: ID, ...token("theirs") }),
+      };
+      expect(Object.fromEntries(Object.entries(answers).map(([what, res]) => [what, res.status]))).toEqual(Object.fromEntries(Object.keys(answers).map((what) => [what, 404])));
+      expect(state()).toBe(before);
+      const seen = [await call("GET", "/", "their-admin", theirs), await call("GET", "/org-tokens", "their-admin", theirs), await call("GET", "/profiles/team-web", "their-admin", theirs), ...Object.values(answers)].map((res) => res.text).join();
+      for (const text of ["asker", "acme-org", box(`old ${ORGS[0]!}`)]) expect(seen).not.toContain(text);
+    };
+    await tries();
+    expect((await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {})).status).toBe(200);
+    await tries();
+    // the form: neither the first org's builder key nor its tokens count for the second
+    const repos = ["https://github.com/acme-org/web.git"];
+    const create = await call("POST", "/orgs", "their-admin", theirs, { repos });
+    expect(create.json().data).toMatchObject({ orgs: [], refused: [{ url: repos[0], problem: expect.stringContaining("your organization has no builder key for it") }] });
+    const added = await call("POST", "/orgs", "their-admin", theirs, { repos, forEdit: true });
+    expect(added.json().data["orgs"]).toEqual([{ org: "github.com/acme-org", state: "missing" }]);
+    // an admin whose session names no org gets nothing at all
+    expect((await call("GET", "/", "their-admin", { "x-org-id": "" })).status).toBe(400);
+  });
+
+  it("refuses the person who asked, with any proof", async () => {
+    const { approval } = await prepare();
+    expect((await call("POST", "/req-1/approval", "asker", {}, {})).status).toBe(403);
+    expect((await call("POST", "/req-1/approve", "asker", header(plane.dp!.passkey("asker", APPROVE, targetOf(approval))), {})).status).toBe(403);
+    expect([plane.dp!.profiles.size, queue.rows.length]).toEqual([0, 1]);
+  });
+
+  it("gives no file with no proof, or one the data plane did not accept", async () => {
+    const { approval } = await prepare();
+    await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
+    // a part of the builder file: no file's text is in any of these answers
+    const part = "ssh://git@ssh.github.com:443/";
+    expect(Object.values(approval.files).some((text) => text.includes(part))).toBe(true);
+    for (const path of ["/req-1/files", "/req-1/files.tar"]) {
+      const proofs: Record<string, [Record<string, string>, string]> = {
+        none: [{}, "admin-passkey-required"],
+        "for the approval": [header(plane.dp!.passkey("admin", APPROVE, "req-1")), "challenge-wrong-action"],
+        "for another request": [header(plane.dp!.passkey("admin", DOWNLOAD, "req-2")), "challenge-wrong-action"],
+        "another admin's": [header(plane.dp!.passkey("other-admin", DOWNLOAD, "req-1")), "challenge-not-yours"],
+      };
+      for (const [what, [headers, reason]] of Object.entries(proofs)) {
+        const res = await call("GET", path, "admin", headers);
+        expect([res.status, res.json().code ?? res.json().error], `${path} ${what}`).toEqual([403, reason]);
+        expect(res.text).not.toContain(part);
+      }
+    }
+    // the list and the detail need no proof, and show no file text
+    for (const res of [await call("GET", "/", "admin"), await call("GET", "/req-1", "admin")]) {
+      expect(res.status).toBe(200);
+      expect(res.text).not.toContain(part);
+    }
+  });
+
+  it("replaces an org's token with a proof for exactly that request, org and box, by another admin than the one who typed it", async () => {
+    const org = ORGS[0]!;
+    const asked = await call("POST", "/org-tokens/replace", "asker", {}, { org, requestId: ID, ...token("new") });
+    expect([asked.status, asked.json().data["kind"], asked.json().data["orgTokens"], asked.text.includes(box("new"))]).toEqual([200, "org-token", { [org]: hashOf("new") }, false]);
+    const target = `${ID}:${org}:${hashOf("new")}`;
+    const proofs: Record<string, [string, Record<string, string>, string]> = {
+      none: ["admin", {}, "admin-passkey-required"],
+      "for the copy": ["admin", header(plane.dp!.passkey("admin", COPY, target)), "challenge-wrong-action"],
+      "for an approval": ["admin", header(plane.dp!.passkey("admin", APPROVE, target)), "challenge-wrong-action"],
+      "for another org": ["admin", header(plane.dp!.passkey("admin", REPLACE, `${ID}:${ORGS[1]}:${hashOf("new")}`)), "challenge-wrong-action"],
+      "for another request": ["admin", header(plane.dp!.passkey("admin", REPLACE, `req-1:${org}:${hashOf("new")}`)), "challenge-wrong-action"],
+      "for another token": ["admin", header(plane.dp!.passkey("admin", REPLACE, `${ID}:${org}:${hashOf("other")}`)), "challenge-wrong-action"],
+      "for no token": ["admin", header(plane.dp!.passkey("admin", REPLACE, `${ID}:${org}`)), "challenge-wrong-action"],
+      "another admin's": ["admin", header(plane.dp!.passkey("other-admin", REPLACE, target)), "challenge-not-yours"],
+      "the asker's own": ["asker", header(plane.dp!.passkey("asker", REPLACE, target)), "self-approval"],
+    };
+    for (const [what, [user, headers, reason]] of Object.entries(proofs)) {
+      const res = await call("POST", `/${ID}/approve`, user, headers, {});
+      expect([res.status, res.json().code ?? res.json().error], what).toEqual([403, reason]);
+      expect([plane.dp!.orgTokens.get(`org-1:${org}`)!.version, queue.rows.length, queue.audits], what).toEqual([1, 2, []]);
+    }
+    const proof = header(plane.dp!.passkey("admin", REPLACE, target));
+    expect((await call("POST", `/${ID}/approve`, "admin", proof, {})).status).toBe(200);
+    expect(plane.dp!.orgTokens.get(`org-1:${org}`)).toMatchObject({ box: box("new"), version: 2, requestedBy: "asker", approvedBy: "admin" });
+    expect([queue.rows.map((row) => row.id), queue.audits.map((entry) => entry.eventType), plane.dp!.pendingTokens.size]).toEqual([["req-1"], ["SANDBOX_ORG_TOKEN_REPLACED"], 0]);
+    expect((await call("POST", `/${ID}/approve`, "admin", proof, {})).status).toBe(404);
+  });
+
+  it("copies an org's token for the gateway with a proof for exactly that org; never with the files of an environment", async () => {
+    const org = ORGS[1]!;
+    const held = box(`old ${org}`);
+    const content = JSON.stringify({ v: 2, box: held, sig: "TEST-ONLY.vault.signature" });
+    const proofs: Record<string, [Record<string, string>, string]> = {
+      none: [{}, "admin-passkey-required"],
+      "for the files": [header(plane.dp!.passkey("admin", DOWNLOAD, org)), "challenge-wrong-action"],
+      "for another org": [header(plane.dp!.passkey("admin", COPY, ORGS[0]!)), "challenge-wrong-action"],
+      "another admin's": [header(plane.dp!.passkey("other-admin", COPY, org)), "challenge-not-yours"],
+    };
+    for (const [what, [headers, reason]] of Object.entries(proofs)) {
+      const res = await call("POST", "/org-tokens/copy", "admin", headers, { org });
+      expect([res.status, res.json().code ?? res.json().error], what).toEqual([403, reason]);
+      expect(res.text).not.toContain(held);
+    }
+    const proof = header(plane.dp!.passkey("admin", COPY, org));
+    const copied = await call("POST", "/org-tokens/copy", "admin", proof, { org });
+    expect([copied.status, copied.json().data]).toEqual([200, { org, file: "org-1.github.com.acme-org.kms", content, version: 1 }]);
+    expect((await call("POST", "/org-tokens/copy", "admin", proof, { org })).status).toBe(403);
+    const list = await call("GET", "/org-tokens", "admin");
+    expect((list.json().data["orgs"] as Array<{ org: string }>).map((entry) => entry.org)).toEqual(ORGS);
+    expect([list.text.includes(held), list.text.includes("v2.1.")]).toEqual([false, false]);
+  });
+
+  it("keeps a request's new org token only with its approval: the passkey covers the org and the token's box, and a rejection drops the token", async () => {
+    const org = ORGS[1]!;
+    plane.dp!.orgTokens.delete(`org-1:${org}`);
+    queue.rows = [];
+    // the form asks which orgs need a token; the key to encrypt one with is never claw-auth's to give
+    const choices = await call("POST", "/orgs", "asker", {}, { repos: fixtures.testSettings().repos.map((repo) => repo.url) });
+    expect(choices.json().data).toEqual({
+      clawOrg: "org-1",
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      orgs: [
+        { org: ORGS[0], state: "has-token" },
+        { org, state: "missing" },
+      ],
+      refused: [],
+    });
+    const form = fixtures.testSettings();
+    const submit = async () => call("POST", "/", "asker", {}, { fields: form, requestId: ID, ask: await ask(ID, { ...form, orgTokens: { [org]: hashOf("first") } }), orgTokens: [{ org, ...token("first") }] });
+    const noToken = await call("POST", "/", "asker", {}, { fields: form, requestId: ID, ask: await ask(ID, form) });
+    expect([noToken.status, noToken.json().error]).toEqual([400, expect.stringContaining(`${org}: your organization has no git token for this org yet`)]);
+    plane.dp!.asks.clear();
+    expect((await submit()).status).toBe(200);
+    expect([[...plane.dp!.pendingTokens.keys()], [...plane.dp!.asks.keys()]]).toEqual([[`org-1:acme-web:${ID}:${org}`], [`org-1:acme-web:${ID}`]]);
+    expect((await call("POST", `/${ID}/reject`, "admin", {}, {})).status).toBe(200);
+    expect(plane.dp!.asks.size).toBe(0);
+    expect([plane.dp!.pendingTokens.size, plane.dp!.orgTokens.has(`org-1:${org}`), queue.rows]).toEqual([0, false, []]);
+
+    expect((await submit()).status).toBe(200);
+    const prepared = (await call("POST", `/${ID}/approval`, "admin", {}, {})).json().data as unknown as { approval: Approval };
+    expect(prepared.approval.settings.orgTokens).toEqual({ [org]: hashOf("first") });
+    const { orgTokens: _orgs, ...without } = prepared.approval.settings;
+    const unseen = await call("POST", `/${ID}/approve`, "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf({ ...prepared.approval, settings: without }))), {});
+    expect([unseen.status, unseen.json().code, plane.dp!.orgTokens.has(`org-1:${org}`)]).toEqual([403, "challenge-wrong-action", false]);
+    // claw-auth names another token than the one that was typed, and shows the admin that: the data plane has the box
+    const fields = queue.rows[0]!.fields as { orgTokens: Record<string, string> };
+    queue.rows[0]!.fields = { ...fields, orgTokens: { [org]: hashOf("other") } };
+    const swapped = (await call("POST", `/${ID}/approval`, "admin", {}, {})).json().data as unknown as { approval: Approval };
+    const changed = await call("POST", `/${ID}/approve`, "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(swapped.approval))), {});
+    expect([changed.status, changed.json().code, plane.dp!.orgTokens.has(`org-1:${org}`), queue.rows.length]).toEqual([409, "ask-changed", false, 1]);
+    queue.rows[0]!.fields = fields;
+    const approved = await call("POST", `/${ID}/approve`, "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(prepared.approval))), {});
+    expect([approved.status, approved.json().data["orgTokens"]]).toEqual([200, { [org]: hashOf("first") }]);
+    expect(plane.dp!.orgTokens.get(`org-1:${org}`)).toMatchObject({ box: box("first"), version: 1, requestedBy: "asker", approvedBy: "admin" });
+    const files = await call("GET", `/${ID}/files`, "admin", header(plane.dp!.passkey("admin", DOWNLOAD, ID)));
+    expect([files.status, files.text.includes(box("first")), files.text.includes(".kms")]).toEqual([200, false, false]);
+  });
+
+  it("acts on nothing when the data plane can't be reached", async () => {
+    const { approval } = await prepare();
+    const proof = header(plane.dp!.passkey("admin", APPROVE, targetOf(approval)));
+    plane.dp!.state.unreachable = true;
+    expect((await call("POST", "/req-1/approve", "admin", proof, {})).status).toBe(502);
+    expect((await call("GET", "/req-1/files", "admin", header(plane.dp!.passkey("admin", DOWNLOAD, "req-1")))).status).toBeGreaterThanOrEqual(400);
+    expect([plane.dp!.profiles.size, queue.rows.length, queue.audits.length]).toEqual([0, 1, 0]);
+  });
+
+  it("takes an environment off the queue when its approval was cut short after the vault had it, without a second passkey", async () => {
+    const { approval } = await prepare();
+    plane.dp!.state.loseAnswer = true;
+    const cut = await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
+    expect([cut.status, plane.dp!.profiles.has("org-1:acme-web"), queue.rows.length]).toEqual([502, true, 1]);
+    expect((await call("GET", "/req-1", "admin")).json().data).toMatchObject({ status: "pending", alreadyApproved: true });
+    expect((await call("POST", "/req-1/reject", "admin", {}, {})).status).toBe(409);
+    // the person who asked can't finish it either
+    expect((await call("POST", "/req-1/approval", "asker", {}, {})).status).toBe(403);
+    const finished = await call("POST", "/req-1/approval", "other-admin", {}, {});
+    expect([finished.status, finished.json().data]).toMatchObject([200, { approved: { id: "req-1", status: "approved" } }]);
+    // the audit entry names the admin whose passkey approved it
+    expect([queue.rows, queue.audits.map((entry) => [entry.eventType, entry.actorUserId])]).toEqual([[], [["SANDBOX_ENVIRONMENT_APPROVED", "admin"]]]);
+  });
+
+  describe("a change of an existing profile", () => {
+    const profile = {
+      slug: "team-web",
+      name: "Team web",
+      description: "",
+      repoUrl: "https://github.com/acme-org/web.git",
+      defaultBranch: "main",
+      workDir: "/workspace/web",
+      template: "kata-workspace-template",
+      steps: [{ type: "run", label: "install", cmd: "npm ci" }],
+    };
+    const stored = () => plane.dp!.profiles.get("org-1:team-web")!;
+    type Form = { baseHash: string; stored: Record<string, unknown>; workspaceId: string | null; config: Record<string, unknown>; waitingRequestId: string | null };
+    const open = async () => (await call("GET", "/profiles/team-web", "asker")).json().data as unknown as Form;
+    /** A change as the person's browser sends it: made on the profile as it was opened, and signed. */
+    const bodyOf = async (key: string, form: Form, changes: Record<string, unknown>, more: { orgTokens?: Array<{ org: string; box: string }> } & Record<string, unknown> = {}) => {
+      const { workspaceId, ...rest } = changes as { workspaceId?: string };
+      const tokens = Object.fromEntries((more.orgTokens ?? []).map((sent) => [sent.org, createHash("sha256").update(sent.box).digest("hex")]));
+      const hash = await profileEditAskHash({ key, baseHash: form.baseHash, config: editedConfig(form.stored, rest), ...(workspaceId ? { workspaceId } : {}), orgTokens: tokens });
+      return { baseHash: form.baseHash, changes, requestId: randomUUID(), ask: { hash, deviceSignature: "TEST-ONLY-signature" }, ...more };
+    };
+    const send = async (changes: Record<string, unknown>, more: Parameters<typeof bodyOf>[3] = {}) => call("POST", "/profiles/team-web/edits", "asker", {}, await bodyOf("team-web", await open(), changes, more));
+    const prepareEdit = async (id: string) => ((await call("POST", `/${id}/approval`, "admin", {}, {})).json().data as unknown as { edit: Edit }).edit;
+    const editProof = async (id: string, edit: Edit, admin = "admin") => header(plane.dp!.passkey(admin, EDIT, await sandboxProfileEditTarget(id, edit)));
+
+    beforeEach(() => {
+      queue.rows = [];
+      plane.dp!.addProfile(standInProfile("team-web", profile, { workspaceId: "ws_1" }));
+    });
+
+    it("is made only by another admin's passkey for exactly this change", async () => {
+      const form = await open();
+      expect(form).toEqual({ key: "team-web", generated: false, workspaceId: "ws_1", baseHash: await sandboxProfileConfigHash(profile), stored: profile, config: profile, waitingRequestId: null });
+      const sent = await send({ name: "Team", idleTimeoutMs: 60_000, steps: [...profile.steps, { type: "services", cmd: "pg_ctl start", healthCheck: { cmd: "pg_isready", successCondition: "all-up", intervalMs: 500, timeoutMs: 5000 } }] });
+      expect([sent.status, sent.json().data["kind"], sent.json().data["name"], sent.json().data["status"]]).toEqual([200, "profile-edit", "team-web", "pending"]);
+      const id = sent.json().data["id"] as string;
+      expect([stored().config, (await open()).waitingRequestId]).toEqual([profile, id]);
+      // one at a time
+      expect((await send({ name: "Other" })).status).toBe(409);
+
+      const detail = (await call("GET", `/${id}`, "admin")).json().data as unknown as { edit: { proposal: Edit; before: unknown; problems: string[] }; alreadyApproved: boolean; warnings: unknown };
+      expect(detail).toMatchObject({ alreadyApproved: false, edit: { before: profile, workspaceId: "ws_1", problems: [] } });
+      const edit = await prepareEdit(id);
+      expect(edit).toEqual(detail.edit.proposal);
+      // every change of it is one the dashboard lets through
+      expect(profileChanges(profile, edit.config).map((change) => [change.field, isAllowedChange(change)])).toEqual([["idleTimeoutMs", true], ["name", true], ["steps", true]]);
+      expect(edit).toMatchObject({ key: "team-web", baseHash: form.baseHash, requestedBy: "asker", config: { name: "Team", idleTimeoutMs: 60_000, repoUrl: profile.repoUrl, template: profile.template } });
+
+      const refused: Record<string, [string, Record<string, string>, string]> = {
+        none: ["admin", {}, "admin-passkey-required"],
+        "for an approval": ["admin", header(plane.dp!.passkey("admin", APPROVE, await sandboxProfileEditTarget(id, edit))), "challenge-wrong-action"],
+        "for another request": ["admin", await editProof("req-9", edit), "challenge-wrong-action"],
+        "for another config": ["admin", await editProof(id, { ...edit, config: { ...edit.config, name: "Seen" } }), "challenge-wrong-action"],
+        "for another requester": ["admin", await editProof(id, { ...edit, requestedBy: "someone-else" }), "challenge-wrong-action"],
+        "another admin's": ["admin", await editProof(id, edit, "other-admin"), "challenge-not-yours"],
+        "the asker's own": ["asker", await editProof(id, edit, "asker"), "self-approval"],
+      };
+      for (const [what, [user, headers, reason]] of Object.entries(refused)) {
+        const res = await call("POST", `/${id}/approve`, user, headers, {});
+        expect([res.status, res.json().code ?? res.json().error], what).toEqual([403, reason]);
+        expect([stored().config, queue.rows.length, queue.audits], what).toEqual([profile, 1, []]);
+      }
+      expect((await call("POST", `/${id}/approval`, "asker", {}, {})).status).toBe(403);
+
+      const done = await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {});
+      expect([done.status, done.json().data["status"], done.json().data["kind"]]).toEqual([200, "approved", "profile-edit"]);
+      expect(stored()).toMatchObject({ config: edit.config, updatedByUserId: "admin", workspaceId: "ws_1", enabled: true });
+      expect(queue.rows).toEqual([]);
+      expect(queue.audits).toMatchObject([{ eventType: "SANDBOX_PROFILE_EDITED", actorUserId: "admin", metadata: { requestedByUserId: "asker", changes: [{ field: "idleTimeoutMs", before: null, after: 60_000 }, { field: "name", before: "Team web", after: "Team" }, { field: "steps" }] } }]);
+    });
+
+    it("refuses everything that needs a new environment, by name, and saves nothing", async () => {
+      for (const [field, value] of Object.entries({ repoUrl: "https://github.com/acme-org/x.git", template: "other-template", defaultBranch: "dev", workDir: "/workspace/x", ports: { web: 1 }, auxRepos: [], enabled: false, approvedRequest: {}, slug: "x" })) {
+        const res = await send({ name: "Team", [field]: value });
+        expect([res.status, res.json().code], field).toEqual([400, "needs-new-environment"]);
+        expect(res.json().error, field).toContain(`"${field}" can't be changed on an existing profile; ask for a new environment instead`);
+      }
+      const moved = await send({ workspaceId: "ws_2" });
+      expect([moved.status, moved.json().error]).toEqual([400, expect.stringContaining("ask for a new environment")]);
+      expect((await send({})).json().error).toContain("changes nothing");
+      expect((await send({ name: "Team web" })).json().error).toContain("changes nothing");
+      // a key in the clear is refused, never read
+      expect((await send({ name: "Team" }, { token: "x" })).json().error).toContain("not part of a request");
+      expect([queue.rows, stored().config]).toEqual([[], profile]);
+    });
+
+    it("never starts from a profile that changed, and never approves over one", async () => {
+      const form = await open();
+      stored().config = { ...profile, description: "changed by somebody" };
+      const late = await call("POST", "/profiles/team-web/edits", "asker", {}, await bodyOf("team-web", form, { name: "Team" }));
+      expect([late.status, late.json().code]).toEqual([409, "profile-changed"]);
+      const id = (await send({ name: "Team" })).json().data["id"] as string;
+      const edit = await prepareEdit(id);
+      stored().config = { ...profile, description: "changed again" };
+      expect((await call("GET", `/${id}`, "admin")).json().data).toMatchObject({ edit: { problems: [expect.stringContaining("ask again")] } });
+      expect((await call("POST", `/${id}/approval`, "admin", {}, {})).status).toBe(409);
+      expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(409);
+      expect([queue.rows.length, (stored().config as { name: string }).name]).toEqual([1, "Team web"]);
+      expect((await call("POST", `/${id}/reject`, "admin", {}, {})).status).toBe(200);
+      expect([queue.rows, queue.audits.map((entry) => entry.eventType)]).toEqual([[], ["SANDBOX_ENVIRONMENT_REJECTED"]]);
+    });
+
+    it("adds a repository after the ones there are, with the first token of its org, which waits for the approval", async () => {
+      const org = "github.com/new-org";
+      const add = { addRepos: [{ url: "https://github.com/new-org/lib.git", branch: "main" }] };
+      const choices = await call("POST", "/orgs", "asker", {}, { repos: [add.addRepos[0]!.url], forEdit: true });
+      expect(choices.json().data).toMatchObject({ orgs: [{ org, state: "missing" }], refused: [] });
+      expect((await send(add)).json().error).toContain(`${org}: your organization has no git token for this org yet`);
+      expect((await send({ name: "Team" }, { requestId: ID, orgTokens: [{ org, ...token("first") }] })).json().error).toContain("no token is needed for this org");
+      const withToken = { requestId: ID, orgTokens: [{ org, ...token("first") }] };
+      expect((await send(add, withToken)).status).toBe(200);
+      expect([...plane.dp!.pendingTokens.keys()]).toEqual([`org-1:team-web:${ID}:${org}`]);
+      // a rejection drops it
+      expect((await call("POST", `/${ID}/reject`, "admin", {}, {})).status).toBe(200);
+      expect([plane.dp!.pendingTokens.size, plane.dp!.orgTokens.has(`org-1:${org}`)]).toEqual([0, false]);
+
+      expect((await send(add, withToken)).status).toBe(200);
+      // a saved token for an org no added repository is in: shown, and never approved
+      const fields = queue.rows[0]!.fields as { orgTokens: Record<string, string> };
+      queue.rows[0]!.fields = { ...fields, orgTokens: { ...fields.orgTokens, "github.com/other-org": hashOf("second") } };
+      const unneeded = "github.com/other-org: a token came for this org, but no added repository is in it";
+      expect((await call("GET", `/${ID}`, "admin")).json().data).toMatchObject({ edit: { problems: [unneeded] } });
+      const refused = await call("POST", `/${ID}/approval`, "admin", {}, {});
+      expect([refused.status, refused.json().error]).toEqual([409, unneeded]);
+      queue.rows[0]!.fields = fields;
+      expect((await call("GET", `/${ID}`, "admin")).json().data).toMatchObject({ orgs: [{ org, state: "new-token" }], warnings: { isNew: { orgs: [org] } }, edit: { problems: [] } });
+      const edit = await prepareEdit(ID);
+      expect([edit.orgTokens, edit.config["auxRepos"]]).toEqual([{ [org]: hashOf("first") }, [{ name: "lib", url: "https://github.com/new-org/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }]]);
+      const { orgTokens: _org, ...unseen } = edit;
+      expect((await call("POST", `/${ID}/approve`, "admin", await editProof(ID, unseen), {})).json().code).toBe("challenge-wrong-action");
+      expect((await call("POST", `/${ID}/approve`, "admin", await editProof(ID, edit), {})).status).toBe(200);
+      expect(plane.dp!.orgTokens.get(`org-1:${org}`)).toMatchObject({ box: box("first"), version: 1, requestedBy: "asker", approvedBy: "admin" });
+      expect(stored().config).toEqual(edit.config);
+    });
+
+    it("finishes a change whose answer was lost: never a second edit, under the name of the admin who approved it", async () => {
+      const id = (await send({ name: "Team" })).json().data["id"] as string;
+      const edit = await prepareEdit(id);
+      plane.dp!.state.loseAnswer = true;
+      expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(502);
+      expect([stored().config, queue.rows.length, queue.audits]).toEqual([edit.config, 1, []]);
+      expect((await call("GET", `/${id}`, "other-admin")).json().data).toMatchObject({ alreadyApproved: true });
+      expect((await call("POST", `/${id}/reject`, "other-admin", {}, {})).status).toBe(409);
+      expect((await call("POST", `/${id}/approval`, "asker", {}, {})).status).toBe(403);
+      plane.calls.length = 0;
+      const finished = await call("POST", `/${id}/approval`, "other-admin", {}, {});
+      expect([finished.status, finished.json().data]).toMatchObject([200, { approved: { id, kind: "profile-edit", status: "approved" } }]);
+      expect(plane.calls).not.toContain("/v1/sandbox-env/profile-edit");
+      expect([queue.rows, queue.audits.map((entry) => [entry.eventType, entry.actorUserId])]).toEqual([[], [["SANDBOX_PROFILE_EDITED", "admin"]]]);
+    });
+
+    it("gives a profile with no workspace one, and a generated environment's own record stays in its config, unseen", async () => {
+      plane.dp!.addProfile(standInProfile("team-web", profile));
+      const id = (await send({ workspaceId: "ws_7" })).json().data["id"] as string;
+      const edit = await prepareEdit(id);
+      expect([edit.workspaceId, edit.config]).toEqual(["ws_7", profile]);
+      expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(200);
+      expect(stored().workspaceId).toBe("ws_7");
+
+      // an environment, approved from its request, then changed
+      queue.rows = [{ id: "req-1", orgId: "org-1", key: "acme-web", workspaceId: "ws_1", fields: fixtures.testSettings(), status: "pending", requestedByUserId: "asker", reviewedByUserId: null, reviewedAt: null, reviewNote: null, files: null, filesFingerprint: null, createdAt: new Date(0), updatedAt: new Date(0) }];
+      await signed();
+      const { approval } = await prepare();
+      expect((await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {})).status).toBe(200);
+      const before = plane.dp!.profiles.get("org-1:acme-web")!;
+      const form = (await call("GET", "/profiles/acme-web", "asker")).json().data as unknown as Form;
+      expect(form.config).not.toHaveProperty("approvedRequest");
+      expect([form.baseHash, form.stored]).toEqual([await sandboxProfileConfigHash(before.config), before.config]);
+      const sent = await call("POST", "/profiles/acme-web/edits", "asker", {}, await bodyOf("acme-web", form, { description: "for the web team", addRepos: [{ url: "https://github.com/acme-org/later.git", branch: "main" }] }));
+      expect(sent.status, sent.text).toBe(200);
+      const envId = sent.json().data["id"] as string;
+      const envEdit = await prepareEdit(envId);
+      // the orgs the approver is told are those of the repositories the change adds, which is what the dashboard works out itself
+      const shownOrgs = ((await call("GET", `/${envId}`, "admin")).json().data["orgs"] as Array<{ org: string }>).map((entry) => entry.org);
+      const added = addedRepos((before.config as Record<string, unknown>)["auxRepos"], envEdit.config["auxRepos"])!;
+      expect([shownOrgs, gatewayOrgsOf(added.map((repo) => repo.url))]).toEqual([["github.com/acme-org"], ["github.com/acme-org"]]);
+      expect(envEdit.config["approvedRequest"]).toEqual((before.config as Record<string, unknown>)["approvedRequest"]);
+      expect((await call("POST", `/${envId}/approve`, "admin", await editProof(envId, envEdit), {})).status).toBe(200);
+      const after = plane.dp!.profiles.get("org-1:acme-web")!;
+      expect([after.environment, (after.config as { description: string }).description]).toEqual([before.environment, "for the web team"]);
+      // its approved request is still the same record: its files, its settings
+      expect((await call("GET", "/req-1", "admin")).json().data).toMatchObject({ id: "req-1", status: "approved", kind: "environment", fields: fixtures.testSettings() });
+      // and the added repository is no part of what its disk holds
+      const { loadProfiles } = await import("../lib/sandbox-profile-store.js");
+      const row = (await loadProfiles("org-1")).rows.find((entry) => entry.key === "acme-web")!;
+      expect(JSON.stringify(row.config)).toContain("acme-org/later");
+      expect(JSON.stringify(row.approvedConfig)).not.toContain("acme-org/later");
+    });
+
+    it("changes no built-in profile, no row over one, and no row the vault says is broken", async () => {
+      const { DEFAULT_REPO_CONFIGS } = await import("xyne-claw-shared");
+      const [builtIn, config] = Object.entries(DEFAULT_REPO_CONFIGS)[0]!;
+      for (const override of [false, true]) {
+        if (override) plane.dp!.addProfile(standInProfile(builtIn, { ...config, description: "changed" }));
+        expect((await call("GET", `/profiles/${builtIn}`, "asker")).json().error).toContain("changes only in code");
+        const res = await call("POST", `/profiles/${builtIn}/edits`, "asker", {}, await bodyOf(builtIn, { baseHash: await sandboxProfileConfigHash(config), stored: config as unknown as Record<string, unknown> } as Form, { name: "x" }));
+        expect([res.status, res.json().error]).toEqual([409, expect.stringContaining("changes only in code")]);
+      }
+      expect((await call("GET", "/profiles/nobody", "asker")).status).toBe(409);
+      expect(queue.rows).toEqual([]);
+    });
+  });
+});

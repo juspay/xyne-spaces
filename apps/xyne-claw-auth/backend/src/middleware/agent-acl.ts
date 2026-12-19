@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { userRoleRepository, agentShareRepository } from "../repositories/index.js";
 import { agentRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
-import { unauthorized } from "../lib/http.js";
+import { badRequest, unauthorized } from "../lib/http.js";
 import { deviceCall } from "../lib/data-plane.js";
 import { createLogger } from "../logger.js";
 
@@ -78,6 +78,13 @@ export function requireRequester(req: Request, message?: string): string {
 export function getOrgId(req: Request): string | undefined {
   const id = req.headers["x-org-id"];
   return typeof id === "string" && id.trim() ? id.trim() : undefined;
+}
+
+/** The session's org, or 400: for a route that works on that org's rows only. */
+export function requireSessionOrg(req: Request): string {
+  const orgId = getOrgId(req);
+  if (!orgId) throw badRequest("x-org-id is required");
+  return orgId;
 }
 
 /**

@@ -599,6 +599,15 @@ export async function credentialSignature(c: { path: string; kind: string; agent
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
 }
 
+/**
+ * This device's signature on what a person sends for a sandbox environment: `hash` is of a request (sandbox-env/asks.ts)
+ * or of a git org's typed token in its box, for exactly `path`. Each has an op of its own. Never "credential": claw-auth
+ * names a model account's path, kind and flow id, so it could have had one of those signed as a request.
+ */
+export async function sandboxSignature(s: { op: "sandbox-ask" | "sandbox-org-token"; path: string; hash: string }): Promise<string> {
+  return deviceSignature({ op: s.op, path: s.path, hash: s.hash });
+}
+
 /** This device's signature copying one model key to a shared row (op "share"). */
 export async function shareSignature(s: { op: "share"; from: string; fromAgent?: string | undefined; to: string }): Promise<string> {
   return deviceSignature({ op: "share", from: s.from, ...(s.fromAgent ? { fromAgent: s.fromAgent } : {}), to: s.to });

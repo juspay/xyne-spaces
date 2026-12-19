@@ -1,28 +1,24 @@
-import { Prisma } from "@prisma/client";
 import { Router } from "express";
-import { DEFAULT_REPO_CONFIGS, isSharedSandboxProfileKey, type RepoSetupConfig } from "xyne-claw-shared";
-import { asyncHandler, badRequest, conflict, notFound, ok } from "../lib/http.js";
+import { DEFAULT_REPO_CONFIGS, type RepoSetupConfig } from "xyne-claw-shared";
+import { HttpError, asyncHandler, badRequest, notFound, ok } from "../lib/http.js";
 import { isOrgAdmin } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
-import { sandboxRepoConfigRepository } from "../repositories/index.js";
-import {
-  SANDBOX_REPO_KEY_PATTERN,
-  loadEffectiveRepoConfigs,
-  loadRuntimeRepoConfigs,
-  parseRepoSetupConfigForSave,
-  parseStoredRepoSetupConfig,
-  sameRepoConfig,
-  templateDiskRecord,
-} from "../lib/sandbox-repo-configs.js";
+import { loadProfiles } from "../lib/sandbox-profile-store.js";
+import { loadEffectiveRepoConfigs, loadRuntimeRepoConfigs, parseStoredRepoSetupConfig, resetTurnsOn, sameRepoConfig, switchProfile } from "../lib/sandbox-repo-configs.js";
 import { listSandboxTemplates } from "../lib/sandbox-templates.js";
+import { workspaceOrgId } from "../lib/workspace-org.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("sandbox-profiles-internal");
 
 /**
- * Spaces → sandbox profile editor (Spaces service assertion). Spaces decides who may edit; this layer only
- * keeps ownership straight: every row is one org's (the org of the Spaces user or workspace), and a
- * workspace's profile is reachable only with that workspaceId. An org's edit of a built-in is that org's.
+ * Spaces → sandbox profiles (Spaces service assertion). Spaces decides who may switch one off; this layer only
+ * keeps ownership straight: every row is one org's (the org of the Spaces user or workspace), and a workspace's
+ * profile is reachable only with that workspaceId. A built-in's row is that org's. Every profile row is
+ * the vault's: each read and write is one data plane call (lib/sandbox-profile-store.ts), and fails when it can't
+ * be reached. No config is written here: that takes a request another admin of the org approves
+ * (admin-sandbox-environment-requests.ts). Nor is one turned on or reset: both take an org admin's passkey, which
+ * their browser gives claw-auth itself (admin-sandbox-repos.ts), never through Spaces.
  */
 export const sandboxProfilesInternalRouter = Router();
 
@@ -33,6 +29,8 @@ export interface SandboxProfileRow {
   builtIn: boolean;
   /** A built-in whose stored copy (this org's) differs from the code version. */
   overridden: boolean;
+  /** Off, and turned on by a reset (lib/sandbox-repo-configs.ts). */
+  resetTurnsOn: boolean;
   workspaceId: string | null;
   createdByUserId: string | null;
 }
@@ -41,25 +39,6 @@ const isBuiltIn = (key: string): boolean => Object.hasOwn(DEFAULT_REPO_CONFIGS, 
 
 function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
-}
-
-/**
- * The claw org a Spaces workspace belongs to: its Spaces mapping (connected_surfaces, written by
- * spaces-sync), else the older surface_tenant_links. A workspace mapped to two orgs has none.
- */
-async function workspaceOrgId(workspaceId: string): Promise<string | null> {
-  const mapped = await prisma.connectedSurface.findMany({
-    where: { surfaceId: "spaces", surfaceTenantId: workspaceId },
-    select: { orgId: true },
-    distinct: ["orgId"],
-    take: 2,
-  });
-  if (mapped.length > 0) return mapped.length === 1 ? mapped[0]!.orgId : null;
-  const link = await prisma.surfaceTenantLink.findUnique({
-    where: { surfaceType_surfaceTenantId: { surfaceType: "spaces", surfaceTenantId: workspaceId } },
-    select: { orgId: true },
-  });
-  return link?.orgId ?? null;
 }
 
 /**
@@ -89,13 +68,6 @@ async function isSpacesUserOrgAdmin(spacesUserId: string, workspaceId: string): 
   return !!who && isOrgAdmin(who.userId, who.orgId);
 }
 
-/** The org every change below is made in: the actor's, or 404 when they have no claw org. */
-async function actorOrgId(actorUserId: string, workspaceId: string): Promise<string> {
-  const who = await spacesUserOrg(actorUserId, workspaceId);
-  if (!who) throw notFound("no claw org for this user", "sandbox_profile_org_not_found");
-  return who.orgId;
-}
-
 /** Built-ins (with the org's override, if any) plus the workspace's own rows, disabled ones included. */
 sandboxProfilesInternalRouter.get(
   "/",
@@ -105,7 +77,7 @@ sandboxProfilesInternalRouter.get(
     const userId = str(req.query["userId"]);
     // a workspace with no org shows the code's built-ins only
     const orgId = userId ? (await spacesUserOrg(userId, workspaceId))?.orgId ?? null : await workspaceOrgId(workspaceId);
-    const rows = new Map((orgId ? await sandboxRepoConfigRepository.list(orgId) : []).map((row) => [row.key, row]));
+    const rows = new Map((await loadProfiles(orgId)).rows.map((row) => [row.key, row]));
     const profiles: SandboxProfileRow[] = [];
     for (const [key, builtIn] of Object.entries(DEFAULT_REPO_CONFIGS)) {
       // only a row with no workspace owner overrides a built-in; a workspace's own row under that key is ignored
@@ -119,6 +91,7 @@ sandboxProfilesInternalRouter.get(
         enabled: row?.enabled ?? true,
         builtIn: true,
         overridden: !sameRepoConfig(config, builtIn),
+        resetTurnsOn: resetTurnsOn(key, row),
         workspaceId: null,
         createdByUserId: null,
       });
@@ -134,6 +107,7 @@ sandboxProfilesInternalRouter.get(
         enabled: row.enabled,
         builtIn: false,
         overridden: false,
+        resetTurnsOn: false,
         workspaceId: row.workspaceId,
         createdByUserId: row.createdByUserId,
       });
@@ -165,69 +139,6 @@ sandboxProfilesInternalRouter.get(
   }),
 );
 
-/** The org's row for a workspace's own profile, or 404: a key from another workspace or org must look missing. */
-async function ownedRow(orgId: string, key: string, workspaceId: string) {
-  const row = await sandboxRepoConfigRepository.find(orgId, key);
-  if (!isBuiltIn(key) && (!row || row.workspaceId !== workspaceId)) {
-    throw notFound(`no sandbox profile "${key}"`, "sandbox_profile_not_found");
-  }
-  // A workspace's own row saved under this key before it became a built-in. It is ignored everywhere,
-  // and writing the built-in's override into it would be ignored too, so say so instead.
-  if (isBuiltIn(key) && row?.workspaceId) {
-    throw conflict(
-      `built-in sandbox profile "${key}" cannot be changed while an older workspace profile holds its key; reset the built-in first (that removes the old row)`,
-      "sandbox_profile_key_held",
-    );
-  }
-  return row;
-}
-
-sandboxProfilesInternalRouter.put(
-  "/:key",
-  asyncHandler(async (req, res) => {
-    const key = String(req.params["key"] ?? "");
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const workspaceId = str(body["workspaceId"]);
-    const actorUserId = str(body["actorUserId"]);
-    if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
-    const orgId = await actorOrgId(actorUserId, workspaceId);
-    // A shared read-only sandbox is one disk for every org, so its list is never one org's to change.
-    if (body["create"] !== true && isBuiltIn(key) && isSharedSandboxProfileKey(key)) {
-      throw badRequest(`"${key}" is the shared read-only sandbox's profile and is the same for every org`, "sandbox_profile_shared");
-    }
-    // An org's edit of a built-in is stored with no workspace owner, but it never puts a template on
-    // record: what a disk holds is the code's, so the save is checked as a workspace's own (ownerless false).
-    const parsed = parseRepoSetupConfigForSave(body["config"], key, await templateDiskRecord(orgId, key), false);
-    if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`, "invalid_config");
-    const config = parsed.config as unknown as Prisma.InputJsonValue;
-
-    if (body["create"] === true) {
-      if (!SANDBOX_REPO_KEY_PATTERN.test(key)) {
-        throw badRequest("key must be lowercase letters, digits, '.', '_' or '-' (max 64 chars)");
-      }
-      // The runtime's cache holds every org's workspace profiles in one map, so a key is still taken
-      // when any org has it; it may belong to another workspace or org.
-      const taken = conflict(`sandbox profile key "${key}" is already taken`, "sandbox_profile_exists");
-      // a shared read-only sandbox's key is never a workspace's own profile, built-in yet or not
-      if (isBuiltIn(key) || isSharedSandboxProfileKey(key) || (await sandboxRepoConfigRepository.keyTakenInAnyOrg(key))) {
-        throw taken;
-      }
-      const row = await sandboxRepoConfigRepository.create(orgId, key, config, workspaceId, actorUserId).catch((err) => {
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw taken;
-        throw err;
-      });
-      log.info(`[sandbox-profiles] ${actorUserId} created "${key}" in ${workspaceId} (org ${orgId})`);
-      ok(res, row);
-      return;
-    }
-
-    const existing = await ownedRow(orgId, key, workspaceId);
-    const row = await sandboxRepoConfigRepository.upsert(orgId, key, config, existing?.enabled ?? true, actorUserId);
-    log.info(`[sandbox-profiles] ${actorUserId} updated "${key}" (org ${orgId})`);
-    ok(res, row);
-  }),
-);
-
 sandboxProfilesInternalRouter.post(
   "/:key/enabled",
   asyncHandler(async (req, res) => {
@@ -237,44 +148,16 @@ sandboxProfilesInternalRouter.post(
     const actorUserId = str(body["actorUserId"]);
     if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
     if (typeof body["enabled"] !== "boolean") throw badRequest("enabled must be a boolean");
-    const enabled = body["enabled"];
-    const orgId = await actorOrgId(actorUserId, workspaceId);
-    const existing = await ownedRow(orgId, key, workspaceId);
-    log.info(`[sandbox-profiles] ${actorUserId} set "${key}" enabled=${enabled} (org ${orgId})`);
-    // A built-in back on with an unedited copy: drop the org's row so code updates reach it again.
-    if (enabled && existing && isBuiltIn(key) && sameRepoConfig(existing.config, DEFAULT_REPO_CONFIGS[key])) {
-      await sandboxRepoConfigRepository.delete(orgId, key);
-      ok(res, { key, enabled });
-      return;
-    }
-    // A built-in with no row yet: "off" has to live somewhere, so store the code version with the flag.
-    const row = existing
-      ? await sandboxRepoConfigRepository.setEnabled(orgId, key, enabled, actorUserId)
-      : await sandboxRepoConfigRepository.upsert(
-          orgId,
-          key,
-          DEFAULT_REPO_CONFIGS[key] as unknown as Prisma.InputJsonValue,
-          enabled,
-          actorUserId,
-        );
-    ok(res, row);
-  }),
-);
-
-/** Built-in only: drop the org's stored copy so the code version applies to it again. */
-sandboxProfilesInternalRouter.post(
-  "/:key/reset",
-  asyncHandler(async (req, res) => {
-    const key = String(req.params["key"] ?? "");
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const actorUserId = str(body["actorUserId"]);
-    if (!isBuiltIn(key)) throw badRequest("only a built-in sandbox profile can be reset");
-    if (!actorUserId) throw badRequest("actorUserId is required");
-    const orgId = await actorOrgId(actorUserId, str(body["workspaceId"]));
-    // the org's override, or an older workspace profile of the org that holds the key (a repair)
-    const row = await sandboxRepoConfigRepository.find(orgId, key);
-    if (row) await sandboxRepoConfigRepository.delete(orgId, key);
-    log.info(`[sandbox-profiles] ${actorUserId} reset "${key}" to built-in (org ${orgId})`);
-    ok(res, { key });
+    if (body["enabled"]) throw new HttpError(403, "a sandbox profile is turned on with an org admin's passkey, on the Environments page", "admin-passkey-required");
+    // The org is the workspace's. Who switched it off is only recorded, as Spaces names them: turning a profile off
+    // never waits for that person to be known here.
+    const orgId = await workspaceOrgId(workspaceId);
+    if (!orgId) throw notFound("no claw org for this workspace", "sandbox_profile_org_not_found");
+    const row = (await loadProfiles(orgId)).rows.find((candidate) => candidate.key === key);
+    // a workspace's own row, or 404: a key from another workspace or org must look missing
+    if (!isBuiltIn(key) && row?.workspaceId !== workspaceId) throw notFound(`no sandbox profile "${key}"`, "sandbox_profile_not_found");
+    const switched = await switchProfile({ actor: { org: orgId, user: actorUserId }, key, enabled: false, row });
+    log.info(`[sandbox-profiles] ${actorUserId} switched "${key}" off (org ${orgId})`);
+    ok(res, switched);
   }),
 );
