@@ -111,27 +111,6 @@ export const agentRepository = {
     });
   },
 
-  /**
-   * S2S fallback for callers with NO derivable org — e.g. Spaces' claw-client
-   * (automation RUN_AGENT step) fetches agent metadata via GET /agents/:slug
-   * with an S2S key but no pinned user, so no org context exists. Same
-   * single-match-or-fail rule as the legacy webhook route: serve when the slug
-   * matches EXACTLY one agent (always true until a second org reuses a slug),
-   * fail loudly on cross-org ambiguity. Never silently picks across orgs.
-   */
-  findBySlugSingleMatchWithRelations: async (slug: string) => {
-    const matches = await prisma.agent.findMany({
-      where: { slug },
-      include: { ...INCLUDE_TOOLS_SKILLS, owner: true },
-      take: 2,
-    });
-    if (matches.length === 1) return matches[0];
-    if (matches.length > 1) {
-      log.error("[agentRepository.findBySlugSingleMatchWithRelations] ambiguous slug across orgs; refusing", { slug });
-    }
-    return null;
-  },
-
   findById: (id: string) =>
     prisma.agent.findUnique({ where: { id } }),
 
