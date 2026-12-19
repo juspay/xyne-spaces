@@ -198,7 +198,8 @@ export type SealEventTarget =
       type: 'request';
       url: string;
       method?: string;
-      headers?: Record<string, string>;
+      /** `Authorization` may be parts (stored values: a sealed token among them), opened inside the seal. */
+      headers?: Record<string, string | readonly string[]>;
       timeoutSecs?: number;
       /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
       rawBody?: boolean;
