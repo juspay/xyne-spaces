@@ -1,7 +1,7 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
 import type { DerivedFacts, FieldFacts } from '@xyne/spec';
 import type { ProcessingResult } from '@/services/fileProcessor/types';
-import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 
 export type EncryptedFieldConfig = EncryptedTableConfig;
 

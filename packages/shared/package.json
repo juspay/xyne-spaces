@@ -92,11 +92,6 @@
       "import": "./dist/automations/variable-ref.js",
       "default": "./dist/automations/variable-ref.js"
     },
-    "./crypto/*": {
-      "types": "./dist/crypto/*.d.ts",
-      "import": "./dist/crypto/*.js",
-      "default": "./dist/crypto/*.js"
-    },
     "./canvas/*": {
       "types": "./dist/canvas/*.d.ts",
       "import": "./dist/canvas/*.js",
@@ -119,6 +114,7 @@
     "@rocicorp/zero": "1.9.0",
     "@standard-schema/spec": "1.1.0",
     "@xyne/spec": "workspace:*",
+    "@xyne/crypto": "workspace:*",
     "@xyne/transform": "workspace:*",
     "fast-xml-parser": "5.10.1",
     "fuse.js": "7.5.0",

@@ -4,8 +4,8 @@ import type { ReadonlyJSONValue } from '@rocicorp/zero';
 import { EVENT_LOCAL_CHANGES, type YSweetProvider } from '@y-sweet/client';
 import type { Awareness } from 'y-protocols/awareness';
 import { fromBase64, toBase64 } from '@xyne/shared';
-import { canvasCipherFor } from '@xyne/shared/crypto/canvasContentCipher';
-import type { CanvasContentKeys } from '@xyne/shared/crypto/canvasKeys';
+import { canvasCipherFor } from '@xyne/crypto/canvasContentCipher';
+import type { CanvasContentKeys } from '@xyne/crypto/canvasKeys';
 import {
   isEncryptedBlob,
   stateHash,
@@ -16,7 +16,7 @@ import {
   openBlob,
   openCanvasContent,
   sealCanvasContent,
-} from '@xyne/shared/crypto/canvasBlob';
+} from '@xyne/crypto/canvasBlob';
 import { useZero } from './useZero';
 import { isCanvasMigrating, canvasContentRev as revOf } from '@xyne/shared/zero/mutators';
 import { mutators } from '../zero/mutators';

@@ -17,6 +17,7 @@ COPY patches ./patches
 COPY packages/shared/package.json            packages/shared/
 COPY packages/spec/package.json         packages/spec/
 COPY packages/transform/package.json         packages/transform/
+COPY packages/crypto/package.json            packages/crypto/
 COPY packages/icons/package.json             packages/icons/
 COPY apps/dashboard/package.json             apps/dashboard/
 COPY apps/dashboard-external/package.json    apps/dashboard-external/
@@ -33,7 +34,8 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts \
 COPY packages/shared packages/shared
 COPY packages/spec packages/spec
 COPY packages/transform packages/transform
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared run build
+COPY packages/crypto    packages/crypto
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared run build
 
 # dashboard/src imports @xyne/icons (workspace dep of dashboard), consumed from dist/
 COPY packages/icons packages/icons

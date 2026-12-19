@@ -1,5 +1,5 @@
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
-import type { CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { keyNewCanvas, readCanvasContent, withCanvasWriteLock, writeCanvasContent, type WrittenCanvas } from '@/utils/canvasContentWriter';

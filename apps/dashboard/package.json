@@ -141,6 +141,7 @@
     "@xstate/react": "6.1.0",
     "@xstate/store": "3.17.5",
     "@xyflow/react": "12.11.2",
+    "@xyne/crypto": "workspace:*",
     "@xyne/icons": "workspace:*",
     "@xyne/shared": "workspace:*",
     "@xyne/workflow-sdk": "4.0.7",

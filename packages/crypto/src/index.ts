@@ -9,7 +9,8 @@ export {
   isSyncEncryptionInstalled,
 } from './sync-decrypt.js';
 export type { SyncKeyring } from './sync-decrypt.js';
-export { getCryptoLogger, setCryptoLogger } from './crypto-logger.js';
+export { getCryptoLogger, setCryptoLogger, CryptoEvent } from './crypto-logger.js';
+export type { CryptoLogger, CryptoLogEvent } from './crypto-logger.js';
 export {
   fetchEncryptionConfig,
   registerTransitKey,
@@ -94,6 +95,6 @@ export {
 export type { FileContainerHeader } from './file-container.js';
 export { webCryptoTransitCrypto } from './transit-crypto.js';
 export type { TransitCrypto, TransitAesKey } from './transit-crypto.js';
-export { setTransitPlatform, getTransitPlatform } from './transit-platform.js';
+export { setTransitPlatform, getTransitPlatform, setTransitApiBaseUrl } from './transit-platform.js';
 export type { TransitPlatform, TransitHttp, TransitResponse } from './transit-platform.js';
 export { isMoreSpecificRoute, matchesRoute, normalizeRequestPath } from './route-match.js';

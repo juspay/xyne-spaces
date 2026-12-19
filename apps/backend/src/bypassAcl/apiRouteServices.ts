@@ -11,7 +11,7 @@ import { OAuth2Client } from 'google-auth-library';
 import type { z } from 'zod';
 import { AppIncomingWebhookType, AuthProvider, UserStatus, WorkflowEventType } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
-import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import type { resolveSdlcAgentRepositorySchema } from '@xyne/shared';
 import type { RouteDefinition, RouteRequest, RouteResponse } from '@xyne/workflow-sdk';

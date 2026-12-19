@@ -25,7 +25,7 @@ import { keyNewCanvas, readCanvasContent, writeCanvasContent } from '@/utils/can
 import { logger } from '@/utils/logger';
 import { uploadSingle } from '@/middleware/upload';
 import { isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { readCanvasVersionContent, saveCanvasVersion } from '@/services/canvasVersions';
 
 // ─── Canvas labels ──────────────────────────────────────────────────────────

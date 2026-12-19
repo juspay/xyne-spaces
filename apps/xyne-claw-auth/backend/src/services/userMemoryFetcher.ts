@@ -21,7 +21,7 @@
 
 import type { UserMemoryRecord } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
-import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/canvasBlob";
+import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/crypto/canvasBlob";
 import { decryptCanvasBlob } from "./canvasContent.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import {

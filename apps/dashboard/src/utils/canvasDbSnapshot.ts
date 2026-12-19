@@ -5,7 +5,7 @@ import {
   isEncryptedBlob,
   sealBlob,
   type CanvasBlob,
-} from '@xyne/shared/crypto/canvasBlob';
+} from '@xyne/crypto/canvasBlob';
 
 /** items the marker's state vector covers that are still alive, i.e. legacy plaintext. */
 export function liveLegacyItems(doc: Y.Doc, legacySv: Uint8Array): Y.Item[] {

@@ -6,7 +6,7 @@ import { chatMessages, externalBody, sendExternal, type ExternalRequest, type Ex
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { holdsUnreadable } from '@/services/llm/unreadablePrompt';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
