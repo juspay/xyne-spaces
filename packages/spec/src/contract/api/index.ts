@@ -46,7 +46,6 @@ import { tags } from './tags/index.js';
 import { automations } from './automations/index.js';
 import { csat } from './csat/index.js';
 import { drive } from './drive/index.js';
-import { userContacts } from './user-contacts/index.js';
 import { integrations } from './integrations/index.js';
 import { test } from './test/index.js';
 import { auth as authArea } from './auth/index.js';
@@ -146,7 +145,6 @@ export const api = route('', {
   automations,
   csat,
   drive,
-  userContacts,
   integrations,
   test,
   auth: authArea,
@@ -396,13 +394,6 @@ export const auth = defineAuth(api, {
   drive: {
     googleCallback: 'public',
     googleInit: 'session',
-  },
-  userContacts: {
-    list: 'session',
-    oauthGoogleCallback: 'public',
-    oauthInit: 'session',
-    oauthMicrosoftCallback: 'public',
-    provider: 'session',
   },
   integrations: {
     appDesk: 'session',

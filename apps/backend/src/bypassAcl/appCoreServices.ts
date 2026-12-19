@@ -129,11 +129,8 @@ export function loginToWorkspaceData(args: {
   provider: string;
   isAutoLogin: boolean;
   oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
-  pendingRefreshToken: string | undefined;
-  pendingAccessToken: string | undefined;
-  pendingAccessTokenExpiry: Date | undefined;
 }): Promise<LoginToWorkspaceResult> {
-  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData, pendingRefreshToken, pendingAccessToken, pendingAccessTokenExpiry } = args;
+  const { req, res, workspaceId, platform, provider, isAutoLogin, oauthUserData } = args;
   return asService(
     ['User', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
     'login-workspace: create or load the member\'s user in the chosen workspace and issue the session',
@@ -166,11 +163,6 @@ export function loginToWorkspaceData(args: {
       const login = await completeLogin(req, res, {
         user: { ...workspaceUser, workspaceId },
         loginMethod: isAutoLogin ? 'AUTO_LOGIN' : (provider as AuthProvider),
-        providerTokens: {
-          refreshToken: pendingRefreshToken,
-          accessToken: pendingAccessToken,
-          accessTokenExpiry: pendingAccessTokenExpiry,
-        },
       });
 
       const isProduction = config.env === 'production';

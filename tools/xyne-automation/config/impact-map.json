@@ -395,7 +395,6 @@
         "apps/backend/src/api/scheduled-messages/**",
         "apps/backend/src/api/emojis/**",
         "apps/backend/src/api/notifications/**",
-        "apps/backend/src/api/user-contacts/**",
         "apps/backend/src/services/conversationService.ts",
         "apps/backend/src/services/messageDeliveryService.ts",
         "apps/backend/src/services/messageMetadataService.ts",
@@ -411,8 +410,7 @@
         "apps/backend/src/services/attachment*.ts",
         "apps/backend/src/services/fileUploadService.ts",
         "apps/backend/src/services/fileValidationService.ts",
-        "apps/backend/src/services/externalAttachmentService.ts",
-        "apps/backend/src/services/userContactsService.ts"
+        "apps/backend/src/services/externalAttachmentService.ts"
       ],
       "keywords": [
         "message",

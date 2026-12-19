@@ -12,7 +12,7 @@ import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAut
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
 import { authSessionService, AuthSessionRevokeReason, MissingDeviceKeyError } from '../services/authSessionService';
-import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, trackLogout, type ProviderTokens } from '../services/loginCompletionService';
+import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, trackLogout } from '../services/loginCompletionService';
 import { oauthStateServiceV2 } from '../services/oauthStateServiceV2';
 import { pkceServiceV2 } from '../services/pkceServiceV2';
 import { MicrosoftAuthController } from './microsoftAuthController';
@@ -143,7 +143,6 @@ export class AuthV2Controller {
       picture?: string;
     },
     workspaceId: string,
-    providerTokens: ProviderTokens,
     req: CookieRequest,
     res: CookieWriter,
     cookieOptions?: AccessCookieOverrides,
@@ -161,7 +160,6 @@ export class AuthV2Controller {
     const { sessionId, accessToken } = await completeLogin(req, res, {
       user: { ...workspaceUser, workspaceId },
       loginMethod: 'AUTO_LOGIN',
-      providerTokens,
       cookieOptions,
     });
 
@@ -938,7 +936,6 @@ export class AuthV2Controller {
           autoLogin = await this.performSingleWorkspaceAutoLogin(
             googleUserData,
             workspaceId,
-            { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
             input,
             reply,
           );
@@ -1271,7 +1268,6 @@ export class AuthV2Controller {
         const { workspaceUser, sessionId, isNewUser } = await this.performSingleWorkspaceAutoLogin(
           googleUserData,
           workspaceId,
-          { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
           input,
           reply,
           { secure: isProduction || isMobileNative, sameSite: isMobileNative ? 'none' : 'lax' },
@@ -1426,9 +1422,6 @@ export class AuthV2Controller {
 
       let oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
       let provider: string;
-      let pendingRefreshToken: string | undefined;
-      let pendingAccessToken: string | undefined;
-      let pendingAccessTokenExpiry: Date | undefined;
       let pendingTokenKey: string | undefined;
 
       if (pendingAuthCookie) {
@@ -1445,9 +1438,6 @@ export class AuthV2Controller {
         if (hasProviderIdentity) {
           oauthUserData = parsed.oauthUserData;
           provider = parsed.provider;
-          pendingRefreshToken = parsed.pendingRefreshToken;
-          pendingAccessToken = parsed.pendingAccessToken;
-          pendingAccessTokenExpiry = parsed.pendingAccessTokenExpiry;
           pendingTokenKey = parsed.pendingTokenKey;
         } else {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=missing_provider_identity)`);
@@ -1549,9 +1539,6 @@ export class AuthV2Controller {
         provider,
         isAutoLogin,
         oauthUserData,
-        pendingRefreshToken,
-        pendingAccessToken,
-        pendingAccessTokenExpiry,
       });
       if (loginResult.kind === 'inactive') {
         throw new ContractError(403, {
@@ -1626,7 +1613,7 @@ export class AuthV2Controller {
           message: 'Pending auth data is corrupted or expired'
         });
       }
-      const { oauthUserData, provider, pendingRefreshToken, pendingTokenKey } = parsedAuth;
+      const { oauthUserData, provider, pendingTokenKey } = parsedAuth;
 
       await orgCreationEnabled()(input);
 
@@ -1671,7 +1658,6 @@ export class AuthV2Controller {
         user: { ...workspaceUser, workspaceId: workspace.id },
         orgId: organization.orgId,
         loginMethod: provider as AuthProvider,
-        providerTokens: { refreshToken: pendingRefreshToken },
       });
 
       const isProduction = config.env === 'production';
@@ -1871,7 +1857,7 @@ export class AuthV2Controller {
         });
         return;
       }
-      const { oauthUserData, provider, pendingRefreshToken, pendingTokenKey } = parsedAuth;
+      const { oauthUserData, provider, pendingTokenKey } = parsedAuth;
         if (!oauthUserData?.email) {
           res.status(401).json({
             error: 'Invalid auth data',
@@ -1962,7 +1948,6 @@ export class AuthV2Controller {
           user: { ...workspaceUser, workspaceId: workspace.id },
           orgId: organization.orgId,
           loginMethod: signUpProvider,
-          providerTokens: { refreshToken: pendingRefreshToken },
         });
 
         const isProduction = config.env === 'production';
@@ -2120,9 +2105,6 @@ export class AuthV2Controller {
   private async parsePendingAuthCookie(cookie: string): Promise<{
     oauthUserData: { email: string; name: string; googleId?: string; providerUserId?: string; picture?: string };
     provider: string;
-    pendingRefreshToken: string | undefined;
-    pendingAccessToken: string | undefined;
-    pendingAccessTokenExpiry: Date | undefined;
     pendingTokenKey: string | undefined;
   } | null> {
     try {
@@ -2131,25 +2113,15 @@ export class AuthV2Controller {
       // A pending-auth cookie issued before the allowlist changed must not finish a sign-in.
       if (!isEmailDomainAllowed(decoded.email)) return null;
 
-      let redisTokens: {
-        refreshToken?: string | null;
-        accessToken?: string | null;
-        accessTokenExpiry?: string | null;
-      } | null = null;
+      // The pending OAuth tokens stored under tokenKey are no longer read, but the key must still
+      // exist: it is the one-time gate that stops a used or expired pending cookie from signing in.
       if (decoded.tokenKey) {
         const storedTokens = await redisService.get(
           `${config.pendingOAuthTokens.redisKeyPrefix}${decoded.tokenKey}`,
         );
         if (!storedTokens) return null;
-        redisTokens = JSON.parse(storedTokens);
       }
 
-      const refreshToken = redisTokens?.refreshToken ?? decoded.refreshToken;
-      const accessToken = redisTokens?.accessToken ?? decoded.accessToken;
-      const accessTokenExpiry = redisTokens?.accessTokenExpiry ?? decoded.accessTokenExpiry;
-      const pendingAccessTokenExpiry = accessTokenExpiry
-        ? new Date(accessTokenExpiry)
-        : undefined;
       return {
         oauthUserData: {
           email: decoded.email,
@@ -2159,12 +2131,6 @@ export class AuthV2Controller {
           picture: decoded.picture,
         },
         provider: decoded.provider || AuthProvider.GOOGLE,
-        pendingRefreshToken: refreshToken || undefined,
-        pendingAccessToken: accessToken || undefined,
-        pendingAccessTokenExpiry:
-          pendingAccessTokenExpiry && !Number.isNaN(pendingAccessTokenExpiry.getTime())
-            ? pendingAccessTokenExpiry
-            : undefined,
         pendingTokenKey: decoded.tokenKey,
       };
     } catch {
