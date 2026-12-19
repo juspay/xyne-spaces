@@ -11,6 +11,9 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // Spaces rounds are stubbed per test; everything else in the module is real.
+// Servers start directly here: this host has no bubblewrap (child-sandbox.test.ts covers it).
+vi.mock("./child-sandbox.js", () => ({ sandboxed: (command: string, args: string[]) => ({ command, args }) }));
+
 vi.mock("xyne-claw-shared/mcp/spaces-tools/servers", async (importOriginal) => {
   const real = await importOriginal<typeof import("xyne-claw-shared/mcp/spaces-tools/servers")>();
   return { ...real, callSpacesTool: vi.fn(real.callSpacesTool) };
