@@ -2,6 +2,7 @@ import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from "express
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type ServiceName } from "../lib/service-assertion.js";
+import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("rate-limiters");
@@ -21,7 +22,23 @@ const log = createLogger("rate-limiters");
  * authenticates for real downstream. Hashed so a live session id never becomes
  * a store key or turns up in a log line.
  */
+/** A Claw session token's `sid` claim, unverified; undefined when it has none. */
+function tokenSession(token: string): string | undefined {
+  try {
+    const sid = (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { sid?: unknown }).sid;
+    return typeof sid === "string" && sid ? sid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function sessionKey(req: Request): string | null {
+  const clawSession = req.headers ? clawSessionToken(req) : undefined;
+  if (clawSession) {
+    // Keyed on the session the token names (unverified), so the bucket outlives each token.
+    const session = tokenSession(clawSession) ?? clawSession;
+    return createHash("sha256").update(`${CLAW_SESSION_HEADER}:${session}`).digest("hex").slice(0, 24);
+  }
   const raw = req.headers?.cookie;
   if (!raw) return null;
   for (const name of ["user_session_id", "xyne_last_workspace"]) {

@@ -668,7 +668,7 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
-    clawUserBinding: 'session',
+    clawUserBinding: 'claw-session',
   },
   internal: {
     // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
@@ -717,3 +717,23 @@ export const auth = defineAuth(api, {
     transitKeyOwnerInWorkspace: 'public',
   },
 });
+
+/**
+ * The `session` routes claw-auth may also call for a signed-in user, with its service assertion
+ * and that user's Claw session token (the backend's claw/sessionToken.ts). A route not here
+ * refuses the token.
+ */
+export const clawSessionRoutes = [
+  api.auth.me,
+  api.collections.accessible,
+  api.automations.schemaTriggers,
+  api.automations.schemaTrigger,
+  api.sdlc.listRepositoryContexts,
+  api.sdlc.channelContext,
+  api.sdlc.repositoryContext,
+  api.appManagement.create,
+  api.appManagement.permissions.list,
+  api.appManagement.permissions.set,
+  api.appManagement.install,
+  api.appManagement.uploadPicture,
+] as const;

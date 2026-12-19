@@ -18,6 +18,7 @@ import { redisService } from "../redis.js";
 import { SPACES_HOST_OPS, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
+import { clawSessionSpacesAuth, clawSessionToken } from "./spaces-session.js";
 
 const log = createLogger("spaces-request-auth");
 
@@ -47,6 +48,10 @@ export async function spacesAuthFromHeaders(
       typeof verifiedWorkspaceHeader === "string" && verifiedWorkspaceHeader.trim()
         ? verifiedWorkspaceHeader.trim()
         : undefined;
+    // A Claw session token is the user's only credential: no cookie or Bearer beside it is read.
+    const clawSession = clawSessionToken({ headers });
+    if (clawSession) return clawSessionSpacesAuth(clawSession, verifiedWorkspaceId);
+
     const workspaceHeader = headers["x-workspace-id"];
     const workspaceId =
       verifiedWorkspaceId ??

@@ -92,8 +92,8 @@ export const clawAgents = route('/claw-agents', {
     response: z.object({ success: z.literal(true), spacesVouch: z.string() }),
   },
   /**
-   * Binds Claw user `clawUserId` to the signed-in user, once (claw-auth on the user's session,
-   * with its service assertion). 403 `sign-in-again`, 409 `bound-to-another-person`.
+   * Binds Claw user `clawUserId` to the signed-in user, once (claw-auth, with its service
+   * assertion and the user's Claw session token). 403 `sign-in-again`, 409 `bound-to-another-person`.
    */
   clawUserBinding: {
     method: 'POST',
