@@ -394,7 +394,12 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
                             type='button'
                             title='Delete saved filter'
                             aria-label='Delete saved filter'
-                            onClick={() => props.savedFilters?.onDelete(item)}
+                            onClick={() => {
+                              // Closed first, as the apply button above does: the confirm opens over the
+                              // header, and an open popover left behind it would take the first Escape.
+                              setOpen(false);
+                              props.savedFilters?.onDelete(item);
+                            }}
                             className='ml-1 hidden size-5 items-center justify-center rounded text-muted-foreground/60 hover:bg-foreground/10 hover:text-foreground group-hover:flex'
                             data-track-category='saved-views'
                             data-track-name='delete-saved-view'
