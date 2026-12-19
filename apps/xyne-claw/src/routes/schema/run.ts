@@ -218,6 +218,8 @@ export const cloneSessionSchema = z.looseObject({
   // handler forwards it to branchSession and uses it to decide whether to copy
   // the history's references.
   encryptionTransferToken: z.string().min(1).optional(),
+  // The user's device asking for the fork: the data plane re-seals a sealed session only with it.
+  forkSignature: z.string().min(1).max(4096).optional(),
 });
 
 export type CloneSessionBody = z.infer<typeof cloneSessionSchema>;

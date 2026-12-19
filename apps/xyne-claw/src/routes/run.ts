@@ -218,6 +218,7 @@ import {
   isAllowedCwd,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
+import { forkRefs } from "../encryption-client.js";
 import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
 import { takeLlmCitations } from "xyne-claw-shared";
@@ -1366,7 +1367,7 @@ const RunEncryption = z.object({
   dataPlane: z.object({ task: z.object({ command: z.string().optional() }).optional() }).optional(),
 }).catch({});
 
-// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken? }
+// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken?, forkSignature? }
 //   branchMode = "lastUser"       → regenerate (default)
 //   branchMode = "beforeLastUser" → edit-user
 // Both ids go straight into sessionDir() → path.join(sessionsRoot(), id), and
@@ -1375,17 +1376,30 @@ const RunEncryption = z.object({
 // sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
 // separators — is what keeps both paths inside the sessions root.
 router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken } =
+  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature } =
     req.body as CloneSessionBody;
   const branchMode = requestedBranchMode ?? "lastUser";
 
   try {
     const targetExisted = branchMode === "full" && (await sessionExistsAnywhere(targetConversationId));
-    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken);
-    // With a transfer token claw-auth copies the references the history points at (refs/copy).
-    // `refs` (even none) tells claw-auth to copy: the history's references, and the saved results with their names.
-    const copy = success && encryptionTransferToken && !targetExisted;
-    res.json({ success, targetExisted, ...(copy ? { refs: await sessionRefIds(targetConversationId) } : {}) });
+    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature);
+    // A sealed fork also needs the references its history points at, and the saved results with
+    // their names: copied here, under the same proof as the transcript. Without them the copy is
+    // dropped: every model call in it would fail.
+    if (success && encryptionTransferToken && !targetExisted) {
+      try {
+        if (!forkSignature) throw new Error("no device signature for the fork");
+        const refs = await sessionRefIds(targetConversationId);
+        const copied = await forkRefs(encryptionTransferToken, forkSignature, refs);
+        if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
+      } catch (err) {
+        await deleteSession(targetConversationId).catch(() => {});
+        clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: references not copied, clone dropped: ${err instanceof Error ? err.message : String(err)}`);
+        res.json({ success: false, error: "The history's references could not be copied; the clone was dropped" });
+        return;
+      }
+    }
+    res.json({ success, targetExisted });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,

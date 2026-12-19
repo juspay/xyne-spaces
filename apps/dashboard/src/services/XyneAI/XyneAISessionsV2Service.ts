@@ -6,6 +6,7 @@
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
 import { CLAW_API_BASE } from '../claw/clawRequest';
+import { clawForkSignature } from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
 import {
@@ -869,14 +870,16 @@ export function deskAutoDraftMessagesUrl(conversationId: string, channelId: stri
 
 /** Fork a desk auto-draft into a conversation owned by the current user, so
  *  their first message continues the run privately instead of writing into the
- *  persona's chat. Returns the new conversation id. */
+ *  persona's chat. This browser's device signs the fork: Claw copies the draft's
+ *  history only with it. Returns the new conversation id. */
 export async function forkDeskAutoDraft(
   conversationId: string,
   channelId: string,
 ): Promise<{ conversationId: string; agentSlug: string }> {
+  const deviceSignature = await clawForkSignature(conversationId);
   const response = await apiInstance.post<{ conversationId: string; agentSlug: string }>(
     `/email/${encodeURIComponent(conversationId)}/autodraft-continue`,
-    { channelId },
+    { channelId, deviceSignature },
   );
   return response.data;
 }

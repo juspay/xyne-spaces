@@ -643,6 +643,12 @@ export async function credentialSignature(c: { path: string; kind: string; agent
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
 }
 
+/** This device's signature for forking `conversationId` into another of this user's conversations
+ *  with the same agent (op "refs-copy"): the data plane copies its history only with it. */
+export async function forkSignature(conversationId: string): Promise<string> {
+  return deviceSignature({ op: "refs-copy", from: conversationId });
+}
+
 /** This device's signature copying one model key to a shared row (op "share"). */
 export async function shareSignature(s: { op: "share"; from: string; fromAgent?: string | undefined; to: string }): Promise<string> {
   return deviceSignature({ op: "share", from: s.from, ...(s.fromAgent ? { fromAgent: s.fromAgent } : {}), to: s.to });

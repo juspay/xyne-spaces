@@ -47,6 +47,7 @@ import {
   deskAutoDraftMessagesUrl,
   forkDeskAutoDraft,
 } from '../../../services/XyneAI/XyneAISessionsV2Service';
+import { ClawDeviceSigningError } from '../../../services/claw/clawDevice';
 import type {
   Message,
   SummarizerCitation,
@@ -1983,8 +1984,12 @@ const XyneAISidebar = ({
           const forked = await forkDeskAutoDraft(deskDraft.conversationId, deskDraft.channelId);
           deskAutoDraftRef.current = null;
           setConversationId(forked.conversationId);
-        } catch {
-          toast.error('Could not continue this draft conversation');
+        } catch (err) {
+          toast.error(
+            err instanceof ClawDeviceSigningError
+              ? err.message
+              : 'Could not continue this draft conversation',
+          );
           return;
         }
       }

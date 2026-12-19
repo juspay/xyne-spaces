@@ -3048,7 +3048,8 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
       return;
     }
     const { slug, convId } = req.params;
-    const { targetConversationId } = (req.body ?? {}) as { targetConversationId?: string };
+    // deviceSignature: the user's device asking for this fork (op "refs-copy", from: convId).
+    const { targetConversationId, deviceSignature } = (req.body ?? {}) as { targetConversationId?: string; deviceSignature?: string };
     if (!targetConversationId || typeof targetConversationId !== "string") {
       res.status(400).json({ success: false, error: "targetConversationId is required" });
       return;
@@ -3087,17 +3088,20 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
     // and copy the references its history points at. Same user: the requester's own messages.
     const forkAgent = await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId);
     const forkUserId = await resolveCanonicalUserIdOrSelf(userId);
+    const transferToken = forkAgent?.orgId
+      ? encryptionTransferToken(forkAgent.orgId, { userId: forkUserId, agentId: forkAgent.id }, convId, targetConversationId)
+      : undefined;
+    // A sealed history is copied only with the user's device asking for it.
+    if (transferToken && typeof deviceSignature !== "string") {
+      res.status(403).json({ success: false, error: "Forking needs this browser's device signature", code: "device-signature-required" });
+      return;
+    }
     const cloned = await cloneBranchSession({
       sourceConversationId: piSessionStoreKey(sourcePiConversationId, slug),
       targetConversationId: piSessionStoreKey(targetConversationId, slug),
       branchMode: "full",
-      encryptionTransferToken: forkAgent?.orgId
-        ? encryptionTransferToken(
-            forkAgent.orgId,
-            { userId: forkUserId, agentId: forkAgent.id, conversationId: convId },
-            { userId: forkUserId, agentId: forkAgent.id, conversationId: targetConversationId },
-          )
-        : undefined,
+      encryptionTransferToken: transferToken,
+      forkSignature: deviceSignature,
     });
     if (!cloned.success) {
       log.warn(`[agent-chat/fork] session clone failed ${convId} → ${targetConversationId}: ${cloned.error ?? "unknown"}`);
