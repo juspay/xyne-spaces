@@ -43,10 +43,11 @@ import {
 import { useSearchMetrics } from '../../hooks/useSearchMetrics';
 import useMeasure from '../../hooks/useMeasure';
 import {
-  searchMentionableChannels,
   useAllChannels,
   useAllVisibleChannels,
   useUserChannelStatuses,
+  rankMentionableChannels,
+  useChannelMentionSignals,
 } from '../../hooks/useChannels';
 import { useAllUnreadCount } from '../../hooks/useUnreadCount';
 import { useUsers } from '../../hooks/useUsers';
@@ -596,16 +597,18 @@ export const MentionPicker = forwardRef<
 /** "#" — the channels you can mention, filtered as you type. */
 export function ChannelMenu({ query, pickedRefs, onPick }: MenuProps): ReactElement {
   const allChannels = useAllVisibleChannels();
+  const mentionSignals = useChannelMentionSignals();
   const items = useMemo(
     () =>
-      searchMentionableChannels(
+      rankMentionableChannels(
         allChannels.filter(
           ch => ch.scopeType !== ChannelScopeType.DM && ch.scopeType !== ChannelScopeType.GROUP_DM,
         ),
         query,
         12,
+        mentionSignals,
       ),
-    [allChannels, query],
+    [allChannels, query, mentionSignals],
   );
   return (
     <MenuList

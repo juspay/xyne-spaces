@@ -64,6 +64,8 @@ export {
   useChannelSearch,
   useChannelMentionSearch,
   searchMentionableChannels,
+  rankMentionableChannels,
+  useChannelMentionSignals,
   useBrowsableChannels,
   useMigratedChannels,
   useEmailChannels,
@@ -75,7 +77,7 @@ export {
   getChannelConversationsSnapshot,
   useGetLatestConversation,
 } from "./useChannels.js";
-export type { VisibleChannel, VisibleProject, ChannelLookup } from "./useChannels.js";
+export type { VisibleChannel, VisibleProject, ChannelLookup, ChannelMentionSignals } from "./useChannels.js";
 
 export {
   usePermissions,
