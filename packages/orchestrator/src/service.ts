@@ -1,5 +1,4 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
 import type { IndexItem, IndexItemResult } from './types.js';
 
 /**
@@ -16,8 +15,6 @@ export type GetFn = (schema: string, docId: string) => Promise<unknown>;
 
 export interface OrchestratorServerOptions {
   port: number;
-  /** Bearer token callers must send; the server refuses to start without one. */
-  token: string;
   search: SearchFn;
   /** Serves POST /index when given. */
   index?: IndexFn;
@@ -49,7 +46,6 @@ const INDEX_OPERATIONS = new Set(['put', 'update', 'delete', 'build']);
  */
 export const INDEX_PATH = '/index';
 export const FILE_INDEX_PATH = '/index-files';
-const BEARER_PREFIX = 'Bearer ';
 /** The request header asking for a search's hits from the encrypted twins, with ENCRYPTED_SUMMARIES. */
 const SUMMARIES_HEADER = 'x-vespa-summaries';
 const ENCRYPTED_SUMMARIES = 'encrypted';
@@ -70,24 +66,6 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
-}
-
-function sameToken(given: string, expected: string): boolean {
-  const givenBytes = Buffer.from(given);
-  const expectedBytes = Buffer.from(expected);
-  if (givenBytes.length !== expectedBytes.length) {
-    return false;
-  }
-  return timingSafeEqual(givenBytes, expectedBytes);
-}
-
-function isAuthorized(req: IncomingMessage, token: string): boolean {
-  const header = req.headers.authorization ?? '';
-  if (!header.startsWith(BEARER_PREFIX)) {
-    return false;
-  }
-  const given = header.slice(BEARER_PREFIX.length).trim();
-  return sameToken(given, token);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -143,12 +121,10 @@ function parseSearchRequest(raw: string): object {
  * Vespa's answer, `POST /index` (normal flow) and `POST /index-files` (files) with a batch of items to build or write,
  * answered with one result per item, and `POST /get` with `{ schema, docId }`, answered with `{ document }` (null when
  * missing). `GET /healthz` reports `{ ok, served, indexed, indexedFiles }`. Bodies are never logged: a query is plaintext,
- * and errors carry only a status and a fixed message.
+ * and errors carry only a status and a fixed message. No shared key: who may call it is the mesh's to decide (its
+ * Istio AuthorizationPolicy names each caller's service account, and NetworkPolicies limit who can connect).
  */
 export function serveOrchestrator(options: OrchestratorServerOptions): Server {
-  if (!options.token) {
-    throw new Error('the orchestrator needs a token');
-  }
   const limit = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const indexLimit = options.maxIndexBodyBytes ?? DEFAULT_MAX_INDEX_BODY_BYTES;
   let served = 0;
@@ -225,10 +201,6 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
     const isGet = req.method === 'POST' && req.url === '/get' && options.get !== undefined;
     if (!isSearch && !isIndex && !isGet) {
       sendJson(res, 404, { error: 'not found' });
-      return;
-    }
-    if (!isAuthorized(req, options.token)) {
-      sendJson(res, 401, { error: 'unauthorized' });
       return;
     }
     if (isIndex) {

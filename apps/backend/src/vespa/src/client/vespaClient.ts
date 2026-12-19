@@ -154,7 +154,6 @@ class VespaClient {
   private gatewayToken: string;
   // Searches go to the orchestrator (ORCHESTRATOR_URL) instead of to Vespa.
   private searchServiceUrl: string;
-  private searchServiceToken: string;
   private logger: ILogger;
   private feedDispatcher: Agent;
   private queryDispatcher: Agent;
@@ -176,7 +175,6 @@ class VespaClient {
       gatewayUrl?: string;
       gatewayToken?: string;
       searchServiceUrl?: string;
-      searchServiceToken?: string;
     },
   ) {
     this.logger = logger || consoleLogger;
@@ -192,7 +190,6 @@ class VespaClient {
     this.gatewayUrl = (config?.gatewayUrl ?? appConfig.vespa.gatewayUrl ?? '').replace(/\/+$/, '');
     this.gatewayToken = config?.gatewayToken ?? appConfig.vespa.gatewayToken ?? '';
     this.searchServiceUrl = (config?.searchServiceUrl ?? appConfig.vespa.orchestratorUrl ?? '').replace(/\/+$/, '');
-    this.searchServiceToken = config?.searchServiceToken ?? appConfig.vespa.orchestratorToken ?? '';
 
     const maxConnections = config?.maxConnections || 16;
     const agentOptions = {
@@ -300,7 +297,8 @@ class VespaClient {
       return this.gatewayToken;
     }
     if (this.isSearchServiceUrl(url)) {
-      return this.searchServiceToken;
+      // The orchestrator takes no key: the mesh decides who may call it.
+      return '';
     }
     if (this.isQueryUrl(url)) {
       return this.queryToken;

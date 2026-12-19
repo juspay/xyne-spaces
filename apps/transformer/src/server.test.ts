@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createTransformerServer, loadConfig } from './server.js';
 
-async function withServer(run: (call: (path: string, body?: unknown, key?: string) => Promise<{ status: number; json: any }>) => Promise<void>) {
-  const server = createTransformerServer({ port: 0, s2sKey: 'k' });
+async function withServer(run: (call: (path: string, body?: unknown) => Promise<{ status: number; json: any }>) => Promise<void>) {
+  const server = createTransformerServer({ port: 0 });
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const call = async (path: string, body?: unknown, key = 'k') => {
+  const call = async (path: string, body?: unknown) => {
     const res = await fetch(base + path, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { 'content-type': 'application/json', 'x-s2s-key': key },
+      headers: { 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: res.status, json: await res.json() };
@@ -37,15 +37,13 @@ test('a bad item or template is refused, naming its index', () =>
     assert.equal(compose.json.index, 0);
   }));
 
-test('only /health answers without the key; nothing else is served', () =>
+test('serves /health and its three routes; nothing else', () =>
   withServer(async (call) => {
-    assert.equal((await call('/health', undefined, '')).status, 200);
-    assert.equal((await call('/extract-batch', { items: [] }, 'wrong')).status, 401);
+    assert.equal((await call('/health')).status, 200);
     assert.equal((await call('/extract', { text: 'a', extractors: [] })).status, 404);
   }));
 
-test('the key and a valid port are required', () => {
-  assert.throws(() => loadConfig({}), /TRANSFORMER_S2S_KEY/);
-  assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', TRANSFORMER_PORT: 'x' }), /TRANSFORMER_PORT/);
-  assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k' });
+test('a valid port is required', () => {
+  assert.throws(() => loadConfig({ TRANSFORMER_PORT: 'x' }), /TRANSFORMER_PORT/);
+  assert.deepEqual(loadConfig({}), { port: 3014 });
 });
