@@ -64,3 +64,15 @@ export function agentBotFindUsers(claim: AgentBotClaim, by: { name: string } | {
 export function agentBotGroupsByAlias(claim: AgentBotClaim, alias: string) {
   return asCheckedAgentBot(claim, "claw-auth directory lookup in the agent bot's workspace", async () => ({ value: await groupsByAlias(alias) }));
 }
+
+export function findAppIdOfBotUser(botUserId: string, workspaceId: string): Promise<string | null> {
+  return inWorkspace(
+    ['InstalledApps'],
+    "agent activity: reads which app a thread reply's bot sender belongs to",
+    { userId: botUserId, workspaceId },
+    async () => {
+      const row = await db.installedApps.findFirst({ where: { userId: botUserId }, select: { appId: true } });
+      return row?.appId ?? null;
+    },
+  );
+}

@@ -120,4 +120,24 @@ describe("recordDeliveredArtifacts", () => {
     expect(result.designShareUrl).toBeNull();
     expect(state.warns.length).toBeGreaterThan(0);
   });
+
+  it("names the live artifact for each delivered html so the Spaces post can link it", async () => {
+    const lesson = await recordDeliveredArtifacts({ ...BASE, task: "/learn ssrf", attachments: [HTML, PDF] });
+    expect(lesson.liveArtifacts).toEqual([{ fileName: "landing.html", kind: "LESSON", refId: "att-html" }]);
+
+    const room = await recordDeliveredArtifacts({ ...BASE, task: "/review pass", attachments: [HTML] });
+    expect(room.liveArtifacts).toEqual([{ fileName: "landing.html", kind: "REVIEW_ROOM", refId: "att-html" }]);
+
+    const design = await recordDeliveredArtifacts({ ...BASE, task: "/design a page", attachments: [HTML] });
+    expect(design.liveArtifacts).toEqual([{ fileName: "landing.html", kind: "DESIGN_HTML", refId: "share-1" }]);
+  });
+
+  it("names no live artifact for plain files or a failed design share", async () => {
+    const plain = await recordDeliveredArtifacts({ ...BASE, task: "make me a report", attachments: [PDF] });
+    expect(plain.liveArtifacts).toEqual([]);
+
+    state.shareFails = true;
+    const design = await recordDeliveredArtifacts({ ...BASE, task: "/design a page", attachments: [HTML] });
+    expect(design.liveArtifacts).toEqual([]);
+  });
 });

@@ -7,12 +7,19 @@ const state = vi.hoisted(() => ({
   // Spaces-side ACL: `${conversationId}|${spacesUserId}` pairs that may access.
   spacesAccess: new Set<string>(),
   accessChecks: [] as Array<{ conversationId: string; userId: string }>,
+  attachments: [] as Array<{ id: string; metadata: unknown; mimeType: string; size: number; thumbnailUrl: string | null }>,
+  panelCommands: [] as Array<Record<string, unknown>>,
+  preference: null as string | null,
 }));
 
 // Keep the suite hermetic: these modules pull in the generated Prisma client
 // and Redis at import time, neither of which the ACL logic needs.
 vi.mock("../lib/users-jit.js", () => ({ orgIdForSpacesUser: vi.fn(async () => null) }));
 vi.mock("../lib/panel-signals.js", () => ({ signalArtifacts: vi.fn() }));
+vi.mock("../lib/panel-focus.js", () => ({
+  readPanelCommands: vi.fn(async () => state.panelCommands),
+  readThreadPreference: vi.fn(async () => state.preference),
+}));
 vi.mock("../lib/conversation-access.js", () => ({
   baseConversationId: (id: string | null | undefined) => (id ? id.split("__branch__")[0] : undefined),
   checkConversationAccess: vi.fn(async (conversationId: string, userId: string) => {
@@ -46,6 +53,11 @@ vi.mock("../db.js", () => ({
         Object.assign(row, args.data);
         return row;
       }),
+    },
+    chatAttachment: {
+      findMany: vi.fn(async (args: { where: { id: { in: string[] } } }) =>
+        state.attachments.filter((a) => args.where.id.in.includes(a.id)),
+      ),
     },
     chatMessage: {
       findFirst: vi.fn(async (args: { where: { conversationId: string; userId: string | { in: string[] } } }) => {
@@ -119,7 +131,34 @@ describe("conversation artifact route authorization", () => {
     ];
     state.spacesAccess = new Set();
     state.accessChecks = [];
+    state.attachments = [];
+    state.panelCommands = [];
+    state.preference = null;
     vi.clearAllMocks();
+  });
+
+  it("lists Claw files and uploads with their type, size and whether a thumbnail exists", async () => {
+    const base = { ...state.artifacts[0], kind: "FILE", refService: "CLAW" };
+    state.artifacts = [
+      { ...base, id: "art-pdf", refId: "att-pdf", title: "report.pdf" },
+      { ...base, id: "art-zip", refId: "att-zip", title: "bundle.zip" },
+      { ...base, id: "art-gone", refId: "att-gone", title: "missing.png" },
+      { ...base, id: "art-upload", kind: "UPLOAD", refId: "att-upload", title: "photo.png" },
+      { ...base, id: "art-spaces", kind: "UPLOAD", refService: "SPACES", refId: "att-upload", title: "photo.png" },
+    ];
+    state.attachments = [
+      { id: "att-pdf", metadata: null, mimeType: "application/pdf", size: 2048, thumbnailUrl: "chat-attachments/a/report.pdf_thumb.jpg" },
+      { id: "att-zip", metadata: null, mimeType: "application/zip", size: 99, thumbnailUrl: null },
+      { id: "att-upload", metadata: null, mimeType: "image/png", size: 500, thumbnailUrl: "chat-attachments/a/photo.png_thumb.jpg" },
+    ];
+    const listed = await requestJson("GET", "/?conversationId=conv-1");
+    const byId = Object.fromEntries(listed.body["artifacts"].map((a: Record<string, unknown>) => [a["id"], a]));
+    expect(byId["art-pdf"]).toMatchObject({ mimeType: "application/pdf", size: 2048, hasThumbnail: true });
+    expect(byId["art-zip"]).toMatchObject({ mimeType: "application/zip", size: 99, hasThumbnail: false });
+    expect(byId["art-gone"]).not.toHaveProperty("hasThumbnail");
+    expect(byId["art-upload"]).toMatchObject({ mimeType: "image/png", size: 500, hasThumbnail: true });
+    expect(byId["art-spaces"]).not.toHaveProperty("mimeType");
+    expect(JSON.stringify(listed.body)).not.toContain("_thumb.jpg");
   });
 
   it("lets a participant GET an artifact they did not create", async () => {
@@ -196,6 +235,25 @@ describe("conversation artifact route authorization", () => {
         body: { title: "hijacked" },
       });
       expect(patched.status).toBe(403);
+    });
+
+    it("sends the thread's panel commands and preference to a member who can read it", async () => {
+      state.spacesAccess.add("thread-1|spaces-d");
+      state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+      state.preference = "open";
+      const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-d", spacesUserId: "spaces-d" });
+      expect(listed.body["commands"]).toEqual([{ home: true }, { closeTab: "Plan" }]);
+      expect(listed.body["preference"]).toBe("open");
+    });
+
+    it("keeps the thread's panel commands and preference from a user Spaces denies", async () => {
+      state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+      state.preference = "open";
+      const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-e", spacesUserId: "spaces-e" });
+      expect(listed.status).toBe(200);
+      expect(listed.body["artifacts"]).toEqual([]);
+      expect(listed.body).not.toHaveProperty("commands");
+      expect(listed.body).not.toHaveProperty("preference");
     });
 
     it("hides the artifacts from a user Spaces denies", async () => {

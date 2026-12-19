@@ -607,6 +607,7 @@ export const userPreferenceTable = table("user_preferences")
     enterSendsMessage: boolean(),
     allowThreadBroadcastMentions: boolean(),
     showThreadTags: boolean(),
+    showChannelAgentThreads: boolean(),
     recordingDefaultSummaryTemplateId: string().optional(),
     meetTranscripts: boolean().optional(),
     globalDesktopNotificationLevel: string().optional(),
@@ -1312,6 +1313,7 @@ export const conversationTable = table("conversations")
     channelConnectId: string().optional(),
     parentMessageId: string().optional(),
     lastActivityAt: number(),
+    lastAgentActivityAt: number().optional(),
     replyCount: number(),
     pinned: boolean(),
     ticketId: string().optional(),
@@ -1325,6 +1327,7 @@ export const conversationTable = table("conversations")
     doNotPostToChannel: boolean().optional(),
     createdAt: number(),
     threadType: string().optional(),
+    title: string().optional(),
   })
   .primaryKey("conversationId");
 

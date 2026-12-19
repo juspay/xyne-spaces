@@ -22,6 +22,7 @@ export interface CreateConversationInput {
   doNotPostToChannel?: boolean;
   metadata?: Record<string, any>;
   createdAt?: Date; // Optional custom timestamp for migrations
+  lastAgentActivityAt?: Date;
 }
 
 export interface UpdateConversationInput {
@@ -90,6 +91,7 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
         }),
         metadata: data.metadata,
         ...(data.createdAt && { createdAt: data.createdAt }),
+        ...(data.lastAgentActivityAt && { lastAgentActivityAt: data.lastAgentActivityAt }),
       }
     });
   }
@@ -243,8 +245,9 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
     lastActivityAt: Date;
     replyCreatedAt?: Date | null;
     markParticipantsRead?: boolean;
+    agentActivityAt?: Date;
   }): Promise<DbConversation> {
-    const { conversationId, repliesMd, lastActivityAt, replyCreatedAt, markParticipantsRead } =
+    const { conversationId, repliesMd, lastActivityAt, replyCreatedAt, markParticipantsRead, agentActivityAt } =
       params;
 
     const result = await this.db.conversation.update({
@@ -253,6 +256,7 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
         replyCount: { increment: 1 },
         lastActivityAt,
         replies_md: repliesMd,
+        ...(agentActivityAt && { lastAgentActivityAt: agentActivityAt }),
       },
     });
 
@@ -277,6 +281,16 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
     }
 
     return result;
+  }
+
+  async recordAgentActivity(conversationId: string, at: Date): Promise<void> {
+    await this.db.conversation.updateMany({
+      where: {
+        conversationId,
+        OR: [{ lastAgentActivityAt: null }, { lastAgentActivityAt: { lt: at } }],
+      },
+      data: { lastAgentActivityAt: at },
+    });
   }
 
   async decrementReplyCount(conversationId: string): Promise<DbConversation> {

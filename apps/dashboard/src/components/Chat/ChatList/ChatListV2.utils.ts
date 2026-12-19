@@ -46,12 +46,12 @@ const WITH_AVATAR_PADDING = 28;
  * ChatListItem: pt-1 (4) + pb-1 (4) = 8px; MessageBubble: py-1 = 8px total → 16px */
 const WITHOUT_AVATAR_PADDING = 16;
 
-// Images/videos render in a py-2 wrapper (8+8=16px). FILE_CARD_HEIGHT (h-64) covers non-image file cards.
-const ATTACHMENT_CHROME = 16; // py-2 wrapper (8px top + 8px bottom)
+const ATTACHMENT_TOP_GAP = 4;
+const ATTACHMENT_CHROME = 16;
 const MEDIA_CAP = 256; // Preview fixedHeight (desktop)
-const FILE_CARD_HEIGHT = 256; // h-64 container for non-image file attachments (estimator)
-const FILE_PILL_HEIGHT = 62;
-const ATTACHMENT_HEADER = 16; // single text-xs flex row, line-height ~16px
+const MOBILE_FILE_CARD_HEIGHT = 256;
+const FILE_PILL_HEIGHT = 52;
+const ATTACHMENT_HEADER = 24;
 
 // Video constraints (must match InlineVideoPlayer)
 const VIDEO_MAX_WIDTH_DESKTOP = 500;
@@ -406,7 +406,11 @@ export function estimateMessageHeight(
     (message.attachments as AttachmentWithDimsLocal[] | undefined) ??
     [];
   if (attachments.length > 0) {
-    height += ATTACHMENT_HEADER;
+    const isSingleFile =
+      attachments.length === 1 &&
+      !attachments[0]?.mimetype?.startsWith('image/') &&
+      !attachments[0]?.mimetype?.startsWith('video/');
+    height += ATTACHMENT_TOP_GAP + (isSingleFile ? 0 : ATTACHMENT_HEADER);
 
     const videos = attachments.filter(att => att.mimetype?.startsWith('video/'));
     const nonVideos = attachments.filter(att => !att.mimetype?.startsWith('video/'));
@@ -438,11 +442,14 @@ export function estimateMessageHeight(
 
       if (files.length > 0) {
         const singleFile = files.length === 1 ? files[0] : undefined;
-        const showsPreviewCard =
-          !!singleFile && isPreviewableDocument(singleFile.mimetype) && !!singleFile.thumbnailUrl;
+        const showsMobilePreviewCard =
+          isMobile &&
+          !!singleFile &&
+          isPreviewableDocument(singleFile.mimetype) &&
+          !!singleFile.thumbnailUrl;
 
-        if (showsPreviewCard) {
-          height += FILE_CARD_HEIGHT;
+        if (showsMobilePreviewCard) {
+          height += MOBILE_FILE_CARD_HEIGHT;
         } else {
           const pillsPerRow = isMobile ? 1 : 2;
           const rows = Math.ceil(files.length / pillsPerRow);
@@ -459,7 +466,7 @@ export function estimateMessageHeight(
   // conservative single-item estimate so we don't silently skip all attachment height.
   if (attachments.length === 0 && message.hasAttachment) {
     // Conservative: one average-sized attachment (image at MEDIA_CAP with chrome + header)
-    height += ATTACHMENT_HEADER + MEDIA_CAP + ATTACHMENT_CHROME;
+    height += ATTACHMENT_TOP_GAP + ATTACHMENT_HEADER + MEDIA_CAP;
   }
 
   // ── Ticket / BotBubble ──

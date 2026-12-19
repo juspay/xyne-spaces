@@ -12,6 +12,7 @@ import { QueryResultType } from '@rocicorp/zero';
 import { useAuthContext } from '../../../providers/AuthProvider';
 import { useLocation } from 'react-router-dom';
 import { ChatBubble } from '../ChatBubble/ChatBubble';
+import { MessageRenderBoundary } from '../MessageRenderBoundary/MessageRenderBoundary';
 import { PendingSendStatus } from '../PendingSendStatus/PendingSendStatus';
 import { messageInteractionModality } from '../ChatBubble/hoveredMessageRef';
 import { MessageHoverToolbar } from '../HoverActionsToolbar/MessageHoverToolbar';
@@ -678,26 +679,34 @@ const ThreadList = ({
 
               return (
                 <div key={threadMessage.messageId}>
-                  <div id={`thread-message-${conversationId}-${threadMessage.messageId}`}>
-                    <ChatBubble
-                      message={threadMessage}
-                      channelId={channelId}
-                      showAvatar={showAvatar}
-                      context='thread'
-                      showIntentSuggestion
-                      {...(onUserClick && { onUserClick })}
-                      {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
-                      isFirstInThread={messageIndex === 0}
-                      isTicketThread={isTicketThread}
-                      channelScopeType={channelScopeType}
-                      allThreadAttachments={allThreadAttachments}
-                      isPrevActivity={isPrevRenderedItemAnActivity}
-                      isNextActivity={isNextRenderedItemAnActivity}
-                      {...(disableAskAI !== undefined && { disableAskAI })}
-                      {...(conversation && { conversation })}
-                      highlightMessageId={matchedMessageId ?? null}
-                      inspectedTag={inspectedTag}
-                    />
+                  <div
+                    id={`thread-message-${conversationId}-${threadMessage.messageId}`}
+                    className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
+                  >
+                    <MessageRenderBoundary
+                      key={threadMessage.messageId}
+                      messageId={threadMessage.messageId}
+                    >
+                      <ChatBubble
+                        message={threadMessage}
+                        channelId={channelId}
+                        showAvatar={showAvatar}
+                        context='thread'
+                        showIntentSuggestion
+                        {...(onUserClick && { onUserClick })}
+                        {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
+                        isFirstInThread={messageIndex === 0}
+                        isTicketThread={isTicketThread}
+                        channelScopeType={channelScopeType}
+                        allThreadAttachments={allThreadAttachments}
+                        isPrevActivity={isPrevRenderedItemAnActivity}
+                        isNextActivity={isNextRenderedItemAnActivity}
+                        {...(disableAskAI !== undefined && { disableAskAI })}
+                        {...(conversation && { conversation })}
+                        highlightMessageId={matchedMessageId ?? null}
+                        inspectedTag={inspectedTag}
+                      />
+                    </MessageRenderBoundary>
                   </div>
                   {messageIndex === 0 && threadMessages.length > 1 && (
                     <div className='flex items-center my-3 pl-2 gap-2'>
@@ -786,24 +795,32 @@ const ThreadList = ({
                     </div>
                   </div>
                 )}
-                <div id={`thread-message-${conversationId}-${threadMessage.messageId}`}>
-                  <ChatBubble
-                    message={threadMessage}
-                    channelId={channelId}
-                    showAvatar={showAvatar}
-                    context='thread'
-                    showIntentSuggestion
-                    {...(onUserClick && { onUserClick })}
-                    {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
-                    isFirstInThread={index === 0}
-                    isTicketThread={isTicketThread}
-                    channelScopeType={channelScopeType}
-                    allThreadAttachments={allThreadAttachments}
-                    {...(disableAskAI !== undefined && { disableAskAI })}
-                    {...(conversation && { conversation })}
-                    highlightMessageId={matchedMessageId ?? null}
-                    inspectedTag={inspectedTag}
-                  />
+                <div
+                  id={`thread-message-${conversationId}-${threadMessage.messageId}`}
+                  className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
+                >
+                  <MessageRenderBoundary
+                    key={threadMessage.messageId}
+                    messageId={threadMessage.messageId}
+                  >
+                    <ChatBubble
+                      message={threadMessage}
+                      channelId={channelId}
+                      showAvatar={showAvatar}
+                      context='thread'
+                      showIntentSuggestion
+                      {...(onUserClick && { onUserClick })}
+                      {...(spawnedTicketMessageIds && { spawnedTicketMessageIds })}
+                      isFirstInThread={index === 0}
+                      isTicketThread={isTicketThread}
+                      channelScopeType={channelScopeType}
+                      allThreadAttachments={allThreadAttachments}
+                      {...(disableAskAI !== undefined && { disableAskAI })}
+                      {...(conversation && { conversation })}
+                      highlightMessageId={matchedMessageId ?? null}
+                      inspectedTag={inspectedTag}
+                    />
+                  </MessageRenderBoundary>
                   <PendingSendStatus messageId={threadMessage.messageId} className='pl-10' />
                 </div>
                 {!enableCollapsing &&

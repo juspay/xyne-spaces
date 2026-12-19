@@ -1,6 +1,7 @@
 import { logger, Event as LogEvent } from '../../utils/logger';
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { AlertCircle, Bot } from '@xyne/icons';
 import {
   FlowContext,
   FlowContextValue,
@@ -8,6 +9,8 @@ import {
   type FlowMessageContext,
 } from './FlowContext';
 import { NodeRegistry } from './nodes/NodeRegistry';
+import { CardActions, CardFooter, CardHeader, CardShell } from './nodes/cardPrimitives';
+import { cn } from '../../utils/classNames';
 import type {
   FlowComponent,
   FlowState,
@@ -525,16 +528,15 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     return <div className='animate-pulse bg-muted h-32 rounded-lg' />;
   }
 
-  // A trailing row or button is the screen's action bar; anything else at the
-  // end is ordinary content and stays in the body.
   const components = validatedFlow.components;
-  const last = components.length > 0 ? components[components.length - 1] : undefined;
-  // A trailing `row` is only an action bar if it actually holds buttons. A row of
-  // two text columns at the end of a screen is content, and pulling it into the
-  // footer would put a divider above it and pin it for no reason.
-  const isActionBar =
-    last?.type === 'button' ||
-    (last?.type === 'row' && (last.children ?? []).some(child => child.type === 'button'));
+  const actionBarSize = countActionBarComponents(components);
+  const isActionBar = actionBarSize > 0;
+  const bodyComponents = components.slice(0, components.length - actionBarSize);
+  const actionBar = orderActionBar(components.slice(bodyComponents.length).filter(isVisible));
+  const showActionBar = actionBar.length > 0;
+  const isFormScreen =
+    Boolean(validatedFlow.title || isActionBar) &&
+    components.every(component => FORM_NODE_TYPES.has(component.type));
 
   const title = validatedFlow.title && (
     <h2 className={compact ? 'text-sm font-semibold' : 'text-base font-semibold'}>
@@ -557,7 +559,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         <div className='flow-ui-compact flex flex-col max-h-[70vh]'>
           <div ref={bodyRef} className='flex-1 min-h-0 overflow-y-auto flex flex-col gap-3'>
             {title}
-            {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
+            {bodyComponents.map(renderComponent)}
           </div>
 
           {hasMoreBelow && (
@@ -567,17 +569,43 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             </div>
           )}
 
-          {isActionBar && last && (
-            <div className='shrink-0 border-t border-border pt-3 mt-3'>{renderComponent(last)}</div>
+          {showActionBar && (
+            <div className='mt-3 flex shrink-0 border-t border-border pt-3'>
+              <CardActions>{actionBar.map(renderComponent)}</CardActions>
+            </div>
           )}
         </div>
       </FlowContext.Provider>
     );
   }
 
+  if (isFormScreen) {
+    return (
+      <FlowContext.Provider value={contextValue}>
+        <CardShell className='flow-ui-container'>
+          {validatedFlow.title && (
+            <CardHeader
+              className='px-4 py-2.5'
+              icon={components.some(isDangerText) ? <AlertCircle size={16} /> : <Bot size={16} />}
+              title={validatedFlow.title}
+            />
+          )}
+          <div className={cn('flex flex-col gap-3 px-4 pb-3', !validatedFlow.title && 'pt-3')}>
+            {bodyComponents.map(renderComponent)}
+          </div>
+          {showActionBar && (
+            <CardFooter>
+              <CardActions>{actionBar.map(renderComponent)}</CardActions>
+            </CardFooter>
+          )}
+        </CardShell>
+      </FlowContext.Provider>
+    );
+  }
+
   return (
     <FlowContext.Provider value={contextValue}>
-      <div className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'>
+      <div className='flow-ui-container flex w-full max-w-chat-card flex-col gap-4'>
         {title}
         {components.map(renderComponent)}
       </div>
@@ -586,6 +614,46 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+const FORM_NODE_TYPES = new Set([
+  'text',
+  'heading',
+  'button',
+  'input',
+  'textarea',
+  'dropdown',
+  'select',
+  'multiselect',
+  'row',
+  'column',
+  'card',
+  'divider',
+  'image',
+  'link',
+]);
+
+const isDangerText = (component: FlowComponent): boolean =>
+  component.type === 'text' &&
+  (component.props as { variant?: string } | undefined)?.variant === 'danger';
+
+const isPrimaryButton = (component: FlowComponent): boolean =>
+  component.type === 'button' &&
+  (component.props as { variant?: string } | undefined)?.variant === 'primary';
+
+function countActionBarComponents(components: FlowComponent[]): number {
+  const last = components[components.length - 1];
+  if (last?.type === 'row') {
+    return (last.children ?? []).some(child => child.type === 'button') ? 1 : 0;
+  }
+  let count = 0;
+  while (components[components.length - 1 - count]?.type === 'button') count += 1;
+  return count;
+}
+
+function orderActionBar(bar: FlowComponent[]): FlowComponent[] {
+  const items = bar.flatMap(item => (item.type === 'button' ? [item] : (item.children ?? [])));
+  return [...items.filter(item => !isPrimaryButton(item)), ...items.filter(isPrimaryButton)];
+}
 
 /**
  * Claw's refusal of a write that needed this browser's signature (or a connection delegation)

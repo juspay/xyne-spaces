@@ -8,13 +8,14 @@
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
-import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
+import { ingestSandboxPreviewSignals, recordThreadUploads } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
   type DeliveredDesignShare,
+  type DeliveredLiveArtifact,
 } from "../lib/delivered-artifacts.js";
 import { publishDesignShareMessage } from "../lib/design-share-message.js";
 import crypto from "node:crypto";
@@ -103,7 +104,7 @@ import {
   type ChainWorkflowEdge,
   type ChainWorkflowNode,
 } from "../lib/chain-workflow.js";
-import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
+import { persistBase64ChatAttachments, type Base64Attachment } from "../services/chatAttachmentService.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
@@ -1528,6 +1529,12 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     };
 
     const rootAttachmentRefs = toRootAttachmentRefs(payload.attachments);
+    void recordThreadUploads({
+      conversationId: payload.conversationId,
+      userId: targetUserId,
+      orgId: agent.orgId ?? null,
+      uploads: payload.attachments,
+    });
     // progressMessageId is assigned post-placeholder below; everything else is final here.
     const sessionContext: SessionContext = {
       mentionedUserId: eventType === "USER_MENTIONED" ? targetUserId : agent.spacesAppUserId,
@@ -3026,9 +3033,10 @@ async function forwardResult(
 async function persistCallbackAttachments(
   chatMessageId: string,
   uploaderUserId: string,
-  attachments: Array<{ fileName: string; mimeType: string; data: string }> | undefined,
+  attachments: Base64Attachment[] | undefined,
+  conversationId: string | null | undefined,
 ): Promise<Array<{ id: string; originalFilename: string; mimeType: string }>> {
-  return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments);
+  return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments, { conversationId });
 }
 
 /**
@@ -3045,7 +3053,9 @@ async function ingestDeliveredFiles(
   chatMessageId: string,
   created: Array<{ id: string; originalFilename: string; mimeType: string }>,
 ): Promise<DeliveredDesignShare> {
-  if (!ctx.conversationId || !runOwnerId || created.length === 0) return { designShareUrl: null, designShareId: null };
+  if (!ctx.conversationId || !runOwnerId || created.length === 0) {
+    return { designShareUrl: null, designShareId: null, liveArtifacts: [] };
+  }
   return recordDeliveredArtifacts({
     conversationId: ctx.conversationId,
     userId: runOwnerId,
@@ -3055,6 +3065,25 @@ async function ingestDeliveredFiles(
     attachments: created,
     allowDesignShare: ctx.responseMode === "conversation",
   });
+}
+
+const LIVE_ARTIFACT_WAIT_MS = 8000;
+
+async function liveArtifactsForPost(
+  pending: Promise<DeliveredLiveArtifact[]>,
+  postedFileNames: readonly string[],
+): Promise<DeliveredLiveArtifact[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<DeliveredLiveArtifact[]>((resolve) => {
+    timer = setTimeout(() => resolve([]), LIVE_ARTIFACT_WAIT_MS);
+  });
+  try {
+    const links = await Promise.race([pending, timeout]);
+    const posted = new Set(postedFileNames);
+    return links.filter((link) => posted.has(link.fileName));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function publishThreadArtifactShare(
@@ -3113,7 +3142,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     };
     /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
     llmCalls?: unknown;
-    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+    attachments?: Base64Attachment[];
     pendingResponses?: Array<{ responseId: string; message: string }>;
     // Set when the worker called the suggest-goal tool. claw-auth renders a
     // one-click button below the agent's reply so the user can promote the
@@ -3666,7 +3695,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         status: channelStatus === "completed" ? "completed" : "failed",
         ...(payload.reasoning ? { reasoning: payload.reasoning } : {}),
       })
-        .then((msg) => persistCallbackAttachments(msg.id, channelUserId, payload.attachments))
+        .then((msg) => persistCallbackAttachments(msg.id, channelUserId, payload.attachments, ctx.conversationId))
         .catch((e) => clog.warn(`[webhook/result] failed to save channel assistant ChatMessage session=${sessionId}: ${errMsg(e)}`));
     }
     // A silent run (an /experiment checker) records its result but never
@@ -4003,7 +4032,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         // run-stream (interactive chat) path persists them, but this branch
         // silently dropped them, so pipeline/automation runs never showed
         // their reports as attachments.
-        .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments) }))
+        .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments, ctx.conversationId) }))
         .then(async ({ msg, created }) => {
           const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created);
           await publishThreadArtifactShare(ctx, delivered);
@@ -4072,12 +4101,13 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     void clearSpacesAgentProgress(sessionId, ctx);
   }
 
+  let deliveredLiveArtifacts: Promise<DeliveredLiveArtifact[]> = Promise.resolve([]);
   // Persist the assistant response as a ChatMessage (transcript) — fire-and-forget
   if (resultWithCitations.trim() && ctx.conversationId && ctx.agentSlug && ctx.agentOrgId) {
     // Same chaining as the forward branch above — keeps the tree linear so a
     // follow-up in chat resumes THIS run's pi session instead of branching.
     const parentId = await chatMessageRepository.latestMessageId(ctx.conversationId, ctx.agentSlug).catch(() => null);
-    chatMessageRepository.create({
+    const delivered = chatMessageRepository.create({
       conversationId: ctx.conversationId,
       agentSlug: ctx.agentSlug,
       userId: runOwnerId,
@@ -4091,11 +4121,14 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // Same as the forward branch: keep agent-produced files on the
       // transcript row (Spaces gets them as posted files, but the claw chat
       // UI reads chat_attachments).
-      .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments) }))
-      .then(async ({ msg, created }) => {
-        const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created);
-        await publishThreadArtifactShare(ctx, delivered);
-      })
+      .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments, ctx.conversationId) }))
+      .then(({ msg, created }) => ingestDeliveredFiles(ctx, runOwnerId, msg.id, created));
+    deliveredLiveArtifacts = delivered.then(
+      (result) => result.liveArtifacts,
+      () => [],
+    );
+    void delivered
+      .then((result) => publishThreadArtifactShare(ctx, result))
       .catch((e) => log.warn("Failed to save assistant ChatMessage", { error: errMsg(e) }));
   }
 
@@ -5196,6 +5229,10 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       if (draftCardIsTheReply) {
         log.info(`Agent ${ctx.agentSlug}: reply dropped — the create-agent draft card carries it, thread ${ctx.conversationId}`);
       } else if (prepared.attachments.length > 0) {
+        const clawArtifacts = await liveArtifactsForPost(
+          deliveredLiveArtifacts,
+          prepared.attachments.map((att) => att.fileName),
+        );
         const form = new FormData();
         for (const att of prepared.attachments) {
           const buffer = Buffer.from(att.data, "base64");
@@ -5206,7 +5243,10 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         form.append("conversationId", ctx.conversationId);
         form.append("userId", ctx.spacesAppUserId);
         form.append("markdownText", prepared.text);
-        form.append("metadata", JSON.stringify(convMetadata));
+        form.append(
+          "metadata",
+          JSON.stringify(clawArtifacts.length > 0 ? { ...convMetadata, clawArtifacts } : convMetadata),
+        );
         try {
           await spacesAppFetchMultipart("/files/filesUpload", form, token);
           log.info(

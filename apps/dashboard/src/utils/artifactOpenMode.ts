@@ -1,97 +1,54 @@
 import { useSyncExternalStore } from 'react';
 import { isElectronApp } from './electronApp';
-
-export type ArtifactOpenMode = 'dialog' | 'side-panel';
-
-const ARTIFACT_OPEN_MODE_KEY = 'xyne:artifact-open-mode';
+import { isScriptUrl } from './safeUrl';
 
 const listeners = new Set<() => void>();
-let panelHostCount = 0;
 
 const notify = (): void => {
   listeners.forEach(listener => listener());
 };
 
-const readStoredMode = (): ArtifactOpenMode => {
-  try {
-    return localStorage.getItem(ARTIFACT_OPEN_MODE_KEY) === 'side-panel' ? 'side-panel' : 'dialog';
-  } catch {
-    return 'dialog';
-  }
-};
+const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"]';
 
-export const artifactOpenModeIsRelevant = (): boolean => isElectronApp();
+export const modalIsOpen = (): boolean =>
+  document.body.style.pointerEvents === 'none' || document.querySelector(MODAL_SELECTOR) !== null;
 
-export const getArtifactOpenMode = (): ArtifactOpenMode =>
-  artifactOpenModeIsRelevant() ? readStoredMode() : 'dialog';
+type ArtifactLinkOpener = (url: string) => boolean;
 
-export const setArtifactOpenMode = (mode: ArtifactOpenMode): void => {
-  try {
-    localStorage.setItem(ARTIFACT_OPEN_MODE_KEY, mode);
-  } catch {
-    return;
-  }
-  notify();
-};
+const artifactLinkOpeners: ArtifactLinkOpener[] = [];
 
-export const registerArtifactPanelHost = (): (() => void) => {
-  panelHostCount += 1;
+const getArtifactPanelHostAvailable = (): boolean =>
+  isElectronApp() && artifactLinkOpeners.length > 0;
+
+export const registerArtifactLinkOpener = (opener: ArtifactLinkOpener): (() => void) => {
+  artifactLinkOpeners.push(opener);
   notify();
   return (): void => {
-    panelHostCount -= 1;
+    const index = artifactLinkOpeners.lastIndexOf(opener);
+    if (index === -1) return;
+    artifactLinkOpeners.splice(index, 1);
     notify();
   };
 };
 
-const getArtifactPanelHostAvailable = (): boolean =>
-  artifactOpenModeIsRelevant() && panelHostCount > 0;
-
-export const getEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
-  getArtifactPanelHostAvailable() ? readStoredMode() : 'dialog';
-
-const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"]';
-
-const modalIsOpen = (): boolean =>
-  document.body.style.pointerEvents === 'none' || document.querySelector(MODAL_SELECTOR) !== null;
-
-export const artifactPanelCanOpen = (): boolean =>
-  getEffectiveArtifactOpenMode() === 'side-panel' && !modalIsOpen();
-
-type ArtifactLinkOpener = (url: string) => void;
-
-let artifactLinkOpener: ArtifactLinkOpener | null = null;
-
-export const setArtifactLinkOpener = (opener: ArtifactLinkOpener | null): void => {
-  artifactLinkOpener = opener;
-};
-
 export const artifactPanelCanTakeLinks = (): boolean =>
-  artifactLinkOpener !== null && getArtifactPanelHostAvailable() && !modalIsOpen();
-
-export const artifactPanelTakesLinks = (): boolean =>
-  artifactPanelCanTakeLinks() && getEffectiveArtifactOpenMode() === 'side-panel';
+  getArtifactPanelHostAvailable() && !modalIsOpen();
 
 export const openUrlInArtifactPanel = (url: string): boolean => {
-  const opener = artifactLinkOpener;
-  if (!opener || !artifactPanelCanTakeLinks()) return false;
-  opener(url);
-  return true;
+  if (isScriptUrl(url)) return true;
+  if (!artifactPanelCanTakeLinks()) return false;
+  for (let index = artifactLinkOpeners.length - 1; index >= 0; index -= 1) {
+    if (artifactLinkOpeners[index]?.(url)) return true;
+  }
+  return false;
 };
 
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
-  const onStorage = (event: StorageEvent): void => {
-    if (event.key === ARTIFACT_OPEN_MODE_KEY) listener();
-  };
-  window.addEventListener('storage', onStorage);
   return (): void => {
     listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
   };
 };
-
-export const useArtifactOpenMode = (): ArtifactOpenMode =>
-  useSyncExternalStore(subscribe, getArtifactOpenMode);
 
 export const useArtifactPanelHostAvailable = (): boolean =>
   useSyncExternalStore(subscribe, getArtifactPanelHostAvailable);

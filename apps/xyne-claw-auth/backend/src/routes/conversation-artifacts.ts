@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
-import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
+import { getRequesterAliases, spacesUserIdOf } from "../middleware/pin-user-id-param.js";
 import {
   findArtifactsByRef,
   getConversationArtifact,
@@ -13,6 +13,7 @@ import {
   toOpenRef,
   updateConversationArtifact,
 } from "../lib/conversation-artifacts.js";
+import { readPanelCommands, readThreadPreference } from "../lib/panel-focus.js";
 
 const log = createLogger("conversation-artifacts-routes");
 
@@ -20,15 +21,68 @@ export const conversationArtifactsRouter = Router();
 
 type ArtifactRow = Awaited<ReturnType<typeof getConversationArtifact>>;
 
-function serialize(artifact: NonNullable<ArtifactRow>): Record<string, unknown> {
-  return { ...artifact, openRef: toOpenRef(artifact) };
+export interface ArtifactAppRef {
+  appId: string;
+  versionId: string | null;
+  title: string | null;
 }
 
-// Spaces' ACL keys membership by the Spaces id; requireAuth only stamps it when
-// it differs from the Claw id, so fall back to that (as run-stream does).
-function spacesUserIdOf(req: Request): string | undefined {
-  const value = req.headers["x-spaces-user-id"];
-  return (typeof value === "string" && value.trim()) || getRequesterId(req) || undefined;
+export interface ClawFileDetails {
+  app: ArtifactAppRef | null;
+  mimeType: string;
+  size: number;
+  hasThumbnail: boolean;
+}
+
+function serialize(artifact: NonNullable<ArtifactRow>, file?: ClawFileDetails): Record<string, unknown> {
+  if (!file) return { ...artifact, openRef: toOpenRef(artifact) };
+  return {
+    ...artifact,
+    openRef: toOpenRef(artifact),
+    mimeType: file.mimeType,
+    size: file.size,
+    hasThumbnail: file.hasThumbnail,
+    ...(file.app ? { app: file.app } : {}),
+  };
+}
+
+function stringField(source: Record<string, unknown>, key: string): string | null {
+  const value = source[key];
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+export function appRefOf(metadata: unknown): ArtifactAppRef | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const manifest = (metadata as Record<string, unknown>)["reactArtifact"];
+  if (!manifest || typeof manifest !== "object") return null;
+  const fields = manifest as Record<string, unknown>;
+  const appId = stringField(fields, "appId");
+  if (!appId) return null;
+  return { appId, versionId: stringField(fields, "versionId"), title: stringField(fields, "title") };
+}
+
+function isClawFile(row: NonNullable<ArtifactRow>): boolean {
+  return (row.kind === "FILE" || row.kind === "UPLOAD") && row.refService === "CLAW";
+}
+
+async function clawFileDetails(rows: ReadonlyArray<NonNullable<ArtifactRow>>): Promise<Map<string, ClawFileDetails>> {
+  const attachmentIds = rows.filter(isClawFile).map((row) => row.refId);
+  if (attachmentIds.length === 0) return new Map();
+  const attachments = await prisma.chatAttachment.findMany({
+    where: { id: { in: attachmentIds } },
+    select: { id: true, metadata: true, mimeType: true, size: true, thumbnailUrl: true },
+  });
+  return new Map(
+    attachments.map((attachment) => [
+      attachment.id,
+      {
+        app: appRefOf(attachment.metadata),
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+        hasThumbnail: Boolean(attachment.thumbnailUrl),
+      },
+    ]),
+  );
 }
 
 // Artifact rows and conversation chat rows may be keyed by EITHER verified id
@@ -58,8 +112,26 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
       res.status(400).json({ success: false, error: "conversationId is required" });
       return;
     }
-    const rows = await listConversationArtifacts(conversationId, getRequesterAliases(req), spacesUserIdOf(req));
-    res.json({ success: true, artifacts: rows.map(serialize) });
+    const requesterAliases = getRequesterAliases(req);
+    const canReadThread = await canReadConversation(conversationId, [...requesterAliases], spacesUserIdOf(req));
+    const rows = await listConversationArtifacts(conversationId, requesterAliases, canReadThread);
+    const [files, commands, preference] = await Promise.all([
+      clawFileDetails(rows).catch((err: unknown) => {
+        log.warn("file details lookup failed", err);
+        return new Map<string, ClawFileDetails>();
+      }),
+      canReadThread ? readPanelCommands(conversationId).catch(() => []) : [],
+      canReadThread ? readThreadPreference(conversationId).catch(() => null) : null,
+    ]);
+    const visibleCommands = commands.filter(
+      (command) => !("artifactId" in command) || rows.some((row) => row.id === command.artifactId),
+    );
+    res.json({
+      success: true,
+      artifacts: rows.map((row) => serialize(row, isClawFile(row) ? files.get(row.refId) : undefined)),
+      ...(visibleCommands.length > 0 ? { commands: visibleCommands } : {}),
+      ...(preference ? { preference } : {}),
+    });
   } catch (err) {
     log.error("list failed", err);
     res.status(500).json({ success: false, error: "Failed to list conversation artifacts" });

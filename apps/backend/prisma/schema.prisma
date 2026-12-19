@@ -1096,6 +1096,7 @@ model UserPreference {
   enterSendsMessage        Boolean  @default(true) // true: Enter sends, false: Shift+Enter sends
   allowThreadBroadcastMentions Boolean @default(false) // Allow @channel/@here in thread replies
   showThreadTags           Boolean  @default(false) // Render thread classification chips in chat; opt-in
+  showChannelAgentThreads  Boolean  @default(true)
   recordingDefaultSummaryTemplateId String? // Recording summaries: used instead of the LLM pick ('default' = code-backed default; null = auto-pick)
   meetTranscripts          Boolean? // Google Meet's own transcript for meetings I organise: turned on and fetched by Xyne (null/false = off)
 
@@ -2328,6 +2329,7 @@ model Conversation {
   channelConnectId   String?     // Slack Connect: channel channelConnectId, stamped on insert
   parentMessageId   String?  // Parent message that this conversation is replying to (no FK constraint)
   lastActivityAt    DateTime @default(now())
+  lastAgentActivityAt DateTime?
   replyCount        Int      @default(0)
   pinned            Boolean  @default(false)
   ticketId          String?  // Direct reference to ticket (no FK constraint)
@@ -2341,6 +2343,7 @@ model Conversation {
   doNotPostToChannel Boolean?
   createdAt         DateTime @default(now())
   threadType        String?
+  title             String?
 
   // Relations
   channel         Channel                  @relation(fields: [channelId], references: [id])

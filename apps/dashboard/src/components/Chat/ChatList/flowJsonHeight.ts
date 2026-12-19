@@ -7,7 +7,7 @@
  * a run of cards are short by hundreds of px and deep-link scrolls land off target.
  *
  * Mirrors the inline (non-compact) FlowRenderer layout:
- *   container  flex-col gap-4, max-w-2xl (672px), wrapped in mt-1.5
+ *   container  flex-col gap-4, max-w-chat-card (640px), wrapped in mt-1.5
  *   column     flex-col gap-2 (+ inline style padding)
  *   row        flex-row gap-3, as tall as its tallest child, width split evenly
  *   card       p-4 + 1px border
@@ -26,7 +26,7 @@ const CONTAINER_GAP = 16; // FlowRenderer: gap-4 between top-level components
 const COLUMN_GAP = 8; // ColumnNode: gap-2
 const ROW_GAP_PX = 12; // RowNode: gap-3
 const CARD_CHROME = 16 + 16 + 1 + 1; // CardNode: p-4 top + bottom, 1px border top + bottom
-const CONTAINER_WIDTH_DESKTOP = 672; // FlowRenderer: max-w-2xl
+const CONTAINER_WIDTH_DESKTOP = 640; // FlowRenderer: max-w-chat-card
 const CONTAINER_WIDTH_MOBILE = 320; // estimate: phone width minus message padding
 
 // Text (TextNode): Tailwind font size × leading-relaxed (1.625), which overrides the
@@ -107,17 +107,17 @@ const UNREGISTERED_FALLBACK = 4 + 1 + 8 + 16 + 8 + 1 + 4;
 // the last body row drops its border (last:border-0).
 const TABLE_MARGIN = 4 + 4;
 const TABLE_ROW_HEIGHT = 6 + 20 + 6 + 1;
+const TABLE_CARD_CHROME = 1 + 1 + (10 + 24 + 10) + 1;
 
 // TextNode codeBlock: <pre> my-1 + py-2, lines at the text's leading-relaxed height.
 const CODE_BLOCK_CHROME = 4 + 4 + 8 + 8;
 
-// CodeNode: 1px border × 2 + header (py-3 + 20px icon-button row) + 1px divider;
-// body is @pierre/diffs inside max-h-[420px]: `line-height: var(--diffs-line-height,
-// 20px)` and `padding-block: var(--diffs-gap-fallback)` = 8px (neither overridden).
-const CODE_NODE_CHROME = 1 + 1 + (12 + 20 + 12) + 1;
-const CODE_NODE_BODY_MAX = 420;
+const CODE_NODE_CHROME = 1 + 1 + (10 + 24 + 10) + 1;
 const CODE_NODE_LINE = 20;
 const CODE_NODE_BODY_PADDING = 8 + 8;
+const CODE_NODE_COLLAPSED_LINES = 12;
+const CODE_NODE_BODY_COLLAPSED = 256;
+const CODE_NODE_FOLD_TOGGLE = 1 + 6 + 16 + 6;
 
 // ImageNode: its props.height when given; otherwise the image's own size, unknown
 // until it loads.
@@ -243,15 +243,20 @@ function nodeHeight(node: FlowComponent, widthPx: number): number {
     case 'table': {
       const bodyRows = Array.isArray(props['rows']) ? props['rows'].length : 3;
       // header row + body rows, minus the last row's removed border
-      return TABLE_MARGIN + (bodyRows + 1) * TABLE_ROW_HEIGHT - (bodyRows > 0 ? 1 : 0);
+      return (
+        TABLE_MARGIN +
+        TABLE_CARD_CHROME +
+        (bodyRows + 1) * TABLE_ROW_HEIGHT -
+        (bodyRows > 0 ? 1 : 0)
+      );
     }
     case 'code': {
       const code = typeof props['code'] === 'string' ? props['code'] : '';
-      const body = Math.min(
-        Math.max(1, code.split('\n').length) * CODE_NODE_LINE + CODE_NODE_BODY_PADDING,
-        CODE_NODE_BODY_MAX,
-      );
-      return CODE_NODE_CHROME + body;
+      const lines = Math.max(1, code.replace(/\n+$/, '').split('\n').length);
+      if (lines > CODE_NODE_COLLAPSED_LINES) {
+        return CODE_NODE_CHROME + CODE_NODE_BODY_COLLAPSED + CODE_NODE_FOLD_TOGGLE;
+      }
+      return CODE_NODE_CHROME + lines * CODE_NODE_LINE + CODE_NODE_BODY_PADDING;
     }
     case 'column':
       return stackHeight(children, innerWidth, COLUMN_GAP) + padY;

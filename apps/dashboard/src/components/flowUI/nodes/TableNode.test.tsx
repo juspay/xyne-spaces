@@ -19,8 +19,15 @@ vi.mock('../../../utils/emojiLookup', () => ({
   preloadEmojiData: () => {},
 }));
 vi.mock('../../../utils/emojiSearch', () => ({ unifiedToNative: () => '' }));
+vi.mock('./WidgetPreview', async () => {
+  const { createContext } = await vi.importActual<typeof import('react')>('react');
+  return { InsideWidgetPreviewContext: createContext(false), WidgetPreview: () => null };
+});
+vi.mock('../../../hooks/useCopyButton', () => ({
+  useCopyButton: () => ({ copied: false, copy: () => {} }),
+}));
 
-import { TableNode } from './TableNode';
+import { TableNode, tableAsText } from './TableNode';
 import { TextNode } from './TextNode';
 
 describe('TableNode cell numbering', () => {
@@ -62,5 +69,17 @@ describe('TextNode ordered lists', () => {
     );
     expect(html).toContain('<ol class=');
     expect(html).not.toContain('start=');
+  });
+});
+
+describe('tableAsText', () => {
+  it('joins cells with tabs and rows with new lines so it pastes into a sheet', () => {
+    expect(
+      tableAsText([
+        ['Sprint', 'Owner'],
+        ['W49', 'Siraj\tS.'],
+        ['W50', 'Aryan\nP.'],
+      ]),
+    ).toBe('Sprint\tOwner\nW49\tSiraj S.\nW50\tAryan P.');
   });
 });

@@ -1,29 +1,24 @@
 import React, { useContext, useState } from 'react';
 import { File } from '@pierre/diffs/react';
-import { Code, CopyCopied, CopyDefault, MaximizeFourArrow } from '@xyne/icons';
+import { Code, CopyCopied, CopyDefault } from '@xyne/icons';
 import type { CodeProps, FlowComponent } from '@xyne/shared';
 import { useCopyButton } from '../../../hooks/useCopyButton';
 import { useFlow } from '../FlowContext';
-import { useDiffsTheme } from './useDiffsTheme';
+import { CARD_ICON_BUTTON, CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
+import { cn } from '../../../utils/classNames';
+import { DIFFS_TYPOGRAPHY, useDiffsTheme } from './useDiffsTheme';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { expandIntoPanel } from './panelExpand';
 
-export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNode }> = ({
-  node,
+const COLLAPSED_LINES = 12;
+
+const CodeFileView: React.FC<{ code: string; language?: string | undefined }> = ({
+  code,
+  language,
 }) => {
-  const props = node.props as CodeProps | undefined;
-  const { copied, copy } = useCopyButton();
   const themeOptions = useDiffsTheme();
-  const { conversationId } = useFlow();
-  // A copy of this card lives inside its own widget-preview thread panel; hide the
-  // Maximize there so it can't open a nested preview.
-  const insidePreview = useContext(InsideWidgetPreviewContext);
-  const [expanded, setExpanded] = useState(false);
-
-  if (!props?.code) return null;
-  const { code, language } = props;
-
-  const fileView = (
+  return (
     <ArtifactRenderBoundary fallbackText={code}>
       <File
         file={{ name: 'snippet', contents: code, ...(language ? { lang: language } : {}) }}
@@ -37,29 +32,53 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
       />
     </ArtifactRenderBoundary>
   );
+};
+
+export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNode }> = ({
+  node,
+}) => {
+  const props = node.props as CodeProps | undefined;
+  const { copied, copy } = useCopyButton();
+  const flow = useFlow();
+  const { conversationId } = flow;
+  // A copy of this card lives inside its own widget-preview thread panel; hide the
+  // Maximize there so it can't open a nested preview.
+  const insidePreview = useContext(InsideWidgetPreviewContext);
+  const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  if (!props?.code) return null;
+  const { code, language } = props;
+  const lineCount = code.replace(/\n+$/, '').split('\n').length;
+  const foldable = lineCount > COLLAPSED_LINES;
+
+  const fileView = <CodeFileView code={code} language={language} />;
+  const previewTitle = language ? `${language} snippet` : 'Code snippet';
+  const previewBody = (
+    <div className={cn('overflow-auto rounded-xl border border-border', DIFFS_TYPOGRAPHY)}>
+      <CodeFileView code={code} language={language} />
+    </div>
+  );
+  const expand = (): void =>
+    expandIntoPanel(
+      flow,
+      { nodeId: node.id, kind: 'code', title: previewTitle, render: () => previewBody },
+      () => setExpanded(true),
+    );
 
   return (
-    <section
-      className='flow-artifact-wide flex w-full flex-col overflow-hidden rounded-xl border border-border bg-muted/40'
-      style={node.style}
-    >
-      <div className='flex items-center justify-between gap-2 px-4 py-3'>
-        <div className='flex items-center gap-2'>
-          <Code size={16} aria-label='Code' className='shrink-0 text-muted-foreground' />
-          {language && (
-            <span className='flex h-[18px] items-center'>
-              <span className='rounded bg-muted px-1 py-px text-xs font-semibold leading-[18px] tracking-[0.2px] text-muted-foreground'>
-                {language}
-              </span>
-            </span>
-          )}
-        </div>
-        <div className='flex shrink-0 items-center gap-2'>
+    <CardShell style={node.style}>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<Code size={16} aria-label='Code' />}
+        title='Code'
+        meta={language}
+        actions={
           <button
             type='button'
             onClick={() => copy(code)}
             aria-label={copied ? 'Copied' : 'Copy code'}
-            className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+            className={CARD_ICON_BUTTON}
             data-track-category='CODE_ARTIFACT'
             data-track-name='COPY_CODE'
           >
@@ -69,39 +88,43 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
               <CopyDefault size={16} className='shrink-0' />
             )}
           </button>
-          {!insidePreview && (
-            <button
-              type='button'
-              onClick={() => setExpanded(true)}
-              aria-label='Expand code'
-              className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-              data-track-category='CODE_ARTIFACT'
-              data-track-name='EXPAND_CODE'
-            >
-              <MaximizeFourArrow size={16} className='shrink-0' />
-            </button>
-          )}
-        </div>
-      </div>
+        }
+        onExpand={insidePreview ? undefined : expand}
+        expandAriaLabel='Expand code'
+        trackCategory='CODE_ARTIFACT'
+        trackName='EXPAND_CODE'
+      />
 
-      <div className='max-h-[420px] overflow-auto border-t border-border text-xs [--diffs-gap-inline:16px]'>
+      <div
+        className={cn(
+          'border-t border-border',
+          DIFFS_TYPOGRAPHY,
+          foldable && !showAll ? 'max-h-[256px] overflow-hidden' : 'max-h-[560px] overflow-auto',
+        )}
+      >
         {fileView}
       </div>
+      {foldable && (
+        <CardFoldToggle
+          expanded={showAll}
+          onToggle={() => setShowAll(open => !open)}
+          collapsedLabel={`Show all ${lineCount} lines`}
+          trackCategory='CODE_ARTIFACT'
+        />
+      )}
 
       <WidgetPreview
         open={expanded}
         onOpenChange={setExpanded}
         idPrefix='code-preview'
         label='Code'
-        title={language ? `${language} snippet` : 'Code snippet'}
+        title={previewTitle}
         description='Code snippet'
         conversationId={conversationId ?? undefined}
         tracking={{ category: 'CODE_ARTIFACT', closeName: 'CLOSE_CODE_PREVIEW' }}
       >
-        <div className='overflow-auto rounded-xl border border-border text-xs [--diffs-gap-inline:16px]'>
-          {fileView}
-        </div>
+        {previewBody}
       </WidgetPreview>
-    </section>
+    </CardShell>
   );
 };

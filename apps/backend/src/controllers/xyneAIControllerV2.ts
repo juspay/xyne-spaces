@@ -32,6 +32,7 @@ import {
   approveClawAction,
   ClawActionRefusedError,
   downloadClawAttachment,
+  fetchClawAttachmentThumbnail,
   listAccessibleClawAgents,
   listClawAgentModels,
   warmClawAgent,
@@ -1630,6 +1631,27 @@ export class XyneAIControllerV2 {
         error: error instanceof Error ? error.message : 'Unknown error occurred',
       });
     }
+  });
+
+  attachmentThumbnail = controller(api.xyneAi.attachmentThumbnail, async (input, reply) => {
+    const userId = input.user?.id;
+    if (!userId) {
+      throw new ContractError(401, { error: 'Authentication required' });
+    }
+
+    let thumbnail: Awaited<ReturnType<typeof fetchClawAttachmentThumbnail>>;
+    try {
+      thumbnail = await fetchClawAttachmentThumbnail({ headers: input.headers, userId }, input.params.attachmentId);
+    } catch (error) {
+      logger.error('Error in attachment thumbnail:', error);
+      throw new ContractError(502, { success: false, error: 'Thumbnail unavailable' });
+    }
+    if (!thumbnail) {
+      throw new ContractError(404, { success: false, error: 'No thumbnail' });
+    }
+    reply.header('Content-Type', thumbnail.contentType);
+    reply.header('Cache-Control', 'private, max-age=86400');
+    return file(thumbnail.buffer);
   });
 
   /**

@@ -46,7 +46,6 @@ import {
 } from '../../BarCustomize';
 import { ChannelTabsMenu } from './ChannelTabsMenu';
 import { Button } from '../../ui/Button';
-import { ArtifactPanelToggle } from '../../ArtifactPanel/ArtifactPanelToggle';
 import { CallTriggerModal } from '../../Call/CallTriggerModal/CallTriggerModal';
 import { getTargetUserIdForCall } from './ConversationHeader.utils';
 import { useUser } from '../../../hooks/useUsers';
@@ -656,7 +655,6 @@ const ConversationHeader = ({
                 disabled={channel.isArchived}
                 trackSource='chat_header'
               />
-              <ArtifactPanelToggle className={actionIconClass} />
               {!isCompact && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>

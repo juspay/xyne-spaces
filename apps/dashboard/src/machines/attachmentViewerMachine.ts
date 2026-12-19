@@ -1,3 +1,4 @@
+import type { LiveArtifactLink } from '../utils/clawLiveArtifacts';
 import {
   createMachine,
   createActor,
@@ -24,6 +25,9 @@ export interface AttachmentRef {
   initialPage?: number;
   autoPlay?: boolean;
   thumbnailUrl?: string | null;
+
+  sharedByAgent?: boolean;
+  liveArtifact?: LiveArtifactLink;
 
   // Thread context
   conversationId?: string;
@@ -345,32 +349,46 @@ export const attachmentViewerMachine = createMachine(
 );
 
 export interface AttachmentOpenRouter {
-  accepts: () => boolean;
+  accepts: (attachments: readonly AttachmentRef[], startIndex: number) => boolean;
   open: (attachments: AttachmentRef[], startIndex: number) => void;
 }
 
-let attachmentOpenRouter: AttachmentOpenRouter | null = null;
+const attachmentOpenRouters: AttachmentOpenRouter[] = [];
 
-export const setAttachmentOpenRouter = (router: AttachmentOpenRouter | null): void => {
-  attachmentOpenRouter = router;
+export const registerAttachmentOpenRouter = (router: AttachmentOpenRouter): (() => void) => {
+  attachmentOpenRouters.push(router);
+  return (): void => {
+    const index = attachmentOpenRouters.lastIndexOf(router);
+    if (index !== -1) attachmentOpenRouters.splice(index, 1);
+  };
+};
+
+const routerFor = (
+  attachments: readonly AttachmentRef[],
+  startIndex: number,
+): AttachmentOpenRouter | null => {
+  for (let index = attachmentOpenRouters.length - 1; index >= 0; index -= 1) {
+    const router = attachmentOpenRouters[index];
+    if (router?.accepts(attachments, startIndex)) return router;
+  }
+  return null;
 };
 
 export const attachmentViewerActor = createActor(
   attachmentViewerMachine.provide({
     guards: {
-      isOpenRoutedElsewhere: () => attachmentOpenRouter?.accepts() ?? false,
+      isOpenRoutedElsewhere: ({ event }) =>
+        event.type === 'OPEN' && routerFor(event.attachments, event.startIndex ?? 0) !== null,
     },
     actions: {
       routeOpenElsewhere: ({ event }) => {
         if (event.type !== 'OPEN') return;
-        attachmentOpenRouter?.open(event.attachments, event.startIndex ?? 0);
+        const startIndex = event.startIndex ?? 0;
+        routerFor(event.attachments, startIndex)?.open(event.attachments, startIndex);
       },
     },
   }),
 ).start();
-
-export const createAttachmentViewer = (): AttachmentViewerRef =>
-  createActor(attachmentViewerMachine).start();
 
 export type AttachmentViewerRef = ActorRefFrom<typeof attachmentViewerMachine>;
 

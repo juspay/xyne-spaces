@@ -27,9 +27,8 @@ import { useQuery } from '../../../hooks/useQuery';
 import UserAvatar from '../../UserAvatar/UserAvatar';
 import { UserHoverWrapper } from '../UserMentionPopover/UserMentionPopover';
 import MessageAttachment from '../../Chat/MessageAttachment/MessageAttachment';
-import { FilePill, HtmlPreviewCard } from '../files';
-import { InlineCsvFile } from '../../Chat/MessageAttachment/InlineCsvFile';
-import { isCsvFile } from '../../Chat/MessageAttachment/csvPreview';
+import { FilePill } from '../files';
+import { AudioAttachmentCard } from '../files/AudioAttachmentCard';
 import { useReactions } from '../../../hooks/useReaction';
 import { MessageBubbleProps } from './MessageBubble.types';
 import { useAuth } from '../../../hooks/useAuth';
@@ -59,7 +58,11 @@ import { BotBubble } from '../../Chat/BotBubble';
 import { LinkPreview } from '../../Chat/LinkPreview/LinkPreview';
 import { InternalMessagePreview } from '../../Chat/LinkPreview/InternalMessagePreview';
 import { CallLinkPreview } from '../../Chat/LinkPreview/CallLinkPreview';
-import { CallLinkCaption, isCallLinkOnlyMessage } from '../../Chat/LinkPreview/CallLinkCaption';
+import {
+  CallLinkCaption,
+  getMessagePlainText,
+  isLinkOnlyMessage,
+} from '../../Chat/LinkPreview/CallLinkCaption';
 import { getEmojiFontSizeClass } from '../../../utils/emojiUtils';
 import { RenderMessageWithHTML } from '../../Chat/RenderMessageWithHTML/RenderMessageWithHTML';
 import { createMarkdownComponents } from '../../../utils/markdownComponents';
@@ -82,6 +85,7 @@ import { MessageHeader } from './MessageHeader';
 import { RunOriginChip } from './RunOriginChip';
 import { PhoneDefault } from '@xyne/icons';
 import { downloadAttachment } from '../../Chat/MessageAttachment/utils';
+import { getVideoRowLayout } from '../../Chat/MessageAttachment/videoRowLayout';
 import { PendingIcon } from '../../../assets/icons/PendingIcon';
 import { useIsCallActive } from '../../../hooks/useCalls';
 import { useUsers, useUser } from '../../../hooks/useUsers';
@@ -110,10 +114,10 @@ import MobileReactionDrawer from './MobileReactionDrawer';
 import { MobileAttachmentsGrid } from './MobileAttachmentsGrid';
 import AddReactionDrawerMobile from '../../Chat/AddReactionDrawerMobile/AddReactionDrawerMobile';
 import { AttachmentRef, attachmentViewerActor } from '../../../machines/attachmentViewerMachine';
+import { liveArtifactsByFileName, type LiveArtifactLink } from '../../../utils/clawLiveArtifacts';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { toast } from 'sonner';
-import { isPreviewableDocument } from '../../../services/documentThumbnailService';
 import { ChannelEmailCard } from './ChannelEmailCard';
 import { AudioPlayer } from '../AudioPlayer/AudioPlayer';
 import { recordingService } from '../../../services/Recording/recordingService';
@@ -136,33 +140,23 @@ interface AttachmentsBlockProps {
   replyCount?: number;
   allThreadAttachments?: AttachmentRef[];
   parentMessage?: AttachmentRef['parentMessage'];
+  sharedByAgent?: boolean;
+  liveArtifacts?: ReadonlyMap<string, LiveArtifactLink>;
 }
 
-const FILE_PILL_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))';
-
-/**
- * Check if attachment has a document thumbnail (PDF with preview)
- */
-const hasDocumentThumbnail = (attachment: AttachmentType): boolean => {
-  return isPreviewableDocument(attachment.mimetype) && !!attachment.thumbnailUrl;
-};
-
-// HTML gets its own card that renders a glimpse of the document. `mimetype` is
-// derived from the OS extension map at upload time and is not guaranteed, so
-// the filename is checked too.
-const isHtmlAttachment = (attachment: AttachmentType): boolean => {
-  return attachment.mimetype === 'text/html' || /\.html?$/i.test(attachment.originalFilename);
-};
+const FILE_CHIP_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(200px, 100%), 1fr))';
 
 /**
  * AttachmentsBlock renders message attachments with expand/collapse functionality.
- * Videos are rendered in separate rows first, then other attachments.
- * Non-image/video files without thumbnails use FilePill component.
+ * Videos are rendered in separate rows first, then images, then every other file as a FilePill chip.
  *
  * @param attachments - Array of attachment objects
  * @param isMobile - Whether the view is mobile
  * @param className - Optional wrapper class name
  */
+const LEAD_GAP =
+  '[&>:first-child:not(.jp-message-html,.expandable-message):not(:has(>.jp-message-html:first-child))]:mt-1.5';
+
 const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   attachments,
   isMobile,
@@ -172,6 +166,8 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   replyCount,
   allThreadAttachments,
   parentMessage,
+  sharedByAgent = false,
+  liveArtifacts,
 }) => {
   const zero = useZero();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -197,46 +193,40 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
 
   // Separate active attachments by type
   const videoAttachments = activeAttachments.filter(a => a.mimetype.startsWith('video/'));
+  const videoRow = getVideoRowLayout(videoAttachments);
   const imageAttachments = activeAttachments.filter(a => a.mimetype.startsWith('image/'));
-
-  // HTML renders its own preview card, so it is pulled out before the pill
-  // split below — otherwise it would count as a non-previewable file and demote
-  // every sibling attachment to a pill.
-  const htmlAttachments = activeAttachments.filter(a => isHtmlAttachment(a));
-
-  const csvAttachments = isMobile
+  const audioAttachments = isMobile
     ? []
-    : activeAttachments.filter(a => isCsvFile(a.mimetype, a.originalFilename));
-  const isInlineCsv = (a: AttachmentType): boolean => csvAttachments.includes(a);
-
-  // Files - separate into those with thumbnails (PDFs, Office docs) and those without
+    : activeAttachments.filter(a => a.mimetype.startsWith('audio/'));
   const fileAttachments = activeAttachments.filter(
     a =>
       !a.mimetype.startsWith('image/') &&
       !a.mimetype.startsWith('video/') &&
-      !isHtmlAttachment(a) &&
-      !isInlineCsv(a),
+      !(audioAttachments.length > 0 && a.mimetype.startsWith('audio/')),
   );
-
-  const previewableFiles = fileAttachments.filter(a => hasDocumentThumbnail(a));
-  const nonPreviewableFiles = fileAttachments.filter(a => !hasDocumentThumbnail(a));
-
-  // Check if we need to use FilePill for all files (mixed types)
-  const useFilePillForAllFiles = nonPreviewableFiles.length > 0 || fileAttachments.length > 1;
+  const startsWithMedia = videoAttachments.length > 0 || imageAttachments.length > 0;
+  const showHeader =
+    activeAttachments.length > 1 ||
+    (activeAttachments.length === 1 && fileAttachments.length === 0);
 
   const handleFileClick = (attachment: AttachmentType) => {
     // Build attachment refs for the viewer (same order as rendered)
-    const allRefs: AttachmentRef[] = orderedAttachments.map(att => ({
-      attachmentId: att.id,
-      fileName: att.originalFilename,
-      fileUrl: `/attachments/${att.id}/download`,
-      mimeType: att.mimetype,
-      fileSize: att.size,
-      thumbnailUrl: att.thumbnailUrl,
-      ...(conversationId && { conversationId }),
-      ...(channelId && { channelId }),
-      ...(replyCount !== undefined && { replyCount }),
-    }));
+    const allRefs: AttachmentRef[] = orderedAttachments.map(att => {
+      const liveArtifact = sharedByAgent ? liveArtifacts?.get(att.originalFilename) : undefined;
+      return {
+        attachmentId: att.id,
+        fileName: att.originalFilename,
+        fileUrl: `/attachments/${att.id}/download`,
+        mimeType: att.mimetype,
+        fileSize: att.size,
+        thumbnailUrl: att.thumbnailUrl,
+        ...(sharedByAgent && { sharedByAgent }),
+        ...(liveArtifact && { liveArtifact }),
+        ...(conversationId && { conversationId }),
+        ...(channelId && { channelId }),
+        ...(replyCount !== undefined && { replyCount }),
+      };
+    });
 
     const startIndex = allRefs.findIndex(ref => ref.attachmentId === attachment.id);
 
@@ -263,7 +253,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   return (
     <div className={className}>
       {/* Header row — only shown when there are active (non-deleted) attachments */}
-      {activeAttachments.length > 0 && (
+      {showHeader && (
         <div className='flex items-center gap-3 text-xs font-medium'>
           <div className='flex items-center gap-1'>
             <span className='text-muted-foreground'>
@@ -309,31 +299,58 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
       )}
 
       {isExpanded && activeAttachments.length > 0 && (
-        <div className='flex flex-col gap-3'>
-          {/* Videos first - each in separate row */}
-          {videoAttachments.map(attachment => (
-            <div key={attachment.id} className='flex items-center gap-2 py-2 text-sm'>
-              <MessageAttachment
-                attachment={attachment}
-                allAttachments={orderedAttachments}
-                {...(conversationId && { conversationId })}
-                {...(channelId && { channelId })}
-                {...(replyCount !== undefined && { replyCount })}
-                {...(allThreadAttachments && { allThreadAttachments })}
-                {...(parentMessage && { parentMessage })}
-              />
-            </div>
-          ))}
+        <div
+          className={`flex flex-col gap-2 ${showHeader && (!startsWithMedia || !isMobile) ? 'mt-2' : ''}`}
+        >
+          {isMobile
+            ? videoAttachments.map(attachment => (
+                <div key={attachment.id} className='flex items-center gap-2 text-sm py-2'>
+                  <MessageAttachment
+                    attachment={attachment}
+                    allAttachments={orderedAttachments}
+                    {...(conversationId && { conversationId })}
+                    {...(channelId && { channelId })}
+                    {...(replyCount !== undefined && { replyCount })}
+                    {...(allThreadAttachments && { allThreadAttachments })}
+                    {...(parentMessage && { parentMessage })}
+                  />
+                </div>
+              ))
+            : videoAttachments.length > 0 && (
+                <div
+                  className='flex w-full flex-wrap gap-2'
+                  style={{ maxWidth: videoRow.maxWidth }}
+                >
+                  {videoRow.items.map(({ video: attachment, ratio, minWidth, maxWidth }) => (
+                    <div
+                      key={attachment.id}
+                      className='min-w-0'
+                      style={{ flex: `${ratio} 1 ${minWidth}px`, maxWidth }}
+                    >
+                      <MessageAttachment
+                        attachment={attachment}
+                        allAttachments={orderedAttachments}
+                        inVideoRow
+                        {...(conversationId && { conversationId })}
+                        {...(channelId && { channelId })}
+                        {...(replyCount !== undefined && { replyCount })}
+                        {...(allThreadAttachments && { allThreadAttachments })}
+                        {...(parentMessage && { parentMessage })}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
 
           {/* Images - use MessageAttachment with grid layout */}
           {imageAttachments.length > 0 && (
             <div
-              className={`flex gap-3 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
+              className={`flex ${isMobile ? 'gap-3 overflow-x-auto flex-nowrap no-scrollbar' : 'gap-2 flex-wrap'}`}
             >
               {imageAttachments.map(attachment => (
                 <div
                   key={attachment.id}
-                  className={`flex items-center gap-2 py-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
+                  className={`flex items-center gap-2 text-sm ${isMobile ? 'shrink-0 py-2' : ''}`}
                 >
                   <MessageAttachment
                     attachment={attachment}
@@ -349,68 +366,34 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
             </div>
           )}
 
-          {/* Previewable files (PDFs, Office docs with thumbnails) - use MessageAttachment */}
-          {!useFilePillForAllFiles && previewableFiles.length > 0 && (
+          {audioAttachments.length > 0 && (
+            <div className='flex flex-col gap-2'>
+              {audioAttachments.map(attachment => (
+                <AudioAttachmentCard
+                  key={attachment.id}
+                  attachmentId={attachment.id}
+                  fileName={attachment.originalFilename}
+                  fileSize={attachment.size}
+                  onOpen={() => handleFileClick(attachment)}
+                  onDownload={() => {
+                    void downloadAttachment(attachment.id, attachment.originalFilename);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {fileAttachments.length > 0 && (
             <div
-              className={`flex gap-3 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
+              className='grid max-w-[720px] gap-2'
+              style={{ gridTemplateColumns: FILE_CHIP_GRID_COLUMNS }}
             >
-              {previewableFiles.map(attachment => (
-                <div
-                  key={attachment.id}
-                  className={`flex items-center gap-2 py-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
-                >
-                  <MessageAttachment
-                    attachment={attachment}
-                    allAttachments={orderedAttachments}
-                    {...(conversationId && { conversationId })}
-                    {...(channelId && { channelId })}
-                    {...(replyCount !== undefined && { replyCount })}
-                    {...(allThreadAttachments && { allThreadAttachments })}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* HTML files - render a glimpse of the document */}
-          {htmlAttachments.length > 0 && (
-            <div className='flex flex-col gap-2'>
-              {htmlAttachments.map(attachment => (
-                <HtmlPreviewCard
-                  key={attachment.id}
-                  attachmentId={attachment.id}
-                  fileName={attachment.originalFilename}
-                  fileSize={attachment.size}
-                  onOpen={() => handleFileClick(attachment)}
-                />
-              ))}
-            </div>
-          )}
-
-          {csvAttachments.length > 0 && (
-            <div className='flex flex-col gap-2'>
-              {csvAttachments.map(attachment => (
-                <InlineCsvFile
-                  key={attachment.id}
-                  attachmentId={attachment.id}
-                  fileName={attachment.originalFilename}
-                  fileSize={attachment.size}
-                  onOpen={() => handleFileClick(attachment)}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Non-previewable files - use FilePill component */}
-          {/* If useFilePillForAllFiles is true, show ALL files in FilePill format */}
-          {(useFilePillForAllFiles ? fileAttachments : nonPreviewableFiles).length > 0 && (
-            <div className='grid gap-2' style={{ gridTemplateColumns: FILE_PILL_GRID_COLUMNS }}>
-              {(useFilePillForAllFiles ? fileAttachments : nonPreviewableFiles).map(attachment => (
+              {fileAttachments.map(attachment => (
                 <FilePill
                   key={attachment.id}
-                  className='max-w-none'
                   fileName={attachment.originalFilename}
                   mimeType={attachment.mimetype}
+                  fileSize={attachment.size}
                   fileId={attachment.id}
                   uploadedByUserId={attachment.uploadedByUserId}
                   onClick={() => handleFileClick(attachment)}
@@ -447,19 +430,15 @@ const getMessageBubbleClassName = (
   isBookmarked?: boolean,
   isHighlighted?: boolean,
   isActiveCall?: boolean,
-  isXyneBot?: boolean,
   isPrivateSystemNotice?: boolean,
   contentOnly?: boolean,
   isShowInChannel?: boolean,
   context?: 'channel' | 'thread',
   isFirstInThread?: boolean,
-  isCallNoTranscript?: boolean,
   searchItemView?: boolean,
 ): string => {
   const classes = [
-    isCallNoTranscript
-      ? 'group flex items-center justify-center gap-2 px-4 py-1 relative'
-      : 'group flex items-start justify-start gap-2 px-4 py-1 relative',
+    'group flex items-start justify-start gap-2 px-4 py-1 relative',
     variant !== 'pinned' &&
       !isActiveCall &&
       !isPrivateSystemNotice &&
@@ -505,7 +484,6 @@ const getMessageBubbleClassName = (
       ],
     variant === 'pinned' && 'bg-background rounded-xl',
     isHighlighted && 'highlight-message',
-    isXyneBot && 'pt-5',
     isPrivateSystemNotice && 'bg-muted pt-3',
     contentOnly && 'px-0!',
   ]
@@ -549,6 +527,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   allThreadAttachments,
   showLinkPreview: shouldRenderLinkPreview = true,
   callLinkCardShown,
+  canvasCardShown = false,
   searchItemView = false,
   afterTextContent,
   headerContent,
@@ -575,10 +554,17 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   // the link chip comes back only once its card is closed, so there's always a way in.
   const callLinkOnlyExternalId =
     previewResult?.type === 'call_preview' &&
-    isCallLinkOnlyMessage(message.content, previewResult.data.url)
+    isLinkOnlyMessage(message.content, previewResult.data.url)
       ? previewResult.data.externalId
       : null;
   const isCallCardShown = callLinkCardShown ?? (shouldRenderLinkPreview && showLinkPreview);
+  const isMessageLinkCardShown =
+    isCallCardShown &&
+    previewResult?.type === 'message_preview' &&
+    isLinkOnlyMessage(message.content, previewResult.data.url);
+  const isCanvasLinkCardShown =
+    canvasCardShown &&
+    /^\S*\/chat\/canvas\/[a-zA-Z0-9-]+\/?$/.test(getMessagePlainText(message.content));
 
   // Parse forwarded message XML content
   const forwardedMessageData = useMemo(() => {
@@ -666,9 +652,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isMentionUserAddition = metadata?.messageSubtype === 'user_not_in_channel';
   const isTicketNudge = metadata?.messageSubtype === 'ticket_nudge';
   const isPrivateSystemNotice = isMentionUserAddition || isTicketNudge;
+  const leadGap = showAvatar && !isPrivateSystemNotice ? LEAD_GAP : undefined;
   const isEphemeralNotice = metadata?.['__xyneEphemeral'] === true;
   // Detect any message with markdown content format (call_summary, call_prd, etc.)
   const isMarkdownContent = metadata?.['contentFormat'] === 'markdown';
+  const liveArtifacts = useMemo(() => liveArtifactsByFileName(metadata), [metadata]);
   const hasSuggestedTickets = metadata?.['hasSuggestedTickets'] === true;
   const parsedMarkdown = useMemo(() => {
     if (isMarkdownContent) {
@@ -811,8 +799,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   // Memoize markdown components to prevent re-renders on parent updates
   const markdownComponents = useMemo(
-    () => createMarkdownComponents(message.messageId, clawCitationCtx),
-    [message.messageId, clawCitationCtx],
+    () => createMarkdownComponents(message.messageId, clawCitationCtx, message.conversationId),
+    [message.messageId, clawCitationCtx, message.conversationId],
   );
 
   // Memoize the emoji font-size decision for the main message body. It was
@@ -865,13 +853,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     isBookmarked,
     isHighlighted,
     isActiveCall && isCallMessage,
-    isXyneBot,
     isPrivateSystemNotice,
     contentOnly,
     isShowInChannelHighlight,
     context,
     isFirstInThread,
-    isCallNoTranscript,
     searchItemView,
   );
   return (
@@ -1133,7 +1119,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
 
           {showAvatar && (
-            <div className='w-full flex items-baseline gap-2 min-h-4 '>
+            <div
+              className={`w-full flex items-baseline gap-2 min-h-4 ${isMobile ? '' : '-mb-0.5'}`}
+            >
               {isCallMessage && !isForwardedMessage ? (
                 <h3
                   className={`text-sm font-medium text-foreground${isCallNoTranscript ? ' opacity-60' : ''}`}
@@ -1154,7 +1142,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <div className=''>
                   <h3 className='text-sm font-medium text-foreground'>System</h3>
                   {isMentionUserAddition && (
-                    <div className='gap-2 mt-1'>
+                    <div className='gap-2 -mt-0.5'>
                       <NonParticipantActions
                         messageId={message.messageId}
                         content={message.content}
@@ -1217,6 +1205,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     />
                   </span>
                 )
+              ) : isSystemMessage ? (
+                <h3 className='text-sm font-medium text-muted-foreground'>System</h3>
               ) : (
                 <h3 className='text-sm font-medium text-foreground cursor-pointer hover:underline'>
                   {'User'}
@@ -1296,25 +1286,31 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
           {/* ================== MESSAGE CONTENT ================== */}
           {isScheduledCallPill && metadata?.callId && !message.isDeleted ? (
-            <ScheduledCallPill
-              message={{ messageId: message.messageId, metadata }}
-              callId={metadata.callId}
-            />
+            <div className={leadGap}>
+              <ScheduledCallPill
+                message={{ messageId: message.messageId, metadata }}
+                callId={metadata.callId}
+              />
+            </div>
           ) : isCallShareMessage && !isForwardedMessage && !message.isDeleted ? (
-            <CallShareBubble message={{ content: message.content, metadata }} />
+            <div className={leadGap}>
+              <CallShareBubble message={{ content: message.content, metadata }} />
+            </div>
           ) : isRecordingMessage &&
             metadata?.callId &&
             !isForwardedMessage &&
             !message.isDeleted ? (
-            <RecordingBubble
-              message={{
-                messageId: message.messageId,
-                content: message.content,
-                createdAt: message.createdAt,
-                metadata,
-              }}
-              callId={metadata.callId}
-            />
+            <div className={leadGap}>
+              <RecordingBubble
+                message={{
+                  messageId: message.messageId,
+                  content: message.content,
+                  createdAt: message.createdAt,
+                  metadata,
+                }}
+                callId={metadata.callId}
+              />
+            </div>
           ) : isCallMessage && metadata?.callId && !isForwardedMessage ? (
             <CallBubble
               message={{
@@ -1334,7 +1330,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               attachments={attachments}
             />
           ) : (
-            <div className='w-full flex flex-col gap-1 '>
+            <div className={`flex w-full flex-col gap-1 ${leadGap ?? ''}`}>
               {message.isDeleted ? (
                 <div className='text-sm text-muted-foreground italic'>This message was deleted</div>
               ) : isMentionUserAddition ? (
@@ -1444,7 +1440,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         {...(recordingAttachmentId ? { attachmentId: recordingAttachmentId } : {})}
                       />
                     ) : (
-                      <div className='mt-2'>
+                      <div className='mt-1 flex w-full max-w-chat-card items-center rounded-[10px] border border-border bg-background px-3 py-2'>
                         <AudioPlayer
                           onLoad={signal =>
                             metadata?.recordingId
@@ -1596,19 +1592,33 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           </ExpandableMessage>
                         </div>
                         {/* Attachments inside the forwarded message border */}
-                        <AttachmentsBlock
-                          attachments={attachments}
-                          isMobile={isMobile}
-                          className='mt-2'
-                          {...(message.conversationId && {
-                            conversationId: message.conversationId,
-                          })}
-                          {...(channelId && { channelId })}
-                          {...(conversation?.replyCount !== undefined && {
-                            replyCount: conversation.replyCount,
-                          })}
-                          {...(allThreadAttachments && { allThreadAttachments })}
-                        />
+                        {isMobile ? (
+                          attachments.length > 0 && (
+                            <div className='mt-2'>
+                              <MobileAttachmentsGrid
+                                attachments={attachments}
+                                {...(message.conversationId && {
+                                  conversationId: message.conversationId,
+                                })}
+                                {...(channelId && { channelId })}
+                              />
+                            </div>
+                          )
+                        ) : (
+                          <AttachmentsBlock
+                            attachments={attachments}
+                            isMobile={isMobile}
+                            className='mt-2'
+                            {...(message.conversationId && {
+                              conversationId: message.conversationId,
+                            })}
+                            {...(channelId && { channelId })}
+                            {...(conversation?.replyCount !== undefined && {
+                              replyCount: conversation.replyCount,
+                            })}
+                            {...(allThreadAttachments && { allThreadAttachments })}
+                          />
+                        )}
                       </>
                     )}
                     {/* Posted in link for forwarded messages */}
@@ -1632,32 +1642,40 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       {callLinkOnlyExternalId && (
                         <CallLinkCaption externalId={callLinkOnlyExternalId} />
                       )}
-                      {!(callLinkOnlyExternalId && isCallCardShown) && (
-                        <>
-                          <ExpandableMessage maxHeight={500}>
-                            <div className='jp-message-html inline-block'>
-                              <RenderMessageWithHTML
-                                disableLinks={disableLinks}
-                                message={message.content}
-                                showEdited={message.edited}
-                                isSystemMessage={isSystemMessage}
-                                messageId={message.messageId}
-                                conversationId={message.conversationId}
-                                preserveThreadRoute={context === 'thread'}
-                                slashCommandArtifactContext={{
-                                  ...(channelId && { channelId }),
-                                  senderId: message.senderId,
-                                  createdAt: message.createdAt,
-                                  surface: context === 'thread' ? 'thread' : 'channel',
-                                  ...(slashCommandArtifactClosed && {
-                                    closed: slashCommandArtifactClosed,
-                                  }),
-                                }}
-                              />
-                            </div>
-                          </ExpandableMessage>
-                        </>
+                      {isMessageLinkCardShown && (
+                        <p className='text-sm text-muted-foreground'>shared a message</p>
                       )}
+                      {isCanvasLinkCardShown && (
+                        <p className='text-sm text-muted-foreground'>shared a canvas</p>
+                      )}
+                      {!(callLinkOnlyExternalId && isCallCardShown) &&
+                        !isMessageLinkCardShown &&
+                        !isCanvasLinkCardShown && (
+                          <>
+                            <ExpandableMessage maxHeight={500}>
+                              <div className='jp-message-html inline-block'>
+                                <RenderMessageWithHTML
+                                  disableLinks={disableLinks}
+                                  message={message.content}
+                                  showEdited={message.edited}
+                                  isSystemMessage={isSystemMessage}
+                                  messageId={message.messageId}
+                                  conversationId={message.conversationId}
+                                  preserveThreadRoute={context === 'thread'}
+                                  slashCommandArtifactContext={{
+                                    ...(channelId && { channelId }),
+                                    senderId: message.senderId,
+                                    createdAt: message.createdAt,
+                                    surface: context === 'thread' ? 'thread' : 'channel',
+                                    ...(slashCommandArtifactClosed && {
+                                      closed: slashCommandArtifactClosed,
+                                    }),
+                                  }}
+                                />
+                              </div>
+                            </ExpandableMessage>
+                          </>
+                        )}
                       {afterTextContent}
                     </div>
                   )}
@@ -1706,6 +1724,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           : attachments
                       }
                       isMobile={isMobile}
+                      {...(isMobile ? { className: 'mt-1' } : {})}
                       {...(message.conversationId && { conversationId: message.conversationId })}
                       {...(channelId && { channelId })}
                       {...(conversation?.replyCount !== undefined && {
@@ -1713,13 +1732,15 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       })}
                       {...(allThreadAttachments && { allThreadAttachments })}
                       parentMessage={message}
+                      sharedByAgent={sender?.userType === UserType.AGENT}
+                      liveArtifacts={liveArtifacts}
                     />
                   )}
                 </>
               )}
 
               {shouldRenderLinkPreview && showLinkPreview && previewResult && !recordingShare && (
-                <div className='mt-2 max-w-full'>
+                <div className='mt-1 max-w-full'>
                   {previewResult.type === 'message_preview' ? (
                     <InternalMessagePreview
                       metadata={{

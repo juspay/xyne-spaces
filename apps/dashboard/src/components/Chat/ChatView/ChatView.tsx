@@ -18,6 +18,22 @@ import CanvasScreen from '../../Canvas/CanvasScreen';
 // import { ChannelSummary, ThreadSummary } from '../Summary';
 import { ThreadSummary } from '../Summary';
 import { ThreadMessages } from '../ThreadPannel';
+import ThreadArtifactsPane from '../ThreadArtifactsPane/ThreadArtifactsPane';
+import {
+  announceThreadCard,
+  announceThreadFile,
+  announceThreadLink,
+  channelPanelKey,
+  setThreadArtifactsNarrowLayout,
+  useThreadArtifactsPane,
+} from '../../../hooks/useThreadArtifactsPane';
+import { modalIsOpen, registerArtifactLinkOpener } from '../../../utils/artifactOpenMode';
+import { getAgentItemsOpenMode } from '../../../utils/agentItemsOpenMode';
+import { agentFileForPanel } from '../../../utils/agentFileForPanel';
+import type { PanelFile } from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
+import { registerAttachmentOpenRouter } from '../../../machines/attachmentViewerMachine';
+import { registerPanelCardOpener } from '../../../utils/threadPanelCards';
+import { isStandaloneWindow } from '../../../utils/electronApp';
 import { useZero } from '../../../hooks/useZero';
 import { ChannelScopeType, isDeskChannelType } from '@xyne/shared';
 import { useAuthContextValues } from '../../../hooks/useAuth';
@@ -38,6 +54,10 @@ import { channelTrackingMetadata } from '../../../services/Analytics/channelTrac
 interface ChatScreenContext {
   shouldStackThread?: boolean;
 }
+
+const FOCUS_THREAD_ARTIFACTS_LAYOUT_ID = 'focus-thread-artifacts';
+const FOCUS_THREAD_PANEL_ID = 'chat-focus-thread';
+const THREAD_ARTIFACTS_PANEL_ID = 'chat-thread-artifacts';
 
 const ChatView = (): ReactElement => {
   const chatViewContainerRef = useRef<HTMLDivElement>(null);
@@ -198,7 +218,14 @@ const ChatView = (): ReactElement => {
 
   const isThreadActive = !!conversationId;
   const isFocusThread = isThreadActive && searchParams.get('focusThread') === '1';
+  const threadArtifactsPane = useThreadArtifactsPane(isFocusThread ? conversationId : null);
+  const showThreadArtifacts = isFocusThread && threadArtifactsPane.isOpen && !!conversationId;
   const isProfileActive = !!userId;
+  const channelPaneKey = channelId && !isThreadActive ? channelPanelKey(channelId) : null;
+  const channelPane = useThreadArtifactsPane(channelPaneKey);
+  const otherSecondaryActive =
+    isCanvasActive || isProfileActive || isGroupPanelOpen || isExternalChatActive;
+  const showChannelPane = !!channelPaneKey && channelPane.isOpen && !otherSecondaryActive;
   const isThreadProfileActive = isThreadActive && isProfileActive;
   // Deactivated-user profile: reached from Cmd+K's fallback when the target
   // has no prior DM. Render the profile route full-viewport (like the
@@ -217,7 +244,8 @@ const ChatView = (): ReactElement => {
     // Disabled (LLM)
     // isChannelSummaryActive ||
     isGroupPanelOpen ||
-    isExternalChatActive;
+    isExternalChatActive ||
+    showChannelPane;
   const { isNarrower: isNarrowView, isMeasured: isSecondaryPanelMeasured } = useIsNarrowerThan(
     chatViewContainerRef,
     900,
@@ -231,13 +259,115 @@ const ChatView = (): ReactElement => {
   // ConversationPanelV2 in the same PanelGroup > Panel position regardless of
   // shouldStack. The flag only controls how the *secondary* panel is shown
   // (overlay vs side-by-side).
+  useEffect(() => {
+    if (isFocusThread && isSecondaryPanelMeasured) {
+      setThreadArtifactsNarrowLayout(isNarrowView);
+    }
+  }, [isFocusThread, isSecondaryPanelMeasured, isNarrowView]);
+
   const shouldStack = isNarrowView || shouldStackThreadFromParent;
+
+  const canFocusThread =
+    !isMobile &&
+    !isStandaloneWindow() &&
+    !shouldStackThreadFromParent &&
+    !searchParams.get('ticketId');
+  const linkTakesThread =
+    !!conversationId &&
+    !isThreadProfileActive &&
+    !isThreadSummaryActive &&
+    (isFocusThread || canFocusThread);
+  useEffect(() => {
+    if (!channelId) return undefined;
+    return registerArtifactLinkOpener(url => {
+      if (conversationId) {
+        if (!linkTakesThread) return false;
+        if (!isFocusThread) {
+          const params = new URLSearchParams(location.search);
+          params.set('focusThread', '1');
+          void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+        }
+        announceThreadLink(conversationId, url);
+        return true;
+      }
+      if (!channelPaneKey || otherSecondaryActive) return false;
+      announceThreadLink(channelPaneKey, url);
+      return true;
+    });
+  }, [
+    channelId,
+    conversationId,
+    channelPaneKey,
+    linkTakesThread,
+    isFocusThread,
+    otherSecondaryActive,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (!conversationId || !linkTakesThread) return undefined;
+    const fileFor = (
+      attachments: Parameters<typeof agentFileForPanel>[0],
+      startIndex: number,
+    ): PanelFile | null =>
+      getAgentItemsOpenMode() === 'side-panel' && !modalIsOpen()
+        ? agentFileForPanel(attachments, startIndex, conversationId)
+        : null;
+    return registerAttachmentOpenRouter({
+      accepts: (attachments, startIndex) => fileFor(attachments, startIndex) !== null,
+      open: (attachments, startIndex) => {
+        const file = fileFor(attachments, startIndex);
+        if (!file) return;
+        if (!isFocusThread) {
+          const params = new URLSearchParams(location.search);
+          params.set('focusThread', '1');
+          void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+        }
+        announceThreadFile(conversationId, file);
+      },
+    });
+  }, [
+    conversationId,
+    linkTakesThread,
+    isFocusThread,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (!conversationId || !linkTakesThread) return undefined;
+    return registerPanelCardOpener((cardConversationId, card) => {
+      if (cardConversationId !== conversationId) return false;
+      if (getAgentItemsOpenMode() !== 'side-panel' || modalIsOpen()) return false;
+      if (!isFocusThread) {
+        const params = new URLSearchParams(location.search);
+        params.set('focusThread', '1');
+        void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+      }
+      announceThreadCard(conversationId, card);
+      return true;
+    });
+  }, [
+    conversationId,
+    linkTakesThread,
+    isFocusThread,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
 
   // Percentages — bare numbers are read as pixels by react-resizable-panels.
   const defaultConversationPannelSize = '50%';
   const minConversationPannelSize = '25%';
   const defaultSecondaryPanelSize = '50%';
   const minSecondaryPanelSize = '40%';
+  const minArtifactsPanelSize = '30%';
 
   if (channelId === undefined) {
     void navigate('/chat', { replace: true });
@@ -289,14 +419,68 @@ const ChatView = (): ReactElement => {
     );
   }
 
+  const workspacePanelSeparator = (
+    <Separator
+      aria-label='Resize workspace panel'
+      className='w-0 transition-colors cursor-col-resize items-center justify-center group z-10'
+    >
+      <div className='w-0 h-full bg-transparent group-hover:bg-primary group-active:bg-primary outline-solid outline-1 outline-transparent group-hover:outline-primary group-active:outline-primary'></div>
+    </Separator>
+  );
+
   if (isFocusThread && !isThreadProfileActive) {
+    const showArtifactsBeside = showThreadArtifacts && !isNarrowView;
     return (
       <div
         ref={chatViewContainerRef}
         data-component='ChatView'
         className={`w-full h-full overflow-hidden relative ${isInPanelWebview ? '' : 'rounded-2xl'}`}
       >
-        <Outlet />
+        <ResizableGroup
+          orientation='horizontal'
+          className='h-full'
+          autoSaveId={FOCUS_THREAD_ARTIFACTS_LAYOUT_ID}
+          panelIds={[
+            FOCUS_THREAD_PANEL_ID,
+            ...(showArtifactsBeside ? [THREAD_ARTIFACTS_PANEL_ID] : []),
+          ]}
+        >
+          <Panel
+            id={FOCUS_THREAD_PANEL_ID}
+            defaultSize={showArtifactsBeside ? defaultConversationPannelSize : '100%'}
+            minSize={minConversationPannelSize}
+          >
+            <div className='h-full'>
+              <Outlet />
+            </div>
+          </Panel>
+          {showArtifactsBeside && conversationId && (
+            <>
+              {workspacePanelSeparator}
+              <Panel
+                id={THREAD_ARTIFACTS_PANEL_ID}
+                defaultSize={defaultSecondaryPanelSize}
+                minSize={minArtifactsPanelSize}
+              >
+                <ThreadArtifactsPane
+                  paneKey={conversationId}
+                  conversationId={conversationId}
+                  onCollapse={threadArtifactsPane.close}
+                />
+              </Panel>
+            </>
+          )}
+        </ResizableGroup>
+        {showThreadArtifacts && isNarrowView && conversationId && (
+          <div className='absolute inset-0 bg-background z-10 rounded-2xl animate-slide-in-from-right'>
+            <ThreadArtifactsPane
+              paneKey={conversationId}
+              conversationId={conversationId}
+              onCollapse={threadArtifactsPane.close}
+              closeOnEscape
+            />
+          </div>
+        )}
       </div>
     );
   }
@@ -349,28 +533,37 @@ const ChatView = (): ReactElement => {
 
   // Secondary panel content — defined once, reused for both overlay and
   // side-by-side layouts so there is no JSX duplication.
-  const secondaryPanelContent = isExternalChatActive ? (
-    <CallExternalChatPanel callExternalId={externalChatCallId} />
-  ) : isCanvasActive ? (
-    <CanvasScreen
-      canvasId={canvasId}
-      isFullscreen={isCanvasFullscreen}
-      onToggleFullscreen={toggleCanvasFullscreen}
-      onClose={handleCloseCanvas}
-    />
-  ) : (
-    // Disabled (LLM)
-    // ) : isChannelSummaryActive ? (
-    //   <ChannelSummary
-    //     channelId={channelId ?? ''}
-    //     channelName={channel?.['name'] || 'channel'}
-    //     {...(channel?.scopeType && { scopeType: channel.scopeType as string })}
-    //     dateFrom={channelSummaryParams.dateFrom}
-    //     dateTo={channelSummaryParams.dateTo}
-    //     onClose={handleCloseChannelSummary}
-    //   />
-    <Outlet />
-  );
+  const secondaryPanelContent =
+    showChannelPane && channelPaneKey ? (
+      <ThreadArtifactsPane
+        paneKey={channelPaneKey}
+        conversationId={null}
+        channelId={channelId ?? null}
+        onCollapse={channelPane.close}
+        closeOnEscape={shouldStack}
+      />
+    ) : isExternalChatActive ? (
+      <CallExternalChatPanel callExternalId={externalChatCallId} />
+    ) : isCanvasActive ? (
+      <CanvasScreen
+        canvasId={canvasId}
+        isFullscreen={isCanvasFullscreen}
+        onToggleFullscreen={toggleCanvasFullscreen}
+        onClose={handleCloseCanvas}
+      />
+    ) : (
+      // Disabled (LLM)
+      // ) : isChannelSummaryActive ? (
+      //   <ChannelSummary
+      //     channelId={channelId ?? ''}
+      //     channelName={channel?.['name'] || 'channel'}
+      //     {...(channel?.scopeType && { scopeType: channel.scopeType as string })}
+      //     dateFrom={channelSummaryParams.dateFrom}
+      //     dateTo={channelSummaryParams.dateTo}
+      //     onClose={handleCloseChannelSummary}
+      //   />
+      <Outlet />
+    );
 
   return (
     <div
@@ -483,7 +676,9 @@ const ChatView = (): ReactElement => {
             {/* Side-by-side secondary panel — only when wide enough */}
             {showMeasuredSecondaryPanel && !shouldStack && !shouldStackThreadFromParent && (
               <>
-                {!isCanvasFullscreen && (
+                {isCanvasFullscreen ? null : showChannelPane ? (
+                  workspacePanelSeparator
+                ) : (
                   <Separator className='w-[2px] transition-colors cursor-col-resize flex items-center justify-center group'>
                     <div
                       id='panel-resize-divider'

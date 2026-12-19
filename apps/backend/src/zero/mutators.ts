@@ -78,6 +78,7 @@ import {
   ReleaseTrackingMode,
   type CallParticipantMetadata,
   SUMMARY_PROMPT_MAX_LENGTH,
+  CONVERSATION_TITLE_MAX_LENGTH,
   normalizeNotificationKeywords,
   isDeskChannelType,
   deskTypeForChannelType,
@@ -185,6 +186,7 @@ import { userAssignmentStateService } from '@/services/userAssignmentStateServic
 import { notificationService } from '@/services/notificationService';
 import { sendAddAndRemoveParticipantsSystemMessage, sendCallSystemMessage, updateCallSystemMessageOnEnd } from '@/zero/utils/systemMessagesUtils';
 import { keepRunApproval } from '@/claw/runApproval';
+import { isAgentUser, isClawAgentApp, mayBeClawAgentApp } from '@/claw/agentSenders';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
@@ -646,6 +648,28 @@ async function resolveMentionParticipantUserIds(
   }
 
   return [...resolvedUserIds];
+}
+
+async function mentionsAnAgent(
+  tx: AnyTransaction,
+  workspaceId: string,
+  mentions: Partial<Pick<ExtractorOutput, 'userIds' | 'spanMentionUserIds'>>,
+): Promise<boolean> {
+  const userIds = [...new Set([...(mentions.userIds ?? []), ...(mentions.spanMentionUserIds ?? [])])];
+  if (userIds.length === 0) return false;
+  const users = await tx.run(zql.users.where(({ cmp }) => cmp('id', 'IN', userIds)));
+  if (users.some(isAgentUser)) return true;
+  for (const user of users.filter(mayBeClawAgentApp)) {
+    try {
+      if (await isClawAgentApp({ id: user.id, userType: user.userType, workspaceId })) return true;
+    } catch (error) {
+      logger.warn('[mentionsAnAgent] Could not check whether a mentioned app is an agent', {
+        userId: user.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return false;
 }
 
 async function addMentionedConversationParticipants(
@@ -2713,6 +2737,7 @@ export function createMutators(
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
           const now = timestamp;
+          const agentMentioned = await mentionsAnAgent(tx, authData.workspaceId, facts);
 
           const participant = await tx.run(zql.channel_participants
             .where('userId', authData.sub)
@@ -2832,6 +2857,7 @@ export function createMutators(
             pinned: false,
             metadata: undefined,
             createdAt: now,
+            ...(agentMentioned && { lastAgentActivityAt: now }),
           });
 
           if (entityLinkContext) {
@@ -3125,6 +3151,36 @@ export function createMutators(
           await tx.mutate.conversations.update({
             conversationId,
             pinned: !conversation.pinned,
+          });
+        },
+      ),
+      updateTitle: defineContractMutator('conversations.updateTitle',
+        async ({ tx, args: { conversationId, title }, facts: { title: facts } }) => {
+          if ((facts?.rawLength ?? 0) > CONVERSATION_TITLE_MAX_LENGTH) {
+            throw new Error(`Thread title must be ${CONVERSATION_TITLE_MAX_LENGTH} characters or less`);
+          }
+          const conversation = await tx.run(
+            zql.conversations.where('conversationId', conversationId).one(),
+          );
+          if (!conversation) {
+            throw new Error("Conversation doesn't exist");
+          }
+          if (conversation.ticketId) {
+            throw new Error('Ticket threads keep their ticket title');
+          }
+          const membership = await tx.run(
+            zql.channel_participants
+              .where('channelId', conversation.channelId)
+              .where('userId', authData.sub)
+              .one(),
+          );
+          if (!membership) {
+            throw new Error('Only channel members can rename this thread');
+          }
+
+          await tx.mutate.conversations.update({
+            conversationId,
+            title: facts?.textIsEmpty === false ? title : null,
           });
         },
       ),
@@ -3737,10 +3793,12 @@ export function createMutators(
 
           const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation.replies_md), authData.sub));
 
+          const agentMentioned = await mentionsAnAgent(tx, authData.workspaceId, facts);
           await tx.mutate.conversations.update({
             conversationId,
             replyCount: conversation.replyCount + 1,
             lastActivityAt: timestamp,
+            ...(agentMentioned && { lastAgentActivityAt: timestamp }),
             ...(repliesMd !== conversation.replies_md && { replies_md: repliesMd }),
           });
 
@@ -15394,6 +15452,7 @@ export function createMutators(
               threadReplyNotificationsEnabled: true,
               channelWideMentionsEnabled: true,
               showThreadTags: false,
+              showChannelAgentThreads: true,
               ...fields,
               createdAt: timestamp,
               updatedAt: timestamp,
@@ -15426,6 +15485,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
+              showChannelAgentThreads: true,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15457,6 +15517,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
+              showChannelAgentThreads: true,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15488,6 +15549,39 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags,
+              showChannelAgentThreads: true,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            });
+          }
+        },
+      ),
+      setShowChannelAgentThreads: defineContractMutator('userPreference.setShowChannelAgentThreads',
+        async ({ tx, ctx, args: { id, showChannelAgentThreads, timestamp } }) => {
+          const existing = await tx.run(
+            zql.user_preferences.where('userId', ctx.userID).one(),
+          );
+          if (existing) {
+            await tx.mutate.user_preferences.update({
+              id: existing.id,
+              showChannelAgentThreads,
+              updatedAt: timestamp,
+            });
+          } else {
+            await tx.mutate.user_preferences.insert({
+              workspaceId: ctx.workspaceId,
+              id,
+              userId: ctx.userID,
+              channelSortOrder: ChannelSortOrder.RECENCY,
+              enterSendsMessage: true,
+              allowThreadBroadcastMentions: false,
+              globalDesktopNotificationLevel: NotificationLevel.MENTIONS_ONLY,
+              globalMobileNotificationLevel: NotificationLevel.MENTIONS_ONLY,
+              threadReplyNotificationsEnabled: true,
+              channelWideMentionsEnabled: true,
+              notificationKeywords: '[]',
+              showThreadTags: false,
+              showChannelAgentThreads,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15519,6 +15613,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
+              showChannelAgentThreads: true,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15563,6 +15658,7 @@ export function createMutators(
               channelWideMentionsEnabled: channelWideMentionsEnabled ?? true,
               notificationKeywords: '[]',
               showThreadTags: false,
+              showChannelAgentThreads: true,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15595,6 +15691,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords,
               showThreadTags: false,
+              showChannelAgentThreads: true,
               createdAt: timestamp,
               updatedAt: timestamp,
             });
@@ -15640,6 +15737,7 @@ export function createMutators(
               channelWideMentionsEnabled: true,
               notificationKeywords: '[]',
               showThreadTags: false,
+              showChannelAgentThreads: true,
               recordingDefaultSummaryTemplateId,
               createdAt: timestamp,
               updatedAt: timestamp,

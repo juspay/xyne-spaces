@@ -24,6 +24,8 @@ import {
   ClipboardCheck,
   Hash,
   Lock,
+  PanelRightClose,
+  PanelRightOpen,
   // Disabled (LLM)
   // Tag as TagIcon,
   // Disabled (LLM)
@@ -33,6 +35,7 @@ import {
   ArrowLeft,
   ArrowTurnDownRight,
   MaximizeTwoArrow,
+  MinimizeTwoArrow,
   LinkHorizontal,
   ExternalLinkSquare,
   LinkSlant,
@@ -58,6 +61,13 @@ import {
 import { AddToStreamMenuItem } from '../Streams/components/AddToStreamMenu/AddToStreamMenu';
 import { ChatInput } from './ChatInput';
 import { discussionTitleOf } from './ChatInput/ChatInput.utils';
+import { useThreadArtifacts } from '../../hooks/useThreadArtifacts';
+import {
+  consumeThreadPanelRequest,
+  useThreadArtifactsPane,
+} from '../../hooks/useThreadArtifactsPane';
+import { ThreadTitle } from './ThreadTitle/ThreadTitle';
+import { isUndecryptableMessage } from '../../utils/undecryptableMessage';
 import ThreadList from './ThreadList/ThreadList';
 import { useDragAndDropAreaRef } from '../../hooks/useDragAndDropAreaRef';
 import { DragAndDropOverlay } from './DragAndDropOverlay';
@@ -831,6 +841,13 @@ export const ThreadMessages = ({
     () => discussionTitleOf(initialMessageContent),
     [initialMessageContent],
   );
+  const customTitle = useMemo(() => {
+    const title = conversation?.title?.trim() ?? '';
+    return title && !isUndecryptableMessage(title) ? title : '';
+  }, [conversation?.title]);
+  const canRenameThread = isMember && !!conversation && !conversation.ticketId && !isTicketThread;
+  useThreadArtifacts(conversation?.conversationId, conversation?.lastAgentActivityAt);
+  const threadArtifactsPane = useThreadArtifactsPane(conversation?.conversationId);
   const initialMessageSender = useUser(initialMessage?.senderId || '');
   // Disabled (LLM)
   // const setThreadTypes = useSetThreadTypes(derivedConversationId);
@@ -1079,6 +1096,58 @@ export const ThreadMessages = ({
     );
   };
 
+  const canToggleThreadLayout =
+    !propConversationId &&
+    !!paramChannelId &&
+    !!paramConversationId &&
+    !paramTicketId &&
+    !simpleView &&
+    !isMobile &&
+    !isStandaloneWindow();
+
+  const handleOpenFullWidth = (): void => {
+    const params = new URLSearchParams(location.search);
+    params.set('focusThread', '1');
+    void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+  };
+
+  const panelRequest = threadArtifactsPane.panelRequest;
+  const threadConversationId = conversation?.conversationId;
+  useEffect(() => {
+    if (panelRequest === null || !threadConversationId) return;
+    consumeThreadPanelRequest(threadConversationId, panelRequest);
+    if (!canToggleThreadLayout || isFocusedThread) return;
+    const params = new URLSearchParams(location.search);
+    params.set('focusThread', '1');
+    void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+  }, [
+    panelRequest,
+    threadConversationId,
+    canToggleThreadLayout,
+    isFocusedThread,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
+
+  const showArtifactsButton =
+    canToggleThreadLayout &&
+    (threadArtifactsPane.artifactCount > 0 || threadArtifactsPane.loadFailed);
+  const artifactsCountLabel = threadArtifactsPane.loadFailed
+    ? ''
+    : ` (${threadArtifactsPane.artifactCount})`;
+  const artifactsPaneShown = isFocusedThread && threadArtifactsPane.isOpen;
+
+  const handleArtifactsClick = (): void => {
+    if (isFocusedThread) {
+      threadArtifactsPane.toggle();
+      return;
+    }
+    threadArtifactsPane.open();
+    handleOpenFullWidth();
+  };
+
   // Icon actions sit muted at rest and come up to full strength on hover —
   // matches ConversationHeader's action row.
   const actionIconClass = 'text-muted-foreground hover:text-foreground';
@@ -1092,7 +1161,7 @@ export const ThreadMessages = ({
         aria-label={`Open ${channelDisplayName}`}
         data-track-category='THREAD_PANEL'
         data-track-name='OPEN_IN_CHANNEL_FROM_FOCUS'
-        className='group/chan flex shrink-0 items-center gap-1 max-w-[180px] rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='group/chan flex min-w-0 shrink-[4] items-center gap-1 max-w-[180px] rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
         style={APP_NO_DRAG_STYLE}
       >
         {!isDmThread &&
@@ -1531,6 +1600,58 @@ export const ThreadMessages = ({
         </>
       )}
 
+      {showArtifactsButton && (
+        <Tooltip
+          content={artifactsPaneShown ? `Hide artifacts${artifactsCountLabel}` : 'Show artifacts'}
+        >
+          <Button
+            variant='ghost'
+            size='sm'
+            className={cn(
+              'h-7 gap-1.5 rounded-lg text-xs',
+              artifactsPaneShown
+                ? 'w-7 px-0'
+                : 'px-2 @max-[32rem]/threadhead:w-7 @max-[32rem]/threadhead:px-0',
+              actionIconClass,
+            )}
+            onClick={handleArtifactsClick}
+            aria-pressed={artifactsPaneShown}
+            aria-label={`${artifactsPaneShown ? 'Hide' : 'Show'} artifacts${artifactsCountLabel}`}
+            data-track-category='THREAD_PANEL'
+            data-track-name={artifactsPaneShown ? 'HIDE_THREAD_ARTIFACTS' : 'SHOW_THREAD_ARTIFACTS'}
+          >
+            {artifactsPaneShown ? (
+              <PanelRightClose size={16} />
+            ) : (
+              <>
+                <PanelRightOpen size={16} />
+                <span className='@max-[32rem]/threadhead:hidden'>
+                  Artifacts{artifactsCountLabel}
+                </span>
+              </>
+            )}
+          </Button>
+        </Tooltip>
+      )}
+
+      {canToggleThreadLayout && (
+        <Tooltip content={isFocusedThread ? 'Show beside channel' : 'Open full width'}>
+          <Button
+            variant='ghost'
+            size='sm'
+            className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+            onClick={isFocusedThread ? handleOpenInChannel : handleOpenFullWidth}
+            aria-label={isFocusedThread ? 'Show thread beside channel' : 'Open thread full width'}
+            data-track-category='THREAD_PANEL'
+            data-track-name={
+              isFocusedThread ? 'SHOW_THREAD_BESIDE_CHANNEL' : 'OPEN_THREAD_FULL_WIDTH'
+            }
+          >
+            {isFocusedThread ? <MinimizeTwoArrow size={16} /> : <MaximizeTwoArrow size={16} />}
+          </Button>
+        </Tooltip>
+      )}
+
       {/* Close Button */}
       {(!simpleView || resolvedOnClose) && !headerActionsContainer && (
         <ShortcutTooltip label='Close' shortcut='global.toggleRightSidebar'>
@@ -1552,6 +1673,7 @@ export const ThreadMessages = ({
   );
 
   const headerShowsTitle =
+    !customTitle &&
     !!discussionTitle &&
     !(isTicketThread && ticket) &&
     (showHeader || (!simpleView && !derivedTicketId && !tabbedView && !hideHeader && !deskView));
@@ -1574,17 +1696,19 @@ export const ThreadMessages = ({
           <div className='flex gap-2 items-center justify-between w-full pl-2 pr-3 pt-3'>
             <div className='flex gap-2 items-center min-w-0 px-0.5'>
               <ArrowTurnDownRight size={16} className='shrink-0' />
-              <h3
-                className={cn(
-                  'text-[17px] font-semibold overflow-hidden min-w-0',
-                  headerShowsTitle
-                    ? 'line-clamp-3 wrap-break-word'
-                    : 'whitespace-nowrap text-ellipsis',
-                )}
-                {...(headerShowsTitle && { title: discussionTitle })}
-              >
-                {isTicketThread && ticket ? ticket.title : discussionTitle || 'Thread message'}
-              </h3>
+              <ThreadTitle
+                conversationId={derivedConversationId}
+                text={
+                  isTicketThread && ticket
+                    ? (ticket.title ?? '')
+                    : customTitle || discussionTitle || 'Thread message'
+                }
+                customTitle={customTitle}
+                placeholder={discussionTitle || 'Thread message'}
+                multiline={headerShowsTitle}
+                editable={canRenameThread && !!derivedConversationId}
+                className='text-[17px] font-semibold overflow-hidden min-w-0'
+              />
             </div>
 
             {derivedConversationId && (
@@ -2035,7 +2159,7 @@ export const ThreadMessages = ({
             {/* Header with tabs for simpleView, or simple header for regular view */}
             {!hideHeader && !deskView && (
               <div
-                className='flex justify-between items-center w-full pl-2 pr-3 pt-3 gap-4'
+                className='@container/threadhead flex justify-between items-center w-full pl-2 pr-3 pt-3 gap-4'
                 style={isDraggableThreadPanel ? APP_DRAG_STYLE : undefined}
               >
                 {/* Title */}
@@ -2064,21 +2188,21 @@ export const ThreadMessages = ({
                       className='text-muted-foreground shrink-0 first:ml-1.5'
                     />
                   )}
-                  <h3
-                    className={cn(
-                      'text-[17px] font-semibold overflow-hidden min-w-0 text-foreground first:ml-1.5',
-                      headerShowsTitle
-                        ? 'line-clamp-3 wrap-break-word'
-                        : 'whitespace-nowrap text-ellipsis',
-                    )}
-                    {...(headerShowsTitle && { title: discussionTitle })}
-                  >
-                    {simpleView
-                      ? 'Thread'
-                      : isTicketThread && ticket
-                        ? ticket.title
-                        : discussionTitle || 'Thread message'}
-                  </h3>
+                  <ThreadTitle
+                    conversationId={derivedConversationId}
+                    text={
+                      simpleView
+                        ? 'Thread'
+                        : isTicketThread && ticket
+                          ? (ticket.title ?? '')
+                          : customTitle || discussionTitle || 'Thread message'
+                    }
+                    customTitle={customTitle}
+                    placeholder={discussionTitle || 'Thread message'}
+                    multiline={!simpleView && headerShowsTitle}
+                    editable={canRenameThread && !simpleView && !!derivedConversationId}
+                    className='text-[17px] font-semibold overflow-hidden min-w-0 text-foreground first:ml-1.5'
+                  />
                   {/* Disabled (LLM) */}
                   {
                     // {/* Classifies the whole thread, so it belongs beside the title rather

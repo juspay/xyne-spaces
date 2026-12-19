@@ -59,6 +59,7 @@ export interface ConversationArtifactsResult {
   artifacts: ConversationArtifact[];
   isLoading: boolean;
   isError: boolean;
+  retry: () => void;
   patch: (artifactId: string, patch: ConversationArtifactPatch) => void;
 }
 
@@ -136,6 +137,7 @@ export function useConversationArtifacts(
     artifacts: query.data ?? [],
     isLoading: query.isLoading,
     isError: query.isError,
+    retry: () => void query.refetch(),
     patch: (id, patch) => mutate({ id, patch }),
   };
 }

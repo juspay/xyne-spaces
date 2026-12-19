@@ -13,6 +13,7 @@ import {
   BaseTicketType,
   BoardType,
   CallType,
+  CHANNEL_AGENT_THREADS_LIMIT,
   defineQuery,
   DocType,
   EntityUserAccess,
@@ -3296,6 +3297,36 @@ export const queries: AnyQueryRegistry = defineQueries({
         );
       }
       return query.limit(limit);
+    }
+  ),
+  channelAgentThreads: defineQuery(
+    z.object({ channelId: z.string(), isMember: z.boolean() }),
+    ({ ctx, args: { channelId } }) => {
+      return zql.conversations
+        .where('channelId', channelId)
+        .where('lastAgentActivityAt', 'IS NOT', null)
+        .whereExists('participants', (participants) =>
+          participants.where('userId', ctx.userID).where('isSubscribed', true),
+        )
+        .orderBy('lastActivityAt', 'desc')
+        .orderBy('conversationId', 'desc')
+        .limit(CHANNEL_AGENT_THREADS_LIMIT)
+        .related('participants', (participants) => participants.where('userId', ctx.userID))
+        .related('initialMessage', (initialMessage) =>
+          initialMessage.related('attachments', (attachments) => attachments.limit(1)),
+        );
+    },
+  ),
+  channelHasAgentThreads: defineQuery(
+    z.object({ channelId: z.string() }),
+    ({ ctx, args: { channelId } }) => {
+      return zql.conversations
+        .where('channelId', channelId)
+        .where('lastAgentActivityAt', 'IS NOT', null)
+        .whereExists('participants', (participants) =>
+          participants.where('userId', ctx.userID).where('isSubscribed', true)
+        )
+        .one();
     }
   ),
   userConversationsPaginatedV2: defineQuery(

@@ -3,6 +3,8 @@ import { errMsg } from "../lib/errors.js";
 import { gcsService } from "./storageService.js";
 import { chatAttachmentRepository } from "../repositories/chatAttachmentRepository.js";
 import { createLogger } from "../logger.js";
+import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
+import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
 
 const log = createLogger("chat-attachment-service");
 
@@ -27,6 +29,11 @@ export interface Base64Attachment {
   fileName: string;
   mimeType: string;
   data: string;
+  metadata?: Record<string, unknown> | undefined;
+}
+
+export interface CallbackAppContext {
+  conversationId: string | null | undefined;
 }
 
 export interface PersistedAttachmentRef {
@@ -97,10 +104,43 @@ export async function uploadChatAttachments(
 }
 
 /** Persist trusted internal-run callback attachments and bind them to a message. */
+function inlineMetadata(attachment: Base64Attachment): Record<string, unknown> | undefined {
+  const { metadata } = attachment;
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return undefined;
+  return Object.keys(metadata).length > 0 ? metadata : undefined;
+}
+
+async function withArtifactApp(
+  metadata: Record<string, unknown> | undefined,
+  buffer: Buffer,
+  uploaderUserId: string,
+  app: CallbackAppContext | undefined,
+): Promise<Record<string, unknown> | undefined> {
+  const reactArtifact = metadata?.["reactArtifact"];
+  if (!app || !reactArtifact || typeof reactArtifact !== "object") return metadata;
+  const session = await attachArtifactToApp({
+    conversationId: app.conversationId,
+    userId: uploaderUserId,
+    payload: buffer,
+    target: reactArtifact as ArtifactAppTarget,
+  });
+  if (!session) return metadata;
+  return {
+    ...metadata,
+    reactArtifact: {
+      ...(reactArtifact as Record<string, unknown>),
+      appId: session.appId,
+      versionId: session.versionId,
+      versionNumber: session.versionNumber,
+    },
+  };
+}
+
 export async function persistBase64ChatAttachments(
   chatMessageId: string,
   uploaderUserId: string,
   attachments: Base64Attachment[] | undefined,
+  app?: CallbackAppContext,
 ): Promise<PersistedAttachmentRef[]> {
   const results: PersistedAttachmentRef[] = [];
   for (const attachment of attachments ?? []) {
@@ -108,6 +148,7 @@ export async function persistBase64ChatAttachments(
       const buffer = Buffer.from(attachment.data, "base64");
       const destPath = pathFor(uploaderUserId, attachment.fileName);
       await gcsService.uploadFile(buffer, destPath, attachment.mimeType);
+      const metadata = await withArtifactApp(inlineMetadata(attachment), buffer, uploaderUserId, app);
       const row = await chatAttachmentRepository.create({
         chatMessageId,
         uploaderUserId,
@@ -115,7 +156,9 @@ export async function persistBase64ChatAttachments(
         originalFilename: attachment.fileName,
         mimeType: attachment.mimeType,
         size: buffer.length,
+        ...(metadata ? { metadata } : {}),
       });
+      queueAgentFileThumbnail(row, buffer);
       results.push({ id: row.id, originalFilename: row.originalFilename, mimeType: row.mimeType });
     } catch (err) {
       log.warn(`[callback] failed to persist attachment ${attachment.fileName}: ${errMsg(err)}`);

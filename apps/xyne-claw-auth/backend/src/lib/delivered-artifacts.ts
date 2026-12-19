@@ -23,12 +23,23 @@ export interface RecordDeliveredArtifactsArgs {
   allowDesignShare?: boolean;
 }
 
+export interface DeliveredLiveArtifact {
+  fileName: string;
+  kind: "LESSON" | "REVIEW_ROOM" | "DESIGN_HTML";
+  refId: string;
+}
+
 export interface DeliveredDesignShare {
   designShareUrl: string | null;
   designShareId: string | null;
+  liveArtifacts: DeliveredLiveArtifact[];
 }
 
-const NO_DESIGN_SHARE: DeliveredDesignShare = { designShareUrl: null, designShareId: null };
+const noDesignShare = (liveArtifacts: DeliveredLiveArtifact[] = []): DeliveredDesignShare => ({
+  designShareUrl: null,
+  designShareId: null,
+  liveArtifacts,
+});
 
 export function deliveredDesignCommand(task: string | null | undefined): string | null {
   return task?.trimStart().toLowerCase().match(/^\/(design|dashboard)(?:\s|$)/)?.[1] ?? null;
@@ -44,7 +55,8 @@ export async function recordDeliveredArtifacts(
   args: RecordDeliveredArtifactsArgs,
 ): Promise<DeliveredDesignShare> {
   const { conversationId, userId, orgId, messageId, task, attachments } = args;
-  if (!conversationId || !userId || attachments.length === 0) return NO_DESIGN_SHARE;
+  if (!conversationId || !userId || attachments.length === 0) return noDesignShare();
+  const liveArtifacts: DeliveredLiveArtifact[] = [];
 
   const isSpec = /^\/spec(?:\s|$)/.test(task?.trimStart().toLowerCase() ?? "");
   const isReview = /^\/review(?:\s|$)/.test(task?.trimStart().toLowerCase() ?? "");
@@ -61,16 +73,18 @@ export async function recordDeliveredArtifacts(
     if (designHtml && file.id === designHtml.id) continue;
     if (reviewRoom && file.id === reviewRoom.id) {
       try {
+        const kind = isLearn ? "LESSON" : "REVIEW_ROOM";
         await ingestDeliveredArtifact(
           { conversationId, userId, orgId, messageId },
           {
-            kind: isLearn ? "LESSON" : "REVIEW_ROOM",
+            kind,
             refId: file.id,
             title:
               file.originalFilename.replace(/\.html?$/i, "") || (isLearn ? "Lesson" : "Review room"),
             latestVersionRef: file.id,
           },
         );
+        liveArtifacts.push({ fileName: file.originalFilename, kind, refId: file.id });
       } catch (err) {
         log.warn(`[delivered-artifacts] html room ingest failed (non-fatal): ${errMsg(err)}`);
       }
@@ -109,9 +123,9 @@ export async function recordDeliveredArtifacts(
   }
 
   const command = deliveredDesignCommand(task);
-  if (!command || !orgId || args.allowDesignShare === false) return NO_DESIGN_SHARE;
+  if (!command || !orgId || args.allowDesignShare === false) return noDesignShare(liveArtifacts);
   const html = findDeliveredHtml(attachments);
-  if (!html) return NO_DESIGN_SHARE;
+  if (!html) return noDesignShare(liveArtifacts);
 
   try {
     const title = html.originalFilename.replace(/\.html?$/i, "");
@@ -135,9 +149,10 @@ export async function recordDeliveredArtifacts(
       },
     );
     log.info(`[delivered-artifacts] design share ready shareId=${share.id} conv=${conversationId}`);
-    return { designShareUrl: link, designShareId: share.id };
+    liveArtifacts.push({ fileName: html.originalFilename, kind: "DESIGN_HTML", refId: share.id });
+    return { designShareUrl: link, designShareId: share.id, liveArtifacts };
   } catch (err) {
     log.warn(`[delivered-artifacts] design share publish failed (non-fatal): ${errMsg(err)}`);
-    return NO_DESIGN_SHARE;
+    return noDesignShare(liveArtifacts);
   }
 }

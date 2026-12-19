@@ -1,17 +1,11 @@
-import React, { ReactElement, useContext, useMemo } from 'react';
+import React, { ReactElement, useMemo } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { TicketCardV2 } from '../../Tickets/TicketCardV2/TicketCardV2';
+import { TicketLineCard } from '../../flowUI/nodes/TicketLineCard';
 import { useAllVisibleChannels } from '../../../hooks/useChannels';
-import { usePlatform } from '../../../hooks/usePlatform';
+import { useOpenTicketCard } from '../../../hooks/useOpenTicketCard';
 
 import { parseTicketMd, parseSubTicketsMd } from '@xyne/shared';
 import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.types';
-import { useRouteContext } from '../../../hooks/useRouteContext';
-import { standaloneNavigate } from '../../../utils/electronApp';
-import { useLocation } from 'react-router-dom';
-import { SearchResultsContext } from '../SearchResults/SearchResultsContext';
-import { ThreadNavigationContext } from '../ThreadNavigationContext';
-import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 
 interface BotBubbleProps {
   messageId?: string;
@@ -21,90 +15,6 @@ interface BotBubbleProps {
 }
 
 type TicketCardSummaryFromMd = NonNullable<ReturnType<typeof parseTicketMd>>;
-
-type TicketCardTarget = {
-  id: string;
-  channelId?: string | null;
-  conversationId?: string | null;
-};
-
-const useOpenTicketCard = (
-  conversationContext?: 'channel' | 'thread',
-  fallbackChannelId?: string,
-  fallbackConversationId?: string,
-): ((ticket: TicketCardTarget, e: React.MouseEvent | KeyboardEvent) => void) => {
-  const navigate = useNavigate();
-  const { baseRoute } = useRouteContext();
-  const { isMobile } = usePlatform();
-  const location = useLocation();
-  const { onSelectThread: onSelectSearchThread } = useContext(SearchResultsContext);
-  const { openTicket, openRelatedTicket } = useContext(ThreadNavigationContext);
-
-  // In the Desk/email ticket-detail view the user is already looking at the
-  // ticket whose card is being rendered in the right-panel thread — instead
-  // of bouncing them into the Chat ticket URL, flip the right panel to the
-  // Details tab via a `?selectedTab=details` URL param. SupportTicketDetail
-  // watches this param reactively.
-  const isDeskView = location.pathname.includes('/support');
-
-  return (ticket, e) => {
-    const resolvedChannelId = ticket.channelId || fallbackChannelId;
-    const resolvedConversationId = ticket.conversationId || fallbackConversationId;
-    if (!resolvedChannelId || !resolvedConversationId) return;
-
-    // A host that keeps ticket links on its own surface wins over the desk default below.
-    // A host that also opens related tickets in its own panel (SDLC) is handled further down.
-    if (openTicket && !openRelatedTicket) {
-      openTicket(ticket.id);
-      return;
-    }
-
-    // A host that keeps tickets in its own panel (SDLC) does the same for the thread's ticket.
-    if ((isDeskView || openRelatedTicket) && resolvedConversationId === fallbackConversationId) {
-      const params = new URLSearchParams(location.search);
-      params.set('selectedTab', 'details');
-      void navigate(`${location.pathname}?${params.toString()}`, { replace: true });
-      return;
-    }
-
-    const isCmdClick = 'metaKey' in e && (e.metaKey || e.ctrlKey);
-
-    if (!isMobile && isCmdClick) {
-      const ws = window.location.pathname.split('/').find(s => s.length > 0) ?? '';
-      const ticketUrl = `${ws ? `/${ws}` : ''}/chat/dir/${resolvedChannelId}?tab=tickets&ticketId=${ticket.id}&conversationId=${resolvedConversationId}`;
-      window.open(ticketUrl, '_blank');
-      return;
-    }
-
-    if (openRelatedTicket) {
-      openRelatedTicket(ticket.id);
-      return;
-    }
-
-    if (onSelectSearchThread) {
-      onSelectSearchThread({
-        channelId: resolvedChannelId,
-        conversationId: resolvedConversationId,
-      });
-      return;
-    }
-
-    const event = 'clientX' in e ? e : undefined;
-
-    if (conversationContext === 'channel' || conversationContext === 'thread') {
-      standaloneNavigate(
-        navigate,
-        `${baseRoute}/${resolvedChannelId}/${resolvedConversationId}/${ticket.id}?selectedTab=details`,
-        { event, state: { trackSource: 'chat_message' } },
-      );
-    } else {
-      standaloneNavigate(navigate, `${baseRoute}/${resolvedChannelId}/${resolvedConversationId}`, {
-        event,
-        state: { trackSource: 'chat_message' },
-      });
-    }
-  };
-};
 
 const TicketDisplayModeV2: React.FC<{
   ticket: TicketCardSummaryFromMd;
@@ -119,15 +29,17 @@ const TicketDisplayModeV2: React.FC<{
   }
 
   return (
-    <div
-      className='w-full mt-2'
-      data-track-category='CHAT_BUBBLE'
-      data-track-name='OPEN_TICKET_FROM_BOT_BUBBLE'
-    >
-      <TicketCardV2
-        ticket={ticket}
-        onClick={e => openTicketCard(ticket, e)}
-        isConversation={true}
+    <div className='w-full mt-2'>
+      <TicketLineCard
+        ticketId={ticket.id}
+        xyneId={ticket.xyneId}
+        title={ticket.title ?? ''}
+        status={ticket.statusV2}
+        priority={ticket.priority}
+        assigneeId={ticket.assignedTo}
+        onOpen={e => openTicketCard(ticket, e)}
+        trackCategory='CHAT_BUBBLE'
+        trackName='OPEN_TICKET_FROM_BOT_BUBBLE'
       />
     </div>
   );
@@ -171,12 +83,18 @@ const SubTicketsTree: React.FC<{
               {...(!canOpen && { title: 'You do not have access to this ticket' })}
             >
               <div className={canOpen ? undefined : 'pointer-events-none opacity-60'}>
-                <TicketCardV2
-                  ticket={child}
-                  isConversation
+                <TicketLineCard
+                  ticketId={child.id}
+                  xyneId={child.xyneId}
+                  title={child.title ?? ''}
+                  status={child.statusV2}
+                  priority={child.priority}
+                  assigneeId={child.assignedTo}
                   {...(canOpen && {
-                    onClick: (e: React.MouseEvent | KeyboardEvent) => openTicketCard(child, e),
+                    onOpen: (e: React.MouseEvent | KeyboardEvent) => openTicketCard(child, e),
                   })}
+                  trackCategory='TICKET_CARD'
+                  trackName='OPEN_SUB_TICKET'
                 />
               </div>
             </div>

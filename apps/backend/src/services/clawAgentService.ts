@@ -2175,6 +2175,30 @@ export async function downloadClawAttachment(
   };
 }
 
+export async function fetchClawAttachmentThumbnail(
+  req: { headers?: { cookie?: string }; userId: string },
+  attachmentId: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/attachments/${encodeURIComponent(attachmentId)}/thumbnail`;
+  const response = await clawFetch(url, {
+    headers: {
+      ...extractUserIdHeader(req.userId),
+      ...extractCookieHeader(req),
+    },
+  });
+  if (response.status === 403 || response.status === 404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`Claw thumbnail request failed with status ${response.status}`);
+  }
+  return {
+    buffer: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get('content-type') || 'image/jpeg',
+  };
+}
+
 /**
  * Extract the agent slug from an installed Claw app's webhook URL. Modern URLs
  * carry `/webhook/<slug>`; older installs only have the slug as the last

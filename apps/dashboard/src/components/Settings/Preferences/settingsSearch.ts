@@ -180,6 +180,12 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
   },
   {
     section: 'messaging',
+    label: 'Show agent threads in the sidebar',
+    description: 'List your recent threads with agent activity under the open channel',
+    keywords: ['agent threads', 'ask ai', 'sidebar', 'agents'],
+  },
+  {
+    section: 'messaging',
     label: 'Show thread tags',
     keywords: ['labels'],
   },

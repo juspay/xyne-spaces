@@ -1663,6 +1663,7 @@ export const routes = implement(api, {
     conversationUpdate: xyneAIControllerV2.updateConversation,
     conversationDelete: xyneAIControllerV2.deleteConversation,
     attachmentDownload: xyneAIControllerV2.downloadAttachment,
+    attachmentThumbnail: xyneAIControllerV2.attachmentThumbnail,
     chatProjects: xyneAIControllerV2.listChatProjects,
     chatProjectCreate: xyneAIControllerV2.createChatProject,
     chatProjectsReorder: xyneAIControllerV2.reorderChatProjects,

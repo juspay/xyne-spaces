@@ -613,7 +613,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
     );
 
     return (
-      <div className={cn('flex flex-col gap-1.5 max-w-lg', width)}>
+      <div className={cn('flex flex-col gap-1.5 max-w-chat-card', width)}>
         <button
           type='button'
           onClick={e => onClick?.(e)}
