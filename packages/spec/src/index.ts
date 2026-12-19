@@ -30,7 +30,7 @@ export * from './contract/types.js';
 // route builders, fact names, the sealed column maps, the compose template type. Imports nothing
 // from contract/. Rarely changed.
 export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './core/extractors.js';
-export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts, SubjectPriority, TelephonyCallState } from './core/extractors.js';
+export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, ExtractorParams, FieldFacts, DerivedFacts, SubjectPriority, TelephonyCallState, VerifiedIdToken } from './core/extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './core/define.js';
 // Paths into a request body, as REQUEST and MUTATOR manifest rules name them ("a.b.d", "items[].id").
 export { copyAtPath, coversPath, forEachLeaf, formatRequestPath, indexedPath, mapAtPath, mapAtPathAsync, parseRequestPath, requestPathsOf } from './core/request-paths.js';

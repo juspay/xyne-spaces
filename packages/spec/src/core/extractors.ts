@@ -77,6 +77,7 @@ export const EXTRACTORS = [
   'isoDateTime',
   'httpEtag',
   'pageToken',
+  'verifiedIdToken',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -279,6 +280,36 @@ export interface ExtractorOutput {
   httpEtag: string | null;
   /** An opaque paging or sync token (letters, numerals, `- _ . ~ + / =`, at most 2048); null otherwise. */
   pageToken: string | null;
+  /**
+   * An OpenID Connect ID token's identity, only when it checks out against `extractorParams.verifiedIdToken`: an RS256
+   * signature by one of `keys`, an issuer in `issuers`, an audience in `audience`, not expired. Null otherwise (and
+   * without those params). `name` and `picture` are short profile values a sign-in creates a user with.
+   */
+  verifiedIdToken: VerifiedIdToken | null;
+}
+
+/** An ID token's checked identity (verifiedIdToken). */
+export interface VerifiedIdToken {
+  sub: string;
+  email: string | null;
+  emailVerified: boolean;
+  name: string | null;
+  picture: string | null;
+}
+
+/**
+ * Public inputs a fact needs besides the text (`extractorParams`, by fact name): passed as they are with every field,
+ * never a field's own text.
+ */
+export interface ExtractorParams {
+  verifiedIdToken?: {
+    /** The issuer's signing keys (its JWKS `keys`: RSA JWKs with `kid`). */
+    keys: readonly Record<string, unknown>[];
+    /** The client ids the token may be for. */
+    audience: readonly string[];
+    /** The issuers the token may come from. */
+    issuers: readonly string[];
+  };
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -441,6 +472,10 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   isoDateTime: z.string().nullable().optional(),
   httpEtag: z.string().nullable().optional(),
   pageToken: z.string().nullable().optional(),
+  verifiedIdToken: z
+    .object({ sub: z.string(), email: z.string().nullable(), emailVerified: z.boolean(), name: z.string().nullable(), picture: z.string().nullable() })
+    .nullable()
+    .optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({
