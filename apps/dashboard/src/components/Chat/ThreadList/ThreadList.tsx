@@ -681,7 +681,7 @@ const ThreadList = ({
                 <div key={threadMessage.messageId}>
                   <div
                     id={`thread-message-${conversationId}-${threadMessage.messageId}`}
-                    className={showAvatar ? 'pt-3' : undefined}
+                    className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
                   >
                     <MessageRenderBoundary
                       key={threadMessage.messageId}
@@ -797,7 +797,7 @@ const ThreadList = ({
                 )}
                 <div
                   id={`thread-message-${conversationId}-${threadMessage.messageId}`}
-                  className={showAvatar ? 'pt-3' : undefined}
+                  className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
                 >
                   <MessageRenderBoundary
                     key={threadMessage.messageId}

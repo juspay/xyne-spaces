@@ -217,7 +217,7 @@ const ChatListItemComponent = ({
       data-index={dataIndex}
       id={`conv-${conversation.conversationId}`}
       data-hash-id={`conv-${conversation.conversationId}`}
-      className={`${showAvatar ? 'pt-4' : 'pt-1'} pb-1`}
+      className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
     >
       <MessageRenderBoundary key={message.messageId} messageId={message.messageId}>
         {bubble}

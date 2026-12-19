@@ -406,13 +406,10 @@ const getMessageBubbleClassName = (
   isShowInChannel?: boolean,
   context?: 'channel' | 'thread',
   isFirstInThread?: boolean,
-  isCallNoTranscript?: boolean,
   searchItemView?: boolean,
 ): string => {
   const classes = [
-    isCallNoTranscript
-      ? 'group flex items-center justify-center gap-2 px-4 py-1 relative'
-      : 'group flex items-start justify-start gap-2 px-4 py-1 relative',
+    'group flex items-start justify-start gap-2 px-4 py-1 relative',
     variant !== 'pinned' &&
       !isActiveCall &&
       !isPrivateSystemNotice &&
@@ -832,7 +829,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     isShowInChannelHighlight,
     context,
     isFirstInThread,
-    isCallNoTranscript,
     searchItemView,
   );
   return (
@@ -1117,7 +1113,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <div className=''>
                   <h3 className='text-sm font-medium text-foreground'>System</h3>
                   {isMentionUserAddition && (
-                    <div className='gap-2 mt-1'>
+                    <div className='gap-2 -mt-0.5'>
                       <NonParticipantActions
                         messageId={message.messageId}
                         content={message.content}
@@ -1699,7 +1695,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           : attachments
                       }
                       isMobile={isMobile}
-                      className='mt-1'
+                      {...(isMobile ? { className: 'mt-1' } : {})}
                       {...(message.conversationId && { conversationId: message.conversationId })}
                       {...(channelId && { channelId })}
                       {...(conversation?.replyCount !== undefined && {

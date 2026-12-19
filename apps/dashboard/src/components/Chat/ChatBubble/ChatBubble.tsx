@@ -1260,7 +1260,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       data-hover-key={hoverToolbarKey}
       className={cn(
         isMobile && 'no-select-mobile',
-        'group/bubble relative transition-colors duration-200 ease-in-out',
+        'group/bubble relative flow-root transition-colors duration-200 ease-in-out',
         // Row highlight driven by the shared MessageHoverToolbar, which stamps
         // `data-hovered` on the [data-message-id] root. Applied at the root so
         // every sub-layout (message, link/canvas previews, reply layout) is
@@ -1541,7 +1541,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {shouldShowStandaloneLinkPreview && (
         <div
           className={cn(
-            'mt-1 mb-2 max-w-full pr-4 ml-14',
+            'mb-1 max-w-full pr-4 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
           )}
         >
@@ -1566,7 +1566,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {variant !== 'pinned' && canvasId && showCanvasPreview && (
         <div
           className={cn(
-            'mt-1 mb-2 max-w-full pr-4 ml-14',
+            'mb-1 max-w-full pr-4 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
           )}
         >

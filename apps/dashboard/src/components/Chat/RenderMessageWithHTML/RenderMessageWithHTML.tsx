@@ -1190,7 +1190,10 @@ const parseNode = (
           context: [flowJSON.screenId],
         });
         return (
-          <div key={`${keyPrefix}-flow-${idx}-${flowJSON.screenId}`} className='mt-1.5'>
+          <div
+            key={`${keyPrefix}-flow-${idx}-${flowJSON.screenId}`}
+            className='mt-1 [&>.flow-ui-container]:gap-2'
+          >
             <FlowScreenManager
               flow={flowJSON}
               messageId={messageId ?? ''}
