@@ -34,7 +34,8 @@ export function currentRunSessionToken(): string | undefined {
  * cryptographic verification happens on claw-auth for every call that presents
  * the token (MCP, OAuth token retrieval). Rejecting uid/sid mismatches here
  * gives callers a fast 400 instead of a half-run that fails on the first
- * authenticated outbound call.
+ * authenticated outbound call. runTokenFor reads its expiry the same way, only
+ * to decide when to ask claw-auth for a fresh token, which claw-auth verifies.
  */
 export function decodeSessionTokenPayload(
   raw: string,
