@@ -1,6 +1,5 @@
 import type { VespaInsertionLogs } from '@prisma/client';
 import { asService, asSystem, transaction } from '../base';
-import { resolveWorkspaceIdFromModel } from '../tenantUtils';
 import { db } from '@/database/client';
 import { MAX_RETRIES, BATCH_SIZE, ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService';
 import { logger } from '@/utils/logger';
@@ -71,11 +70,11 @@ export function markCleanupLogsAtMaxRetries() {
 /**
  * One cleanup log, end to end (read its ticket, clean the description with the project's LLM credential, write
  * description_clean, delete or fail the log), as the cleanup worker's service actor in the log's workspace: the
- * worker sweeps every workspace with no tenant scope. A legacy log without one takes its ticket's.
+ * worker sweeps every workspace with no tenant scope. A log without a workspace runs as before (its own row could
+ * not be updated in another workspace's scope).
  */
 export async function processCleanupLogInWorkspace(log: VespaInsertionLogs): Promise<void> {
-  const workspaceId =
-    log.workspaceId || (await resolveWorkspaceIdFromModel(db, 'ticket', { id: log.entityId }).catch(() => ''));
+  const workspaceId = log.workspaceId;
   const run = async () => await ticketCleanupWorkerService.processLog(log);
   if (!workspaceId) {
     return run();
