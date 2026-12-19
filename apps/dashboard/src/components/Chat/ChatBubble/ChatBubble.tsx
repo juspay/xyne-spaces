@@ -1570,7 +1570,11 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             message.senderId === user?.id && 'max-[500px]:mb-5',
           )}
         >
-          <CanvasPreview canvasId={canvasId} onClose={() => setShowCanvasPreview(false)} />
+          <CanvasPreview
+            canvasId={canvasId}
+            conversationId={message.conversationId}
+            onClose={() => setShowCanvasPreview(false)}
+          />
         </div>
       )}
       {replies && (

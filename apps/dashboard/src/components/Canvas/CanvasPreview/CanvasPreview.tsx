@@ -14,6 +14,7 @@ import { resolveFileUrl, removeUnknownBlocks } from '../../../utils/canvasUtils'
 import { Canvas } from '../Canvas.types';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 import { ThreadNavigationContext } from '../../Chat/ThreadNavigationContext';
+import { openCanvasInThreadPanel } from '../../../utils/threadPanelCards';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useTheme } from '../../../hooks/useTheme';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
@@ -26,6 +27,7 @@ interface CanvasPreviewProps {
   canvasId?: string;
   onClose?: () => void;
   expanded?: boolean;
+  conversationId?: string;
 }
 
 const PREVIEW_LINE_LIMIT = 14;
@@ -105,6 +107,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   canvasId: propCanvasId,
   onClose,
   expanded = false,
+  conversationId,
 }) => {
   const navigate = useNavigate();
   const shareableOrigin = useShareableOrigin();
@@ -167,6 +170,14 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
 
     if (canvasId && openCanvas) {
       openCanvas(canvasId);
+      return;
+    }
+
+    if (
+      canvasId &&
+      conversationId &&
+      openCanvasInThreadPanel(conversationId, canvasId, canvas?.title)
+    ) {
       return;
     }
 

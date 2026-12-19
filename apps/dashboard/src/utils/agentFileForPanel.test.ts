@@ -25,6 +25,18 @@ describe('agentFileForPanel', () => {
     });
   });
 
+  it('keeps the live artifact a lesson file points to', () => {
+    const lesson = ref({
+      fileName: 'ssrf.html',
+      mimeType: 'text/html',
+      liveArtifact: { kind: 'LESSON', refId: 'claw-att-1' },
+    });
+    expect(agentFileForPanel([lesson], 0, 'thread-1')?.liveArtifact).toEqual({
+      kind: 'LESSON',
+      refId: 'claw-att-1',
+    });
+  });
+
   it('looks at the clicked file only', () => {
     const files = [ref({ attachmentId: 'a', sharedByAgent: false }), ref({ attachmentId: 'b' })];
     expect(agentFileForPanel(files, 0, 'thread-1')).toBeNull();
@@ -43,6 +55,17 @@ describe('agentFileForPanel', () => {
     expect(
       agentFileForPanel(
         [ref({ mimeType: 'application/octet-stream', fileName: 'photo.HEIC' })],
+        0,
+        'thread-1',
+      ),
+    ).toBeNull();
+  });
+
+  it('leaves audio to the dialog', () => {
+    expect(agentFileForPanel([ref({ mimeType: 'audio/mpeg' })], 0, 'thread-1')).toBeNull();
+    expect(
+      agentFileForPanel(
+        [ref({ mimeType: 'application/octet-stream', fileName: 'note.M4A' })],
         0,
         'thread-1',
       ),

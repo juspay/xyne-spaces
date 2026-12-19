@@ -1,20 +1,24 @@
+import type { LiveArtifactLink } from '../../utils/clawLiveArtifacts';
 import type {
   ConversationArtifact,
   PanelTabCommand,
 } from '../../services/XyneAI/XyneAIArtifactsService';
+import type { PanelCardRef } from '../../utils/threadPanelCards';
 
 export interface PanelFile {
   attachmentId: string;
   fileName: string;
   mimeType: string;
   size: number;
+  liveArtifact?: LiveArtifactLink;
 }
 
 export type PanelTab =
   | { id: string; kind: 'home' }
   | { id: string; kind: 'artifact'; artifactId: string }
   | { id: string; kind: 'browser'; url: string | null }
-  | { id: string; kind: 'file'; file: PanelFile };
+  | { id: string; kind: 'file'; file: PanelFile }
+  | { id: string; kind: 'card'; card: PanelCardRef };
 
 export interface PanelTabsState {
   tabs: PanelTab[];
@@ -36,6 +40,11 @@ export interface PanelFileRequest {
   file: PanelFile;
 }
 
+export interface PanelCardRequest {
+  seq: number;
+  card: PanelCardRef;
+}
+
 export interface PanelCommandRequest {
   seq: number;
   command: PanelTabCommand;
@@ -50,6 +59,8 @@ export interface SharedWorkspacePanelProps {
   onLinkRequestHandled?: (seq: number) => void;
   fileRequest?: PanelFileRequest | null;
   onFileRequestHandled?: (seq: number) => void;
+  cardRequest?: PanelCardRequest | null;
+  onCardRequestHandled?: (seq: number) => void;
   commandRequests?: readonly PanelCommandRequest[];
   onCommandsHandled?: (throughSeq: number) => void;
   onCollapse?: () => void;

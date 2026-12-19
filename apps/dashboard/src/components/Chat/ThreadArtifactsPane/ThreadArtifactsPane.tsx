@@ -10,6 +10,7 @@ import {
   type ReactElement,
 } from 'react';
 import type {
+  PanelCardRequest,
   PanelFileRequest,
   PanelLinkRequest,
   PanelOpenRequest,
@@ -19,6 +20,7 @@ import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
   consumeNewThreadArtifact,
+  consumeThreadCard,
   consumeThreadFile,
   consumeThreadLink,
   consumeThreadPanelCommands,
@@ -57,7 +59,7 @@ const ThreadArtifactsPane = ({
     [loadAttempt],
   );
   const retryPanelLoad = useCallback((): void => setLoadAttempt(attempt => attempt + 1), []);
-  const { newArtifact, newLink, newFile, panelCommands } = useThreadArtifactsPane(paneKey);
+  const { newArtifact, newLink, newFile, newCard, panelCommands } = useThreadArtifactsPane(paneKey);
   const openRequest = useMemo<PanelOpenRequest | null>(
     () => (newArtifact ? { seq: newArtifact.seq, artifactId: newArtifact.id } : null),
     [newArtifact],
@@ -74,6 +76,15 @@ const ThreadArtifactsPane = ({
   const pendingLinkSeq = newLink?.seq ?? null;
   const handleLinkRequestHandled = useCallback(
     (seq: number): void => consumeThreadLink(paneKey, seq),
+    [paneKey],
+  );
+  const cardRequest = useMemo<PanelCardRequest | null>(
+    () => (newCard ? { seq: newCard.seq, card: newCard.card } : null),
+    [newCard],
+  );
+  const pendingCardSeq = newCard?.seq ?? null;
+  const handleCardRequestHandled = useCallback(
+    (seq: number): void => consumeThreadCard(paneKey, seq),
     [paneKey],
   );
   const pendingFileSeq = newFile?.seq ?? null;
@@ -113,6 +124,15 @@ const ThreadArtifactsPane = ({
     [paneKey, pendingFileSeq],
   );
 
+  useEffect(
+    () => (): void => {
+      if (pendingCardSeq !== null) {
+        consumeThreadCard(paneKey, pendingCardSeq);
+      }
+    },
+    [paneKey, pendingCardSeq],
+  );
+
   useShortcut('escape', onCollapse, {
     scope: 'global',
     enabled: closeOnEscape,
@@ -144,6 +164,8 @@ const ThreadArtifactsPane = ({
           onLinkRequestHandled={handleLinkRequestHandled}
           fileRequest={fileRequest}
           onFileRequestHandled={handleFileRequestHandled}
+          cardRequest={cardRequest}
+          onCardRequestHandled={handleCardRequestHandled}
           commandRequests={panelCommands}
           onCommandsHandled={handleCommandsHandled}
           onCollapse={onCollapse}

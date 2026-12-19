@@ -9,28 +9,16 @@ import { cn } from '../../../utils/classNames';
 import { DIFFS_TYPOGRAPHY, useDiffsTheme } from './useDiffsTheme';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { expandIntoPanel } from './panelExpand';
 
 const COLLAPSED_LINES = 12;
 
-export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNode }> = ({
-  node,
+const CodeFileView: React.FC<{ code: string; language?: string | undefined }> = ({
+  code,
+  language,
 }) => {
-  const props = node.props as CodeProps | undefined;
-  const { copied, copy } = useCopyButton();
   const themeOptions = useDiffsTheme();
-  const { conversationId } = useFlow();
-  // A copy of this card lives inside its own widget-preview thread panel; hide the
-  // Maximize there so it can't open a nested preview.
-  const insidePreview = useContext(InsideWidgetPreviewContext);
-  const [expanded, setExpanded] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-
-  if (!props?.code) return null;
-  const { code, language } = props;
-  const lineCount = code.replace(/\n+$/, '').split('\n').length;
-  const foldable = lineCount > COLLAPSED_LINES;
-
-  const fileView = (
+  return (
     <ArtifactRenderBoundary fallbackText={code}>
       <File
         file={{ name: 'snippet', contents: code, ...(language ? { lang: language } : {}) }}
@@ -44,6 +32,39 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
       />
     </ArtifactRenderBoundary>
   );
+};
+
+export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNode }> = ({
+  node,
+}) => {
+  const props = node.props as CodeProps | undefined;
+  const { copied, copy } = useCopyButton();
+  const flow = useFlow();
+  const { conversationId } = flow;
+  // A copy of this card lives inside its own widget-preview thread panel; hide the
+  // Maximize there so it can't open a nested preview.
+  const insidePreview = useContext(InsideWidgetPreviewContext);
+  const [expanded, setExpanded] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  if (!props?.code) return null;
+  const { code, language } = props;
+  const lineCount = code.replace(/\n+$/, '').split('\n').length;
+  const foldable = lineCount > COLLAPSED_LINES;
+
+  const fileView = <CodeFileView code={code} language={language} />;
+  const previewTitle = language ? `${language} snippet` : 'Code snippet';
+  const previewBody = (
+    <div className={cn('overflow-auto rounded-xl border border-border', DIFFS_TYPOGRAPHY)}>
+      <CodeFileView code={code} language={language} />
+    </div>
+  );
+  const expand = (): void =>
+    expandIntoPanel(
+      flow,
+      { nodeId: node.id, kind: 'code', title: previewTitle, render: () => previewBody },
+      () => setExpanded(true),
+    );
 
   return (
     <CardShell style={node.style}>
@@ -68,7 +89,7 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
             )}
           </button>
         }
-        onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+        onExpand={insidePreview ? undefined : expand}
         expandAriaLabel='Expand code'
         trackCategory='CODE_ARTIFACT'
         trackName='EXPAND_CODE'
@@ -97,14 +118,12 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
         onOpenChange={setExpanded}
         idPrefix='code-preview'
         label='Code'
-        title={language ? `${language} snippet` : 'Code snippet'}
+        title={previewTitle}
         description='Code snippet'
         conversationId={conversationId ?? undefined}
         tracking={{ category: 'CODE_ARTIFACT', closeName: 'CLOSE_CODE_PREVIEW' }}
       >
-        <div className={cn('overflow-auto rounded-xl border border-border', DIFFS_TYPOGRAPHY)}>
-          {fileView}
-        </div>
+        {previewBody}
       </WidgetPreview>
     </CardShell>
   );

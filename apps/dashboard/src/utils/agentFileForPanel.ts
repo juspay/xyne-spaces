@@ -1,12 +1,11 @@
 import type { AttachmentRef } from '../machines/attachmentViewerMachine';
 import type { PanelFile } from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
 
-const MEDIA_NAME = /\.(heic|heif)$/i;
+const MEDIA_TYPE = /^(image|video|audio)\//;
+const MEDIA_NAME = /\.(heic|heif|mp3|m4a|wav|ogg|oga|aac|flac|opus|webm)$/i;
 
 const isMedia = (ref: AttachmentRef): boolean =>
-  ref.mimeType.startsWith('image/') ||
-  ref.mimeType.startsWith('video/') ||
-  MEDIA_NAME.test(ref.fileName);
+  MEDIA_TYPE.test(ref.mimeType) || MEDIA_NAME.test(ref.fileName);
 
 export function agentFileForPanel(
   attachments: readonly AttachmentRef[],
@@ -20,5 +19,6 @@ export function agentFileForPanel(
     fileName: ref.fileName,
     mimeType: ref.mimeType,
     size: ref.fileSize,
+    ...(ref.liveArtifact && { liveArtifact: ref.liveArtifact }),
   };
 }

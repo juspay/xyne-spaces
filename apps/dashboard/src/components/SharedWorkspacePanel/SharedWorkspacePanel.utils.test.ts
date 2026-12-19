@@ -20,6 +20,7 @@ import {
   openTargetId,
   openArtifactTab,
   openBrowserTab,
+  openCardTab,
   openFileTab,
   openHomeTab,
   openLinkTab,
@@ -205,6 +206,23 @@ describe('closing and moving tabs', () => {
   });
 });
 
+describe('card tabs', () => {
+  const card = { key: 'm1:n1', kind: 'diff' as const, title: 'app.ts' };
+
+  it('opens a card once and focuses it again on a second open', () => {
+    const opened = openCardTab(homeState('h'), card, 'k1');
+    expect(opened.activeId).toBe('k1');
+    const back = openCardTab({ ...opened, activeId: 'h' }, card, 'k2');
+    expect(back.tabs.filter(tab => tab.kind === 'card')).toHaveLength(1);
+    expect(back.activeId).toBe('k1');
+  });
+
+  it('keeps card tabs when artifacts are pruned', () => {
+    const opened = openCardTab(homeState('h'), card, 'k1');
+    expect(pruneArtifactTabs(opened, new Set(), 'x')).toBe(opened);
+  });
+});
+
 describe('saving tabs', () => {
   beforeEach(() => {
     const stored = new Map<string, string>();
@@ -217,6 +235,58 @@ describe('saving tabs', () => {
     });
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps card tabs in memory only, so message content stays off disk', () => {
+    const withFile = openFileTab(homeState('h'), pdf, 'f');
+    const withCard = openCardTab(
+      withFile,
+      { key: 'm1:n1', kind: 'code', title: 'ts snippet' },
+      'k',
+    );
+    writePanelTabs('cards1', withCard);
+    expect(readPanelTabs('cards1')).toEqual(withCard);
+    const onDisk = window.localStorage.getItem('xyne:shared-workspace-panel:cards1') ?? '';
+    expect(parsePanelTabs(onDisk)).toEqual({ tabs: withFile.tabs, activeId: 'f' });
+    expect(onDisk).not.toContain('ts snippet');
+    writePanelTabs('cards1', withFile);
+    expect(readPanelTabs('cards1')).toEqual(withFile);
+  });
+
+  it('saves canvas tabs, which hold only the canvas id and title', () => {
+    const canvas = {
+      key: 'canvas:dz8sxzeqtvjz2h2qdjwu9s7j',
+      kind: 'canvas' as const,
+      title: 'Plan',
+    };
+    const state = openCardTab(homeState('h'), canvas, 'c');
+    writePanelTabs('cards3', state);
+    const onDisk = window.localStorage.getItem('xyne:shared-workspace-panel:cards3');
+    expect(parsePanelTabs(onDisk)).toEqual(state);
+  });
+
+  it('drops saved canvas tabs with a bad canvas id', () => {
+    expect(
+      parsePanelTabs(
+        JSON.stringify({
+          tabs: [
+            { id: 'h', kind: 'home' },
+            { id: 'c', kind: 'card', card: { key: 'canvas:../x', kind: 'canvas', title: 'x' } },
+            { id: 'k', kind: 'card', card: { key: 'm1:n1', kind: 'code', title: 'x' } },
+          ],
+          activeId: 'c',
+        }),
+      ),
+    ).toEqual(homeState('h'));
+  });
+
+  it('saves nothing to disk when only cards are open', () => {
+    writePanelTabs('cards2', homeState('h'));
+    writePanelTabs('cards2', {
+      tabs: [{ id: 'k', kind: 'card', card: { key: 'm1:n1', kind: 'table', title: 'Table' } }],
+      activeId: 'k',
+    });
+    expect(window.localStorage.getItem('xyne:shared-workspace-panel:cards2')).toBeNull();
+  });
 
   it('restores what was saved for a conversation', () => {
     const state = openBrowserTab(homeState('h'), 'https://example.com/', 'b1');

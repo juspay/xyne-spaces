@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, memo, type ReactElement, type CSSProperties } from 'react';
 import { Code2, Image as ImageIcon, Download, Copy, Check, X } from 'lucide-react';
 import { Dialog } from '../../ui/Dialog/Dialog';
+import { diagramCardKey, openCardInThreadPanel } from '../../../utils/threadPanelCards';
 import { type D2BlockProps, type ViewMode } from './D2Block.types';
 import {
   renderD2Diagram,
@@ -26,7 +27,32 @@ function useIsDarkTheme(): boolean {
   return isDark;
 }
 
-const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
+const D2PanelView = ({ source }: { source: string }): ReactElement => {
+  const isDark = useIsDarkTheme();
+  const [svg, setSvg] = useState<string>('');
+  const [error, setError] = useState<string>('');
+  useEffect(() => {
+    void renderD2Diagram({
+      source,
+      isDark,
+      onSuccess: setSvg,
+      onError: setError,
+      onLoading: () => undefined,
+    });
+  }, [source, isDark]);
+  if (error) {
+    return <p className='text-sm text-muted-foreground'>Couldn&apos;t draw this diagram.</p>;
+  }
+  return (
+    <div
+      className='d2-diagram flex items-center justify-center rounded-xl border border-border bg-background p-4 [--d2-max-h:70vh] [--d2-max-w:100%]'
+      /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+};
+
+const D2BlockComponent = ({ source, messageId, conversationId }: D2BlockProps): ReactElement => {
   const elementRef = useRef<HTMLDivElement>(null);
   const isDark = useIsDarkTheme();
   const [svg, setSvg] = useState<string>('');
@@ -67,6 +93,19 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
       }
     };
   }, [source, isDark]);
+
+  const openPreview = (): void => {
+    const opened =
+      !!conversationId &&
+      !!messageId &&
+      openCardInThreadPanel(conversationId, {
+        key: diagramCardKey(messageId, source),
+        kind: 'diagram',
+        title: 'D2 diagram',
+        render: () => <D2PanelView source={source} />,
+      });
+    if (!opened) setShowPreview(true);
+  };
 
   const handleCopyCode = async (): Promise<void> => {
     const success = await copyToClipboard(source);
@@ -166,13 +205,13 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
             className='d2-diagram flex cursor-zoom-in items-center justify-center p-4 [--d2-max-h:360px]'
             /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
             dangerouslySetInnerHTML={{ __html: svg }}
-            onClick={() => setShowPreview(true)}
+            onClick={openPreview}
             role='button'
             tabIndex={0}
             onKeyDown={(e): void => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                setShowPreview(true);
+                openPreview();
               }
             }}
             title='Click to preview'
@@ -246,5 +285,8 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
 
 export const D2Block = memo(
   D2BlockComponent,
-  (prev, next) => prev.source === next.source && prev.messageId === next.messageId,
+  (prev, next) =>
+    prev.source === next.source &&
+    prev.messageId === next.messageId &&
+    prev.conversationId === next.conversationId,
 );

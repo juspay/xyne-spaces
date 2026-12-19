@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { WorkspaceTabId } from '../components/AIScreen/Workspace/WorkspacePane';
 import type { PanelTabCommand } from '../services/XyneAI/XyneAIArtifactsService';
 import type { PanelFile } from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
+import type { PanelCardRef } from '../utils/threadPanelCards';
 
 type PanePreference = 'auto' | 'open' | 'closed';
 
@@ -21,6 +22,11 @@ export interface NewThreadFile {
   seq: number;
 }
 
+export interface NewThreadCard {
+  card: PanelCardRef;
+  seq: number;
+}
+
 export interface ThreadPanelCommand {
   command: PanelTabCommand;
   seq: number;
@@ -32,6 +38,7 @@ interface ThreadArtifactsPaneEntry {
   newArtifact: NewThreadArtifact | null;
   newLink: NewThreadLink | null;
   newFile: NewThreadFile | null;
+  newCard: NewThreadCard | null;
   hasLinks: boolean;
   panelRequest: number | null;
   panelCommands: readonly ThreadPanelCommand[];
@@ -46,6 +53,7 @@ const EMPTY_ENTRY: ThreadArtifactsPaneEntry = {
   newArtifact: null,
   newLink: null,
   newFile: null,
+  newCard: null,
   hasLinks: false,
   panelRequest: null,
   panelCommands: NO_COMMANDS,
@@ -75,6 +83,7 @@ const writeEntry = (conversationId: string, next: ThreadArtifactsPaneEntry): voi
     current.newArtifact === next.newArtifact &&
     current.newLink === next.newLink &&
     current.newFile === next.newFile &&
+    current.newCard === next.newCard &&
     current.hasLinks === next.hasLinks &&
     current.panelRequest === next.panelRequest &&
     current.panelCommands === next.panelCommands
@@ -139,6 +148,24 @@ export const consumeThreadFile = (conversationId: string, seq: number): void => 
     return;
   }
   writeEntry(conversationId, { ...current, newFile: null });
+};
+
+export const announceThreadCard = (conversationId: string, card: PanelCardRef): void => {
+  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  newArtifactSeq += 1;
+  writeEntry(conversationId, {
+    ...current,
+    preference: 'open',
+    newCard: { card, seq: newArtifactSeq },
+  });
+};
+
+export const consumeThreadCard = (conversationId: string, seq: number): void => {
+  const current = entries.get(conversationId);
+  if (current?.newCard?.seq !== seq) {
+    return;
+  }
+  writeEntry(conversationId, { ...current, newCard: null });
 };
 
 export const announceThreadBrowser = (conversationId: string): void => {
@@ -242,6 +269,7 @@ export interface ThreadArtifactsPane {
   newArtifact: NewThreadArtifact | null;
   newLink: NewThreadLink | null;
   newFile: NewThreadFile | null;
+  newCard: NewThreadCard | null;
   panelRequest: number | null;
   panelCommands: readonly ThreadPanelCommand[];
   isOpen: boolean;
@@ -282,6 +310,7 @@ export function useThreadArtifactsPane(
     newArtifact: entry.newArtifact,
     newLink: entry.newLink,
     newFile: entry.newFile,
+    newCard: entry.newCard,
     panelRequest: entry.panelRequest,
     panelCommands: entry.panelCommands,
     isOpen,

@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Dialog } from '../../ui/Dialog/Dialog';
+import { diagramCardKey, openCardInThreadPanel } from '../../../utils/threadPanelCards';
 import { type MermaidBlockProps, type ViewMode } from './MermaidBlock.types';
 import {
   renderMermaidDiagram,
@@ -67,9 +68,43 @@ mermaid.initialize({
  * Uses IndexedDB caching for improved performance
  * Memoized to prevent re-renders when parent re-renders (e.g., typing in input)
  */
+const MermaidPanelView = ({
+  chart,
+  messageId,
+}: {
+  chart: string;
+  messageId: string;
+}): ReactElement => {
+  const isDark = useIsDarkTheme();
+  const [svg, setSvg] = useState<string>('');
+  const [error, setError] = useState<string>('');
+  useEffect(() => {
+    void renderMermaidDiagram({
+      chart,
+      messageId,
+      isDark,
+      lastRenderedChart: '',
+      onSuccess: renderedSvg => setSvg(renderedSvg),
+      onError: setError,
+      onLoading: () => undefined,
+    });
+  }, [chart, messageId, isDark]);
+  if (error) {
+    return <p className='text-sm text-muted-foreground'>Couldn&apos;t draw this diagram.</p>;
+  }
+  return (
+    <div
+      className='mermaid-diagram flex justify-center rounded-xl border border-border bg-background p-4'
+      /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+};
+
 const MermaidBlockComponent = ({
   chart,
   messageId,
+  conversationId,
   controlsOnHover = false,
   onEdit,
   onDelete,
@@ -120,6 +155,19 @@ const MermaidBlockComponent = ({
       }
     };
   }, [chart, messageId, isDark]);
+
+  const openPreview = (): void => {
+    const opened =
+      !!conversationId &&
+      !!messageId &&
+      openCardInThreadPanel(conversationId, {
+        key: diagramCardKey(messageId, chart),
+        kind: 'diagram',
+        title: 'Mermaid diagram',
+        render: () => <MermaidPanelView chart={chart} messageId={messageId} />,
+      });
+    if (!opened) setShowPreview(true);
+  };
 
   const handleCopyCode = async (): Promise<void> => {
     const success = await copyToClipboard(chart);
@@ -225,7 +273,7 @@ const MermaidBlockComponent = ({
 
             {!previewOnClick && viewMode === 'diagram' && (
               <button
-                onClick={() => setShowPreview(true)}
+                onClick={openPreview}
                 className='flex items-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent'
                 title='Open preview'
                 aria-label='Open preview'
@@ -272,7 +320,7 @@ const MermaidBlockComponent = ({
               className='mermaid-diagram flex cursor-pointer justify-center rounded-xl border border-border bg-background p-4 transition-colors hover:bg-muted/30 [&>svg]:max-h-[360px]'
               /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
               dangerouslySetInnerHTML={{ __html: svg }}
-              onClick={previewOnClick ? () => setShowPreview(true) : undefined}
+              onClick={previewOnClick ? openPreview : undefined}
               role={previewOnClick ? 'button' : undefined}
               tabIndex={previewOnClick ? 0 : undefined}
               onKeyDown={
@@ -280,7 +328,7 @@ const MermaidBlockComponent = ({
                   ? (e): void => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setShowPreview(true);
+                        openPreview();
                       }
                     }
                   : undefined
@@ -363,6 +411,7 @@ export const MermaidBlock = memo(MermaidBlockComponent, (prevProps, nextProps): 
   return (
     prevProps.chart === nextProps.chart &&
     prevProps.messageId === nextProps.messageId &&
+    prevProps.conversationId === nextProps.conversationId &&
     prevProps.controlsOnHover === nextProps.controlsOnHover &&
     prevProps.flushEdges === nextProps.flushEdges &&
     // Deliberately not comparing onEdit/onDelete: a block spec rebuilds them on

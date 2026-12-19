@@ -18,6 +18,8 @@ import { PanelHome } from './PanelHome/PanelHome';
 import { useChannelPanelItems } from './useChannelPanelItems';
 import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
 import { PanelArtifactActions, PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
+import { PanelCardTab, panelCardIcon } from './PanelCardTab/PanelCardTab';
+import { findLiveArtifact } from '../../utils/clawLiveArtifacts';
 import type {
   HomeEntryId,
   HomeSectionRequest,
@@ -57,6 +59,8 @@ function SharedWorkspacePanelInner({
   onLinkRequestHandled,
   fileRequest,
   onFileRequestHandled,
+  cardRequest,
+  onCardRequestHandled,
   commandRequests,
   onCommandsHandled,
   onCollapse,
@@ -64,6 +68,7 @@ function SharedWorkspacePanelInner({
   registerArtifactCommentStore();
   const panel = useSharedWorkspacePanelTabs(panelKey);
   const { tabs, activeTab, openArtifact, openBrowser, openHome, openLink, openFile, prune } = panel;
+  const { openCard } = panel;
   const { showHome, closeNamed } = panel;
   const { artifacts: rows, isLoading, isError } = useConversationArtifacts(conversationId);
   const artifacts = useMemo(() => withAppItems(rows), [rows]);
@@ -107,10 +112,27 @@ function SharedWorkspacePanelInner({
   const handledFile = useRef<number | null>(null);
   useEffect(() => {
     if (fileSeq === null || !requestedFile || handledFile.current === fileSeq) return;
+    const { liveArtifact, ...file } = requestedFile;
+    if (liveArtifact && isLoading) return;
     handledFile.current = fileSeq;
-    openFile(requestedFile);
+    const live = liveArtifact ? findLiveArtifact(artifacts, liveArtifact) : undefined;
+    if (live) {
+      openArtifact(openTargetId(artifacts, live.id));
+    } else {
+      openFile(file);
+    }
     onFileRequestHandled?.(fileSeq);
-  }, [fileSeq, requestedFile, openFile, onFileRequestHandled]);
+  }, [fileSeq, requestedFile, artifacts, isLoading, openArtifact, openFile, onFileRequestHandled]);
+
+  const cardSeq = cardRequest?.seq ?? null;
+  const requestedCard = cardRequest?.card ?? null;
+  const handledCard = useRef<number | null>(null);
+  useEffect(() => {
+    if (cardSeq === null || !requestedCard || handledCard.current === cardSeq) return;
+    handledCard.current = cardSeq;
+    openCard(requestedCard);
+    onCardRequestHandled?.(cardSeq);
+  }, [cardSeq, requestedCard, openCard, onCardRequestHandled]);
 
   const fileArtifacts = useMemo(() => {
     const byTab = new Map<string, ConversationArtifact>();
@@ -151,6 +173,7 @@ function SharedWorkspacePanelInner({
     (tab: PanelTab): readonly string[] => {
       if (tab.kind === 'home') return ['home', 'new tab'];
       if (tab.kind === 'browser') return ['browser', hostOf(tab.url ?? undefined), tab.url ?? ''];
+      if (tab.kind === 'card') return [tab.card.title, tab.card.kind];
       const artifact = tabArtifact(tab);
       return artifact ? [artifact.title, artifact.url ?? ''] : [];
     },
@@ -258,6 +281,14 @@ function SharedWorkspacePanelInner({
             icon: <Globe className={TAB_ICON} />,
           };
         }
+        if (tab.kind === 'card') {
+          return {
+            key: tab.id,
+            name: tab.card.title,
+            tooltip: tab.card.title,
+            icon: panelCardIcon(tab.card.kind, TAB_ICON),
+          };
+        }
         const artifact = tabArtifact(tab);
         return {
           key: tab.id,
@@ -313,6 +344,9 @@ function SharedWorkspacePanelInner({
           }}
         />
       );
+    }
+    if (tab.kind === 'card') {
+      return <PanelCardTab card={tab.card} />;
     }
     const artifact = tabArtifact(tab);
     if (!artifact) {

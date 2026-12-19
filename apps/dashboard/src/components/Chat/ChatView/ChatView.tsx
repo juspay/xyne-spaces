@@ -20,6 +20,7 @@ import { ThreadSummary } from '../Summary';
 import { ThreadMessages } from '../ThreadPannel';
 import ThreadArtifactsPane from '../ThreadArtifactsPane/ThreadArtifactsPane';
 import {
+  announceThreadCard,
   announceThreadFile,
   announceThreadLink,
   channelPanelKey,
@@ -31,6 +32,7 @@ import { getAgentItemsOpenMode } from '../../../utils/agentItemsOpenMode';
 import { agentFileForPanel } from '../../../utils/agentFileForPanel';
 import type { PanelFile } from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
 import { registerAttachmentOpenRouter } from '../../../machines/attachmentViewerMachine';
+import { registerPanelCardOpener } from '../../../utils/threadPanelCards';
 import { isStandaloneWindow } from '../../../utils/electronApp';
 import { useZero } from '../../../hooks/useZero';
 import { ChannelScopeType, isDeskChannelType } from '@xyne/shared';
@@ -326,6 +328,29 @@ const ChatView = (): ReactElement => {
         }
         announceThreadFile(conversationId, file);
       },
+    });
+  }, [
+    conversationId,
+    linkTakesThread,
+    isFocusThread,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (!conversationId || !linkTakesThread) return undefined;
+    return registerPanelCardOpener((cardConversationId, card) => {
+      if (cardConversationId !== conversationId) return false;
+      if (getAgentItemsOpenMode() !== 'side-panel' || modalIsOpen()) return false;
+      if (!isFocusThread) {
+        const params = new URLSearchParams(location.search);
+        params.set('focusThread', '1');
+        void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+      }
+      announceThreadCard(conversationId, card);
+      return true;
     });
   }, [
     conversationId,

@@ -20,6 +20,7 @@ import {
 } from '../../../hooks/useStableRouter';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { ThreadNavigationContext } from '../ThreadNavigationContext';
+import { openCanvasInThreadPanel } from '../../../utils/threadPanelCards';
 import {
   Check,
   Copy,
@@ -134,8 +135,11 @@ export const InternalXyneLink = ({
   children,
   className,
   onClick,
+  panelConversationId,
   ...props
-}: React.AnchorHTMLAttributes<HTMLAnchorElement>): JSX.Element => {
+}: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
+  panelConversationId?: string | undefined;
+}): JSX.Element => {
   const resolvedHref = href ?? '';
   const parsedLink = parseInternalXyneLink(resolvedHref);
   const workspaceId = useRouterSelector(snapshot => snapshot.params['workspaceId']);
@@ -252,6 +256,8 @@ export const InternalXyneLink = ({
         <CanvasLink
           href={href}
           canvasId={parsedLink.canvasId}
+          canvasTitle={getOptionalStringProperty(canvas, 'title')}
+          panelConversationId={panelConversationId}
           linkWorkspaceId={parsedLink.workspaceId}
           className={linkClassName}
           onClick={onClick}
@@ -296,11 +302,15 @@ export const InternalXyneLink = ({
 const CanvasLink = ({
   href,
   canvasId,
+  canvasTitle,
+  panelConversationId,
   linkWorkspaceId,
   children,
   ...props
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   canvasId?: string | undefined;
+  canvasTitle?: string | undefined;
+  panelConversationId?: string | undefined;
   linkWorkspaceId?: string | undefined;
 }): JSX.Element => {
   const resolvedHref = href ?? '';
@@ -336,6 +346,12 @@ const CanvasLink = ({
 
       if (canvasId && openCanvas) {
         openCanvas(canvasId);
+      } else if (
+        canvasId &&
+        panelConversationId &&
+        openCanvasInThreadPanel(panelConversationId, canvasId, canvasTitle)
+      ) {
+        return;
       } else if (canvasId && channelId) {
         // Open as overlay in current channel
         void navigate(`${location.pathname}#canvas=${canvasId}`);
@@ -986,6 +1002,7 @@ const parseNode = (
           <InternalXyneLink
             key={`${keyPrefix}-url-${offset}`}
             href={url}
+            panelConversationId={conversationId}
             {...linkProps}
             className={cn(
               'text-primary in-message:text-(--link-color) in-message:hover:text-(--link-hover-color)',
@@ -1393,6 +1410,7 @@ const parseNode = (
           <InternalXyneLink
             key={key as string}
             {...(linkProps as React.AnchorHTMLAttributes<HTMLAnchorElement>)}
+            panelConversationId={conversationId}
           >
             {children}
           </InternalXyneLink>

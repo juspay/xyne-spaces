@@ -11,6 +11,7 @@ import type {
   PanelTab,
   PanelTabsState,
 } from './SharedWorkspacePanel.types';
+import { canvasIdOfCard, type PanelCardRef } from '../../utils/threadPanelCards';
 
 export const MAX_PANEL_TABS = 12;
 const MAX_STORED_CONVERSATIONS = 100;
@@ -99,6 +100,12 @@ export function openFileTab(state: PanelTabsState, file: PanelFile, id: string):
   );
   if (existing) return activateTab(state, existing.id);
   return placeTab(state, { id, kind: 'file', file });
+}
+
+export function openCardTab(state: PanelTabsState, card: PanelCardRef, id: string): PanelTabsState {
+  const existing = state.tabs.find(tab => tab.kind === 'card' && tab.card.key === card.key);
+  if (existing) return activateTab(state, existing.id);
+  return placeTab(state, { id, kind: 'card', card });
 }
 
 export function fileArtifact(file: PanelFile, conversationId: string | null): ConversationArtifact {
@@ -207,6 +214,17 @@ function isPanelFile(value: unknown): value is PanelFile {
   );
 }
 
+function isSavedCanvasCard(value: unknown): value is PanelCardRef {
+  if (typeof value !== 'object' || value === null) return false;
+  const card = value as { key?: unknown; kind?: unknown; title?: unknown };
+  return (
+    typeof card.key === 'string' &&
+    card.kind === 'canvas' &&
+    typeof card.title === 'string' &&
+    canvasIdOfCard({ key: card.key, kind: 'canvas', title: card.title }) !== null
+  );
+}
+
 function isPanelTab(value: unknown): value is PanelTab {
   if (typeof value !== 'object' || value === null) return false;
   const tab = value as {
@@ -215,12 +233,14 @@ function isPanelTab(value: unknown): value is PanelTab {
     artifactId?: unknown;
     url?: unknown;
     file?: unknown;
+    card?: unknown;
   };
   if (typeof tab.id !== 'string' || !tab.id) return false;
   if (tab.kind === 'home') return true;
   if (tab.kind === 'artifact') return typeof tab.artifactId === 'string' && !!tab.artifactId;
   if (tab.kind === 'browser') return tab.url === null || typeof tab.url === 'string';
   if (tab.kind === 'file') return isPanelFile(tab.file);
+  if (tab.kind === 'card') return isSavedCanvasCard(tab.card);
   return false;
 }
 
@@ -241,7 +261,20 @@ export function parsePanelTabs(raw: string | null): PanelTabsState | null {
   }
 }
 
+const liveCardTabs = new Map<string, PanelTabsState>();
+
+function keepLiveCardTabs(conversationId: string, state: PanelTabsState): void {
+  liveCardTabs.delete(conversationId);
+  if (!state.tabs.some(tab => tab.kind === 'card' && tab.card.kind !== 'canvas')) return;
+  liveCardTabs.set(conversationId, state);
+  if (liveCardTabs.size <= MAX_STORED_CONVERSATIONS) return;
+  const oldest = liveCardTabs.keys().next().value;
+  if (oldest !== undefined) liveCardTabs.delete(oldest);
+}
+
 export function readPanelTabs(conversationId: string): PanelTabsState | null {
+  const live = liveCardTabs.get(conversationId);
+  if (live) return live;
   try {
     return parsePanelTabs(window.localStorage.getItem(`${STORAGE_PREFIX}${conversationId}`));
   } catch {
@@ -258,9 +291,25 @@ function readStoredIndex(): string[] {
   }
 }
 
+function withoutCardTabs(state: PanelTabsState): PanelTabsState | null {
+  const tabs = state.tabs.filter(tab => tab.kind !== 'card' || tab.card.kind === 'canvas');
+  if (tabs.length === state.tabs.length) return state;
+  if (tabs.length === 0) return null;
+  const activeId = tabs.some(tab => tab.id === state.activeId)
+    ? state.activeId
+    : (tabs[tabs.length - 1]?.id ?? '');
+  return { tabs, activeId };
+}
+
 export function writePanelTabs(conversationId: string, state: PanelTabsState): void {
+  keepLiveCardTabs(conversationId, state);
   try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}${conversationId}`, JSON.stringify(state));
+    const stored = withoutCardTabs(state);
+    if (!stored) {
+      window.localStorage.removeItem(`${STORAGE_PREFIX}${conversationId}`);
+      return;
+    }
+    window.localStorage.setItem(`${STORAGE_PREFIX}${conversationId}`, JSON.stringify(stored));
     const index = [conversationId, ...readStoredIndex().filter(id => id !== conversationId)];
     index
       .slice(MAX_STORED_CONVERSATIONS)

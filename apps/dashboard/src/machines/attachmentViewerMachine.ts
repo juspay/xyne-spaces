@@ -1,3 +1,4 @@
+import type { LiveArtifactLink } from '../utils/clawLiveArtifacts';
 import {
   createMachine,
   createActor,
@@ -26,6 +27,7 @@ export interface AttachmentRef {
   thumbnailUrl?: string | null;
 
   sharedByAgent?: boolean;
+  liveArtifact?: LiveArtifactLink;
 
   // Thread context
   conversationId?: string;

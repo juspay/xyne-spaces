@@ -164,8 +164,9 @@ const CodeBlock = ({
   children,
   node: _node,
   messageId,
+  conversationId,
   ...props
-}: CodeProps & { messageId: string }): React.ReactElement => {
+}: CodeProps & { messageId: string; conversationId?: string | undefined }): React.ReactElement => {
   const match = /language-(\w+)/.exec(String(className ?? ''));
   const language = match ? match[1] : '';
 
@@ -177,7 +178,15 @@ const CodeBlock = ({
 
   // ── Mermaid ──
   if (language === 'mermaid') {
-    return <MermaidBlock chart={codeString} messageId={messageId} controlsOnHover flushEdges />;
+    return (
+      <MermaidBlock
+        chart={codeString}
+        messageId={messageId}
+        {...(conversationId && { conversationId })}
+        controlsOnHover
+        flushEdges
+      />
+    );
   }
 
   if (language === 'filesystem') {
@@ -189,7 +198,11 @@ const CodeBlock = ({
     return looksLikeFilesystemJson ? (
       <FilesystemBlock jsonSource={codeString} messageId={messageId} />
     ) : (
-      <D2Block source={codeString} messageId={messageId} />
+      <D2Block
+        source={codeString}
+        messageId={messageId}
+        {...(conversationId && { conversationId })}
+      />
     );
   }
 
@@ -236,9 +249,12 @@ const CodeBlock = ({
 export const createMarkdownComponents = (
   messageId: string,
   citationCtx?: ClawCitationContext,
+  conversationId?: string,
 ): Components => ({
   // Override <code> — handles both inline and block (via className presence)
-  code: (props: CodeProps): React.ReactElement => <CodeBlock {...props} messageId={messageId} />,
+  code: (props: CodeProps): React.ReactElement => (
+    <CodeBlock {...props} messageId={messageId} conversationId={conversationId} />
+  ),
 
   // Override <img>: only our own images load; a remote one becomes a link (AnswerImage).
   img: AnswerImage,
@@ -325,6 +341,7 @@ export const createMarkdownComponents = (
       return (
         <InternalXyneLink
           href={href}
+          panelConversationId={conversationId}
           {...props}
           {...getAnchorTargetProps(href)}
           className={

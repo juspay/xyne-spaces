@@ -113,6 +113,7 @@ import MobileReactionDrawer from './MobileReactionDrawer';
 import { MobileAttachmentsGrid } from './MobileAttachmentsGrid';
 import AddReactionDrawerMobile from '../../Chat/AddReactionDrawerMobile/AddReactionDrawerMobile';
 import { AttachmentRef, attachmentViewerActor } from '../../../machines/attachmentViewerMachine';
+import { liveArtifactsByFileName, type LiveArtifactLink } from '../../../utils/clawLiveArtifacts';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { toast } from 'sonner';
@@ -139,6 +140,7 @@ interface AttachmentsBlockProps {
   allThreadAttachments?: AttachmentRef[];
   parentMessage?: AttachmentRef['parentMessage'];
   sharedByAgent?: boolean;
+  liveArtifacts?: ReadonlyMap<string, LiveArtifactLink>;
 }
 
 const FILE_CHIP_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(200px, 100%), 1fr))';
@@ -164,6 +166,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   allThreadAttachments,
   parentMessage,
   sharedByAgent = false,
+  liveArtifacts,
 }) => {
   const zero = useZero();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -206,18 +209,22 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
 
   const handleFileClick = (attachment: AttachmentType) => {
     // Build attachment refs for the viewer (same order as rendered)
-    const allRefs: AttachmentRef[] = orderedAttachments.map(att => ({
-      attachmentId: att.id,
-      fileName: att.originalFilename,
-      fileUrl: `/attachments/${att.id}/download`,
-      mimeType: att.mimetype,
-      fileSize: att.size,
-      thumbnailUrl: att.thumbnailUrl,
-      ...(sharedByAgent && { sharedByAgent }),
-      ...(conversationId && { conversationId }),
-      ...(channelId && { channelId }),
-      ...(replyCount !== undefined && { replyCount }),
-    }));
+    const allRefs: AttachmentRef[] = orderedAttachments.map(att => {
+      const liveArtifact = sharedByAgent ? liveArtifacts?.get(att.originalFilename) : undefined;
+      return {
+        attachmentId: att.id,
+        fileName: att.originalFilename,
+        fileUrl: `/attachments/${att.id}/download`,
+        mimeType: att.mimetype,
+        fileSize: att.size,
+        thumbnailUrl: att.thumbnailUrl,
+        ...(sharedByAgent && { sharedByAgent }),
+        ...(liveArtifact && { liveArtifact }),
+        ...(conversationId && { conversationId }),
+        ...(channelId && { channelId }),
+        ...(replyCount !== undefined && { replyCount }),
+      };
+    });
 
     const startIndex = allRefs.findIndex(ref => ref.attachmentId === attachment.id);
 
@@ -623,6 +630,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isEphemeralNotice = metadata?.['__xyneEphemeral'] === true;
   // Detect any message with markdown content format (call_summary, call_prd, etc.)
   const isMarkdownContent = metadata?.['contentFormat'] === 'markdown';
+  const liveArtifacts = useMemo(() => liveArtifactsByFileName(metadata), [metadata]);
   const hasSuggestedTickets = metadata?.['hasSuggestedTickets'] === true;
   const parsedMarkdown = useMemo(() => {
     if (isMarkdownContent) {
@@ -765,8 +773,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   // Memoize markdown components to prevent re-renders on parent updates
   const markdownComponents = useMemo(
-    () => createMarkdownComponents(message.messageId, clawCitationCtx),
-    [message.messageId, clawCitationCtx],
+    () => createMarkdownComponents(message.messageId, clawCitationCtx, message.conversationId),
+    [message.messageId, clawCitationCtx, message.conversationId],
   );
 
   // Memoize the emoji font-size decision for the main message body. It was
@@ -1700,6 +1708,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       {...(allThreadAttachments && { allThreadAttachments })}
                       parentMessage={message}
                       sharedByAgent={sender?.userType === UserType.AGENT}
+                      liveArtifacts={liveArtifacts}
                     />
                   )}
                 </>

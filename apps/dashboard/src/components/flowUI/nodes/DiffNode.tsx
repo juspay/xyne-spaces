@@ -10,6 +10,7 @@ import { CARD_ICON_BUTTON, CardFoldToggle, CardHeader, CardShell } from './cardP
 import { cn } from '../../../utils/classNames';
 import { DIFFS_TYPOGRAPHY, SOFT_DIFF_TINTS, useDiffsTheme } from './useDiffsTheme';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { expandIntoPanel } from './panelExpand';
 
 function diffStat(patch: string): { added: number; removed: number } {
   let added = 0;
@@ -68,6 +69,26 @@ const RawPatch: React.FC<{ patch: string }> = ({ patch }) => (
   </pre>
 );
 
+const PatchView: React.FC<{ patch: string; renderable: boolean }> = ({ patch, renderable }) => {
+  const themeOptions = useDiffsTheme();
+  if (!renderable) return <RawPatch patch={patch} />;
+  return (
+    <ArtifactRenderBoundary fallbackText={patch}>
+      <PatchDiff
+        patch={patch}
+        options={{
+          ...themeOptions,
+          disableFileHeader: true,
+          diffStyle: 'unified',
+          diffIndicators: 'classic',
+          overflow: 'scroll',
+        }}
+        disableWorkerPool
+      />
+    </ArtifactRenderBoundary>
+  );
+};
+
 const COLLAPSED_LINES = 10;
 
 function hunkLineCount(patch: string): number {
@@ -90,8 +111,8 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
   const props = node.props as DiffProps | undefined;
   const [expanded, setExpanded] = useState(false);
   const { copied, copy } = useCopyButton();
-  const themeOptions = useDiffsTheme();
-  const { conversationId } = useFlow();
+  const flow = useFlow();
+  const { conversationId } = flow;
   // A copy of this card lives inside its own widget-preview thread panel; hide the
   // Maximize there so it can't open a nested preview.
   const insidePreview = useContext(InsideWidgetPreviewContext);
@@ -104,21 +125,37 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
   const { path, patch } = props;
   const foldable = lineCount > COLLAPSED_LINES;
 
-  const diffOptions = {
-    ...themeOptions,
-    disableFileHeader: true,
-    diffStyle: 'unified' as const,
-    diffIndicators: 'classic' as const,
-    overflow: 'scroll' as const,
-  };
-
-  const patchView = renderable ? (
-    <ArtifactRenderBoundary fallbackText={patch}>
-      <PatchDiff patch={patch} options={diffOptions} disableWorkerPool />
-    </ArtifactRenderBoundary>
-  ) : (
-    <RawPatch patch={patch} />
+  const patchView = <PatchView patch={patch} renderable={renderable} />;
+  const previewBody = (
+    <>
+      <div className='flex min-w-0 items-center justify-between gap-2'>
+        <span className='truncate font-mono text-sm text-foreground' title={path}>
+          {path}
+        </span>
+        <DiffStat added={stat.added} removed={stat.removed} />
+      </div>
+      <div
+        className={cn(
+          'overflow-auto rounded-xl border border-border',
+          DIFFS_TYPOGRAPHY,
+          SOFT_DIFF_TINTS,
+        )}
+      >
+        <PatchView patch={patch} renderable={renderable} />
+      </div>
+    </>
   );
+  const expand = (): void =>
+    expandIntoPanel(
+      flow,
+      {
+        nodeId: node.id,
+        kind: 'diff',
+        title: path.split('/').pop() || path,
+        render: () => previewBody,
+      },
+      () => setExpanded(true),
+    );
 
   return (
     <CardShell style={node.style}>
@@ -147,7 +184,7 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
             )}
           </button>
         }
-        onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+        onExpand={insidePreview ? undefined : expand}
         expandAriaLabel='Expand diff'
         trackCategory='DIFF_ARTIFACT'
         trackName='EXPAND_DIFF'
@@ -182,21 +219,7 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
         conversationId={conversationId ?? undefined}
         tracking={{ category: 'DIFF_ARTIFACT', closeName: 'CLOSE_DIFF_PREVIEW' }}
       >
-        <div className='flex min-w-0 items-center justify-between gap-2'>
-          <span className='truncate font-mono text-sm text-foreground' title={path}>
-            {path}
-          </span>
-          <DiffStat added={stat.added} removed={stat.removed} />
-        </div>
-        <div
-          className={cn(
-            'overflow-auto rounded-xl border border-border',
-            DIFFS_TYPOGRAPHY,
-            SOFT_DIFF_TINTS,
-          )}
-        >
-          {patchView}
-        </div>
+        {previewBody}
       </WidgetPreview>
     </CardShell>
   );

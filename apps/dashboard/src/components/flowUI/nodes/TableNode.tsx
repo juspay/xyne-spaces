@@ -6,6 +6,7 @@ import { FlowContext } from '../FlowContext';
 import { TextNode } from './TextNode';
 import { CARD_ICON_BUTTON, CardHeader, CardShell } from './cardPrimitives';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { expandIntoPanel } from './panelExpand';
 
 interface TableNodeProps {
   node: FlowComponent;
@@ -65,7 +66,8 @@ const TableGrid: React.FC<{
 
 export const TableNode: React.FC<TableNodeProps> = ({ node }) => {
   const { copied, copy } = useCopyButton();
-  const conversationId = useContext(FlowContext)?.conversationId;
+  const flow = useContext(FlowContext) ?? undefined;
+  const conversationId = flow?.conversationId;
   const insidePreview = useContext(InsideWidgetPreviewContext);
   const [expanded, setExpanded] = useState(false);
 
@@ -91,6 +93,13 @@ export const TableNode: React.FC<TableNodeProps> = ({ node }) => {
 
   const rowCount = dataRows.length;
   const grid = <TableGrid headerRow={headerRow} dataRows={dataRows} align={align} />;
+  const previewBody = <div className='overflow-auto rounded-xl border border-border'>{grid}</div>;
+  const expand = (): void =>
+    expandIntoPanel(
+      flow,
+      { nodeId: node.id, kind: 'table', title: 'Table', render: () => previewBody },
+      () => setExpanded(true),
+    );
 
   return (
     <CardShell style={node.style as React.CSSProperties | undefined} className='my-1'>
@@ -115,7 +124,7 @@ export const TableNode: React.FC<TableNodeProps> = ({ node }) => {
             )}
           </button>
         }
-        onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+        onExpand={insidePreview ? undefined : expand}
         expandAriaLabel='Expand table'
         trackCategory='TABLE_ARTIFACT'
         trackName='EXPAND_TABLE'
@@ -133,7 +142,7 @@ export const TableNode: React.FC<TableNodeProps> = ({ node }) => {
         conversationId={conversationId ?? undefined}
         tracking={{ category: 'TABLE_ARTIFACT', closeName: 'CLOSE_TABLE_PREVIEW' }}
       >
-        <div className='overflow-auto rounded-xl border border-border'>{grid}</div>
+        {previewBody}
       </WidgetPreview>
     </CardShell>
   );
