@@ -1,28 +1,60 @@
 import { processJob, type IndexJob, type PipelineDeps } from '@xyne/orchestrator';
 import { IngestionStatus } from '@xyne/shared';
 import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
-import { fileSchema } from '@/vespa/src/types';
+import { callSchema, channelSchema, fileSchema, mailSchema, projectSchema, ticketSchema, userSchema } from '@/vespa/src/types';
 
 /** The tables one index job reads (its row and the thread, channel and people around it) or sets the status of. */
 const INDEX_JOB_TABLES = ['Message', 'Conversation', 'Channel', 'Ticket', 'User', 'Project'] as const;
 
 /**
+ * The Prisma model whose row a job's docId names, for the schemas whose jobs may be queued without a workspace (e.g.
+ * calls, callVespaQueue.ts): its workspaceId is the job's.
+ */
+const WORKSPACE_MODEL_BY_SCHEMA: Partial<Record<string, string>> = {
+  [callSchema]: 'call',
+  [mailSchema]: 'email',
+  [projectSchema]: 'project',
+  [ticketSchema]: 'ticket',
+  [channelSchema]: 'channel',
+  [userSchema]: 'user',
+};
+
+/**
+ * The job's workspace: its own, else its row's (read as system, workspaceId only). Empty when neither is known: a
+ * delete needs no read, and a row that is gone is reported by the fetch.
+ */
+async function indexJobWorkspace(job: IndexJob): Promise<string> {
+  if (job.workspaceId) {
+    return job.workspaceId;
+  }
+  const model = WORKSPACE_MODEL_BY_SCHEMA[job.schema];
+  if (!model || job.jobType === 'delete') {
+    return '';
+  }
+  return resolveWorkspaceIdFromModel(db, model, { id: job.docId }).catch(() => '');
+}
+
+/**
  * One job of the indexing orchestrator's lanes (services/indexing/orchestratorHost.ts): read its row, build and write
  * the document, enqueue its follow-ups, as the Vespa worker's service actor in the job's workspace. The same as
  * processVespaJobInWorkspace for the jobs the Vespa worker maps itself; without it every read is refused
- * ("No tenant scope"). A job without a workspace runs as before.
+ * ("No tenant scope"). A job queued without a workspace (calls) takes its row's. One with neither runs as before.
  */
-export function processIndexJobInWorkspace(job: IndexJob, deps: PipelineDeps): Promise<void> {
-  if (!job.workspaceId) {
+export async function processIndexJobInWorkspace(job: IndexJob, deps: PipelineDeps): Promise<void> {
+  const workspaceId = await indexJobWorkspace(job);
+  if (!workspaceId) {
     return processJob(job, deps);
   }
+  const scoped = workspaceId === job.workspaceId ? job : { ...job, workspaceId };
   return asService(
-    [...INDEX_JOB_TABLES],
+    [...INDEX_JOB_TABLES, 'Call', 'Email'],
     'indexing orchestrator lane: read one row and index it, in its workspace',
     'vespa-worker',
-    job.workspaceId,
-    async () => await processJob(job, deps),
+    workspaceId,
+    async () => await processJob(scoped, deps),
   );
 }
 
