@@ -2536,9 +2536,6 @@ importers:
       pdfkit:
         specifier: 0.15.2
         version: 0.15.2
-      playwright:
-        specifier: 1.63.0
-        version: 1.63.0
       pptxgenjs:
         specifier: 4.0.1
         version: 4.0.1

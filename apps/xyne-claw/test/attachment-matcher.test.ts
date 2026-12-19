@@ -4,7 +4,7 @@ import { isDocxAttachment } from "xyne-claw-shared/attachments";
 import { isHtmlAttachment } from "xyne-claw-shared/attachments";
 import { isPdfAttachment } from "xyne-claw-shared/attachments";
 import { isPptxAttachment } from "xyne-claw-shared/attachments";
-import { isVideoAttachment } from "../src/video-attachment.js";
+import { isVideoAttachment } from "xyne-claw-shared";
 import { isXlsxAttachment } from "xyne-claw-shared/attachments";
 import { isZipAttachment } from "xyne-claw-shared/attachments";
 
