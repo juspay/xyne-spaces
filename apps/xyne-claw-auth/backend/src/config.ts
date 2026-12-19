@@ -486,22 +486,6 @@ if (CONFIG.localHarnessEnabled && CONFIG.isProduction && !CONFIG.clawServicePriv
   );
 }
 
-// Grafana → error auto-fix pipeline (lives here — claw stays stateless; the
-// queues + fix records ride this service's existing Redis).
-export const ERROR_PIPELINE = {
-  jwtSecret: process.env["ERROR_PIPELINE_JWT_SECRET"] ?? "",
-  isRunnerPod: (process.env["ERROR_PIPELINE_RUNNER_POD"] ?? "false") === "true",
-  itemTimeoutMs: 60 * 60 * 1000,
-  maxAttempts: 3,
-  dedupTtlSeconds: 2 * 24 * 60 * 60,
-  maxStreamLen: 1000,
-  runnerPollMs: 3000,
-  agentSlug: process.env["ERROR_PIPELINE_AGENT_SLUG"] ?? "doctor-agent",
-  // Identity the agent runs as; resolved from the agent row
-  agentUserId: process.env["ERROR_PIPELINE_AGENT_USER_ID"] ?? "",
-  agentTimeoutMs: 30 * 60 * 1000,
-} as const;
-
 export const CLAUDE_OAUTH = {
   clientId: process.env["CLAUDE_OAUTH_CLIENT_ID"] ?? "",
   authorizeUrl: process.env["CLAUDE_OAUTH_AUTHORIZE_URL"] ?? "",

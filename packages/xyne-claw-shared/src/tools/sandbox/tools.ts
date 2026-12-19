@@ -2956,8 +2956,8 @@ export const sandboxRepoSetup: ToolDefinition = {
     //    clone): scheduled/automation runs and forceReadOnly (reviewer) agents.
     // `allowWriteInReadOnlyJob` (per-agent opt-in, propagated from
     // agent.config.allowWriteInReadOnlyJob) lets an automation/scheduled run
-    // escalate to a writable sandbox on write:true — e.g. the error-pipeline
-    // doctor implementing a fix + opening a PR unattended. This is the SAME flag
+    // escalate to a writable sandbox on write:true — e.g. an agent implementing
+    // a fix + opening a PR unattended. This is the SAME flag
     // that opts out of the tool-palette stripping in run.ts (processTask); we
     // honor it here too so both halves of read-only enforcement stay in sync
     // (previously it only affected the tool palette, leaving the sandbox routing

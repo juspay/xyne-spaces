@@ -1909,7 +1909,7 @@ async function processBoundTask(
     // isReadOnlyJob (see sandboxRepoSetup → resolveSbxGit). Reviewers only
     // grep/read across all repos, so they never need a per-project clone.
     if (agentConfig?.["forceReadOnlySandbox"] === true) meta["forceReadOnlySandbox"] = "true";
-    // Per-agent opt-in (e.g. the error-pipeline doctor): allow this agent's
+    // Per-agent opt-in: allow this agent's
     // automation/scheduled runs to escalate to a WRITABLE sandbox (via
     // sandbox-repo-setup write:true) so it can implement a fix, push, and open a
     // PR unattended. This is the SAME flag the tool-palette gate below reads

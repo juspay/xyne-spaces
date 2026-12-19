@@ -185,7 +185,7 @@ export const chatMessageRepository = {
   /**
    * Newest message id in a conversation, or null when it's empty.
    *
-   * HEADLESS runs (error-pipeline, Spaces automations) persist their assistant
+   * HEADLESS runs (Spaces automations) persist their assistant
    * turn with no parent, which left several messages hanging off the ROOT.
    * The chat then read that as a regenerate FORK: resolvePiConversationIdForPath
    * saw >1 root sibling, returned `<conv>__branch__<assistantId>`, and claw
