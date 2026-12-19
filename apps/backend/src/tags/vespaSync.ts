@@ -1,6 +1,6 @@
 import { vespaQueue } from '@/queues/vespaQueue';
 import { mailSchema, ticketSchema } from '@/vespa/src/types';
-import { db } from '@/database/client';
+import { findDeskEmailRefeedTargets } from '@/bypassAcl/emailReadServices';
 import { queueRecordingTranscriptRefresh } from '@/services/callVespaQueue';
 import { CALL_TAG_SOURCE_TYPE } from '@/services/callLabelService';
 import { logger } from '@/utils/logger';
@@ -20,20 +20,13 @@ export async function enqueueTagVespaRefeed(sourceType: string, sourceId: string
   if (sourceType !== DESK_EMAIL_SOURCE_TYPE) return;
 
   try {
-    await vespaQueue.addJob({ schema: mailSchema, jobType: 'feed', docId: sourceId });
-
-    const email = await db.email.findUnique({
-      where: { id: sourceId },
-      select: { conversationId: true },
-    });
-    if (!email) return;
-
-    const ticket = await db.ticket.findFirst({
-      where: { conversationId: email.conversationId },
-      select: { id: true },
-    });
-    if (ticket) {
-      await vespaQueue.addJob({ schema: ticketSchema, jobType: 'feed', docId: ticket.id });
+    // The tag-generation worker calls this with no tenant scope: the reads run in the email's own workspace, and both
+    // jobs carry it.
+    const targets = await findDeskEmailRefeedTargets(sourceId);
+    const workspace = targets ? { workspaceId: targets.workspaceId } : {};
+    await vespaQueue.addJob({ schema: mailSchema, jobType: 'feed', docId: sourceId, ...workspace });
+    if (targets?.ticketId) {
+      await vespaQueue.addJob({ schema: ticketSchema, jobType: 'feed', docId: targets.ticketId, ...workspace });
     }
   } catch (error) {
     logger.error('[TAG][VESPA] Failed to enqueue re-feed:', error);

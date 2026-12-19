@@ -1,7 +1,9 @@
 import type { Prisma } from '@prisma/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
+import { db } from '@/database/client';
 import type { DbTx } from '@/database/db';
-import { inWorkspace } from './base';
+import { asService, inWorkspace } from './base';
+import { resolveWorkspaceIdFromModel } from './tenantUtils';
 
 /**
  * A new email makes the ticket unread for every member who had read it: flags each member's
@@ -28,6 +30,34 @@ export async function flagTicketUnreadForReaders(
         },
         data: { hasNewEmail: true },
       });
+    },
+  );
+}
+
+/**
+ * A desk email whose tags changed (tags/vespaSync.ts): its workspace and its ticket, to re-feed both to Vespa. Called
+ * from the tag-generation worker, which has no tenant scope: the workspace comes from the email row (workspaceId
+ * only, as system), then the email and its ticket are read in that workspace. Null when the email is gone.
+ */
+export async function findDeskEmailRefeedTargets(
+  emailId: string,
+): Promise<{ workspaceId: string; ticketId: string | null } | null> {
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'email', { id: emailId }).catch(() => null);
+  if (!workspaceId) {
+    return null;
+  }
+  return asService(
+    ['Email', 'Ticket'],
+    "tag re-feed: find a desk email's ticket, in the email's workspace",
+    'tag-refeed',
+    workspaceId,
+    async () => {
+      const email = await db.email.findUnique({ where: { id: emailId }, select: { conversationId: true } });
+      if (!email) {
+        return null;
+      }
+      const ticket = await db.ticket.findFirst({ where: { conversationId: email.conversationId }, select: { id: true } });
+      return { workspaceId, ticketId: ticket?.id ?? null };
     },
   );
 }
