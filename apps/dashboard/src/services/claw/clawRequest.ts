@@ -14,11 +14,14 @@ export const CLAW_API_BASE = import.meta.env.VITE_CLAW_API_BASE_URL || '/claw';
 /** Typed error carrying the HTTP status so callers can branch on it. */
 export class ClawApiError extends Error {
   readonly status: number;
+  /** claw-auth's reason code (its reply's `code`), when it gave one. */
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'ClawApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -53,8 +56,8 @@ export async function clawRequest<T>(path: string, init?: RequestInit): Promise<
   });
 
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new ClawApiError(res.status, body.error ?? `Request failed: ${res.status}`);
+    const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    throw new ClawApiError(res.status, body.error ?? `Request failed: ${res.status}`, body.code);
   }
 
   return res.json() as Promise<T>;

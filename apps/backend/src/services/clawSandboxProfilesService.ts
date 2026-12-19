@@ -1,6 +1,8 @@
 /**
- * claw-auth's `/internal/sandbox-profiles` (Spaces service assertion). Spaces decides who may edit a
- * profile; claw-auth stores it and scopes every row to its workspace.
+ * claw-auth's `/internal/sandbox-profiles` (Spaces service assertion). Spaces decides who may switch a profile
+ * off; claw-auth scopes every row to its workspace. Nothing else is written here: a change of a profile is a request an
+ * admin of the Claw org approves, and turning one on or resetting it takes a passkey (claw-auth's admin routes, called
+ * from the Environments page).
  */
 import type { SandboxProfileConfig } from '@xyne/shared';
 import { config } from '@/config/env';
@@ -13,11 +15,12 @@ export interface ClawSandboxProfile {
   enabled: boolean;
   builtIn: boolean;
   overridden: boolean;
+  resetTurnsOn: boolean;
   workspaceId: string | null;
   createdByUserId: string | null;
 }
 
-async function call<T>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   const base = config.xyneClaw.authUrl.replace(/\/+$/, '');
   const url = `${base}/claw/api/v1/internal/sandbox-profiles${path}`;
   const res = await fetch(url, {
@@ -59,20 +62,9 @@ export async function isClawAdminUser(userId: string): Promise<boolean> {
   ).isAdmin;
 }
 
-export async function saveClawSandboxProfile(
+export async function turnOffClawSandboxProfile(
   key: string,
-  body: { config: SandboxProfileConfig; workspaceId: string; actorUserId: string; create: boolean }
+  body: { workspaceId: string; actorUserId: string }
 ): Promise<void> {
-  await call('PUT', `/${encodeURIComponent(key)}`, body);
-}
-
-export async function resetClawSandboxProfile(key: string, actorUserId: string): Promise<void> {
-  await call('POST', `/${encodeURIComponent(key)}/reset`, { actorUserId });
-}
-
-export async function setClawSandboxProfileEnabled(
-  key: string,
-  body: { enabled: boolean; workspaceId: string; actorUserId: string }
-): Promise<void> {
-  await call('POST', `/${encodeURIComponent(key)}/enabled`, body);
+  await call('POST', `/${encodeURIComponent(key)}/enabled`, { enabled: false, ...body });
 }

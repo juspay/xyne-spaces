@@ -295,6 +295,9 @@ const MigrationsIndexRedirect = lazy(() =>
 const AIScreen = lazy(() => import('./AIScreen/AIScreen'));
 const AILibraryScreen = lazy(() => import('./AIScreen/screens/AILibraryScreen'));
 const AISandboxProfileScreen = lazy(() => import('./AIScreen/screens/AISandboxProfileScreen'));
+const AISandboxEnvironmentRequestScreen = lazy(
+  () => import('./AIScreen/screens/AISandboxEnvironmentRequestScreen'),
+);
 const AIAdminScreen = lazy(() => import('./AIScreen/screens/AIAdminScreen'));
 const AIAgentCreateScreen = lazy(() => import('./AIScreen/screens/AIAgentCreateScreen'));
 const AISubagentCreateScreen = lazy(() => import('./AIScreen/screens/AISubagentCreateScreen'));
@@ -1256,8 +1259,15 @@ export const router = createBrowserRouter([
                   { path: 'library', element: <AILibraryScreen /> },
                   // Sandbox profiles now live in Admin; keep old links working.
                   { path: 'environments', element: <Navigate to='../admin?tab=sandbox' replace /> },
-                  { path: 'environments/profile/new', element: <AISandboxProfileScreen /> },
                   { path: 'environments/profile/:key/edit', element: <AISandboxProfileScreen /> },
+                  {
+                    path: 'environments/request/new',
+                    element: (
+                      <RequireClawAdmin>
+                        <AISandboxEnvironmentRequestScreen />
+                      </RequireClawAdmin>
+                    ),
+                  },
                   {
                     path: 'admin',
                     element: (
