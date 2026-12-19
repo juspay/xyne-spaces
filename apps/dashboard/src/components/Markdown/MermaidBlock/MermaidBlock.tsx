@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, memo, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, memo, type ReactElement } from 'react';
 import mermaid from 'mermaid';
 import {
   Code2,
@@ -78,6 +78,14 @@ const MermaidPanelView = ({
   const isDark = useIsDarkTheme();
   const [svg, setSvg] = useState<string>('');
   const [error, setError] = useState<string>('');
+  const boxRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const svgElement = boxRef.current?.querySelector('svg');
+    const naturalWidth = svgElement ? parseFloat(svgElement.style.maxWidth) : NaN;
+    if (!svgElement || !Number.isFinite(naturalWidth)) return;
+    svgElement.setAttribute('width', String(naturalWidth));
+    svgElement.style.maxWidth = 'none';
+  }, [svg]);
   useEffect(() => {
     void renderMermaidDiagram({
       chart,
@@ -94,7 +102,8 @@ const MermaidPanelView = ({
   }
   return (
     <div
-      className='mermaid-diagram flex justify-center rounded-xl border border-border bg-background p-4'
+      ref={boxRef}
+      className='mermaid-diagram overflow-x-auto rounded-xl border border-border bg-background p-4 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto'
       /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
       dangerouslySetInnerHTML={{ __html: svg }}
     />
