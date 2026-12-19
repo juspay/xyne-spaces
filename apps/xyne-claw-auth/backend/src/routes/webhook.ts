@@ -618,7 +618,7 @@ import {
   type OutgoingAttachment,
   prepareAgentResultForPosting,
 } from "../surfaces/spaces/attachments.js";
-import { internalServiceHeaders } from "../lib/internal-service-auth.js";
+import { internalServiceHeaders, runCallbackHeaders } from "../lib/internal-service-auth.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { BrowserRun } from "../lib/transit.js";
@@ -2912,6 +2912,8 @@ async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
+  /** The run's user: an internal target (error-pipeline /run-result) takes the run's token. */
+  runUserId?: string,
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
   // run-agent.step.ts) reads the forwarded `result` field, runs JSON.parse on it
@@ -2981,7 +2983,9 @@ async function forwardResult(
       headers: {
         "Content-Type": "application/json",
         // Our own services get a service assertion; external callback targets never do.
-        ...(forwardToInternal ? internalServiceHeaders("POST", deliveryUrl) : {}),
+        ...(forwardToInternal
+          ? payload.sessionId && runUserId ? runCallbackHeaders({ sessionId: payload.sessionId, userId: runUserId }, deliveryUrl) : internalServiceHeaders("POST", deliveryUrl)
+          : {}),
       },
       body: JSON.stringify({
         sessionId: payload.sessionId,
@@ -3769,7 +3773,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // the user finding it undone hours later. The retry is a fresh dispatch
       // carrying the same resultForwardUrl, so its eventual success forwards on.
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
-      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "");
+      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "", ctx.senderId);
       return;
     }
 
@@ -4041,7 +4045,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
-    await forwardResult(ctx.resultForwardUrl, payload, forwardText);
+    await forwardResult(ctx.resultForwardUrl, payload, forwardText, ctx.senderId);
     return;
   }
 

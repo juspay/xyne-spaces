@@ -62,14 +62,20 @@ export type VerifyError = "malformed" | "bad-signature" | "bad-version" | "expir
 export function checkResultCallbackToken(
   rawToken: string | undefined,
   expectedSessionId: string,
-): { ok: true } | { ok: false; reason: string } {
-  const r = verifySessionToken(rawToken);
+): { ok: true; run: SessionTokenPayload } | { ok: false; reason: string } {
+  const r = verifySessionToken(rawToken, RESULT_GRACE_SECONDS);
   if (typeof r === "string") return { ok: false, reason: r };
   if (!expectedSessionId || r.sid !== expectedSessionId) return { ok: false, reason: "sid-mismatch" };
-  return { ok: true };
+  return { ok: true, run: r };
 }
 
-export function verifySessionToken(raw: string | undefined): SessionTokenPayload | VerifyError {
+/**
+ * A result may come this long after its run's token expired (a queued or long run): the token
+ * still names that run only, so it can post nothing else.
+ */
+const RESULT_GRACE_SECONDS = 24 * 3600;
+
+export function verifySessionToken(raw: string | undefined, graceSeconds = 0): SessionTokenPayload | VerifyError {
   if (!raw || typeof raw !== "string") return "malformed";
   const dot = raw.indexOf(".");
   if (dot <= 0 || dot === raw.length - 1) return "malformed";
@@ -92,7 +98,7 @@ export function verifySessionToken(raw: string | undefined): SessionTokenPayload
   if (payload.v !== TOKEN_VERSION) return "bad-version";
   if (typeof payload.sid !== "string" || !payload.sid) return "bad-payload";
   if (typeof payload.uid !== "string" || !payload.uid) return "bad-payload";
-  if (typeof payload.exp !== "number" || payload.exp <= Math.floor(Date.now() / 1000)) return "expired";
+  if (typeof payload.exp !== "number" || payload.exp + graceSeconds <= Math.floor(Date.now() / 1000)) return "expired";
 
   return payload;
 }

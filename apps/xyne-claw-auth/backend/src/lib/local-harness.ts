@@ -16,7 +16,7 @@ import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
-import { internalServiceHeaders } from "./internal-service-auth.js";
+import { runCallbackHeaders } from "./internal-service-auth.js";
 import { runFor } from "./run-control.js";
 import { BrowserRun } from "./transit.js";
 import { z } from "zod";
@@ -656,23 +656,10 @@ export async function callToolForRun(
   return { ok: true, content };
 }
 
-function callbackHeaders(run: Pick<LocalHarnessRun, "sessionId" | "userId" | "agentSlug">, url: string): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    ...internalServiceHeaders("POST", url),
-    "x-session-token": mintSessionToken({
-      sessionId: run.sessionId,
-      userId: run.userId,
-      agentSlug: run.agentSlug,
-      ttlSeconds: SESSION_TOKEN_TTL_SECONDS,
-    }),
-  };
-}
-
 export async function relayProgress(run: LocalHarnessRun, body: Record<string, unknown>): Promise<void> {
   await callbackFetch(run.progressUrl, {
     method: "POST",
-    headers: callbackHeaders(run, run.progressUrl),
+    headers: runCallbackHeaders(run, run.progressUrl),
     body: JSON.stringify({ ...body, sessionId: run.sessionId }),
   }).catch((err) => {
     log.warn(`[local-harness] progress relay failed run=${run.id}: ${err instanceof Error ? err.message : String(err)}`);
@@ -742,7 +729,7 @@ export async function relayResult(
 
   await callbackFetch(run.callbackUrl, {
     method: "POST",
-    headers: callbackHeaders(run, run.callbackUrl),
+    headers: runCallbackHeaders(run, run.callbackUrl),
     body: JSON.stringify({
       status: toCallbackStatus(result.status),
       result: result.text,
