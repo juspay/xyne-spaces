@@ -122,7 +122,7 @@ export function useChangedFiles(
       if (source === null) return [];
       const text = await runLimited(() => fetchTextWithin(source, MAX_PATCH_BYTES, signal));
       const { parsePatchFiles } = await import('@pierre/diffs');
-      return changedFiles(parsePatchFiles(text));
+      return changedFiles(parsePatchFiles(text), text);
     },
     enabled: enabled && source !== null,
     staleTime: 10 * 60 * 1000,

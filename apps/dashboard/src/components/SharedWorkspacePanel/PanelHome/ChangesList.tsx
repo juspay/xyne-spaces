@@ -27,11 +27,47 @@ const ChangeFileDiff = lazyComponent(
   ),
 );
 
-function changeWord(type: ChangedFile['type']): string {
-  if (type === 'new') return 'new file, ';
-  if (type === 'deleted') return 'deleted file, ';
-  if (type === 'change') return '';
-  return 'renamed, ';
+function changeWord(file: ChangedFile): string {
+  if (file.type === 'new') return 'new file, ';
+  if (file.type === 'deleted') return 'deleted file, ';
+  if (file.prevPath) return `renamed from ${file.prevPath}, `;
+  return '';
+}
+
+const KIND_LABEL: Record<Exclude<ChangedFile['kind'], 'text' | 'rename'>, string> = {
+  binary: 'Binary',
+  mode: 'Mode changed',
+  empty: 'Empty',
+  unchanged: 'No changes',
+};
+
+function kindNote(file: ChangedFile): string {
+  if (file.kind === 'binary') return 'Binary file, no text to show.';
+  if (file.kind === 'mode' && file.mode) {
+    return `File mode changed from ${file.mode.from} to ${file.mode.to}.`;
+  }
+  if (file.kind === 'rename') return 'Moved with no content changes.';
+  if (file.kind === 'empty') {
+    return file.type === 'deleted' ? 'Empty file deleted.' : 'Empty file added.';
+  }
+  return 'No text changes.';
+}
+
+function fileSummary(file: ChangedFile): string {
+  if (file.kind === 'text') return `${file.added} added, ${file.removed} removed`;
+  if (file.kind === 'rename') return 'no content changes';
+  return KIND_LABEL[file.kind].toLowerCase();
+}
+
+function fileLetter(type: ChangedFile['type']): string | null {
+  if (type === 'new') return 'A';
+  if (type === 'deleted') return 'D';
+  if (type === 'rename-pure' || type === 'rename-changed') return 'R';
+  return null;
+}
+
+function fileCount(files: number): string {
+  return files === 1 ? '1 file' : `${files} files`;
 }
 
 function emptyState(
@@ -66,16 +102,21 @@ function FileRow({
 }): ReactElement {
   const diffId = useId();
   const { head, tail } = splitFolder(file.folder);
-  const letter = file.type === 'new' ? 'A' : file.type === 'deleted' ? 'D' : null;
+  const letter = fileLetter(file.type);
   const tone = file.type === 'new' ? ADDED_TEXT : file.type === 'deleted' ? REMOVED_TEXT : null;
   const path = file.folder ? `${file.folder}/${file.name}` : file.name;
+  const shownPath = file.prevPath ? `${file.prevPath} \u2192 ${path}` : path;
+  const modeNote =
+    file.kind === 'text' && file.mode
+      ? ` \u00b7 mode ${file.mode.from} \u2192 ${file.mode.to}`
+      : '';
   return (
     <div className='border-t border-border'>
       <button
         type='button'
         onClick={onToggle}
         aria-expanded={open}
-        aria-label={`${path}, ${changeWord(file.type)}${file.added} added, ${file.removed} removed`}
+        aria-label={`${path}, ${changeWord(file)}${fileSummary(file)}`}
         aria-controls={open ? diffId : undefined}
         className={cn(ROW_BUTTON, ROW_HEIGHT, 'gap-1.5 pr-3 pl-2')}
         data-track-category={TRACK}
@@ -93,16 +134,37 @@ function FileRow({
           {tail ? <span className='max-w-[70%] shrink-0 truncate'>{tail}</span> : null}
         </span>
         {letter ? (
-          <span className={cn('shrink-0 font-mono text-[11px] font-medium', tone)}>{letter}</span>
+          <span
+            className={cn(
+              'shrink-0 font-mono text-[11px] font-medium',
+              tone ?? 'text-muted-foreground',
+            )}
+          >
+            {letter}
+          </span>
         ) : null}
-        <Stat added={file.added} removed={file.removed} />
+        {file.kind === 'text' ? (
+          <Stat added={file.added} removed={file.removed} />
+        ) : file.kind === 'rename' ? null : (
+          <span className='shrink-0 text-xs text-muted-foreground'>{KIND_LABEL[file.kind]}</span>
+        )}
       </button>
       {open ? (
         <>
           <p className='border-t border-border px-3 py-1.5 font-mono text-[11px] leading-4 break-all text-muted-foreground'>
-            {path}
+            {shownPath}
+            {modeNote}
           </p>
-          <ChangeFileDiff id={diffId} diff={file.diff} lineCount={file.lineCount} />
+          {file.kind === 'text' ? (
+            <ChangeFileDiff id={diffId} diff={file.diff} lineCount={file.lineCount} />
+          ) : (
+            <p
+              id={diffId}
+              className='border-t border-border px-3 py-2 text-xs text-muted-foreground'
+            >
+              {kindNote(file)}
+            </p>
+          )}
         </>
       ) : null}
     </div>
@@ -139,6 +201,7 @@ function ChangeGroup({
   const hasFiles = status === 'ready' && files.length > 0;
   const allOpen = hasFiles && files.every(file => openKeys.has(file.key));
   const empty = hasFiles ? null : emptyState(artifact, source, status);
+  const title = changeTitle(artifact.title);
 
   const toggleAll = (): void =>
     setOpenKeys(allOpen ? new Set() : new Set(files.map(file => file.key)));
@@ -161,20 +224,19 @@ function ChangeGroup({
           onClick={toggleAll}
           aria-expanded={allOpen}
           aria-controls={filesId}
+          aria-label={`${title}, ${fileCount(totals.files)}, ${totals.added} added, ${totals.removed} removed`}
           className={cn(ROW_BUTTON, ROW_HEIGHT, 'gap-2 pr-3 pl-3')}
           data-track-category={TRACK}
           data-track-name={allOpen ? 'HOME_COLLAPSE_CHANGE' : 'HOME_EXPAND_CHANGE'}
         >
-          <ChangeTitle title={changeTitle(artifact.title)} />
-          <span className='shrink-0 text-xs text-muted-foreground'>
-            {totals.files === 1 ? '1 file' : `${totals.files} files`}
-          </span>
+          <ChangeTitle title={title} />
+          <span className='shrink-0 text-xs text-muted-foreground'>{fileCount(totals.files)}</span>
           <Stat added={totals.added} removed={totals.removed} />
           <ChevronRight className={cn(ICON, CHEVRON, allOpen && 'rotate-90')} aria-hidden='true' />
         </button>
       ) : (
         <div className={cn('flex min-w-0 items-center gap-2 px-3', ROW_HEIGHT)}>
-          <ChangeTitle title={changeTitle(artifact.title)} />
+          <ChangeTitle title={title} />
         </div>
       )}
       {hasFiles ? (

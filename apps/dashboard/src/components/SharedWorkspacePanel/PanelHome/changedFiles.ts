@@ -1,10 +1,15 @@
 import type { ChangeTypes, FileDiffMetadata, ParsedPatch } from '@pierre/diffs';
 
+export type ChangedFileKind = 'text' | 'binary' | 'mode' | 'rename' | 'empty' | 'unchanged';
+
 export interface ChangedFile {
   key: string;
   name: string;
   folder: string;
+  prevPath: string | null;
   type: ChangeTypes;
+  kind: ChangedFileKind;
+  mode: { from: string; to: string } | null;
   added: number;
   removed: number;
   lineCount: number;
@@ -17,17 +22,52 @@ export interface ChangeTotals {
   removed: number;
 }
 
-export function changedFiles(patches: readonly ParsedPatch[]): ChangedFile[] {
+const BINARY_LINE = /^(?:Binary files .* differ|GIT binary patch)$/;
+
+function binaryHeaders(text: string): ReadonlySet<string> {
+  const headers = new Set<string>();
+  let header: string | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith('diff --git ')) header = line;
+    else if (header !== null && BINARY_LINE.test(line)) headers.add(header);
+  }
+  return headers;
+}
+
+function modeChange(diff: FileDiffMetadata): ChangedFile['mode'] {
+  return diff.prevMode && diff.mode && diff.prevMode !== diff.mode
+    ? { from: diff.prevMode, to: diff.mode }
+    : null;
+}
+
+function fileKind(
+  diff: FileDiffMetadata,
+  binary: ReadonlySet<string>,
+  mode: ChangedFile['mode'],
+): ChangedFileKind {
+  if (diff.hunks.length > 0) return 'text';
+  if (binary.has(`diff --git a/${diff.prevName ?? diff.name} b/${diff.name}`)) return 'binary';
+  if (mode) return 'mode';
+  if (diff.type === 'rename-pure' || diff.type === 'rename-changed') return 'rename';
+  if (diff.type === 'new' || diff.type === 'deleted') return 'empty';
+  return 'unchanged';
+}
+
+export function changedFiles(patches: readonly ParsedPatch[], text = ''): ChangedFile[] {
+  const binary = binaryHeaders(text);
   return patches
     .flatMap(patch => patch.files)
-    .filter(diff => diff.hunks.length > 0 || diff.type === 'rename-pure')
     .map((diff, index) => {
       const slash = diff.name.lastIndexOf('/');
+      const mode = modeChange(diff);
       return {
         key: `${index}:${diff.name}`,
         name: diff.name.slice(slash + 1),
         folder: slash === -1 ? '' : diff.name.slice(0, slash),
+        prevPath: diff.prevName && diff.prevName !== diff.name ? diff.prevName : null,
         type: diff.type,
+        kind: fileKind(diff, binary, mode),
+        mode,
         added: diff.hunks.reduce((sum, hunk) => sum + hunk.additionLines, 0),
         removed: diff.hunks.reduce((sum, hunk) => sum + hunk.deletionLines, 0),
         lineCount: diff.unifiedLineCount,

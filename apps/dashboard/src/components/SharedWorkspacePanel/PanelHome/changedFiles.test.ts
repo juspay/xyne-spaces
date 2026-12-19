@@ -54,6 +54,58 @@ describe('changedFiles', () => {
     expect(changeTotals([])).toEqual({ files: 0, added: 0, removed: 0 });
   });
 
+  it('lists files without text changes and says why', () => {
+    const patch = [
+      'diff --git a/assets/logo.png b/assets/logo.png',
+      'index 1111111..2222222 100644',
+      'Binary files a/assets/logo.png and b/assets/logo.png differ',
+      'diff --git a/deploy.sh b/deploy.sh',
+      'old mode 100644',
+      'new mode 100755',
+      'diff --git a/docs/old.md b/docs/new.md',
+      'similarity index 100%',
+      'rename from docs/old.md',
+      'rename to docs/new.md',
+      'diff --git a/.keep b/.keep',
+      'new file mode 100644',
+      'index 0000000..e69de29',
+      'diff --git a/run.sh b/run.sh',
+      'old mode 100644',
+      'new mode 100755',
+      '--- a/run.sh',
+      '+++ b/run.sh',
+      '@@ -1 +1 @@',
+      '-echo a',
+      '+echo b',
+      '',
+    ].join('\r\n');
+    const files = changedFiles(parsePatchFiles(patch), patch);
+    expect(files.map(({ name, kind, prevPath, mode }) => ({ name, kind, prevPath, mode }))).toEqual(
+      [
+        { name: 'logo.png', kind: 'binary', prevPath: null, mode: null },
+        { name: 'deploy.sh', kind: 'mode', prevPath: null, mode: { from: '100644', to: '100755' } },
+        { name: 'new.md', kind: 'rename', prevPath: 'docs/old.md', mode: null },
+        { name: '.keep', kind: 'empty', prevPath: null, mode: null },
+        { name: 'run.sh', kind: 'text', prevPath: null, mode: { from: '100644', to: '100755' } },
+      ],
+    );
+    expect(changeTotals(files)).toEqual({ files: 5, added: 1, removed: 1 });
+  });
+
+  it('does not call a file binary when only another file is', () => {
+    const patch = [
+      'diff --git a/a.png b/a.png',
+      'Binary files a/a.png and b/a.png differ',
+      'diff --git a/b.txt b/b.txt',
+      'deleted file mode 100644',
+      'index e69de29..0000000',
+    ].join('\n');
+    expect(changedFiles(parsePatchFiles(patch), patch).map(file => file.kind)).toEqual([
+      'binary',
+      'empty',
+    ]);
+  });
+
   it('returns nothing for an empty or unreadable patch', () => {
     expect(changedFiles(parsePatchFiles(''))).toEqual([]);
     expect(changedFiles(parsePatchFiles('not a patch at all'))).toEqual([]);
