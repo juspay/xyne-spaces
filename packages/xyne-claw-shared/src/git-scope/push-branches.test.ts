@@ -1,30 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { generateKeyPairSync } from "node:crypto";
 import {
-  GitScopeError,
   gitScopePushEntriesForProfile,
   gitScopeReposForProfile,
   isPushBranchPattern,
   mayPushRef,
   refusedPushRef,
-  signGitScope,
-  verifyGitScope,
   type GitGatewayRequest,
   type GitScopeRepo,
+  type VerifiedGitScope,
 } from "./index.js";
 
 const APP = "github.com/example-org/app";
-const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-const pem = key.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-const keys = { k: key.publicKey.export({ type: "spki", format: "pem" }).toString() };
-const NOW = 1_790_000_000;
-const sign = (repos: unknown) =>
-  signGitScope({ v: 1, claim: "c", ns: "n", tpl: "t", profile: "p", iat: NOW, exp: NOW + 60, repos: repos as GitScopeRepo[] }, pem, "k");
-const scopeOf = (repos: GitScopeRepo[]) => {
-  const result = verifyGitScope(sign(repos), { keys, now: NOW, expected: { claim: "c", namespace: "n", template: "t" } });
-  if (!result.ok) throw new Error(result.reason);
-  return result.scope;
-};
+const scopeOf = (repos: GitScopeRepo[]) =>
+  ({ v: 1, claim: "c", ns: "n", tpl: "t", profile: "p", iat: 1_790_000_000, exp: 1_790_000_060, repos }) as unknown as VerifiedGitScope;
 
 describe("mayPushRef", () => {
   it.each(["refs/heads/claw/x", "refs/heads/claw/run-1/fix_a.b"])("with no patterns allows %s", (ref) => {
@@ -92,12 +80,6 @@ describe("isPushBranchPattern", () => {
 describe("the branches on a signed list", () => {
   const push: GitGatewayRequest = { host: "github.com", repo: APP, op: "push" };
 
-  it("survive signing and cannot be changed afterwards", () => {
-    const scope = scopeOf([{ repo: APP, access: "rw", push: ["fix/*"] }]);
-    expect(scope.repos).toEqual([{ repo: APP, access: "rw", push: ["fix/*"] }]);
-    expect(Object.isFrozen(scope.repos[0]?.push)).toBe(true);
-  });
-
   it("one refused ref is found among allowed ones", () => {
     expect(refusedPushRef(scopeOf([{ repo: APP, access: "rw" }]), push, ["refs/heads/claw/a", "refs/heads/claw/b"])).toBeNull();
     expect(refusedPushRef(scopeOf([{ repo: APP, access: "rw" }]), push, ["refs/heads/claw/a", "refs/heads/main"])).toBe("refs/heads/main");
@@ -107,20 +89,6 @@ describe("the branches on a signed list", () => {
   it("asking about a repo that may not be pushed is a mistake, never a yes", () => {
     expect(() => refusedPushRef(scopeOf([{ repo: APP, access: "r" }]), push, [])).toThrow(TypeError);
     expect(() => refusedPushRef(scopeOf([]), push, [])).toThrow(TypeError);
-  });
-
-  it.each([
-    ["on a fetch-only repo", { repo: APP, access: "r", push: ["dev"] }],
-    ["an empty list", { repo: APP, access: "rw", push: [] }],
-    ["not a list", { repo: APP, access: "rw", push: "dev" }],
-    ["a bad pattern", { repo: APP, access: "rw", push: ["refs/heads/dev"] }],
-    ["main", { repo: APP, access: "rw", push: ["main"] }],
-    ["a start that covers main", { repo: APP, access: "rw", push: ["m*"] }],
-    ["every branch", { repo: APP, access: "rw", push: ["*"] }],
-    ["a repeat", { repo: APP, access: "rw", push: ["dev", "dev"] }],
-    ["undefined", { repo: APP, access: "rw", push: undefined }],
-  ])("are not signed when they are %s", (_why, entry) => {
-    expect(() => sign([entry])).toThrow(GitScopeError);
   });
 });
 

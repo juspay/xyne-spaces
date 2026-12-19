@@ -6,7 +6,7 @@
  * gitScopePushEntriesForProfile -> the same repos, each with the branches a sandbox may push
  * isCanonicalGitScopeRepo -> is this string a repo written in the standard form?
  * isCanonicalGitScopeHost -> is this string a host written in the standard form?
- * GitScopeError           -> the error thrown when a list cannot be built or signed
+ * GitScopeError           -> the error thrown when a list cannot be built
  *
  * Why this is required : a profile can write one repo many ways
  *   git@github.com:juspay/xyne-spaces.git, https://github.com/juspay/xyne-spaces, ...
@@ -16,7 +16,7 @@
 import { normalizeRepoUrl, repoAddressShapeProblem } from "../tools/sandbox/repo-url.js";
 import { coversBranchAnyCase, isPushBranchPattern, MAX_PUSH_PATTERNS, PUSH_BRANCH_PATTERN_HELP } from "./push-branches.js";
 
-/** Thrown when a list cannot be built or signed. Never thrown for a bad token: verification returns a reason instead. */
+/** Thrown when a list cannot be built. */
 export class GitScopeError extends Error {
   constructor(message: string) {
     super(message);

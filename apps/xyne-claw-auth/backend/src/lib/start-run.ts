@@ -1450,14 +1450,15 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         : [];
     const { toolUsageRank: _suppliedToolUsageRank, ...agentConfigWithoutRank } = mergedAgentConfig;
     mergedAgentConfig = toolUsageRank.length > 0 ? { ...agentConfigWithoutRank, toolUsageRank } : agentConfigWithoutRank;
-    // Sandbox tools see built-in profiles plus this workspace's own. Set last so a caller can't pick another.
-    const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
+    // Sandbox tools see built-in profiles plus this workspace's own, and the shared
+    // read-only sandbox of this org. Set last so a caller can't pick another.
+    const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, orgId: _suppliedOrgId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
     const runSpacesUserId = runWorkspaceId
       ? await spacesUserIdForClawUser(resolved.userId, runWorkspaceId).catch(() => null)
       : null;
     mergedAgentConfig = runWorkspaceId
-      ? { ...agentConfigWithoutWorkspace, workspaceId: runWorkspaceId, ...(runSpacesUserId ? { spacesUserId: runSpacesUserId } : {}) }
-      : agentConfigWithoutWorkspace;
+      ? { ...agentConfigWithoutWorkspace, orgId: agent.orgId, workspaceId: runWorkspaceId, ...(runSpacesUserId ? { spacesUserId: runSpacesUserId } : {}) }
+      : { ...agentConfigWithoutWorkspace, orgId: agent.orgId };
 
     const forwardBody = {
       sessionId,

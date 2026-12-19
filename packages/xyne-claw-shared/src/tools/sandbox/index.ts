@@ -27,7 +27,7 @@ export {
 
 export { REPO_CONFIGS as DEFAULT_REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
 export { cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, repoAddressShapeProblem } from "./repo-url.js";
-export { isSameTemplateFamily, rotationVariantNames } from "./template-rotation.js";
+export { isSameTemplateFamily, rotatedTemplateNames, rotationVariantNames } from "./template-rotation.js";
 export {
   buildEffectiveRepoConfigs,
   getCachedRepoConfigs,

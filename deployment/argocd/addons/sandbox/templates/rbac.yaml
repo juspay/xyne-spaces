@@ -7,7 +7,7 @@ metadata:
     {{- include "sandbox.labels" . | nindent 4 }}
 rules:
   # Create and delete only: a claim is never edited after it is created. Its signed repo
-  # list (annotation xyne.ai/git-scope) is what git-gateway enforces, so the runtime must
+  # list (annotation xyne.ai/sealed-credentials) is what git-gateway enforces, so the runtime must
   # not be able to replace it on a running sandbox.
   - apiGroups:
       - extensions.agents.x-k8s.io

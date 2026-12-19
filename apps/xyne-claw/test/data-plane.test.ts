@@ -24,6 +24,8 @@ const savedFiles = new Map<string, string>();
 let podKey: KeyObject | undefined;
 let llmReply: (body: Record<string, unknown>) => { status: number; type: string; body: string };
 let toolReply: (body: Record<string, unknown>) => { status: number; type: string; body: string } = () => ({ status: 500, type: "application/json", body: "{}" });
+/** The data plane's seal stand-in: base64 of made-up bytes, TEST ONLY. */
+let sealReply: (body: Record<string, unknown>) => { status: number; type: string; body: string } = () => ({ status: 500, type: "application/json", body: "{}" });
 
 function listen(handler: (req: IncomingMessage, body: string) => { status: number; type: string; body: string }): Promise<Server> {
   const server = createServer((req, res) => {
@@ -75,6 +77,7 @@ beforeAll(async () => {
       return json(200, { items });
     }
     if (req.url === "/v1/tool") return toolReply(JSON.parse(body));
+    if (req.url === "/v1/sandbox/seal-for-claim") return sealReply(JSON.parse(body));
     if (req.url === "/v1/files/save") {
       const { ref: id, name } = JSON.parse(body) as { ref: string; name: string };
       savedFiles.set(name, id);
@@ -266,6 +269,44 @@ describe("measure", () => {
     expect(refOf(" ⟦ref:r_0123456789abcdef01234567⟧ ")).toBe("r_0123456789abcdef01234567");
     expect(refOf("⟦ref:r_0123456789abcdef0123456⟧")).toBeUndefined();
     expect(refOf("see ⟦ref:r_0123456789abcdef01234567⟧")).toBeUndefined();
+  });
+});
+
+describe("a sandbox claim's sealed bundle", () => {
+  // TEST ONLY: a made-up claim
+  const body = { profileKey: "proj-a", ns: "test-ns", claim: "kata-claim-1234abcd", tpl: "test-tpl", exp: 2_000_000_000 };
+  const SEALED = Buffer.from("test-only sealed bundle").toString("base64");
+
+  it("is asked of the data plane with the run's proof and exactly the contract's body; only `sealed` comes back", async () => {
+    sealReply = () => json(200, { sealed: SEALED, other: "dropped" });
+    await dp.withDataPlaneRun("sess-seal", "tok", async () => {
+      expect(await dp.sealSandboxClaim(body)).toEqual({ sealed: SEALED });
+    });
+    const asked = seen.filter((s) => s.path === "/v1/sandbox/seal-for-claim");
+    expect(asked).toHaveLength(1);
+    // checkProof ran in the stand-in: the proof is the pod's, over this exact body
+    expect(asked[0]!.headers["x-claw-run-proof"]).toBeTypeOf("string");
+    expect(asked[0]!.headers["x-service-assertion"]).toBe("xyne-claw-data-plane POST /v1/sandbox/seal-for-claim");
+    expect(JSON.parse(asked[0]!.body)).toEqual(body);
+  });
+
+  it("sends nothing outside a run, nor a body with anything but the contract's members (no creds, no list, nothing from the cluster)", async () => {
+    await expect(dp.sealSandboxClaim(body)).rejects.toThrow("not in a data plane run");
+    await dp.withDataPlaneRun("sess-seal-2", "tok", async () => {
+      await expect(dp.sealSandboxClaim({ ...body, creds: [] })).rejects.toThrow();
+      // no list for any profile (contract v9): the vault reads the repos itself
+      await expect(dp.sealSandboxClaim({ ...body, list: [{ repo: "example.test/acme/app", access: "rw" }] })).rejects.toThrow();
+      // nor a Kubernetes id: nothing the sandbox cluster answered is ever sent to be signed
+      await expect(dp.sealSandboxClaim({ ...body, claimUid: "00000000-0000-4000-8000-000000000001" })).rejects.toThrow();
+    });
+    expect(seen.filter((s) => s.path === "/v1/sandbox/seal-for-claim")).toEqual([]);
+  });
+
+  it("a refusal is an error with the data plane's status and reason", async () => {
+    sealReply = () => json(403, { error: "workspace-mismatch: the run's workspace (ws) must be the profile's" });
+    await dp.withDataPlaneRun("sess-seal-3", "tok", async () => {
+      await expect(dp.sealSandboxClaim(body)).rejects.toThrow("data plane /v1/sandbox/seal-for-claim: 403 workspace-mismatch");
+    });
   });
 });
 
