@@ -6,6 +6,7 @@ import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
 import { gitScopeRouter } from "../routes/git-scope.js";
+import { runTokenRouter } from "../routes/run-token.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { internalRunRouter, runRouter } from "../routes/run.js";
 import { runStreamRouter, runStreamInternalRouter } from "../routes/run-stream.js";
@@ -175,6 +176,7 @@ function mountCoreApi(app: Express): void {
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
   app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
+  app.use(`${BASE}/sessions`, runTokenRouter); // a queued run's token, refreshed: runtime proof + the run's token, inside the router
   // Disabled: not org-scoped (one gateway registry, no org column, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/gateways`, requireAuth, requireOrgAdmin, gatewaysRouter);
   app.use(`${BASE}/agents`, requireAuth, agentsRouter);

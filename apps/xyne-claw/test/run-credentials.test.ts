@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useRuntimeTestKey } from "./runtime-test-key.js";
-import { clawAuthHeaders, withRunSessionToken } from "../src/run-credentials.js";
+import { clawAuthHeaders, runTokenFor, withRunSessionToken } from "../src/run-credentials.js";
 
 useRuntimeTestKey();
 
@@ -33,5 +33,38 @@ describe("clawAuthHeaders", () => {
     } finally {
       process.env["CLAW_RUNTIME_PRIVATE_KEY"] = saved;
     }
+  });
+});
+
+describe("runTokenFor", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** A token shaped as claw-auth mints one; only claw-auth checks its signature. */
+  const tokenWith = (exp: number) => `${Buffer.from(JSON.stringify({ v: 1, sid: "s1", uid: "u1", exp })).toString("base64url")}.sig`;
+  const inHours = (h: number) => Math.floor(Date.now() / 1000) + h * 3600;
+
+  it("keeps a token with enough left, without asking claw-auth", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const tok = tokenWith(inHours(5));
+    expect(await runTokenFor(tok, 3 * 3600)).toBe(tok);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("asks claw-auth for its own session's fresh token when it hasn't, signed with the old one", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ token: "fresh" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const tok = tokenWith(inHours(1));
+    expect(await runTokenFor(tok, 3 * 3600)).toBe("fresh");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/claw\/api\/v1\/sessions\/s1\/run-token$/);
+    expect((init.headers as Record<string, string>)["x-session-token"]).toBe(tok);
+  });
+
+  it("keeps its own token when claw-auth refuses or can't be reached", async () => {
+    const tok = tokenWith(inHours(1));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
+    expect(await runTokenFor(tok, 3 * 3600)).toBe(tok);
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); }));
+    expect(await runTokenFor(tok, 3 * 3600)).toBe(tok);
   });
 });
