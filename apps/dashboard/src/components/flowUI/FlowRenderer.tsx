@@ -528,19 +528,12 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     return <div className='animate-pulse bg-muted h-32 rounded-lg' />;
   }
 
-  // A trailing row or button is the screen's action bar; anything else at the
-  // end is ordinary content and stays in the body.
   const components = validatedFlow.components;
-  const last = components.length > 0 ? components[components.length - 1] : undefined;
-  // A trailing `row` is only an action bar if it actually holds buttons. A row of
-  // two text columns at the end of a screen is content, and pulling it into the
-  // footer would put a divider above it and pin it for no reason.
-  const isActionBar =
-    last?.type === 'button' ||
-    (last?.type === 'row' && (last.children ?? []).some(child => child.type === 'button'));
-
-  const showActionBar = isActionBar && !!last && isVisible(last);
-  const actionBar = showActionBar && last ? orderActionBar(last) : [];
+  const actionBarSize = countActionBarComponents(components);
+  const isActionBar = actionBarSize > 0;
+  const bodyComponents = components.slice(0, components.length - actionBarSize);
+  const actionBar = orderActionBar(components.slice(bodyComponents.length).filter(isVisible));
+  const showActionBar = actionBar.length > 0;
   const isFormScreen =
     Boolean(validatedFlow.title || isActionBar) &&
     components.every(component => FORM_NODE_TYPES.has(component.type));
@@ -566,7 +559,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         <div className='flow-ui-compact flex flex-col max-h-[70vh]'>
           <div ref={bodyRef} className='flex-1 min-h-0 overflow-y-auto flex flex-col gap-3'>
             {title}
-            {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
+            {bodyComponents.map(renderComponent)}
           </div>
 
           {hasMoreBelow && (
@@ -598,7 +591,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             />
           )}
           <div className={cn('flex flex-col gap-3 px-4 pb-3', !validatedFlow.title && 'pt-3')}>
-            {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
+            {bodyComponents.map(renderComponent)}
           </div>
           {showActionBar && (
             <CardFooter>
@@ -647,8 +640,18 @@ const isPrimaryButton = (component: FlowComponent): boolean =>
   component.type === 'button' &&
   (component.props as { variant?: string } | undefined)?.variant === 'primary';
 
-function orderActionBar(bar: FlowComponent): FlowComponent[] {
-  const items = bar.type === 'button' ? [bar] : (bar.children ?? []);
+function countActionBarComponents(components: FlowComponent[]): number {
+  const last = components[components.length - 1];
+  if (last?.type === 'row') {
+    return (last.children ?? []).some(child => child.type === 'button') ? 1 : 0;
+  }
+  let count = 0;
+  while (components[components.length - 1 - count]?.type === 'button') count += 1;
+  return count;
+}
+
+function orderActionBar(bar: FlowComponent[]): FlowComponent[] {
+  const items = bar.flatMap(item => (item.type === 'button' ? [item] : (item.children ?? [])));
   return [...items.filter(item => !isPrimaryButton(item)), ...items.filter(isPrimaryButton)];
 }
 
