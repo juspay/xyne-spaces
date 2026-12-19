@@ -23,7 +23,8 @@ import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel'
 // Disabled (all workers)
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
-import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
+// Live voice input is off: STT only goes agent → STT gateway (XYNE-67709).
+// import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
@@ -287,7 +288,7 @@ export class App {
     // Initialize WebSocket server
     logger.info('Initializing WebSocket server...');
     websocketService.initialize(this.httpServer);
-    attachVoiceInputStreamHandler(this.httpServer);
+    // attachVoiceInputStreamHandler(this.httpServer); // live voice input off (XYNE-67709)
 
     // Initialize notification service
     logger.info('Initializing notification service...');

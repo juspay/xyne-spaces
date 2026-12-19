@@ -42,8 +42,7 @@ class CallSession:
     # The call's transcript key (encryption service grant, relayed by the backend), or None when
     # the backend sent none: everything stored for the call is sealed with it (transcription.sealed).
     transcript_key: Optional[TranscriptKey] = None
-    # The STT gateway and the call's STT tickets (one per provider the call uses), or None when
-    # the backend sent none: then no STT runs.
+    # The call's STT gateway and tickets; None: no STT.
     stt: Optional[SttGateway] = None
 
     def __repr__(self) -> str:  # keep the keys out of any accidental log line

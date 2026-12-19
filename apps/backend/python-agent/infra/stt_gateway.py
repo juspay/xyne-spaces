@@ -1,15 +1,8 @@
-"""Speech-to-text through the STT gateway: the agent holds no STT key.
+"""STT through the gateway: the agent holds no STT key.
 
-Every STT call leaves through the gateway (the egress transit proxy's STT port,
-STT_GATEWAY_URL, e.g. http://xyne-transit-proxy-egress:3022). The agent speaks each
-provider's own protocol to it, unchanged (HTTPS, websocket, gRPC), and sends an STT
-ticket where the provider's key used to go. The backend gets the tickets from the
-encryption service and hands them over: for a call in the /session answer, for a REST
-job in the X-Xyne-Stt-Tickets header. A ticket is sealed to the gateway's key, so to the
-agent it is an opaque string; the gateway opens it and adds the real credential (or, for
-Google, a token for its own Workload Identity).
-
-Never log a ticket: it lets whoever holds it use the provider until it expires.
+The agent reaches the gateway at its own STT_GATEWAY_URL. The backend sends the tickets (in
+/session for a call, in X-Xyne-Stt-Tickets for a REST job); the agent sends a provider's ticket
+where its key used to go. Never log a ticket.
 """
 import base64
 import json
@@ -52,12 +45,11 @@ class SttGateway:
         return t
 
     def http_url(self, path: str = "") -> str:
-        """The gateway URL for a provider path, e.g. http_url('/v1/listen')."""
         return f"{self.url}{path}"
 
     @property
     def grpc_target(self) -> str:
-        """host:port for a plaintext (h2c) gRPC channel; the mesh's mTLS carries it in the cluster."""
+        """host:port for h2c gRPC (the mesh's mTLS encrypts it)."""
         parsed = urlparse(self.url)
         return f"{parsed.hostname}:{parsed.port or 80}"
 
@@ -77,7 +69,7 @@ class SttGateway:
 
     @staticmethod
     def from_session_answer(url: Optional[str], answer: Mapping[str, object]) -> Optional["SttGateway"]:
-        """The `stt` part of the backend's /session answer, or None when it sent none."""
+        """/session's `stt.tickets`, or None when absent."""
         stt = answer.get("stt")
         if not isinstance(stt, dict) or not isinstance(stt.get("tickets"), dict):
             return None
@@ -85,7 +77,7 @@ class SttGateway:
 
     @staticmethod
     def from_headers(url: Optional[str], headers: Mapping[str, str]) -> "SttGateway":
-        """The tickets a backend REST request carries: base64 JSON {provider: ticket}."""
+        """X-Xyne-Stt-Tickets: base64 JSON {provider: ticket}."""
         raw = headers.get(TICKETS_HEADER) or ""
         try:
             tickets = json.loads(base64.b64decode(raw).decode("utf-8")) if raw else {}
@@ -103,15 +95,14 @@ class SttGateway:
 
 
 def google_speech_host(location: Optional[str]) -> str:
-    """Google's endpoint for a location: regional for a non-global one."""
+    """Regional endpoint unless global."""
     if location and location != "global":
         return f"{location}-speech.googleapis.com"
     return "speech.googleapis.com"
 
 
 def _metadata_interceptors(extra: tuple) -> list:
-    """One interceptor per call shape: grpc.aio files each interceptor under one shape only
-    (the first it matches), so a single object would miss the streaming calls."""
+    """One per call shape: grpc.aio files an interceptor under its first matching shape only."""
     import grpc
 
     def details(d):
@@ -138,11 +129,7 @@ def _metadata_interceptors(extra: tuple) -> list:
 
 
 def google_speech_client(gateway: SttGateway, location: Optional[str], version: int = 2):
-    """A Speech async client (v2 by default) whose every call goes through the gateway.
-
-    Plaintext gRPC to the gateway with the ticket (and the regional host) as metadata, and no
-    Google credentials at all: the gateway signs in to Google as itself.
-    """
+    """Speech async client over h2c to the gateway, ticket and host as metadata, no Google credentials."""
     import grpc
 
     channel = grpc.aio.insecure_channel(
@@ -161,7 +148,11 @@ def google_speech_client(gateway: SttGateway, location: Optional[str], version: 
 
 
 def gateway_google_stt(gateway: SttGateway, *, project: str, location: str, **kwargs):
-    """livekit-plugins-google's STT, with its client built on the gateway (see google_speech_client)."""
+    """livekit-plugins-google STT on google_speech_client.
+
+    Overrides the plugin's private `_create_client`, `_location` and `_config.version`
+    (livekit-plugins-google is pinned in pyproject.toml; tests/test_stt_gateway.py checks them).
+    """
     from google.auth.credentials import AnonymousCredentials
     from livekit.plugins import google
 
@@ -169,6 +160,5 @@ def gateway_google_stt(gateway: SttGateway, *, project: str, location: str, **kw
         async def _create_client(self, timeout: float):  # noqa: ARG002 - the plugin's signature
             return google_speech_client(gateway, self._location, version=self._config.version)
 
-    # AnonymousCredentials only stops the plugin looking for Application Default Credentials;
-    # the client above never sends any.
+    # Only stops the plugin looking for ADC; nothing is sent.
     return _GatewayGoogleSTT(project=project, location=location, credentials=AnonymousCredentials(), **kwargs)

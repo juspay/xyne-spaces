@@ -56,11 +56,9 @@ env:
   STT_PROVIDER: azure
   STT_MODEL: azure
   VOICE_INPUT_STT_MODEL: google
-  # Every STT call goes through the STT gateway (the egress transit proxy's STT port) with a
-  # ticket from the backend; no STT key is given to the agent. Provider hosts and keys live in
-  # the encryption service's STT_PROVIDERS secret.
+  # No STT keys: STT goes through the gateway with tickets from the backend.
   STT_GATEWAY_URL: http://xyne-transit-proxy-egress:3022
-  # The project whose Speech recognizers are used (as the gateway's Google identity).
+  # Project whose Speech recognizers are used.
   GOOGLE_STT_PROJECT_ID: ""
   AZURE_OPENAI_STT_API_VERSION: 2025-03-01-preview
   AZURE_OPENAI_STT_MODEL: gpt-4o-transcribe

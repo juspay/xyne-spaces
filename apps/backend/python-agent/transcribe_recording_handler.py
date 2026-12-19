@@ -314,7 +314,6 @@ async def transcribe_recording(request: web.Request) -> web.Response:
 
     cfg = Config.load()
     provider = PROVIDER
-    # The backend sends the STT ticket with the job (X-Xyne-Stt-Tickets): no STT key is here.
     try:
         gateway = SttGateway.from_headers(cfg.stt_gateway_url, request.headers)
         gateway.ticket(provider)

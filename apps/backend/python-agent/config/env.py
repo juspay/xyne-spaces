@@ -23,11 +23,10 @@ class Config:
     livekit_api_secret: str
     agent_livekit_url: Optional[str]
     
-    # STT gateway (the egress transit proxy's STT port): every STT call goes there with a ticket
-    # from the backend; the agent holds no STT key (infra/stt_gateway.py).
+    # The STT gateway as this agent reaches it (infra/stt_gateway.py)
     stt_gateway_url: Optional[str]
 
-    # Azure OpenAI STT Configuration (endpoint and key live in the encryption service's STT_PROVIDERS)
+    # Azure OpenAI STT Configuration
     azure_stt_api_version: Optional[str]
     azure_stt_model: Optional[str]
 
@@ -38,7 +37,7 @@ class Config:
     # STT Provider Configuration (google, azure, or deepgram)
     stt_model: str  # 'google', 'azure', 'deepgram', or 'neurolink'
     voice_input_stt_model: str  # STT provider for voice-input dictation flow (overrides stt_model for this path)
-    google_stt_project_id: Optional[str]  # Project whose Speech recognizers are used (the gateway's identity needs Speech there)
+    google_stt_project_id: Optional[str]  # Project whose Speech recognizers are used
     google_stt_model: str  # Model for Google STT (e.g., chirp_3)
     google_stt_language: str  # Global fallback language(s); per-use-case envs below override it
     google_stt_realtime_language: str  # Live call (LiveKit) realtime transcription languages
@@ -176,7 +175,6 @@ class Config:
             agent_livekit_url=agent_livekit_url,
             
             # Azure OpenAI STT
-            stt_gateway_url=os.getenv("STT_GATEWAY_URL", ""),
             azure_stt_api_version=os.getenv("AZURE_OPENAI_STT_API_VERSION", ""),
             azure_stt_model=os.getenv("AZURE_OPENAI_STT_MODEL", ""),
 
@@ -187,6 +185,7 @@ class Config:
             # STT Provider Configuration (google, azure, or deepgram, default: azure)
             stt_model=os.getenv("STT_MODEL", "azure").lower(),
             voice_input_stt_model=os.getenv("VOICE_INPUT_STT_MODEL", os.getenv("STT_MODEL", "azure")).lower(),
+            stt_gateway_url=os.getenv("STT_GATEWAY_URL", ""),
             google_stt_project_id=os.getenv("GOOGLE_STT_PROJECT_ID") or os.getenv("GCS_PROJECT_ID"),
             google_stt_model=os.getenv("GOOGLE_STT_MODEL", "chirp_3"),
             google_stt_language=os.getenv("GOOGLE_STT_LANGUAGE", "en-US"),

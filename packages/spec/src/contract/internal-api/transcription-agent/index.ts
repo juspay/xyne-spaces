@@ -51,11 +51,7 @@ export const transcriptionAgent = route('/transcription-agent', {
       mediaKey: z.string().optional(),
       sttTarget: z.string().optional(),
       grant: z.string().optional(),
-      /**
-       * STT_GATEWAY_URL: one STT ticket per provider the call runs (`{ google: "ENC:v1|tk-…" }`),
-       * sealed by the encryption service to the STT gateway's key. The agent sends them to the
-       * gateway where a provider key used to go; it holds no STT key.
-       */
+      /** One STT ticket per provider (`{ google: "ENC:v1|tk-…" }`); the agent has its own STT_GATEWAY_URL. */
       stt: z.object({ tickets: z.record(z.string(), z.string()) }).optional(),
     }),
   },
