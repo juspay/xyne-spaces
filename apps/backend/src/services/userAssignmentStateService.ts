@@ -2,6 +2,7 @@ import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { assignmentReactivationQueue } from '@/queues/assignmentReactivationQueue';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { redisService } from './redisService';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
@@ -13,16 +14,17 @@ export class UserAssignmentStateService {
   private readonly prisma = DatabaseClient.getInstance();
 
   /**
-   * Get all user groups a user belongs to
+   * The groups a user has an assignment state in: the rows the assignment engine reads.
+   * Read here rather than from userGroupMapping, which a guest's ACL hides entirely.
    * @param userId - User ID
    */
   async getUserGroupIds(userId: string): Promise<string[]> {
     try {
-      const mappings = await this.prisma.userGroupMapping.findMany({
+      const states = await this.prisma.userAssignmentState.findMany({
         where: { userId },
         select: { userGroupId: true },
       });
-      return mappings.map((m) => m.userGroupId);
+      return states.map((s) => s.userGroupId);
     } catch (error) {
       logger.error(`❌ [ASSIGNMENT-STATE] Error getting user group IDs:`, error);
       throw error;
@@ -104,23 +106,15 @@ export class UserAssignmentStateService {
       // Pausing always excludes the user from new auto-assignment. Existing tickets are
       // only handed off when the user requests it for this pause and the group's admin
       // configuration permits it.
-      let reassignGroups: { id: string }[] = [];
-      if (reassignExistingTickets) {
-        const candidateGroups = await this.prisma.userGroup.findMany({
-          where: { id: { in: userGroupIds } },
-          select: { id: true, reassignOnUnavailable: true },
-        });
-        reassignGroups = candidateGroups.filter(
-          (group) => (group.reassignOnUnavailable ?? false) === true
-        );
-      }
+      // Each group's reassignOnUnavailable is checked by the reassignment job.
+      const reassignGroups = reassignExistingTickets ? userGroupIds : [];
 
-      for (const group of reassignGroups) {
+      for (const groupId of reassignGroups) {
         try {
-          await ticketReassignmentQueue.scheduleReassignment(userId, group.id);
+          await ticketReassignmentQueue.scheduleReassignment(userId, groupId, { onlyIfGroupAllows: true });
         } catch (error) {
           logger.error(
-            `❌ [ASSIGNMENT-STATE] Failed to schedule ticket reassignment for user ${userId} in group ${group.id}:`,
+            `❌ [ASSIGNMENT-STATE] Failed to schedule ticket reassignment for user ${userId} in group ${groupId}:`,
             error
           );
         }
@@ -346,6 +340,10 @@ export class UserAssignmentStateService {
 
       // Notify subscribers (user_group_mappings.isNotified) that user is available again
       await this.notifySubscribersOfResume(userId, userGroupIds);
+
+      for (const userGroupId of userGroupIds) {
+        requestGroupDrain(userGroupId, groupWorkspaceMap.get(userGroupId)!, 'unpause');
+      }
 
       logger.info(
         `▶️ [ASSIGNMENT-STATE] User ${userId} set available for assignment in ${userGroupIds.length} group(s)`

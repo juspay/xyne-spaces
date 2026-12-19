@@ -1,5 +1,5 @@
 import { WorkspaceRole } from '@xyne/shared';
-import { api, UnreadableString } from '@xyne/spec';
+import { api } from '@xyne/spec';
 import {
   countActiveUsersByEmail,
   deleteInvitationOrgWide,
@@ -11,17 +11,12 @@ import {
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { isOrgAdmin } from '@/bypassAcl/workspace/api';
 import { config } from '@/config/env';
-import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
-import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
 import { CacConfigService } from '@/services/cacConfigService';
 import { invitationService } from '@/services/invitationService';
 import { isOrganizationPolicyError, organizationDomainService } from '@/services/organizationDomainService';
 import { logger } from '@/utils/logger';
-import { verifyPendingAuthToken } from '@/utils/pendingAuthToken';
-import { asService } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
-import { db } from '@/database/client';
+import { verifyInvitationInItsWorkspace } from '@/bypassAcl/invitationServices';
 
 /** Invitations (InvitationController before): no req/res, same answers. Accepting one stays untyped. */
 
@@ -161,76 +156,7 @@ export const createInvitation = controller(api.invitations.create, async (input,
  * the pending-auth cookie (if any) is the invited address. Internal ids and the invited email are
  * never returned.
  */
-/**
- * Runs `fn` in the workspace of the invitation named by its link id (unique). The invitee has no
- * login yet, so the invitation is what says which workspace they are joining. One that is gone runs
- * unscoped: its lookup then fails and the route answers as before.
- */
-export async function inInvitationWorkspace<T>(invitationId: string | undefined, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = invitationId
-    ? await resolveWorkspaceIdFromModel(db, 'invitation', { invitationId }).catch(() => null)
-    : null;
-  if (!workspaceId) return fn();
-  return asService(
-    ['Invitation', 'User', 'OrgMember', 'Channel', 'ChannelParticipant', 'Project', 'Canvas'],
-    'invitation: verify or accept one invitation, in its workspace',
-    'invitation',
-    workspaceId,
-    fn,
-  );
-}
-
-export const verifyInvitation = controller(api.invitations.verify, async (input) => await inInvitationWorkspace(input.params.id, async () => {
-  try {
-    // By invitationId (the public token), not the internal id.
-    const invitation = await invitationService.getInvitationByInvitationId(input.params.id);
-    if (!invitation) throw new ContractError(404, { valid: false, error: 'Invitation not found' });
-    if (invitation.acceptedAt) {
-      throw new ContractError(410, { valid: false, error: 'Invitation has already been accepted', acceptedAt: invitation.acceptedAt });
-    }
-    if (invitation.expiredAt && new Date(invitation.expiredAt) < new Date()) {
-      throw new ContractError(410, { valid: false, error: 'Invitation has expired', expiredAt: invitation.expiredAt });
-    }
-
-    let entityType: string | undefined;
-    // A canvas title is sealed; channel and project names are boxed too so the one contract field
-    // (unreadableString) carries every kind of entity title.
-    let entityTitle: UnreadableString | null = null;
-    if (invitation.entityType && invitation.entityId) {
-      entityType = invitation.entityType;
-      const prisma = DatabaseClient.getInstance();
-      if (invitation.entityType === 'CANVAS') {
-        entityTitle = (await prisma.canvas.findUnique({ where: { id: invitation.entityId }, select: { title: true } }))?.title ?? null;
-      } else if (invitation.entityType === 'CHANNEL') {
-        const name = (await prisma.channel.findUnique({ where: { id: invitation.entityId }, select: { name: true } }))?.name;
-        entityTitle = name != null ? UnreadableString.make(name) : null;
-      } else if (invitation.entityType === 'PROJECT') {
-        const name = (await prisma.project.findUnique({ where: { id: invitation.entityId }, select: { name: true } }))?.name;
-        entityTitle = name != null ? UnreadableString.make(name) : null;
-      }
-    }
-
-    // Compared server-side, so the client never needs the invited address for its email-match guard.
-    const pendingAuth = input.cookies[PENDING_AUTH_COOKIE];
-    const sessionEmail = pendingAuth ? (verifyPendingAuthToken(pendingAuth)?.email ?? null) : null;
-    const emailMatchesSession = sessionEmail ? sessionEmail.toLowerCase() === invitation.email.toLowerCase() : undefined;
-    return {
-      valid: true as const,
-      invitation: {
-        emailMatchesSession,
-        role: invitation.role,
-        workspaceName: invitation.workspace?.name,
-        entityType,
-        entityTitle,
-        pendingApproval: invitation.isOrgApproved === false,
-      },
-    };
-  } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('[InvitationController] Failed to verify invitation:', error);
-    throw new ContractError(500, { error: 'Failed to verify invitation' });
-  }
-}));
+export const verifyInvitation = controller(api.invitations.verify, async (input) => await verifyInvitationInItsWorkspace(input));
 
 /** GET /invitations/pending-approvals?orgId= : invites waiting for an org admin. */
 export const pendingApprovals = controller(api.invitations.pendingApprovals, async (input) => {

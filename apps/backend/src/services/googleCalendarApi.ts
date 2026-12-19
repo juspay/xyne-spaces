@@ -1,16 +1,23 @@
 /**
  * Google Calendar API Client
  *
- * Low-level fetch primitives for Google Calendar API.
- * No sync orchestration — only API calls and response parsing.
+ * Low-level primitives for the Google Calendar API, every call through sendExternal (the egress
+ * gateway when it is on, direct otherwise). No sync orchestration — only API calls and reading
+ * their answers.
+ *
+ * An event comes back as facts (ids, dates, links, emails, the Xyne extended properties) and its
+ * title and description as sealed values (stored as Call.title / Call.description as they are):
+ * the backend never reads an event's free text. Token refresh stays direct (calendarTokenRefresh).
  */
 
-import { type GCalEvent, type GCalListResponse } from '@/services/googleCalendarCallStore';
+import { type GCalEvent } from '@/services/googleCalendarCallStore';
 import { logger } from '@/utils/logger';
 import { sendExternal } from '@/services/encryption/egress';
-import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import { gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import type { FieldFacts, UnreadableString } from '@xyne/spec';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][API]';
+const API = 'https://www.googleapis.com/calendar/v3/calendars/primary';
 
 /** Thrown when a PATCH is rejected due to a stale etag (If-Match precondition failed). */
 export class GoogleCalendarPatchConflictError extends Error {
@@ -36,65 +43,198 @@ export class GoogleCalendarEventGoneError extends Error {
 /** Who Google emails when a write changes an event. */
 export type GoogleSendUpdates = 'all' | 'externalOnly' | 'none';
 
-export async function getGoogleEventById(accessToken: string, eventId: string): Promise<GCalEvent> {
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(30_000),
-    }
-  );
+type Facts = Record<string, FieldFacts>;
+type Sealed = Record<string, UnreadableString>;
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Google Calendar API ${res.status}: ${text}`);
-  }
+/** One fact of an answer, by its indexed field path. */
+function fact<T = string>(facts: Facts, path: string, name: string): T | undefined {
+  const value = (facts[path] as Record<string, unknown> | undefined)?.[name];
+  return value === null ? undefined : (value as T | undefined);
+}
 
-  return (await res.json()) as GCalEvent;
+function objectAt(value: unknown, key: string): Record<string, unknown> | undefined {
+  const inner = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
+  return inner && typeof inner === 'object' && !Array.isArray(inner) ? (inner as Record<string, unknown>) : undefined;
+}
+
+function countAt(value: unknown, key: string): number {
+  const inner = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
+  return Array.isArray(inner) ? inner.length : 0;
+}
+
+const XYNE_PROPERTIES: Array<[string, string]> = [
+  ['xyneManaged', 'externalId'],
+  ['xyneCallId', 'externalId'],
+  ['xyneRoomLink', 'httpsUrl'],
+  ['xyneChannelId', 'externalId'],
+  ['xyneOrigin', 'externalId'],
+];
+
+/**
+ * One event of an answer (googleCalendarEvents / googleCalendarEventFull) at `prefix` (`items[3].`
+ * or ''): `raw` is that event as the answer holds it, for its booleans and list lengths.
+ */
+function eventFromAnswer(facts: Facts, sealed: Sealed, raw: unknown, prefix: string): GCalEvent {
+  const at = (path: string, name: string) => fact(facts, `${prefix}${path}`, name);
+  const dateTime = (side: 'start' | 'end') =>
+    objectAt(raw, side)
+      ? {
+          dateTime: at(`${side}.dateTime`, 'isoDateTime'),
+          date: at(`${side}.date`, 'isoDateTime'),
+          timeZone: at(`${side}.timeZone`, 'resourceName'),
+        }
+      : undefined;
+  const properties = (scope: 'private' | 'shared') => {
+    const values = Object.fromEntries(
+      XYNE_PROPERTIES.flatMap(([key, name]) => {
+        const value = at(`extendedProperties.${scope}.${key}`, name);
+        return value ? [[key, value]] : [];
+      }),
+    );
+    return Object.keys(values).length > 0 ? values : undefined;
+  };
+  const organizer = objectAt(raw, 'organizer');
+  const conference = objectAt(raw, 'conferenceData');
+  const entryPoints = conference ? countAt(conference, 'entryPoints') : 0;
+  const attendees = countAt(raw, 'attendees');
+  const attendeeList = (raw as { attendees?: Array<{ self?: unknown }> }).attendees ?? [];
+  const descriptionSealed = sealed[`${prefix}description`];
+  const privateProperties = properties('private');
+  const sharedProperties = properties('shared');
+
+  return {
+    id: at('id', 'externalId'),
+    etag: at('etag', 'httpEtag'),
+    summary: sealed[`${prefix}summary`],
+    description: descriptionSealed,
+    descriptionIsEmpty: !descriptionSealed || fact<boolean>(facts, `${prefix}description`, 'textIsEmpty') !== false,
+    descriptionUrls: [
+      ...((at('description', 'allUrls') as unknown as string[] | undefined) ?? []),
+      ...((at('description', 'hrefUrls') as unknown as string[] | undefined) ?? []),
+    ],
+    status: at('status', 'externalId'),
+    eventType: at('eventType', 'externalId'),
+    recurringEventId: at('recurringEventId', 'externalId'),
+    htmlLink: at('htmlLink', 'httpsUrl'),
+    hangoutLink: at('hangoutLink', 'httpsUrl'),
+    start: dateTime('start'),
+    end: dateTime('end'),
+    organizer: organizer
+      ? { email: at('organizer.email', 'emailAddress'), ...(typeof organizer.self === 'boolean' && { self: organizer.self }) }
+      : undefined,
+    attendees: attendees
+      ? Array.from({ length: attendees }, (_, index) => {
+          const self = attendeeList[index]?.self;
+          return {
+            email: at(`attendees[${index}].email`, 'emailAddress'),
+            responseStatus: at(`attendees[${index}].responseStatus`, 'externalId'),
+            ...(typeof self === 'boolean' && { self }),
+          };
+        })
+      : undefined,
+    conferenceData: conference
+      ? {
+          entryPoints: entryPoints
+            ? Array.from({ length: entryPoints }, (_, index) => ({
+                uri: at(`conferenceData.entryPoints[${index}].uri`, 'httpsUrl'),
+                entryPointType: at(`conferenceData.entryPoints[${index}].entryPointType`, 'externalId'),
+              }))
+            : undefined,
+        }
+      : undefined,
+    extendedProperties:
+      privateProperties || sharedProperties
+        ? { ...(privateProperties && { private: privateProperties }), ...(sharedProperties && { shared: sharedProperties }) }
+        : undefined,
+  };
+}
+
+/** One Calendar API call through sendExternal; a non-2xx answer is the status only (its body may echo the event). */
+async function calendarCall(params: {
+  url: string;
+  accessToken: string;
+  workspaceId: string;
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: Record<string, unknown>;
+  headers?: Record<string, string>;
+  operation: string;
+}) {
+  return sendExternal({
+    direct: {
+      url: params.url,
+      method: params.method ?? 'GET',
+      headers: { Authorization: `Bearer ${params.accessToken}`, ...params.headers },
+    },
+    // A GET sends none; the seal takes JSON.
+    body: params.body ?? {},
+    workspaceId: params.workspaceId,
+    timeoutMs: 30_000,
+    operation: params.operation,
+  });
+}
+
+/** A list answer's events and its next page / sync tokens. */
+async function readEventPage(response: Awaited<ReturnType<typeof sendExternal>>, workspaceId: string) {
+  const { facts, sealed } = await gatewayAnswerUnreadable('googleCalendarEvents', response, workspaceId);
+  const items = (response.body as { items?: unknown[] } | null)?.items;
+  const list = Array.isArray(items) ? items : [];
+  return {
+    items: list.map((raw, index) => eventFromAnswer(facts, sealed, raw, `items[${index}].`)),
+    nextPageToken: fact(facts, 'nextPageToken', 'pageToken'),
+    nextSyncToken: fact(facts, 'nextSyncToken', 'pageToken'),
+  };
+}
+
+/** One whole event answer (googleCalendarEventFull). */
+async function readEvent(response: Awaited<ReturnType<typeof sendExternal>>, workspaceId: string): Promise<GCalEvent> {
+  const { facts, sealed } = await gatewayAnswerUnreadable('googleCalendarEventFull', response, workspaceId);
+  return eventFromAnswer(facts, sealed, response.body ?? {}, '');
+}
+
+export async function getGoogleEventById(accessToken: string, eventId: string, workspaceId: string): Promise<GCalEvent> {
+  const res = await calendarCall({
+    url: `${API}/events/${encodeURIComponent(eventId)}`,
+    accessToken,
+    workspaceId,
+    operation: 'google-calendar.events.get',
+  });
+  if (res.status < 200 || res.status >= 300) throw new Error(`Google Calendar API ${res.status}`);
+  return readEvent(res, workspaceId);
 }
 
 /**
  * PATCH a single Google Calendar event owned by the connected (organizer)
  * user. Used by the Xyne Call Link Auto-Injection reconciler to replace/inject
- * the conference entry and description block, and by the outbound push to
- * update an event Xyne itself created. Callers own retry-on-conflict
+ * the conference entry and description block. `body` may hold sealed values
+ * (the description, built by compose). Callers own retry-on-conflict
  * decisions; this function only performs the network call and surfaces a
  * typed error for 412 so callers can distinguish "stale etag, re-evaluate
  * once" from other failures.
  *
- * `sendUpdates` defaults to 'none': neither the reconciler nor the outbound
- * push should make Google email attendees — Xyne owns participant
- * notification. Callers may still opt in explicitly.
+ * `sendUpdates` defaults to 'none': the reconciler should not make Google email
+ * attendees — Xyne owns participant notification. Callers may still opt in explicitly.
  */
 export async function patchGoogleEvent(
   accessToken: string,
   eventId: string,
   body: Record<string, unknown>,
-  options?: { conferenceDataVersion?: boolean; etag?: string; sendUpdates?: GoogleSendUpdates }
+  options: { workspaceId: string; conferenceDataVersion?: boolean; etag?: string; sendUpdates?: GoogleSendUpdates }
 ): Promise<GCalEvent> {
   // Webhook delivery is unaffected by sendUpdates.
-  const params = new URLSearchParams({ sendUpdates: options?.sendUpdates ?? 'none' });
-  if (options?.conferenceDataVersion) {
+  const params = new URLSearchParams({ sendUpdates: options.sendUpdates ?? 'none' });
+  if (options.conferenceDataVersion) {
     params.set('conferenceDataVersion', '1');
   }
 
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/json',
-  };
-  if (options?.etag) {
-    headers['If-Match'] = options.etag;
-  }
-
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}?${params.toString()}`,
-    {
-      method: 'PATCH',
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    }
-  );
+  const res = await calendarCall({
+    url: `${API}/events/${encodeURIComponent(eventId)}?${params.toString()}`,
+    accessToken,
+    workspaceId: options.workspaceId,
+    method: 'PATCH',
+    body,
+    headers: options.etag ? { 'If-Match': options.etag } : undefined,
+    operation: 'google-calendar.events.patch',
+  });
 
   if (res.status === 412) {
     throw new GoogleCalendarPatchConflictError(eventId);
@@ -104,47 +244,11 @@ export async function patchGoogleEvent(
     throw new GoogleCalendarEventGoneError(eventId);
   }
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Google Calendar API ${res.status}: ${text}`);
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`Google Calendar API ${res.status}`);
   }
 
-  return (await res.json()) as GCalEvent;
-}
-
-/**
- * Create a Google Calendar event on the connected user's primary calendar.
- * Used by the outbound push so a call scheduled inside Xyne shows up on the
- * organizer's calendar — and, via `attendees`, on every invitee's calendar,
- * including people who never connected Xyne. `sendUpdates` defaults to 'none'
- * so Google does not email the invitation; the event still appears for them.
- */
-export async function insertGoogleEvent(
-  accessToken: string,
-  body: Record<string, unknown>,
-  options?: { sendUpdates?: GoogleSendUpdates }
-): Promise<GCalEvent> {
-  const params = new URLSearchParams({ sendUpdates: options?.sendUpdates ?? 'none' });
-
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    }
-  );
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Google Calendar API ${res.status}: ${text}`);
-  }
-
-  return (await res.json()) as GCalEvent;
+  return readEvent(res, options.workspaceId);
 }
 
 /**
@@ -190,7 +294,7 @@ export async function writeGoogleEventSealed(params: {
 /**
  * Delete an event from the connected user's primary calendar. A 404/410 means
  * someone already removed it, which is the state the caller wanted, so it
- * resolves instead of throwing.
+ * resolves instead of throwing. Only the status is read.
  */
 export async function deleteGoogleEvent(
   accessToken: string,
@@ -199,19 +303,19 @@ export async function deleteGoogleEvent(
 ): Promise<void> {
   const params = new URLSearchParams({ sendUpdates: options?.sendUpdates ?? 'none' });
 
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}?${params.toString()}`,
-    {
+  const res = await sendExternal({
+    direct: {
+      url: `${API}/events/${encodeURIComponent(eventId)}?${params.toString()}`,
       method: 'DELETE',
       headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(30_000),
-    }
-  );
+    },
+    body: {},
+    timeoutMs: 30_000,
+    operation: 'google-calendar.events.delete',
+  });
 
-  if (res.ok || res.status === 404 || res.status === 410) return;
-
-  const text = await res.text();
-  throw new Error(`Google Calendar API ${res.status}: ${text}`);
+  if ((res.status >= 200 && res.status < 300) || res.status === 404 || res.status === 410) return;
+  throw new Error(`Google Calendar API ${res.status}`);
 }
 
 interface CalendarFetchResult<TEvent> {
@@ -243,8 +347,20 @@ function appendWithLimit<T>(target: T[], items: T[], maxEvents?: number): boolea
   return items.length > remaining;
 }
 
+/** One page of the primary calendar's events. */
+async function fetchEventPage(accessToken: string, workspaceId: string, params: URLSearchParams) {
+  const res = await calendarCall({
+    url: `${API}/events?${params.toString()}`,
+    accessToken,
+    workspaceId,
+    operation: 'google-calendar.events.list',
+  });
+  return { status: res.status, page: res.status >= 200 && res.status < 300 ? await readEventPage(res, workspaceId) : null };
+}
+
 export async function fetchGoogleEventsInRange(
   accessToken: string,
+  workspaceId: string,
   timeMin: Date,
   timeMax: Date,
   maxEvents?: number
@@ -263,21 +379,10 @@ export async function fetchGoogleEventsInRange(
       ...(pageToken ? { pageToken } : {}),
     });
 
-    const res = await fetch(
-      `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(30_000),
-      }
-    );
+    const { status, page } = await fetchEventPage(accessToken, workspaceId, params);
+    if (!page) throw new Error(`Google Calendar API ${status}`);
 
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Google Calendar API ${res.status}: ${text}`);
-    }
-
-    const page = (await res.json()) as GCalListResponse;
-    truncated = appendWithLimit(events, page.items ?? [], maxEvents) || truncated;
+    truncated = appendWithLimit(events, page.items, maxEvents) || truncated;
     pageToken = page.nextPageToken;
     if (maxEvents !== undefined && events.length >= maxEvents && pageToken) {
       truncated = true;
@@ -290,6 +395,7 @@ export async function fetchGoogleEventsInRange(
 
 export async function fetchGoogleIncrementalChanges(
   accessToken: string,
+  workspaceId: string,
   syncToken: string,
   options?: { maxEvents?: number; pageToken?: string }
 ): Promise<GoogleIncrementalChangesResult> {
@@ -300,35 +406,25 @@ export async function fetchGoogleIncrementalChanges(
     ...(options?.pageToken ? { pageToken: options.pageToken } : {}),
   });
 
-  const res = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(30_000),
-    }
-  );
+  const { status, page } = await fetchEventPage(accessToken, workspaceId, params);
 
-  if (res.status === 410) {
+  if (status === 410) {
     return { events: [], nextSyncToken: null, nextPageToken: null, needsFullSync: true };
   }
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Google Calendar API ${res.status}: ${text}`);
-  }
-
-  const data = (await res.json()) as GCalListResponse & { nextSyncToken?: string };
+  if (!page) throw new Error(`Google Calendar API ${status}`);
 
   return {
-    events: (data.items ?? []).slice(0, options?.maxEvents),
-    nextSyncToken: data.nextSyncToken ?? null,
-    nextPageToken: data.nextPageToken ?? null,
+    events: page.items.slice(0, options?.maxEvents),
+    nextSyncToken: page.nextSyncToken ?? null,
+    nextPageToken: page.nextPageToken ?? null,
     needsFullSync: false,
   };
 }
 
 export async function fetchAllGoogleEventsForBaseline(
   accessToken: string,
+  workspaceId: string,
   maxEvents?: number
 ): Promise<{ events: GCalEvent[]; nextSyncToken: string; truncated: boolean }> {
   const events: GCalEvent[] = [];
@@ -347,24 +443,12 @@ export async function fetchAllGoogleEventsForBaseline(
       ...(pageToken ? { pageToken } : {}),
     });
 
-    const res = await fetch(
-      `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(30_000),
-      }
-    );
+    const { status, page } = await fetchEventPage(accessToken, workspaceId, params);
+    if (!page) throw new Error(`Google Calendar API ${status}`);
 
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Google Calendar API ${res.status}: ${text}`);
-    }
+    totalEvents += page.items.length;
 
-    const page = (await res.json()) as GCalListResponse & { nextSyncToken?: string };
-    const pageItems = page.items ?? [];
-    totalEvents += pageItems.length;
-
-    const filtered = pageItems.filter((e) => {
+    const filtered = page.items.filter((e) => {
       const start = e.start?.dateTime ?? e.start?.date;
       if (!start) return true;
       return new Date(start) >= cutoff;
@@ -388,4 +472,45 @@ export async function fetchAllGoogleEventsForBaseline(
   );
 
   return { events, nextSyncToken, truncated };
+}
+
+/** A watch channel on the primary calendar's events (`events.watch`): its id, resource id and expiry. */
+export async function watchGoogleCalendarEvents(params: {
+  accessToken: string;
+  workspaceId: string;
+  channelId: string;
+  address: string;
+  token: string;
+  ttlSeconds: string;
+}): Promise<{ id?: string; resourceId?: string; expiration?: string }> {
+  const res = await calendarCall({
+    url: `${API}/events/watch`,
+    accessToken: params.accessToken,
+    workspaceId: params.workspaceId,
+    method: 'POST',
+    body: { id: params.channelId, type: 'web_hook', address: params.address, token: params.token, params: { ttl: params.ttlSeconds } },
+    operation: 'google-calendar.events.watch',
+  });
+  if (res.status < 200 || res.status >= 300) throw new Error(`Google Calendar watch ${res.status}`);
+  const facts = await gatewayAnswerFacts('googleCalendarChannel', res, params.workspaceId);
+  return {
+    id: fact(facts, 'id', 'externalId'),
+    resourceId: fact(facts, 'resourceId', 'externalId'),
+    expiration: fact(facts, 'expiration', 'externalId'),
+  };
+}
+
+/** Stops a watch channel (`channels.stop`); only the status is read. */
+export async function stopGoogleCalendarChannel(accessToken: string, channelId: string, resourceId: string): Promise<void> {
+  const res = await sendExternal({
+    direct: {
+      url: 'https://www.googleapis.com/calendar/v3/channels/stop',
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    body: { id: channelId, resourceId },
+    timeoutMs: 30_000,
+    operation: 'google-calendar.channels.stop',
+  });
+  if (res.status < 200 || res.status >= 300) throw new Error(`Google Calendar channels.stop ${res.status}`);
 }

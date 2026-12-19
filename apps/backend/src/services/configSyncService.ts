@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { repositories } from '../database/repositories';
 import { logger } from '../utils/logger';
 import { config as appConfig } from '../config/env';
-import { forEachWorkspace } from '../bypassAcl/tenantUtils';
+import { ensureDefaultsInEachWorkspace } from '../bypassAcl/serviceLayerServices';
 
 export class ConfigSyncService {
   constructor() {
@@ -19,18 +19,7 @@ export class ConfigSyncService {
 
       // One workspace at a time, each inside its own workspace scope (service actor). A workspace
       // that fails is logged and skipped, so one bad tenant does not stop startup.
-      const processed = await forEachWorkspace(
-        ['Model', 'Tool', 'UserGroup', 'UserGroupMapping', 'Resource'],
-        'startup: ensure each workspace has the default model, tools, groups and resources',
-        'config-sync',
-        async (workspaceId) => {
-          logger.info(`Processing workspace: ${workspaceId}`);
-          await this.ensureDefaultModel(workspaceId);
-          await this.ensureDefaultTools(workspaceId);
-          await this.ensureDefaultGroupsAndResources(workspaceId);
-          return workspaceId;
-        },
-      );
+      const processed = await ensureDefaultsInEachWorkspace();
 
       if (processed.length === 0) {
         logger.warn('No workspaces processed. Skipping default model and tools initialization (will run when a workspace exists).');
@@ -47,7 +36,7 @@ export class ConfigSyncService {
   /**
    * Ensure the default LiteLLM model exists
    */
-  private async ensureDefaultModel(workspaceId: string): Promise<void> {
+  async ensureDefaultModel(workspaceId: string): Promise<void> {
     const defaultModelUserDefinedId = appConfig.workflow.defaultModelId;
     const defaultModelName = appConfig.workflow.defaultModelName;
 
@@ -89,7 +78,7 @@ export class ConfigSyncService {
   /**
    * Ensure all default tools exist
    */
-  private async ensureDefaultTools(workspaceId: string): Promise<void> {
+  async ensureDefaultTools(workspaceId: string): Promise<void> {
     const defaultTools = [
       {
         name: 'read',
@@ -162,7 +151,7 @@ export class ConfigSyncService {
   /**
    * Ensure default groups and resources exist in the database
    */
-  private async ensureDefaultGroupsAndResources(workspaceId: string): Promise<void> {
+  async ensureDefaultGroupsAndResources(workspaceId: string): Promise<void> {
     try {
       logger.info('Ensuring default groups and resources exist...');
 

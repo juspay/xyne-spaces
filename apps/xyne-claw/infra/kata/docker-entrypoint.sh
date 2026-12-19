@@ -24,4 +24,10 @@ set -e
 # deploy, and drain-handoff checkpoints never got to run. setpriv exec()s the
 # command directly: node becomes PID 1, receives SIGTERM itself, and the full
 # grace period governs.
+#
+# The image runs as `claw` by default (USER claw): already unprivileged, there is
+# nothing to drop, and setpriv would fail without root.
+if [ "$(id -u)" != "0" ]; then
+  exec "$@"
+fi
 exec setpriv --reuid=claw --regid=nodejs --init-groups env HOME=/home/claw "$@"

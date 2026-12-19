@@ -123,10 +123,8 @@ interface AgentDetailHeaderProps {
   onAdminDemote?: () => void;
   /** Which admin action is in flight (disables both buttons + the trigger). */
   adminBusy?: "promote" | "demote" | null;
-  /** Clone this agent (copies system prompt + tools + skills into a new
-   *  personal agent). Owners/contributors clone instantly; other viewers
-   *  raise an approval request handled server-side. Rendered for any viewer
-   *  who can see the page. */
+  /** Clone this agent (copies its prompt and skills into a new personal agent). The owner or an
+   *  agent admin clones instantly; anyone else raises a request the owner or an admin approves. */
   onClone?: () => void;
   cloning?: boolean;
   /** Advisory label — server is authoritative on whether approval is needed.
@@ -275,8 +273,8 @@ export function AgentDetailHeader({
             forceExpanded={cloning}
             title={
               cloneNeedsApproval
-                ? "Send a clone request to this agent's owner. A clone copies its prompt, tools, skills and knowledge-base grants — not their saved credentials."
-                : "Create your own copy — prompt, tools, skills and knowledge base — in a new personal agent."
+                ? "Send a clone request to this agent's owner or an admin. A clone copies its prompt and skills only."
+                : "Create your own copy of its prompt and skills in a new personal agent."
             }
           />
         )}

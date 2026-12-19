@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { BaseRepository } from './base';
 import {
   UserGroup,
@@ -348,7 +349,7 @@ export class UserGroupRepository extends BaseRepository<UserGroup, CreateUserGro
         if (byAlias) {
           return await this.db.userGroup.update({
             where: { id: byAlias.id },
-            data: { metadata: data.metadata },
+            data: { metadata: { ...(byAlias.metadata as Prisma.JsonObject | null), ...(data.metadata as Prisma.JsonObject) } },
           });
         }
       // 2. Find by name within this workspace (@@unique([workspaceId, name]))
@@ -357,7 +358,7 @@ export class UserGroupRepository extends BaseRepository<UserGroup, CreateUserGro
         if (byName) {
           return await this.db.userGroup.update({
             where: { id: byName.id },
-            data: { metadata: data.metadata },
+            data: { metadata: { ...(byName.metadata as Prisma.JsonObject | null), ...(data.metadata as Prisma.JsonObject) } },
           });
         }
       }

@@ -135,24 +135,39 @@ export interface SpacesCall {
   round: number;
   /** The data plane's transit lane version (digits). */
   lane: string;
-  /** Sealed `{ jwt, iat }`, present iff the dispatch carries a Claw user token; fresh every round. */
-  doorEnvelope?: string;
   /** ENC token → plaintext. */
   opened: Record<string, string>;
-  /** Body k (decimal) → its seal request's digest and the sealed `{ jwt, iat, payload: body }`; fresh every round. */
-  sealed: Record<string, { digest: string; envelope: string }>;
+  /**
+   * A Claw user call the tool asked to seal, by its id (the record entry it becomes: `bodies <k>`,
+   * `gets <key>`) → its door and, for a call with a body, the body to send; fresh every round
+   * until it is recorded. Only when the dispatch carries a Claw user token.
+   */
+  sealed: Record<string, SpacesSealed>;
   record: SpacesCallRecord;
 }
 
-export interface SpacesSealNeed {
-  k: number;
-  method: string;
-  path: string;
+/** A Claw user call as the data plane sealed it. */
+export interface SpacesSealed {
+  /** The seal request's digest: which request it is for. */
   digest: string;
-  body: unknown;
+  /** Sealed `{ jwt, iat, digest }` for Spaces' `x-xyne-claw-envelope` header, bound to this call's method, path and body. */
+  door: string;
+  /** The JSON body to send as is: the fields its `claw` manifest rule encrypts are sealed. */
+  body?: string;
 }
 
-/** What a round needs before the next: tokens to open, bodies to seal, a fresh door envelope. */
+/** A Claw user call to seal: its door, and its body's fields by the `claw` manifest (`manifest`, the token Spaces answered with). */
+export interface SpacesSealNeed {
+  id: string;
+  method: string;
+  /** As sent: the user door's path and query. */
+  path: string;
+  digest: string;
+  body?: unknown;
+  manifest?: string;
+}
+
+/** What a round needs before the next: tokens to open, Claw user calls to seal, fresh doors. */
 export interface SpacesNeeds {
   open: string[];
   seal: SpacesSealNeed[];

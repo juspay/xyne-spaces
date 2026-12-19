@@ -3,6 +3,7 @@ import { db } from '@/database/client';
 import { config } from '@/config/env';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 
 // Varys bot email - source of truth for finding the installed app
 const VARYS_BOT_EMAIL = 'varys@app.xyne.ai';
@@ -98,6 +99,22 @@ async function sendVarysWebhook(
     'Content-Type': 'application/json',
     'X-Xyne-Event': 'PR_CHECK_REQUESTED',
   });
+
+  // An external https target goes out through the egress gateway; only the status is read (its
+  // answer comes back encrypted for the backend's lane). Internal pod URLs stay direct, and so do
+  // http URLs, which the gateway never calls (they keep working as before).
+  if (!isInternal && isEgressGatewayOn() && new URL(url).protocol === 'https:') {
+    const delivered = await sendExternal({
+      direct: { url, method: 'POST', headers },
+      body: payload,
+      timeoutMs: 10_000,
+      operation: 'pr-check-webhook',
+    });
+    if (delivered.status < 200 || delivered.status >= 300) {
+      throw new Error(`Webhook failed with status ${delivered.status}`);
+    }
+    return;
+  }
 
   const init: RequestInit = {
     method: 'POST',

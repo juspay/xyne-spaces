@@ -6,15 +6,22 @@ import { Server as HttpServer } from 'http';
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
 import { typingService, TypingUser } from './typingService';
 import { userStatusService } from './userStatusService';
-import { ChannelRepository } from '../database/repositories/channelRepository';
 // import { ConversationRepository } from '../database/repositories/conversationRepository';
 import { logger } from '@/utils/logger';
 import { authMiddleware } from '../middleware/auth';
 import { notificationService } from '@/notification-service';
 import { type NotificationData } from './notificationService';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
-import { activityTrackingService, ActivityEventPayload } from './activityTrackingService';
+import type { ActivityEventPayload } from './activityTrackingService';
 import { repositories } from '@/database/repositories';
+import {
+  findChannelForSocketData,
+  findConversationForSocketData,
+  isChannelParticipantForSocketData,
+  loadSocketUserWithWorkspaceData,
+  saveSocketActivityEventData,
+  type SocketScope,
+} from '@/bypassAcl/websocketServices';
 import { authSessionService } from './authSessionService';
 import { eventForWire } from '@/framework/unreadableEvent';
 import { previewForWorkspaceLogin } from '@/services/encryption/unreadableBuilder';
@@ -58,7 +65,7 @@ interface AuthenticatedSocket extends Socket {
   authSessionId?: string;
 }
 
-type TransitKeyedSocket = Socket & { authToken?: string };
+type TransitKeyedSocket = Socket & { authToken?: string; workspaceId?: string };
 
 // interface JoinSessionData {
 //   sessionId: string; // This will be channelId or conversationId
@@ -109,7 +116,6 @@ class WebSocketService {
     /^ticket-counts:(project|board|user|group):[^:]+$/;
 
   private io: SocketIOServer | null = null;
-  private channelRepository: ChannelRepository;
   // private conversationRepository: ConversationRepository;
 
   // Track per-socket subscriptions for user-driven subscription model
@@ -128,7 +134,6 @@ class WebSocketService {
   private agentProgressSyncIds = new Map<string, Set<string>>();
 
   constructor() {
-    this.channelRepository = new ChannelRepository();
     // this.conversationRepository = new ConversationRepository();
   }
 
@@ -237,6 +242,9 @@ class WebSocketService {
             (socket as any).user = req.user;
             (socket as any).authToken = req.authToken;
             (socket as any).authSessionId = req.user.sid;
+            // The token's workspace: socket handlers run with no request context, so every DB check
+            // they make is scoped to it (see bypassAcl/websocketServices).
+            (socket as any).workspaceId = req.user.workspaceId;
 
             logger.info(`WebSocket authenticated: ${req.user.email} (${req.user.id})`);
             logger.info(`Socket ${socket.id} assigned user: ${req.user.name} (${req.user.email})`);
@@ -388,7 +396,8 @@ class WebSocketService {
 
     // Register for cross-workspace broadcast
     try {
-      const userWithWorkspace = await repositories.users.findByIdWithWorkspace(userId);
+      const scope = this.socketScope(socket);
+      const userWithWorkspace = scope ? await loadSocketUserWithWorkspaceData(scope) : null;
 
       // Resolve the socket's workspace independently of org-membership. WS channel/
       // conversation access is keyed on socket.workspaceId, so a user with a home
@@ -550,8 +559,10 @@ class WebSocketService {
       // client-supplied user_id.
       if (!socket.userId) return;
       const authoredEvent: ActivityEventPayload = { ...event, user_id: socket.userId };
+      const scope = this.socketScope(socket);
+      if (!scope) return;
       // Fire and forget - non-blocking
-      activityTrackingService.saveActivityEvent(authoredEvent).catch(error => {
+      saveSocketActivityEventData(scope, authoredEvent).catch(error => {
         logger.error('Error saving activity event from WebSocket:', authoredEvent, error);
       });
     });
@@ -769,7 +780,7 @@ class WebSocketService {
       };
 
       // Determine if this is a channel or conversation
-      const isChannel = await this.isChannelSession(sessionId);
+      const isChannel = await this.isChannelSession(socket, sessionId);
 
       // Only broadcast typing if the socket user can access the target
       // channel/conversation (same check as subscribe_to_channels).
@@ -807,7 +818,7 @@ class WebSocketService {
       logger.info(`User ${userName} stopped typing in session: ${sessionId}`);
 
       // Determine if this is a channel or conversation
-      const isChannel = await this.isChannelSession(sessionId);
+      const isChannel = await this.isChannelSession(socket, sessionId);
 
       // Only broadcast typing if the socket user can access the target
       // channel/conversation (same check as subscribe_to_channels).
@@ -868,9 +879,16 @@ class WebSocketService {
   /**
    * Helper method to determine if a session ID belongs to a channel or conversation
    */
-  private async isChannelSession(sessionId: string): Promise<boolean> {
+  /** The socket's verified user and workspace, the scope for every DB read a handler makes. Null when unknown. */
+  private socketScope(socket: AuthenticatedSocket): SocketScope | null {
+    return socket.userId && socket.workspaceId ? { userId: socket.userId, workspaceId: socket.workspaceId } : null;
+  }
+
+  private async isChannelSession(socket: AuthenticatedSocket, sessionId: string): Promise<boolean> {
     try {
-      const channel = await this.channelRepository.findById(sessionId);
+      const scope = this.socketScope(socket);
+      if (!scope) return false;
+      const channel = await findChannelForSocketData(scope, sessionId);
       return !!channel;
     } catch (error) {
       logger.error(`Error checking if session ${sessionId} is a channel:`, error);
@@ -956,7 +974,7 @@ class WebSocketService {
           await redisService.unsubscribeFromSession(sessionId, socket.id);
 
           // Broadcast updated typing state (user is no longer typing)
-          const isChannel = await this.isChannelSession(sessionId);
+          const isChannel = await this.isChannelSession(socket, sessionId);
           const typingUsers = isChannel
             ? await typingService.getTypingUsersInChannel(sessionId)
             : await typingService.getTypingUsersInConversation(sessionId);
@@ -1131,18 +1149,18 @@ class WebSocketService {
   private async canAccessChannel(socket: AuthenticatedSocket, channelId: string): Promise<boolean> {
     if (!channelId || typeof channelId !== 'string') return false;
     try {
-      const channel = await repositories.channels.findById(channelId);
-      if (!channel) return false;
-
       // Tenant boundary (fail-closed): a socket with no resolved workspace is denied,
       // and a channel whose workspaceId is set must match it.
-      if (!socket.workspaceId) return false;
+      const scope = this.socketScope(socket);
+      if (!scope) return false;
+      const channel = await findChannelForSocketData(scope, channelId);
+      if (!channel) return false;
       if (channel.workspaceId && channel.workspaceId !== socket.workspaceId) {
         return false;
       }
 
       if (channel.visibility === 'PRIVATE') {
-        return await repositories.channelParticipants.isParticipant(channelId, socket.userId);
+        return await isChannelParticipantForSocketData(scope, channelId);
       }
       return true;
     } catch (error) {
@@ -1158,11 +1176,11 @@ class WebSocketService {
   private async canAccessConversation(socket: AuthenticatedSocket, conversationId: string): Promise<boolean> {
     if (!conversationId || typeof conversationId !== 'string') return false;
     try {
-      const conversation = await repositories.conversations.findById(conversationId);
-      if (!conversation) return false;
-
       // Tenant boundary (fail-closed) — see canAccessChannel.
-      if (!socket.workspaceId) return false;
+      const scope = this.socketScope(socket);
+      if (!scope) return false;
+      const conversation = await findConversationForSocketData(scope, conversationId);
+      if (!conversation) return false;
       if (conversation.workspaceId && conversation.workspaceId !== socket.workspaceId) {
         return false;
       }
@@ -1678,7 +1696,7 @@ class WebSocketService {
             logger.warn(`[WS-ENC] Socket ${socketId} has no transit key; not sending ${event} with storage ciphertext`);
             return;
           }
-          const { body } = await transformPayloadForClient(data, caller);
+          const { body } = await transformPayloadForClient(data, caller, socket.workspaceId);
           socket.emit(event, wrap(body));
         } catch (error) {
           logger.warn(`[WS-ENC] DEK to transit transform failed for socket ${socketId}; not sending ${event}`, {
@@ -2070,10 +2088,11 @@ class WebSocketService {
     channelId: string,
   ): Promise<boolean> {
     try {
-      if (!socket.workspaceId) return false;
-      const channel = await repositories.channels.findById(channelId);
-      if (!channel || channel.workspaceId !== socket.workspaceId) return false;
-      return await repositories.channelParticipants.isParticipant(channelId, socket.userId);
+      const scope = this.socketScope(socket);
+      if (!scope) return false;
+      const channel = await findChannelForSocketData(scope, channelId);
+      if (!channel || channel.workspaceId !== scope.workspaceId) return false;
+      return await isChannelParticipantForSocketData(scope, channelId);
     } catch (error) {
       logger.error(`[LABEL-UNREAD-COUNTS] Membership check failed for channel ${channelId}:`, error);
       return false;

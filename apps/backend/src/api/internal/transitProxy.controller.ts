@@ -1,4 +1,5 @@
-import { api } from '@xyne/spec';
+import type { Request } from 'express';
+import { api, internalApi } from '@xyne/spec';
 import { config } from '@/config/env';
 import { TRANSIT_PROXY_HEADER, parseTransitProxyHeader } from '@/apps/middelware/authenticator';
 import { ContractError, controller } from '@/framework/api';
@@ -34,6 +35,34 @@ export const internalTransitProxyClientManifest = controller(api.internal.transi
   if (!proxyClient || !tag) {
     throw new ContractError(400, { error: 'Bad request', message: `${TRANSIT_PROXY_HEADER} and tag are required` });
   }
+  reply.header('Cache-Control', 'no-store');
+  return relayClientManifest(tag, proxyClient);
+});
+
+/** `claw;<version>`: the Claw key the manifest is encrypted to. */
+function clawManifestCaller(value: string | string[] | undefined): Request['proxyClient'] {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const match = raw?.trim().match(/^claw;([1-9]\d{0,8})$/);
+  return match ? { role: 'claw', version: Number(match[1]) } : undefined;
+}
+
+/**
+ * GET /internal/claw/user/client-manifest: Claw's `claw` manifest, encrypted by the encryption
+ * service to the Claw key `x-xyne-transit-proxy: claw;<version>` names. Claw's tool fetches it and
+ * its data plane opens it (it encrypts a user call's fields by these rules); the backend relays
+ * ciphertext it cannot read or change.
+ */
+export const clawClientManifest = controller(internalApi.claw.clientManifest, async ({ headers }, reply) => {
+  const proxyClient = clawManifestCaller(headers[TRANSIT_PROXY_HEADER]);
+  if (!proxyClient) {
+    throw new ContractError(400, { error: 'Bad request', message: `${TRANSIT_PROXY_HEADER} (claw;<version>) is required` });
+  }
+  reply.header('Cache-Control', 'no-store');
+  return relayClientManifest('claw', proxyClient);
+});
+
+/** The encryption service's manifest for `tag`, encrypted to the pinned client `proxyClient`. */
+async function relayClientManifest(tag: string, proxyClient: NonNullable<Request['proxyClient']>): Promise<{ clientManifest: string }> {
   if (!config.enc.apiClientEncryptionEnabled) {
     throw new ContractError(503, { error: 'API client encryption is not enabled' });
   }
@@ -50,6 +79,5 @@ export const internalTransitProxyClientManifest = controller(api.internal.transi
   if (!result) {
     throw new ContractError(404, { error: 'Not found', message: 'No client encryption manifest for this tag' });
   }
-  reply.header('Cache-Control', 'no-store');
   return { clientManifest: result.clientManifest };
-});
+}

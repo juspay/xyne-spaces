@@ -49,7 +49,8 @@ import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-desig
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
 import { canvasSdkRouter, deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
-import { messagingRouter } from "../surfaces/messaging/routes/index.js";
+// Disabled: WhatsApp is off (see the mount below).
+// import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
 import { devicesRouter } from "../routes/devices.js";
 import { approvalRetryRouter } from "../routes/approval-retry.js";
@@ -89,7 +90,8 @@ import { firefliesRemoteOAuthRouter, firefliesRemoteCallbackRouter } from "../ro
 import { atlassianRemoteOAuthRouter, atlassianRemoteCallbackRouter } from "../routes/atlassian-remote-oauth.js";
 import { rapidApiLinkedInRouter } from "../routes/rapidapi-linkedin.js";
 import { dailyBriefRouter } from "../routes/daily-brief.js";
-import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
+// Disabled: the Gmail inbox is off (see the mounts below).
+// import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
 import { pendingQuestionsRouter } from "../routes/pending-questions.js";
 import { ttsRouter } from "../routes/tts.js";
 import { settingsRouter } from "../routes/settings.js";
@@ -180,7 +182,8 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/surfaces/slack`, slackRouter);
   // Messaging channels (WhatsApp, Telegram, …): admin API is user-authed inside
   // the router; the per-account webhook ingress self-authenticates per plugin.
-  app.use(`${BASE}/surfaces/:channel`, messagingRouter);
+  // Disabled: WhatsApp is off until approvals and number links are proven at the data plane.
+  // app.use(`${BASE}/surfaces/:channel`, messagingRouter);
   // Off: Spaces thread mentions only (2026-11-12).
   // app.use(`${BASE}/chain-workflows`, requireAuth, chainWorkflowsRouter);
   app.use(`${BASE}/spaces`, requireAuth, spacesRouter);
@@ -221,8 +224,9 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/design-shares`, requireAuth, designSharesRouter);
   app.use(`${BASE}/conversation-artifacts`, requireAuth, conversationArtifactsRouter);
   app.use(`${BASE}/daily-brief`, requireAuth, dailyBriefRouter);
-  app.use(`${BASE}/proactive-inbox`, requireAuth, proactiveInboxRouter);
-  app.use(`${BASE}/public/gmail-push`, gmailPushRouter);
+  // Disabled: the Gmail inbox is off (its nudges went out over WhatsApp, which is off too).
+  // app.use(`${BASE}/proactive-inbox`, requireAuth, proactiveInboxRouter);
+  // app.use(`${BASE}/public/gmail-push`, gmailPushRouter);
   app.use(`${BASE}/internal/agent-chat`, requireRuntime, agentChatInternalRouter); // progress/callback from xyne-claw
   app.use(`${BASE}/internal/twin-draft`, requireSpacesService, twinDraftInternalRouter);  // Spaces → approve/decline an in-thread Twin reply draft (Spaces service assertion)
   app.use(`${BASE}/internal/attachments`, requireAnyService, attachmentsInternalRouter); // Spaces → extract document text via claw's converters (Spaces service assertion)

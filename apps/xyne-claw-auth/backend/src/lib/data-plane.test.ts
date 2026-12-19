@@ -303,14 +303,15 @@ describe("run approvals", () => {
     expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_1" });
   });
 
-  it("a /goal turn continues the approved run with no task, and is never itself the run to continue", async () => {
+  it("a /goal turn continues the approved run with no task, context or files, and is never itself the run to continue", async () => {
     fakePlane();
     store.set("claw:approved-run:u1:chat-1", JSON.stringify({ runId: "run_origin" }));
     const run = await prepareDataPlaneRun({
       sessionId: "s3", scopeToken: "t", tokenScope: convScope(), task: "/goal turn 2", context: "notes",
-      providerConfigs: undefined, approval: { continues: "run_origin", turn: "goal-next", turnCount: 2, maxTurns: 10 },
+      files: [{ name: "a.txt", text: "attached" }],
+      providerConfigs: undefined, approval: { continues: "run_origin", turn: "goal-next", maxTurns: 10 },
     });
-    expect(calls[0]!.body).toEqual({ continues: "run_origin", turn: "goal-next", turnCount: 2, maxTurns: 10, context: "notes" });
+    expect(calls[0]!.body).toEqual({ continues: "run_origin", turn: "goal-next", maxTurns: 10 });
     expect(run.taskMeta.command).toBeUndefined();
     expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_origin" });
   });

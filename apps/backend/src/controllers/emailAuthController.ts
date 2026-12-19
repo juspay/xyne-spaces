@@ -3,7 +3,7 @@ import { AuthProvider } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { signPendingAuthToken } from '@/utils/pendingAuthToken';
 import { authSessionService, AuthSessionRevokeReason } from '../services/authSessionService';
-import { completeLogin, deviceKeyRequiredAnswer } from '../services/loginCompletionService';
+import { deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { UserService } from '../services/userService';
 import {
   hashPassword,
@@ -13,7 +13,7 @@ import {
   DUMMY_PASSWORD_HASH,
 } from '../utils/passwordUtils';
 import { DatabaseClient } from '@/database/client';
-import { asSystem, inWorkspace } from '@/bypassAcl/base';
+import { completeEmailLoginInWorkspaceData, findLoginPendingInvitationData, findLoginMemberWorkspacesData } from '@/bypassAcl/appCoreServices';
 import { findOrgMemberForLogin, getLoginPasswordHash, setLoginPasswordHash } from '@/bypassAcl/authServices';
 import { config } from '@/config/env';
 import {
@@ -239,15 +239,7 @@ export class EmailAuthController {
       ]);
 
       // 3. Find user's active workspace(s)
-      const workspaceUsers = await asSystem(
-        ['User', 'Workspace'],
-        'email login: the verified member\'s workspaces, before one is selected',
-        async () => await this.prisma.user.findMany({
-          where: { orgMemberId: orgMember.memberId, leftAt: null },
-          orderBy: { createdAt: 'desc' },
-          include: { workspace: true },
-        }),
-      );
+      const workspaceUsers = await findLoginMemberWorkspacesData(orgMember.memberId);
       logger.info(`${tag()} User has ${workspaceUsers.length} workspace(s) before invitation check`);
 
       // Invitation handling is keyed only by an explicit invitationId from the
@@ -257,18 +249,7 @@ export class EmailAuthController {
         ? invitationId.trim()
         : '';
       const pendingInvitation = normalizedInvitationId
-        ? await asSystem(
-          ['Invitation'],
-          'email login: the pending invitation named in the auth URL, for the verified email',
-          async () => await this.prisma.invitation.findFirst({
-            where: {
-              invitationId: normalizedInvitationId,
-              email: normalizedEmail,
-              acceptedAt: null,
-              expiredAt: { gt: new Date() },
-            },
-          }),
-        )
+        ? await findLoginPendingInvitationData(normalizedInvitationId, normalizedEmail)
         : null;
 
       if (workspaceUsers.length === 0 && !pendingInvitation) {
@@ -350,16 +331,10 @@ export class EmailAuthController {
       if (workspaceUsers.length === 1) {
         // Auth session (xs) + JWT cookies. The user row may still say GOOGLE/MICROSOFT for an
         // SSO account that set a password, so the method is pinned to EMAIL.
-        await inWorkspace(
-          ['AuthSession', 'User'],
-          'email login: issue the session for the one workspace the member belongs to',
-          { userId: workspaceUser.id, workspaceId: workspaceUser.workspaceId },
-          async () => await completeLogin(input, reply, {
-            user: workspaceUser,
-            loginMethod: AuthProvider.EMAIL,
-            cookieOptions: { sameSite: cookieBase.sameSite, secure: cookieBase.secure },
-          }),
-        );
+        await completeEmailLoginInWorkspaceData(input, reply, workspaceUser, {
+          sameSite: cookieBase.sameSite,
+          secure: cookieBase.secure,
+        });
 
         logger.info(`${tag()} Email login succeeded (outcome=single_workspace, count=1)`);
         return {

@@ -1,8 +1,7 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
-import { userStatusService } from '@/services/userStatusService';
 import { config } from '@/config/env';
-import { asService } from '@/bypassAcl/base';
+import { markUserOfflineInWorkspace } from '@/bypassAcl/queueServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 
@@ -106,13 +105,7 @@ class PresenceCleanupQueue {
         logger.warn(`[PRESENCE-CLEANUP] User ${userId} not found, skipping`);
         return;
       }
-      await asService(
-        ['User', 'UserPresence'],
-        'presence cleanup: mark one user offline after the grace period, in their workspace',
-        'presence-cleanup-queue',
-        workspaceId,
-        async () => await userStatusService.markUserOffline(userId),
-      );
+      await markUserOfflineInWorkspace(userId, workspaceId);
     });
   }
 

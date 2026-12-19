@@ -9,7 +9,7 @@ import { requireOrgAdmin, requireAgentAdmin, getRequesterId, getOrgId, isOrgAdmi
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
-import { LlmCustomEndpointsOffError, orgLlmEndpointPolicy, reviewLlmEndpoint, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
+import { orgLlmEndpointPolicy, pendingLlmEndpoints, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
 import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
@@ -201,14 +201,11 @@ async function requireOrgAdminOrg(req: Request): Promise<{ userId: string; orgId
   return { userId, orgId };
 }
 
+// The custom origins the org's saved credentials point at, not approved yet. Approving and removing
+// is the admin's passkey at the data plane (routes/devices.ts llm-endpoints-change).
 router.get("/llm-endpoints", asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = await requireOrgAdminOrg(req);
-  const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
-  const rows = await prisma.llmEndpoint.findMany({
-    where: { orgId, ...(status ? { status } : {}) },
-    orderBy: { requestedAt: "desc" },
-  });
-  ok(res, rows);
+  ok(res, { pending: await pendingLlmEndpoints(orgId) });
 }));
 
 // The org's policy: the deployment's ceiling (CLAW_CUSTOM_LLM_ENDPOINTS, CLAW_ALLOWED_LLM_PROVIDERS)
@@ -223,24 +220,6 @@ router.put("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Respo
   const { customEndpoints } = (req.body ?? {}) as { customEndpoints?: unknown };
   if (typeof customEndpoints !== "boolean") throw badRequest("customEndpoints must be a boolean");
   ok(res, await setOrgCustomLlmEndpoints(orgId, customEndpoints, userId));
-}));
-
-router.post("/llm-endpoints/:id/approve", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
-  const { userId, orgId } = await requireOrgAdminOrg(req);
-  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, true, userId).catch((err: unknown) => {
-    if (err instanceof LlmCustomEndpointsOffError) throw badRequest(err.message);
-    throw err;
-  });
-  if (!reviewed) throw notFound("LLM endpoint request not found");
-  ok(res, reviewed);
-}));
-
-router.post("/llm-endpoints/:id/reject", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
-  const { userId, orgId } = await requireOrgAdminOrg(req);
-  const { note } = (req.body ?? {}) as { note?: string };
-  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, false, userId, typeof note === "string" ? note : undefined);
-  if (!reviewed) throw notFound("LLM endpoint request not found");
-  ok(res, reviewed);
 }));
 
 // Everything below this line is agent-admin-only (org admins are agent admins too); the

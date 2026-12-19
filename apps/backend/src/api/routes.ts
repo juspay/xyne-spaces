@@ -337,9 +337,6 @@ import {
   internalCanvasRead,
   internalCanvasUpdate,
   internalCanvasWrite,
-  internalContentComposeBatch,
-  internalContentExtract,
-  internalContentExtractBatch,
   internalConversationAccess,
   internalAutomationClawCallback,
   internalCallAiClawCallback,
@@ -722,6 +719,7 @@ import {
   uploadCanvasAttachment,
   userAccess,
   userActivities,
+  userGroupAssignmentQueue,
   userInfo,
   userManagementController,
   usersOnboarded,
@@ -1240,9 +1238,10 @@ export const routes = implement(api, {
   userAssignmentState: {
     toggle: toggleAssignmentAvailability,
   },
-  userGroups: group({ checks: { userGroups: resourceAccess('USER-GROUPS', AccessType.ADMIN) } }, {
+  userGroups: {
     create: createUserGroup,
-  }),
+    assignmentQueue: userGroupAssignmentQueue,
+  },
   forms: {
     create: createForm,
     globalFields,
@@ -2171,9 +2170,6 @@ export const routes = implement(api, {
     },
     postAsUser: internalPostAsUser,
     reactAsUser: internalReactAsUser,
-    contentExtract: internalContentExtract,
-    contentExtractBatch: internalContentExtractBatch,
-    contentComposeBatch: internalContentComposeBatch,
     getOrCreateDm: internalGetOrCreateDm,
     twinReplyDraft: internalTwinReplyDraft,
     conversationAccess: internalConversationAccess,

@@ -25,8 +25,6 @@ jest.mock('@/services/llm/unreadablePrompt', () => ({ holdsUnreadable: () => fal
 jest.mock('@xyne/shared/crypto/canvasBlob', () => ({
   isEncryptedBlob: (v: unknown) => typeof v === 'object' && v !== null && (v as { _enc?: unknown })._enc === 'v1',
 }));
-const runLlmDirect = jest.fn();
-jest.mock('@/services/callAi/directLlm', () => ({ isDirectLlmConfigured: () => true, runLlmDirect }));
 
 import { runLlmOnGateway } from '@/services/callAi/gatewayLlm';
 import {
@@ -96,7 +94,6 @@ describe('executeCallLlmWithRetry with a sealed transcript', () => {
       sealed: { workspaceId: 'ws-1', transcript },
     });
     expect(result.ok).toBe(false);
-    expect(runLlmDirect).not.toHaveBeenCalled();
     expect(sealEvent).not.toHaveBeenCalled();
   });
 });
@@ -118,7 +115,6 @@ describe('executeStreamingLlmRequest with a sealed transcript (detailed summary)
       expect(result.ok).toBe(false);
       expect(sealEvent).not.toHaveBeenCalled();
       expect(decryptRequest).not.toHaveBeenCalled();
-      expect(runLlmDirect).not.toHaveBeenCalled();
     } finally {
       jest.requireMock('@/services/encryption').getEncryptionProvider = provider;
     }
@@ -166,7 +162,6 @@ describe('executeStreamingLlmRequest with a sealed transcript (detailed summary)
       userPrompt: 'p', operation: 'prd_generation', callId: 'room-1', sealedTranscript,
     });
     expect(other.ok).toBe(false);
-    expect(runLlmDirect).not.toHaveBeenCalled();
     expect(sealEvent).not.toHaveBeenCalled();
   });
 });

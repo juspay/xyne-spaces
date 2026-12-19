@@ -13,7 +13,6 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { emailService } from '@/services/email/factory';
 import { workspaceJoinApprovedEmailHtml } from '@/services/email/templates/workspace-join-approved';
-import { aiProvisioningService } from '@/services/aiProvisioningService';
 import { organizationDomainService } from '@/services/organizationDomainService';
 import { provisionApprovedJoinRequestOrgMember } from '@/bypassAcl/workspace/orgServices';
 
@@ -295,11 +294,7 @@ export class WorkspaceJoinRequestService {
     orgId: string,
   ): Promise<void> {
     // Provisions the approved requester's membership, not the reviewer's.
-    const existingOrgMember = await provisionApprovedJoinRequestOrgMember(this.prisma, request.email, orgId);
-
-    if (existingOrgMember?.role === OrgRole.COMMUNITY_MEMBER) {
-      await aiProvisioningService.resyncUserBudget(existingOrgMember.memberId);
-    }
+    await provisionApprovedJoinRequestOrgMember(this.prisma, request.email, orgId);
   }
 
   private async sendJoinRequestApprovalEmail(request: WorkspaceJoinRequestListItem): Promise<void> {

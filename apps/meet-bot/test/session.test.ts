@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MeetState } from "../src/meetPage.js";
-import { endReasonFor } from "../src/session.js";
+import { endReasonFor, MAX_STATUS_MESSAGE, statusMessage } from "../src/session.js";
 
 const inCall: MeetState = {
   inCall: true,
@@ -68,5 +68,17 @@ describe("endReasonFor", () => {
   it("stops when LiveKit drops or the meeting runs too long", () => {
     expect(endReasonFor({ ...inCall, livekitDisconnected: true }, tracker(), 1, limits)).toBe("livekit_disconnected");
     expect(endReasonFor(inCall, tracker(), limits.maxMeetingMs, limits)).toBe("max_duration");
+  });
+});
+
+describe("statusMessage", () => {
+  it("passes short messages through", () => {
+    expect(statusMessage("Chrome could not start")).toBe("Chrome could not start");
+  });
+
+  it("cuts long ones (a Chrome launch log runs to thousands of characters) to the backend's limit", () => {
+    const cut = statusMessage("x".repeat(5_000));
+    expect(cut).toHaveLength(MAX_STATUS_MESSAGE);
+    expect(cut.endsWith("…")).toBe(true);
   });
 });

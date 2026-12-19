@@ -1101,7 +1101,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
           adminBusy={adminBusy}
           onClone={() => setCloneDialogOpen(true)}
           cloning={cloning}
-          cloneNeedsApproval={!permissions?.canEdit}
+          cloneNeedsApproval={!(isCurrentUser(agent.ownerUserId) || isAgentAdmin)}
         />
 
         <div className="flex flex-1 overflow-hidden">
@@ -1303,7 +1303,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         open={cloneDialogOpen}
         onOpenChange={setCloneDialogOpen}
         sourceName={agent.name}
-        needsApproval={!permissions?.canEdit}
+        needsApproval={!(isCurrentUser(agent.ownerUserId) || isAgentAdmin)}
         isOwnAgent={isCurrentUser(agent.ownerUserId)}
         sourceEnabled={agent.enabled}
         submitting={cloning}

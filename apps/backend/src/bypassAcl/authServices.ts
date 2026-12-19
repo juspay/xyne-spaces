@@ -5,7 +5,10 @@ import { logger } from '@/utils/logger';
 import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
 import { asSystem, asService } from './base';
 
-const userService = new UserService();
+// Built on first use: services/userService().ts imports bypassAcl modules that import this one, so a
+// module-level instance would run before the UserService class is defined.
+let userServiceInstance: UserService | undefined;
+const userService = (): UserService => (userServiceInstance ??= new UserService());
 const prisma = DatabaseClient.getInstance();
 
 /**
@@ -43,7 +46,7 @@ export function getWorkspaceLandingChannelData(workspaceId: string): Promise<{ l
   return asSystem(
     ['Workspace'],
     'post-login landing-channel lookup: runs on the request that is itself creating the session, no ambient tenant context exists yet',
-    () => prisma.workspace.findUnique({
+    async () => await prisma.workspace.findUnique({
       where: { id: workspaceId },
       select: { landingChannelId: true },
     }),
@@ -72,7 +75,7 @@ export function getRefreshTargetUserData(orgMemberId: string, workspaceId: strin
   return asSystem(
     ['User'],
     'refresh-session: workspace-user lookup keyed off the xs-verified orgMemberId; no ambient tenant context on a public auth route',
-    () => prisma.user.findFirst({
+    async () => await prisma.user.findFirst({
       where: { orgMemberId, workspaceId },
       select: { id: true, email: true, name: true, picture: true, workspaceId: true, orgMemberId: true, status: true, leftAt: true },
     }),
@@ -103,10 +106,10 @@ export function switchWorkspaceData(
     ['User', 'Channel', 'ChannelParticipant', 'Workspace'],
     'switch-workspace: acts on target workspace, keyed off caller-verified email only',
     async () => {
-      const targetUser = await userService.findUserByEmail(currentUserEmail, workspaceId);
+      const targetUser = await userService().findUserByEmail(currentUserEmail, workspaceId);
       if (!targetUser) return null;
 
-      await userService.ensureUserPresence(targetUser.id, workspaceId);
+      await userService().ensureUserPresence(targetUser.id, workspaceId);
       const selfDmChannelId = await ensureSelfDmForUserData(targetUser.id, workspaceId);
 
       const workspace = await prisma.workspace.findUnique({
@@ -122,7 +125,7 @@ export function switchWorkspaceData(
 /** Login/forgot/reset: the org member for an email. Runs before login, so there is no workspace or org to scope by. */
 export function findOrgMemberForLogin(email: string) {
   return asSystem(['OrgMember'], 'pre-login: org-member lookup by the email being signed in with', async () =>
-    await db.orgMember.findUnique({ where: { email } }));
+    await db.orgMember.findUnique({ where: { email }, include: { organization: { select: { name: true } } } }));
 }
 /** Login/reset: the password hash of the org member found by email, before any workspace is chosen. */
 export function getLoginPasswordHash(memberId: string) {

@@ -12,8 +12,8 @@ export function findSenderThreadBroadcastPreference(senderId: string) {
     ['UserPreference'],
     'keyed on the sender rather than the ambient user, so it runs above the caller\'s own scope',
     currentWorkspaceScope(),
-    () =>
-      db.userPreference.findUnique({
+    async () =>
+      await db.userPreference.findUnique({
         where: { userId: senderId },
         select: { allowThreadBroadcastMentions: true },
       }),
@@ -29,8 +29,8 @@ export function writeMessageLinkPreview(messageId: string, md: string | Unreadab
     ['Message'],
     'the message may have been posted by a bot rather than the ambient user, so the preview write runs above the caller\'s own scope',
     currentWorkspaceScope(),
-    () =>
-      db.message.update({
+    async () =>
+      await db.message.update({
         where: { messageId },
         data: { link_preview_md: md },
       }),
@@ -43,8 +43,8 @@ export function findCallForLinkPreview(externalId: string) {
     ['Call'],
     'a call link in a message may point at a call the poster is not a participant of',
     currentWorkspaceScope(),
-    () =>
-      db.call.findUnique({
+    async () =>
+      await db.call.findUnique({
         where: { externalId },
         select: { externalId: true, callType: true },
       }),
@@ -57,8 +57,8 @@ export function findMessageMobileNotificationRecipients(messageId: string) {
     ['Notification'],
     'every recipient notified about the message, not just the editor; notifications are otherwise scoped to their own owner',
     currentWorkspaceScope(),
-    () =>
-      db.notification.findMany({
+    async () =>
+      await db.notification.findMany({
         where: {
           relatedEntityType: 'message',
           relatedEntityId: messageId,
@@ -78,8 +78,8 @@ export function findDeliveredMentionActivities(messageId: string, candidateUserI
     ['Activity'],
     'checks other users\' mention activities for the message, so it runs above the caller\'s own scope',
     currentWorkspaceScope(),
-    () =>
-      db.activity.findMany({
+    async () =>
+      await db.activity.findMany({
         where: {
           messageId,
           userId: { in: candidateUserIds },
@@ -96,8 +96,8 @@ export function findSubscribedConversationParticipants(conversationId: string) {
     ['ConversationParticipant'],
     'fans out to every subscriber, so it runs above the caller\'s own scope',
     currentWorkspaceScope(),
-    () =>
-      db.conversationParticipant.findMany({
+    async () =>
+      await db.conversationParticipant.findMany({
         where: {
           conversationId,
           isSubscribed: true,

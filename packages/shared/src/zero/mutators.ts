@@ -76,6 +76,7 @@ import {
 import { FlowPlanSchema, serializeFlowPlan, validateFlowPlan } from '../board-types/index.js';
 import { createForwardedMessageXml, parseForwardedMessageXml } from '../forwardedMessage.js';
 import { getNudgeActionBehavior } from '../nudges.js';
+import { sanitizeAttachmentFilename } from '../utils/attachmentFilename.js';
 import {
   parseTicketMd,
   buildInitialMessageMd,
@@ -3606,38 +3607,7 @@ export const mutators = defineMutators({
           const { attachmentId, originalFilename, mimetype, size, width, height, duration } =
             attachment;
 
-          const rawName = originalFilename || 'unnamed_file';
-          const lastDotIdx = rawName.lastIndexOf('.');
-
-          let ext = '';
-          let nameWithoutExt = rawName;
-
-          if (lastDotIdx === 0) {
-            ext = rawName;
-            nameWithoutExt = '';
-          } else if (lastDotIdx > 0) {
-            ext = rawName.substring(lastDotIdx);
-            nameWithoutExt = rawName.substring(0, lastDotIdx);
-          }
-          ext = ext.replace(/[^a-zA-Z0-9._-]/g, '_');
-
-          const maxBaseLength = Math.max(1, 255 - ext.length);
-
-          let sanitizedBase = nameWithoutExt
-            .replace(/[^a-zA-Z0-9 ._-]/g, '_')
-            .replace(/\.\./g, '_')
-            .replace(/^\.+/, '')
-            .replace(/[\s.]+$/, '')
-            .replace(/_+/g, '_')
-            .replace(/^_|_$/g, '')
-            .substring(0, maxBaseLength)
-            .trim();
-
-          if (!sanitizedBase) {
-            sanitizedBase = `file_${Date.now()}`;
-          }
-
-          const sanitizedFilename = sanitizedBase + ext;
+          const sanitizedFilename = sanitizeAttachmentFilename(originalFilename);
 
           const attachmentMetadata = duration ? { duration } : null;
 
@@ -5012,6 +4982,7 @@ export const mutators = defineMutators({
         description: z.string().optional(),
         reassignOnUnavailable: z.boolean().optional(),
         maxWorkload: z.number().int().positive().nullable().optional(),
+        capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
         userResponsibilityUpdates: z
           .record(z.string(), z.nativeEnum(UserResponsibility))
           .optional(),
@@ -5028,11 +4999,15 @@ export const mutators = defineMutators({
           description,
           reassignOnUnavailable,
           maxWorkload,
+          capOverflowPriority,
           userResponsibilityUpdates,
           userRoleUpdates,
           timestamp,
         },
       }) => {
+        const current = capOverflowPriority !== undefined
+          ? await tx.run(zql.user_groups.where('id', userGroupId).one())
+          : undefined;
         await tx.mutate.user_groups.update({
           id: userGroupId,
           ...(name !== undefined && { name }),
@@ -5040,6 +5015,9 @@ export const mutators = defineMutators({
           ...(description !== undefined && { description }),
           ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
           ...(maxWorkload !== undefined && { maxWorkload }),
+          ...(capOverflowPriority !== undefined && {
+            metadata: { ...((current?.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+          }),
           updatedAt: timestamp,
         });
 

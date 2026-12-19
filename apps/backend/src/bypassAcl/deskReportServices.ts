@@ -19,8 +19,8 @@ export function findPendingDeskReportAttachment(workspaceId: string, channelId: 
     DESK_REPORT_CALLBACK_REASON,
     'desk-report-callback',
     workspaceId,
-    () =>
-      db.messageAttachment.findFirst({
+    async () =>
+      await db.messageAttachment.findFirst({
         where: {
           id: attachmentId,
           entityType: AttachmentEntityType.DESK_REPORT,
@@ -47,8 +47,8 @@ export function markDeskReportAttachmentFailed(
     DESK_REPORT_CALLBACK_REASON,
     'desk-report-callback',
     workspaceId,
-    () =>
-      db.messageAttachment.update({
+    async () =>
+      await db.messageAttachment.update({
         where: { id: attachmentId },
         data: {
           uploadStatus: AttachmentUploadStatus.FAILED,
@@ -73,8 +73,8 @@ export function completeDeskReportAttachment(
     DESK_REPORT_CALLBACK_REASON,
     'desk-report-callback',
     workspaceId,
-    () =>
-      db.messageAttachment.update({
+    async () =>
+      await db.messageAttachment.update({
         where: { id: attachmentId },
         data: {
           originalFilename: uploaded.originalName,

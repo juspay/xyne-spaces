@@ -41,7 +41,8 @@ const envSchema = Joi.object({
   LOG_FLUENT_HOST: Joi.string().default('localhost'),
   LOG_FLUENT_PORT: Joi.number().default(24224),
   LOG_USER_SESSION_CHANGES: Joi.boolean().default(true),
-  DATABASE_URL: Joi.string().required(),
+  // The orchestrator process (ORCHESTRATOR_PORT) never connects to Postgres, so it runs without a database URL.
+  DATABASE_URL: Joi.string().empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
   DATABASE_READ_REPLICA_POOL_URL: Joi.string().optional().default(''),
   // Common DB (separate instance for cross-cutting shared state, e.g. entity sequences)
   COMMON_DATABASE_URL: Joi.string().allow('').default(''),
@@ -171,18 +172,9 @@ const envSchema = Joi.object({
   // Also enqueue a rendition job for every uploaded video (otherwise only on first compat request).
   VIDEO_RENDITION_ON_UPLOAD: Joi.boolean().default(false),
   ENABLE_CALL_TRANSCRIPTION_WORKER: Joi.boolean().default(false),
-  ENABLE_AI_PROVISIONING_WORKER: Joi.boolean().default(false),
   ENABLE_PROACTIVITY_WORKER: Joi.boolean().default(false),
-  ENABLE_USER_AI_PROVISIONING: Joi.boolean().default(false),
   XYNE_CLAW_AUTH_INTERNAL_URL: Joi.string().uri().allow('').default(''),
-  AI_PROVISIONING_QUEUE_ATTEMPTS: Joi.number().integer().min(1).default(3),
-  AI_PROVISIONING_QUEUE_BACKOFF_MS: Joi.number().integer().min(0).default(5000),
   AI_PROVISIONING_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1000).default(30000),
-  ENTERPRISE_WORKSPACE_USER_BUDGET: Joi.number().integer().min(0).allow(null).default(null),
-  LITELLM_MANAGEMENT_BASE_URL: Joi.string().uri().allow('').default(''),
-  LITELLM_MANAGEMENT_ADMIN_KEY: Joi.string().allow('').default(''),
-  LITELLM_CHANGED_BY: Joi.string().default('external-system:xyne-spaces-external'),
-  ORG_DEFAULT_MODELS: Joi.string().allow('').default('kimi-latest,private-large'),
   BACKEND_URL: Joi.string().default('http://localhost:3001'),
   SLACK_BOT_TOKEN: Joi.string().allow('').default(''),
   SLACK_FRONTEND_URL: Joi.string().allow('').default('http://localhost:5173'),
@@ -526,8 +518,9 @@ const envSchema = Joi.object({
   JIRA_MIGRATION_BOT_AUTH_TOKEN: Joi.string().allow('').default(''),
   ENCRYPTION_KEY: Joi.string().allow('').default(''),
   // 32 random bytes as 64 hex characters. HMAC key for form_entity_values.textHash, which text
-  // custom-field filters match on. Changing it means recomputing every stored textHash.
-  FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).required(),
+  // custom-field filters match on. Changing it means recomputing every stored textHash. Not needed by the
+  // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
+  FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
   ZERO_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
@@ -596,6 +589,21 @@ const envSchema = Joi.object({
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
   VESPA_FEED_TOKEN: Joi.string().min(32).allow('').default(''),
+  // The Vespa encryption gateway as a transform only: it hashes documents and rewrites searches, and this process sends
+  // them to Vespa itself (VESPA_FEED_URL / VESPA_QUERY_URL then point at Vespa, with no tokens). Unset: the gateway, if
+  // any, sits in front of Vespa at those URLs.
+  VESPA_GATEWAY_URL: Joi.string().uri().empty(''),
+  VESPA_GATEWAY_TOKEN: Joi.string().min(32).allow('').default(''),
+  // The orchestrator, the one way into Vespa when indexing runs in its own network: a process with ORCHESTRATOR_PORT
+  // (src/orchestrator.ts) builds and writes the documents the worker sends (POST /index) and runs searches (POST /search).
+  // A process with ORCHESTRATOR_URL sends its searches there, and its lanes send their rows there, at most
+  // ORCHESTRATOR_PUSH_WINDOW in flight. Both sides share ORCHESTRATOR_TOKEN. Unset: indexing and searches stay in process.
+  ORCHESTRATOR_PORT: Joi.number().port().empty(''),
+  ORCHESTRATOR_URL: Joi.string().uri().empty(''),
+  ORCHESTRATOR_TOKEN: Joi.string().min(32).allow('').default(''),
+  ORCHESTRATOR_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
+  // Files go to the orchestrator's POST /index-files with their own window, so slow builds never hold up the normal flow.
+  ORCHESTRATOR_FILE_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
   VESPA_CONFIG_SERVER_URL: Joi.string().uri().default('http://127.0.0.1:19071'),
   // When Vespa holds hashed values (encryption gateway), search hits are refilled from Postgres before they are shown.
   VESPA_HYDRATE_RESULTS_FROM_DB: Joi.boolean().default(true),
@@ -874,6 +882,24 @@ const envSchema = Joi.object({
   VESPA_BACKFILL_QUEUE_NAMES: Joi.string().empty('').default('vespa-backfill-normal,vespa-backfill-file'),
   VESPA_BACKFILL_FILE_QUEUE_NAME: Joi.string().empty('').default('vespa-backfill-file'),
   VESPA_FILE_WORKER_CONCURRENCY: Joi.number().integer().min(1).empty('').default(1),
+  // The indexing orchestrator (packages/orchestrator) indexes messages instead of the Vespa worker's mapper: the
+  // worker hands each message job to it, and this process also runs its lane for the worker's queue (live or backfill).
+  ORCHESTRATOR_ENABLED: Joi.boolean().empty('').default(false),
+  // The orchestrator lanes this process serves, comma separated (live, live-files, backfill, backfill-files), or `none`
+  // for a Vespa worker that only hands its jobs off; an orchestrator-only pod runs no Vespa worker and names its lanes.
+  // Unset: the lanes of the Vespa workers this process runs.
+  ORCHESTRATOR_LANES: Joi.string()
+    .pattern(/^(none|(live|live-files|backfill|backfill-files)(,(live|live-files|backfill|backfill-files))*)$/)
+    .empty(''),
+  // Jobs each orchestrator lane runs at once in this process: one number for every lane (e.g. 4), or per lane
+  // (e.g. live=4,live-files=2; a lane left out runs 1). Default 1, which keeps one document's jobs in order.
+  ORCHESTRATOR_CONCURRENCY: Joi.string()
+    .pattern(/^([1-9]\d*|(live|live-files|backfill|backfill-files)=[1-9]\d*(,(live|live-files|backfill|backfill-files)=[1-9]\d*)*)$/)
+    .empty(''),
+  // The Vespa encryption gateway's pinned transit key version at the encryption service (its
+  // PROXY_VESPA_GATEWAY_CLIENT_KEYS): documents carrying storage ciphertext are re-encrypted to it before they are
+  // written. Unset, such a document is not written.
+  VESPA_GATEWAY_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).empty(''),
   // Jobs one Vespa worker runs at once; raise it on the backfill worker.
   VESPA_WORKER_CONCURRENCY: Joi.number().integer().min(1).empty('').default(1),
   // Backfill worker only: just the thread's newest message fans thread fields out to the rest.
@@ -1167,24 +1193,11 @@ export const config = {
   videoRenditionEnabled: envVars.VIDEO_RENDITION_ENABLED as boolean,
   videoRenditionOnUpload: envVars.VIDEO_RENDITION_ON_UPLOAD as boolean,
   enableCallTranscriptionWorker: envVars.ENABLE_CALL_TRANSCRIPTION_WORKER,
-  enableAiProvisioningWorker: envVars.ENABLE_AI_PROVISIONING_WORKER,
   enableProactivityWorker: envVars.ENABLE_PROACTIVITY_WORKER,
+  // AI provisioning is removed; Claw's spaces sync (clawSpacesSyncClient) still uses these two.
   aiProvisioning: {
     xyneClawAuthInternalUrl: envVars.XYNE_CLAW_AUTH_INTERNAL_URL as string,
-    enableUserProvisioning: envVars.ENABLE_USER_AI_PROVISIONING as boolean,
-    queueAttempts: envVars.AI_PROVISIONING_QUEUE_ATTEMPTS as number,
-    queueBackoffMs: envVars.AI_PROVISIONING_QUEUE_BACKOFF_MS as number,
     requestTimeoutMs: envVars.AI_PROVISIONING_REQUEST_TIMEOUT_MS as number,
-    enterpriseWorkspaceUserBudget:
-      (envVars.ENTERPRISE_WORKSPACE_USER_BUDGET as number | null) ?? null,
-    litellmManagementBaseUrl:
-      (envVars.LITELLM_MANAGEMENT_BASE_URL as string) || (envVars.LITELLM_BASE_URL as string),
-    litellmManagementAdminKey: envVars.LITELLM_MANAGEMENT_ADMIN_KEY as string,
-    litellmChangedBy: envVars.LITELLM_CHANGED_BY as string,
-    orgDefaultModels: (envVars.ORG_DEFAULT_MODELS as string)
-      .split(',')
-      .map((m: string) => m.trim())
-      .filter(Boolean),
   },
   backendUrl: envVars.BACKEND_URL,
   slackBotToken: envVars.SLACK_BOT_TOKEN,
@@ -1790,6 +1803,13 @@ export const config = {
     brainSearchEnabled: envVars.ENABLE_BRAIN_SEARCH as boolean,
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
+    gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,
+    gatewayToken: envVars.VESPA_GATEWAY_TOKEN as string,
+    orchestratorPort: envVars.ORCHESTRATOR_PORT as number | undefined,
+    orchestratorUrl: envVars.ORCHESTRATOR_URL as string | undefined,
+    orchestratorToken: envVars.ORCHESTRATOR_TOKEN as string,
+    orchestratorPushWindow: envVars.ORCHESTRATOR_PUSH_WINDOW as number,
+    orchestratorFilePushWindow: envVars.ORCHESTRATOR_FILE_PUSH_WINDOW as number,
     configServerUrl: envVars.VESPA_CONFIG_SERVER_URL as string,
     hydrateResultsFromDb: envVars.VESPA_HYDRATE_RESULTS_FROM_DB as boolean,
     queueNames: envVars.VESPA_QUEUE_NAMES as string,
@@ -1800,6 +1820,10 @@ export const config = {
     fileWorkerConcurrency: envVars.VESPA_FILE_WORKER_CONCURRENCY as number,
     workerConcurrency: envVars.VESPA_WORKER_CONCURRENCY as number,
     backfillWorkerFanoutLastMessageOnly: envVars.VESPA_BACKFILL_WORKER_FANOUT_LAST_MESSAGE_ONLY as boolean,
+    orchestratorEnabled: envVars.ORCHESTRATOR_ENABLED as boolean,
+    orchestratorLanes: envVars.ORCHESTRATOR_LANES as string | undefined,
+    orchestratorConcurrency: envVars.ORCHESTRATOR_CONCURRENCY as string | undefined,
+    gatewayTransitKeyVersion: envVars.VESPA_GATEWAY_TRANSIT_KEY_VERSION as number | undefined,
   },
   zero: {
     upstreamDb: envVars.ZERO_UPSTREAM_DB as string,

@@ -1,7 +1,6 @@
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { db } from '@/database/client';
-import { getPasswordHash } from '@/services/orgMemberCredentialService';
+import { findOrgMemberForLogin, getLoginPasswordHash } from '@/bypassAcl/authServices';
 import { verifyPassword } from '@/utils/passwordUtils';
 
 type EmailLoginAnswer = {
@@ -53,25 +52,13 @@ export const emailLogin = controller(internalApi.auth.emailLogin, async ({ body 
   }
 
   try {
-    const member = await db.orgMember.findUnique({
-      where: { email: normalizedEmail },
-      select: {
-        memberId: true,
-        email: true,
-        role: true,
-        leftAt: true,
-        orgId: true,
-        organization: {
-          select: { name: true },
-        },
-      },
-    });
+    const member = await findOrgMemberForLogin(normalizedEmail);
 
     if (!member || member.leftAt !== null) {
       return { success: false };
     }
 
-    const storedHash = await getPasswordHash(member.memberId);
+    const storedHash = await getLoginPasswordHash(member.memberId);
     if (!storedHash) {
       return { success: false };
     }

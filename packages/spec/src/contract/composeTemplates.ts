@@ -6,6 +6,15 @@
 import { unreadableString } from '../core/unreadable-string.js';
 import { z } from 'zod';
 import { declareComposeTemplate } from '../core/compose.js';
+import {
+  vespaLabeledTextTemplate,
+  vespaMessageHasLinksTemplate,
+  vespaMessageLinksTemplate,
+  vespaMessageTextTemplate,
+  vespaPlainTextTemplate,
+  vespaTextChunksTemplate,
+  vespaTicketDescriptionCleanTemplate,
+} from './indexingTemplates.js';
 
 export const slackUserTargetSchema = z.union([
   z.object({ id: z.string(), name: z.string(), email: z.string().optional(), picture: z.string().optional() }),
@@ -182,8 +191,9 @@ export const botMessageContentTemplate = declareComposeTemplate({
   inputs: z.object({
     style: z.enum(['apps', 'slack']),
     text: unreadableString().nullable(),
-    attachments: z.array(z.any()).nullable(),
-    blocks: z.array(z.any()).nullable(),
+    /** Slack `attachments` / `blocks` as the bot sent them, sealed whole: JSON text. */
+    attachments: unreadableString().nullable(),
+    blocks: unreadableString().nullable(),
     mrkdwn: z.boolean().nullable(),
     handles: z.record(z.string(), z.string()),
     mentions: slackMentionTargetsSchema,
@@ -197,6 +207,27 @@ export const botMessageContentTemplate = declareComposeTemplate({
      */
     ephemeral: z.object({ appId: z.string(), token: z.string() }).nullable().optional(),
     emojis: z.array(customEmojiSchema),
+  }),
+});
+
+/**
+ * A Xyne Apps bot's v2 Flow UI card, sent sealed whole (JSON text), checked and built: the stored
+ * message content (`<div data-flow-json=… data-flow-appid=… data-flow-id=…>fallback</div>`) or, with
+ * `output: 'json'`, the flow itself (JSON text) for a popup. `complete` fills what an app may leave
+ * out (screenId → `flowId`, components, loadingComponentIds); the card's `data-flow-id` is `flowId`,
+ * or with `idFromScreen` the flow's screenId; `token` is an ephemeral card's capability, put in the
+ * flow's `data`. An invalid flow fails (the `flowErrors` fact says why first).
+ */
+export const appFlowMessageTemplate = declareComposeTemplate({
+  name: 'appFlowMessage',
+  inputs: z.object({
+    flow: unreadableString(),
+    appId: z.string(),
+    flowId: z.string(),
+    complete: z.boolean(),
+    idFromScreen: z.boolean(),
+    token: z.string().nullable(),
+    output: z.enum(['content', 'json']),
   }),
 });
 
@@ -243,6 +274,49 @@ export const ticketMdTemplate = declareComposeTemplate({
     ticketType: z.string().nullable().optional(),
     channelId: z.string().nullable().optional(),
     conversationId: z.string().nullable().optional(),
+  }),
+});
+
+/**
+ * A Google Calendar event's description with the managed "Join Xyne Call" block upserted
+ * (calendarConferencePatcher): the description is sealed, the room link is plain.
+ */
+export const calendarManagedDescriptionTemplate = declareComposeTemplate({
+  name: 'calendarManagedDescription',
+  inputs: z.object({ description: unreadableString().nullable(), roomLink: z.string().min(1) }),
+});
+
+/**
+ * A call's sealed transcript document (`{ entries, formatted, numbered, stats }`, as the
+ * transcription agent seals it) from its entries, speaker and text sealed (Google Meet's
+ * transcript, read through the egress gateway). Composed with `container` (compose-batch): the
+ * document is sealed into the call's transcript object, under the call's transcript key.
+ */
+export const sealedTranscriptDocumentTemplate = declareComposeTemplate({
+  name: 'sealedTranscriptDocument',
+  inputs: z.object({
+    entries: z.array(
+      z.object({
+        user: unreadableString().nullable(),
+        text: unreadableString(),
+        timestamp: z.number(),
+        participant_identity: z.string(),
+      }),
+    ),
+  }),
+});
+
+/**
+ * A web page's link preview, from its HTML (sealed: fetched through the egress gateway):
+ * `field` absent, the stored `link_preview_md` block (Message.link_preview_md); else that one
+ * field, for the link-preview API.
+ */
+export const linkPreviewTemplate = declareComposeTemplate({
+  name: 'linkPreview',
+  inputs: z.object({
+    html: unreadableString(),
+    url: z.string().min(1),
+    field: z.enum(['title', 'description', 'siteName', 'image', 'favicon']).optional(),
   }),
 });
 
@@ -516,7 +590,7 @@ export const notificationPreviewTemplate = declareComposeTemplate({
 /**
  * Which of each user's notification keywords a message contains, as JSON
  * `{ <userId>: [<keyword>] }` with users that match nothing left out. Read by the backend as it
- * is (services/encryption/sealedBuilder.ts, matchKeywordsSafe), never stored.
+ * is (services/encryption/unreadableBuilder.ts, matchKeywordsSafe), never stored.
  */
 export const keywordMatchesTemplate = declareComposeTemplate({
   name: 'keywordMatches',
@@ -586,7 +660,7 @@ export const telephonyCallSummaryTemplate = declareComposeTemplate({
 /**
  * Which of `needles` a sealed text contains (automation filters on an email's subject or body:
  * substring, case-insensitive unless `caseSensitive`), as a JSON list of the needles found, in
- * their order. Read by the backend as it is (services/encryption/sealedBuilder.ts, matchTextSafe),
+ * their order. Read by the backend as it is (services/encryption/unreadableBuilder.ts, matchTextSafe),
  * never stored.
  */
 export const textContainsTemplate = declareComposeTemplate({
@@ -783,8 +857,27 @@ export const canvasSealedCallSummaryTemplate = declareComposeTemplate({
   }),
 });
 
+/**
+ * One text field of a model's JSON reply (its outermost JSON object), picked by `path`, e.g.
+ * `['tags', 2, 'reason']`: '' when the path is missing or not text. For a reply the backend holds
+ * sealed (chatCompletionUnreadable) and stores a part of, without reading it. `trim` trims it; a text
+ * longer than `maxLength` is cut to `maxLength` characters, its last three '...'.
+ */
+export const replyJsonTextTemplate = declareComposeTemplate({
+  name: 'replyJsonText',
+  inputs: z.object({
+    reply: unreadableString(),
+    path: z.array(z.union([z.string(), z.number().int().nonnegative()])).min(1).max(8),
+    trim: z.boolean().optional(),
+    maxLength: z.number().int().min(4).optional(),
+  }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
+  linkPreview: linkPreviewTemplate,
+  sealedTranscriptDocument: sealedTranscriptDocumentTemplate,
+  calendarManagedDescription: calendarManagedDescriptionTemplate,
   canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
   canvasPlainBlockNote: canvasPlainBlockNoteTemplate,
   canvasSealedMarkdown: canvasSealedMarkdownTemplate,
@@ -795,6 +888,7 @@ export const COMPOSE_TEMPLATES = {
   initialMessageMd: initialMessageMdTemplate,
   parentMessageMd: parentMessageMdTemplate,
   botMessageContent: botMessageContentTemplate,
+  appFlowMessage: appFlowMessageTemplate,
   markdownContent: markdownContentTemplate,
   joinText: joinTextTemplate,
   ticketMd: ticketMdTemplate,
@@ -827,6 +921,7 @@ export const COMPOSE_TEMPLATES = {
   proactivityText: proactivityTextTemplate,
   promptText: promptTextTemplate,
   recapSummary: recapSummaryTemplate,
+  replyJsonText: replyJsonTextTemplate,
   summaryOutput: summaryOutputTemplate,
   unknownGroupMentions: unknownGroupMentionsTemplate,
   unknownGroupProbe: unknownGroupProbeTemplate,
@@ -834,6 +929,14 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
+  // the indexing orchestrator's search documents (indexingTemplates.ts)
+  vespaMessageText: vespaMessageTextTemplate,
+  vespaMessageLinks: vespaMessageLinksTemplate,
+  vespaMessageHasLinks: vespaMessageHasLinksTemplate,
+  vespaPlainText: vespaPlainTextTemplate,
+  vespaTextChunks: vespaTextChunksTemplate,
+  vespaTicketDescriptionClean: vespaTicketDescriptionCleanTemplate,
+  vespaLabeledText: vespaLabeledTextTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

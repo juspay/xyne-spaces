@@ -21,6 +21,7 @@ import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser,
 import { assertCanControlScheduledJob } from "./scheduled-jobs-auth.js";
 import { normalizeError } from "../mcp/adapters/fleet-stats.js";
 import { callerService, requireRuntime } from "../lib/service-assertion.js";
+import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
@@ -1208,8 +1209,20 @@ router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Res
 // mounted under requireAuth (which accepts a browser cookie) for job
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
-router.post("/:id/result", requireRuntime, revealAnswerBody, async (req: Request<{ id: string }>, res: Response) => {
+router.post("/:id/result", requireRuntime, requireResultToken((req) => req.body?.sessionId), revealAnswerBody, async (req: Request<{ id: string }>, res: Response) => {
   const { id } = req.params;
+  // Only a run of the job's owner, by its token's user: no result lands in someone else's job.
+  // Checked before the ack: a database error is a 503, which claw retries.
+  const job = await prisma.scheduledJob.findUnique({ where: { id }, select: { userId: true } }).catch(() => undefined);
+  if (job === undefined) {
+    res.status(503).json({ success: false, error: "try again" });
+    return;
+  }
+  if (!job || !(await userIdAliasesFor(job.userId)).includes(resultRun(res).uid)) {
+    log.warn(`[scheduled-jobs/result] session ${resultRun(res).sid} is not a run of job ${id}'s owner; result refused`);
+    res.status(403).json({ success: false, error: "not this job's run" });
+    return;
+  }
   const payload = req.body as {
     sessionId?: string;
     userId?: string;

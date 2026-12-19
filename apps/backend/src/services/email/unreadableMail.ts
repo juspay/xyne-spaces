@@ -210,11 +210,16 @@ const GMAIL_SEND_PATH = '/gmail/v1/users/me/messages/send';
  * token, or direct when the gateway is off. A plain `raw` keeps going through the Gmail client.
  */
 export async function sendUnreadableGmailRaw(params: {
-  raw: UnreadableString;
+  /** The whole message: sealed when it holds protected text, else as built. */
+  raw: UnreadableString | string;
   accessToken: string;
   threadId?: string;
-  workspaceId: string;
+  /** Required for a sealed message (its values are opened under this workspace's keys). */
+  workspaceId?: string;
 }): Promise<{ id: string; threadId: string }> {
+  if (typeof params.raw !== 'string' && !params.workspaceId) {
+    throw new Error('A mail with protected text needs its workspace');
+  }
   const authorization = `Bearer ${params.accessToken}`;
   const response = await sendExternal({
     // The answer comes back encrypted for this lane: its ids are read as facts.
@@ -228,7 +233,8 @@ export async function sendUnreadableGmailRaw(params: {
     // The status only: Google's error message is encrypted with the rest of the answer.
     throw new Error(`Gmail send failed (${response.status})`);
   }
-  const facts = await gatewayAnswerFacts('gmailSendResult', { ...response, body: parseJsonBody(response.body) }, params.workspaceId);
+  // The answer's rule is factsOnly (only its ids are read, nothing is stored): no workspace key needed.
+  const facts = await gatewayAnswerFacts('gmailSendResult', { ...response, body: parseJsonBody(response.body) }, params.workspaceId ?? '');
   return { id: facts.id?.externalId ?? '', threadId: facts.threadId?.externalId ?? params.threadId ?? '' };
 }
 

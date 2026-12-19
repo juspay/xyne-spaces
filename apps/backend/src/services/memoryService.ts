@@ -1,7 +1,7 @@
 import { logger } from '@/utils/logger';
 import { escapeYqlString } from '@/utils/yqlEscape';
 import { vespaClient } from '@/services/vespaSearch';
-import { NAMESPACE, CLUSTER } from '@/vespa/vespaConfig';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import {
   VespaSearchResponse,
   MemoryUpdateFields,
@@ -320,12 +320,7 @@ export async function getMemoryById(
   docId: string,
 ): Promise<VespaMemoryDocument | null> {
   try {
-    const result = await vespaClient.getDocument({
-      namespace: NAMESPACE,
-      cluster: CLUSTER,
-      schema: MEMORY_SCHEMA as VespaSchema,
-      docId,
-    });
+    const result = await orchestratorWrites.getDocument(docId, MEMORY_SCHEMA as VespaSchema);
 
     if (!result || !result.fields) {
       return null;
@@ -377,11 +372,10 @@ export async function insertMemory(doc: VespaMemoryDocument): Promise<void> {
   doc.workspaceId = owner.workspaceId;
   delete doc.orgId;
 
-  await vespaClient.insert(doc as any, {
-    namespace: NAMESPACE,
-    cluster: CLUSTER,
-    schema: MEMORY_SCHEMA as any,
-  });
+  const [result] = await orchestratorWrites.insert([doc as any], MEMORY_SCHEMA as VespaSchema, { workspaceId: doc.workspaceId });
+  if (!result?.success) {
+    throw new Error(`Failed to insert memory ${doc.docId}: ${result?.error}`);
+  }
 }
 
 /**
@@ -401,17 +395,12 @@ export async function updateMemory(
     }
 
     // In-place update for all provided fields
-    await vespaClient.updateDocument(
-      fields as Record<string, unknown>,
-      {
-        namespace: NAMESPACE,
-        cluster: CLUSTER,
-        schema: MEMORY_SCHEMA as VespaSchema,
-        docId,
-        // the stored document's workspace, so the encryption gateway need not read Vespa for it
-        workspaceId: oldDoc.workspaceId || undefined,
-      }
-    );
+    // the stored document's workspace, so the encryption gateway need not read Vespa for it
+    const update = { docId, fields: fields as Record<string, unknown>, workspaceId: oldDoc.workspaceId || undefined };
+    const [result] = await orchestratorWrites.update([update], MEMORY_SCHEMA as VespaSchema);
+    if (!result?.success) {
+      throw new Error(`Failed to update memory ${docId}: ${result?.error}`);
+    }
 
     logger.info(`[Memory] In-place updated document ${docId}`, { fields: Object.keys(fields) });
     return getMemoryById(docId);
@@ -426,12 +415,7 @@ export async function updateMemory(
  */
 export async function deleteMemory(docId: string): Promise<void> {
   try {
-    await vespaClient.deleteDocument({
-      namespace: NAMESPACE,
-      cluster: CLUSTER,
-      schema: MEMORY_SCHEMA as VespaSchema,
-      docId,
-    });
+    await orchestratorWrites.delete(docId, MEMORY_SCHEMA as VespaSchema);
 
     logger.info(`[Memory] Deleted document ${docId}`);
   } catch (error) {

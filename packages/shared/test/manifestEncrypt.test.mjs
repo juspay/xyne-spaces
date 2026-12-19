@@ -6,15 +6,28 @@ import { clientEncryptsField, encryptBodyWithRule, encryptFormDataWithRule, find
 
 const encrypt = async value => `CEK(${value})`;
 
-test('a plaintextFields rule encrypts every non-empty top-level string it does not list', async () => {
+test('a plaintextFields rule encrypts every non-empty string it does not list, at any depth', async () => {
   const rule = { type: 'MUTATOR', value: 'role.create', revision: 1, plaintextFields: ['id', 'name', 'timestamp'] };
   const { body, unknownKeys } = await encryptBodyWithRule(
     { id: 'r1', name: 'Admins', description: 'secret', newField: 'x', empty: '', timestamp: 5, tags: ['a'] },
     rule,
     encrypt,
   );
-  assert.deepEqual(body, { id: 'r1', name: 'Admins', description: 'CEK(secret)', newField: 'CEK(x)', empty: '', timestamp: 5, tags: ['a'] });
+  assert.deepEqual(body, { id: 'r1', name: 'Admins', description: 'CEK(secret)', newField: 'CEK(x)', empty: '', timestamp: 5, tags: ['CEK(a)'] });
   assert.deepEqual(unknownKeys, []);
+});
+
+test('a listed path covers every leaf under it; the leaves no path covers are encrypted', async () => {
+  // { a: { b: { c: unreadableString(), d, e } }, f: { g, h }, items: [{ id, text: unreadableString() }] }
+  const rule = { type: 'MUTATOR', value: 'x.update', revision: 1, plaintextFields: ['a.b.d', 'a.b.e', 'f', 'items[].id'] };
+  const fields = [];
+  const { body } = await encryptBodyWithRule(
+    { a: { b: { c: 'secret', d: 'D', e: 'E' } }, f: { g: 'G', h: ['H'] }, items: [{ id: '1', text: 't1' }, { id: '2', text: '' }] },
+    rule,
+    async (value, field) => { fields.push(field); return `CEK(${value})`; },
+  );
+  assert.deepEqual(body, { a: { b: { c: 'CEK(secret)', d: 'D', e: 'E' } }, f: { g: 'G', h: ['H'] }, items: [{ id: '1', text: 'CEK(t1)' }, { id: '2', text: '' }] });
+  assert.deepEqual(fields.sort(), ['a.b.c', 'items[].text']);
 });
 
 test('a fields rule encrypts only its client fields and reports the fields it does not name', async () => {

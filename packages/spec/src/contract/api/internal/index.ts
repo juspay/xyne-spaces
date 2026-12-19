@@ -5,7 +5,7 @@ import { canvas } from './canvas/index.js';
 import { transitProxy } from './transit-proxy/index.js';
 import { appsChatActionResponseSchema } from '../apps/chat/index.js';
 
-// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
+// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
 // ─── Claw run callbacks): `x-s2s-key` must be INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY, checked ───
 // ─── by the controllers. Bodies are open here: the controllers check them as app.ts did, ───────
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
@@ -36,30 +36,6 @@ export const internal = route('/internal', {
     path: '/reactAsUser',
     body,
     response: z.object({ success: z.literal(true), reactions: z.unknown() }),
-  },
-  /**
-   * TEMPORARY (XYNE-67075): one value's facts for the encryption service, `{ text, extractors }`.
-   * Kept until every encryption deployment calls extract-batch.
-   */
-  contentExtract: {
-    method: 'POST',
-    path: '/content/extract',
-    body,
-    response: z.record(z.string(), z.unknown()),
-  },
-  /** TEMPORARY (XYNE-67075): `{ items: [{ text, extractors }] }` → the facts per item, in order. */
-  contentExtractBatch: {
-    method: 'POST',
-    path: '/content/extract-batch',
-    body,
-    response: z.object({ results: z.array(z.record(z.string(), z.unknown())) }),
-  },
-  /** TEMPORARY (XYNE-67075): `{ items: [{ template, inputs }] }` → the built value per item, in order. */
-  contentComposeBatch: {
-    method: 'POST',
-    path: '/content/compose-batch',
-    body,
-    response: z.object({ results: z.array(z.string()) }),
   },
   /**
    * The encryption service's check before it deletes registered transit keys: which of these

@@ -20,7 +20,7 @@ import { routeError } from "../error-pipeline/buckets.js";
 import { agentRunRepository, clawMetricsFields } from "../repositories/agentRunRepository.js";
 import type { IncomingError } from "../error-pipeline/types.js";
 import { createLogger } from "../logger.js";
-import { prisma } from "../db.js";
+import { requireResultToken } from "../middleware/require-auth.js";
 import { persistRunStreamResult } from "./run-stream.js";
 
 const log = createLogger("error-pipeline");
@@ -39,15 +39,12 @@ export const errorPipelineIngestRouter = Router();
  */
 export const errorPipelineInternalRouter = Router();
 
-errorPipelineInternalRouter.post("/run-result", async (req: Request, res: Response) => {
+errorPipelineInternalRouter.post("/run-result", requireResultToken((req) => req.body?.sessionId), async (req: Request, res: Response) => {
   const p = req.body as {
     sessionId?: string;
     status?: string;
     result?: string;
     error?: string;
-    userId?: string;
-    agentSlug?: string;
-    conversationId?: string | null;
     attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
     toolsUsed?: string[];
     provider?: string;
@@ -82,23 +79,24 @@ errorPipelineInternalRouter.post("/run-result", async (req: Request, res: Respon
   // pipeline UI's Attachments section and "Open chat" had nothing to show.
   // Best-effort: a persistence failure must never make claw retry the ack.
   // persistRunStreamResult dedupes on sessionId across claw's retries.
-  if (p.conversationId && p.userId && (p.result || p.attachments?.length)) {
+  // Into the run's own conversation, as its own user: the row its token names, never the body's.
+  if (p.result || p.attachments?.length) {
     try {
-      const user = await prisma.user.findUnique({ where: { id: p.userId }, select: { orgId: true } });
-      if (user?.orgId) {
+      const run = await agentRunRepository.findBySessionId(p.sessionId);
+      if (run?.conversationId) {
         await persistRunStreamResult({
-          conversationId: p.conversationId,
-          agentSlug: p.agentSlug ?? ERROR_PIPELINE.agentSlug,
-          userId: p.userId,
+          conversationId: run.conversationId,
+          agentSlug: run.agentSlug,
+          userId: run.userId,
           content: p.result ?? "",
           status: status === "completed" ? "completed" : "failed",
-          orgId: user.orgId,
+          orgId: run.orgId,
           sessionId: p.sessionId,
           ...(p.attachments?.length ? { attachments: p.attachments } : {}),
         });
-        log.info(`[run-result] persisted assistant turn for ${p.sessionId} (conv ${p.conversationId}, ${p.attachments?.length ?? 0} attachments)`);
+        log.info(`[run-result] persisted assistant turn for ${p.sessionId} (conv ${run.conversationId}, ${p.attachments?.length ?? 0} attachments)`);
       } else {
-        log.warn(`[run-result] no orgId for user ${p.userId} — skipping conversation persistence`);
+        log.warn(`[run-result] run ${p.sessionId} has no conversation — skipping conversation persistence`);
       }
     } catch (err) {
       log.warn(`[run-result] conversation persistence failed for ${p.sessionId}: ${errMsg(err)}`);

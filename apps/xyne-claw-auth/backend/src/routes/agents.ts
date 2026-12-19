@@ -53,7 +53,7 @@ import {
 import { getRequesterAliases, matchesAuthenticatedUserId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { buildAvailableToolsCatalog } from "./tools.js";
 import { validateAgentModelConfig, validateAwakeningConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
@@ -2133,7 +2133,9 @@ async function resolveCloneRelation(agent: { id: string; ownerUserId: string | n
     const share = await agentShareRepository.findByAgentAndUser(agent.id, requesterId);
     isContributor = share?.role === "EDITOR" || share?.role === "CONTRIBUTOR";
   }
-  return { isOwner, admin, isContributor, privileged: isOwner || admin || isContributor };
+  // Only the owner or an agent admin clones directly; anyone else (editors too) asks, and the owner
+  // or an agent admin approves.
+  return { isOwner, admin, isContributor, privileged: isOwner || admin };
 }
 
 // POST /agents/:slug/clone — clone now (privileged) or raise a clone request.
@@ -4353,14 +4355,7 @@ router.post(
       // and the key is not sent there (no verification) until it is approved (lib/llm-endpoints.ts).
       let endpointStatus: LlmEndpointStatus = "approved";
       if (baseUrl) {
-        endpointStatus = await requestLlmEndpoint(
-          agent.orgId,
-          provider,
-          baseUrl,
-          authType ?? existing?.authType,
-          requesterId ?? "",
-          requesterId ? await isOrgAdmin(requesterId, agent.orgId) : false,
-        );
+        endpointStatus = await llmEndpointStatus(agent.orgId, provider, baseUrl, authType ?? existing?.authType);
         if (endpointStatus === "rejected") {
           res.status(400).json({ success: false, error: "An org admin rejected this LLM endpoint" });
           return;

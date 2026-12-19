@@ -3,6 +3,7 @@ import { useSelector } from '@xstate/react';
 import { stateMachineActor } from '../machines/stateMachine';
 import { useZero } from './useZero';
 import { mutators } from '../zero/mutators';
+import { sanitizeAttachmentFilename } from '@xyne/shared';
 import { apiInstance } from '../services/clients/apiClient';
 import { queryClient } from '../services/clients/queryClient';
 import { v4 as uuidv4 } from 'uuid';
@@ -240,7 +241,8 @@ export function useDraftAttachments() {
       const attachmentsData = processedFiles.map(
         ({ attachmentId, file, width, height, duration }) => ({
           attachmentId: attachmentId,
-          originalFilename: file.name,
+          // Cleaned here: the name is sent encrypted, so the server stores it as it is.
+          originalFilename: sanitizeAttachmentFilename(file.name),
           mimetype: file.type,
           size: file.size,
           width,

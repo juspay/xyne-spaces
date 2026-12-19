@@ -1,4 +1,5 @@
 import { createVespaService, type VespaDependencies } from 'vespa/src';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { logger } from '@/utils/logger';
 // import { Request, Response } from 'express';
 import config from 'vespa/src/config';
@@ -335,12 +336,7 @@ export async function searchVespa(input: {
           // `chunks` first and fall back to `chunks_summary` for parity with
           // the SEBI getChunks implementation.
           const startIdx = Math.max(Number(startChunkIndex ?? 0), 0);
-          const raw = await vespaService.vespaClient.getDocument({
-            docId: targetDocId,
-            namespace: config.namespace,
-            schema: fileSchema,
-            cluster: config.cluster,
-          });
+          const raw = await orchestratorWrites.getDocument(targetDocId, fileSchema);
           const fields = (raw?.fields ?? {}) as Record<string, any>;
           // Access rule:
           //   - PRIVATE doc (isPrivate !== false): owner OR in `permissions`.

@@ -1,8 +1,18 @@
 import type { Prisma } from '@prisma/client';
-import { transaction } from '../base';
+import { asSystem, transaction } from '../base';
 import { db } from '@/database/client';
 import type { AuthSessionStatus } from '@/services/authSessionService';
 import type { DbTx } from '@/database/db';
+
+
+/**
+ * Auth-session writes run from login, refresh and logout, before any workspace is known, so there is no
+ * request context. Open a system scope around the transaction so its queries are not refused as no-context.
+ */
+function authSessionTransaction<T>(...args: Parameters<typeof transaction<T>>): Promise<T> {
+  const [tables, reason] = args;
+  return asSystem(tables, reason, async () => await transaction<T>(...args));
+}
 
 export interface ReplaceActiveAuthSessionInput {
   orgMemberId: string;
@@ -32,7 +42,7 @@ const noneRevoked = (): RevokedAuthSessions => ({ sessionIds: [], workspaceAcces
  * was superseded.
  */
 export function replaceActiveAuthSessionTx(input: ReplaceActiveAuthSessionInput) {
-  return transaction(
+  return authSessionTransaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
     'login: deleting the device\'s previous active auth session and creating the new one must commit atomically; tx is not ACL-wrapped',
     db,
@@ -69,7 +79,7 @@ export function replaceActiveAuthSessionTx(input: ReplaceActiveAuthSessionInput)
  * revoked session cannot re-enter a workspace.
  */
 export function recordWorkspaceAccessTx(authSessionId: string, workspaceId: string, status: AuthSessionStatus) {
-  return transaction(
+  return authSessionTransaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
     'refresh/switch: stamping the workspace an org-scoped auth session entered; table is unscoped',
     db,
@@ -131,7 +141,7 @@ export function revokeActiveAuthSessionsTx(input: RevokeActiveAuthSessionsInput)
     ...(input.refreshToken ? [{ refreshToken: input.refreshToken }] : []),
     ...(input.orgMemberId && input.deviceKey ? [{ orgMemberId: input.orgMemberId, deviceKey: input.deviceKey }] : []),
   ];
-  return transaction(
+  return authSessionTransaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
     'logout: revoking the device\'s auth session and its workspace access rows must commit atomically; tx is not ACL-wrapped',
     db,
@@ -144,7 +154,7 @@ export function revokeActiveAuthSessionsTx(input: RevokeActiveAuthSessionsInput)
 
 /** Revoke (delete) every active auth session of an org member (password change/reset, deactivation). */
 export function revokeAuthSessionsForOrgMemberTx(orgMemberId: string, activeStatus: AuthSessionStatus) {
-  return transaction(
+  return authSessionTransaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
     'revoke-all: signing an org member out of every device must revoke sessions and access rows atomically; tx is not ACL-wrapped',
     db,
@@ -154,7 +164,7 @@ export function revokeAuthSessionsForOrgMemberTx(orgMemberId: string, activeStat
 
 /** Revoke (delete) one auth session by id if still active (at most one session). */
 export function revokeAuthSessionByIdTx(id: string, activeStatus: AuthSessionStatus) {
-  return transaction(
+  return authSessionTransaction(
     ['AuthSession', 'AuthSessionWorkspaceAccess'],
     'revoke-by-id: revoking a single auth session and its access rows atomically; tx is not ACL-wrapped',
     db,
@@ -167,7 +177,7 @@ export function revokeAuthSessionByIdTx(id: string, activeStatus: AuthSessionSta
  * Returns the number of rows updated: 0 when the session is no longer active or the hash already changed.
  */
 export function rotateAuthSessionTokenTx(id: string, currentRefreshToken: string, nextRefreshToken: string, activeStatus: AuthSessionStatus) {
-  return transaction(
+  return authSessionTransaction(
     ['AuthSession'],
     'sdk-sso refresh: rotating the refresh-token hash is a compare-and-set on the active row; tx is not ACL-wrapped',
     db,

@@ -680,15 +680,11 @@ export class SummarizeController {
 
   /**
    * One SSE event as JSON for the caller of `req`: storage ciphertext in it (the summary's JSON,
-   * sealed) re-encrypted to the caller's transit key (answerForCaller); an error event when the
-   * request names no key to encrypt it to.
+   * sealed) re-encrypted to the caller's transit key (answerForCaller); as stored for a caller
+   * with no key.
    */
   private async eventForCaller(req: Request, event: Record<string, unknown>): Promise<string> {
-    const answer = await answerForCaller(req, event);
-    if (answer.kind === 'no-key') {
-      logger.warn('[Summarize] summary holds stored ciphertext but the request names no transit key; not sent');
-      return JSON.stringify({ type: 'error', error: 'This summary is encrypted for its caller, and the request names no transit key' });
-    }
+    const answer = await answerForCaller(req, event, req.user?.workspaceId);
     return JSON.stringify(answer.body);
   }
 

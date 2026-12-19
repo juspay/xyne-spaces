@@ -1,6 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../core/unreadable-string.js';
+import { derive } from '../../../core/extractors.js';
 
 // ── Public call lobby (/call-lobby): external (guest) participants of a call ──
 //
@@ -116,8 +117,9 @@ export const callLobby = route('/call-lobby', {
     method: 'POST',
     path: '/:externalId/messages',
     params: externalIdParams,
-    // The handler checks message itself (400 `{ error }`).
-    body: z.object({ message: z.unknown().optional() }),
+    // Sealed: the gateway encrypts it for the guest. The handler decides on its facts (400 `{ error }`).
+    body: z.object({ message: unreadableString() }),
+    sourceToDerived: { message: { textIsEmpty: derive.textIsEmpty, rawLength: derive.rawLength } },
     response: callMessage,
     cookies: [guestCookie],
   },

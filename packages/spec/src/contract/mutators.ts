@@ -43,6 +43,7 @@ import {
   SavedConfigVisibility,
   SEVERITY,
   TicketReferenceRelation,
+  TicketPriority,
   TicketStageRequestStatus,
   TicketStatusV2,
   UserResponsibility,
@@ -1351,8 +1352,9 @@ export const mutatorContracts = {
   }),
 
   /**
-   * `content` lists one fact so that "no facts" means empty. The file names sit inside
-   * `attachments`, which a contract cannot mark yet: they stay plaintext.
+   * `content` lists one fact so that "no facts" means empty. Each file name
+   * (`attachments[].originalFilename`) is unreadable: the client cleans it
+   * (`sanitizeAttachmentFilename` in @xyne/shared) before it is encrypted, and the mutator stores it as it is.
    */
   'draft.createAttachments': defineRequestContract({
     sourceToDerived: { content: { textLength: derive.textLength } },
@@ -1361,7 +1363,7 @@ export const mutatorContracts = {
       attachments: z.array(
         z.object({
           attachmentId: z.string(),
-          originalFilename: z.string(),
+          originalFilename: unreadableString(),
           mimetype: z.string(),
           size: z.number(),
           width: z.number().optional(),
@@ -2616,6 +2618,7 @@ export const mutatorContracts = {
       description: z.string().optional(),
       reassignOnUnavailable: z.boolean().optional(),
       maxWorkload: z.number().int().positive().nullable().optional(),
+      capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
       userResponsibilityUpdates: z
         .record(z.string(), z.nativeEnum(UserResponsibility))
         .optional(),

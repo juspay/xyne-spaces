@@ -16,6 +16,7 @@ import { DOMParser } from "@xmldom/xmldom";
 import type { BrowserContext, Page } from "playwright";
 import { SignedXml } from "xml-crypto";
 import { log } from "./log.js";
+import { type PageTrace, safeUrl } from "./pageTrace.js";
 
 /** Sign-in failed; the message says what Google showed or what we refused. */
 export class SsoError extends Error {
@@ -71,14 +72,15 @@ export function isGoogleAcs(url: string): boolean {
 /**
  * Throws unless `request` comes from our Google SSO profile: the ACS must be Google's,
  * and when the profile's entity ID and ACS URL are configured they must match exactly.
+ * The messages name no URL or ID: they are logged, and Security asked to keep the profile's out of logs.
  */
 export function checkRequestIsOurs(request: AuthnRequest, sso: Pick<SsoConfig, "googleEntityId" | "googleAcsUrl">): void {
-  if (!isGoogleAcs(request.acsUrl)) throw new Error(`refusing to sign in to ${request.acsUrl}: not Google`);
+  if (!isGoogleAcs(request.acsUrl)) throw new Error("refusing to sign in: the ACS URL is not Google's");
   if (sso.googleAcsUrl && request.acsUrl !== sso.googleAcsUrl) {
-    throw new Error(`refusing to sign in to ${request.acsUrl}: not our SSO profile's ACS URL`);
+    throw new Error("refusing to sign in: not our SSO profile's ACS URL");
   }
   if (sso.googleEntityId && request.issuer !== sso.googleEntityId) {
-    throw new Error(`refusing a request from ${request.issuer}: not our SSO profile`);
+    throw new Error("refusing the request: not our SSO profile");
   }
 }
 
@@ -253,7 +255,8 @@ export async function installSsoResponder(page: Page, sso: SsoConfig): Promise<(
         const request = parseAuthnRequest(samlRequest, deflated);
         checkRequestIsOurs(request, sso);
         const body = autoPostPage(request.acsUrl, buildSamlResponse(sso, request), relayState);
-        log.info("sso_assertion_issued", { email: sso.email, audience: request.issuer });
+        // Not the audience: the profile's Entity ID stays out of logs (Security's ask).
+        log.info("sso_assertion_issued", { email: sso.email });
         await respond(event.requestId, 200, "text/html; charset=utf-8", body);
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
@@ -292,6 +295,11 @@ async function hasGoogleSession(context: BrowserContext): Promise<boolean> {
  * Signs the bot account in to Google, ending on `continueUrl`. Every step is
  * automatic: Google asks for the email, hands over to the SSO responder, and comes
  * back signed in. Throws SsoError with what went wrong.
+ *
+ * Logs each sign-in screen it sees (`sso_page`: where, the screen's heading and its
+ * buttons, on Google's pages only) and what it does there (`sso_action`), so a stuck
+ * sign-in shows where. `trace` (pageTrace.ts) names the failed load when Chrome ends
+ * on its own error page.
  */
 export async function signInWithSso(
   page: Page,
@@ -299,7 +307,9 @@ export async function signInWithSso(
   continueUrl: string,
   lastSsoError: () => string | null,
   timeoutMs = 60_000,
+  trace: { fields?: Record<string, unknown>; page?: PageTrace } = {},
 ): Promise<void> {
+  const fields = trace.fields ?? {};
   const fail = (message: string): never => {
     throw new SsoError(message);
   };
@@ -310,8 +320,16 @@ export async function signInWithSso(
 
   const deadline = Date.now() + timeoutMs;
   let samlrpPolls = 0;
+  let lastScreen = "";
+  let screen: SignInScreen = { url: safeUrl(page.url()) };
   while (Date.now() < deadline) {
     const url = new URL(page.url());
+    screen = await describeScreen(page, url);
+    const screenKey = JSON.stringify(screen);
+    if (screenKey !== lastScreen) {
+      lastScreen = screenKey;
+      log.info("sso_page", { ...fields, ...screen });
+    }
     if (url.hostname !== "accounts.google.com" && !isSignInUrl(url, sso.signInUrl) && (await hasGoogleSession(page.context()))) {
       log.info("sso_signed_in", { email: sso.email });
       return;
@@ -345,14 +363,62 @@ export async function signInWithSso(
       // The email step: a box to fill, or (with the email already in the URL) just "Next".
       const email = page.locator('input[type="email"]:visible').first();
       const emailVisible = await email.isVisible().catch(() => false);
-      if (emailVisible && (await email.inputValue().catch(() => "")) !== sso.email) await email.fill(sso.email);
+      if (emailVisible && (await email.inputValue().catch(() => "")) !== sso.email) {
+        await email.fill(sso.email);
+        log.info("sso_action", { ...fields, action: "filled_email" });
+      }
       if (emailVisible || url.pathname.includes("/identifier")) {
-        await clickButton(page, NEXT_BUTTON);
-      } else {
-        await clickButton(page, INTERSTITIAL_BUTTON);
+        if (await clickButton(page, NEXT_BUTTON)) log.info("sso_action", { ...fields, action: "clicked_next" });
+      } else if (await clickButton(page, INTERSTITIAL_BUTTON)) {
+        log.info("sso_action", { ...fields, action: "clicked_interstitial" });
       }
     }
     await page.waitForTimeout(1_000).catch(() => undefined);
   }
-  fail(`Google sign-in for ${sso.email} did not finish (stuck on ${new URL(page.url()).origin}${new URL(page.url()).pathname})`);
+  fail(`Google sign-in for ${sso.email} did not finish: ${stuckOn(screen, trace.page?.lastFailure() ?? null)}`);
+}
+
+const DESCRIBE_SCREEN = `(() => {
+  const text = (el) => {
+    const box = el && el.getBoundingClientRect();
+    return box && box.width > 0 && box.height > 0 ? (el.innerText || "").trim() : "";
+  };
+  const buttons = [...document.querySelectorAll('button, [role="button"]')].map(text).filter(Boolean);
+  return { heading: text(document.querySelector("h1")), buttons };
+})()`;
+
+/** What a sign-in screen shows, as logged: on Google's pages, its heading and buttons too. */
+interface SignInScreen {
+  url: string;
+  heading?: string;
+  buttons?: string[];
+}
+
+/**
+ * Google's sign-in screens name what they want in their heading ("Verify it's you",
+ * "Welcome to your new account") and buttons; they show nothing private but the bot's
+ * own account. Other pages (the bot's sign-in page, Meet) are described by URL only.
+ */
+async function describeScreen(page: Page, url: URL): Promise<SignInScreen> {
+  const where = safeUrl(url.toString());
+  if (url.hostname !== "accounts.google.com") return { url: where };
+  // A string, not a function: under tsx a function can arrive in the page with helpers it lacks.
+  const shown = await page
+    .evaluate<{ heading: string; buttons: string[] }>(DESCRIBE_SCREEN)
+    .catch(() => ({ heading: "", buttons: [] as string[] }));
+  return {
+    url: where,
+    heading: shown.heading.replace(/\s+/g, " ").slice(0, 100),
+    buttons: [...new Set(shown.buttons.map((b) => b.replace(/\s+/g, " ").slice(0, 40)))].slice(0, 8),
+  };
+}
+
+/** Where a sign-in that timed out stopped, for its error message. */
+export function stuckOn(screen: SignInScreen, failure: { url: string; error: string } | null): string {
+  if (screen.url.startsWith("chrome-error:")) {
+    return failure
+      ? `Chrome could not load ${failure.url} (${failure.error})`
+      : "stuck on Chrome's error page (no failed load recorded)";
+  }
+  return `stuck on ${screen.url}${screen.heading ? ` ("${screen.heading}")` : ""}`;
 }

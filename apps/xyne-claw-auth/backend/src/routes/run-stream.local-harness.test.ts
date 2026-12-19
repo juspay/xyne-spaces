@@ -34,7 +34,11 @@ vi.mock("../logger.js", () => ({
 
 vi.mock("../middleware/require-auth.js", () => ({
   requireAuth: vi.fn((_req: Request, _res: Response, next: () => void) => next()),
-  requireResultToken: vi.fn(() => (_req: Request, _res: Response, next: () => void) => next()),
+  requireResultToken: vi.fn(() => (req: Request, res: Response, next: () => void) => {
+    res.locals = { resultRun: { sid: (req.body as { sessionId: string }).sessionId, uid: "user-1" } };
+    next();
+  }),
+  resultRun: (res: Response) => res.locals["resultRun"],
 }));
 
 vi.mock("../middleware/agent-acl.js", () => ({
@@ -70,6 +74,8 @@ vi.mock("../repositories/index.js", () => ({
     findByConversation: vi.fn(async () => []),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
+    partialParts: vi.fn(async () => null),
+    isRunPlaceholder: vi.fn(async () => true),
   },
   agentRunRepository: {
     start: vi.fn(async (args: Record<string, unknown>) => {

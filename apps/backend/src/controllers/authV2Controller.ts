@@ -1,5 +1,11 @@
 import { Request, Response } from 'express';
-import { asService, asSystem, inWorkspace } from '@/bypassAcl/base';
+import {
+  getElectronExchangeOrgRoleData,
+  getLastWorkspaceAccessForRefreshData,
+  hasWorkspaceAccessForRefreshData,
+  loginToWorkspaceData,
+  validateRefreshSessionData,
+} from '@/bypassAcl/appCoreServices';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAuthToken';
@@ -618,7 +624,7 @@ export class AuthV2Controller {
     try {
       logger.info(`[${requestId}] Refresh session endpoint called`);
 
-      const session = await asSystem(['AuthSession', 'AuthSessionWorkspaceAccess'], 'refresh-session: find the session by its cookie token, before any org or workspace is known', async () => await authSessionService.validateRefresh(input));
+      const session = await validateRefreshSessionData(input);
       if (!session) {
         logger.warn(`[${requestId}] Refresh rejected: xs cookie missing, unknown, revoked or expired`);
         throw new ContractError(401, {
@@ -633,7 +639,7 @@ export class AuthV2Controller {
       const lastWorkspaceCookie = input.cookies?.[LAST_WORKSPACE_COOKIE];
       let workspaceId: string | null = null;
       if (typeof lastWorkspaceCookie === 'string' && lastWorkspaceCookie) {
-        if (await asService(['AuthSessionWorkspaceAccess'], "refresh-session: does this session have access to the cookie's last workspace", 'refresh-session', lastWorkspaceCookie, async () => await authSessionService.hasWorkspaceAccess(session.id, lastWorkspaceCookie))) {
+        if (await hasWorkspaceAccessForRefreshData(session.id, lastWorkspaceCookie)) {
           workspaceId = lastWorkspaceCookie;
         } else {
           logger.warn(`[${requestId}] Ignoring xyne_last_workspace: session never entered that workspace`, {
@@ -642,7 +648,7 @@ export class AuthV2Controller {
           });
         }
       }
-      workspaceId ??= (await asSystem(['AuthSessionWorkspaceAccess'], "refresh-session: the session's most recently used workspace, across its workspaces", async () => await authSessionService.lastWorkspaceAccess(session.id)))?.workspaceId ?? null;
+      workspaceId ??= (await getLastWorkspaceAccessForRefreshData(session.id))?.workspaceId ?? null;
       if (!workspaceId) {
         logger.warn(`[${requestId}] Refresh rejected: no workspace to refresh for`, { authSessionId: session.id });
         throw new ContractError(401, {
@@ -951,7 +957,7 @@ export class AuthV2Controller {
           await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
           const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
           const workspace = await getWorkspaceLandingChannelData(workspaceId);
-          const orgRole = (await inWorkspace(['OrgMember'], "electron exchange: the user's org role, in the workspace being logged into", { userId: workspaceUser.id, workspaceId }, async () => await this.userService.getOrgRole(workspaceUser.orgMemberId))) ?? '';
+          const orgRole = (await getElectronExchangeOrgRoleData(workspaceUser.id, workspaceId, workspaceUser.orgMemberId)) ?? '';
 
           logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
@@ -1535,63 +1541,25 @@ export class AuthV2Controller {
 
       // The workspace is chosen (workspaceId from the request): everything from here runs inside
       // that workspace's scope.
-      const { workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace } = await asService(
-        ['User', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
-        'login-workspace: create or load the member\'s user in the chosen workspace and issue the session',
-        'login-workspace',
+      const loginResult = await loginToWorkspaceData({
+        req: input,
+        res: reply,
         workspaceId,
-        async () => {
-          // Create workspace-scoped user (or get existing)
-          const { user: workspaceUser, isNewUser } = await this.userService.createOrGetWorkspaceUser({
-            providerUserId: (oauthUserData.providerUserId || oauthUserData.googleId)!,
-            email: oauthUserData.email,
-            name: oauthUserData.name,
-            picture: oauthUserData.picture,
-            workspaceId,
-            authProvider: provider,
-          });
-
-          // Check if user is inactive or has left the workspace
-          if (workspaceUser.status === UserStatus.INACTIVE || workspaceUser.leftAt !== null) {
-            logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, provider=${provider}, workspaceId=${workspaceId}, reason=user_inactive)`);
-            throw new ContractError(403, {
-              error: 'User inactive',
-              message: 'Your account has been deactivated or you have left this workspace'
-            });
-          }
-
-          // Ensure user presence for workspace-scoped user
-          await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
-          const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
-
-          const workspace = await getWorkspaceLandingChannelData(workspaceId);
-
-          // Auth session (xs) + JWT cookies; supersedes any session the callback auto-login issued.
-          const login = await completeLogin(input, reply, {
-            user: { ...workspaceUser, workspaceId },
-            loginMethod: isAutoLogin ? 'AUTO_LOGIN' : (provider as AuthProvider),
-            providerTokens: {
-              refreshToken: pendingRefreshToken,
-              accessToken: pendingAccessToken,
-              accessTokenExpiry: pendingAccessTokenExpiry,
-            },
-          });
-
-          const isProduction = config.env === 'production';
-          setOnboardingCookie(reply, isNewUser, {
-            secure: isProduction,
-            sameSite: 'strict' as const,
-          });
-          if (isNewUser) {
-            logger.info(`[LOGIN-WORKSPACE] Set is_new_user cookie for new user: ${workspaceUser.email}`);
-          }
-
-          const orgRole = workspaceUser.orgMemberId
-            ? (await this.userService.getOrgRole(workspaceUser.orgMemberId)) ?? ''
-            : '';
-          return { workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace };
-        },
-      );
+        platform,
+        provider,
+        isAutoLogin,
+        oauthUserData,
+        pendingRefreshToken,
+        pendingAccessToken,
+        pendingAccessTokenExpiry,
+      });
+      if (loginResult.kind === 'inactive') {
+        throw new ContractError(403, {
+          error: 'User inactive',
+          message: 'Your account has been deactivated or you have left this workspace'
+        });
+      }
+      const { workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace } = loginResult;
 
       // Clear pending auth cookie and return success
       if (pendingTokenKey) {
@@ -2042,9 +2010,10 @@ export class AuthV2Controller {
 
   /**
    * Create a new workspace in an existing org via authenticated session.
+   * Off unless ENABLE_ORG_CREATION=true, like create-org.
    * POST /api/auth/create-workspace
    */
-  createWorkspaceAuth = controller(api.auth.createWorkspace, { checks: { canCreate: canCreateWorkspace } }, async (input, reply) => {
+  createWorkspaceAuth = controller(api.auth.createWorkspace, { checks: { enabled: orgCreationEnabled(), canCreate: canCreateWorkspace } }, async (input, reply) => {
     try {
       const { workspaceName, workspaceType } = input.body as {
         workspaceName?: string;

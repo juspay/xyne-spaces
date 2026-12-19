@@ -8,6 +8,7 @@ import { Schema, UserStatus } from '@xyne/shared'
 import { BaseACL } from '../core/base-acl';
 import { zql } from '../../queries';
 import { hasGuestTicketAccess } from '../core/guest-access';
+import { getUserGroupInWorkspaceOrThrow } from './user-groups-acl';
 import type { AnyTransaction } from '../../unreadableTransaction';
 
 /**
@@ -103,6 +104,9 @@ export class TicketACl extends BaseACL<'tickets'> {
 
         if (ticket.isArchived) {
             throw new MutationACLError('Ticket update failed: cannot update archived ticket', 'tickets');
+        }
+        if (args.userGroupId && args.userGroupId !== ticket.userGroupId) {
+            await getUserGroupInWorkspaceOrThrow(args.userGroupId, this.ctx.workspaceId, tx);
         }
         if (this.ctx.role === 'GUEST') return;
 
