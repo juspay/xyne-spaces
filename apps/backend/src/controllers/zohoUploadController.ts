@@ -16,7 +16,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import axios from 'axios';
 import FormData from 'form-data';
 import multer from 'multer';
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { AttachmentEntityType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
@@ -78,7 +78,7 @@ const emailAttachmentUpload: RequestHandler = (req, res, next) =>
 
 interface UploadContext {
   files: Express.Multer.File[];
-  externalSource: ExternalSource;
+  externalSource: DbExternalSource;
   conversationId?: string;
   channelId: string;
   userId: string;

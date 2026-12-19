@@ -2,7 +2,7 @@
  * Base class for flow orchestration
  * Optional preprocessing (API calls, data enrichment)
  */
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { type IngestionOptions, TestPayloadResult } from './types';
 
 export abstract class BaseFlow {
@@ -17,7 +17,7 @@ export abstract class BaseFlow {
    */
   async preprocess?(
     rawPayload: any,
-    _source?: ExternalSource,
+    _source?: DbExternalSource,
     _options?: IngestionOptions,
   ): Promise<any> {
     return rawPayload; // Default: no preprocessing

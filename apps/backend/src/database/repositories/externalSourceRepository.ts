@@ -8,7 +8,7 @@ import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { buildChannelAppSourceName, resolveAppDeskInstalledAppId } from '@/integrations/core/deskSources';
 import { encrypt, decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 
 export type CalendarProvider = 'GOOGLE' | 'MICROSOFT';
@@ -299,7 +299,7 @@ export class ExternalSourceRepository {
 
     if (!match.externalIdentifier) {
       logger.info(
-        `[ExternalSource] Backfilling externalIdentifier on legacy app-desk source ${match.id}`,
+        `[DbExternalSource] Backfilling externalIdentifier on legacy app-desk source ${match.id}`,
         { channelId, installedAppId },
       );
       return await this.db.externalSource.update({
@@ -324,7 +324,7 @@ export class ExternalSourceRepository {
     installedAppId: string;
     workspaceId: string;
     displayName: string;
-  }): Promise<{ source: ExternalSource; outcome: 'created' | 'reactivated' | 'already-connected' }> {
+  }): Promise<{ source: DbExternalSource; outcome: 'created' | 'reactivated' | 'already-connected' }> {
     const { channelId, installedAppId, workspaceId, displayName } = params;
 
     const existing = await this.findChannelAppSource(channelId, installedAppId);
@@ -426,7 +426,7 @@ export class ExternalSourceRepository {
   async findCalendarSourceByOwner(
     ownerUserId: string,
     provider: CalendarProvider,
-  ): Promise<ExternalSource | null> {
+  ): Promise<DbExternalSource | null> {
     return this.db.externalSource.findFirst({
       where: {
         sourceType: getCalendarSourceType(provider),
@@ -438,7 +438,7 @@ export class ExternalSourceRepository {
 
   async findCalendarSourceByExternalIdentifier(
     externalIdentifier: string,
-  ): Promise<ExternalSource | null> {
+  ): Promise<DbExternalSource | null> {
     return this.db.externalSource.findFirst({
       where: {
         externalIdentifier,
@@ -457,7 +457,7 @@ export class ExternalSourceRepository {
     refreshToken: string;
     accessToken?: string;
     accessTokenExpiry?: Date;
-  }): Promise<ExternalSource> {
+  }): Promise<DbExternalSource> {
     const sourceType = getCalendarSourceType('GOOGLE');
     const existing = await this.findCalendarSourceByOwner(params.ownerUserId, 'GOOGLE');
     const existingCreds = existing
@@ -506,7 +506,7 @@ export class ExternalSourceRepository {
     refreshToken: string;
     accessToken?: string;
     accessTokenExpiry?: Date;
-  }): Promise<ExternalSource> {
+  }): Promise<DbExternalSource> {
     const sourceType = getCalendarSourceType('MICROSOFT');
     const existing = await this.findCalendarSourceByOwner(params.ownerUserId, 'MICROSOFT');
     const existingCreds = existing
@@ -647,8 +647,8 @@ export class ExternalSourceRepository {
   async findExpiringCalendarSources(
     beforeDate: Date,
     provider: CalendarProvider,
-  ): Promise<ExternalSource[]> {
-    const expiring: ExternalSource[] = [];
+  ): Promise<DbExternalSource[]> {
+    const expiring: DbExternalSource[] = [];
     let cursor: string | undefined;
 
     while (true) {

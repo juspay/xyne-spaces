@@ -3,7 +3,7 @@
  * Fetches full email data from Gmail API using Pub/Sub historyId.
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '../../core/baseFlow';
 import { logger } from '../../../utils/logger';
 import { GoogleService, getHttpStatus } from '@/services/googleService';
@@ -19,7 +19,7 @@ const TAG = '[GoogleFlow]';
 const externalMessageRepo = new ExternalMessageRepository();
 
 export class GoogleFlow extends BaseFlow {
-  async preprocess(rawPayload: any, source?: ExternalSource): Promise<any> {
+  async preprocess(rawPayload: any, source?: DbExternalSource): Promise<any> {
     try {
       // A watch from before the switch to poll can publish for up to 7 days; the poller owns the cursor.
       if (config.google.pubsubDeliveryMode === 'poll') {
