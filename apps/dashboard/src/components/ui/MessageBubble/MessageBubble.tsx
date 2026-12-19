@@ -297,7 +297,9 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
       )}
 
       {isExpanded && activeAttachments.length > 0 && (
-        <div className={`flex flex-col gap-2 ${showHeader && !startsWithMedia ? 'mt-2' : ''}`}>
+        <div
+          className={`flex flex-col gap-2 ${showHeader && (!startsWithMedia || !isMobile) ? 'mt-2' : ''}`}
+        >
           {/* Videos first - each in separate row */}
           {videoAttachments.map(attachment => (
             <div key={attachment.id} className='flex items-center gap-2 py-2 text-sm'>
@@ -316,12 +318,12 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
           {/* Images - use MessageAttachment with grid layout */}
           {imageAttachments.length > 0 && (
             <div
-              className={`flex gap-3 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
+              className={`flex ${isMobile ? 'gap-3 overflow-x-auto flex-nowrap no-scrollbar' : 'gap-2 flex-wrap'}`}
             >
               {imageAttachments.map(attachment => (
                 <div
                   key={attachment.id}
-                  className={`flex items-center gap-2 py-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
+                  className={`flex items-center gap-2 text-sm ${isMobile ? 'shrink-0 py-2' : ''}`}
                 >
                   <MessageAttachment
                     attachment={attachment}

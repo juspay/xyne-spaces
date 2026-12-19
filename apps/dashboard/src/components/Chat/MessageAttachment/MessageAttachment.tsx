@@ -53,6 +53,7 @@ import { DownloadButton } from './DownloadButton';
 import { DeleteButton } from './DeleteButton';
 import { InlineCsvFile } from './InlineCsvFile';
 import { isCsvFile } from './csvPreview';
+import { getImageTileSize } from './imageTileSize';
 
 import { CopyCopied, CopyDefault } from '@xyne/icons';
 import { useClipboard } from '../../../hooks/useClipboard';
@@ -154,6 +155,31 @@ const Preview: React.FC<{
   }, [imageBlob, onImageBlobChange]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<boolean>(false);
+  const { isMobile } = usePlatform();
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const usesImageTile = isImage && !isMobile && !isInGrid && !fullSize && !compact;
+  const imageTile = useMemo(
+    () =>
+      usesImageTile
+        ? getImageTileSize(
+            width ?? naturalSize?.width,
+            height ?? naturalSize?.height,
+            Boolean(isInMultiImageGroup),
+          )
+        : null,
+    [usesImageTile, width, height, naturalSize, isInMultiImageGroup],
+  );
+  const imageTileStyle: React.CSSProperties | undefined = imageTile
+    ? imageTile.crop
+      ? { width: imageTile.width, height: imageTile.height }
+      : {
+          width: imageTile.width,
+          maxWidth: '100%',
+          height: 'auto',
+          aspectRatio: `${imageTile.width} / ${imageTile.height}`,
+        }
+    : undefined;
+  const missingImageTile = usesImageTile ? getImageTileSize(width, height, true) : null;
 
   // Calculate dimensions from stored width/height or fallback to calculated
   const fixedHeight = isInGrid ? 350 : compact ? 64 : 256;
@@ -251,8 +277,6 @@ const Preview: React.FC<{
     calculatedWidth,
   ]);
 
-  const { isMobile } = usePlatform();
-
   if (isLoading) {
     return (
       <div
@@ -263,16 +287,18 @@ const Preview: React.FC<{
         style={
           isInGrid || fullSize
             ? undefined
-            : imageWidth
-              ? {
-                  height: actualDisplayHeight,
-                  width: `${imageWidth}px`,
-                  minWidth: `${imageWidth}px`,
-                }
-              : {
-                  width: '100%',
-                  minWidth: '256px',
-                }
+            : imageTileStyle
+              ? imageTileStyle
+              : imageWidth
+                ? {
+                    height: actualDisplayHeight,
+                    width: `${imageWidth}px`,
+                    minWidth: `${imageWidth}px`,
+                  }
+                : {
+                    width: '100%',
+                    minWidth: '256px',
+                  }
         }
       />
     );
@@ -304,9 +330,12 @@ const Preview: React.FC<{
         <div
           className={cn(
             'h-full w-full bg-muted flex flex-col items-center justify-center gap-2 p-4',
-            !isMobile && 'min-w-64 min-h-[256px]',
+            !isMobile && !missingImageTile && 'min-w-64 min-h-[256px]',
             fullSize && 'min-h-[256px]',
           )}
+          {...(missingImageTile && {
+            style: { width: missingImageTile.width, height: missingImageTile.height },
+          })}
         >
           {isVideo ? (
             <>
@@ -393,6 +422,26 @@ const Preview: React.FC<{
             />
           </div>
         </div>
+      );
+    }
+
+    if (isImage && usesImageTile) {
+      return (
+        <img
+          src={imageBlobUrl}
+          alt={fileName}
+          className='block'
+          loading='lazy'
+          style={imageTileStyle && { ...imageTileStyle, objectFit: 'cover' }}
+          onLoad={event => {
+            if (width && height) return;
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setNaturalSize({ width: naturalWidth, height: naturalHeight });
+            }
+          }}
+          onError={() => setError(true)}
+        />
       );
     }
 
@@ -1332,6 +1381,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
   const isImage =
     isImageFile(attachment.mimetype) ||
     isHeicAttachment(attachment.mimetype, attachment.originalFilename);
+  const isDesktopImageTile = isImage && !compact && !isInGrid && !fullSize && !isMobile;
 
   const handleCardClick = (): void => {
     const fallback: AttachmentRef = {
@@ -1456,7 +1506,8 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
     <>
       <div
         className={cn(
-          'message-attachment group/attachment relative flex flex-col bg-card border border-border rounded-lg overflow-hidden hover:shadow-md transition duration-200 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:ring-offset-2',
+          'message-attachment group/attachment relative flex flex-col rounded-lg overflow-hidden hover:shadow-md transition duration-200 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:ring-offset-2',
+          isDesktopImageTile ? 'w-fit' : 'bg-card border border-border',
           compact
             ? 'w-16 h-16 '
             : isInGrid
@@ -1464,9 +1515,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
               : isMobile
                 ? 'h-full '
                 : isImage
-                  ? isInMultiImageGroup
-                    ? 'w-fit h-64'
-                    : 'w-fit'
+                  ? undefined
                   : 'w-fit h-64',
         )}
         onClick={handleCardClick}
@@ -1517,7 +1566,12 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
         </div>
 
         {/* Hover overlay for better UX feedback */}
-        <div className='absolute inset-0 bg-black/0 group-hover/attachment:bg-black/5 transition duration-200 pointer-events-none' />
+        <div
+          className={cn(
+            'absolute inset-0 bg-black/0 group-hover/attachment:bg-black/5 transition duration-200 pointer-events-none',
+            isDesktopImageTile && 'rounded-lg ring-1 ring-inset ring-foreground/15',
+          )}
+        />
       </div>
     </>
   );
