@@ -2,7 +2,7 @@
  * The shared read-only sandboxes: which one holds a repository, where its folders are, what the
  * agent is told, and how a run waits for a repository to be cloned there.
  *
- * There is one shared sandbox per shared-sandbox profile (SHARED_SANDBOX_PROFILE_KEYS): one for
+ * Each Claw org has one shared sandbox per shared-sandbox profile (SHARED_SANDBOX_PROFILE_KEYS): one for
  * private repositories ("sbx-git") and one for public ones ("sbx-git-public"). A sandbox's signed
  * repo list is all private or all public, so the two can never be one sandbox. Each is described
  * by its PROFILE and by nothing else:
@@ -69,8 +69,6 @@ export interface SharedSandbox {
   readonly profileKey: string;
   /** The template the claim is made on: the profile's own. */
   readonly template: string;
-  /** The key the one shared session is kept under. */
-  readonly sessionKey: string;
   readonly repos: readonly SharedSandboxRepo[];
   readonly cloneTimeoutMs: number | undefined;
 }
@@ -78,9 +76,9 @@ export interface SharedSandbox {
 // a name that is safe as a folder name and as a file name of a ready mark
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** The key the one shared session of a shared sandbox is kept under ("sbx-git:shared" for the private one). */
-export function sharedSandboxSessionKey(profileKey: string): string {
-  return `${profileKey}:shared`;
+/** The key one Claw org's shared session of a shared sandbox is kept under ("sbx-git:shared:<org id>" for the private one). */
+export function sharedSandboxSessionKey(profileKey: string, clawOrg: string): string {
+  return `${profileKey}:shared:${clawOrg}`;
 }
 
 /**
@@ -98,7 +96,7 @@ export function sharedSandboxes(configs: Readonly<Record<string, SharedSandboxPr
       if (!SAFE_NAME.test(entry.name)) continue;
       repos.push({ name: entry.name, workDir: entry.workDir, repo: normalizeRepoUrl(entry.url) });
     }
-    found.push({ profileKey, template: profile.template, sessionKey: sharedSandboxSessionKey(profileKey), repos, cloneTimeoutMs: profile.cloneTimeoutMs });
+    found.push({ profileKey, template: profile.template, repos, cloneTimeoutMs: profile.cloneTimeoutMs });
   }
   return found;
 }

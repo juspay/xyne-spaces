@@ -1,16 +1,16 @@
 /**
  * Local stand-ins for the services a sandbox creation talks to: the
- * Kubernetes custom-objects API (claims and sandboxes), the sandbox router
- * (commands and jobs), and the git-scope signer (signs real lists with a test
- * key using the library's signGitScope).
+ * Kubernetes custom-objects API (claims and sandboxes; a claim can't be changed,
+ * as in the runtime's role), the sandbox router (commands and jobs), claw-auth's
+ * claim check (yes or a refusal), and a TEST ONLY stand-in for the data
+ * plane's seal-for-claim (base64 of plain JSON, as the real one; but with no signature).
  */
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { signGitScope, type GitScopeRepo } from "../../../git-scope/token.js";
+import type { GitScopeRepo } from "../../../git-scope/token.js";
 
 async function listen(server: Server): Promise<string> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -44,6 +44,8 @@ export interface FakeK8s {
   /** Raw bodies of SandboxClaim creates, in order. */
   claimBodies: string[];
   claims(): ClaimBody[];
+  /** Every attempt to change a claim (patch or update), all refused. The runtime makes none. */
+  changes: { name: string | undefined; method: string }[];
   /** Writes a kubeconfig for this server and points KUBECONFIG at it. */
   useAsKubeconfig(): void;
   /** Keep serving but let the process exit. */
@@ -54,6 +56,7 @@ export interface FakeK8s {
 export async function startFakeK8s(): Promise<FakeK8s> {
   const claimBodies: string[] = [];
   const stored = new Map<string, unknown>();
+  const changes: FakeK8s["changes"] = [];
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -67,6 +70,11 @@ export async function startFakeK8s(): Promise<FakeK8s> {
       const body = JSON.parse(raw) as ClaimBody;
       stored.set(body.metadata.name, body);
       return send(201, body);
+    }
+    if (claim && (req.method === "PATCH" || req.method === "PUT")) {
+      // as the runtime's role has it: no patch, no update
+      changes.push({ name: claim[2], method: req.method });
+      return send(403, { kind: "Status", code: 403, reason: "Forbidden" });
     }
     if (claim && req.method === "GET" && claim[2]) {
       const body = stored.get(claim[2]);
@@ -88,6 +96,7 @@ export async function startFakeK8s(): Promise<FakeK8s> {
     url,
     claimBodies,
     claims: () => claimBodies.map((raw) => JSON.parse(raw) as ClaimBody),
+    changes,
     useAsKubeconfig() {
       const dir = mkdtempSync(join(tmpdir(), "fake-kube-"));
       const file = join(dir, "config");
@@ -216,7 +225,7 @@ export async function startFakeRouter(): Promise<FakeRouter> {
   return router;
 }
 
-// ── Signer ───────────────────────────────────────────────────────────────────
+// ── claw-auth's claim check, and the data plane's seal-for-claim ───────────────
 
 export interface SignRequestSeen {
   profile: string;
@@ -226,33 +235,73 @@ export interface SignRequestSeen {
   endTime: number;
 }
 
+/**
+ * What the TEST ONLY stand-in returns, base64 of this JSON, for a test to read which list the data plane was asked
+ * for. The vault's own has its signature and its times too, and the git gateway takes no list without them.
+ */
+export interface StandInBundle {
+  ns: string;
+  claim: string;
+  tpl: string;
+  profile: string;
+  exp: number;
+  repos: GitScopeRepo[];
+}
+
 export interface FakeSigner {
   url: string;
-  kid: string;
-  publicKeyPem: string;
   requests: SignRequestSeen[];
   /** Per request: the session id in the path and the two auth headers, as received. */
   calls: { sessionId: string; authorization: string | undefined; serviceAssertion: string | undefined }[];
-  /** "sign" signs the request; "other-claim" signs a list for a different claim; a number answers with that HTTP status. */
-  mode: "sign" | "other-claim" | number;
+  /**
+   * claw-auth's answer. "allow": { allowed: true }; "with-list": a yes that also carries a list (claw-auth sends
+   * none: refused); a number: that HTTP status.
+   */
+  mode: "allow" | "with-list" | number;
   /** claw-auth serves more than the signer on this address: any other request goes here. Return true when answered. */
   otherRoute: ((req: IncomingMessage, body: string, res: ServerResponse) => boolean) | null;
+  /** The repos the vault stand-in reads for each profile (the real vault: its own copy for a built-in, else the row). */
   reposFor: Record<string, GitScopeRepo[]>;
+  /** The data plane stand-in: the seal-for-claim bodies it got, in order. */
+  seals: SealForClaimBodySeen[];
+  /** "seal": answers a stand-in bundle; "refuse": rejects as a refused call; "garbage": answers something unusable. */
+  sealMode: "seal" | "refuse" | "garbage";
+  /** The context's sealForClaim: the data plane stand-in. */
+  sealForClaim: (body: SealForClaimBodySeen) => Promise<unknown>;
   close(): Promise<void>;
 }
 
+export interface SealForClaimBodySeen {
+  profileKey: string;
+  ns: string;
+  claim: string;
+  tpl: string;
+  exp: number;
+}
+
+/** Reads a claim's sealed-bundle annotation made by the stand-in; undefined when the claim has none. */
+export function standInBundleOf(annotation: string | undefined): StandInBundle | undefined {
+  return annotation === undefined ? undefined : (JSON.parse(Buffer.from(annotation, "base64").toString("utf8")) as StandInBundle);
+}
+
 export async function startFakeSigner(): Promise<FakeSigner> {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const signer: FakeSigner = {
     url: "",
-    kid: "test-signer-1",
-    publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
     requests: [],
     calls: [],
-    mode: "sign",
+    mode: "allow",
     otherRoute: null,
     reposFor: {},
+    seals: [],
+    sealMode: "seal",
+    sealForClaim: async (body) => {
+      signer.seals.push(structuredClone(body));
+      if (signer.sealMode === "refuse") throw new Error("data plane /v1/sandbox/seal-for-claim: 403 workspace-mismatch: the run's workspace (ws) must be the profile's");
+      if (signer.sealMode === "garbage") return { sealed: "not base64!" };
+      // the vault reads every profile's repos itself; the stand-in from reposFor
+      const bundle: StandInBundle = { ns: body.ns, claim: body.claim, tpl: body.tpl, profile: body.profileKey, exp: body.exp, repos: signer.reposFor[body.profileKey] ?? [] };
+      return { sealed: Buffer.from(JSON.stringify(bundle), "utf8").toString("base64") };
+    },
     close: async () => undefined,
   };
   const server = createServer(async (req, res) => {
@@ -272,22 +321,8 @@ export async function startFakeSigner(): Promise<FakeSigner> {
       res.writeHead(signer.mode, { "content-type": "application/json" });
       return res.end(JSON.stringify({ success: false, error: "refused by the fake signer" }));
     }
-    const token = signGitScope(
-      {
-        v: 1,
-        claim: signer.mode === "other-claim" ? "kata-claim-00000000" : body.claimName,
-        ns: body.namespace,
-        tpl: body.template,
-        profile: body.profile,
-        iat: Math.floor(Date.now() / 1000),
-        exp: body.endTime,
-        repos: signer.reposFor[body.profile] ?? [],
-      },
-      privatePem,
-      signer.kid,
-    );
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ token }));
+    res.end(JSON.stringify(signer.mode === "with-list" ? { allowed: true, list: signer.reposFor[body.profile] ?? [] } : { allowed: true }));
   });
   signer.url = await listen(server);
   signer.close = () => close(server);

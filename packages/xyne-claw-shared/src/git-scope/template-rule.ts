@@ -27,7 +27,7 @@ export const NO_CODE_TEMPLATES: readonly string[] = [
  * rotation list is kept by hand, so a copy missing from it must not look like
  * another template.
  */
-function isTemplateOrCopy(template: string, base: string): boolean {
+export function isTemplateOrCopy(template: string, base: string): boolean {
   if (isSameTemplateFamily(template, base)) return true;
   return template.length === base.length + 2 && template.startsWith(`${base}-`) && /^[a-z]$/.test(template.slice(-1));
 }

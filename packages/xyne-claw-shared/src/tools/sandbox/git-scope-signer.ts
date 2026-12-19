@@ -3,29 +3,37 @@
  * Human explanation of this file :
  *
  * a sandbox has no git keys. all its git traffic goes through git-gateway, and
- * git-gateway only lets it fetch/push the repos on the sandbox's signed list.
- * this file gets that signed list for one sandbox, before the sandbox is created.
+ * git-gateway only lets it fetch/push the repos in the claim's signed bundle.
+ * this file gets that bundle for one sandbox, before its claim is created.
  *
- * gitScopeSignerUrl -> builds the claw-auth address to ask for the list
- * checkGitScopeToken -> looks inside the token claw-auth sent back and makes sure
- *                       it is well-formed and made for this exact sandbox claim
- * requestGitScope -> calls claw-auth, checks the answer, returns the token
- * gitScopeForProfile -> wraps requestGitScope in the shape kata-sdk's createSession
- *                       expects (its `gitScope` option), for one profile
+ * kata-sdk fixes the claim's name, namespace, template and end time and gives them to us. Then two calls, in this order:
+ *   1. claw-auth (gitScopeSignerUrl): may this run have a sandbox of this profile, for
+ *      this template? It answers yes ({ allowed: true }) or refuses. It sends no list and
+ *      signs nothing.
+ *   2. the data plane (sealForClaim, with the run's proof): the vault reads the profile's
+ *      repos itself (a built-in's from its own copy, any other from the profile's row)
+ *      and signs the list for this one claim, by name. The runtime sends no list.
+ *      It gets base64 of the signed list, and kata-sdk creates the claim with it, as it is, as
+ *      the annotation xyne.ai/sealed-credentials. There are no keys in it: only the repo
+ *      list. It is signed, not encrypted ("sealed" in the names is from before): who reads
+ *      it learns repository names, and who changes or copies it gets a refusal.
  *
- * Why this is required : the token is put on the SandboxClaim as the annotation
- * xyne.ai/git-scope in the same create call, and git-gateway reads the list from
- * there. if claw-auth cannot give a good token, requestGitScope throws and the
- * sandbox for that profile is not created at all.
+ * gitScopeSignerUrl      -> the claw-auth address to ask
+ * checkGitScopeAnswer    -> checks claw-auth's answer: exactly { allowed: true }
+ * checkSealedBundle      -> checks the data plane's answer: non-empty base64, at most 64 KiB
+ * requestSealedBundle    -> both calls; returns the signed bundle, or throws
+ * sealedBundleForProfile -> requestSealedBundle in the shape kata-sdk's createSession
+ *                           expects (its `sealedBundle` option), for one profile
  *
- * one list per sandbox: the runtime may only create and delete claims (rbac.yaml),
- * so the list on a claim cannot be swapped later.
+ * Why this is required : if either call fails, or answers anything unexpected, requestSealedBundle
+ * throws and kata-sdk creates no claim. A claim is created once, with its bundle on it, and the
+ * runtime can't change it after that (its role has no update or patch). Nothing the sandbox cluster
+ * answers is ever sent back to be signed: every value in the request is the runtime's own.
  *
  * the shared read-only sandboxes' profile keys live in shared-profile-keys.ts.
  */
 
 import type { GitScopeClaim } from "@xyne/kata-sdk";
-import { readUnverifiedGitScope } from "../../git-scope/token.js";
 
 /** The claw-auth route, for one run session. */
 
@@ -33,7 +41,7 @@ export function gitScopeSignerUrl(authUrl: string, runSessionId: string): string
   // drop trailing slashes from the base url, and escape the session id so it is safe inside the path
   return `${authUrl.trim().replace(/\/+$/, "")}/claw/api/v1/sessions/${encodeURIComponent(runSessionId)}/git-scope`;
 }
-const SIGNER_TIMEOUT_MS = 10_000;
+const CALL_TIMEOUT_MS = 10_000;
 const LOOKS_STALE_RE = /not found|could not connect|HTTP request failed|ECONN|socket hang up/i;
 
 export interface GitScopeSignRequest {
@@ -45,11 +53,20 @@ export interface GitScopeSignRequest {
   endTime: number;
 }
 
-export interface GitScopeSignResponse {
-  token: string;
+/** The data plane's sandbox/seal-for-claim body (contract v9): no list for any profile; the vault reads the repos. */
+export interface SealForClaimBody {
+  profileKey: string;
+  ns: string;
+  claim: string;
+  tpl: string;
+  exp: number;
 }
 
-/** Sandbox creation for a profile stops with this; the message always names the signer. */
+/** Base64 and small: the vault's bundle is at most 32 KiB before base64; the gateway refuses more than 64 KiB. */
+const SEALED_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+export const SEALED_BUNDLE_MAX_LENGTH = 64 * 1024;
+
+/** Sandbox creation for a profile stops with this; the message always names who failed. */
 export class GitScopeSignerError extends Error {
   constructor(message: string) {
     super(message);
@@ -61,46 +78,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Check a token from the signer without its key: well-formed (readUnverifiedGitScope, the
- * same rules the gateway applies) and made for exactly this request. Returns the problem, or
- * null when the token is acceptable. Never repeats a token value. The end time is claw-auth's
- * to set and the gateway's to enforce, so it is not compared with ours.
- */
-export function checkGitScopeToken(token: unknown, expected: GitScopeSignRequest): string | null {
-  const read = readUnverifiedGitScope(token);
-  if (!read.ok) return read.problem;
-  // the token must be for this exact claim: same claim name, namespace, template and profile
-  const { payload } = read;
-  if (payload.claim !== expected.claimName) return "token is for another claim";
-  if (payload.ns !== expected.namespace) return "token is for another namespace";
-  if (payload.tpl !== expected.template) return "token is for another template";
-  if (payload.profile !== expected.profile) return "token is for another profile";
+/** claw-auth's yes, exactly `{ allowed: true }`. Returns the problem, or null when it is acceptable. Never repeats a value. */
+export function checkGitScopeAnswer(body: unknown): string | null {
+  if (!isRecord(body) || body["allowed"] !== true) return "no yes (allowed: true)";
+  if (Object.keys(body).length !== 1) return "members other than allowed";
   return null;
 }
 
-/** How the runtime reaches claw-auth; the same pieces the SDLC repository access call uses. */
+/** The data plane's answer, `{ sealed }`. Returns the problem, or null when it is acceptable. Never repeats the value. */
+export function checkSealedBundle(body: unknown): string | null {
+  if (!isRecord(body)) return "no answer";
+  const sealed = body["sealed"];
+  if (typeof sealed !== "string" || sealed.length === 0) return "no sealed bundle";
+  if (sealed.length > SEALED_BUNDLE_MAX_LENGTH) return "the sealed bundle is too large";
+  if (!SEALED_RE.test(sealed)) return "the sealed bundle is not base64";
+  return null;
+}
+
+/** How the runtime reaches claw-auth (the SDLC repository access call's pieces) and the data plane (the run's proof). */
 export interface GitScopeSignerTransport {
   authUrl: string | undefined;
   /** Signs the call as the runtime (never a key). */
   serviceAuth?: ((method: string, url: string) => Record<string, string>) | undefined;
   runSessionId: string | undefined;
   sessionToken: string | undefined;
+  /**
+   * The data plane's sandbox/seal-for-claim for this run, with its proof: resolves with the reply's JSON, rejects when
+   * the data plane refuses or can't be reached. The runtime provides it; tools never see a key.
+   */
+  sealForClaim?: ((body: SealForClaimBody) => Promise<unknown>) | undefined;
 }
 
-export interface RequestGitScopeOptions {
+export interface RequestSealedBundleOptions {
   transport: GitScopeSignerTransport;
+  /** What claw-auth is asked about. */
   request: GitScopeSignRequest;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
 
-/** Ask claw-auth for one claim's list and check it. Throws GitScopeSignerError on any failure. */
-export async function requestGitScope(options: RequestGitScopeOptions): Promise<string> {
-  // every failure becomes the same kind of error, naming claw-auth and the profile
+/** The first 200 characters of a refusal, dropped when it reads like a dead sandbox to the setup fallback. */
+function reasonText(text: string): string {
+  const cut = text.slice(0, 200);
+  return cut && !LOOKS_STALE_RE.test(cut) ? `: ${cut}` : "";
+}
+
+/** Ask claw-auth whether this run may have the claim. Resolves on its yes, throws otherwise. */
+async function requestGitScopeCheck(options: RequestSealedBundleOptions, fail: (why: string) => GitScopeSignerError): Promise<void> {
   const { request, transport } = options;
-  const fail = (why: string) =>
-    new GitScopeSignerError(`The git-scope signer (claw-auth) ${why}; the sandbox for profile "${request.profile}" was not created.`);
   // all four pieces are needed to call claw-auth; if one is missing we stop here
   const authUrl = transport.authUrl?.trim();
   if (!authUrl || !transport.serviceAuth || !transport.runSessionId || !transport.sessionToken) {
@@ -110,8 +135,7 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
   const url = gitScopeSignerUrl(authUrl, transport.runSessionId);
   const doFetch = options.fetchImpl ?? fetch;
 
-  // call claw-auth: the service proof says "this is the runtime", the bearer token says
-  // "for this run". the body is the claim we want a list for. give up after the timeout.
+  // the service proof says "this is the runtime", the bearer token says "for this run". give up after the timeout.
   let response: Response;
   try {
     response = await doFetch(url, {
@@ -125,7 +149,7 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
       // never followed: a redirect would carry the service proof and the session token to whatever
       // address it names. the redirect answer itself comes back here and is refused below
       redirect: "manual",
-      signal: AbortSignal.timeout(options.timeoutMs ?? SIGNER_TIMEOUT_MS),
+      signal: AbortSignal.timeout(options.timeoutMs ?? CALL_TIMEOUT_MS),
     });
   } catch (err) {
     // The error name only: a raw network message (ECONNREFUSED, ...) would be
@@ -138,8 +162,6 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
   if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") {
     throw fail("answered with a redirect, which is not followed");
   }
-
-  // read the body as json; a body that is not json is kept as undefined
   let body: unknown;
   try {
     body = await response.json();
@@ -147,32 +169,57 @@ export async function requestGitScope(options: RequestGitScopeOptions): Promise<
     body = undefined;
   }
   if (!response.ok) {
-    // claw-auth's refusal says why (unknown or disabled profile, wrong template, ...); it never carries a token.
-    // Dropped when it reads like a dead sandbox to the setup fallback (STALE_PATTERNS in tools.ts).
-    const text = isRecord(body) && typeof body["error"] === "string" ? body["error"].slice(0, 200) : "";
-    const reason = text && !LOOKS_STALE_RE.test(text) ? `: ${text}` : "";
-    throw fail(`refused the request (HTTP ${response.status}${reason})`);
+    // claw-auth's refusal says why (unknown or disabled profile, wrong template, ...)
+    throw fail(`refused the request (HTTP ${response.status}${reasonText(isRecord(body) && typeof body["error"] === "string" ? body["error"] : "")})`);
   }
-  // a success must come with a json body
   if (body === undefined) throw fail("returned a response that is not JSON");
-  // take the token out of the body and check it is made for this claim before we use it
-  const token = isRecord(body) ? body["token"] : undefined;
-  const problem = checkGitScopeToken(token, request);
-  if (problem) throw fail(`returned an unusable list: ${problem}`);
-  // safe to return: the check above proved it is a non-empty string
-  return token as string;
+  const problem = checkGitScopeAnswer(body);
+  if (problem) throw fail(`returned an unusable answer: ${problem}`);
 }
 
-/** The kata-sdk createSession hook that requests the list for `profile`. */
-export function gitScopeForProfile(
+/**
+ * The claim's signed bundle: claw-auth's yes, then the vault's signature (through the data plane) for this one claim. Throws
+ * GitScopeSignerError on any failure; kata-sdk then creates no claim.
+ */
+export async function requestSealedBundle(options: RequestSealedBundleOptions): Promise<string> {
+  const { request, transport } = options;
+  const failAuth = (why: string) =>
+    new GitScopeSignerError(`The git-scope check (claw-auth) ${why}; the sandbox for profile "${request.profile}" was not created.`);
+  const failSeal = (why: string) =>
+    new GitScopeSignerError(`The git bundle seal (data plane) ${why}; the sandbox for profile "${request.profile}" was not created.`);
+  // without the data plane there is no bundle: nothing is asked, nothing is created
+  const seal = transport.sealForClaim;
+  if (!seal) throw failSeal("cannot be asked from this run (no data plane run)");
+
+  await requestGitScopeCheck(options, failAuth);
+  const body: SealForClaimBody = {
+    profileKey: request.profile,
+    ns: request.namespace,
+    claim: request.claimName,
+    tpl: request.template,
+    exp: request.endTime,
+  };
+  let reply: unknown;
+  try {
+    reply = await seal(body);
+  } catch (err) {
+    throw failSeal(`refused or could not be reached${reasonText(err instanceof Error ? err.message : "")}`);
+  }
+  const problem = checkSealedBundle(reply);
+  if (problem) throw failSeal(`returned an unusable answer: ${problem}`);
+  return (reply as { sealed: string }).sealed;
+}
+
+/** The kata-sdk createSession hook that gets the signed bundle for `profile`. */
+export function sealedBundleForProfile(
   profile: string,
   transport: GitScopeSignerTransport,
-  extra: Omit<RequestGitScopeOptions, "transport" | "request"> = {},
+  extra: Omit<RequestSealedBundleOptions, "transport" | "request"> = {},
 ): (claim: GitScopeClaim) => Promise<string> {
-  // kata-sdk calls this once, with the claim's name, namespace, template and end time;
-  // we add the profile and ask claw-auth
+  // kata-sdk calls this once, right before the create, with the claim's name, namespace,
+  // template and end time; we add the profile and ask
   return (claim) =>
-    requestGitScope({
+    requestSealedBundle({
       ...extra,
       transport,
       request: {
@@ -180,8 +227,8 @@ export function gitScopeForProfile(
         claimName: claim.claimName,
         namespace: claim.namespace,
         template: claim.template,
-        // claw-auth wants whole unix seconds, kata-sdk gives the claim's exact end time:
-        // round up, so the list never ends before the sandbox does
+        // whole unix seconds; kata-sdk gives the claim's exact end time: round up, so the list never ends before
+        // the sandbox does
         endTime: Math.ceil(claim.endTime.getTime() / 1000),
       },
     });
