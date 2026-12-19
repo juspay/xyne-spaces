@@ -29,7 +29,7 @@ export function currentRunSessionToken(): string | undefined {
 
 /**
  * Headers for a call from the runtime to claw-auth: a one-shot service
- * assertion, plus the run's session token when there is one (passed or pinned).
+ * assertion, plus the run's session token when there is one (passed, or the current run's).
  */
 export function clawAuthHeaders(method: string, url: string, sessionToken?: string): Record<string, string> {
   const token = sessionToken ?? currentRunSessionToken();

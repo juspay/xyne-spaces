@@ -236,7 +236,7 @@ import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
-import { clawAuthHeaders } from "../run-credentials.js";
+import { clawAuthHeaders, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
 
 const clog = createLogger("run");
@@ -1455,7 +1455,8 @@ export function abortTelemetry(
  */
 export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
   const [sessionId, sessionToken] = args;
-  return withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args));
+  // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args)));
 }
 
 async function processBoundTask(
