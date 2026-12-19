@@ -12,10 +12,11 @@ import type {
   PanelTabsState,
 } from './SharedWorkspacePanel.types';
 import { canvasIdOfCard, type PanelCardRef } from '../../utils/threadPanelCards';
+import { PANEL_TABS_STORAGE_PREFIX, liveCardTabs } from './panelTabsStorage';
 
 export const MAX_PANEL_TABS = 12;
 const MAX_STORED_CONVERSATIONS = 100;
-const STORAGE_PREFIX = 'xyne:shared-workspace-panel:';
+const STORAGE_PREFIX = PANEL_TABS_STORAGE_PREFIX;
 const STORAGE_INDEX_KEY = `${STORAGE_PREFIX}index`;
 
 export function newTabId(): string {
@@ -260,8 +261,6 @@ export function parsePanelTabs(raw: string | null): PanelTabsState | null {
     return null;
   }
 }
-
-const liveCardTabs = new Map<string, PanelTabsState>();
 
 function keepLiveCardTabs(conversationId: string, state: PanelTabsState): void {
   liveCardTabs.delete(conversationId);

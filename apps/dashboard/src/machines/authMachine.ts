@@ -9,6 +9,7 @@ import { logger, Event as LoggerEvent } from '../utils/logger';
 import { noteAccessTokenExpiry } from '../services/clients/sessionRefresh';
 
 import { indexedDBService } from '../services/indexedDBService';
+import { clearPanelTabs } from '../components/SharedWorkspacePanel/panelTabsStorage';
 import { resetEncryption } from './encryptionMachine';
 import { stateMachineActor } from './stateMachine';
 import { decryptionCache } from '@xyne/shared';
@@ -1131,6 +1132,7 @@ export const authMachine = createMachine(
         }
         logger.pushlogs();
 
+        clearPanelTabs();
         await dropAllDatabases();
         await indexedDBService.dropAllUserDatabases();
         await destroyTransitKeys();

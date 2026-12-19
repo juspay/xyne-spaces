@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
 import type { PanelFile, PanelTab } from './SharedWorkspacePanel.types';
+import { clearPanelTabs } from './panelTabsStorage';
 import {
   MAX_PANEL_TABS,
   SMALL_IMAGE_BYTES,
@@ -231,6 +232,10 @@ describe('saving tabs', () => {
         getItem: (key: string) => stored.get(key) ?? null,
         setItem: (key: string, value: string) => stored.set(key, value),
         removeItem: (key: string) => stored.delete(key),
+        key: (index: number) => [...stored.keys()][index] ?? null,
+        get length() {
+          return stored.size;
+        },
       },
     });
   });
@@ -286,6 +291,20 @@ describe('saving tabs', () => {
       activeId: 'k',
     });
     expect(window.localStorage.getItem('xyne:shared-workspace-panel:cards2')).toBeNull();
+  });
+
+  it('forgets every saved and in-memory tab on sign-out, and nothing else', () => {
+    writePanelTabs('s1', openBrowserTab(homeState('h'), 'https://example.com/', 'b1'));
+    writePanelTabs(
+      's2',
+      openCardTab(homeState('h'), { key: 'm1:n1', kind: 'code', title: 'x' }, 'k'),
+    );
+    window.localStorage.setItem('xyne-theme', 'midnight');
+    clearPanelTabs();
+    expect(readPanelTabs('s1')).toBeNull();
+    expect(readPanelTabs('s2')).toBeNull();
+    expect(window.localStorage.getItem('xyne:shared-workspace-panel:index')).toBeNull();
+    expect(window.localStorage.getItem('xyne-theme')).toBe('midnight');
   });
 
   it('restores what was saved for a conversation', () => {
