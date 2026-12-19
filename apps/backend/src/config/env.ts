@@ -593,7 +593,6 @@ const envSchema = Joi.object({
   // them to Vespa itself (VESPA_FEED_URL / VESPA_QUERY_URL then point at Vespa, with no tokens). Unset: the gateway, if
   // any, sits in front of Vespa at those URLs.
   VESPA_GATEWAY_URL: Joi.string().uri().empty(''),
-  VESPA_GATEWAY_TOKEN: Joi.string().min(32).allow('').default(''),
   // The orchestrator, the one way into Vespa when indexing runs in its own network: a process with ORCHESTRATOR_PORT
   // (src/orchestrator.ts) builds and writes the documents the worker sends (POST /index) and runs searches (POST /search).
   // A process with ORCHESTRATOR_URL sends its searches there, and its lanes send their rows there, at most
@@ -1804,7 +1803,6 @@ export const config = {
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,
-    gatewayToken: envVars.VESPA_GATEWAY_TOKEN as string,
     orchestratorPort: envVars.ORCHESTRATOR_PORT as number | undefined,
     orchestratorUrl: envVars.ORCHESTRATOR_URL as string | undefined,
     orchestratorPushWindow: envVars.ORCHESTRATOR_PUSH_WINDOW as number,
