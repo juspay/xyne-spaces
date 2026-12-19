@@ -38,7 +38,8 @@ const RECHECK_MS = 10 * 60 * 1000;
 
 type DeviceOp =
   | "challenge" | "register" | "approve" | "list" | "revoke" | "delegate"
-  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change";
+  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
+  | "llm-endpoints" | "llm-endpoints-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
@@ -58,7 +59,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * the nonce, one per line. Computed here from this browser's own values: a device key or admin
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
-type BoundPurpose = "approve" | "admin" | "org-admin" | "agent-grant";
+type BoundPurpose = "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
   const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
@@ -336,6 +337,7 @@ export const AgentGrantList = z.object({
 
 /** An org's admins, as the data plane keeps them (claw-auth's roles don't count). */
 export const OrgAdminList = z.object({ admins: z.array(z.object({ user: z.string(), addedBy: z.string(), addedAt: z.number() })) });
+export const LlmEndpointList = z.object({ endpoints: z.array(z.object({ origin: z.string(), approvedBy: z.string(), approvedAt: z.number() })) });
 
 /**
  * claw-auth's /devices at `baseUrl` (or a proxy of it); `vouch` asks Spaces for a first passkey.
@@ -376,6 +378,18 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
       return api("admins-change", { action, target, ...proof }, OrgAdminList);
     },
+    /** The custom LLM endpoints the user's org's admins approved. */
+    llmEndpoints: () => api("llm-endpoints", {}, LlmEndpointList),
+    /**
+     * Add or remove `origin` (https://host) as a custom LLM endpoint of `org`, the user's org, with
+     * the user's passkey; they must be an admin. The passkey signs `org`, the change and `origin`.
+     * Returns the org's endpoints after it.
+     */
+    changeLlmEndpoint: async (user: User, org: string, change: "add" | "remove", origin: string) => {
+      const action = `llm-endpoint-${change}`;
+      const proof = await passkeyProof(api, user, vouch, "llm-endpoint", { action, origin }, [org, action, origin]);
+      return api("llm-endpoints-change", { action, origin, ...proof }, LlmEndpointList);
+    },
     revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
       await api("revoke", target, z.unknown());
     },
@@ -414,26 +428,6 @@ async function deviceSignature(payload: Record<string, unknown>): Promise<string
   return `${d.id}.${b64url(body)}.${b64url(sig)}`;
 }
 
-/**
- * A signature that approves one run in `conversationId` with `task`, its reply going to
- * `transitKey` (the `x-claw-transit-key` value). `task` is the exact text the run starts with
- * (the data plane's RunStart.task, byte for byte): the signature names its SHA-256, so nobody on
- * the way can start the run with other instructions.
- */
-export async function runSignature(conversationId: string, task: string, transitKey?: string): Promise<string> {
-  return deviceSignature({ op: "run", conversation: conversationId, task: await sha256Hex(task), ...(transitKey ? { transitKey } : {}) });
-}
-
-/**
- * A signature that approves the run answering the Spaces message `messageId` in `conversationId`
- * (a thread or DM message that reaches a Claw agent). It names the message, not its text: the
- * data plane builds the run's instruction from that message itself, so the text never has to
- * pass through Spaces or claw-auth in the clear.
- */
-export async function messageRunSignature(conversationId: string, messageId: string): Promise<string> {
-  return deviceSignature({ op: "run", conversation: conversationId, message: messageId });
-}
-
 /** A click on a card an agent posted: the action chosen and the values sent with it. */
 export type CardClick = { action: string; values: Record<string, unknown> };
 
@@ -447,24 +441,83 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
 }
 
 /**
- * A signature that approves the run one card click starts: `click.action` on the card in message
- * `messageId` (a write approved and continued, questions answered, a plan approved, a proposed
- * agent run, a /goal started), with exactly `click.values`. The data plane writes the run's
- * instruction from these alone, so neither Spaces nor claw-auth can word it or change the click.
+ * What a person's browser approves when it starts a run: the conversation, the agent (`agent`: the
+ * slug they see, or the agent's Spaces app id) and what starts it, one of:
+ * the exact `task` text (the data plane's RunStart.task, byte for byte; the signature names its
+ * SHA-256), the Spaces `message` it answers (by id, never its text: the data plane writes the run's
+ * instruction from it), or a `click` on the card in that message. The reply goes to `transitKey`
+ * (the `x-claw-transit-key` value). The data plane starts the run only for that agent, and every
+ * later call in it reads the agent from the run's record (plane/devices.rs check_run_agent). A
+ * Spaces message or card click names no agent: Spaces itself says which agent it delivered the
+ * message to (its claw/events.ts mintRunAgentToken). With a `task`, what the user `attached` (the
+ * items sent with it) is signed too: the data plane scopes the run's Spaces calls to it.
  */
-export async function cardRunSignature(conversationId: string, messageId: string, click: CardClick, transitKey?: string): Promise<string> {
-  return deviceSignature({
-    op: "run",
-    conversation: conversationId,
-    message: messageId,
-    card: { action: click.action, values: await cardValuesHash(click.values) },
-    ...(transitKey ? { transitKey } : {}),
-  });
+export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & ({ task: string; attached?: AttachedItem[] | undefined } | { message: string; click?: CardClick | undefined });
+
+/** An attached item as the run's request sends it; only `type`, `id` and `threadId` are signed. */
+export type AttachedItem = { type: string; id: string; threadId?: string | undefined };
+
+/** The kinds that scope a Spaces call (the data plane's plane/attached.rs KINDS). */
+const SCOPING_KINDS = new Set(["channel", "ticket", "call"]);
+
+/**
+ * The signature's `attached` claim: SHA-256 hex of one `type\tid\tthreadId` line per channel,
+ * ticket or call, trimmed of ASCII whitespace and each kind and id once, in order; an item with a
+ * tab or line break in its id or thread is left out (plane/attached.rs `canonical`, `claim`).
+ * None when nothing attached scopes a call.
+ */
+export async function attachedClaim(items: readonly AttachedItem[] | undefined): Promise<string | undefined> {
+  const trim = (s: string) => s.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
+  const clean = (s: string) => !/[\t\n\r]/.test(s);
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const item of items ?? []) {
+    if (typeof item.id !== "string" || !SCOPING_KINDS.has(item.type)) continue;
+    const id = trim(item.id);
+    const threadId = typeof item.threadId === "string" ? trim(item.threadId) : "";
+    if (!id || !clean(id) || !clean(threadId) || seen.has(`${item.type}\t${id}`)) continue;
+    seen.add(`${item.type}\t${id}`);
+    lines.push(`${item.type}\t${id}\t${threadId}`);
+  }
+  return lines.length ? sha256Hex(lines.join("\n")) : undefined;
 }
 
-/** The header that approves a run in `conversationId` with `task` (runSignature). */
-export async function runSignatureHeaders(conversationId: string, task: string, transitKey?: string): Promise<Record<string, string>> {
-  return { "x-claw-device-signature": await runSignature(conversationId, task, transitKey) };
+/** The device signature that approves `run` (op "run"). */
+export async function runStartSignature(run: RunStart): Promise<string> {
+  const attached = "task" in run ? await attachedClaim(run.attached) : undefined;
+  const what =
+    "task" in run
+      ? { task: await sha256Hex(run.task), ...(attached ? { attached } : {}) }
+      : { message: run.message, ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) };
+  return deviceSignature({ op: "run", conversation: run.conversation, ...(run.agent ? { agent: run.agent } : {}), ...what, ...(run.transitKey ? { transitKey: run.transitKey } : {}) });
+}
+
+/** A run in `conversationId` for `agent` with `task` and what was `attached` to it (runStartSignature). */
+export async function runSignature(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<string> {
+  return runStartSignature({ conversation: conversationId, agent, task, transitKey, attached: attached ? [...attached] : undefined });
+}
+
+/**
+ * The run answering the Spaces message `messageId` in `conversationId` (runStartSignature). Spaces
+ * names the agent it went to; `agent` only when Spaces doesn't send it along (the "approve and run"
+ * button on the agent's reply).
+ */
+export async function messageRunSignature(conversationId: string, messageId: string, agent?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, agent });
+}
+
+/**
+ * The run one card click starts: `click.action` on the card in message `messageId` (a write
+ * approved and continued, questions answered, a plan approved, a proposed agent run, a /goal
+ * started), with exactly `click.values` (runStartSignature). Spaces names the agent.
+ */
+export async function cardRunSignature(conversationId: string, messageId: string, click: CardClick, transitKey?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, click, transitKey });
+}
+
+/** The header that approves a run in `conversationId` for `agent` with `task` and what was `attached` (runSignature). */
+export async function runSignatureHeaders(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await runSignature(conversationId, agent, task, transitKey, attached) };
 }
 
 /**
@@ -588,6 +641,12 @@ async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
 export async function credentialSignature(c: { path: string; kind: string; agent?: string | undefined; box?: string; flow?: string }): Promise<string> {
   const sealed = c.box !== undefined ? await sha256HexBytes(unb64url(c.box)) : (c.flow ?? "");
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
+}
+
+/** This device's signature for forking `conversationId` into another of this user's conversations
+ *  with the same agent (op "refs-copy"): the data plane copies its history only with it. */
+export async function forkSignature(conversationId: string): Promise<string> {
+  return deviceSignature({ op: "refs-copy", from: conversationId });
 }
 
 /** This device's signature copying one model key to a shared row (op "share"). */

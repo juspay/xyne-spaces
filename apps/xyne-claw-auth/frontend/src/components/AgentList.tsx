@@ -18,7 +18,7 @@ import { withAdminRequestAlert } from "../lib/admin-request-notice";
 interface Props {
   agents: AgentLight[];
   loading: boolean;
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
   onUpdate: () => void;
   userId: string;
 }
@@ -139,7 +139,7 @@ function ProviderPopup({
 
 // ── Agent List ────────────────────────────────────────────────────────
 
-export function AgentList({ agents, loading, onUpdate, userId, isAdmin }: Props) {
+export function AgentList({ agents, loading, onUpdate, userId, isAgentAdmin }: Props) {
   const navigate = useNavigate();
   const [providerSlug, setProviderSlug] = useState<string | null>(null);
 

@@ -5,11 +5,9 @@
  * shared by the API (controller), the worker (processor) and the email service.
  */
 
-import { isCallProviderSourceType } from '../telephony/callProviderIds';
-
 export type TelephonyTranscriptionStatus = 'queued' | 'processing' | 'done' | 'failed';
 
-/** Stored under the `transcription` key of the call email's JSON body. */
+/** Stored under the `transcription` key of the call email's (sealed) JSON body; read back as the `callState` fact. */
 export interface TelephonyTranscriptionState {
   status: TelephonyTranscriptionStatus;
   error?: string;
@@ -23,21 +21,6 @@ export interface TelephonyTranscriptionState {
  * 'identified_transcript' / 'recording': attachmentController routes those to
  * the transcription bucket; this file lives in the default attachment bucket. */
 export const CALL_TRANSCRIPT_ATTACHMENT_TYPE = 'call_transcript';
-
-const TRANSCRIPTION_STATUSES: ReadonlySet<string> = new Set(['queued', 'processing', 'done', 'failed']);
-
-export function sanitizeTranscriptionState(value: unknown): TelephonyTranscriptionState | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.status !== 'string' || !TRANSCRIPTION_STATUSES.has(raw.status)) return undefined;
-  return {
-    status: raw.status as TelephonyTranscriptionStatus,
-    ...(typeof raw.error === 'string' && raw.error.trim() && { error: raw.error.trim() }),
-    ...(typeof raw.attachmentId === 'string' && raw.attachmentId.trim() && { attachmentId: raw.attachmentId }),
-    ...(typeof raw.summary === 'string' && raw.summary.trim() && { summary: raw.summary.trim() }),
-    updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : new Date(0).toISOString(),
-  };
-}
 
 /**
  * The shared call-summary prompt expects a numbered transcript ("[N] text") so it
@@ -61,27 +44,6 @@ export function cleanCallSummary(markdown: string): string {
     .replace(/\s*\{HOST\}/g, '')
     .replace(/[ \t]+$/gm, '')
     .trim();
-}
-
-/**
- * Return a copy of a telephony email body with the `transcription` key replaced.
- * Non-lossy: every other key in the stored JSON is preserved verbatim.
- * Passing `null` removes the key. Returns null if the body is not a call-provider payload.
- */
-export function withTranscriptionState(body: string, state: TelephonyTranscriptionState | null): string | null {
-  let payload: Record<string, unknown>;
-  try {
-    payload = JSON.parse(body) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (!payload || typeof payload !== 'object' || !isCallProviderSourceType(payload.provider)) return null;
-  if (state) {
-    payload.transcription = state;
-  } else {
-    delete payload.transcription;
-  }
-  return JSON.stringify(payload);
 }
 
 /** Minimal attachment shape needed to recognise a transcript (Prisma row or Zero row). */

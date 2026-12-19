@@ -6,12 +6,14 @@
  *
  *   proposed   what each agent can use today that is someone else's: an agent it calls
  *              (`agent:<id>`, its connection), an org subagent's (`subagent:<id>`), the org's
- *              (`global`, where the connector allows the fallback).
+ *              (`global`, the org's own row; never for a connector
+ *              that uses each person's own login).
  *   requests   what an org admin has still to grant (`grantRequests`): proposed, not yet granted.
  */
 import { z } from "zod";
 import { prisma } from "../db.js";
 import { deviceCall } from "./data-plane.js";
+import { orgCredentialsFallBack } from "./connector-availability.js";
 
 /** Someone else's connection on a server, for an agent. */
 export type AgentGrant = { server: string; credential: string };
@@ -30,12 +32,12 @@ export async function proposedGrants(orgId: string, agents: ReadonlyArray<{ id: 
   const [callees, subagents, globals] = await Promise.all([
     slugs.length === 0 ? [] : prisma.agent.findMany({ where: { orgId, slug: { in: slugs } }, select: { id: true, slug: true } }),
     prisma.subagentMcpConnection.findMany({ where: { subagent: { orgId } }, select: { subagentDefinitionId: true, mcpServer: { select: { type: true } } } }),
-    prisma.globalMcpCredentials.findMany({ where: { orgId, mcpServer: { allowGlobalFallback: true } }, select: { mcpServer: { select: { type: true } } } }),
+    prisma.globalMcpCredentials.findMany({ where: { orgId }, select: { mcpServer: { select: { type: true, isOauth: true } } } }),
   ]);
   const calleeConnections =
     callees.length === 0 ? [] : await prisma.agentMcpConnection.findMany({ where: { agentId: { in: callees.map((c) => c.id) } }, select: { agentId: true, mcpServer: { select: { type: true } } } });
   const orgWide = [
-    ...globals.map((g) => ({ server: g.mcpServer.type, credential: "global" })),
+    ...globals.filter((g) => orgCredentialsFallBack(g.mcpServer.type, g.mcpServer.isOauth)).map((g) => ({ server: g.mcpServer.type, credential: "global" })),
     ...subagents.map((s) => ({ server: s.mcpServer.type, credential: `subagent:${s.subagentDefinitionId}` })),
   ];
   const key = (g: AgentGrant) => `${g.server} ${g.credential}`;

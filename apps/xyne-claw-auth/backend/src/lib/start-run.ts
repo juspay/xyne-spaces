@@ -22,7 +22,6 @@ import {
   buildAttachedContextPayload,
   type AttachedContextRef,
 } from "../services/agentChatContextService.js";
-import { storeForSession as storeAttachedContextForSession } from "../mcp/attached-context-injector.js";
 import { parseSdlcAgentRunContext } from "../mcp/sdlc-agent-run-context.js";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { resolveCustomSubagentsForRun } from "./subagent-resolver.js";
@@ -43,7 +42,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
-import { approvedRunIn, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
+import { approvedRunIn, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
 import { resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
@@ -60,7 +59,7 @@ import {
   type ExternalResultCallbackConfig,
 } from "../surfaces/external-api/delivery.js";
 import { encryptSurfaceSecret } from "./surface-resolver.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { isScheduledOrAutomationEvent } from "./run-bridge.js";
 import { dispatchRun } from "./dispatch-run.js";
 import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
@@ -420,6 +419,8 @@ export interface StartRunInput {
   goalTurn?: GoalTurn | undefined;
   /** The command the runtime expands for this run when the task doesn't start with it (autoGoal). */
   taskCommand?: string | undefined;
+  /** The thread message a mention run replies to: the runtime reads it before the first turn. */
+  replyToMessage?: string | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
@@ -1039,7 +1040,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const requestedCalleeSlugs = Array.isArray(toolsCfg?.callableAgents)
       ? (toolsCfg!.callableAgents as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
-    const runningUserIsAdmin = await isClawAdmin(resolved.userId);
+    const runningUserIsAdmin = await isAgentAdmin(resolved.userId, agent.orgId);
     const callableAgents =
       agent.delegationTier === "orchestrator"
         ? await resolveOrchestratorCallableAgentsForRun(prisma, agent.id, agent.orgId, {
@@ -1257,11 +1258,13 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         task: task.trim(),
         ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
         ...(input.taskCommand ? { command: input.taskCommand } : {}),
+        ...(input.replyToMessage ? { message: input.replyToMessage } : {}),
         context: mergedContext,
         providerConfigs: effectiveProviderConfigs,
         progress: progressTargetOf({ progressUrl, conversationId, agentSlug }),
         ...(transitKey ? { transit: { key: transitKey, userId: resolved.userId } } : {}),
         client: input.browser?.client,
+        attached: attachedRefs(attachedContext),
         // The user's approval: their browser's device signature; or, for a scheduled job's fire,
         // the delegation they signed for that job (the data plane checks its task, context and
         // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without
@@ -1436,14 +1439,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           sessionErr instanceof Error ? sessionErr.message : sessionErr,
         );
       }
-    }
-
-    // Persist attached items for the lifetime of this session so the MCP /call
-    // boundary can default-fill missing channelId/conversationId on spaces-*
-    // tool calls (see mcp/attached-context-injector.ts). Fire-and-forget — the
-    // run still works without it; only auto-scoping is degraded.
-    if (normalizedAttached.length > 0) {
-      storeAttachedContextForSession(sessionId, normalizedAttached).catch(() => {});
     }
 
     // Pipeline-mode trust gate (see forwardBody below). Honor a requested pipeline
@@ -1643,6 +1638,23 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
 }
 
 /**
+ * What the user attached, as runs/start takes it: the channels, tickets and calls, each item's
+ * kind, id and thread as the browser sent and signed them (the data plane leaves other kinds out
+ * of the claim too, plane/attached.rs).
+ */
+function attachedRefs(items: unknown): AttachedRef[] {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((i: unknown) => {
+    const item = i as { type?: unknown; id?: unknown; threadId?: unknown } | null;
+    if (typeof item?.type !== "string" || !SCOPING_KINDS.has(item.type) || typeof item.id !== "string") return [];
+    return [{ type: item.type, id: item.id, ...(typeof item.threadId === "string" ? { threadId: item.threadId } : {}) }];
+  });
+}
+
+/** The attached kinds that scope a Spaces call. */
+const SCOPING_KINDS = new Set(["channel", "ticket", "call"]);
+
+/**
  * The user's approval runs/start gets: the browser's device signature (with the message and the
  * card click it names), a scheduled job's delegation, or the approved run a /goal loop turn
  * continues.
@@ -1661,6 +1673,8 @@ export function runApprovalFor(a: {
         ...(message ? { message: message.message } : {}),
         // A card click: the data plane words the run from it (no task is sent).
         ...(message?.card ? { card: message.card } : {}),
+        // Spaces' word for the message's agent: the data plane starts the run only for it.
+        ...(message?.spacesAgent ? { spacesAgent: message.spacesAgent } : {}),
       },
     };
   }

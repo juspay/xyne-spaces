@@ -20,9 +20,8 @@ import {
 } from "lucide-react";
 import type { ErrorClassRow, RankPoint, ToolRow, ToolSignal, ToolSortKey, ToolsResponse } from "../../../../lib/api";
 import { cn } from "../../../../lib/utils";
-import { useErrorClasses, useToolStatsBackfill, useTools } from "../../../hooks/useDeepMetrics";
+import { useErrorClasses, useTools } from "../../../hooks/useDeepMetrics";
 import {
-  BackfillAction,
   CoverageBanner,
   DataTable,
   DrillCount,
@@ -192,7 +191,6 @@ function ToolsPanelContent({ scope }: PanelProps): ReactElement {
   const table = useToolTableParams(TOOLS_SORTS, DEFAULT_SORT);
   const state = useTools(scope, table.request);
   const classes = useErrorClasses(scope, { limit: TOP_FAILURES, perTool: 2 });
-  const backfill = useToolStatsBackfill(scope.userId);
   const sameWindow = useSameWindow(scope, state);
   const openTool = useOpenTool();
   const [selectedTool] = useMetricsParam("tool");
@@ -222,7 +220,6 @@ function ToolsPanelContent({ scope }: PanelProps): ReactElement {
       covered={cov.runsSummarised}
       total={cov.runsInWindow}
       verb="have tool stats"
-      action={<BackfillAction isAdmin={scope.isAdmin} state={backfill} onRun={backfill.run} />}
     />
   );
 
@@ -899,7 +896,6 @@ function ToolDrawerBody({ scope, tool, rows }: { scope: MetricsScopeParams; tool
   const patch = useMetricsParams();
   const [rawSignal] = useMetricsParam("dfilter");
   const [errorClass] = useMetricsParam("dclass");
-  const backfill = useToolStatsBackfill(scope.userId);
   const sessionsRef = useRef<HTMLElement>(null);
 
   const known = rows?.find((r) => r.tool === tool) ?? null;
@@ -976,7 +972,6 @@ function ToolDrawerBody({ scope, tool, rows }: { scope: MetricsScopeParams; tool
             calls={row && !errorClass ? { value: spec.count(row), noun: spec.noun } : undefined}
             expected={row && !errorClass ? spec.sessions(row) : undefined}
             onWiden={() => patch({ range: 30 }, { replace: true })}
-            backfill={<BackfillAction isAdmin={scope.isAdmin} state={backfill} onRun={backfill.run} />}
           />
         </div>
       </section>

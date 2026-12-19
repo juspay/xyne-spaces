@@ -9,9 +9,8 @@
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
-import { isClawAdmin, getOrgId } from "../middleware/agent-acl.js";
+import { isAgentAdmin, getOrgId } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
-import { backfillFailureCurator } from "../services/failure-curator-worker.js";
 import { fetchToolRollup } from "../lib/tool-analytics.js";
 import { fetchMetricSessions } from "../lib/metric-sessions.js";
 import {
@@ -603,7 +602,8 @@ async function authorizeAgentEdit(req: Request, res: Response, agentSlug: string
     res.status(404).json({ error: "Agent not found" });
     return null;
   }
-  const admin = await isClawAdmin(userId);
+  // The agent is in the session org (found with it above), so an agent admin of that org.
+  const admin = await isAgentAdmin(userId, editOrgId);
   if (admin) return { userId, orgId: editOrgId };
   if (agent.ownerUserId === userId) return { userId, orgId: editOrgId };
   const share = await prisma.agentShare.findUnique({
@@ -611,7 +611,7 @@ async function authorizeAgentEdit(req: Request, res: Response, agentSlug: string
     select: { role: true },
   });
   if (share && (share.role === "EDITOR" || share.role === "CONTRIBUTOR")) return { userId, orgId: editOrgId };
-  res.status(403).json({ error: "Only the agent owner, contributors, or an admin can perform this action" });
+  res.status(403).json({ error: "Only the agent owner, contributors, or an agent admin can perform this action" });
   return null;
 }
 
@@ -725,23 +725,24 @@ metricsRouter.post("/improvements/:id/dismiss", async (req: Request<{ id: string
  * agents. Typical wall-clock at p95 ~10-30s per agent (LLM call), so 50
  * agents ≈ 3-5 min. Sync response.
  */
-metricsRouter.post("/improvements/backfill", async (req: Request, res: Response) => {
-  try {
-    const userId = String(req.headers["x-user-id"] ?? "");
-    if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
-    if (!(await isClawAdmin(userId))) { res.status(403).json({ error: "Admin required" }); return; }
-
-    const body = (req.body ?? {}) as { agentSlug?: string; days?: number };
-    const report = await backfillFailureCurator({
-      ...(typeof body.agentSlug === "string" && body.agentSlug ? { agentSlug: body.agentSlug } : {}),
-      ...(typeof body.days === "number" ? { days: body.days } : {}),
-    });
-    res.json(report);
-  } catch (err) {
-    log.error("[metrics/improvements/backfill] error:", err);
-    res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
-  }
-});
+// Disabled: not org-scoped (failure-curator backfill over every org's agents, shared by every org). Re-enable per org or for platform operators.
+// metricsRouter.post("/improvements/backfill", async (req: Request, res: Response) => {
+//   try {
+//     const userId = String(req.headers["x-user-id"] ?? "");
+//     if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
+//     if (!(await isOrgAdmin(userId, getOrgId(req)))) { res.status(403).json({ error: "Admin required" }); return; }
+//
+//     const body = (req.body ?? {}) as { agentSlug?: string; days?: number };
+//     const report = await backfillFailureCurator({
+//       ...(typeof body.agentSlug === "string" && body.agentSlug ? { agentSlug: body.agentSlug } : {}),
+//       ...(typeof body.days === "number" ? { days: body.days } : {}),
+//     });
+//     res.json(report);
+//   } catch (err) {
+//     log.error("[metrics/improvements/backfill] error:", err);
+//     res.status(500).json({ error: err instanceof Error ? err.message : "Internal server error" });
+//   }
+// });
 
 /**
  * GET /metrics/awakening — activity for agents that wake on their own.

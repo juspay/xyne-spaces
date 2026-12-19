@@ -25,7 +25,9 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import { gmailGatewayAdapter } from './gmailGateway';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { buildGmailRaw, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
+import { buildGmailRaw, plainMailText, sendUnreadableGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/unreadableMail';
+import { sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -88,7 +90,7 @@ interface SetupExternalSourceResult {
 interface ReplyParams {
   /** HTML body; may hold sealed parts (a call invite). */
   content: MailText;
-  subject: string;
+  subject: MailText;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -1014,10 +1016,16 @@ export class GoogleService {
 
   // ─── Email sender (reply) ────────────────────────────────────────────────
 
+  /**
+   * The desk mailbox's contacts (People API: connections, then "other contacts"), through the
+   * egress gateway when it is on: emails come back as facts, names sealed (UnreadableString), passed
+   * through to the browser (the contacts route marks `name` unreadable). Only the token refresh
+   * stays direct (the SDK, persisted below).
+   */
   static async listContacts(
     encryptedCredentials: string,
     sourceId: string,
-  ): Promise<Array<{ name: string | null; email: string }>> {
+  ): Promise<Array<{ name: UnreadableString | null; email: string }>> {
     const credentials = JSON.parse(decrypt(encryptedCredentials)) as GoogleCredentials;
     const externalSourceRepo = new ExternalSourceRepository();
     const oauth2Client = GoogleService.createOAuth2Client(credentials);
@@ -1033,73 +1041,87 @@ export class GoogleService {
       }
     });
 
-    const people = google.people({ version: 'v1', auth: oauth2Client as any });
-    const seen = new Map<string, { name: string | null; email: string }>();
+    const workspaceId = await workspaceIdOfSource(sourceId);
+    if (!workspaceId) {
+      logger.warn(`${TAG} listContacts: the mailbox has no workspace`, { sourceId });
+      return [];
+    }
+    const accessToken = (await oauth2Client.getAccessToken())?.token;
+    if (!accessToken) {
+      logger.warn(`${TAG} listContacts: no access token`, { sourceId });
+      return [];
+    }
 
-    const harvest = (
-      sources: Array<{
-        names?: Array<{ displayName?: string | null }> | null;
-        emailAddresses?: Array<{ value?: string | null }> | null;
-      } | null | undefined>,
-    ): void => {
-      for (const person of sources) {
-        if (!person) continue;
-        const name = person.names?.[0]?.displayName ?? null;
-        for (const ea of person.emailAddresses ?? []) {
-          const email = (ea.value || '').trim().toLowerCase();
-          if (!email || !email.includes('@')) continue;
-          if (!seen.has(email)) seen.set(email, { name, email });
-        }
-      }
-    };
-
+    const seen = new Map<string, { name: UnreadableString | null; email: string }>();
     const PAGE_SIZE = 1000;
     const MAX_CONTACTS = 10_000;
+
+    /** One list (connections or other contacts), page by page, into `seen`; the number added. */
+    const harvestList = async (
+      list: 'connections' | 'otherContacts',
+      answer: 'googlePeopleConnections' | 'googleOtherContacts',
+      url: (pageToken?: string) => string,
+    ): Promise<number> => {
+      const before = seen.size;
+      let pageToken: string | undefined;
+      do {
+        const response = await sendExternal({
+          direct: { url: url(pageToken), method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+          // A GET sends none; the seal takes JSON.
+          body: {},
+          workspaceId,
+          timeoutMs: 30_000,
+          operation: `google-people.${list}`,
+        });
+        if (response.status < 200 || response.status >= 300) throw new Error(`People API answered ${response.status}`);
+        const { facts, sealed } = await gatewayAnswerUnreadable(answer, response, workspaceId);
+        const people = (response.body as Record<string, unknown> | null)?.[list];
+        for (const [index, person] of (Array.isArray(people) ? people : []).entries()) {
+          const at = `${list}[${index}]`;
+          const nameEmpty = (facts[`${at}.names[0].displayName`] as { textIsEmpty?: boolean } | undefined)?.textIsEmpty;
+          const name = nameEmpty === false ? (sealed[`${at}.names[0].displayName`] ?? null) : null;
+          const emails = (person as { emailAddresses?: unknown[] } | null)?.emailAddresses;
+          for (let e = 0; e < (Array.isArray(emails) ? emails.length : 0); e += 1) {
+            const value = (facts[`${at}.emailAddresses[${e}].value`] as { emailAddress?: string | null } | undefined)?.emailAddress;
+            const email = (value ?? '').trim().toLowerCase();
+            if (!email || !email.includes('@')) continue;
+            if (!seen.has(email)) seen.set(email, { name, email });
+          }
+        }
+        pageToken = (facts.nextPageToken as { pageToken?: string | null } | undefined)?.pageToken ?? undefined;
+      } while (pageToken && seen.size < MAX_CONTACTS);
+      return seen.size - before;
+    };
 
     let connectionsCount = 0;
     let otherCount = 0;
 
     try {
-      let pageToken: string | undefined = undefined;
-      while (true) {
-        const res: { data: { connections?: any[] | null; nextPageToken?: string | null } } =
-          await people.people.connections.list({
-            resourceName: 'people/me',
-            pageSize: PAGE_SIZE,
-            personFields: 'names,emailAddresses',
-            ...(pageToken ? { pageToken } : {}),
-          });
-        const before = seen.size;
-        harvest(res.data.connections ?? []);
-        connectionsCount += seen.size - before;
-        pageToken = res.data.nextPageToken ?? undefined;
-        if (!pageToken || seen.size >= MAX_CONTACTS) break;
-      }
+      connectionsCount = await harvestList('connections', 'googlePeopleConnections', pageToken =>
+        `https://people.googleapis.com/v1/people/me/connections?${new URLSearchParams({
+          pageSize: String(PAGE_SIZE),
+          personFields: 'names,emailAddresses',
+          ...(pageToken ? { pageToken } : {}),
+        }).toString()}`,
+      );
     } catch (err) {
       logger.warn(`${TAG} Failed to list Google connections`, getErrorMessage(err));
     }
 
     if (seen.size < MAX_CONTACTS) {
       try {
-        let pageToken: string | undefined = undefined;
-        while (true) {
-          const res: { data: { otherContacts?: any[] | null; nextPageToken?: string | null } } =
-            await people.otherContacts.list({
-              pageSize: PAGE_SIZE,
-              readMask: 'names,emailAddresses',
-              ...(pageToken ? { pageToken } : {}),
-            });
-          const before = seen.size;
-          harvest(res.data.otherContacts ?? []);
-          otherCount += seen.size - before;
-          pageToken = res.data.nextPageToken ?? undefined;
-          if (!pageToken || seen.size >= MAX_CONTACTS) break;
-        }
+        otherCount = await harvestList('otherContacts', 'googleOtherContacts', pageToken =>
+          `https://people.googleapis.com/v1/otherContacts?${new URLSearchParams({
+            pageSize: String(PAGE_SIZE),
+            readMask: 'names,emailAddresses',
+            ...(pageToken ? { pageToken } : {}),
+          }).toString()}`,
+        );
       } catch (err) {
         logger.warn(`${TAG} Failed to list Google other contacts`, getErrorMessage(err));
       }
     }
-    
+
     logger.info(`${TAG} listContacts result`, {
       sourceId,
       total: seen.size,
@@ -1148,7 +1170,7 @@ export class GoogleService {
       if (!token) throw new Error('Gmail access token unavailable');
       const workspaceId = await workspaceIdOfSource(sourceId);
       if (!workspaceId) throw new Error(`External source ${sourceId} not found`);
-      return sendSealedGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
+      return sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
     };
     const newEmailMime = (params: NewEmailParams): Promise<Buffer> =>
       buildMimeMessage({
@@ -1189,7 +1211,7 @@ export class GoogleService {
       },
 
       async sendNewEmail(params: {
-        subject: string;
+        subject: MailText;
         content: MailText;
         to: string[];
         cc?: string[];
@@ -1297,8 +1319,16 @@ function decodeBase64Url(data: string): string {
   }
 }
 
-function ensureReplyPrefix(subject: string): string {
-  return subject.toLowerCase().startsWith('re:') ? subject : `Re: ${subject}`;
+/**
+ * The subject with a `Re: ` prefix unless it has one. A sealed subject (a stored `emails.subject`)
+ * gets `Re: ` before it with its own reply / forward prefixes stripped, where the mail is built;
+ * a subject made of parts is sent as its caller built it.
+ */
+function ensureReplyPrefix(subject: MailText): MailText {
+  if (subject instanceof UnreadableString) return ['Re: ', { sealed: subject, steps: ['stripReplyPrefix'] }];
+  const plain = plainMailText(subject);
+  if (plain === null) return subject;
+  return plain.toLowerCase().startsWith('re:') ? plain : `Re: ${plain}`;
 }
 
 async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {

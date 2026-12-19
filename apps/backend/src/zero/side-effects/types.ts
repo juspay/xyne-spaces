@@ -1,5 +1,6 @@
 import type { TableName } from '../acl/core/types';
 import type { DerivedFacts, UnreadableString } from '@xyne/spec';
+import type { StoredFormValue } from '@/database/repositories/formEntityValueRepository';
 export type SideEffectOperation = 'insert' | 'update' | 'delete' | 'upsert';
 
 export interface ConversationPreviousValue {
@@ -62,7 +63,8 @@ export interface FormEntityValuePreviousValue {
   entityId: string;
   fieldId: string;
   entityType: string;
-  value: unknown;
+  value: StoredFormValue;
+  textHash: string | null;
 }
 
 export interface DelayedMessagePreviousValue {

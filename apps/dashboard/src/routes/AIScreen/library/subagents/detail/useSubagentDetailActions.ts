@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
-import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import { useToggleClawSubagent } from '@/hooks/useClawSubagents';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
@@ -13,7 +13,7 @@ import {
 
 export interface SubagentDetailActions {
   permissions: SubagentPermissions | null;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
   busy: { toggling: boolean };
   libraryPath: string;
   toggleEnabled: (next: boolean) => Promise<void>;
@@ -25,15 +25,15 @@ export function useSubagentDetailActions(subagent: SubagentDef | undefined): Sub
   const navigate = useNavigate();
   const { user } = useAuth();
   const { workspaceId } = useParams<{ workspaceId?: string }>();
-  const { data: isAdmin = false } = useIsClawAdmin();
+  const { data: isAgentAdmin = false } = useIsAgentAdmin();
   const toggle = useToggleClawSubagent();
   const [removing, setRemoving] = useState(false);
 
   const libraryPath = workspaceId ? `/${workspaceId}/ai/library` : '/ai/library';
 
   const permissions = useMemo(
-    () => (subagent ? getSubagentPermissions(subagent, user?.id, isAdmin) : null),
-    [subagent, user?.id, isAdmin],
+    () => (subagent ? getSubagentPermissions(subagent, user?.id, isAgentAdmin) : null),
+    [subagent, user?.id, isAgentAdmin],
   );
 
   const toggleEnabled = async (next: boolean): Promise<void> => {
@@ -61,7 +61,7 @@ export function useSubagentDetailActions(subagent: SubagentDef | undefined): Sub
 
   return {
     permissions,
-    isAdmin,
+    isAgentAdmin,
     busy: { toggling: toggle.isPending },
     libraryPath,
     toggleEnabled,

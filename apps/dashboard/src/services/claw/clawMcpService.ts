@@ -8,6 +8,7 @@ import type {
 import { clawApiRequest } from './clawRequest';
 import { clawConnectionHeaders, signedInPasskeyUser } from './clawDevice';
 import { currentOAuthReturnTo } from '../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo';
+import { appHandback } from './clawOAuthHandback';
 
 /** All registered MCP servers/connectors (the catalog). */
 export function listMcpServers(): Promise<McpServer[]> {
@@ -200,7 +201,11 @@ export async function checkAgentMcpHealth(
 export async function startMcpOAuth(userId: string, serverType: string): Promise<string> {
   const data = await clawApiRequest<{ authUrl: string }>(
     `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    { method: 'POST', body: JSON.stringify({ returnTo: currentOAuthReturnTo() }), userId },
+    {
+      method: 'POST',
+      body: JSON.stringify({ returnTo: currentOAuthReturnTo(), app: await appHandback() }),
+      userId,
+    },
   );
   return data.authUrl;
 }
@@ -329,29 +334,32 @@ export function mcpConnectorMeta(server: McpServer): McpConnectorMeta {
   };
 }
 
+/** A custom (org) connector; built-ins are defined in code and can't be edited. */
+export function isCustomMcp(server: McpServer): boolean {
+  return !server.builtIn && Boolean(server.orgId);
+}
+
 /**
  * Who may edit a connector's definition. Mirrors the server rule exactly
- * (`routes/servers.ts`: `requesterIsAdmin || ownerUserId === requesterId`) —
+ * (`routes/servers.ts`: custom connectors only, by their author or an org admin) —
  * anything looser just turns into a 403 the user cannot act on.
  */
 export function canEditMcpDefinition(
   server: McpServer,
   userId: string | undefined,
-  isAdmin: boolean,
+  isOrgAdmin: boolean,
 ): boolean {
-  if (!userId) return false;
-  if (isAdmin) return true;
+  if (!userId || !isCustomMcp(server)) return false;
+  if (isOrgAdmin) return true;
   return mcpConnectorMeta(server).ownerUserId === userId;
 }
 
-/**
- * True when an edit will be queued for admin review rather than applied.
- * Every change to a `scope: global` connector goes through the review queue,
- * CLAW_ADMIN included — the server enforces this with no exceptions.
- */
+/** Every edit to a custom connector stops it until an org admin approves the new definition. */
 export function mcpEditNeedsReview(server: McpServer): boolean {
-  return mcpConnectorMeta(server).scope === 'global';
+  return isCustomMcp(server);
 }
+
+export const MCP_EDIT_SAVED_NOTICE = 'Saved — it runs again once an org admin approves it';
 
 export interface McpDefinitionPatch {
   name: string;

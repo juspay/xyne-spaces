@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/utils/logger';
 import { UnreadableString } from '@xyne/spec';
 import { executeStreamingLlmRequest, type CallPrompt } from './callLlmRetry';
-import { sealedJson, shaped } from './llm/sealedPrompt';
+import { unreadableJson, shaped } from './llm/unreadablePrompt';
 
 export interface SummaryTemplateAiSection {
   id: string;
@@ -71,10 +71,10 @@ async function buildPayload(input: SummaryTemplateAiInput): Promise<string | Unr
   };
   if (!(meetingContext instanceof UnreadableString)) return JSON.stringify(payload);
   if (!input.workspaceId) throw new Error('summary template meetingContext is sealed: a workspace is required');
-  return sealedJson(payload, { workspaceId: input.workspaceId });
+  return unreadableJson(payload, { workspaceId: input.workspaceId });
 }
 
-/** A prompt with the INPUT JSON between two plain parts: SealedText when the payload is sealed. */
+/** A prompt with the INPUT JSON between two plain parts: UnreadableText when the payload is sealed. */
 function withPayload(before: string, payload: string | UnreadableString, after: string): CallPrompt {
   return typeof payload === 'string' ? `${before}${payload}${after}` : [before, payload, after];
 }

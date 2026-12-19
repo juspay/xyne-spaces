@@ -21,6 +21,52 @@ function aiAnswer<D extends Record<string, unknown>>(path: string, facts: D) {
   };
 }
 
+/** The Xyne keys of a calendar event's extended properties: the only ones read. */
+const calendarXyneProperties = z
+  .object({
+    xyneManaged: unreadableString().optional(),
+    xyneCallId: unreadableString().optional(),
+    xyneRoomLink: unreadableString().optional(),
+    xyneChannelId: unreadableString().optional(),
+    xyneOrigin: unreadableString().optional(),
+  })
+  .optional();
+
+/** A Google Calendar event as the sync reads it (googleCalendarEvents, googleCalendarEventFull). */
+const calendarEventSchema = z.object({
+  id: unreadableString().optional(),
+  etag: unreadableString().optional(),
+  summary: unreadableString().optional(),
+  description: unreadableString().optional(),
+  status: unreadableString().optional(),
+  eventType: unreadableString().optional(),
+  recurringEventId: unreadableString().optional(),
+  htmlLink: unreadableString().optional(),
+  hangoutLink: unreadableString().optional(),
+  start: z.object({ dateTime: unreadableString().optional(), date: unreadableString().optional(), timeZone: unreadableString().optional() }).optional(),
+  end: z.object({ dateTime: unreadableString().optional(), date: unreadableString().optional(), timeZone: unreadableString().optional() }).optional(),
+  organizer: z.object({ email: unreadableString().optional(), self: z.boolean().optional() }).optional(),
+  attendees: z.array(z.object({ email: unreadableString().optional(), responseStatus: unreadableString().optional(), self: z.boolean().optional() })).optional(),
+  conferenceData: z.object({ entryPoints: z.array(z.object({ uri: unreadableString().optional(), entryPointType: unreadableString().optional() })).optional() }).optional(),
+  extendedProperties: z.object({
+    private: calendarXyneProperties,
+    shared: calendarXyneProperties,
+  }).optional(),
+});
+
+/** A People API person as the desk contacts list reads it: names and email addresses. */
+const peoplePersonSchema = z.object({
+  names: z.array(z.object({ displayName: unreadableString().optional() })).optional(),
+  emailAddresses: z.array(z.object({ value: unreadableString().optional() })).optional(),
+});
+
+/** A Meet conference record (one sitting): its name, start and end. */
+const meetRecordSchema = z.object({
+  name: unreadableString().optional(),
+  startTime: unreadableString().optional(),
+  endTime: unreadableString().optional(),
+});
+
 export const GATEWAY_ANSWERS = {
   /** Google Calendar event insert / patch (`fields=id,htmlLink`). */
   googleCalendarEvent: {
@@ -78,6 +124,451 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { uploadUrl: { httpsUrl: derive.httpsUrl } },
     }),
   },
+  /**
+   * FCM `messages:send` refused (`{ error: { status, details: [{ errorCode }] } }`): the error codes,
+   * which tell a dead device token (UNREGISTERED, NOT_FOUND) from the rest. The message is not read.
+   */
+  fcmSendError: {
+    path: '/internal/gateway-answers/fcm-send-error',
+    contract: defineRequestContract({
+      schema: z.object({
+        error: z
+          .object({
+            status: unreadableString().optional(),
+            details: z.array(z.object({ errorCode: unreadableString().optional() })).optional(),
+          })
+          .optional(),
+      }),
+      sourceToDerived: {
+        'error.status': { externalId: derive.externalId },
+        'error.details[].errorCode': { externalId: derive.externalId },
+      },
+    }),
+  },
+  // ── GitHub REST (SDLC, PR validation, release): names and ids as facts; numbers and booleans are read as they are ──
+  /** `GET /user`: the login (the commit author name and noreply email use it, with the numeric `id`). */
+  githubUser: {
+    path: '/internal/gateway-answers/github-user',
+    contract: defineRequestContract({
+      schema: z.object({ login: unreadableString().optional() }),
+      sourceToDerived: { login: { resourceName: derive.resourceName } },
+    }),
+  },
+  /** `GET /user/repos` (a list, sent as `{ repos }`): each repository's name and owner. */
+  githubRepos: {
+    path: '/internal/gateway-answers/github-repos',
+    contract: defineRequestContract({
+      schema: z.object({
+        repos: z.array(z.object({ name: unreadableString().optional(), owner: z.object({ login: unreadableString().optional() }).optional() })),
+      }),
+      sourceToDerived: {
+        'repos[].name': { resourceName: derive.resourceName },
+        'repos[].owner.login': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET /repos/{owner}/{repo}`: its names, default branch and visibility. */
+  githubRepo: {
+    path: '/internal/gateway-answers/github-repo',
+    contract: defineRequestContract({
+      schema: z.object({
+        name: unreadableString().optional(),
+        full_name: unreadableString().optional(),
+        default_branch: unreadableString().optional(),
+        visibility: unreadableString().optional(),
+        owner: z.object({ login: unreadableString().optional() }).optional(),
+      }),
+      sourceToDerived: {
+        name: { resourceName: derive.resourceName },
+        full_name: { resourceName: derive.resourceName },
+        default_branch: { resourceName: derive.resourceName },
+        visibility: { externalId: derive.externalId },
+        'owner.login': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** A pull request (`POST` / `GET /repos/{owner}/{repo}/pulls[/{n}]`): its link, state and branches. */
+  githubPullRequest: {
+    path: '/internal/gateway-answers/github-pull-request',
+    contract: defineRequestContract({
+      schema: z.object({
+        html_url: unreadableString().optional(),
+        state: unreadableString().optional(),
+        merged_at: unreadableString().nullable().optional(),
+        head: z.object({ ref: unreadableString().optional() }).optional(),
+        base: z.object({ ref: unreadableString().optional() }).optional(),
+      }),
+      sourceToDerived: {
+        html_url: { httpsUrl: derive.httpsUrl },
+        state: { externalId: derive.externalId },
+        merged_at: { externalId: derive.externalId },
+        'head.ref': { resourceName: derive.resourceName },
+        'base.ref': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET /repos/{owner}/{repo}/git/ref/heads/{branch}`: the branch head's SHA. */
+  githubBranchRef: {
+    path: '/internal/gateway-answers/github-branch-ref',
+    contract: defineRequestContract({
+      schema: z.object({ object: z.object({ sha: unreadableString().optional() }).optional() }),
+      sourceToDerived: { 'object.sha': { externalId: derive.externalId } },
+    }),
+  },
+  /** `GET /repos/{owner}/{repo}/commits/{sha}/statuses` (a list, sent as `{ statuses }`): each context's hash. */
+  githubCommitStatuses: {
+    path: '/internal/gateway-answers/github-commit-statuses',
+    contract: defineRequestContract({
+      schema: z.object({ statuses: z.array(z.object({ context: unreadableString().optional() })) }),
+      sourceToDerived: { 'statuses[].context': { textHash: derive.textHash } },
+    }),
+  },
+  // ── Bitbucket Server REST (SDLC, PR analytics, release repo test): names and ids as facts; numbers and booleans as they are ──
+  /** `GET /rest/api/1.0/users?filter=`: each user's login and email. */
+  bitbucketUsers: {
+    path: '/internal/gateway-answers/bitbucket-users',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({ name: unreadableString().optional(), emailAddress: unreadableString().optional() })).optional() }),
+      sourceToDerived: {
+        'values[].name': { resourceName: derive.resourceName },
+        'values[].emailAddress': { emailAddress: derive.emailAddress },
+      },
+    }),
+  },
+  /** A page of repositories (`GET /rest/api/1.0/repos`): each one's slug and project key. */
+  bitbucketRepos: {
+    path: '/internal/gateway-answers/bitbucket-repos',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({ slug: unreadableString().optional(), project: z.object({ key: unreadableString().optional() }).optional() })).optional() }),
+      sourceToDerived: {
+        'values[].slug': { resourceName: derive.resourceName },
+        'values[].project.key': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `POST /rest/search/latest/search`: the repositories found, each one's slug and project key. */
+  bitbucketRepoSearch: {
+    path: '/internal/gateway-answers/bitbucket-repo-search',
+    contract: defineRequestContract({
+      schema: z.object({ repositories: z.object({ values: z.array(z.object({ slug: unreadableString().optional(), project: z.object({ key: unreadableString().optional() }).optional() })).optional() }).optional() }),
+      sourceToDerived: {
+        'repositories.values[].slug': { resourceName: derive.resourceName },
+        'repositories.values[].project.key': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET /rest/api/1.0/projects/{key}/repos/{slug}`: its slug and project key. */
+  bitbucketRepo: {
+    path: '/internal/gateway-answers/bitbucket-repo',
+    contract: defineRequestContract({
+      schema: z.object({ slug: unreadableString().optional(), project: z.object({ key: unreadableString().optional() }).optional() }),
+      sourceToDerived: {
+        slug: { resourceName: derive.resourceName },
+        'project.key': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET …/branches/default`: the default branch's name. */
+  bitbucketDefaultBranch: {
+    path: '/internal/gateway-answers/bitbucket-default-branch',
+    contract: defineRequestContract({
+      schema: z.object({ displayId: unreadableString().optional() }),
+      sourceToDerived: { displayId: { resourceName: derive.resourceName } },
+    }),
+  },
+  /** `GET …/branches?filterText=`: each branch's name and head commit. */
+  bitbucketBranches: {
+    path: '/internal/gateway-answers/bitbucket-branches',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({ displayId: unreadableString().optional(), latestCommit: unreadableString().optional() })).optional() }),
+      sourceToDerived: {
+        'values[].displayId': { resourceName: derive.resourceName },
+        'values[].latestCommit': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** One pull request (`POST` / `GET …/pull-requests[/{id}]`): its state, branches and link. */
+  bitbucketPullRequest: {
+    path: '/internal/gateway-answers/bitbucket-pull-request',
+    contract: defineRequestContract({
+      schema: z.object({
+  state: unreadableString().optional(),
+  fromRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  toRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  links: z.object({ self: z.array(z.object({ href: unreadableString().optional() })).optional() }).optional(),
+}),
+      sourceToDerived: {
+        state: { externalId: derive.externalId },
+        'fromRef.displayId': { resourceName: derive.resourceName },
+        'toRef.displayId': { resourceName: derive.resourceName },
+        'links.self[].href': { httpsUrl: derive.httpsUrl },
+      },
+    }),
+  },
+  /** A page of pull requests (`GET …/pull-requests?state=ALL`): each one's state, branches and link. */
+  bitbucketPullRequests: {
+    path: '/internal/gateway-answers/bitbucket-pull-requests',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({
+  state: unreadableString().optional(),
+  fromRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  toRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  links: z.object({ self: z.array(z.object({ href: unreadableString().optional() })).optional() }).optional(),
+})).optional() }),
+      sourceToDerived: {
+        'values[].state': { externalId: derive.externalId },
+        'values[].fromRef.displayId': { resourceName: derive.resourceName },
+        'values[].toRef.displayId': { resourceName: derive.resourceName },
+        'values[].links.self[].href': { httpsUrl: derive.httpsUrl },
+      },
+    }),
+  },
+  /** `GET /rest/api/1.0/application-properties`: the server version. */
+  bitbucketVersion: {
+    path: '/internal/gateway-answers/bitbucket-version',
+    contract: defineRequestContract({
+      schema: z.object({ version: unreadableString().optional() }),
+      sourceToDerived: { version: { externalId: derive.externalId } },
+    }),
+  },
+  // ── Google Meet REST API (Meet's own transcript): resource names, states and times as facts;
+  //    speaker names and entry texts sealed (composed into the call's sealed transcript) ──
+  /** `GET spaces/{code}` / `PATCH {space}`: the space, its sitting in progress and its auto-transcription setting. */
+  meetSpace: {
+    path: '/internal/gateway-answers/meet-space',
+    contract: defineRequestContract({
+      schema: z.object({
+        name: unreadableString().optional(),
+        activeConference: z.object({ conferenceRecord: unreadableString().optional() }).optional(),
+        config: z
+          .object({
+            artifactConfig: z
+              .object({ transcriptionConfig: z.object({ autoTranscriptionGeneration: unreadableString().optional() }).optional() })
+              .optional(),
+          })
+          .optional(),
+      }),
+      sourceToDerived: {
+        name: { resourceName: derive.resourceName },
+        'activeConference.conferenceRecord': { resourceName: derive.resourceName },
+        'config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** `GET conferenceRecords?filter=`: the sittings, each one's name and start and end. */
+  meetConferenceRecords: {
+    path: '/internal/gateway-answers/meet-conference-records',
+    contract: defineRequestContract({
+      schema: z.object({ conferenceRecords: z.array(meetRecordSchema).optional(), nextPageToken: unreadableString().optional() }),
+      sourceToDerived: {
+        'conferenceRecords[].name': { resourceName: derive.resourceName },
+        'conferenceRecords[].startTime': { isoDateTime: derive.isoDateTime },
+        'conferenceRecords[].endTime': { isoDateTime: derive.isoDateTime },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET conferenceRecords/{id}`: one sitting. */
+  meetConferenceRecord: {
+    path: '/internal/gateway-answers/meet-conference-record',
+    contract: defineRequestContract({
+      schema: meetRecordSchema,
+      sourceToDerived: {
+        name: { resourceName: derive.resourceName },
+        startTime: { isoDateTime: derive.isoDateTime },
+        endTime: { isoDateTime: derive.isoDateTime },
+      },
+    }),
+  },
+  /** `GET {record}/transcripts`: each transcript's name and state. */
+  meetTranscripts: {
+    path: '/internal/gateway-answers/meet-transcripts',
+    contract: defineRequestContract({
+      schema: z.object({
+        transcripts: z.array(z.object({ name: unreadableString().optional(), state: unreadableString().optional() })).optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'transcripts[].name': { resourceName: derive.resourceName },
+        'transcripts[].state': { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET {record}/participants`: each participant's name, display names sealed. */
+  meetParticipants: {
+    path: '/internal/gateway-answers/meet-participants',
+    contract: defineRequestContract({
+      schema: z.object({
+        participants: z
+          .array(
+            z.object({
+              name: unreadableString().optional(),
+              signedinUser: z.object({ displayName: unreadableString().optional() }).optional(),
+              anonymousUser: z.object({ displayName: unreadableString().optional() }).optional(),
+              phoneUser: z.object({ displayName: unreadableString().optional() }).optional(),
+            }),
+          )
+          .optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'participants[].name': { resourceName: derive.resourceName },
+        'participants[].signedinUser.displayName': { textIsEmpty: derive.textIsEmpty },
+        'participants[].anonymousUser.displayName': { textIsEmpty: derive.textIsEmpty },
+        'participants[].phoneUser.displayName': { textIsEmpty: derive.textIsEmpty },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET {transcript}/entries`: each entry's speaker, start and text (sealed). */
+  meetTranscriptEntries: {
+    path: '/internal/gateway-answers/meet-transcript-entries',
+    contract: defineRequestContract({
+      schema: z.object({
+        transcriptEntries: z
+          .array(z.object({ participant: unreadableString().optional(), text: unreadableString().optional(), startTime: unreadableString().optional() }))
+          .optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'transcriptEntries[].participant': { resourceName: derive.resourceName },
+        'transcriptEntries[].text': { textIsEmpty: derive.textIsEmpty },
+        'transcriptEntries[].startTime': { isoDateTime: derive.isoDateTime },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** A web page fetched for its link preview: the HTML, one sealed value (composed by linkPreview). */
+  linkPreviewPage: {
+    path: '/internal/gateway-answers/link-preview-page',
+    contract: defineRequestContract({
+      schema: z.object({ html: unreadableString().optional() }),
+      sourceToDerived: { html: { textIsEmpty: derive.textIsEmpty } },
+    }),
+  },
+  // ── Google People API (desk contacts list): emails as facts, names passed through sealed ──
+  /** `GET people/me/connections`: each contact's names (sealed, for the picker) and emails. */
+  googlePeopleConnections: {
+    path: '/internal/gateway-answers/google-people-connections',
+    contract: defineRequestContract({
+      schema: z.object({ connections: z.array(peoplePersonSchema).optional(), nextPageToken: unreadableString().optional() }),
+      sourceToDerived: {
+        'connections[].names[].displayName': { textIsEmpty: derive.textIsEmpty },
+        'connections[].emailAddresses[].value': { emailAddress: derive.emailAddress },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET otherContacts`: as googlePeopleConnections, for the "other contacts" Gmail keeps. */
+  googleOtherContacts: {
+    path: '/internal/gateway-answers/google-other-contacts',
+    contract: defineRequestContract({
+      schema: z.object({ otherContacts: z.array(peoplePersonSchema).optional(), nextPageToken: unreadableString().optional() }),
+      sourceToDerived: {
+        'otherContacts[].names[].displayName': { textIsEmpty: derive.textIsEmpty },
+        'otherContacts[].emailAddresses[].value': { emailAddress: derive.emailAddress },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  // ── Google Calendar sync (read): the title and description stored sealed, the rest as facts ──
+  /** A page of events (`GET …/calendars/primary/events`): each event, and the next page and sync tokens. */
+  googleCalendarEvents: {
+    path: '/internal/gateway-answers/google-calendar-events',
+    contract: defineRequestContract({
+      schema: z.object({
+        items: z.array(calendarEventSchema).optional(),
+        nextPageToken: unreadableString().optional(),
+        nextSyncToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'items[].id': { externalId: derive.externalId },
+        'items[].etag': { httpEtag: derive.httpEtag },
+        'items[].summary': { textDigest: derive.textDigest },
+        'items[].description': { textIsEmpty: derive.textIsEmpty, allUrls: derive.allUrls, hrefUrls: derive.hrefUrls },
+        'items[].status': { externalId: derive.externalId },
+        'items[].eventType': { externalId: derive.externalId },
+        'items[].recurringEventId': { externalId: derive.externalId },
+        'items[].htmlLink': { httpsUrl: derive.httpsUrl },
+        'items[].hangoutLink': { httpsUrl: derive.httpsUrl },
+        'items[].start.dateTime': { isoDateTime: derive.isoDateTime },
+        'items[].start.date': { isoDateTime: derive.isoDateTime },
+        'items[].start.timeZone': { resourceName: derive.resourceName },
+        'items[].end.dateTime': { isoDateTime: derive.isoDateTime },
+        'items[].end.date': { isoDateTime: derive.isoDateTime },
+        'items[].end.timeZone': { resourceName: derive.resourceName },
+        'items[].organizer.email': { emailAddress: derive.emailAddress },
+        'items[].attendees[].email': { emailAddress: derive.emailAddress },
+        'items[].attendees[].responseStatus': { externalId: derive.externalId },
+        'items[].conferenceData.entryPoints[].uri': { httpsUrl: derive.httpsUrl },
+        'items[].conferenceData.entryPoints[].entryPointType': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneManaged': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneCallId': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'items[].extendedProperties.private.xyneChannelId': { externalId: derive.externalId },
+        'items[].extendedProperties.private.xyneOrigin': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneManaged': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneCallId': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'items[].extendedProperties.shared.xyneChannelId': { externalId: derive.externalId },
+        'items[].extendedProperties.shared.xyneOrigin': { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+        nextSyncToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** One event, whole (`GET` / `PATCH …/events/{id}`), as googleCalendarEvents reads each. */
+  googleCalendarEventFull: {
+    path: '/internal/gateway-answers/google-calendar-event-full',
+    contract: defineRequestContract({
+      schema: calendarEventSchema,
+      sourceToDerived: {
+        'id': { externalId: derive.externalId },
+        'etag': { httpEtag: derive.httpEtag },
+        'summary': { textDigest: derive.textDigest },
+        'description': { textIsEmpty: derive.textIsEmpty, allUrls: derive.allUrls, hrefUrls: derive.hrefUrls },
+        'status': { externalId: derive.externalId },
+        'eventType': { externalId: derive.externalId },
+        'recurringEventId': { externalId: derive.externalId },
+        'htmlLink': { httpsUrl: derive.httpsUrl },
+        'hangoutLink': { httpsUrl: derive.httpsUrl },
+        'start.dateTime': { isoDateTime: derive.isoDateTime },
+        'start.date': { isoDateTime: derive.isoDateTime },
+        'start.timeZone': { resourceName: derive.resourceName },
+        'end.dateTime': { isoDateTime: derive.isoDateTime },
+        'end.date': { isoDateTime: derive.isoDateTime },
+        'end.timeZone': { resourceName: derive.resourceName },
+        'organizer.email': { emailAddress: derive.emailAddress },
+        'attendees[].email': { emailAddress: derive.emailAddress },
+        'attendees[].responseStatus': { externalId: derive.externalId },
+        'conferenceData.entryPoints[].uri': { httpsUrl: derive.httpsUrl },
+        'conferenceData.entryPoints[].entryPointType': { externalId: derive.externalId },
+        'extendedProperties.private.xyneManaged': { externalId: derive.externalId },
+        'extendedProperties.private.xyneCallId': { externalId: derive.externalId },
+        'extendedProperties.private.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'extendedProperties.private.xyneChannelId': { externalId: derive.externalId },
+        'extendedProperties.private.xyneOrigin': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneManaged': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneCallId': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneRoomLink': { httpsUrl: derive.httpsUrl },
+        'extendedProperties.shared.xyneChannelId': { externalId: derive.externalId },
+        'extendedProperties.shared.xyneOrigin': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** A watch channel (`POST …/events/watch`): its id, resource id and expiry (ms since 1970, as text). */
+  googleCalendarChannel: {
+    path: '/internal/gateway-answers/google-calendar-channel',
+    contract: defineRequestContract({
+      schema: z.object({ id: unreadableString().optional(), resourceId: unreadableString().optional(), expiration: unreadableString().optional() }),
+      sourceToDerived: {
+        id: { externalId: derive.externalId },
+        resourceId: { externalId: derive.externalId },
+        expiration: { externalId: derive.externalId },
+      },
+    }),
+  },
   /** An external bot's streamed (SSE) reply, as one text: stored sealed, its message built by compose (botStreamText). */
   botStreamReply: {
     path: '/internal/gateway-answers/bot-stream-reply',
@@ -105,8 +596,16 @@ export const GATEWAY_ANSWERS = {
   threadTypes: aiAnswer('/internal/gateway-answers/thread-types', { threadTypeCitations: derive.threadTypeCitations }),
   /** A summariser reply (thread / recap): stored, sealed, built into its JSON by compose; no facts. */
   summary: aiAnswer('/internal/gateway-answers/summary', {}),
+  /** A ticket description (description generator, demerge): stored, sealed, taken out of its JSON by compose; no facts. */
+  ticketDescription: aiAnswer('/internal/gateway-answers/ticket-description', {}),
   /** Duplicate ticket analysis: the verdict, without the model's reason. */
   ticketDuplicate: aiAnswer('/internal/gateway-answers/ticket-duplicate', { duplicateVerdict: derive.duplicateVerdict }),
+  /** Ticket board suggestion: the chosen board's id, one of the candidates sent. */
+  ticketBoard: aiAnswer('/internal/gateway-answers/ticket-board', { chosenId: derive.chosenId }),
+  /** AI tag generation: the picked category and tag names; each reason is stored sealed (compose replyJsonText). */
+  tags: aiAnswer('/internal/gateway-answers/tags', { tagPicks: derive.tagPicks }),
+  /** A ticket title and type: the type as a fact; the title is sealed (compose replyJsonText). */
+  ticketTitle: aiAnswer('/internal/gateway-answers/ticket-title', { ticketTitleReply: derive.ticketTitleReply }),
 } as const;
 
 export type GatewayAnswerName = keyof typeof GATEWAY_ANSWERS;

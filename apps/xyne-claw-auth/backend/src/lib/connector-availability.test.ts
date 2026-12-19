@@ -8,12 +8,14 @@ const prisma = {
 };
 vi.mock("../db.js", () => ({ prisma }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
+vi.mock("../routes/oauth-token.js", () => ({ isOAuthConnector: (type: string, isOauth?: boolean) => isOauth === true || type === "google" }));
 
 const { availabilityForServerIds, availableServerTypes } = await import("./connector-availability.js");
 
 beforeEach(() => {
   for (const model of Object.values(prisma)) for (const fn of Object.values(model)) (fn as ReturnType<typeof vi.fn>).mockClear();
   prisma.agentMcpConnection.findMany.mockResolvedValue([]);
+  prisma.mcpServer.findMany.mockResolvedValue([]);
 });
 
 describe("availabilityForServerIds", () => {
@@ -38,6 +40,26 @@ describe("availabilityForServerIds", () => {
     const out = await availabilityForServerIds("user-1", ["srv-grafana"]);
     expect(prisma.agentMcpConnection.findMany).not.toHaveBeenCalled();
     expect(out.agent.size).toBe(0);
+  });
+});
+
+describe("org credentials", () => {
+  it("count the run's org's own row as its opt-in, except for a connector that uses each person's own login", async () => {
+    prisma.mcpServer.findMany.mockResolvedValue([
+      { id: "srv-grafana", type: "grafana", isOauth: false },
+      { id: "srv-google", type: "google", isOauth: false },
+      { id: "srv-notion", type: "notion-remote", isOauth: true },
+      { id: "srv-spaces", type: "xyne-spaces", isOauth: false },
+    ]);
+
+    const byId = await availabilityForServerIds("user-1", ["srv-grafana", "srv-google", "srv-notion", "srv-spaces"], { agentOrgId: "org-agent" });
+    const byType = await availableServerTypes("user-1", ["grafana", "google", "notion-remote", "xyne-spaces"]);
+
+    expect([...byId.org]).toEqual(["srv-grafana"]);
+    expect([...byType]).toEqual(["grafana"]);
+    const [idQuery, typeQuery] = prisma.mcpServer.findMany.mock.calls.map((c) => (c as unknown[])[0]) as Array<{ where: { globalCredentials: unknown } }>;
+    expect(idQuery?.where.globalCredentials).toEqual({ some: { orgId: "org-agent" } });
+    expect(typeQuery?.where.globalCredentials).toEqual({ some: { orgId: "org-user" } });
   });
 });
 

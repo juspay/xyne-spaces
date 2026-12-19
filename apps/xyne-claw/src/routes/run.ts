@@ -218,6 +218,7 @@ import {
   isAllowedCwd,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
+import { forkRefs } from "../encryption-client.js";
 import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
 import { takeLlmCitations } from "xyne-claw-shared";
@@ -235,8 +236,8 @@ import {
 import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
-import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
-import { clawAuthHeaders } from "../run-credentials.js";
+import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
+import { clawAuthHeaders, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
 import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 
@@ -1367,7 +1368,7 @@ const RunEncryption = z.object({
   dataPlane: z.object({ task: z.object({ command: z.string().optional() }).optional() }).optional(),
 }).catch({});
 
-// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken? }
+// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken?, forkSignature? }
 //   branchMode = "lastUser"       → regenerate (default)
 //   branchMode = "beforeLastUser" → edit-user
 // Both ids go straight into sessionDir() → path.join(sessionsRoot(), id), and
@@ -1376,17 +1377,30 @@ const RunEncryption = z.object({
 // sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
 // separators — is what keeps both paths inside the sessions root.
 router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken } =
+  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature } =
     req.body as CloneSessionBody;
   const branchMode = requestedBranchMode ?? "lastUser";
 
   try {
     const targetExisted = branchMode === "full" && (await sessionExistsAnywhere(targetConversationId));
-    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken);
-    // With a transfer token claw-auth copies the references the history points at (refs/copy).
-    // `refs` (even none) tells claw-auth to copy: the history's references, and the saved results with their names.
-    const copy = success && encryptionTransferToken && !targetExisted;
-    res.json({ success, targetExisted, ...(copy ? { refs: await sessionRefIds(targetConversationId) } : {}) });
+    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature);
+    // A sealed fork also needs the references its history points at, and the saved results with
+    // their names: copied here, under the same proof as the transcript. Without them the copy is
+    // dropped: every model call in it would fail.
+    if (success && encryptionTransferToken && !targetExisted) {
+      try {
+        if (!forkSignature) throw new Error("no device signature for the fork");
+        const refs = await sessionRefIds(targetConversationId);
+        const copied = await forkRefs(encryptionTransferToken, forkSignature, refs);
+        if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
+      } catch (err) {
+        await deleteSession(targetConversationId).catch(() => {});
+        clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: references not copied, clone dropped: ${err instanceof Error ? err.message : String(err)}`);
+        res.json({ success: false, error: "The history's references could not be copied; the clone was dropped" });
+        return;
+      }
+    }
+    res.json({ success, targetExisted });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1456,7 +1470,8 @@ export function abortTelemetry(
  */
 export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
   const [sessionId, sessionToken] = args;
-  return withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args));
+  // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args)));
 }
 
 async function processBoundTask(
@@ -1863,10 +1878,7 @@ async function processBoundTask(
 
     // Task commands are parsed before custom-tool loading so command-owned
     // tools can be force-mounted for this run without mutating Agent.config.
-    const forcedTaskCommandTools = new Set([
-      ...(taskCommand?.autoTools ?? []),
-      ...(parseReplyFormat(agentConfig?.["replyFormat"]) ? ["create-pdf"] : []),
-    ]);
+    const forcedTaskCommandTools = new Set([...(taskCommand?.autoTools ?? [])]);
 
     const meta: Record<string, string> = { userId };
     if (userName) meta["userName"] = userName;
@@ -1913,7 +1925,7 @@ async function processBoundTask(
     // isReadOnlyJob (see sandboxRepoSetup → resolveSbxGit). Reviewers only
     // grep/read across all repos, so they never need a per-project clone.
     if (agentConfig?.["forceReadOnlySandbox"] === true) meta["forceReadOnlySandbox"] = "true";
-    // Per-agent opt-in (e.g. the error-pipeline doctor): allow this agent's
+    // Per-agent opt-in: allow this agent's
     // automation/scheduled runs to escalate to a WRITABLE sandbox (via
     // sandbox-repo-setup write:true) so it can implement a fix, push, and open a
     // PR unattended. This is the SAME flag the tool-palette gate below reads
@@ -3508,6 +3520,12 @@ async function processBoundTask(
       fullContext = fullContext
         ? `${fullContext}\n\n${metaLines.join("\n")}`
         : metaLines.join("\n");
+    }
+    const repliedMessageId = requireRun().task?.message;
+    const repliedMessage = repliedMessageId ? await readRepliedMessage(mcpGroups.filter((g) => !g.sourceSubagent).flatMap((g) => g.tools) as unknown as ExecutableTool[], repliedMessageId) : undefined;
+    if (repliedMessage) {
+      const note = `## The Message You Are Replying To\nAlready read for you; no need to read it again.\n\n${repliedMessage}`;
+      fullContext = fullContext ? `${fullContext}\n\n${note}` : note;
     }
 
     // Configured-but-unresolved connectors. The agent's selection grants these

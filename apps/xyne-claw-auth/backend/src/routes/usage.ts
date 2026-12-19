@@ -1,9 +1,7 @@
 import { Router, type Request, type Response } from "express";
-import { isClawAdmin } from "../middleware/agent-acl.js";
 import { parseIntParam } from "../lib/metrics-core.js";
 import {
   UsageError,
-  deletePrice,
   fetchSessionTimeline,
   fetchToolUsage,
   fetchUnpricedModels,
@@ -15,9 +13,7 @@ import {
   listPriceHistory,
   listPrices,
   parseGroupBy,
-  parsePriceInput,
   resolveUsageQuery,
-  upsertPrice,
 } from "../lib/llm-usage.js";
 import { createLogger } from "../logger.js";
 
@@ -69,32 +65,36 @@ usageRouter.get("/tools", handle("/tools", async (req) => ({ rows: await fetchTo
 
 usageRouter.get("/options", handle("/options", async (req) => fetchUsageOptions(await resolveUsageQuery(req))));
 
-/** Prices are global (provider list prices and our own hosted models), so only claw admins edit them. */
-async function requirePriceAdmin(req: Request): Promise<string> {
-  const userId = String(req.headers["x-user-id"] ?? "");
-  if (!userId) throw new UsageError(401, "x-user-id header is required");
-  if (!(await isClawAdmin(userId))) throw new UsageError(403, "only claw admins can manage prices");
-  return userId;
-}
+// Disabled: not org-scoped (the global LLM price list, shared by every org). Re-enable per org or for platform operators.
+// /** Prices are global (provider list prices and our own hosted models), so only claw admins edit them. */
+// async function requirePriceAdmin(req: Request): Promise<string> {
+//   const userId = String(req.headers["x-user-id"] ?? "");
+//   if (!userId) throw new UsageError(401, "x-user-id header is required");
+//   if (!(await isOrgAdmin(userId, getOrgId(req)))) throw new UsageError(403, "only org admins can manage prices");
+//   return userId;
+// }
 
+// Read-only: the price edits below are disabled, so no one can edit (canEdit false).
 usageRouter.get("/prices", handle("/prices", async (req) => {
   const q = await resolveUsageQuery(req);
   const [prices, unpriced, history] = await Promise.all([listPrices(), q.isAdmin ? fetchUnpricedModels(q.orgId) : null, q.isAdmin ? listPriceHistory() : null]);
-  return { canEdit: await isClawAdmin(String(req.headers["x-user-id"])), prices, unpriced, history };
+  return { canEdit: false, prices, unpriced, history };
 }));
 
-usageRouter.put("/prices", handle("/prices", async (req) => {
-  const userId = await requirePriceAdmin(req);
-  const input = parsePriceInput(req.body);
-  if ("error" in input) throw new UsageError(400, input.error);
-  return upsertPrice(input, userId);
-}));
+// Disabled: not org-scoped (the global LLM price list, shared by every org). Re-enable per org or for platform operators.
+// usageRouter.put("/prices", handle("/prices", async (req) => {
+//   const userId = await requirePriceAdmin(req);
+//   const input = parsePriceInput(req.body);
+//   if ("error" in input) throw new UsageError(400, input.error);
+//   return upsertPrice(input, userId);
+// }));
 
-usageRouter.delete("/prices/:id", handle("/prices", async (req) => {
-  const userId = await requirePriceAdmin(req);
-  const repriced = await deletePrice(String(req.params["id"]), userId);
-  return repriced === null ? null : { repriced };
-}));
+// Disabled: not org-scoped (the global LLM price list, shared by every org). Re-enable per org or for platform operators.
+// usageRouter.delete("/prices/:id", handle("/prices", async (req) => {
+//   const userId = await requirePriceAdmin(req);
+//   const repriced = await deletePrice(String(req.params["id"]), userId);
+//   return repriced === null ? null : { repriced };
+// }));
 
 usageInternalRouter.post("/", async (req: Request, res: Response) => {
   const events = (req.body as { events?: unknown })?.events;

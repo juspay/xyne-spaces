@@ -165,10 +165,10 @@ function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill,
 
 interface Props {
   userId: string;
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
 }
 
-export function DashboardPage({ userId, isAdmin }: Props) {
+export function DashboardPage({ userId, isAgentAdmin }: Props) {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [connections, setConnections] = useState<UserConnection[]>([]);
   const [credentialFields, setCredentialFields] = useState<Record<string, CredentialField[]>>({});
@@ -474,7 +474,7 @@ export function DashboardPage({ userId, isAdmin }: Props) {
             loading={agentsLoading}
             onUpdate={loadAgents}
             userId={userId}
-            isAdmin={isAdmin}
+            isAgentAdmin={isAgentAdmin}
           />
         </>
       )}
@@ -656,7 +656,7 @@ export function DashboardPage({ userId, isAdmin }: Props) {
                   <h3 className="mb-2 text-sm font-medium text-zinc-400">Global Skills</h3>
                   <div className="space-y-2">
                     {skills.filter((s) => s.scope === "global").map((skill) => {
-                      const canManage = isCurrentUser(skill.ownerUserId) || !!isAdmin;
+                      const canManage = isCurrentUser(skill.ownerUserId) || !!isAgentAdmin;
                       return (
                         <SkillCard key={skill.id} skill={skill} canDelete={canManage} canEdit={canManage} canRequestGlobal={false} deletingSkill={deletingSkill} savingSkill={editingSkill}
                           onDelete={async () => {
@@ -684,7 +684,7 @@ export function DashboardPage({ userId, isAdmin }: Props) {
 
       {/* Subagents tab */}
       {dashboardTab === "subagents" && (
-        <SubagentsTab userId={userId} isAdmin={isAdmin ?? false} />
+        <SubagentsTab userId={userId} isAgentAdmin={isAgentAdmin ?? false} />
       )}
 
       {/* Gateways tab */}
@@ -825,11 +825,6 @@ export function DashboardPage({ userId, isAdmin }: Props) {
         onCreateServer={async (payload) => {
           const result = await createServer(payload, userId);
           await loadServers();
-          if (result.kind === "editRequest") {
-            // Shared connector — change queued for admin approval, nothing to
-            // reconnect. Surface the message in the dialog's error banner.
-            throw new Error(result.message);
-          }
           return result.server;
         }}
         servers={servers}

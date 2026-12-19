@@ -3,10 +3,11 @@
 // provider matches, before the user fills out the Applications form.
 
 import { config } from '@/config/env';
+import { sendExternalForFacts } from '@/services/callAi/gatewayLlm';
 import { resolveSecret } from '@/config/secretResolver';
 import { parseGitHubRepoUrl, parseBitbucketRepoUrl } from '@/utils/repoUrlParser';
-import { GitHubService } from '@/services/githubService';
-import { BitbucketService } from '@/services/bitbucketService';
+// import { GitHubService } from '@/services/githubService';
+// import { BitbucketService } from '@/services/bitbucketService';
 import { VCSProviderType } from '@xyne/shared';
 
 // Bound outbound VCS calls.
@@ -37,8 +38,10 @@ export interface ConnectionTestResult {
 export async function testRepoConnection(opts: {
   repoUrl: string;
   vcsProvider: VCSProviderType;
+  /** Whose keys the provider's answer is read under through the egress gateway. */
+  workspaceId: string;
 }): Promise<ConnectionTestResult> {
-  const { repoUrl, vcsProvider } = opts;
+  const { repoUrl, vcsProvider, workspaceId } = opts;
 
   if (vcsProvider === VCSProviderType.GITHUB) {
     const parsed = parseGitHubRepoUrl(repoUrl);
@@ -50,17 +53,24 @@ export async function testRepoConnection(opts: {
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    const resp = await fetch(
-      `${apiUrl}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`,
-      { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
+    // Through the egress gateway when there is one: the names come back as facts.
+    const { response: resp, facts } = await sendExternalForFacts(
+      {
+        direct: { url: `${apiUrl}/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`, method: 'GET', headers },
+        body: {},
+        timeoutMs: API_TIMEOUT_MS,
+        operation: 'github-repo-test',
+      },
+      'githubRepo',
+      workspaceId,
     );
-    if (resp.ok) {
-      const json = (await resp.json()) as { full_name: string; default_branch: string };
+    if (resp.status >= 200 && resp.status < 300) {
+      const fullName = facts.full_name?.resourceName ?? `${parsed.owner}/${parsed.repo}`;
       return {
         ok: true,
-        message: `Connected to ${json.full_name}`,
-        repoFullName: json.full_name,
-        defaultBranch: json.default_branch,
+        message: `Connected to ${fullName}`,
+        repoFullName: fullName,
+        defaultBranch: facts.default_branch?.resourceName ?? '',
       };
     }
     if (resp.status === 401) {
@@ -93,16 +103,23 @@ export async function testRepoConnection(opts: {
       ).toString('base64');
       headers.Authorization = `Basic ${basic}`;
     }
-    const resp = await fetch(
-      `${baseUrl}/projects/${encodeURIComponent(parsed.projectKey)}/repos/${encodeURIComponent(parsed.repoSlug)}`,
-      { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
+    // Through the egress gateway when there is one: the slug comes back as a fact.
+    const { response: resp, facts } = await sendExternalForFacts(
+      {
+        direct: { url: `${baseUrl}/projects/${encodeURIComponent(parsed.projectKey)}/repos/${encodeURIComponent(parsed.repoSlug)}`, method: 'GET', headers },
+        body: {},
+        timeoutMs: API_TIMEOUT_MS,
+        operation: 'bitbucket-repo-test',
+      },
+      'bitbucketRepo',
+      workspaceId,
     );
-    if (resp.ok) {
-      const json = (await resp.json()) as { name?: string; slug?: string };
+    if (resp.status >= 200 && resp.status < 300) {
+      const slug = facts.slug?.resourceName ?? parsed.repoSlug;
       return {
         ok: true,
-        message: `Connected to ${parsed.projectKey}/${json.slug ?? parsed.repoSlug}`,
-        repoFullName: `${parsed.projectKey}/${json.slug ?? parsed.repoSlug}`,
+        message: `Connected to ${parsed.projectKey}/${slug}`,
+        repoFullName: `${parsed.projectKey}/${slug}`,
       };
     }
     if (resp.status === 401) {
@@ -120,38 +137,40 @@ export async function testRepoConnection(opts: {
   return { ok: false, message: `Provider not supported: ${vcsProvider}` };
 }
 
-export async function listGitHubRepoFilePaths(repoUrl: string): Promise<string[]> {
-  const parsed = parseGitHubRepoUrl(repoUrl);
-  if (!parsed) {
-    throw new Error(`URL doesn't look like a GitHub repo URL`);
-  }
-  const conn = await testRepoConnection({ repoUrl, vcsProvider: VCSProviderType.GITHUB });
-  if (!conn.ok || !conn.defaultBranch) {
-    throw new Error(conn.message);
-  }
-  const github = new GitHubService({
-    token: await resolveSecret('github-token', config.github?.token),
-    apiUrl: config.github?.apiUrl,
-  });
-  return github.listRepoTree(parsed.owner, parsed.repo, conn.defaultBranch);
-}
-
-export async function listBitbucketRepoFilePaths(repoUrl: string): Promise<string[]> {
-  const parsed = parseBitbucketRepoUrl(repoUrl);
-  if (!parsed) {
-    throw new Error(`URL doesn't look like a Bitbucket Server repo URL`);
-  }
-  const conn = await testRepoConnection({ repoUrl, vcsProvider: VCSProviderType.BITBUCKET_SERVER });
-  if (!conn.ok) {
-    throw new Error(conn.message);
-  }
-  const bitbucket = new BitbucketService({
-    baseUrl: normalizeBitbucketApiBaseUrl(config.bitbucket.baseUrl),
-    token: config.bitbucket.apiToken,
-    username: config.bitbucket.apiUsername ?? '',
-    password: config.bitbucket.password ?? '',
-    projectKey: parsed.projectKey,
-    repositorySlug: parsed.repoSlug,
-  });
-  return bitbucket.listFilePaths();
-}
+// Unused: the repo file listing for release-service suggestions (its caller in commits.controller is
+// commented out as "Disabled (LLM)"). Kept commented out.
+// export async function listGitHubRepoFilePaths(repoUrl: string): Promise<string[]> {
+//   const parsed = parseGitHubRepoUrl(repoUrl);
+//   if (!parsed) {
+//     throw new Error(`URL doesn't look like a GitHub repo URL`);
+//   }
+//   const conn = await testRepoConnection({ repoUrl, vcsProvider: VCSProviderType.GITHUB });
+//   if (!conn.ok || !conn.defaultBranch) {
+//     throw new Error(conn.message);
+//   }
+//   const github = new GitHubService({
+//     token: await resolveSecret('github-token', config.github?.token),
+//     apiUrl: config.github?.apiUrl,
+//   });
+//   return github.listRepoTree(parsed.owner, parsed.repo, conn.defaultBranch);
+// }
+//
+// export async function listBitbucketRepoFilePaths(repoUrl: string): Promise<string[]> {
+//   const parsed = parseBitbucketRepoUrl(repoUrl);
+//   if (!parsed) {
+//     throw new Error(`URL doesn't look like a Bitbucket Server repo URL`);
+//   }
+//   const conn = await testRepoConnection({ repoUrl, vcsProvider: VCSProviderType.BITBUCKET_SERVER });
+//   if (!conn.ok) {
+//     throw new Error(conn.message);
+//   }
+//   const bitbucket = new BitbucketService({
+//     baseUrl: normalizeBitbucketApiBaseUrl(config.bitbucket.baseUrl),
+//     token: config.bitbucket.apiToken,
+//     username: config.bitbucket.apiUsername ?? '',
+//     password: config.bitbucket.password ?? '',
+//     projectKey: parsed.projectKey,
+//     repositorySlug: parsed.repoSlug,
+//   });
+//   return bitbucket.listFilePaths();
+// }

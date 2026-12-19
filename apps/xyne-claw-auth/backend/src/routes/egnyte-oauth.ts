@@ -20,11 +20,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Egnyte",
     url: "https://mcp-server.egnyte.com/mcp",
     description: "Egnyte content platform — search, manage, and collaborate on files and folders.",
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: ["create_folder", "upload_file", "set_file_metadata", "create_comment", "create_link"],
-    },
-    healthcheckSpec: { name: "list_filesystem_by_path", params: { path: "/" } },
   },
 });
 

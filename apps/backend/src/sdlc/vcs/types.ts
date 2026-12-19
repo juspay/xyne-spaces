@@ -83,15 +83,16 @@ export interface PullRequestInspection {
   numberOfComments: number;
 }
 
-export interface FirstParentCommitIdentity {
-  sha: string;
-  parentSha: string | null;
-}
+// export interface FirstParentCommitIdentity {
+//   sha: string;
+//   parentSha: string | null;
+// }
 
-export interface FirstParentHistory {
-  targetHeadSha: string;
-  commits: FirstParentCommitIdentity[];
-}
+// Unused: first-parent history was read for the SDLC wiki (#1781), whose caller is gone. Kept commented out.
+// export interface FirstParentHistory {
+//   targetHeadSha: string;
+//   commits: FirstParentCommitIdentity[];
+// }
 
 export interface VcsProviderAdapter {
   readonly provider: VcsProvider;
@@ -115,11 +116,11 @@ export interface VcsProviderAdapter {
     repository: ParsedRepository,
     branch: string
   ): Promise<string>;
-  listFirstParentHistory(
-    token: string | undefined,
-    repository: ParsedRepository,
-    branch: string
-  ): Promise<FirstParentHistory>;
+  // listFirstParentHistory(
+  //   token: string | undefined,
+  //   repository: ParsedRepository,
+  //   branch: string
+  // ): Promise<FirstParentHistory>;
   validatePullRequestUrl(repository: ParsedRepository, url: string): boolean;
 }
 
@@ -159,7 +160,7 @@ export interface SdlcVcs {
   createPullRequest(input: CreateSdlcPullRequestInput): Promise<PullRequestResult>;
   inspectPullRequest(repoId: string, number: number): Promise<PullRequestInspection>;
   resolveBaseBranchHead(repoId: string): Promise<string>;
-  listBaseBranchFirstParentHistory(repoId: string): Promise<FirstParentHistory>;
+  // listBaseBranchFirstParentHistory(repoId: string): Promise<FirstParentHistory>;
 }
 
 export class VcsProviderError extends Error {

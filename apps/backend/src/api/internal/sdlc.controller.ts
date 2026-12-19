@@ -8,25 +8,24 @@ import {
 } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { config } from '@/config/env';
-import { DatabaseClient } from '@/database/client';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { AppError, zodErrorToAppError } from '@/middleware/errorHandler';
-import { SdlcHubService } from '@/sdlc';
-import { SdlcArtifactVersionStore } from '@/sdlc/SdlcArtifactVersionStore';
-import { linkHubSkill, readHubKnowledge } from '@/sdlc/hubKnowledge';
-import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
-import { sdlcVcs } from '@/sdlc/vcs';
-import { sdlcWikiPageStore } from '@/sdlc/wiki/SdlcWikiPageStore';
-import { inWorkspace } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import {
+  createSdlcPullRequestForActor,
+  getSdlcRepositoryContextForActor,
+  linkSdlcHubSkillForActor,
+  listSdlcArtifactsForActor,
+  listSdlcArtifactVersionsForActor,
+  listSdlcWikiPagesForActor,
+  promoteRegisteredSdlcAgentForBot,
+  readSdlcArtifactForActor,
+  readSdlcHubKnowledgeForActor,
+  writeSdlcWikiPageForActor,
+} from '@/bypassAcl/apiRouteServices';
 
 // ─── SDLC service-to-service routes (/internal/sdlc/...): Claw and claw-auth. ──────────────────
 // Same answers as the Express routers they replace (routes/sdlc*Internal.ts), including the
 // errors: the app's errorHandler answered every error, so they still do (asBefore).
-
-const prisma = DatabaseClient.getInstance();
-const sdlcHub = new SdlcHubService();
-const artifactStore = new SdlcArtifactVersionStore();
 
 /**
  * The S2S key check app.ts ran before these routers: `x-s2s-key` must be INTERNAL_S2S_KEY,
@@ -55,23 +54,6 @@ async function asBefore<T>(handler: () => Promise<T>): Promise<T> {
   }
 }
 
-/**
- * Runs `fn` in the acting user's own workspace, as that user: every SDLC service route acts for the
- * user it names. A user that is gone runs unscoped, so its lookups fail as before.
- */
-async function asActor<T>(userId: string | undefined, fn: () => Promise<T>): Promise<T> {
-  const workspaceId = userId
-    ? await resolveWorkspaceIdFromModel(prisma, 'user', { id: userId }).catch(() => null)
-    : null;
-  if (!userId || !workspaceId) return fn();
-  return inWorkspace(
-    ['Repo', 'Channel', 'Canvas', 'User', 'ChannelParticipant'],
-    "internal sdlc: claw's request for the acting user, in their workspace",
-    { userId, workspaceId },
-    fn,
-  );
-}
-
 function actingUserId(headers: Readonly<IncomingHttpHeaders>): string {
   return String(headers['x-xyne-acting-user-id'] ?? '').trim();
 }
@@ -81,29 +63,7 @@ function actingUserId(headers: Readonly<IncomingHttpHeaders>): string {
 export const internalSdlcRepositoryContext = controller(api.internal.sdlc.agent.repositoryContext, options, async ({ body }) =>
   asBefore(async () => {
     const input = resolveSdlcAgentRepositorySchema.parse(body);
-    return asActor(input.actorUserId, async () => {
-    const repo = await prisma.repo.findUnique({
-      where: { id: input.repoId },
-      select: { workspaceId: true },
-    });
-    if (!repo?.workspaceId) throw new AppError('SDLC repository not found', 404);
-
-    const actor = await prisma.user.findFirst({
-      where: { id: input.actorUserId, workspaceId: repo.workspaceId },
-      select: { id: true },
-    });
-    if (!actor) {
-      throw new AppError('Initiating user is unavailable in this workspace', 403);
-    }
-
-    const context = await sdlcHub.getRepositoryRunContext(
-      { userId: actor.id, workspaceId: repo.workspaceId },
-      input.repoId,
-      input.conversationId,
-      input.channelId
-    );
-    return { success: true as const, context };
-    });
+    return getSdlcRepositoryContextForActor(input);
   }),
 );
 
@@ -116,7 +76,7 @@ const hubKnowledgeSchema = z.object({
 export const internalSdlcHubKnowledge = controller(api.internal.sdlc.agent.hubKnowledge, options, async ({ body }) =>
   asBefore(async () => {
     const input = hubKnowledgeSchema.parse(body);
-    const knowledge = await asActor(input.actorUserId, async () => await readHubKnowledge(input.channelId, input.actorUserId));
+    const knowledge = await readSdlcHubKnowledgeForActor(input.channelId, input.actorUserId);
     return { success: true as const, ...knowledge };
   }),
 );
@@ -127,20 +87,7 @@ const hubSkillSchema = hubKnowledgeSchema.extend({ skillId: z.string().min(1).ma
 export const internalSdlcHubSkill = controller(api.internal.sdlc.agent.hubSkill, options, async ({ body }) =>
   asBefore(async () => {
     const input = hubSkillSchema.parse(body);
-    return asActor(input.actorUserId, async () => {
-    const hub = await prisma.channel.findFirst({
-      where: { id: input.channelId, type: 'SDLC' },
-      select: { workspaceId: true },
-    });
-    if (hub) {
-      await linkHubSkill(
-        { userId: input.actorUserId, workspaceId: hub.workspaceId },
-        input.channelId,
-        input.skillId,
-      );
-    }
-    return { linked: Boolean(hub) };
-    });
+    return linkSdlcHubSkillForActor(input);
   }),
 );
 
@@ -153,7 +100,7 @@ const agentRegisteredSchema = z.object({
 export const internalSdlcAgentRegistered = controller(api.internal.sdlc.agent.registered, options, async ({ body }) =>
   asBefore(async () => {
     const { agentId, botUserId } = agentRegisteredSchema.parse(body);
-    const hubs = await asActor(botUserId, async () => await promoteRegisteredAgent(prisma, agentId, botUserId));
+    const hubs = await promoteRegisteredSdlcAgentForBot(agentId, botUserId);
     return { success: true as const, hubs };
   }),
 );
@@ -201,7 +148,7 @@ export const internalSdlcArtifactsCurrentList = controller(api.internal.sdlc.art
   asBefore(async () => {
     const trusted = binding(body, headers);
     const filters = parseHistory(() => listSchema.parse(body));
-    const artifacts = await asActor(trusted.userId, async () => await artifactStore.listArtifacts({ ...trusted, ...filters }));
+    const artifacts = await listSdlcArtifactsForActor({ ...trusted, ...filters });
     return { success: true as const, artifacts };
   }),
 );
@@ -211,10 +158,7 @@ export const internalSdlcArtifactsCurrentRead = controller(api.internal.sdlc.art
     const trusted = binding(body, headers);
     const versionId = String((body as Record<string, unknown>).versionId ?? '').trim();
     const canvasId = canvasIdOf(body);
-    const result = await asActor(trusted.userId, async () =>
-      versionId
-        ? await artifactStore.readVersion({ ...trusted, canvasId, versionId })
-        : await artifactStore.readArtifact({ ...trusted, canvasId }));
+    const result = await readSdlcArtifactForActor(trusted, canvasId, versionId);
     return { success: true, ...result };
   }),
 );
@@ -230,12 +174,12 @@ export const internalSdlcArtifactsList = controller(api.internal.sdlc.artifactVe
     const cursor = fields.cursor === undefined ? undefined : String(fields.cursor).trim();
     if (fields.cursor !== undefined && !cursor) throw new AppError('cursor must not be empty', 400);
     const canvasId = canvasIdOf(body);
-    const result = await asActor(trusted.userId, async () => await artifactStore.listVersions({
+    const result = await listSdlcArtifactVersionsForActor({
       ...trusted,
       canvasId,
       limit: rawLimit,
       ...(cursor ? { cursor } : {}),
-    }));
+    });
     return { success: true, ...result };
   }),
 );
@@ -249,7 +193,7 @@ export const internalSdlcPullRequests = controller(api.internal.sdlc.vcs.pullReq
     if (input.actorUserId && actingUserId(headers) !== input.actorUserId) {
       throw new AppError('SDLC pull request binding mismatch', 403);
     }
-    const pullRequest = await asActor(input.actorUserId || actingUserId(headers), async () => await sdlcVcs.createPullRequest(input));
+    const pullRequest = await createSdlcPullRequestForActor(input.actorUserId || actingUserId(headers), input);
     reply.status(201);
     return { success: true as const, pullRequest };
   }),
@@ -276,7 +220,7 @@ function parseWiki<T extends { actorUserId: string }>(schema: ZodType<T>, body: 
 export const internalSdlcWikiPagesList = controller(api.internal.sdlc.wiki.pagesList, options, async ({ body, headers }) =>
   asBefore(async () => {
     const input = parseWiki(listSdlcWikiPagesSchema, body, headers);
-    const pages = await asActor(input.actorUserId, async () => await sdlcWikiPageStore.listPages(input));
+    const pages = await listSdlcWikiPagesForActor(input);
     return { success: true as const, pages };
   }),
 );
@@ -284,7 +228,7 @@ export const internalSdlcWikiPagesList = controller(api.internal.sdlc.wiki.pages
 export const internalSdlcWikiPagesWrite = controller(api.internal.sdlc.wiki.pagesWrite, options, async ({ body, headers }) =>
   asBefore(async () => {
     const input = parseWiki(writeSdlcWikiPageSchema, body, headers);
-    const page = await asActor(input.actorUserId, async () => await sdlcWikiPageStore.write(input));
+    const page = await writeSdlcWikiPageForActor(input);
     return { success: true as const, page };
   }),
 );

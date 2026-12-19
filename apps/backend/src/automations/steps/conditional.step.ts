@@ -7,7 +7,7 @@ import {
   type AutomationStepConfig,
 } from '../types/automation-config';
 import type { AutomationContext } from '../types/context';
-import { ConditionEvaluator } from '../engine/condition-evaluator';
+import { ConditionEvaluator, answerUnreadableTextConditions } from '../engine/condition-evaluator';
 
 const ConditionalConfigSchema = z.object({
   condition: ConditionSchema,
@@ -36,7 +36,8 @@ export class ConditionalStep extends BaseControlFlowStep<typeof ConditionalConfi
     context: AutomationContext,
     ctx: ControlFlowExecutionContext,
   ): Promise<ConditionalOutput> {
-    const result = this.evaluator.evaluate(config.condition, context);
+    const answered = await answerUnreadableTextConditions([config.condition], context);
+    const result = this.evaluator.evaluate(config.condition, context, answered);
     const branch = (result ? config.if_true : (config.if_false ?? [])) as AutomationStepConfig[];
     await ctx.walkBranch(branch, context, { kind: result ? 'if_true' : 'if_false' });
     return { result };

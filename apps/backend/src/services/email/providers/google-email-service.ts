@@ -1,8 +1,8 @@
-import { google, gmail_v1 } from 'googleapis';
+import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { BaseEmailService, EmailResult, SendEmailParams } from '../base-email-service';
-import { buildGmailRaw, sendSealedGmailRaw } from '../sealedMail';
+import { buildGmailRaw, sendUnreadableGmailRaw } from '../unreadableMail';
 
 // Timeout for token refresh and send, so failures don't hang the request.
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -10,10 +10,12 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /**
  * Sends mail via the Gmail API instead of SMTP. SMTP requires the full-mailbox
  * scope (mail.google.com); the API works with the send-only gmail.send scope.
+ *
+ * Every message goes out through the egress gateway when it is on (sendUnreadableGmailRaw); only the
+ * platform account's own token refresh stays direct (its refresh token is this service's config).
  */
 export class GoogleEmailService extends BaseEmailService {
   private oauth2Client: InstanceType<typeof google.auth.OAuth2> | null = null;
-  private gmail: gmail_v1.Gmail | null = null;
   private isConfigured: boolean = false;
 
   constructor() {
@@ -35,7 +37,7 @@ export class GoogleEmailService extends BaseEmailService {
     }
 
     try {
-      // Applied to both token refresh and send.
+      // Applied to the token refresh (the send goes through sendExternal).
       const httpOptions = {
         timeout: REQUEST_TIMEOUT_MS,
         ...(proxyUrl ? { proxy: proxyUrl } : {}),
@@ -47,8 +49,6 @@ export class GoogleEmailService extends BaseEmailService {
         transporterOptions: httpOptions,
       });
       this.oauth2Client.setCredentials({ refresh_token: refreshToken });
-
-      this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client, ...httpOptions });
 
       this.isConfigured = true;
       logger.info(
@@ -83,7 +83,7 @@ export class GoogleEmailService extends BaseEmailService {
     const from = `"${fromName}" <${fromEmail}>`;
     const toHeader = Array.isArray(to) ? to.join(', ') : to;
 
-    if (!this.isConfigured || !this.gmail) {
+    if (!this.isConfigured || !this.oauth2Client) {
       logger.info('[GoogleEmailService] ==================== EMAIL (NOT SENT - NOT CONFIGURED) ====================');
       logger.info(`[GoogleEmailService] To: ${toHeader}`);
       logger.info('[GoogleEmailService] =====================================================================================');
@@ -110,17 +110,11 @@ export class GoogleEmailService extends BaseEmailService {
         params.workspaceId,
       );
 
-      let messageId: string;
-      if (typeof raw === 'string') {
-        const response = await this.gmail.users.messages.send({ userId: 'me', requestBody: { raw } });
-        messageId = response.data.id || '';
-      } else {
-        // Sealed text inside: the message goes out as one whole value through the egress gateway.
-        const token = (await this.oauth2Client?.getAccessToken())?.token;
-        if (!token) throw new Error('No access token returned');
-        if (!params.workspaceId) throw new Error('A mail with protected text needs its workspace');
-        messageId = (await sendSealedGmailRaw({ raw, accessToken: token, workspaceId: params.workspaceId })).id;
-      }
+      // Through the egress gateway (sealed text inside goes out as one whole value); the answer's
+      // id is read as a fact.
+      const token = (await this.oauth2Client?.getAccessToken())?.token;
+      if (!token) throw new Error('No access token returned');
+      const messageId = (await sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId: params.workspaceId })).id;
 
       logger.info(`[GoogleEmailService] Email sent: ${messageId}`);
       return { success: true, messageId };

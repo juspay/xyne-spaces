@@ -1339,9 +1339,7 @@ export function SdlcFolderPage(props: {
   // A browsing tab is ad-hoc browsing, not an item of the hub: it has no entity of its
   // own to hold a comment, and the old one's id is every folder's, so a comment left
   // there would show in every other folder's.
-  const canComment = Boolean(
-    activeItem && active?.kind !== 'BROWSER' && commentStoreFor(activeItem),
-  );
+  const canComment = Boolean(activeItem && active?.kind === 'LINK' && commentStoreFor(activeItem));
 
   useEffect(
     () =>
@@ -1410,7 +1408,7 @@ export function SdlcFolderPage(props: {
   });
 
   const annotate = useAnnotate({
-    item: activeItem ?? EMPTY_ITEM,
+    item: canComment ? (activeItem ?? EMPTY_ITEM) : EMPTY_ITEM,
     url: activeItem?.url ?? '',
     transport: browsing ? webviewTransport : domTransport,
     picked: browsing ? null : picked,
@@ -2117,7 +2115,7 @@ export function SdlcFolderPage(props: {
                 />
                 {annotate.box}
               </div>
-              {commentsOpen && activeItem ? (
+              {canComment && commentsOpen && activeItem ? (
                 <CommentsPanel
                   item={activeItem}
                   focusCommentId={focusCommentId}

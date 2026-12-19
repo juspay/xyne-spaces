@@ -13,7 +13,7 @@ import type {
 import { isCiphertextValue } from '@xyne/shared';
 import { UnreadableString, openForZeroWrite, type Door } from '@xyne/spec';
 import type { DerivedSpec, FieldDerived, FieldFacts } from '@xyne/spec';
-import { UNREADABLE_ON_ROW, type UnreadableColumn, unreadableColumnsOf, unreadableOnRowColumn } from './unreadableColumns';
+import { type UnreadableColumn, unreadableColumnsOf } from './unreadableColumns';
 import { recordUnreadableWrapped } from './zeroMetrics';
 import { deriveFactsFor } from '@/services/encryption/facts';
 
@@ -71,7 +71,7 @@ type UnreadableMutate = {
  * The transaction a mutator defined with defineContractMutator gets: the same as Zero's,
  * except
  *
- * - `run` returns the table's unreadable columns (UNREADABLE_COLUMNS) as `UnreadableString`;
+ * - `run` returns the table's unreadable columns (UNREADABLE_ZERO_COLUMNS) as `UnreadableString`;
  * - `read(query, facts)` does the same and also returns the facts asked for from those
  *   columns, so the body decides on facts instead of the text;
  * - `mutate` takes an `UnreadableString` for those columns and stores the value it holds;
@@ -100,12 +100,9 @@ export type UnreadableTransaction = Tx extends infer X
 export type AnyTransaction = Tx | UnreadableTransaction;
 
 /** Wraps `row`'s unreadable columns; adds each column it wrapped to `wrappedColumns`. */
-function wrapRow(table: string, tableColumns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
+function wrapRow(table: string, columns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
   if (!row || typeof row !== 'object') return row;
   const record = row as Record<string, unknown>;
-  // A column unreadable on this row only (UNREADABLE_ON_ROW): wrapped like the listed ones.
-  const onRow = unreadableOnRowColumn(table, record);
-  const columns = onRow ? [...tableColumns, onRow] : tableColumns;
   for (const [column, value] of Object.entries(record)) {
     // Ciphertext in a column not listed: the list is behind the database. Fail here, not
     // later where the value would be used as text.
@@ -165,14 +162,13 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
  * paths that save through conversationService (the Xyne Apps bot messages).
  */
 export function unwrapForWrite(table: string, value: unknown): unknown {
-  const onRow = UNREADABLE_ON_ROW[table]?.column;
-  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value, openForZeroWrite);
+  return unwrapColumns(table, new Set(unreadableColumnsOf(table)), value, openForZeroWrite);
 }
 
 /**
  * unwrapForWrite's rule for any list: `value` (one record about to be written; `name`, its table
  * or model, is for errors) with each UnreadableString in `columns` replaced by the value it holds.
- * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with SEALED_COLUMNS, so this
+ * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with UNREADABLE_PRISMA_COLUMNS, so this
  * module stays the one place that unwraps; `open` is the door of the write (@xyne/spec).
  */
 export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown, open: Door): unknown {
@@ -212,6 +208,19 @@ function unreadableMutate(mutate: Tx['mutate']): UnreadableMutate {
       });
     },
   }) as unknown as UnreadableMutate;
+}
+
+/**
+ * The facts `spec` asks for, for each row, read outside a Zero transaction: what tx.read derives, for code that holds
+ * rows read straight from the database, such as the search indexer. `table` is the Zero table name (e.g. 'messages').
+ */
+export function deriveStoredFacts(
+  table: string,
+  rows: unknown[],
+  spec: Record<string, DerivedSpec | undefined>,
+  workspaceId: string,
+): Promise<Record<string, FieldFacts>[]> {
+  return deriveRowFacts(table, rows, spec, workspaceId);
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import type {
   CategoryConfigSchema,
@@ -9,16 +10,18 @@ import type {
   TagsConfigShapeSchema,
 } from './schema';
 
-export type ContextBuilderFn = (sourceId: string, sourceType: string) => Promise<string>;
+/** A source's context for the generators: a box when it holds sealed text (a desk email thread). */
+export type ContextBuilderFn = (sourceId: string, sourceType: string) => Promise<string | UnreadableString>;
 
 export type CategoryConfig = z.infer<typeof CategoryConfigSchema>;
 
 export type TagsConfigShape = z.infer<typeof TagsConfigShapeSchema>;
 
-export type GeneratedTag = z.infer<typeof GeneratedTagSchema>;
+/** A generated tag. Its reason is plain text the backend wrote (Jev) or sealed (the LLM generator). */
+export type GeneratedTag = Omit<z.infer<typeof GeneratedTagSchema>, 'reason'> & { reason?: string | UnreadableString };
 
 export type GeneratorFn = (
-  context: string,
+  context: string | UnreadableString,
   categories: Record<string, CategoryConfig>,
   workspaceId: string,
 ) => Promise<GeneratedTag[]>;

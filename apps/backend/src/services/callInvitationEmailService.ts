@@ -2,14 +2,14 @@ import { renderCallInvitationHtml } from '@xyne/shared';
 import { buildCallInvitationIcs } from '@xyne/transform';
 import { callInvitationHtmlTemplate, callInvitationIcsTemplate } from '@xyne/spec';
 import { type UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import {
   concatMailText,
   escapeHtmlMailText,
   mailTextParts,
   plainMailText,
   type MailText,
-} from '@/services/email/sealedMail';
+} from '@/services/email/unreadableMail';
 import { repositories } from '@/database/repositories';
 import { emailService } from '@/services/emailService';
 import { sanitizeEmailBodyHtml } from '@/utils/contentUtils';

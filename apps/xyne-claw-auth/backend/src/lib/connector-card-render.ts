@@ -7,7 +7,7 @@ import {
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { userProviderCredentialsRepository } from "../repositories/index.js";
-import { isApprovedConnector, isVisibleToUser, parseConnectorMeta } from "./connector-visibility.js";
+import { connectorAccessSelect, isUsableInOrg, userOrgId } from "./connector-visibility.js";
 import { availabilityForServerIds } from "./connector-availability.js";
 import { postFlowCard, type FlowCardTarget } from "./flow-card-delivery.js";
 import {
@@ -82,17 +82,16 @@ export async function resolveSuggestedConnectors(args: {
   const candidates = listAll
     ? await prisma.mcpServer.findMany({
         where: { enabled: true },
-        select: { id: true, type: true, name: true, description: true, connectorMeta: true },
+        select: { ...connectorAccessSelect, id: true, name: true, description: true },
         orderBy: { name: "asc" },
       })
     : await prisma.mcpServer.findMany({
         where: { type: { in: suggestions.serverTypes }, enabled: true },
-        select: { id: true, type: true, name: true, description: true, connectorMeta: true },
+        select: { ...connectorAccessSelect, id: true, name: true, description: true },
       });
-  const visibleRows = candidates.filter((row) => {
-    const meta = parseConnectorMeta(row.connectorMeta);
-    return isApprovedConnector(meta) && isVisibleToUser(meta, id.userId);
-  });
+  // The agent's org (else the person's): built-ins, and that org's approved custom connectors.
+  const orgId = id.agentOrgId ?? (await userOrgId(id.userId));
+  const visibleRows = candidates.filter((row) => isUsableInOrg(row, orgId));
   const rows = listAll ? visibleRows.slice(0, MCP_SUGGEST_ROSTER_SAMPLE) : visibleRows;
   const byType = new Map(rows.map((row) => [row.type, row]));
 

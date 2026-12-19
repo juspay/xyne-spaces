@@ -8,6 +8,7 @@ import type { Prisma } from '@prisma/client';
 import {
   MessageType,
   TicketPriority,
+  assertFormFieldType,
   VespaInsertionStatus,
   VespaOperationType,
 } from '@xyne/shared';
@@ -16,6 +17,7 @@ import { resolveSlackMentions } from '@/integrations/adapters/slack-webhook-tick
 import { SlackBlockKitParser } from '@/integrations/adapters/slack-webhook-tickets/utils/slackBlockKitParser';
 import { config } from '@/config/env';
 import { buildCreationFormFieldChanges } from '@/services/ticketCustomFieldService';
+import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketSchema } from '@/vespa/src/types';
 import { NAMESPACE } from '@/vespa/src/config';
@@ -173,12 +175,17 @@ export async function createTicketWithConversation(
     // Build the automation formFieldChanges record before the transaction so the
     // repository's TICKET_CREATED emission can carry it (custom fields themselves
     // are written in the same transaction below).
+    const definitions = await resolveFieldDefinitionsByIds(
+      prisma,
+      customFieldValues?.fieldValues.map(fv => fv.fieldId) ?? [],
+    );
     const formFieldChanges =
       customFieldValues && customFieldValues.fieldValues.length > 0
         ? buildCreationFormFieldChanges(
             customFieldValues.fieldValues.map(fv => ({
               fieldId: fv.fieldId,
               fieldName: 'fieldName' in fv && typeof fv.fieldName === 'string' ? fv.fieldName : fv.fieldId,
+              fieldType: assertFormFieldType(definitions.get(fv.fieldId)?.fieldType, fv.fieldId),
               value: fv.value,
             })),
           )

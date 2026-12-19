@@ -20,6 +20,7 @@ import { findFormEntityValue } from '@/database/repositories/formEntityValueRepo
 import { createFlowSubTicketMappings } from '@/services/subTicketService';
 import { TicketRepository } from '@/database/repositories/ticketRepository';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
+import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { logger } from '@/utils/logger';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { messageMetadataService } from '@/services/messageMetadataService';
@@ -804,7 +805,13 @@ async function evaluateReadyDecisions(
       orderBy: [{ version: 'desc' }, { updatedAt: 'desc' }],
     });
     const rawValue = formValue?.value ?? null;
-    const outcomeKey = flowDecisionOutcomeKey(decision, rawValue);
+    // Text is compared by hash.
+    const outcomeKey = formValue?.textHash
+      ? flowDecisionOutcomeKey(
+          { ...decision, comparisonValue: formEntityValueTextHash(decision.comparisonValue ?? '') },
+          formValue.textHash
+        )
+      : flowDecisionOutcomeKey(decision, rawValue);
     const selectedRoute = outcomeKey ? model.routeForOutcome(decision.id, outcomeKey) : undefined;
     if (!outcomeKey || !selectedRoute) {
       logger.error('[flowCascade] decision could not evaluate', {

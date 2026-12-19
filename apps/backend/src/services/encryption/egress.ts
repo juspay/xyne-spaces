@@ -12,7 +12,7 @@
  *   the text the boxes hold, as webhooks and call AI already do.
  *
  * The gateway opens only whole string values of the body, never ciphertext inside a longer string,
- * so text mixing plain parts and boxes is a SealedText list, kept apart until here (see chatMessages).
+ * so text mixing plain parts and boxes is a UnreadableText list, kept apart until here (see chatMessages).
  */
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
@@ -22,24 +22,24 @@ import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
 /** One part of a text: plain, or a sealed value. */
-export type SealedPart = string | UnreadableString;
+export type UnreadablePart = string | UnreadableString;
 
 /** A text made of plain parts and sealed values, joined only where it leaves the backend. */
-export type SealedText = readonly SealedPart[];
+export type UnreadableText = readonly UnreadablePart[];
 
 /**
- * A SealedText from a template: sealedText`Summarise ${message.content} for ${userName}`.
+ * A UnreadableText from a template: unreadableText`Summarise ${message.content} for ${userName}`.
  * Nothing is opened; the parts stay apart.
  */
-export function sealedText(strings: TemplateStringsArray, ...values: (SealedPart | SealedText | null | undefined)[]): SealedText {
-  const parts: SealedPart[] = [];
+export function unreadableText(strings: TemplateStringsArray, ...values: (UnreadablePart | UnreadableText | null | undefined)[]): UnreadableText {
+  const parts: UnreadablePart[] = [];
   strings.forEach((text, index) => {
     if (text) parts.push(text);
     if (index >= values.length) return;
     const value = values[index];
     if (value === null || value === undefined) return;
-    if (Array.isArray(value)) parts.push(...(value as SealedText));
-    else parts.push(value as SealedPart);
+    if (Array.isArray(value)) parts.push(...(value as UnreadableText));
+    else parts.push(value as UnreadablePart);
   });
   return parts;
 }
@@ -60,24 +60,24 @@ function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withStoredValues(item, seen)]));
 }
 
-/** The parts of a SealedText as the stored values, for a direct request (nothing is encrypted). */
-function joinForDirect(text: SealedText): string {
+/** The parts of a UnreadableText as the stored values, for a direct request (nothing is encrypted). */
+function joinForDirect(text: UnreadableText): string {
   return text.map((part) => (part instanceof UnreadableString ? openForEgress(part) : part)).join('');
 }
 
 export type ChatRole = 'system' | 'user' | 'assistant';
-export type SealedChatMessage = { role: ChatRole; content: SealedText | SealedPart };
+export type UnreadableChatMessage = { role: ChatRole; content: UnreadableText | UnreadablePart };
 
 /**
  * Chat-completions messages for the way the request goes: through the gateway each box is its own
  * text content part (the gateway opens whole values only); direct, the parts are one string.
  */
-export function chatMessages(messages: readonly SealedChatMessage[], viaGateway: boolean): unknown[] {
+export function chatMessages(messages: readonly UnreadableChatMessage[], viaGateway: boolean): unknown[] {
   return messages.map(({ role, content }) => {
-    const parts: SealedText = Array.isArray(content) ? (content as SealedText) : [content as SealedPart];
+    const parts: UnreadableText = Array.isArray(content) ? (content as UnreadableText) : [content as UnreadablePart];
     if (!viaGateway) return { role, content: joinForDirect(parts) };
     // Adjacent plain parts are merged; each box is a part of its own.
-    const out: { type: 'text'; text: SealedPart }[] = [];
+    const out: { type: 'text'; text: UnreadablePart }[] = [];
     for (const part of parts) {
       const last = out[out.length - 1];
       if (typeof part === 'string' && last && typeof last.text === 'string') last.text += part;
@@ -115,6 +115,11 @@ export interface ExternalRequest {
   target?: SealEventTarget;
   /** The JSON body, boxes included. */
   body: unknown;
+  /**
+   * The body is one value (a string or an UnreadableString) sent as its text, not as JSON: a
+   * webhook's raw body. Through the gateway it is opened there (`rawBody` request target).
+   */
+  rawBody?: boolean;
   /** The workspace whose keys the sealed values are under (required when a box is in the body). */
   workspaceId?: string;
   timeoutMs?: number;
@@ -122,9 +127,17 @@ export interface ExternalRequest {
   operation: string;
 }
 
+/**
+ * Answer headers the backend may read (the gateway returns only these, in plain text): how to call
+ * again (paging, rate limits, retry) and the user a token belongs to.
+ */
+export const SAFE_ANSWER_HEADERS = ['link', 'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'x-ratelimit-used', 'x-ausername', 'location'] as const;
+
 export interface ExternalResponse {
   status: number;
   body: unknown;
+  /** The answer's SAFE_ANSWER_HEADERS it carried, lower-cased. */
+  headers?: Record<string, string>;
   /** True when the request went through the gateway. */
   viaGateway: boolean;
 }
@@ -143,7 +156,9 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
 }
 
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
-  const body = JSON.stringify(withStoredValues(request.body));
+  const json = JSON.stringify(withStoredValues(request.body));
+  // A raw body goes direct as its text; through the gateway as one JSON string, opened there.
+  const body = request.rawBody && !(isEgressGatewayOn() && !request.inCluster) ? String(withStoredValues(request.body) ?? '') : json;
   const timeout = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
 
   if (isEgressGatewayOn() && !request.inCluster) {
@@ -153,6 +168,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       method: request.direct.method ?? 'POST',
       headers: { 'Content-Type': 'application/json', ...request.direct.headers },
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
+      ...(request.rawBody && { rawBody: true }),
     };
     const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
@@ -173,8 +189,12 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       logger.warn('[egress] gateway refused the request', { operation: request.operation, target: target.type, status: response.status });
       throw new Error(`Egress gateway refused ${request.operation} (${target.type}) with status ${response.status}: ${text.slice(0, 200)}`);
     }
-    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown };
-    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true };
+    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
+    const headers = safeHeaders((name) => {
+      const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
+      return typeof value === 'string' ? value : null;
+    });
+    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
   }
 
   const method = request.direct.method ?? 'POST';
@@ -194,5 +214,15 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
   } catch {
     // Not JSON: returned as text.
   }
-  return { status: response.status, body: parsed, viaGateway: false };
+  const headers = safeHeaders((name) => response.headers.get(name));
+  return { status: response.status, body: parsed, viaGateway: false, ...(headers ? { headers } : {}) };
+}
+
+/** The SAFE_ANSWER_HEADERS `get` finds, or undefined when none: the same list either way out. */
+function safeHeaders(get: (name: string) => string | null): Record<string, string> | undefined {
+  const found = SAFE_ANSWER_HEADERS.flatMap((name) => {
+    const value = get(name);
+    return typeof value === 'string' && value.length <= 2048 ? [[name, value] as const] : [];
+  });
+  return found.length > 0 ? Object.fromEntries(found) : undefined;
 }

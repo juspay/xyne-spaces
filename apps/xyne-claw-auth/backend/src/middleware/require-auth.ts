@@ -4,7 +4,7 @@ import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { authenticateCaller } from "../lib/service-assertion.js";
-import { checkResultCallbackToken, verifySessionToken } from "../lib/session-tokens.js";
+import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
@@ -150,6 +150,26 @@ async function resolveSpacesIdentity(req: Request): Promise<SpacesIdentity> {
   const identity = await resolveSpacesIdentityUncached(req);
   (req as unknown as Record<symbol, SpacesIdentity | undefined>)[SPACES_IDENTITY] = identity;
   return identity;
+}
+
+/**
+ * The Claw user this browser request's own Spaces session names: undefined when it names none,
+ * "unavailable" when Spaces could not be asked. Only the session counts, never a delegation or a
+ * service caller: for routes a browser reaches by navigation, such as an OAuth sign-in's last step.
+ */
+export async function signedInUserId(req: Request): Promise<string | undefined | "unavailable"> {
+  const identity = await resolveSpacesIdentity(req);
+  if (identity.kind === "unavailable") return "unavailable";
+  if (identity.kind !== "user") return undefined;
+  // As requireAuth: a user new to this workspace gets their link to the Claw user first.
+  await ensureUserExists(identity.userId, "require-auth").catch((err) => {
+    log.warn(`[require-auth] ensureUserExists(${identity.userId}) failed:`, err instanceof Error ? err.message : err);
+  });
+  try {
+    return (await resolveClawUserIdForSpacesIdentity(identity.userId, identity.workspaceId)) ?? identity.userId;
+  } catch {
+    return "unavailable";
+  }
 }
 
 async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdentity> {
@@ -426,6 +446,11 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
  * the run's sessionId. The sessionId lives in different places per route (path
  * param vs body), so the caller supplies an extractor.
  */
+/** The run a result callback's token names (set by requireResultToken): its session, user and agent. */
+export function resultRun(res: Response): SessionTokenPayload {
+  return res.locals["resultRun"] as SessionTokenPayload;
+}
+
 export function requireResultToken(getSessionId: (req: Request) => string | string[] | undefined) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const raw = getSessionId(req);
@@ -436,6 +461,8 @@ export function requireResultToken(getSessionId: (req: Request) => string | stri
       res.status(401).json({ success: false, error: `session token ${check.reason}` });
       return;
     }
+    // The run the token names, for the route to take its user from (resultRun).
+    res.locals["resultRun"] = check.run;
     next();
   };
 }

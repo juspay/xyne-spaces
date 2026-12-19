@@ -15,8 +15,8 @@ export function findIngestedEmailsInChannel(
     ['Email'],
     'refetch dedupe has to see every already-ingested message in the channel, not only those visible to the caller',
     currentWorkspaceScope(),
-    () =>
-      db.email.findMany({
+    async () =>
+      await db.email.findMany({
         where: {
           channelId,
           OR: [

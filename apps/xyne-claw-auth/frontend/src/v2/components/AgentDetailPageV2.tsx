@@ -17,7 +17,7 @@ import { JobCard, RunCard, StatusBadge } from "./common/JobRunCards";
 import { ChainEditor } from "./common/ChainEditor";
 import { MemoryTab } from "./MemoryTab";
 
-interface Props { userId: string; isAdmin?: boolean; }
+interface Props { userId: string; isAgentAdmin?: boolean; }
 
 // ── tab bar ───────────────────────────────────────────────────────────
 type Tab = "configure" | "jobs" | "runs" | "chain" | "memory";
@@ -532,7 +532,7 @@ function AgentConfigEditor({ agent, userId, onSave }: { agent: Agent; userId: st
 }
 
 // ── Main page ─────────────────────────────────────────────────────────
-export function AgentDetailPageV2({ userId, isAdmin }: Props) {
+export function AgentDetailPageV2({ userId, isAgentAdmin }: Props) {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const [agent, setAgent] = useState<Agent | null>(null);
@@ -562,7 +562,7 @@ export function AgentDetailPageV2({ userId, isAdmin }: Props) {
 
   useEffect(() => {
     if (!agent) return;
-    const canEdit = isCurrentUser(agent.ownerUserId) || (agent.scope === "global" && !!isAdmin);
+    const canEdit = isCurrentUser(agent.ownerUserId) || (agent.scope === "global" && !!isAgentAdmin);
     if (canEdit) setActiveTab("configure");
   }, [agent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -584,7 +584,7 @@ export function AgentDetailPageV2({ userId, isAdmin }: Props) {
   );
 
   const isOwner = isCurrentUser(agent.ownerUserId);
-  const canEdit = isOwner || (agent.scope === "global" && !!isAdmin);
+  const canEdit = isOwner || (agent.scope === "global" && !!isAgentAdmin);
   const activeJobs = jobs.filter((j) => j.status === "active");
   const inactiveJobs = jobs.filter((j) => j.status !== "active");
 

@@ -4,8 +4,9 @@
  * produced (a WebAuthn credential or assertion, a device signature, Spaces' vouch for a first
  * passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "agent-grant",
- *                             devicePublicKey?, label?, action?, target?, agent?, grants? }  ("admin":
+ *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "agent-grant"
+ *                             | "llm-endpoint", devicePublicKey?, label?, action?, target?, agent?,
+ *                             grants?, origin? }  ("admin":
  *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "org-admin" and "agent-grant": confirmed by admins-change
  *                             and agent-grants-change)
@@ -23,6 +24,13 @@
  *                             assertion } → { admins }: an admin adds or removes one admin of their
  *                             org with their passkey. The data plane keeps the list; claw-auth's
  *                             roles don't count.
+ *   POST /devices/llm-endpoints → { endpoints: [{ origin, approvedBy, approvedAt }] }: the custom LLM
+ *                             endpoints the user's org's admins approved
+ *   POST /devices/llm-endpoints-change { action: "llm-endpoint-add" | "llm-endpoint-remove", origin,
+ *                             challenge, assertion } → { endpoints }: an org admin adds or removes one
+ *                             with their passkey ("llm-endpoint" challenge). The data plane keeps the
+ *                             list and checks it on every model call; claw-auth's llm_endpoints rows
+ *                             are only the request queue (lib/llm-endpoints.ts).
  *   POST /devices/revoke    { deviceId | delegationId | all: true } | { passkeyId, deviceSignature }
  *   POST /devices/delegate  { deviceSignature }       → { delegationId, expiresAt }
  *   POST /devices/delegate-connection         { deviceSignature }  a standing grant on one connection
@@ -45,6 +53,8 @@ import { z } from "zod";
 import { CONNECTION_FEATURES, DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { verifiedUser } from "../middleware/require-auth.js";
+import { forgetOrgAdmins } from "../middleware/agent-acl.js";
+import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 
@@ -59,15 +69,18 @@ const Assertion = z.object({ id: b64, clientDataJSON: b64, authenticatorData: b6
 // Someone else's connections granted to an agent (plane/grants.rs `grant_fields` checks them).
 const Grants = z.array(z.object({ server: z.string().min(1).max(128), credential: z.string().min(1).max(160) }).strict()).min(1).max(100);
 const GrantAction = z.enum(["agent-grant-add", "agent-grant-remove"]);
+// A custom LLM endpoint's origin (plane/endpoints.rs `origin` checks it).
+const Origin = z.string().min(1).max(256);
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
-    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant"]),
+    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant", "llm-endpoint"]),
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
     target: z.string().min(1).max(256).optional(),
     agent: z.string().min(1).max(128).optional(),
     grants: Grants.optional(),
+    origin: Origin.optional(),
   }),
   register: z.object({
     challenge: b64,
@@ -81,6 +94,8 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   admins: z.object({}),
   "agent-grants": z.object({ agent: z.string().min(1).max(128).optional() }),
   "agent-grants-change": z.object({ action: GrantAction, agent: z.string().min(1).max(128), grants: Grants, challenge: b64, assertion: Assertion }),
+  "llm-endpoints": z.object({}),
+  "llm-endpoints-change": z.object({ action: z.enum(["llm-endpoint-add", "llm-endpoint-remove"]), origin: Origin, challenge: b64, assertion: Assertion }),
   "admins-change": z.object({
     action: z.enum(["org-admin-add", "org-admin-remove"]),
     target: z.string().min(1).max(128),
@@ -127,7 +142,11 @@ router.post("/:op", async (req: Request<{ op: string }>, res: Response) => {
         return;
       }
     }
-    res.json({ success: true, data: await deviceCall(op, { orgId: user.orgId ?? "-", userId: user.userId }, body.data) });
+    const data = await deviceCall(op, { orgId: user.orgId ?? "-", userId: user.userId }, body.data);
+    // The org's admins changed: claw-auth's kept copy of the list (agent-acl.ts) is stale.
+    if (op === "admins-change" && user.orgId) forgetOrgAdmins(user.orgId);
+    if (op === "llm-endpoints-change" && user.orgId) forgetLlmEndpoints(user.orgId);
+    res.json({ success: true, data });
   } catch (err) {
     const status = err instanceof DataPlaneError && err.status < 500 ? err.status : 502;
     if (status >= 500) log.error(`[devices] ${op}: ${errMsg(err)}`);

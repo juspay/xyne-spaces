@@ -69,10 +69,15 @@ vi.mock("../redis.js", () => ({ redisService: { getConnection: vi.fn() } }));
 vi.mock("../lib/redis-scan.js", () => ({ scanKeys: vi.fn() }));
 vi.mock("../lib/service-assertion.js", () => ({ requireRuntime: vi.fn() }));
 vi.mock("../middleware/agent-acl.js", () => ({
-  requireClawAdmin: function requireClawAdmin(_req: Request, _res: Response, next: NextFunction) {
+  requireOrgAdmin: function requireOrgAdmin(_req: Request, _res: Response, next: NextFunction) {
     next();
   },
+  requireAgentAdmin: function requireAgentAdmin(_req: Request, _res: Response, next: NextFunction) {
+    next();
+  },
+  isAgentAdmin: vi.fn(),
   getRequesterId: vi.fn(),
+  getOrgId: vi.fn(),
 }));
 vi.mock("../lib/admin-org-scope.js", () => ({
   getAdminOrgScope: (_req: Request, endpoint: string) => {
@@ -92,7 +97,7 @@ vi.mock("../logger.js", () => ({
 }));
 
 import { controlCenterRouter } from "./control-center.js";
-import { requireClawAdmin } from "../middleware/agent-acl.js";
+import { requireOrgAdmin } from "../middleware/agent-acl.js";
 import {
   computeBehaviorAgg,
   computeGateAgg,
@@ -407,10 +412,10 @@ afterAll(() => {
 });
 
 describe("GET /twin-reply-metrics mounting", () => {
-  it("is a GET route behind requireClawAdmin with the handler last", () => {
+  it("is a GET route behind requireOrgAdmin with the handler last", () => {
     expect(route).toBeDefined();
     expect(route!.stack).toHaveLength(2);
-    expect(route!.stack[0]!.handle).toBe(requireClawAdmin);
+    expect(route!.stack[0]!.handle).toBe(requireOrgAdmin);
   });
 });
 

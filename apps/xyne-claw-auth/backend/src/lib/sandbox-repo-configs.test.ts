@@ -167,12 +167,22 @@ describe("parseStoredRepoSetupConfig: every reader of a stored row gets clean ad
 
   it("is what the loader hands to every reader, and a workspace's own switched-off row keeps its owner", () => {
     const rows: StoredRepoConfigRow[] = [
-      { key: "old", config: stored, enabled: true, workspaceId: "ws-a" },
-      { key: "off", config: stored, enabled: false, workspaceId: "ws-a" },
+      { orgId: "org-a", key: "old", config: stored, enabled: true, workspaceId: "ws-a" },
+      { orgId: "org-a", key: "off", config: stored, enabled: false, workspaceId: "ws-a" },
     ];
-    const [live, off] = repoConfigOverridesFromRows(rows);
+    const [live, off] = repoConfigOverridesFromRows("org-a", rows);
     expect(live?.config.repoUrl).toBe("https://git.example.net/ws-a/app.git");
     expect(off).toMatchObject({ key: "off", enabled: false, workspaceId: "ws-a" });
+  });
+
+  it("reads one org's rows only: another org's, and a row with no org, are never read", () => {
+    const rows: StoredRepoConfigRow[] = [
+      { orgId: "org-a", key: "mine", config: stored, enabled: true, workspaceId: "ws-a" },
+      { orgId: "org-b", key: "theirs", config: stored, enabled: true, workspaceId: "ws-a" },
+      { orgId: null, key: "old", config: stored, enabled: true, workspaceId: "ws-a" },
+    ];
+    expect(repoConfigOverridesFromRows("org-a", rows).map((o) => o.key)).toEqual(["mine"]);
+    expect(repoConfigOverridesFromRows(null, rows)).toEqual([]);
   });
 });
 
@@ -192,13 +202,14 @@ describe("the template rule at save, and where its record comes from", () => {
   const PLUTO = "ssh://git@ssh.bitbucket.example.net/lp/pluto.git";
   const MINE = "https://github.com/acme/mine.git";
   const lotus = profile("lotus-workspace-template", [TORANA, PLUTO]);
-  const row = (key: string, config: unknown, workspaceId: string | null = null, enabled = true): StoredRepoConfigRow => ({ key, config, enabled, workspaceId });
+  const ORG = "org-a";
+  const row = (key: string, config: unknown, workspaceId: string | null = null, enabled = true, orgId: string | null = ORG): StoredRepoConfigRow => ({ orgId, key, config, enabled, workspaceId });
   const save = (config: unknown, record: RepoConfigMap) => parseRepoSetupConfigForSave(config, "mine", record);
 
   // the same world twice: the profiles in code, and the code list empty with the same profiles as rows that have no owner
   const worlds: Array<[string, RepoConfigMap]> = [
-    ["profiles in code", templateDiskRecordFromRows([], { lotus, browser: profile("agent-workspace-browser-template", []) } as never)],
-    ["no profiles in code, the same ones as rows with no workspace owner", templateDiskRecordFromRows([row("lotus", lotus), row("browser", profile("agent-workspace-browser-template", []))], {})],
+    ["profiles in code", templateDiskRecordFromRows(ORG, [], { lotus, browser: profile("agent-workspace-browser-template", []) } as never)],
+    ["no profiles in code, the same ones as rows with no workspace owner", templateDiskRecordFromRows(ORG, [row("lotus", lotus), row("browser", profile("agent-workspace-browser-template", []))], {})],
   ];
 
   describe.each(worlds)("%s", (_name, record) => {
@@ -225,24 +236,24 @@ describe("the template rule at save, and where its record comes from", () => {
   });
 
   it("a switched-off row with no owner still counts: switching a profile off does not empty a disk", () => {
-    const record = templateDiskRecordFromRows([row("lotus", lotus, null, false)], {});
+    const record = templateDiskRecordFromRows(ORG, [row("lotus", lotus, null, false)], {});
     expect(save(profile("lotus-workspace-template", [MINE]), record)).toMatchObject({ ok: false });
   });
 
   it("a workspace's own row never adds to the record: a workspace cannot put a template on record", () => {
-    const record = templateDiskRecordFromRows([row("theirs", profile("birbal-workspace-template", [MINE]), "ws-a")], {});
+    const record = templateDiskRecordFromRows(ORG, [row("theirs", profile("birbal-workspace-template", [MINE]), "ws-a")], {});
     expect(record).toEqual({});
     expect(save(profile("birbal-workspace-template", [MINE]), record)).toMatchObject({ ok: false });
   });
 
   it("a row with no owner under the key of a profile in code is kept next to it, so a row cannot make the record smaller", () => {
     const shorter = profile("lotus-workspace-template", [TORANA]);
-    const record = templateDiskRecordFromRows([row("lotus", shorter)], { lotus } as never);
+    const record = templateDiskRecordFromRows(ORG, [row("lotus", shorter)], { lotus } as never);
     expect(Object.keys(record).sort()).toEqual(["lotus", "lotus (stored)"]);
     // the profile in code still says pluto is on that disk
     expect(save(profile("lotus-workspace-template", [MINE, TORANA]), record)).toMatchObject({ ok: false });
     // and a row that moves the key to another template puts that template on record as well
-    const moved = templateDiskRecordFromRows([row("lotus", profile("other-workspace-template", [MINE]))], { lotus } as never);
+    const moved = templateDiskRecordFromRows(ORG, [row("lotus", profile("other-workspace-template", [MINE]))], { lotus } as never);
     expect(save(profile("other-workspace-template", [TORANA]), moved)).toMatchObject({ ok: false });
     expect(save(profile("other-workspace-template", [MINE, TORANA]), moved)).toMatchObject({ ok: true });
   });
@@ -251,29 +262,33 @@ describe("the template rule at save, and where its record comes from", () => {
     const rows = [row("lotus", lotus)];
     const onlyTorana = profile("lotus-workspace-template", [TORANA]);
     // the stored row, still counted, says pluto is on that disk
-    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(rows, {}), true)).toMatchObject({ ok: false });
+    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(ORG, rows, {}), true)).toMatchObject({ ok: false });
     // left out, the save itself is what puts the template on record: with no profiles in code, an admin can still change one
-    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(rows, {}, "lotus"), true)).toMatchObject({ ok: true });
+    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(ORG, rows, {}, "lotus"), true)).toMatchObject({ ok: true });
     // a workspace's own profile never does that: for it the template is simply not on record
-    expect(parseRepoSetupConfigForSave(onlyTorana, "mine", templateDiskRecordFromRows(rows, {}, "lotus"), false)).toMatchObject({ ok: false });
+    expect(parseRepoSetupConfigForSave(onlyTorana, "mine", templateDiskRecordFromRows(ORG, rows, {}, "lotus"), false)).toMatchObject({ ok: false });
     // a profile in code under the same key still counts: the row cannot drop a repo the code lists
-    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(rows, { lotus } as never, "lotus"), true)).toMatchObject({ ok: false });
+    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(ORG, rows, { lotus } as never, "lotus"), true)).toMatchObject({ ok: false });
     // and it may list more than the code does, then less again
     const more = profile("lotus-workspace-template", [TORANA, PLUTO, MINE]);
-    expect(parseRepoSetupConfigForSave(more, "lotus", templateDiskRecordFromRows(rows, { lotus } as never, "lotus"), true)).toMatchObject({ ok: true });
-    expect(parseRepoSetupConfigForSave(lotus, "lotus", templateDiskRecordFromRows([row("lotus", more)], { lotus } as never, "lotus"), true)).toMatchObject({ ok: true });
+    expect(parseRepoSetupConfigForSave(more, "lotus", templateDiskRecordFromRows(ORG, rows, { lotus } as never, "lotus"), true)).toMatchObject({ ok: true });
+    expect(parseRepoSetupConfigForSave(lotus, "lotus", templateDiskRecordFromRows(ORG, [row("lotus", more)], { lotus } as never, "lotus"), true)).toMatchObject({ ok: true });
   });
 
   it("two profiles with no owner on one template each have to list everything the other lists", () => {
     const ardra = profile("ardra-workspace-template", ["ssh://git@ssh.bitbucket.example.net/jbiz/ardra.git"]);
     const dashboard = profile("ardra-workspace-template", ["ssh://git@ssh.bitbucket.example.net/jbiz/ardra-dashboard.git"]);
-    const record = templateDiskRecordFromRows([row("ardra", ardra), row("ardra-dashboard", dashboard)], {});
+    const record = templateDiskRecordFromRows(ORG, [row("ardra", ardra), row("ardra-dashboard", dashboard)], {});
     for (const one of [ardra, dashboard]) expect(save(one, record)).toMatchObject({ ok: false });
     const both = profile("ardra-workspace-template", ["ssh://git@ssh.bitbucket.example.net/jbiz/ardra.git", "ssh://git@ssh.bitbucket.example.net/jbiz/ardra-dashboard.git"]);
     expect(save(both, record)).toMatchObject({ ok: true });
   });
 
+  it("another org's row with no workspace owner never adds to this org's record", () => {
+    expect(templateDiskRecordFromRows(ORG, [row("lotus", lotus, null, true, "org-b"), row("old", lotus, null, true, null)], {})).toEqual({});
+  });
+
   it("an invalid stored row adds nothing and breaks nothing", () => {
-    expect(templateDiskRecordFromRows([row("junk", { not: "a profile" })], {})).toEqual({});
+    expect(templateDiskRecordFromRows(ORG, [row("junk", { not: "a profile" })], {})).toEqual({});
   });
 });

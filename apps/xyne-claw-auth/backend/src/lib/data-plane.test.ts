@@ -30,7 +30,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -78,10 +78,6 @@ function fakePlane(status = 200) {
         });
       }
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
-      if (path === "/v1/refs/copy") {
-        const refs = body["refs"] as string[];
-        return json({ copied: refs.filter((r) => r !== "r_gone"), missing: refs.filter((r) => r === "r_gone"), failed: [] });
-      }
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
       const items = body["items"] as Array<{ text: string }>;
@@ -118,6 +114,7 @@ describe("prepareDataPlaneRun", () => {
       tokenScope,
       task: "fix the login bug",
       context: "ticket text",
+      message: "msg-1",
       providerConfigs: {
         claude: { apiKey: "sk-ant-api", model: "m", authType: "api_key", credential: claude },
         codex: { apiKey: "codex-bearer", model: "gpt", credential: codex },
@@ -130,6 +127,9 @@ describe("prepareDataPlaneRun", () => {
     expect(calls[0]).toMatchObject({ path: "/v1/runs/start", headers: { "x-claw-scope-token": "scope-jwt" }, body: { task: "fix the login bug", context: "ticket text" } });
     expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!)).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta });
     expect(run.taskMeta.command).toBeUndefined();
+    // The runtime reads the replied-to message; the data plane isn't told (that would make it message-bound).
+    expect(run.taskMeta.message).toBe("msg-1");
+    expect(calls[0]!.body).not.toHaveProperty("message");
     expect(run.task.marker).toMatch(/^⟦ref:r_\d{24}⟧$/);
     expect(run.context?.facts.chars).toBe("ticket text".length);
 
@@ -289,40 +289,27 @@ describe("run approvals", () => {
     fakePlane();
     const card = { action: "start-goal", values: { b: 1, a: "x" } };
     const run = await prepareDataPlaneRun({
-      sessionId: "s4", scopeToken: "t", tokenScope: convScope(), task: "/goal label", context: "the condition",
+      sessionId: "s4", scopeToken: "t", tokenScope: convScope(), task: "/goal label", context: "the condition", message: "card-msg",
       providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s", message: "card-msg", card },
     });
     // The values go as the browser sent them: the data plane hashes their canonical JSON.
     expect(calls[0]!.body).toEqual({ context: "the condition", deviceSignature: "dev_1.p.s", message: "card-msg", card });
     expect(run.taskMeta.command).toBeUndefined();
+    expect(run.taskMeta.message).toBeUndefined();
     expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_1" });
   });
 
-  it("a /goal turn continues the approved run with no task, and is never itself the run to continue", async () => {
+  it("a /goal turn continues the approved run with no task, context or files, and is never itself the run to continue", async () => {
     fakePlane();
     store.set("claw:approved-run:u1:chat-1", JSON.stringify({ runId: "run_origin" }));
     const run = await prepareDataPlaneRun({
       sessionId: "s3", scopeToken: "t", tokenScope: convScope(), task: "/goal turn 2", context: "notes",
-      providerConfigs: undefined, approval: { continues: "run_origin", turn: "goal-next", turnCount: 2, maxTurns: 10 },
+      files: [{ name: "a.txt", text: "attached" }],
+      providerConfigs: undefined, approval: { continues: "run_origin", turn: "goal-next", maxTurns: 10 },
     });
-    expect(calls[0]!.body).toEqual({ continues: "run_origin", turn: "goal-next", turnCount: 2, maxTurns: 10, context: "notes" });
+    expect(calls[0]!.body).toEqual({ continues: "run_origin", turn: "goal-next", maxTurns: 10 });
     expect(run.taskMeta.command).toBeUndefined();
     expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_origin" });
-  });
-});
-
-describe("copyRefs", () => {
-  it("sends the ids in batches with the transfer token and adds up the outcome", async () => {
-    fakePlane();
-    const refs = [...Array.from({ length: 600 }, (_, i) => `r_${i}`), "r_gone"];
-    expect(await copyRefs("transfer-jwt", refs)).toEqual({ copied: 600, missing: 1, failed: 0 });
-    expect(calls.map((c) => [c.path, (c.body["refs"] as string[]).length, c.headers["x-claw-transfer-token"]])).toEqual([
-      ["/v1/refs/copy", 500, "transfer-jwt"],
-      ["/v1/refs/copy", 101, "transfer-jwt"],
-    ]);
-    vi.unstubAllGlobals();
-    fakePlane(401);
-    await expect(copyRefs("bad", ["r_1"])).rejects.toMatchObject({ status: 401 });
   });
 });
 

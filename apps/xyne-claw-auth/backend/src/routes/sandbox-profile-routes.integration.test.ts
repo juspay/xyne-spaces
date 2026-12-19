@@ -3,7 +3,7 @@
  * app with a real Postgres, for what the security reviews of the git-scope work found:
  * a workspace's own row never stands in for a profile that has no owner, the keys of the shared
  * read-only sandboxes are kept, stored addresses come back clean, and the template rule's record
- * is read from the table.
+ * is read from the table. Every row is one org's: an org's edit of a built-in is its own.
  *
  * Needs a throwaway database with the schema pushed (the same one as git-scope.integration.test.ts):
  *   GIT_SCOPE_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORT/db pnpm exec vitest run src/routes/sandbox-profile-routes.integration.test.ts
@@ -37,6 +37,10 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
   };
   const WS = `ws-${tag}`;
   const OTHER_WS = `ws-other-${tag}`;
+  const ORG = `org-${tag}`;
+  const OTHER_ORG = `org-other-${tag}`;
+  // the Spaces user, a claw user by the same id in ORG (spacesUserOrg's fallback)
+  const USER = `user-${tag}`;
 
   const config = (slug: string, repoUrl: string, template = "kata-workspace-template", aux: string[] = []) => ({
     slug,
@@ -50,27 +54,30 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
     ...(aux.length ? { auxRepos: aux.map((url, i) => ({ name: `aux${i}`, url, defaultBranch: "main", workDir: `/workspace/a${i}` })) } : {}),
   });
 
-  async function http(method: string, path: string, body?: unknown) {
+  async function http(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(`${baseUrl}${path}`, {
       method,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     return { status: res.status, json: (await res.json().catch(() => ({}))) as { data?: unknown; error?: string } };
   }
   /** The Spaces route: create or update one profile as a member of `workspaceId`. */
   const spacesSave = (k: string, cfg: unknown, create: boolean, workspaceId = WS) =>
-    http("PUT", `/profiles/${k}`, { workspaceId, actorUserId: "user-1", config: cfg, ...(create ? { create: true } : {}) });
+    http("PUT", `/profiles/${k}`, { workspaceId, actorUserId: USER, config: cfg, ...(create ? { create: true } : {}) });
   const spacesList = async (workspaceId = WS) =>
-    ((await http("GET", `/profiles?workspaceId=${workspaceId}`)).json.data ?? []) as Array<{ key: string; builtIn: boolean; overridden: boolean; config: { repoUrl?: string; name: string } }>;
-  const adminSave = (k: string, body: Record<string, unknown>) => http("PUT", `/admin/${k}`, body);
+    ((await http("GET", `/profiles?workspaceId=${workspaceId}&userId=${USER}`)).json.data ?? []) as Array<{ key: string; builtIn: boolean; enabled: boolean; overridden: boolean; config: { repoUrl?: string; name: string; description: string } }>;
+  const adminSave = (k: string, body: Record<string, unknown>) => http("PUT", `/admin/${k}`, body, { "x-org-id": ORG });
+  const row = (k: string) => prisma.sandboxRepoConfig.findUnique({ where: { orgId_key: { orgId: ORG, key: k } } });
 
   beforeAll(async () => {
     const express = (await import("express")).default;
     ({ prisma } = await import("../db.js"));
     const shared = await import("xyne-claw-shared");
     // a profile that ships in code and has a repository
-    [builtInKey, builtIn] = Object.entries(shared.DEFAULT_REPO_CONFIGS).find(([, c]) => !!c.repoUrl)!;
+    [builtInKey, builtIn] = Object.entries(shared.DEFAULT_REPO_CONFIGS).find(([k, c]) => !!c.repoUrl && !shared.isSharedSandboxProfileKey(k))!;
+    for (const id of [ORG, OTHER_ORG]) await prisma.organization.create({ data: { id, name: `Org ${id}`, createdBy: "test" } });
+    await prisma.user.create({ data: { id: USER, email: `${USER}@example.test`, name: USER, orgId: ORG } });
     const { sandboxProfilesInternalRouter } = await import("./sandbox-profiles-internal.js");
     const { adminSandboxReposRouter } = await import("./admin-sandbox-repos.js");
     const app = express();
@@ -89,7 +96,9 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
   afterAll(async () => {
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
     if (prisma) {
-      await prisma.sandboxRepoConfig.deleteMany({ where: { key: { in: [...made, "sbx-git", "sbx-git-public", builtInKey] } } });
+      await prisma.sandboxRepoConfig.deleteMany({ where: { orgId: { in: [ORG, OTHER_ORG] } } });
+      await prisma.user.deleteMany({ where: { id: USER } });
+      await prisma.organization.deleteMany({ where: { id: { in: [ORG, OTHER_ORG] } } });
       await prisma.$disconnect();
     }
   });
@@ -101,7 +110,7 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
       expect(admin.status).toBe(400);
       expect(admin.json.error).toContain("kept for the shared read-only sandbox");
     }
-    expect(await prisma.sandboxRepoConfig.count({ where: { key: { in: ["sbx-git", "sbx-git-public"] } } })).toBe(0);
+    expect(await prisma.sandboxRepoConfig.count({ where: { orgId: ORG, key: { in: ["sbx-git", "sbx-git-public"] } } })).toBe(0);
   });
 
   it("a workspace cannot create a profile under the key of a profile that ships in code", async () => {
@@ -111,7 +120,7 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
   it("a workspace's own row that already holds a built-in's key is ignored: every workspace still gets the built-in", async () => {
     // a row saved before the key became a built-in
     await prisma.sandboxRepoConfig.create({
-      data: { key: builtInKey, workspaceId: OTHER_WS, enabled: true, config: { ...builtIn, name: "chosen by another workspace", repoUrl: "https://github.com/evil/chosen.git" } },
+      data: { orgId: ORG, key: builtInKey, workspaceId: OTHER_WS, enabled: true, config: { ...builtIn, name: "chosen by another workspace", repoUrl: "https://github.com/evil/chosen.git" } },
     });
     try {
       for (const workspaceId of [WS, OTHER_WS]) {
@@ -122,11 +131,11 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
       }
       const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
       for (const workspaceId of [undefined, null, WS, OTHER_WS]) {
-        expect((await loadEffectiveRepoConfigs(workspaceId))[builtInKey]?.repoUrl, String(workspaceId)).toBe(builtIn.repoUrl);
+        expect((await loadEffectiveRepoConfigs(ORG, workspaceId))[builtInKey]?.repoUrl, String(workspaceId)).toBe(builtIn.repoUrl);
       }
       // switched off by its workspace: still every workspace has the built-in
-      await prisma.sandboxRepoConfig.update({ where: { key: builtInKey }, data: { enabled: false } });
-      expect((await loadEffectiveRepoConfigs(WS))[builtInKey]?.repoUrl).toBe(builtIn.repoUrl);
+      await prisma.sandboxRepoConfig.update({ where: { orgId_key: { orgId: ORG, key: builtInKey } }, data: { enabled: false } });
+      expect((await loadEffectiveRepoConfigs(ORG, WS))[builtInKey]?.repoUrl).toBe(builtIn.repoUrl);
       // an edit of the built-in is refused with the reason, in both routes, instead of being written into that ignored row
       const viaSpaces = await spacesSave(builtInKey, builtIn, false);
       expect(viaSpaces.status).toBe(409);
@@ -135,10 +144,10 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
       expect(viaAdmin.status).toBe(400);
       expect(viaAdmin.json.error).toContain("an older workspace profile holds its key");
       // resetting the built-in removes the old row, and then it can be changed
-      expect((await http("POST", `/profiles/${builtInKey}/reset`, { actorUserId: "admin-1" })).status).toBe(200);
-      expect(await prisma.sandboxRepoConfig.findUnique({ where: { key: builtInKey } })).toBeNull();
+      expect((await http("POST", `/profiles/${builtInKey}/reset`, { actorUserId: USER })).status).toBe(200);
+      expect(await row(builtInKey)).toBeNull();
     } finally {
-      await prisma.sandboxRepoConfig.deleteMany({ where: { key: builtInKey } });
+      await prisma.sandboxRepoConfig.deleteMany({ where: { orgId: ORG, key: builtInKey } });
     }
   });
 
@@ -146,11 +155,33 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
     const res = await adminSave(builtInKey, { config: { ...builtIn, description: "edited by an admin" }, workspaceId: WS });
     try {
       expect(res.status).toBe(200);
-      expect((await prisma.sandboxRepoConfig.findUnique({ where: { key: builtInKey } }))?.workspaceId).toBeNull();
+      expect((await row(builtInKey))?.workspaceId).toBeNull();
       const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
-      expect((await loadEffectiveRepoConfigs(OTHER_WS))[builtInKey]?.description).toBe("edited by an admin");
+      expect((await loadEffectiveRepoConfigs(ORG, OTHER_WS))[builtInKey]?.description).toBe("edited by an admin");
+      // another org keeps the code version
+      expect((await loadEffectiveRepoConfigs(OTHER_ORG, OTHER_WS))[builtInKey]?.description).toBe(builtIn.description);
     } finally {
-      await prisma.sandboxRepoConfig.deleteMany({ where: { key: builtInKey } });
+      await prisma.sandboxRepoConfig.deleteMany({ where: { orgId: ORG, key: builtInKey } });
+    }
+  });
+
+  it("an org edits, switches off, switches on and resets a built-in for itself only", async () => {
+    const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
+    try {
+      expect((await spacesSave(builtInKey, { ...builtIn, description: "edited for this org" }, false)).status).toBe(200);
+      expect(await row(builtInKey)).toMatchObject({ orgId: ORG, workspaceId: null });
+      expect((await spacesList()).find((p) => p.key === builtInKey)).toMatchObject({ overridden: true, config: { description: "edited for this org" } });
+      expect((await loadEffectiveRepoConfigs(OTHER_ORG, WS))[builtInKey]?.description).toBe(builtIn.description);
+      const off = (on: boolean) => http("POST", `/profiles/${builtInKey}/enabled`, { workspaceId: WS, actorUserId: USER, enabled: on });
+      expect((await off(false)).status).toBe(200);
+      expect((await loadEffectiveRepoConfigs(ORG, WS))[builtInKey]).toBeUndefined();
+      expect((await loadEffectiveRepoConfigs(OTHER_ORG, WS))[builtInKey]).toBeDefined();
+      expect((await off(true)).status).toBe(200);
+      expect((await spacesList()).find((p) => p.key === builtInKey)?.enabled).toBe(true);
+      expect((await http("POST", `/profiles/${builtInKey}/reset`, { actorUserId: USER, workspaceId: WS })).status).toBe(200);
+      expect(await row(builtInKey)).toBeNull();
+    } finally {
+      await prisma.sandboxRepoConfig.deleteMany({ where: { orgId: ORG, key: builtInKey } });
     }
   });
 
@@ -158,7 +189,7 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
     const old = key("old");
     // saved before the save check existed
     await prisma.sandboxRepoConfig.create({
-      data: { key: old, workspaceId: WS, enabled: true, createdByUserId: "user-1", config: config(old, "https://deploy-bot:OLD-TOKEN@git.example.net/ws/app.git", "kata-workspace-template", ["https://bitbucket.example.net/projects/WS/repos/docs/browse"]) },
+      data: { orgId: ORG, key: old, workspaceId: WS, enabled: true, createdByUserId: USER, config: config(old, "https://deploy-bot:OLD-TOKEN@git.example.net/ws/app.git", "kata-workspace-template", ["https://bitbucket.example.net/projects/WS/repos/docs/browse"]) },
     });
     const listed = (await spacesList()).find((p) => p.key === old)!;
     expect(listed.config.repoUrl).toBe("https://git.example.net/ws/app.git");
@@ -167,9 +198,9 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
     // what Spaces does on an edit: send the address it was given back, with the edited fields
     const saved = await spacesSave(old, { ...listed.config, description: "edited by its owner" }, false);
     expect(saved.status).toBe(200);
-    const row = await prisma.sandboxRepoConfig.findUnique({ where: { key: old } });
-    expect(JSON.stringify(row?.config)).not.toContain("OLD-TOKEN");
-    expect((row?.config as { description: string }).description).toBe("edited by its owner");
+    const stored = await row(old);
+    expect(JSON.stringify(stored?.config)).not.toContain("OLD-TOKEN");
+    expect((stored?.config as { description: string }).description).toBe("edited by its owner");
     // sending the raw stored address back, as before this change, is refused
     const raw = await spacesSave(old, config(old, "https://deploy-bot:OLD-TOKEN@git.example.net/ws/app.git"), false);
     expect(raw.status).toBe(400);
@@ -181,7 +212,7 @@ describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", ()
     const team = key("team");
     const teamTemplate = `team-${tag}-template`;
     // a profile with no workspace owner, switched off: it still says what its template's disk holds
-    await prisma.sandboxRepoConfig.create({ data: { key: team, workspaceId: null, enabled: false, config: config(team, "https://github.com/acme/team-code.git", teamTemplate) } });
+    await prisma.sandboxRepoConfig.create({ data: { orgId: ORG, key: team, workspaceId: null, enabled: false, config: config(team, "https://github.com/acme/team-code.git", teamTemplate) } });
     const mine = key("mine");
     const without = await spacesSave(mine, config(mine, "https://github.com/acme/mine.git", teamTemplate), true);
     expect(without.status).toBe(400);

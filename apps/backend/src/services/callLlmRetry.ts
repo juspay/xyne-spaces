@@ -7,20 +7,18 @@ import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { repositories } from '@/database/repositories';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 // import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForCanvas, runLlmOnGatewayForFacts, runLlmOnGatewayForPlaintext, gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForCanvas, runLlmOnGatewayForFacts, runLlmOnGatewayForPlaintext } from '@/services/callAi/gatewayLlm';
 import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
-import { isDirectLlmConfigured, runLlmDirect } from '@/services/callAi/directLlm';
-import type { SealedText } from '@/services/encryption/egress';
+import type { UnreadableText } from '@/services/encryption/egress';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 
 /**
- * Call AI engines, picked by TRANSIT_PROXY_ENABLED:
- * - on: the egress transit proxy (gatewayLlm). A task marked `sealed` gets its reply as
- *   workspace-DEK ciphertext to store as-is; the detailed-summary canvas operations
- *   (PLAINTEXT_GATEWAY_OPERATIONS) get theirs decrypted. Any other task needs the reply as
- *   plaintext the backend must not hold, so it is skipped.
- * - off: LiteLLM directly (directLlm), plaintext.
+ * Call AI runs on the egress transit proxy only (gatewayLlm, TRANSIT_PROXY_ENABLED). A task marked
+ * `sealed` gets its reply as workspace-DEK ciphertext to store as-is; the detailed-summary canvas
+ * operations (PLAINTEXT_GATEWAY_OPERATIONS) get theirs decrypted. Any other task needs the reply as
+ * plaintext the backend must not hold, so it is skipped. With the proxy off every task is skipped:
+ * nothing calls LiteLLM directly.
  */
 
 const DEFAULT_MODEL = 'glm-latest';
@@ -56,8 +54,8 @@ export function resolveSummaryModel(modelType: SummaryModelType | undefined): st
     : config.llm.callRecordingFastLitellmModel || DEFAULT_MODEL;
 }
 
-/** A prompt: plain text, or SealedText when it holds sealed values (a channel's prompt, a call title). */
-export type CallPrompt = string | SealedText;
+/** A prompt: plain text, or UnreadableText when it holds sealed values (a channel's prompt, a call title). */
+export type CallPrompt = string | UnreadableText;
 
 export interface ExecuteStreamingLlmOptions {
   userPrompt: CallPrompt;
@@ -157,15 +155,12 @@ export async function executeCallLlmWithRetry(
   const systemPrompt =
     typeof builtSystemPrompt === 'string' ? builtSystemPrompt.trim() || undefined : builtSystemPrompt;
   const userPrompt = buildPrompt();
-  if (isGatewayLlmEnabled()) {
-    return options.sealed
-      ? runSealedOnGateway(operation, callId, userPrompt, systemPrompt, options.sealed.workspaceId, options.modelType, options.sealed.transcript)
-      : llmUnavailable(operation, callId, 'needs_plaintext_reply');
+  if (!isGatewayLlmEnabled()) {
+    return llmUnavailable(operation, callId, 'egress_gateway_off');
   }
-  if (options.sealed?.transcript) {
-    return llmUnavailable(operation, callId, 'sealed_transcript_needs_gateway');
-  }
-  return runDirect(operation, callId, userPrompt, systemPrompt, options.modelType);
+  return options.sealed
+    ? runSealedOnGateway(operation, callId, userPrompt, systemPrompt, options.sealed.workspaceId, options.modelType, options.sealed.transcript)
+    : llmUnavailable(operation, callId, 'needs_plaintext_reply');
 }
 
 async function runSealedOnGateway(
@@ -194,35 +189,15 @@ async function runSealedOnGateway(
   }
 }
 
-async function runDirect(
-  operation: string,
-  callId: string | undefined,
-  userPrompt: CallPrompt,
-  systemPrompt: CallPrompt | undefined,
-  modelType: SummaryModelType | undefined,
-): Promise<ExtractedContent> {
-  if (!isDirectLlmConfigured()) {
-    return llmUnavailable(operation, callId, 'litellm_not_configured');
-  }
-  try {
-    const content = await runLlmDirect({ userPrompt, systemPrompt, model: resolveSummaryModel(modelType) });
-    return { ok: true, content };
-  } catch (error) {
-    logger.warn(`[${sanitizeForLog(callId || 'unknown')}] ${operation}_direct_failed`, { engine: 'direct', error: errorMessage(error) });
-    return failedResult('direct_failed');
-  }
-}
-
 /** Same as executeCallLlmWithRetry for best-effort extras such as labels and tickets. */
 export async function executeCallLlmOnce(
   _createAgent: () => unknown,
-  prompt: CallPrompt,
+  _prompt: CallPrompt,
   operation: string,
   callId: string | undefined,
 ): Promise<ExtractedContent> {
-  return isGatewayLlmEnabled()
-    ? llmUnavailable(operation, callId, 'needs_plaintext_reply')
-    : runDirect(operation, callId, prompt, undefined, undefined);
+  // These tasks need the reply as plaintext: never run (see the top of this file).
+  return llmUnavailable(operation, callId, isGatewayLlmEnabled() ? 'needs_plaintext_reply' : 'egress_gateway_off');
 }
 
 /**
@@ -243,39 +218,22 @@ export async function executeStreamingLlmRequest(
     logger.warn(`[${sanitizeForLog(callId)}] e2ee: backend_llm_refused`, { operation: options.operation, reason });
     return { ok: false, reason: 'litellm_credentials_missing' };
   }
-  if (isGatewayLlmEnabled()) {
-    if (options.replyCanvas) return runCanvasOnGateway(options, options.replyCanvas);
-    if (PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) && options.callId) {
-      return runPlaintextOnGateway(options);
-    }
-    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'needs_plaintext_reply' });
+  if (!isGatewayLlmEnabled()) {
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'egress_gateway_off' });
     return { ok: false, reason: 'litellm_credentials_missing' };
   }
-  if (!isDirectLlmConfigured()) {
-    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'litellm_not_configured' });
-    return { ok: false, reason: 'litellm_credentials_missing' };
+  if (options.replyCanvas) return runCanvasOnGateway(options, options.replyCanvas);
+  if (PLAINTEXT_GATEWAY_OPERATIONS.has(options.operation) && options.callId) {
+    return runPlaintextOnGateway(options);
   }
-  try {
-    const content = await runLlmDirect({
-      userPrompt: options.userPrompt,
-      ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
-      model: resolveSummaryModel(options.modelType),
-      ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
-    });
-    await emitFinalDelta(options, content);
-    return { ok: true, content };
-  } catch (error) {
-    if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
-    const message = errorMessage(error);
-    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_direct_failed`, { engine: 'direct', error: message });
-    return { ok: false, reason: 'exception', error: `direct: ${message}` };
-  }
+  logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'needs_plaintext_reply' });
+  return { ok: false, reason: 'litellm_credentials_missing' };
 }
 
 /**
  * The reply's facts (GATEWAY_ANSWERS[answer]) for an output the backend only decides on (the
  * summary template choice). Through the egress gateway the reply is never opened here: the
- * extractor parses it into bounded values. Direct (no gateway), the same extractor runs here.
+ * extractor parses it into bounded values. Skipped with the gateway off.
  */
 export async function executeLlmFacts(options: ExecuteStreamingLlmOptions, answer: GatewayAnswerName): Promise<LlmFactsResult> {
   const callId = options.callId || 'unknown';
@@ -285,39 +243,29 @@ export async function executeLlmFacts(options: ExecuteStreamingLlmOptions, answe
     model: resolveSummaryModel(options.modelType),
     ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
   };
-  if (options.sealedTranscript && !isGatewayLlmEnabled()) {
-    // Never direct to LiteLLM: there is no plaintext transcript here to send.
-    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'sealed_transcript_needs_gateway' });
+  if (!isGatewayLlmEnabled()) {
+    logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'egress_gateway_off' });
     return { ok: false, reason: 'litellm_credentials_missing' };
   }
   try {
-    if (isGatewayLlmEnabled()) {
-      const workspaceId =
-        options.sealedTranscript?.workspaceId ??
-        (options.callId ? (await repositories.calls.findByExternalId(options.callId))?.workspaceId : undefined);
-      if (!workspaceId) {
-        logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'no_workspace' });
-        return { ok: false, reason: 'litellm_credentials_missing' };
-      }
-      const facts = await runLlmOnGatewayForFacts(
-        {
-          ...prompt,
-          operation: options.operation,
-          callId,
-          workspaceId,
-          ...(options.sealedTranscript ? { transcript: options.sealedTranscript.transcript } : {}),
-        },
-        answer,
-      );
-      return { ok: true, facts };
-    }
-    if (!isDirectLlmConfigured()) {
-      logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'litellm_not_configured' });
+    const workspaceId =
+      options.sealedTranscript?.workspaceId ??
+      (options.callId ? (await repositories.calls.findByExternalId(options.callId))?.workspaceId : undefined);
+    if (!workspaceId) {
+      logger.warn(`[${sanitizeForLog(callId)}] ${options.operation}_skipped`, { reason: 'no_workspace' });
       return { ok: false, reason: 'litellm_credentials_missing' };
     }
-    const content = await runLlmDirect(prompt);
-    const facts = await gatewayAnswerFacts(answer, { status: 200, body: { content }, viaGateway: false }, '');
-    return { ok: true, facts: facts.content ?? {} };
+    const facts = await runLlmOnGatewayForFacts(
+      {
+        ...prompt,
+        operation: options.operation,
+        callId,
+        workspaceId,
+        ...(options.sealedTranscript ? { transcript: options.sealedTranscript.transcript } : {}),
+      },
+      answer,
+    );
+    return { ok: true, facts };
   } catch (error) {
     if (options.abortSignal?.aborted) return { ok: false, reason: 'cancelled' };
     const message = errorMessage(error);

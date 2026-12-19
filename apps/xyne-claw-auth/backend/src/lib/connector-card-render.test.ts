@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findMany = vi.fn(async () => [
-  { id: "srv-grafana", type: "grafana", name: "Grafana", description: "Metrics and alerting dashboards", connectorMeta: null },
+  { id: "srv-grafana", type: "grafana", name: "Grafana", description: "Metrics and alerting dashboards", enabled: true, custom: null },
 ]);
 const availabilityForServerIds = vi.fn(async (..._args: unknown[]) => ({ personal: new Set<string>(), org: new Set<string>(), agent: new Set<string>() }));
 const postFlowCard = vi.fn(async (flow: unknown) => flow);
@@ -9,7 +9,6 @@ const postFlowCard = vi.fn(async (flow: unknown) => flow);
 vi.mock("../db.js", () => ({ prisma: { mcpServer: { findMany, count: vi.fn(async () => 1) } } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../repositories/index.js", () => ({ userProviderCredentialsRepository: {} }));
-vi.mock("../routes/servers.js", () => ({ isVisibleToUser: () => true, parseConnectorMeta: () => ({}) }));
 vi.mock("./connector-availability.js", () => ({ availabilityForServerIds }));
 vi.mock("./flow-card-delivery.js", () => ({ postFlowCard }));
 

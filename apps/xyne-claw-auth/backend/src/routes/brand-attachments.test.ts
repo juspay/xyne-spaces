@@ -59,7 +59,8 @@ vi.mock("../services/storageService.js", () => ({
 vi.mock("../middleware/agent-acl.js", () => ({
   getRequesterId: (req: Request) => req.headers["x-user-id"],
   getOrgId: (req: Request) => req.headers["x-org-id"],
-  isClawAdmin: vi.fn(async (id: string) => state.admins.has(id)),
+  isOrgAdmin: vi.fn(async (id: string, orgId: string | null | undefined) =>
+    state.admins.has(id) && state.users.some((u) => u["id"] === id && u["orgId"] === orgId)),
 }));
 
 vi.mock("../middleware/pin-user-id-param.js", () => ({
@@ -74,6 +75,7 @@ const OWNER = "user-owner";
 const ORG = "org-1";
 const ADMIN = "user-admin";
 const STRANGER = "user-stranger";
+const OTHER_ORG_ADMIN = "user-admin-org-2";
 
 const VALID_SUMMARY = JSON.stringify({
   version: 1,
@@ -116,7 +118,7 @@ async function call(
 
 beforeEach(() => {
   state.designSystems = [{ id: "ds-1", orgId: ORG, name: "Saved" }];
-  state.users = [{ id: OWNER, orgId: ORG }];
+  state.users = [{ id: OWNER, orgId: ORG }, { id: ADMIN, orgId: ORG }, { id: OTHER_ORG_ADMIN, orgId: "org-2" }];
   state.objects = new Map([
     ["gcs/valid.json", VALID_SUMMARY],
     ["gcs/invalid.json", JSON.stringify({ version: 1, name: "X", source: "url", colors: "nope" })],
@@ -128,7 +130,7 @@ beforeEach(() => {
     { id: "att-gaps", uploaderUserId: OWNER, url: "gcs/gaps-string.json", originalFilename: "brand.json", mimeType: "application/json", size: null, metadata: null },
     { id: "att-huge", uploaderUserId: OWNER, url: "gcs/valid.json", originalFilename: "brand.json", mimeType: "application/json", size: 900_000, metadata: null },
   ];
-  state.admins = new Set([ADMIN]);
+  state.admins = new Set([ADMIN, OTHER_ORG_ADMIN]);
   state.updates = [];
   vi.clearAllMocks();
 });
@@ -142,7 +144,7 @@ describe("GET /attachments/:id/brand-summary", () => {
     expect((await call("GET", "/attachments/nope/brand-summary")).status).toBe(404);
   });
 
-  it("403s a caller who is neither uploader nor admin", async () => {
+  it("403s a caller who is not the uploader", async () => {
     expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: STRANGER })).status).toBe(403);
   });
 
@@ -152,8 +154,12 @@ describe("GET /attachments/:id/brand-summary", () => {
     expect(res.body["data"]).toMatchObject({ name: "Stripe", source: "url" });
   });
 
-  it("lets a claw admin read someone else's", async () => {
-    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: ADMIN })).status).toBe(200);
+  it("403s an admin of the uploader's org: no admin reads another person's attachment", async () => {
+    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: ADMIN })).status).toBe(403);
+  });
+
+  it("403s an admin of another org", async () => {
+    expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: OTHER_ORG_ADMIN, orgId: "org-2" })).status).toBe(403);
   });
 
   it("422s a payload that is not a brand summary", async () => {

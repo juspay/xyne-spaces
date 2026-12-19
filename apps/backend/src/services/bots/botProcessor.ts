@@ -1,6 +1,6 @@
 import { botQueueService, BotJobData } from './botQueueService';
 import { db } from '@/database/client';
-import { inWorkspace } from '@/bypassAcl/base';
+import { runBotExecutionInWorkspace, sendBotErrorMessageInWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { BotExecutionSession } from './botExecutionSession';
 import { MessageRepository } from '@/database/repositories/messageRepository';
@@ -48,12 +48,7 @@ export class BotProcessor {
       const workspaceId = await resolveWorkspaceIdFromModel(db, 'conversation', { conversationId });
       
       try {
-        await inWorkspace(
-          ['Message', 'Conversation', 'Channel', 'User'],
-          'bot processor: run one bot execution in the conversation\'s workspace',
-          { userId, workspaceId },
-          async () => await this.processBotExecution(executionId, conversationId, botName, input, userId),
-        );
+        await runBotExecutionInWorkspace(userId, workspaceId, executionId, conversationId, botName, input);
         return { success: true };
       } catch (error) {
         logger.error(`Bot execution failed for ${executionId} (attempt ${job.attemptsMade + 1}/${job.opts.attempts}):`, error);
@@ -61,12 +56,7 @@ export class BotProcessor {
         // Only send error message on the final attempt (when all retries are exhausted)
         if (job.attemptsMade + 1 >= (job.opts.attempts || 1)) {
           logger.info(`Sending error message for ${executionId} after final attempt`);
-          await inWorkspace(
-            ['Message', 'Conversation'],
-            'bot processor: post the bot\'s error message in the conversation\'s workspace',
-            { userId, workspaceId },
-            async () => await this.sendErrorMessage(executionId, conversationId, botName, error),
-          );
+          await sendBotErrorMessageInWorkspace(userId, workspaceId, executionId, conversationId, botName, error);
         } else {
           logger.info(`Retry ${job.attemptsMade + 1}/${job.opts.attempts} for ${executionId}, not sending error message yet`);
         }
@@ -78,7 +68,7 @@ export class BotProcessor {
     logger.info('Bot queue processor initialized');
   }
 
-  private async processBotExecution(
+  async processBotExecution(
     executionId: string,
     conversationId: string,
     botName: string,
@@ -132,7 +122,7 @@ export class BotProcessor {
     logger.info(`Bot execution completed successfully: ${executionId}`);
   }
 
-  private async sendErrorMessage(
+  async sendErrorMessage(
     executionId: string,
     conversationId: string,
     botName: string,

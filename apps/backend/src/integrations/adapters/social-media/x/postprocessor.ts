@@ -33,7 +33,7 @@ export class XPostprocessor extends MetaPostprocessor {
     } else {
       const before = await this.ticketFields(context.conversationId);
       await super.process(context);
-      if (before) await this.logFieldChanges(context.conversationId, before);
+      if (before) await this.logFieldChanges(context.conversationId, before, ticketCustomFields);
     }
 
     // A message that created its ticket already dated it; desk replies are never older than their
@@ -84,15 +84,18 @@ export class XPostprocessor extends MetaPostprocessor {
   private async logFieldChanges(
     conversationId: string,
     { ticket, values: before }: NonNullable<Awaited<ReturnType<XPostprocessor['ticketFields']>>>,
+    written: NonNullable<PostprocessContext['normalizedData']['ticketCustomFields']>,
   ): Promise<void> {
     try {
+      const fieldTypes = new Map(written.map((field) => [field.fieldName, field.fieldType]));
       const after = await repositories.forms.getFormEntityValuesByEntityId(ticket.id, 'TICKET');
       for (const [fieldName, newValue] of Object.entries(after)) {
         const oldValue: unknown = before[fieldName];
         // A first value is not a change; unchanged values are skipped by the service.
-        if (!fieldName.startsWith('X ') || oldValue === undefined) continue;
+        const fieldType = fieldTypes.get(fieldName);
+        if (!fieldName.startsWith('X ') || oldValue === undefined || !fieldType) continue;
         // The customer is not a workspace user: attributed to the ticket's creator.
-        await createTicketCustomFieldActivity({ ticketId: ticket.id, fieldName, oldValue, newValue, updatedBy: ticket.createdBy });
+        await createTicketCustomFieldActivity({ ticketId: ticket.id, fieldName, fieldType, oldValue, newValue, updatedBy: ticket.createdBy });
       }
     } catch (error) {
       logger.warn(`${TAG} Could not log field changes`, { conversationId, error: String(error) });

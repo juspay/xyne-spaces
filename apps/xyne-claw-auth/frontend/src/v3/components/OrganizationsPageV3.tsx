@@ -19,7 +19,8 @@ import { Badge } from "./ui/Badge";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { useSnackbar } from "./ui/Snackbar";
 import { SurfacesCard } from "./SurfacesCard";
-import { MessagingChannelsCard } from "./MessagingChannelsCard";
+// Disabled: WhatsApp is off.
+// import { MessagingChannelsCard } from "./MessagingChannelsCard";
 
 import {
   listOrganizations,
@@ -27,10 +28,15 @@ import {
   addOrgMember,
   updateOrgMemberRole,
   removeOrgMember,
+  setOrgAdmin,
+  setOrgAgentAdmin,
   type OrgDetail,
   type OrgMemberRow,
   type OrgRole,
 } from "../../lib/api";
+
+/** OWNER and ADMIN are both admins on the data plane's list. */
+const isAdminRole = (role: OrgRole): boolean => role === "OWNER" || role === "ADMIN";
 
 function roleBadgeVariant(role: OrgRole): "info" | "warning" | "neutral" {
   if (role === "OWNER") return "info";
@@ -79,18 +85,40 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     void load();
   }, [load]);
 
+  /** An error toast, unless the person cancelled the passkey prompt; then the list is re-read. */
+  async function failed(e: unknown, fallback: string) {
+    if ((e as { reason?: string }).reason !== "passkey-cancelled") {
+      show({ variant: "error", title: e instanceof Error ? e.message : fallback });
+    }
+    await load();
+  }
+
   async function handleAdd() {
     const raw = newMember.trim();
     if (!raw || !org) return;
     setAdding(true);
     try {
-      await addOrgMember(userId, org.id, raw, newRole);
+      // An admin: a member first, then on the data plane's admin list (passkey), then the role.
+      const added = await addOrgMember(userId, org.id, raw, "MEMBER");
       setNewMember("");
       setNewRole("MEMBER");
+      if (newRole === "ADMIN") {
+        try {
+          await setOrgAdmin(userId, org.id, added, true);
+          await updateOrgMemberRole(userId, org.id, added, "ADMIN");
+        } catch (e) {
+          // Cancelled passkey: they stay a member; say so quietly.
+          if ((e as { reason?: string }).reason === "passkey-cancelled") {
+            show({ variant: "info", title: "Added as a member" });
+          }
+          await failed(e, `Added ${raw} as a member; making them an admin failed`);
+          return;
+        }
+      }
       show({ variant: "success", title: `Added ${raw}` });
       await load();
     } catch (e) {
-      show({ variant: "error", title: e instanceof Error ? e.message : "Failed to add member" });
+      await failed(e, "Failed to add member");
     } finally {
       setAdding(false);
     }
@@ -99,11 +127,28 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
   async function handleRoleChange(m: OrgMemberRow, role: OrgRole) {
     if (!org || role === m.role) return;
     try {
+      // Becoming or stopping being an admin changes the data plane's list first (passkey), once
+      // claw-auth said it would allow the change.
+      if (isAdminRole(role) !== isAdminRole(m.role)) {
+        await updateOrgMemberRole(userId, org.id, m.userId, role, true);
+        await setOrgAdmin(userId, org.id, m.userId, isAdminRole(role));
+      }
       await updateOrgMemberRole(userId, org.id, m.userId, role);
       show({ variant: "success", title: `${m.email} is now ${role}` });
       await load();
     } catch (e) {
-      show({ variant: "error", title: e instanceof Error ? e.message : "Failed to change role" });
+      await failed(e, "Failed to change role");
+    }
+  }
+
+  async function handleAgentAdmin(m: OrgMemberRow, agentAdmin: boolean) {
+    if (!org) return;
+    try {
+      await setOrgAgentAdmin(userId, org.id, m.userId, agentAdmin);
+      show({ variant: "success", title: agentAdmin ? `${m.email} is now an agent admin` : `${m.email} is no longer an agent admin` });
+      await load();
+    } catch (e) {
+      await failed(e, "Failed to change agent admin");
     }
   }
 
@@ -112,11 +157,15 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     const target = removeTarget;
     setRemoveTarget(null);
     try {
+      if (isAdminRole(target.role)) {
+        await removeOrgMember(userId, org.id, target.userId, true);
+        await setOrgAdmin(userId, org.id, target.userId, false);
+      }
       await removeOrgMember(userId, org.id, target.userId);
       show({ variant: "success", title: `Removed ${target.email}` });
       await load();
     } catch (e) {
-      show({ variant: "error", title: e instanceof Error ? e.message : "Failed to remove member" });
+      await failed(e, "Failed to remove member");
     }
   }
 
@@ -209,6 +258,19 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
                       </div>
                       <div className="truncate text-[12px] text-xyne-fg-muted">{m.email}</div>
                     </div>
+                    {/* Admins run every agent anyway; a member can be made an agent admin. */}
+                    {m.role === "MEMBER" && (canManage ? (
+                      <label className="flex items-center gap-1.5 text-[12px] text-xyne-fg-muted">
+                        <input
+                          type="checkbox"
+                          checked={m.agentAdmin}
+                          onChange={(e) => void handleAgentAdmin(m, e.target.checked)}
+                        />
+                        Agent admin
+                      </label>
+                    ) : m.agentAdmin ? (
+                      <Badge as="span" label="Agent admin" />
+                    ) : null)}
                     {canManage ? (
                       <div className="w-[150px]">
                         <SelectField
@@ -240,7 +302,8 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
               {canManage && (
                 <>
                   <SurfacesCard userId={userId} org={org} />
-                  <MessagingChannelsCard userId={userId} scope="org" orgId={org.id} />
+                  {/* Disabled: WhatsApp is off.
+                  <MessagingChannelsCard userId={userId} scope="org" orgId={org.id} /> */}
                 </>
               )}
             </>

@@ -4,7 +4,7 @@ import { derive } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import type { DbTx } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 export type MessageArtifactLifecycleStatus =
   | MessageArtifactStatus.ACTIVE

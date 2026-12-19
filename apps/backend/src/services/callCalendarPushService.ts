@@ -43,7 +43,7 @@ import {
   GoogleCalendarEventGoneError,
 } from '@/services/googleCalendarApi';
 import { buildGoogleEventBody, hashEventBody, joinBlock } from '@/services/calendarEventPayload';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { normalizeCalendarOwnerEmail } from '@/services/calendarCallStore.utils';
 import { syncCallToGoogleCalendarAsCreator } from '@/bypassAcl/callServices';
 import { buildCallInviteUrl } from '@/utils/urlUtils';

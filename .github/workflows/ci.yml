@@ -110,6 +110,8 @@ jobs:
           bash scripts/validate-unreadable-boundaries.sh
           node scripts/validate-mutator-contracts.mjs
           node scripts/validate-api-contracts.mjs
+          pnpm --filter @xyne/spec run build
+          node scripts/validate-request-contracts.mjs
 
       # backend lint intentionally omitted (~259 pre-existing errors — separate cleanup).
       - name: Typecheck + build

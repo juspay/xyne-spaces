@@ -9,6 +9,7 @@ import { applySlackHandleMentions, applySlackMentions, type SlackMentionTargets 
 import { applyCustomEmojis, type CustomEmojiRef } from './customEmoji.js';
 import { stripHtmlText } from './llmPromptText.js';
 import { mailTextSchema } from '@xyne/spec';
+import { stripReplyPrefix } from './deskEmail.js';
 import { z } from 'zod';
 
 export function encodeHtmlAttr(value: unknown): string {
@@ -204,7 +205,13 @@ export function joinMailText(parts: z.input<typeof mailTextSchema>): string {
     .map((part) => {
       if (typeof part === 'string') return part;
       let value = (part.sealed as unknown as string | null) ?? '';
-      for (const step of part.steps ?? []) value = step === 'trim' ? value.trim() : step === 'escapeHtml' ? escapeHtml(value) : filenameStem(value);
+      for (const step of part.steps ?? []) {
+        value =
+          step === 'trim' ? value.trim()
+          : step === 'escapeHtml' ? escapeHtml(value)
+          : step === 'stripReplyPrefix' ? stripReplyPrefix(value)
+          : filenameStem(value);
+      }
       return value === '' && part.fallback !== undefined ? part.fallback : value;
     })
     .join('');

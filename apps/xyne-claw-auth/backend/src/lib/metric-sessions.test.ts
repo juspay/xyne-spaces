@@ -11,7 +11,7 @@ vi.mock("./tool-analytics.js", async (importOriginal) => {
   return { ...actual, fetchToolStatsCoverage: vi.fn().mockResolvedValue({ runsInWindow: 10, runsSummarised: 6, coverage: 0.6 }) };
 });
 
-import { SIGNAL_CONDITIONS, TOOL_SIGNALS, decodeCursor, encodeCursor, fetchMetricSessions, normaliseSessionsRequest, sessionFilter, sessionPageSql, shapeSessionRow } from "./metric-sessions.js";
+import { SIGNAL_CONDITIONS, TOOL_SIGNALS, decodeCursor, encodeCursor, fetchMetricSessions, normaliseSessionsRequest, sessionFilter, sessionPageSql, shapeSessionRow, withoutRunText } from "./metric-sessions.js";
 import type { AnalyticsWindow } from "./metrics-core.js";
 const w: AnalyticsWindow = {
   windowStart: new Date("2026-09-15T00:00:00.000Z"), windowEnd: new Date("2026-10-15T00:00:00.000Z"), windowColumn: "completedAt",
@@ -82,12 +82,28 @@ describe("shapeSessionRow access rules", () => {
     expect(shape({ usedUserToken: true }, "tool", { requesterAliases: ["owner"], isAdmin: false })).toMatchObject({ restricted: false, task: "summarise the call" });
   });
 
-  it("strictText hides other users' text unless system-triggered; slow rows report wall clock as durationMs", () => {
-    const viewer = { requesterAliases: ["admin"], isAdmin: true, strictText: true };
+  it("run text is the run's own person's only, system-triggered too; slow rows report wall clock as durationMs", () => {
+    const viewer = { requesterAliases: ["admin"], isAdmin: true };
     expect(shape({}, "tool", viewer)).toMatchObject({ restricted: false, task: null, sample: null, conversationId: "c1" });
-    expect(shape({ triggerSource: "scheduled" }, "tool", viewer).task).toBe("summarise the call");
+    expect(shape({ triggerSource: "scheduled" }, "tool", viewer).task).toBeNull();
+    expect(shape({ error: "stack" }, "failed", { requesterAliases: ["owner"], isAdmin: false }).error).toBe("stack");
     expect(shape({ error: "stack" }, "failed", viewer).error).toBeNull();
     expect(shape({}, "slow", { requesterAliases: ["owner"], isAdmin: false }).durationMs).toBe(60000);
+  });
+});
+
+describe("withoutRunText", () => {
+  it("keeps the shape and metadata, nulls text and tool args/results, reduces the error to its class", () => {
+    const run = {
+      sessionId: "s1", userId: "u", task: "read my inbox", result: "3 mails", currentToolLabel: "Searching 'salary'", tokensIn: 5,
+      error: "Provider 429 after 3021ms",
+      toolInvocations: [{ toolName: "gmail", toolCallId: "t1", args: { q: "salary" }, result: "mail body", isError: false, durationMs: 40 }],
+    };
+    expect(withoutRunText(run)).toEqual({
+      sessionId: "s1", userId: "u", task: null, result: null, currentToolLabel: null, tokensIn: 5,
+      error: "Provider <n> after <n>ms",
+      toolInvocations: [{ toolName: "gmail", toolCallId: "t1", args: null, result: null, isError: false, durationMs: 40 }],
+    });
   });
 });
 

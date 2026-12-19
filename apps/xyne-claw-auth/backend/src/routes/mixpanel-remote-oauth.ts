@@ -21,8 +21,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Mixpanel",
     url: "https://mcp.mixpanel.com/mcp",
     description: "Mixpanel product analytics (US region) — run queries, explore events, funnels, retention, cohorts, dashboards, experiments and feature flags.",
-    writeToolPolicy: { mode: "allowlist", tools: mixpanelRemoteAdapter.writeTools },
-    healthcheckSpec: mixpanelRemoteAdapter.healthCheck,
   },
 });
 

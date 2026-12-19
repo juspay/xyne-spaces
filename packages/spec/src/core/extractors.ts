@@ -44,6 +44,7 @@ export const EXTRACTORS = [
   'slackMentionChannels',
   'emojiShortcodes',
   'textHash',
+  'textHashes',
   'textDigest',
   'titleKeyDigest',
   'flowAppId',
@@ -56,6 +57,26 @@ export const EXTRACTORS = [
   'threadTypeCitations',
   'duplicateVerdict',
   'messageRef',
+  'envVarNameDigests',
+  'imgCids',
+  'subjectPriority',
+  'xchatPlaceholder',
+  'callState',
+  'channelMentionIds',
+  'mentionUsernames',
+  'slackMentionTokens',
+  'blockKitUserIds',
+  'blockKitGroupIds',
+  'flowErrors',
+  'chosenId',
+  'tagPicks',
+  'ticketTitleReply',
+  'resourceName',
+  'emailAddress',
+  'hrefUrls',
+  'isoDateTime',
+  'httpEtag',
+  'pageToken',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -168,6 +189,8 @@ export interface ExtractorOutput {
    * encrypted (`form_entity_values.textHash`); null when the text is blank. Needs `setTextHashKey`.
    */
   textHash: string | null;
+  /** `textHash` of each text in a JSON object of texts, by key; blank texts are absent. Needs `setTextHashKey`. */
+  textHashes: Record<string, string>;
   /** SHA-256 of the text as stored: equal digests, equal text. For "did it change" checks. */
   textDigest: string;
   /** SHA-256 of the trimmed, lowercased text: a case-insensitive duplicate-title check. */
@@ -196,6 +219,99 @@ export interface ExtractorOutput {
   duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
   /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
   messageRef: string | null;
+  /** SHA-256 of each environment variable name an env file sets (`NAME=…`, `NAME: …`), each once: for counting them. */
+  envVarNameDigests: string[];
+  /** Every `cid:<value>` an `<img>` tag of an email's HTML references (the images of a quoted trail). */
+  imgCids: string[];
+  /** A ticket's priority from keywords in its email subject (critical/sev0/p0, urgent/high/…). */
+  subjectPriority: SubjectPriority;
+  /** The text is the placeholder stored for a locked / unreadable XChat message. */
+  xchatPlaceholder: boolean;
+  /** A telephony call email's body: the call's plain state (no disposition, comments or AI summary); null when not a call. */
+  callState: TelephonyCallState | null;
+  /** Channels referenced as `#channel` spans (`data-channel-mention` with `data-channel-id`), deduplicated; not `@channel`. */
+  channelMentionIds: string[];
+  /** Names of the users mentioned, one per user: a span's `data-username`, a `<userid:…>` token's id (no name to read). */
+  mentionUsernames: string[];
+  /**
+   * Slack-format text or a serialised Slack message part: the distinct `<@token>` tokens, legacy
+   * handles (`<@harry.sharma>`) included (findSlackMentionTokens). The backend resolves the handles.
+   */
+  slackMentionTokens: string[];
+  /**
+   * A serialised Slack `blocks` or `attachments` array (JSON): every Slack user id in it, the
+   * `user_id`s of rich_text elements included (collectAllSlackUserIds), each once.
+   */
+  blockKitUserIds: string[];
+  /** A serialised Slack `blocks` or `attachments` array (JSON): every Slack user group id in it, each once. */
+  blockKitGroupIds: string[];
+  /**
+   * A serialised Flow UI definition (JSON): null when it is a valid flow (validateFlowDefinition),
+   * else what is wrong with it (formatValidationErrors), for the app's 400.
+   */
+  flowErrors: string[] | null;
+  /** A model's pick among candidates the backend sent (`{ "id": … }`): the id when id-shaped, else null. */
+  chosenId: string | null;
+  /**
+   * A tagging reply (`{ tags: [{ category, tag, reason }] }`): per well-formed entry, its place in
+   * `tags`, the category and tag names (lowercase, hyphen-separated), and whether it gave a reason.
+   * The reason itself stays sealed (compose `replyJsonText`).
+   */
+  tagPicks: { index: number; category: string; tag: string; hasReason: boolean }[] | null;
+  /**
+   * A ticket title reply (`{ title, ticketType }`): whether it has a title, and the ticket type
+   * when id-shaped. The title itself stays sealed (compose `replyJsonText`).
+   */
+  ticketTitleReply: { hasTitle: boolean; ticketType: string | null } | null;
+  /**
+   * An identifier that may hold `/`: a repository (`owner/repo`), a branch (`feature/x`), a Google
+   * resource name (`spaces/abc`). The value when it is letters, numerals and `. _ : @ - /` (at most
+   * 512, no empty, `.` or `..` part, no `/` at either end); null otherwise.
+   */
+  resourceName: string | null;
+  /** An email address (`local@domain.tld`, at most 254, no spaces or `<>`), as it came; null otherwise. */
+  emailAddress: string | null;
+  /** The https URLs in the text's `href="…"` attributes, as written there (HTML-escaped). */
+  hrefUrls: string[];
+  /** An ISO 8601 date (`2026-12-01`) or date-time (`2026-12-01T10:00:00+05:30`), as it came; null otherwise. */
+  isoDateTime: string | null;
+  /** An HTTP entity tag (`"3181161784712000"`, `W/"…"`), as it came; null otherwise. */
+  httpEtag: string | null;
+  /** An opaque paging or sync token (letters, numerals, `- _ . ~ + / =`, at most 2048); null otherwise. */
+  pageToken: string | null;
+}
+
+/** A ticket priority as an email subject's keywords give it. */
+export type SubjectPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+
+/**
+ * A telephony call email's body (telephonyEmailService) as the backend may read it: every plain
+ * key, and the transcription state with whether it has a summary. The agent's disposition and
+ * comments and the AI summary stay sealed.
+ */
+export interface TelephonyCallState {
+  provider: string;
+  from?: string;
+  agent?: string;
+  monitorUcid?: string;
+  ucid?: string;
+  uui?: string;
+  callType?: string;
+  campaignName?: string;
+  startTime?: string;
+  endTime?: string;
+  duration?: string;
+  status?: string;
+  transferType?: string;
+  transferredTo?: string;
+  recording?: string;
+  transcription?: {
+    status: 'queued' | 'processing' | 'done' | 'failed';
+    error?: string;
+    attachmentId?: string;
+    updatedAt: string;
+    hasSummary: boolean;
+  };
 }
 
 /**
@@ -273,6 +389,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
   emojiShortcodes: z.array(z.string()).optional(),
   textHash: z.string().nullable().optional(),
+  textHashes: z.record(z.string(), z.string()).optional(),
   textDigest: z.string().optional(),
   titleKeyDigest: z.string().optional(),
   flowAppId: z.string().nullable().optional(),
@@ -285,6 +402,45 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
+  envVarNameDigests: z.array(z.string()).optional(),
+  imgCids: z.array(z.string()).optional(),
+  subjectPriority: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).optional(),
+  xchatPlaceholder: z.boolean().optional(),
+  callState: z
+    .object({
+      provider: z.string(),
+      ...Object.fromEntries(
+        (['from', 'agent', 'monitorUcid', 'ucid', 'uui', 'callType', 'campaignName', 'startTime', 'endTime', 'duration', 'status', 'transferType', 'transferredTo', 'recording'] as const).map(
+          (key) => [key, z.string().optional()],
+        ),
+      ),
+      transcription: z
+        .object({
+          status: z.enum(['queued', 'processing', 'done', 'failed']),
+          error: z.string().optional(),
+          attachmentId: z.string().optional(),
+          updatedAt: z.string(),
+          hasSummary: z.boolean(),
+        })
+        .optional(),
+    })
+    .nullable()
+    .optional() as z.ZodType<TelephonyCallState | null | undefined>,
+  channelMentionIds: z.array(z.string()).optional(),
+  mentionUsernames: z.array(z.string()).optional(),
+  slackMentionTokens: z.array(z.string()).optional(),
+  blockKitUserIds: z.array(z.string()).optional(),
+  blockKitGroupIds: z.array(z.string()).optional(),
+  flowErrors: z.array(z.string()).nullable().optional(),
+  chosenId: z.string().nullable().optional(),
+  tagPicks: z.array(z.object({ index: z.number(), category: z.string(), tag: z.string(), hasReason: z.boolean() })).nullable().optional(),
+  ticketTitleReply: z.object({ hasTitle: z.boolean(), ticketType: z.string().nullable() }).nullable().optional(),
+  resourceName: z.string().nullable().optional(),
+  emailAddress: z.string().nullable().optional(),
+  hrefUrls: z.array(z.string()).optional(),
+  isoDateTime: z.string().nullable().optional(),
+  httpEtag: z.string().nullable().optional(),
+  pageToken: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

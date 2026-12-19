@@ -38,8 +38,6 @@ export const auditAgentOptionsKey = (userId: string): unknown[] => [
 
 export const mcpPublishKey = (): unknown[] => ['claw-admin-mcp-publish'];
 
-export const mcpEditKey = (): unknown[] => ['claw-admin-mcp-edit'];
-
 export const workflowRequestsKey = (scope: AdminOrgScope): unknown[] => [
   'claw-admin-workflow-requests',
   scope,

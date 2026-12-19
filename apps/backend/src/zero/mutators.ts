@@ -113,10 +113,10 @@ import {
   readSlashCommandArtifactClosed,
   withSlashCommandArtifactClosedMetadata,
 } from '@xyne/shared';
-import { ConnectEntityType } from '@xyne/shared';
+import { ConnectEntityType, addReplyToData, parseRepliesMd, serializeRepliesMd } from '@xyne/shared';
 import type { ExtractorOutput } from '@xyne/spec';
-import { forwardedMessageEditTemplate, forwardedMessageTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
-import { derive } from '@xyne/spec';
+import { forwardedMessageEditTemplate, forwardedMessageTemplate } from '@xyne/spec';
+import { derive, hasText } from '@xyne/spec';
 import { isSdlcTreeItemType, refileSdlcFolderEdges } from '@xyne/shared';
 import {
   ChannelPublishedEntityType,
@@ -203,9 +203,10 @@ import { syncCanvasVersionObject } from '@/services/canvasVersions';
 import { nudgeRegistry } from '@/nudges/registry';
 import { initializeRotationForGroup } from '@/utils/rotationEngine';
 import { livekitService } from '@/services/liveKitService';
-import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine';
 import { syncUserWorkload, syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
+import { queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { calculateETADeadline, calculateWorkingDurationMs } from '@/utils/etaCalculation';
 import { DEFAULT_ROLE_NAME_TO_ENUM } from '@/utils/roleFrameworkUtils';
 import { reconcileUserPermissions, syncOrgResourceAdminAccess } from '@/services/permissionMatrix';
@@ -235,7 +236,7 @@ import {
 import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { fileSchema } from '@/vespa/src/types';
 import {
   assertFlowStepSkippable,
@@ -247,7 +248,7 @@ import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
 import { getEncryptionProvider } from '@/services/encryption';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 import { lockCanvasRow } from '@/bypassAcl/rowLockServices';
 
@@ -3734,21 +3735,13 @@ export function createMutators(
             }
           }
 
-          // replies_md is unreadable: the encryption service adds the replier (repliesMdAddReplierTemplate).
-          const replies = await composeSafe(
-            {
-              template: repliesMdAddReplierTemplate,
-              inputs: { repliesMd: conversation.replies_md ?? null, replierId: authData.sub },
-              current: conversation.replies_md ?? null,
-            },
-            { workspaceId: authData.workspaceId },
-          );
+          const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation.replies_md), authData.sub));
 
           await tx.mutate.conversations.update({
             conversationId,
             replyCount: conversation.replyCount + 1,
             lastActivityAt: timestamp,
-            ...(!replies.unchanged && { replies_md: replies.value }),
+            ...(repliesMd !== conversation.replies_md && { replies_md: repliesMd }),
           });
 
           if (showInChannel) {
@@ -6401,33 +6394,15 @@ export function createMutators(
                       workspaceId: authData.workspaceId,
                       channelId: ticket.channelId,
                     });
-                  } else {
-                    const assignmentResult = await evaluateAssignmentRule(ticket.userGroupId!, newBoardId, undefined, undefined, ticket.projectId, ticket.channelId);
-                    if (assignmentResult.assignedUserId) {
-                      logger.info(`[MUTATOR-TICKET-UPDATE] Autoassignment result: assigning to ${assignmentResult.assignedUserId}`);
-
-                      // Update the ticket with the auto-assigned user using tx.mutate
-                      await tx.mutate.tickets.update({
-                        id: params.id,
-                        assignedTo: assignmentResult.assignedUserId,
-                        updatedAt: Date.now(),
-                        updatedBy: authData.sub,
-                      });
-
-                      // Sync workload for the newly assigned user (async, non-blocking)
-                      asyncTasks.push(async () => {
-                        try {
-                          await syncUserWorkload(
-                            assignmentResult.assignedUserId!,
-                            ticket.userGroupId!,
-                            newBoardId,
-                            authData.sub
-                          );
-                        } catch (error) {
-                          logger.error('[Workload Sync] Failed to sync workload after board change:', error);
-                        }
-                      });
-                    }
+                  } else if (
+                    (params.userGroupId === undefined || params.userGroupId === ticket.userGroupId) &&
+                    !(params.assignedTo !== undefined ? params.assignedTo : ticket.assignedTo)
+                  ) {
+                    await queueTicketForAutoAssign({
+                      ticketId: params.id,
+                      userGroupId: ticket.userGroupId!,
+                      source: 'Board change',
+                    });
                   }
                 } catch (error) {
                   logger.error('Failed to retrigger autoassignment for board change', error);
@@ -6822,6 +6797,29 @@ export function createMutators(
             });
           }
 
+          const groupChangeBoardId = params.boardId !== undefined ? params.boardId : ticket.boardId;
+          const groupChangeBoard =
+            params.userGroupId && params.userGroupId !== ticket.userGroupId && groupChangeBoardId
+              ? await tx.run(zql.boards.where('id', groupChangeBoardId).one())
+              : undefined;
+          const queuesForNewGroup =
+            !!groupChangeBoard &&
+            !hasBoardAutoAssignment(groupChangeBoard.metadata as BoardMetadata | undefined) &&
+            !params.assignedTo;
+          if (
+            queuesForNewGroup &&
+            ticket.assignedTo &&
+            params.assignedTo === undefined &&
+            !ticket.isArchived &&
+            (ticket.statusV2 === TicketStatusV2.TODO || ticket.statusV2 === TicketStatusV2.STARTED)
+          ) {
+            updateData.assignedTo = null;
+            activities.push({
+              activityType: ActivityType.ASSIGNED_TO,
+              value: { oldValue: ticket.assignedTo, newValue: null },
+            });
+          }
+
           await tx.mutate.tickets.update({ id: params.id, ...updateData });
 
           // Sent means changed (see the field loop above).
@@ -6875,7 +6873,7 @@ export function createMutators(
           }
 
           // Sync workload for assignedTo changes (async, non-blocking)
-          if (params.assignedTo !== undefined && params.assignedTo !== oldAssignedTo && ticket.userGroupId && ticket.boardId) {
+          if ((params.assignedTo !== undefined || updateData.assignedTo === null) && params.assignedTo !== oldAssignedTo && ticket.userGroupId && ticket.boardId) {
             const usersToSync = [oldAssignedTo, params.assignedTo].filter(Boolean) as string[];
             for (const userId of usersToSync) {
               asyncTasks.push(async () => {
@@ -6942,69 +6940,13 @@ export function createMutators(
                       workspaceId: authData.workspaceId,
                       channelId: ticket.channelId,
                     });
-                  } else {
-                const assignmentResult = await evaluateAssignmentRule(
-                  params.userGroupId!,
-                  targetBoardId,
-                  AssignmentType.TICKET_ASSIGNEE,
-                  undefined,
-                  ticket.projectId,
-                  ticket.channelId
-                );
-
-                  if (assignmentResult.assignedUserId) {
-                    await tx.mutate.tickets.update({
-                      id: params.id,
-                      assignedTo: assignmentResult.assignedUserId,
-                      updatedBy: authData.sub,
-                      updatedAt: timestamp,
-                    });
-
-                    // Add to activities for tracking
-                    await tx.mutate.ticket_activities.insert({
-                      workspaceId: authData.workspaceId,
-                      id: activityId,
+                  } else if (queuesForNewGroup) {
+                    await queueTicketForAutoAssign({
                       ticketId: params.id,
-                      updatedBy: authData.sub,
-                      timestamp: timestamp,
-                      activityType: ActivityType.ASSIGNED_TO,
-                      value: { oldValue: ticket.assignedTo, newValue: assignmentResult.assignedUserId },
-                      channelId: ticket.channelId,
+                      userGroupId: params.userGroupId!,
+                      source: 'Group change',
                     });
-
-                  // Create system message if conversation exists
-                  if (ticket.conversationId) {
-                    const assignedUser = await tx.run(zql.users.where('id', assignmentResult.assignedUserId).one());
-                    if (assignedUser) {
-                      await tx.mutate.messages.insert({
-                        messageId,
-                        conversationId: ticket.conversationId,
-                        workspaceId: authData.workspaceId,
-                        senderId: authData.sub,
-                        content: `${creatorName} auto-assigned ticket to ${assignedUser.name}`,
-                        msgType: MessageType.SYSTEM,
-                        hasAttachment: false,
-                        edited: false,
-                        isDeleted: false,
-                        isSent: true,
-                        showInChannel: false,
-                        createdAt: timestamp,
-                        metadata: {
-                          activityType: ActivityType.ASSIGNED_TO,
-                          isTicketActivity: true,
-                        },
-                      });
-                    }
                   }
-                    // Sync workload mapping using Prisma (like Zoho tickets do)
-                    logger.info(`siraj101 syncUserWorkload  5${assignmentResult.assignedUserId}`)
-                    await syncUserWorkload(assignmentResult.assignedUserId, params.userGroupId!, targetBoardId, authData.sub);
-
-                    logger.info(`[AUTO-ASSIGN] Ticket ${params.id} assigned to ${assignmentResult.assignedUserId} (group change)`);
-                  } else {
-                    logger.info(`[AUTO-ASSIGN] No user assigned for ticket ${params.id}. Reason: ${assignmentResult.reason}`);
-                  }
-                }
               } catch (error) {
                 logger.error(`[AUTO-ASSIGN] Failed to auto-assign ticket ${params.id}:`, error);
               }
@@ -7229,6 +7171,7 @@ export function createMutators(
             } catch (error) {
               logger.error(`[Workload Sync] Failed after archiving ticket ${id}:`, error);
             }
+            requestGroupDrain(ticket.userGroupId, ticket.workspaceId, 'archive');
           });
 
           await tx.mutate.ticket_activities.insert({
@@ -8228,6 +8171,7 @@ export function createMutators(
             description,
             reassignOnUnavailable,
             maxWorkload,
+            capOverflowPriority,
             userResponsibilityUpdates,
             userRoleUpdates,
             timestamp,
@@ -8269,8 +8213,18 @@ export function createMutators(
             ...(description !== undefined && { description }),
             ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
             ...(maxWorkload !== undefined && { maxWorkload }),
+            ...(capOverflowPriority !== undefined && {
+              metadata: { ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+            }),
             updatedAt: timestamp,
           });
+
+          if (maxWorkload !== undefined && maxWorkload !== userGroup.maxWorkload) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, authData.workspaceId, 'max workload'));
+          }
+          if (capOverflowPriority) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, authData.workspaceId, 'cap overflow'));
+          }
 
           if (userRoleUpdates) {
             const roleIdsToUpdate = [...new Set(Object.values(userRoleUpdates))];
@@ -8368,6 +8322,7 @@ export function createMutators(
             isActive: false,
             updatedAt: timestamp,
           });
+          asyncTasks.push(async () => requestGroupDrain(userGroupId, authData.workspaceId, 'group deactivated'));
         },
       ),
       reactivate: defineContractMutator('userGroup.reactivate',
@@ -8385,6 +8340,7 @@ export function createMutators(
             isActive: true,
             updatedAt: timestamp,
           });
+          asyncTasks.push(async () => requestGroupDrain(userGroupId, authData.workspaceId, 'group reactivated'));
         },
       ),
       addUsers: defineContractMutator('userGroup.addUsers',
@@ -8448,6 +8404,9 @@ export function createMutators(
               updatedAt: timestamp,
             });
           }
+          if (userIdsToAdd.length > 0) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, authData.workspaceId, 'members added'));
+          }
         },
       ),
       removeUsers: defineContractMutator('userGroup.removeUsers',
@@ -8500,6 +8459,9 @@ export function createMutators(
                 }
               }
             });
+          }
+          if (removedUserIds.length > 0) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, authData.workspaceId, 'members removed'));
           }
         },
       ),
@@ -11213,7 +11175,7 @@ export function createMutators(
 
           // Validate user group exists
           const userGroup = await tx.run(zql.user_groups.where('id', userGroupId).one());
-          if (!userGroup) {
+          if (!userGroup || userGroup.workspaceId !== authData.workspaceId) {
             throw new Error('User group not found');
           }
 
@@ -11403,6 +11365,7 @@ export function createMutators(
               }
             });
           }
+          asyncTasks.push(async () => requestGroupDrain(userGroupId, authData.workspaceId, 'assignment config'));
         },
       ),
       toggleGroupAutoRotation: defineContractMutator('assignmentConfig.toggleGroupAutoRotation',
@@ -11439,6 +11402,7 @@ export function createMutators(
             asyncTasks.push(async () => {
               try {
                 await initializeRotationForGroup(userGroupId);
+                requestGroupDrain(userGroupId, authData.workspaceId, 'rotation');
               } catch (error) {
                 logger.error(`[TOGGLE-ROTATION] Failed to initialize rotation for group ${userGroupId}:`, error);
               }
@@ -12588,6 +12552,8 @@ export function createMutators(
       ),
     },
     formEntityValue: {
+      // create / createV2 / update take a value only in newValue, so not a STRING field's text: that
+      // goes in textValue (createV3 / updateV2), and 'none' refuses it here.
       create: defineContractMutator('formEntityValue.create',
         async ({ tx, args }) => {
           // Legacy create path: older clients only know form_fields ids, so resolve formId from the
@@ -12599,6 +12565,7 @@ export function createMutators(
           const write = await writeFormEntityValueCreate(tx, {
             ...args,
             formId: legacyField.formId,
+            text: 'none',
             workspaceId: authData.workspaceId,
           });
           await assertFormEntityValueWrites(tx, [write]);
@@ -12606,13 +12573,13 @@ export function createMutators(
       ),
       createV2: defineContractMutator('formEntityValue.createV2',
         async ({ tx, args }) => {
-          const write = await writeFormEntityValueCreate(tx, { ...args, workspaceId: authData.workspaceId });
+          const write = await writeFormEntityValueCreate(tx, { ...args, text: 'none', workspaceId: authData.workspaceId });
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
       update: defineContractMutator('formEntityValue.update',
         async ({ tx, args }) => {
-          const write = await writeFormEntityValueUpdate(tx, args);
+          const write = await writeFormEntityValueUpdate(tx, { ...args, text: 'none' });
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
@@ -12639,8 +12606,8 @@ export function createMutators(
       // Saves a whole form (e.g. a stage form) in one transaction. Use this instead of one
       // createV2/update per field whenever several values change together: branch fields are
       // validated after every value is written, so their order doesn't matter.
-      upsertMany: defineContractMutator('formEntityValue.upsertMany', async ({ tx, args }) => {
-        await upsertManyFormEntityValues(tx, authData.workspaceId, args);
+      upsertMany: defineContractMutator('formEntityValue.upsertMany', async ({ tx, args, facts }) => {
+        await upsertManyFormEntityValues(tx, authData.workspaceId, args, facts.textValues?.textHashes);
       }),
     },
     dashboard: {
@@ -13163,17 +13130,18 @@ export function createMutators(
           if (items.length === 0) return;
 
           const ticketIds = items.map(i => i.ticketId);
-          const tickets = await tx.run(
-            zql.tickets
-              .where(h => h.cmp('id', 'IN', ticketIds))
-              .related('emails', q => q.orderBy('createdAt', 'desc').limit(1)),
-          );
+          const tickets = await tx.run(zql.tickets.where(h => h.cmp('id', 'IN', ticketIds)));
           const lastEmailAtByTicket = new Map(tickets.map(t => [t.id, t.lastEmailAt]));
+          // emails has unreadable columns, so it is read with its own tx.run, not through .related().
           const latestEmailIdByTicket = new Map(
-            tickets.map(t => {
-              const emails = t.emails as ReadonlyArray<{ id: string }> | undefined;
-              return [t.id, emails?.[0]?.id ?? null];
-            }),
+            await Promise.all(
+              tickets.map(async t => {
+                const [latest] = t.conversationId
+                  ? await tx.run(zql.emails.where('conversationId', t.conversationId).orderBy('createdAt', 'desc').limit(1))
+                  : [];
+                return [t.id, latest?.id ?? null] as const;
+              }),
+            ),
           );
           const existing = await tx.run(
             zql.email_reads
@@ -13298,38 +13266,8 @@ export function createMutators(
 
           for (const [index, attachment] of attachments.entries()) {
             const { attachmentId, mimetype, size, width, height } = attachment;
-            const rawName = attachment.originalFilename || 'unnamed_file';
-            const lastDotIdx = rawName.lastIndexOf('.');
-
-            let ext = '';
-            let nameWithoutExt = rawName;
-
-            if (lastDotIdx === 0) {
-              ext = rawName;
-              nameWithoutExt = '';
-            } else if (lastDotIdx > 0) {
-              ext = rawName.substring(lastDotIdx);
-              nameWithoutExt = rawName.substring(0, lastDotIdx);
-            }
-            ext = ext.replace(/[^a-zA-Z0-9._-]/g, '_');
-
-            const maxBaseLength = Math.max(1, 255 - ext.length);
-
-            let sanitizedBase = nameWithoutExt
-              .replace(/[^a-zA-Z0-9 ._-]/g, '_')
-              .replace(/\.\./g, '_')
-              .replace(/^\.+/, '')
-              .replace(/[\s.]+$/, '')
-              .replace(/_+/g, '_')
-              .replace(/^_|_$/g, '')
-              .substring(0, maxBaseLength)
-              .trim();
-
-            if (!sanitizedBase) {
-              sanitizedBase = `file_${Date.now()}`;
-            }
-
-            const originalFilename = sanitizedBase + ext;
+            // Unreadable: the client cleaned it (sanitizeAttachmentFilename) before encrypting it.
+            const originalFilename = hasText(attachment.originalFilename) ? attachment.originalFilename : 'unnamed_file';
 
             const existingAttachment = await tx.run(
               zql.message_attachments.where('id', attachmentId).one(),
@@ -16357,7 +16295,7 @@ export function createMutators(
 
               await Promise.all(
                 files.map(file =>
-                  vespaClient.crudService.update(
+                  orchestratorWrites.update(
                     [{ docId: file.fileId, fields: { permissions: newPermissions } }],
                     fileSchema,
                   ).catch(err => {
@@ -16440,7 +16378,7 @@ export function createMutators(
 
               await Promise.all(
                 files.map(file =>
-                  vespaClient.crudService.update(
+                  orchestratorWrites.update(
                     [{ docId: file.fileId, fields: { permissions: newPermissions } }],
                     fileSchema,
                   ).catch(err => {
@@ -16797,10 +16735,10 @@ export function createMutators(
           args: { id, name, configJson, metadataJson, eventType, automationSeriesId, timestamp },
         }) => {
           if (automationSeriesId !== undefined && automationSeriesId !== id) {
-            const inWorkspace = (row: { workspaceId: string; workflowType: string | null } | undefined) =>
+            const isInWorkspace = (row: { workspaceId: string; workflowType: string | null } | undefined) =>
               !!row && row.workspaceId === ctx.workspaceId && row.workflowType === 'Automations';
             const root = await tx.run(zql.workflows.where('id', automationSeriesId).one());
-            const member = inWorkspace(root)
+            const member = isInWorkspace(root)
               ? root
               : await tx.run(
                   zql.workflows
@@ -16809,7 +16747,7 @@ export function createMutators(
                     .where('workflowType', 'Automations')
                     .one(),
                 );
-            if (!inWorkspace(member)) throw new Error(`Automation series "${automationSeriesId}" not found`);
+            if (!isInWorkspace(member)) throw new Error(`Automation series "${automationSeriesId}" not found`);
           }
           const clientMetadata = parseAutomationMetadata(metadataJson);
           const metadata = buildAutomationMetadata({
@@ -17222,7 +17160,7 @@ export function createMutators(
        * formValues being present signals the form was acknowledged (even if empty); undefined triggers the form gate.
        */
       transition: defineContractMutator('nonLinear.transition',
-        async ({ tx, args: { ticketId, toStageName, now, formValuesJson } }) => {
+        async ({ tx, args: { ticketId, toStageName, now, formValuesJson }, facts }) => {
           const formValues: Record<string, unknown> | undefined = formValuesJson
             ? (JSON.parse(formValuesJson) as Record<string, unknown>)
             : undefined;
@@ -17382,16 +17320,19 @@ export function createMutators(
                 })
                 .filter((entry): entry is readonly [string, string] => entry !== null),
             );
-            submittedValues = hashSubmittedText(
-              submittedValues,
-              new Map(
-                priorFormFields.flatMap(f => {
-                  const name = f.globalField?.fieldName ?? f.fieldName;
-                  const type = f.globalField?.fieldType ?? f.fieldType;
-                  return name && type ? [[name, type] as const] : [];
-                }),
+            submittedValues = {
+              ...hashSubmittedText(
+                submittedValues,
+                new Map(
+                  priorFormFields.flatMap(f => {
+                    const name = f.globalField?.fieldName ?? f.fieldName;
+                    const type = f.globalField?.fieldType ?? f.fieldType;
+                    return name && type ? [[name, type] as const] : [];
+                  }),
+                ),
               ),
-            );
+              ...facts.textValues?.textHashes,
+            };
             const priorRows = await tx.run(
               zql.form_entity_values
                 .where('entityId', ticketId)

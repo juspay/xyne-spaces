@@ -1,5 +1,7 @@
 import { db } from '@/database/client';
 import { UserResponsibility } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
+import { openForSocket } from '@/services/websocketService';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 
 export type KanbanCountsSnapshot = {
@@ -27,6 +29,22 @@ export type KanbanCountsSnapshot = {
 };
 
 const toMillis = (value: Date | null | undefined): number | null => value?.getTime() ?? null;
+
+/** A value as the counts event carries it: text as it is stored, re-encrypted for each socket (handleTicketCountsEvent). */
+const snapshotValue = (value: unknown): unknown => (value instanceof UnreadableString ? openForSocket(value) : value);
+
+/** `snapshot` with the given fields' values replaced; an undefined value removes the field. */
+export const withFormFieldValues = (
+  snapshot: KanbanCountsSnapshot,
+  values: ReadonlyMap<string, unknown>,
+): KanbanCountsSnapshot => {
+  const formFieldValues = { ...snapshot.formFieldValues };
+  for (const [fieldId, value] of values) {
+    if (value === undefined) delete formFieldValues[fieldId];
+    else formFieldValues[fieldId] = snapshotValue(value);
+  }
+  return { ...snapshot, formFieldValues };
+};
 
 export const buildKanbanCountsSnapshot = async (
   ticketId: string,
@@ -107,7 +125,7 @@ export const buildKanbanCountsSnapshot = async (
 
   const formFieldValues: Record<string, unknown> = {};
   for (const value of formValues) {
-    formFieldValues[value.fieldId] = value.value;
+    formFieldValues[value.fieldId] = snapshotValue(value.value);
   }
 
   return {

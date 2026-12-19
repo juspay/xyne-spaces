@@ -106,9 +106,8 @@ function isAlreadyReconciled(
   const roomLink = priv?.xyneRoomLink;
   if (priv?.xyneManaged !== 'true' || priv.xyneCallId !== expectedCallId || !roomLink) return false;
 
-  const description = event.description ?? '';
-  const descriptionHasLink =
-    description.includes(roomLink) || description.includes(escapeHtmlAttribute(roomLink));
+  const urls = event.descriptionUrls ?? [];
+  const descriptionHasLink = urls.includes(roomLink) || urls.includes(escapeHtmlAttribute(roomLink));
   if (!descriptionHasLink) return false;
 
   if (!internalOnly) return true; // conference entry is intentionally left untouched
@@ -124,6 +123,7 @@ async function reconcileOne(
   event: GCalEvent,
   credentials: CalendarCredentials,
   userEmail: string,
+  workspaceId: string,
   resolveChannelId: () => Promise<string>
 ): Promise<GCalEvent> {
   const shapeSkipReason = isEligibleShape(event);
@@ -156,7 +156,7 @@ async function reconcileOne(
       internalOnly,
     });
 
-    const patched = await reconcileEventConference(credentials.accessToken, event, {
+    const patched = await reconcileEventConference(credentials.accessToken, event, workspaceId, {
       roomLink,
       xyneCallId,
       channelId,
@@ -222,7 +222,7 @@ export async function reconcileXyneCallLinks(
   const results: GCalEvent[] = [];
   for (const event of events) {
     try {
-      results.push(await reconcileOne(event, credentials, userEmail, resolveChannelId));
+      results.push(await reconcileOne(event, credentials, userEmail, workspaceId, resolveChannelId));
     } catch (err) {
       logger.error(`${TAG} Unexpected reconciliation error, storing original event`, {
         eventId: event.id,

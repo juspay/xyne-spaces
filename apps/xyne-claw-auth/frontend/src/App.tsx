@@ -11,8 +11,9 @@ import { DigitalTwinPage } from "./components/DigitalTwinPage";
 import { AppV2 } from "./v2/AppV2";
 import { AppV3 } from "./v3/AppV3";
 import { PublicDesignSharePage } from "./v3/components/PublicDesignSharePage";
-import { LinkChannelPage } from "./v3/components/LinkChannelPage";
-import { checkIsAdmin } from "./lib/api";
+// Disabled: WhatsApp is off.
+// import { LinkChannelPage } from "./v3/components/LinkChannelPage";
+import { checkIsAgentAdmin } from "./lib/api";
 
 function AdminLink() {
   const navigate = useNavigate();
@@ -56,13 +57,13 @@ function DigitalTwinLink() {
 export function App() {
   const auth = useAuth();
   const location = useLocation();
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAgentAdmin, setIsAgentAdmin] = useState(false);
 
   // AppV3 runs its own admin check; this flag is only read by the v1 shell.
   const onV3 = location.pathname.startsWith("/v3");
   useEffect(() => {
     if (auth.status === "authenticated" && !onV3) {
-      checkIsAdmin(auth.user.id).then(setIsAdmin).catch(() => {});
+      checkIsAgentAdmin(auth.user.id).then(setIsAgentAdmin).catch(() => {});
     }
   }, [auth.status, auth.status === "authenticated" ? auth.user.id : "", onV3]);
 
@@ -114,7 +115,7 @@ export function App() {
             <ChatLink />
             <DashboardLink />
             <DigitalTwinLink />
-            {isAdmin && <AdminLink />}
+            {isAgentAdmin && <AdminLink />}
             <span className="text-sm text-zinc-400">{auth.user.email}</span>
             <button
               onClick={auth.logout}
@@ -133,20 +134,21 @@ export function App() {
           {/* Landing page for the "connect your account" link a messaging
               channel sends to an unknown sender. Sits outside /v3 because it
               is the first page such a person ever opens. */}
-          <Route path="/link" element={<LinkChannelPage userEmail={auth.user.email} />} />
+          {/* Disabled: WhatsApp is off.
+          <Route path="/link" element={<LinkChannelPage userEmail={auth.user.email} />} /> */}
           {/* V1 dashboard kept reachable for the "Switch to v1" affordance
               in the V3 top nav. Other V1 sub-routes below are unchanged. */}
-          <Route path="/v1" element={<DashboardPage userId={auth.user.id} isAdmin={isAdmin} />} />
-          <Route path="/agents/:slug" element={<AgentDetailPage userId={auth.user.id} isAdmin={isAdmin} />} />
-          <Route path="/subagents/new" element={<SubagentDetailPage userId={auth.user.id} isAdmin={isAdmin} mode="create" />} />
-          <Route path="/subagents/:name" element={<SubagentDetailPage userId={auth.user.id} isAdmin={isAdmin} mode="edit" />} />
+          <Route path="/v1" element={<DashboardPage userId={auth.user.id} isAgentAdmin={isAgentAdmin} />} />
+          <Route path="/agents/:slug" element={<AgentDetailPage userId={auth.user.id} isAgentAdmin={isAgentAdmin} />} />
+          <Route path="/subagents/new" element={<SubagentDetailPage userId={auth.user.id} isAgentAdmin={isAgentAdmin} mode="create" />} />
+          <Route path="/subagents/:name" element={<SubagentDetailPage userId={auth.user.id} isAgentAdmin={isAgentAdmin} mode="edit" />} />
           <Route path="/chat" element={<AgentChat userId={auth.user.id} />} />
           <Route path="/digital-twin" element={<DigitalTwinPage userId={auth.user.id} />} />
           {/* Dashboard moved to V3. Keep the old URL working via redirect so
               any deep link / bookmark still resolves. `replace` so the V1
               `/dashboard` URL doesn't sit in the history stack. */}
           <Route path="/dashboard" element={<Navigate to="/v3/dashboard" replace />} />
-          {isAdmin && <Route path="/admin" element={<AdminPage userId={auth.user.id} />} />}
+          {isAgentAdmin && <Route path="/admin" element={<AdminPage userId={auth.user.id} />} />}
         </Routes>
       </main>
     </div>

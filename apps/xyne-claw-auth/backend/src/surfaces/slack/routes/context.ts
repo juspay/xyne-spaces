@@ -7,9 +7,8 @@
  * more importantly — keeps the enumeration guard below in ONE place.
  */
 import type { Request } from "express";
-import { getOrgId, getRequesterId, isClawAdmin, isOrgAdmin } from "../../../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isOrgAdmin } from "../../../middleware/agent-acl.js";
 import { findOrgAgentBySlug } from "../store.js";
-import { objectPayload } from "./shared.js";
 
 export interface ResolvedSlackAgent {
   userId: string;
@@ -27,15 +26,9 @@ export async function resolveSlackAgentRequest(req: Request): Promise<SlackAgent
     return { ok: false, status: 401, error: "Authenticated organization session required" };
   }
 
-  // orgId rides the body on POST and the query string on DELETE; either way it
-  // falls back to the session's org.
-  const body = objectPayload(req.body);
-  const fromBody = typeof body?.["orgId"] === "string" ? body["orgId"].trim() : "";
-  const fromQuery = typeof req.query["orgId"] === "string" ? req.query["orgId"].trim() : "";
-  const requestedOrgId = fromBody || fromQuery || sessionOrgId;
-
+  // The session's org only: admins are per org, so a request can't name another one.
   const slug = typeof req.params["slug"] === "string" ? req.params["slug"] : "";
-  const agent = await findOrgAgentBySlug(slug, requestedOrgId);
+  const agent = await findOrgAgentBySlug(slug, sessionOrgId);
 
   // SECURITY: both the missing-agent and the not-authorised branch answer 404
   // with the SAME message. A 403 here would confirm that an agent exists in an
@@ -43,8 +36,7 @@ export async function resolveSlackAgentRequest(req: Request): Promise<SlackAgent
   // guessing slugs. Do not "correct" this to 403.
   if (!agent) return { ok: false, status: 404, error: "Agent not found" };
 
-  const platformAdmin = await isClawAdmin(userId);
-  if (!platformAdmin && (sessionOrgId !== agent.orgId || !(await isOrgAdmin(userId, agent.orgId)))) {
+  if (sessionOrgId !== agent.orgId || !(await isOrgAdmin(userId, agent.orgId))) {
     return { ok: false, status: 404, error: "Agent not found" };
   }
 

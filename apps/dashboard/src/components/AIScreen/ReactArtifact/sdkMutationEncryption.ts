@@ -1,6 +1,6 @@
 import {
   CLIENT_MANIFEST_STALE_CODE,
-  clientEncryptsField,
+  encryptBodyWithRule,
   encryptField,
   expandMentionShorthand,
   findMutatorRule,
@@ -61,13 +61,16 @@ export async function encryptSdkMutation(body: string): Promise<string> {
   const rule = entry && manifest ? findMutatorRule(manifest, entry.mutator) : undefined;
   if (!entry || !rule) return body;
 
-  const encrypted: Record<string, unknown> = { ...(args as Record<string, unknown>) };
-  for (const [field, value] of Object.entries(encrypted)) {
-    if (!clientEncryptsField(rule, field) || typeof value !== 'string' || value.length === 0)
-      continue;
-    const text = entry.mentionFields.includes(field) ? expandMentionShorthand(value) : value;
-    encrypted[field] = await encryptField(text, keyring);
-  }
+  // Every leaf the rule has the client encrypt, at any depth; `field` is its path ("content", "a.b.c").
+  const { body: encrypted } = await encryptBodyWithRule(
+    args as Record<string, unknown>,
+    rule,
+    (value, field) =>
+      encryptField(
+        entry.mentionFields.includes(field) ? expandMentionShorthand(value) : value,
+        keyring,
+      ),
+  );
   return JSON.stringify({ ...(call as Record<string, unknown>), args: encrypted });
 }
 

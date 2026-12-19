@@ -1,4 +1,6 @@
 import { repositories } from '@/database/repositories';
+import type { ComposedTranscript } from '@/services/encryption/unreadableBuilder';
+import { NO_TRANSCRIPT, consolidateTranscriptEntries, formatTranscriptText } from '@xyne/transform';
 import { getCanvasUrl } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
 import { Prisma } from '@prisma/client';
@@ -8,7 +10,7 @@ import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-
 import { MessageType, AttachmentEntityType, CallOrigin, CallType, TicketPriority, NotificationType } from '@xyne/shared';
 import { derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
-import type { SealedText } from '@/services/encryption/egress';
+import type { UnreadableText } from '@/services/encryption/egress';
 import { notificationService } from '@/services/notificationService';
 import { db } from '@/database/client';
 import { randomUUID } from 'crypto';
@@ -53,12 +55,8 @@ import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService
 
 const SPEAKER_IDENTIFICATION_CAC_KEY = 'speaker_identification_config';
 
-export interface TranscriptEntry {
-  user: string;
-  text: string;
-  timestamp: number;
-  participant_identity: string;
-}
+export type { TranscriptEntry } from '@xyne/transform';
+import type { TranscriptEntry } from '@xyne/transform';
 
 // Shape of the metadata stored on a transcript message attachment. Written in
 // postCallTranscript/processCallWithSummary and read back by the reconcile dedup guard.
@@ -74,13 +72,14 @@ export interface TranscriptAttachmentMetadata {
 }
 
 // Consolidation gap: if same speaker speaks within this gap, merge into single entry
-const TRANSCRIPT_CONSOLIDATION_GAP_SECONDS = 30;
 
 export { sealedTranscriptNumberedPlaceholder, sealedTranscriptPlaceholder };
 /** The encryption service's file container (XEF1): what a sealed transcript object starts with. */
 const FILE_CONTAINER_MAGIC = 'XEF1';
 /** The sealed object's custom metadata holding its stats (python-agent transcription/sealed.py). */
 const SEALED_STATS_METADATA = 'xyne-transcript-stats';
+/** The transcript key under the workspace storage key, beside the object (as the agent writes it). */
+const SEALED_WRAPPED_KEY_METADATA = 'xyne-wrapped-key';
 
 /** Counts the agent writes in the sealed object's metadata: nothing about what was said. */
 export type { SealedTranscriptStats };
@@ -725,14 +724,30 @@ export class TranscriptService {
    * retrieveTranscript reads it. For transcripts that don't come from the
    * transcription agent (e.g. Google Meet's own, services/meetTranscriptService.ts).
    */
-  async storeRawTranscript(callId: string, entries: TranscriptEntry[]): Promise<void> {
-    const buffer = Buffer.from(entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n', 'utf-8');
+  /**
+   * Stores a call's transcript: plaintext entries as JSONL, or one compose built (a Meet transcript,
+   * ComposedTranscript), stored as it is: the sealed object with its stats and wrapped key in its
+   * metadata, as the transcription agent stores one, or the JSONL when client encryption is off.
+   */
+  async storeRawTranscript(callId: string, transcript: TranscriptEntry[] | ComposedTranscript): Promise<void> {
+    if (!Array.isArray(transcript) && transcript.sealed) {
+      await this.transcriptStorage.uploadFileV2(transcript.object, {
+        path: this.sealedTranscriptPath(callId),
+        contentType: 'application/octet-stream',
+        metadata: { [SEALED_STATS_METADATA]: JSON.stringify(transcript.stats), [SEALED_WRAPPED_KEY_METADATA]: transcript.wrappedKey },
+      });
+      logger.info(`[${callId}] sealed_transcript_stored`, { bytes: transcript.object.length });
+      return;
+    }
+    const buffer = Array.isArray(transcript)
+      ? Buffer.from(transcript.map((entry) => JSON.stringify(entry)).join('\n') + '\n', 'utf-8')
+      : transcript.object;
     await this.transcriptStorage.uploadFileV2(buffer, {
       path: `transcriptions/${callId}.jsonl`,
       contentType: 'application/x-ndjson',
       metadata: { callId, type: 'transcript' },
     });
-    logger.info(`[${callId}] raw_transcript_stored`, { entries_count: entries.length });
+    logger.info(`[${callId}] raw_transcript_stored`, { bytes: buffer.length });
   }
 
   /**
@@ -758,64 +773,15 @@ export class TranscriptService {
   }
 
   /**
-   * Consolidate transcript entries by merging consecutive entries from the same speaker
-   * when they occur within TRANSCRIPT_CONSOLIDATION_GAP_SECONDS of each other.
-   * Speaker changes always create a new entry.
-   */
-  private consolidateEntries(entries: TranscriptEntry[], callId: string): TranscriptEntry[] {
-    if (entries.length === 0) {
-      return [];
-    }
-
-    const consolidated: TranscriptEntry[] = [];
-    let currentEntry: TranscriptEntry = { ...entries[0] };
-
-    for (let i = 1; i < entries.length; i++) {
-      const entry = entries[i];
-      const timeSinceLastEntry = entry.timestamp - currentEntry.timestamp;
-      const sameUser = entry.user === currentEntry.user;
-
-      // Merge if same speaker and within the consolidation gap
-      if (sameUser && timeSinceLastEntry <= TRANSCRIPT_CONSOLIDATION_GAP_SECONDS) {
-        // Append text to current entry (with space separator)
-        currentEntry.text = `${currentEntry.text} ${entry.text}`.trim();
-        // Keep the original timestamp (first entry's timestamp)
-      } else {
-        // Different speaker or gap too large - save current and start new
-        consolidated.push(currentEntry);
-        currentEntry = { ...entry };
-      }
-    }
-
-    // Don't forget the last entry
-    consolidated.push(currentEntry);
-
-    logger.info(`[${callId}] transcript_consolidated`, { original_entries: entries.length, consolidated_entries: consolidated.length });
-    return consolidated;
-  }
-
-  /**
-   * Format transcript entries into plain text
+   * Format transcript entries into plain text: consecutive lines of one speaker within
+   * TRANSCRIPT_CONSOLIDATION_GAP_SECONDS merged (the shared copy in @xyne/transform, which
+   * compose uses for a sealed transcript too).
    */
   formatTranscript(entries: TranscriptEntry[], callId?: string): string {
-    if (entries.length === 0) {
-      return 'No transcript available.';
-    }
-
-    // Consolidate consecutive entries from same speaker within 30s gap
-    const consolidatedEntries = this.consolidateEntries(entries, callId || 'unknown');
-
-    const firstTimestamp = consolidatedEntries[0].timestamp;
-    let formatted = '';
-
-    consolidatedEntries.forEach((entry) => {
-      const time = this.formatTimestamp(entry.timestamp - firstTimestamp);
-      const speaker = entry.user || 'Unknown';
-      const text = entry.text || '';
-      formatted += `[${time}] ${speaker}: ${text}\n`;
-    });
-
-    return formatted;
+    if (entries.length === 0) return NO_TRANSCRIPT;
+    const consolidated = consolidateTranscriptEntries(entries).length;
+    logger.info(`[${callId || 'unknown'}] transcript_consolidated`, { original_entries: entries.length, consolidated_entries: consolidated });
+    return formatTranscriptText(entries);
   }
 
   /**
@@ -938,20 +904,6 @@ export class TranscriptService {
     }
   }
 
-  /**
-   * Format timestamp (seconds from start) to MM:SS or HH:MM:SS
-   */
-  private formatTimestamp(secondsFromStart: number): string {
-    const hours = Math.floor(secondsFromStart / 3600);
-    const minutes = Math.floor((secondsFromStart % 3600) / 60);
-    const seconds = Math.floor(secondsFromStart % 60);
-
-    if (hours > 0) {
-      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    } else {
-      return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    }
-  }
 
   /**
    * Get formatted transcript content for a call
@@ -1273,15 +1225,15 @@ export class TranscriptService {
    * since the backend gets only ciphertext.
    */
   async generateCallTitle(
-    transcript: string | SealedText,
+    transcript: string | UnreadableText,
     callId?: string,
     promptTemplate = CALL_TITLE_PROMPT,
     modelType?: SummaryModelType,
     options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
-    // A transcript of sealed messages stays SealedText: its parts go in place of {transcript}.
+    // A transcript of sealed messages stays UnreadableText: its parts go in place of {transcript}.
     const at = promptTemplate.indexOf('{transcript}');
-    const prompt: string | SealedText =
+    const prompt: string | UnreadableText =
       typeof transcript === 'string'
         ? promptTemplate.replace('{transcript}', transcript)
         : at < 0
@@ -1329,7 +1281,7 @@ export class TranscriptService {
   /**
    * Format conversation messages for title generation
    */
-  private async formatConversationMessagesForTitle(conversationId: string): Promise<SealedText | null> {
+  private async formatConversationMessagesForTitle(conversationId: string): Promise<UnreadableText | null> {
     try {
       const messages = await repositories.messages.getConversationMessages(conversationId);
       const messagesArray = Array.isArray(messages) ? messages : messages.data;
@@ -1356,7 +1308,7 @@ export class TranscriptService {
       });
       const userMap = new Map(users.map((u) => [u.id, u.name || u.email || u.id]));
 
-      // The sealed bodies stay apart: the title prompt is SealedText.
+      // The sealed bodies stay apart: the title prompt is UnreadableText.
       return validMessages.flatMap((msg, index) => [
         ...(index > 0 ? ['\n'] : []),
         `${userMap.get(msg.senderId) || msg.senderId}: `,

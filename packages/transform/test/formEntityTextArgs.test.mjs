@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 // Imports the BUILT output on purpose, like the other tests here.
 import { derivedNames, mutatorContracts, UnreadableString } from '@xyne/spec';
+import { runExtractors, setTextHashKey, textHash } from '../dist/extract.js';
 import { toFormEntityValueArgs } from '../dist/utils/formEntityValueColumns.js';
 
 const args = {
@@ -22,7 +23,7 @@ for (const name of ['formEntityValue.createV3', 'formEntityValue.updateV2']) {
 }
 
 test('the other form value mutators encrypt nothing', () => {
-  for (const name of ['create', 'createV2', 'update', 'upsertMany']) {
+  for (const name of ['create', 'createV2', 'update']) {
     assert.deepEqual([...mutatorContracts[`formEntityValue.${name}`].unreadableFields], []);
   }
 });
@@ -33,4 +34,26 @@ test('only a STRING value goes in textValue, trimmed, null when blank', () => {
   for (const type of ['NUMBER', 'BOOLEAN', 'DATE', 'SINGLE_SELECT', 'TICKET', 'DOC', 'MULTI_SELECT', 'USER']) {
     assert.deepEqual(toFormEntityValueArgs(type, ['x']), { newValue: ['x'] });
   }
+});
+
+for (const name of ['formEntityValue.upsertMany', 'nonLinear.transition']) {
+  test(`${name} makes textValues unreadable and derives its hashes`, () => {
+    const contract = mutatorContracts[name];
+    assert.deepEqual([...contract.unreadableFields], ['textValues']);
+    assert.deepEqual(derivedNames(contract), { textValues: ['textHashes'] });
+  });
+}
+
+test('upsertMany still refuses a value that appears twice', () => {
+  const value = { op: 'update', formEntityValueId: 'v1' };
+  const { schema } = mutatorContracts['formEntityValue.upsertMany'];
+  const save = { entityId: 't1', entityType: 'TICKET', formId: 'form1', timestamp: 1, textValues: '{"v1":"Pune"}' };
+  assert.ok(schema.parse({ ...save, values: [value] }).textValues instanceof UnreadableString);
+  assert.equal(schema.safeParse({ ...save, values: [value, value] }).success, false);
+});
+
+test('textHashes hashes each text by key and leaves blank ones out', () => {
+  setTextHashKey('ab'.repeat(32));
+  const { textHashes } = runExtractors(JSON.stringify({ v1: ' Pune ', v2: '  ' }), ['textHashes']);
+  assert.deepEqual(textHashes, { v1: textHash('pune') });
 });

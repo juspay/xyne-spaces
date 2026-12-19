@@ -1,16 +1,12 @@
 import { AuthProvider } from '@xyne/shared';
 import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { findMeetTranscriptCandidatesPerWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import { runInRequestContext } from '@/database/tenant/context';
 import {
   type MeetTranscriptCall,
-  findCalendarMeetCallsEnded,
-  findCalendarMeetCallsLive,
-  findCalendarMeetCallsStarting,
   findGoogleCalendarSourceId,
   findMeetTranscriptCall,
-  findMeetTranscriptUserIds,
 } from '@/services/meetTranscriptQueries';
 import { config } from '@/config/env';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
@@ -21,16 +17,25 @@ import {
   getMeetConferenceRecord,
   getMeetSpace,
   listMeetConferenceRecords,
-  // listMeetParticipants,
-  // listMeetTranscriptEntries,
+  listMeetParticipants,
+  listMeetTranscriptEntries,
   listMeetTranscripts,
   meetCodeFrom,
-  // meetParticipantName,
+  meetParticipantName,
 } from '@/services/googleMeetApi';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
-import type { TranscriptEntry } from '@/services/transcriptService';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { sealedTranscriptDocumentTemplate, type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
+
+/** One line of Meet's transcript: its speaker and text sealed (read through the egress gateway). */
+export interface SealedMeetTranscriptEntry {
+  user: UnreadableString | null;
+  text: UnreadableString;
+  timestamp: number;
+  participant_identity: string;
+}
 
 /**
  * Google Meet's own transcript on the organiser's calendar call. No bot joins.
@@ -114,17 +119,18 @@ export function recordsOfEvent(
 }
 
 export type MeetTranscriptFetch =
-  | { state: 'ready'; entries: TranscriptEntry[] }
+  | { state: 'ready'; entries: SealedMeetTranscriptEntry[] }
   /** Nothing to save yet: the meeting hasn't run, is still running, or made no transcript. */
   | { state: 'waiting'; reason: 'no_meeting' | 'still_running' | 'no_transcript' };
 
 /** Reads Meet's transcript of this event, as transcript entries in time order. */
 export async function fetchMeetTranscript(
   accessToken: string,
+  workspaceId: string,
   meetingCode: string,
   call: Pick<MeetTranscriptCall, 'startsAt' | 'endsAt'>,
 ): Promise<MeetTranscriptFetch> {
-  return readMeetTranscript(accessToken, recordsOfEvent(await listMeetConferenceRecords(accessToken, meetingCode), call));
+  return readMeetTranscript(accessToken, workspaceId, recordsOfEvent(await listMeetConferenceRecords(accessToken, workspaceId, meetingCode), call));
 }
 
 /**
@@ -133,45 +139,46 @@ export async function fetchMeetTranscript(
  */
 export async function fetchMeetTranscriptByRecords(
   accessToken: string,
+  workspaceId: string,
   recordNames: string[],
   call: Pick<MeetTranscriptCall, 'startsAt' | 'endsAt'>,
 ): Promise<MeetTranscriptFetch> {
   const records: MeetConferenceRecord[] = [];
   for (const name of recordNames) {
     try {
-      records.push(await getMeetConferenceRecord(accessToken, name));
+      records.push(await getMeetConferenceRecord(accessToken, workspaceId, name));
     } catch (error) {
       if (!(error instanceof GoogleMeetApiError && error.status === 404)) throw error;
     }
   }
-  return readMeetTranscript(accessToken, recordsOfEvent(records, call));
+  return readMeetTranscript(accessToken, workspaceId, recordsOfEvent(records, call));
 }
 
-async function readMeetTranscript(accessToken: string, records: MeetConferenceRecord[]): Promise<MeetTranscriptFetch> {
+async function readMeetTranscript(accessToken: string, workspaceId: string, records: MeetConferenceRecord[]): Promise<MeetTranscriptFetch> {
   if (records.length === 0) return { state: 'waiting', reason: 'no_meeting' };
   if (records.some((record) => !record.endTime)) return { state: 'waiting', reason: 'still_running' };
 
-  const entries: TranscriptEntry[] = [];
+  const entries: SealedMeetTranscriptEntry[] = [];
   for (const record of records) {
-    const transcripts = await listMeetTranscripts(accessToken, record.name);
+    const transcripts = await listMeetTranscripts(accessToken, workspaceId, record.name);
     if (transcripts.some((transcript) => transcript.state === 'STARTED')) return { state: 'waiting', reason: 'still_running' };
     if (transcripts.length === 0) continue;
-    // Disabled for now: the worker must not read the transcript text from the Meet API itself.
-    // const participants = await listMeetParticipants(accessToken, record.name);
-    // const names = new Map(participants.map((participant) => [participant.name, meetParticipantName(participant)]));
-    // for (const transcript of transcripts) {
-    //   for (const entry of await listMeetTranscriptEntries(accessToken, transcript.name)) {
-    //     const text = entry.text?.trim();
-    //     const startedAt = entry.startTime ? Date.parse(entry.startTime) : NaN;
-    //     if (!text || Number.isNaN(startedAt)) continue;
-    //     entries.push({
-    //       user: names.get(entry.participant ?? '') ?? 'Unknown speaker',
-    //       text,
-    //       timestamp: startedAt / 1000,
-    //       participant_identity: entry.participant ?? '',
-    //     });
-    //   }
-    // }
+    const participants = await listMeetParticipants(accessToken, workspaceId, record.name);
+    const names = new Map(participants.map((participant) => [participant.name, meetParticipantName(participant)]));
+    for (const transcript of transcripts) {
+      for (const entry of await listMeetTranscriptEntries(accessToken, workspaceId, transcript.name)) {
+        // Sealed text, trimmed when the transcript is composed; an entry with none is left out.
+        const startedAt = entry.startTime ? Date.parse(entry.startTime) : NaN;
+        if (!entry.text || Number.isNaN(startedAt)) continue;
+        entries.push({
+          // No name: the transcript says "Unknown speaker" (sealedTranscriptDocument).
+          user: names.get(entry.participant ?? '') ?? null,
+          text: entry.text,
+          timestamp: startedAt / 1000,
+          participant_identity: entry.participant ?? '',
+        });
+      }
+    }
   }
   if (entries.length === 0) return { state: 'waiting', reason: 'no_transcript' };
   entries.sort((a, b) => a.timestamp - b.timestamp);
@@ -187,22 +194,13 @@ class MeetTranscriptService {
     if (!this.enabled) return { enabled: 0, saved: 0 };
     const time = now.getTime();
     // One workspace at a time, each read inside that workspace's scope.
-    const perWorkspace = await forEachWorkspace(
-      ['Call', 'UserPreference'],
-      'meet transcript worker: synced Google Meet events and opted-in organisers, one workspace at a time',
-      'meet-transcript-worker',
-      async () => {
-        const [starting, live, ended] = await Promise.all([
-          findCalendarMeetCallsStarting(new Date(time - ENABLE_AFTER_MS), new Date(time + ENABLE_BEFORE_MS)),
-          // From a sitting's earliest start before the event to its latest overrun after it.
-          findCalendarMeetCallsLive(new Date(time - FETCH_UNTIL_MS), new Date(time + EARLY_START_MS)),
-          findCalendarMeetCallsEnded(new Date(time - FETCH_UNTIL_MS), new Date(time - FETCH_FROM_MS)),
-        ]);
-        const optedIn = await findMeetTranscriptUserIds([
-          ...new Set([...starting, ...live, ...ended].map((call) => call.createdByUserId)),
-        ]);
-        return { starting, live, ended, optedIn };
-      },
+    const perWorkspace = await findMeetTranscriptCandidatesPerWorkspace(
+      new Date(time - ENABLE_AFTER_MS),
+      new Date(time + ENABLE_BEFORE_MS),
+      new Date(time - FETCH_UNTIL_MS),
+      new Date(time + EARLY_START_MS),
+      new Date(time - FETCH_UNTIL_MS),
+      new Date(time - FETCH_FROM_MS),
     );
     const starting = perWorkspace.flatMap((w) => w.starting);
     const live = perWorkspace.flatMap((w) => w.live);
@@ -257,7 +255,7 @@ class MeetTranscriptService {
         logger.warn(`${TAG} enable_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      await enableMeetAutoTranscription(accessToken, code);
+      await enableMeetAutoTranscription(accessToken, call.workspaceId, code);
       await redisService.set(enableKey(call.id), 'on', 6 * 3600);
       logger.info(`${TAG} transcription_enabled`, log);
       return true;
@@ -299,7 +297,7 @@ class MeetTranscriptService {
         logger.warn(`${TAG} capture_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      const record = (await getMeetSpace(accessToken, code)).activeConference?.conferenceRecord;
+      const record = (await getMeetSpace(accessToken, call.workspaceId, code)).activeConference?.conferenceRecord;
       if (!record) return false;
       const added = await redisService.sadd(recordsKey(call.id), record);
       await redisService.expire(recordsKey(call.id), RECORDS_TTL_SECONDS);
@@ -337,15 +335,22 @@ class MeetTranscriptService {
         return false;
       }
       const result = organiser
-        ? await fetchMeetTranscript(accessToken, code, call)
-        : await fetchMeetTranscriptByRecords(accessToken, recordNames, call);
+        ? await fetchMeetTranscript(accessToken, call.workspaceId, code, call)
+        : await fetchMeetTranscriptByRecords(accessToken, call.workspaceId, recordNames, call);
       if (result.state === 'waiting') {
         logger.info(`${TAG} not_ready`, { ...log, reason: result.reason });
         return false;
       }
       const full = await this.asOrganiser(call, () => findMeetTranscriptCall(call.id));
       if (!full || full.transcript) return false;
-      await storeMeetTranscriptAsOwner(full, result.entries);
+      // The transcript as the transcription agent stores one: composed from the sealed entries
+      // into the call's sealed transcript object (plain JSONL with client encryption off).
+      const composed = await composeSafe(
+        { template: sealedTranscriptDocumentTemplate, inputs: { entries: result.entries }, container: { callId: full.externalId } },
+        { workspaceId: call.workspaceId },
+      );
+      if (!('transcript' in composed)) throw new Error('compose returned no transcript');
+      await storeMeetTranscriptAsOwner(full, composed.transcript);
       // Not awaited: the pipeline's AI outputs run on Claw and can take many
       // minutes, which would hold up the next passes. It attaches the transcript
       // first, so a later pass sees `full.transcript` and skips this meeting.

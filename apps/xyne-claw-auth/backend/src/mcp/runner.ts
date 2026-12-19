@@ -2,7 +2,7 @@ import { errMsg } from "../lib/errors.js";
 import { createHash } from "node:crypto";
 import type { McpAdapter, McpCallResult, McpServerTools, McpToolInfo } from "./types.js";
 import { STATIC_ADAPTERS } from "./static-adapters.js";
-import { resolveConnectorDefinition, effectiveWriteTools } from "./connector-definitions.js";
+import { resolveConnectorDefinitionForUser, effectiveWriteTools } from "./connector-definitions.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { mintSpacesHostToken, runClawUserToken } from "../lib/spaces-request-auth.js";
@@ -429,7 +429,7 @@ export async function listToolsForUser(
   }
   void recordKnownMcpTools(userId, serverType, tools);
 
-  const definition = await resolveConnectorDefinition(serverType);
+  const definition = await resolveConnectorDefinitionForUser(serverType, userId);
   const writeTools = effectiveWriteTools(definition, tools.map((t) => t.name));
   return { serverType, serverName, tools, writeTools };
 }
@@ -454,7 +454,7 @@ export async function listStoredConnectionTools(
   const list = () => userToolList(key, fetchTools);
   const tools = options.cutoff ? await withListCutoff(serverType, key, list) : await list();
   void recordKnownMcpTools(userId, serverType, tools);
-  const definition = await resolveConnectorDefinition(serverType);
+  const definition = await resolveConnectorDefinitionForUser(serverType, userId);
   const writeTools = effectiveWriteTools(definition, tools.map((t) => t.name));
   return { serverType, serverName, tools, writeTools };
 }
@@ -503,7 +503,7 @@ async function fetchToolsFromServer(
   lane?: SessionLane,
 ): Promise<McpToolInfo[]> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane);
-  return mcpExecutor().listTools(await buildDispatch(ref, resolved, serverType, { credentials }, "", {}, {}));
+  return mcpExecutor().listTools(await buildDispatch(userId, ref, resolved, serverType, { credentials }, "", {}, {}));
 }
 
 // Servers whose tools' binary output should be forwarded to the user as a file
@@ -518,27 +518,6 @@ async function fetchToolsFromServer(
 const FILE_FORWARDING_SERVERS = new Set<string>([
   "q-analytics-mcp",
 ]);
-
-// Small TTL cache so a rapid tool-call loop doesn't re-resolve the definition.
-const FORWARD_FLAG_TTL_MS = 60_000;
-const forwardFlagCache = new Map<string, { val: boolean; at: number }>();
-
-async function shouldForwardFiles(serverType: string): Promise<boolean> {
-  // Fast path / bootstrap: code-level allowlist.
-  if (FILE_FORWARDING_SERVERS.has(serverType)) return true;
-  // DB-driven: the server's forwardFiles flag (via the connector definition).
-  const cached = forwardFlagCache.get(serverType);
-  if (cached && Date.now() - cached.at < FORWARD_FLAG_TTL_MS) return cached.val;
-  let val = false;
-  try {
-    const def = await resolveConnectorDefinition(serverType);
-    val = def?.forwardFiles === true;
-  } catch {
-    val = false; // best-effort: on error, don't forward (text-only fallback)
-  }
-  forwardFlagCache.set(serverType, { val, at: Date.now() });
-  return val;
-}
 
 /** One tool call with credentials claw-auth holds (see listToolsForUser). */
 export async function callTool(
@@ -560,7 +539,7 @@ export async function callTool(
 
   // Every other connector runs in the MCP service, which shapes the result itself.
   if (!isSpacesServer(serverType)) {
-    const dispatch = await buildDispatch(ref, resolved, serverType, { credentials }, tool, params, {});
+    const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {});
     return (await mcpExecutor()
       .callTool(dispatch)
       .catch((err: unknown) => {
@@ -573,7 +552,7 @@ export async function callTool(
   if (typeof resolved["clawUserToken"] !== "string" || !resolved["clawUserToken"]) {
     throw Object.assign(new Error(SPACES_USER_TOKEN_REQUIRED.message), { reason: SPACES_USER_TOKEN_REQUIRED.reason });
   }
-  const dispatch = await buildDispatch(ref, resolved, serverType, { credentials }, tool, params, {});
+  const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {});
   const reply = await executeSpacesCall({ actor: await connectionActor(userId), dispatch, argsJson: canonicalJson(params) });
   if (reply.isError) {
     // Callers like /flow-action classify the failure by the upstream HTTP status.
@@ -621,10 +600,11 @@ export async function prepareDispatch(
   runId?: string,
 ): Promise<DispatchRequest> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, creds.credentials, agentSlug, undefined, instance, runId);
-  return buildDispatch(ref, resolved, serverType, creds, tool, params, flags, opts);
+  return buildDispatch(userId, ref, resolved, serverType, creds, tool, params, flags, opts);
 }
 
 async function buildDispatch(
+  userId: string,
   ref: McpSessionRef,
   resolved: Record<string, unknown>,
   serverType: string,
@@ -634,10 +614,11 @@ async function buildDispatch(
   flags: Omit<DispatchFlags, "forwardFiles">,
   opts: { connectorTools?: boolean } = {},
 ): Promise<DispatchRequest> {
-  const definition = await resolveConnectorDefinition(serverType);
+  // In the person's own org: another org's custom connector has no definition here.
+  const definition = await resolveConnectorDefinitionForUser(serverType, userId);
   if (!definition) throw new Error(`No connector definition for server type: ${serverType}`);
   const meta = PER_CALL_AUTH_SERVER_TYPES.has(serverType) ? spacesCallAuthMeta(resolved) : undefined;
-  const forwardFiles = await shouldForwardFiles(serverType);
+  const forwardFiles = FILE_FORWARDING_SERVERS.has(serverType) || definition.forwardFiles === true;
   // A sealed row's session restarts when its ciphertext changes (new credentials).
   const fingerprint = creds.sealed
     ? `seal:${createHash("sha256").update(creds.sealed.ciphertext).digest("hex").slice(0, 32)}`

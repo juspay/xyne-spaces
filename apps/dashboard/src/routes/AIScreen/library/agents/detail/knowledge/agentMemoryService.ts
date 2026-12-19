@@ -27,7 +27,8 @@ export interface PendingBatch {
 
 export interface MemoryCandidate {
   readonly id: string;
-  readonly content: string;
+  /** Null on a session-ingest row for anyone but that session's person (run text is theirs). */
+  readonly content: string | null;
   readonly category: string | null;
   readonly subsystem: string | null;
   readonly curatorConfidence: number | null;

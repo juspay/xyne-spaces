@@ -14,7 +14,7 @@ import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { requireAuth } from "../middleware/require-auth.js";
 import { requireRuntime } from "../lib/service-assertion.js";
-import { requireClawAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, requireAgentAdmin } from "../middleware/agent-acl.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields, type FinalizeRunInput } from "../repositories/agentRunRepository.js";
 import { releaseAgentLock } from "../awakening/lock.js";
@@ -230,11 +230,17 @@ awakeningRouter.post("/awakening/inbox/:sessionId/drain", requireRuntime, async 
 awakeningRouter.get(
   "/awakening/:agentId/status",
   requireAuth,
-  requireClawAdmin,
+  requireAgentAdmin,
   async (req: Request, res: Response) => {
   const { agentId } = req.params as { agentId?: string };
   if (!agentId) {
     res.status(400).json({ success: false, error: "agentId is required" });
+    return;
+  }
+  // Another org's agent is "not found" for this org's agent admin.
+  const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { orgId: true } });
+  if (!agent || agent.orgId !== getOrgId(req)) {
+    res.status(404).json({ success: false, error: "Agent not found" });
     return;
   }
 

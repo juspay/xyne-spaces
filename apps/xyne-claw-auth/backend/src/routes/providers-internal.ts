@@ -10,8 +10,9 @@ const MAX_PROVIDERS = 6;
 export const providersInternalRouter = Router();
 
 providersInternalRouter.post("/available", async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { userId?: unknown; providers?: unknown };
-  const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+  const body = (req.body ?? {}) as { providers?: unknown };
+  // The run's user, from its token (requireAgentRun), never the body.
+  const userId = req.session?.userId ?? "";
   const requested = Array.isArray(body.providers)
     ? [
         ...new Set(

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { AttachmentEntityType } from '@xyne/shared';
-import { derive } from '@xyne/spec';
+import { derive, joinTextTemplate } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { readFacts } from '@/database/readFacts';
 import {
   summarizeStream,
@@ -10,7 +11,6 @@ import {
 import { AgentsConfig } from '@/agents/config';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { answerForCaller } from '@/framework/answerEncryption';
 import { openEventField } from '@/framework/unreadableResponse';
 import { redisService } from '@/services/redisService';
@@ -245,8 +245,6 @@ export class SummarizeController {
         const toAddresses = Array.isArray(email.to) ? email.to.join(', ') : email.to;
         const ccAddresses = email.cc && email.cc.length > 0 ? `\nCC: ${email.cc.join(', ')}` : '';
 
-        const emailHeader = `Subject: ${email.subject || '(no subject)'}\nTo: ${toAddresses}${ccAddresses}`;
-        const plainBody = email.body ? extractPlainTextFromHtml(email.body) : '';
 
         const attachments = attachmentsByEmailId.get(email.id) ?? [];
         const jafAttachments: Attachment[] = [];
@@ -280,10 +278,29 @@ export class SummarizeController {
           attachmentText = `\n\n[Attachments:\n${attLines.join('\n')}]`;
         }
 
+        // Subject and body are sealed: the message text is composed (the body's HTML as text).
+        const content = await composeSafe(
+          {
+            template: joinTextTemplate,
+            inputs: {
+              parts: [
+                'Subject: ',
+                { sealed: email.subject, fallback: '(no subject)' },
+                `\nTo: ${toAddresses}${ccAddresses}\n\n`,
+                { sealed: email.body, steps: ['stripHtml'] },
+                attachmentText,
+              ],
+            },
+            current: null,
+          },
+          { workspaceId: conversation.workspaceId },
+        );
+        if (content.unchanged) throw new Error('summarizeEmailThread: compose returned unchanged without a current value');
+
         return {
           message: {
             id: email.id,
-            content: `${emailHeader}\n\n${plainBody}${attachmentText}`,
+            content: content.value,
             authorName: fromAddress || 'Unknown Sender',
             createdAt: email.createdAt,
             hasAttachment: attachments.length > 0,
@@ -663,15 +680,11 @@ export class SummarizeController {
 
   /**
    * One SSE event as JSON for the caller of `req`: storage ciphertext in it (the summary's JSON,
-   * sealed) re-encrypted to the caller's transit key (answerForCaller); an error event when the
-   * request names no key to encrypt it to.
+   * sealed) re-encrypted to the caller's transit key (answerForCaller); as stored for a caller
+   * with no key.
    */
   private async eventForCaller(req: Request, event: Record<string, unknown>): Promise<string> {
-    const answer = await answerForCaller(req, event);
-    if (answer.kind === 'no-key') {
-      logger.warn('[Summarize] summary holds stored ciphertext but the request names no transit key; not sent');
-      return JSON.stringify({ type: 'error', error: 'This summary is encrypted for its caller, and the request names no transit key' });
-    }
+    const answer = await answerForCaller(req, event, req.user?.workspaceId);
     return JSON.stringify(answer.body);
   }
 

@@ -143,7 +143,7 @@ describe('callEncryptionService with keys from the encryption service', () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     await expect(callEncryptionService.recordingClientCallKey(serviceKeyed, 4)).resolves.toBe('ENC:v1|tk-1|abc');
     expect(generateKey).toHaveBeenCalledWith({ keyType: 'CALL', workspaceId: 'ws-1', keyValue: 'room-1' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'recording', version: 4 } });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'recording', version: 4 } }, 'ws-1');
     // A key the backend derives (or no encryption) never goes through the service.
     await expect(callEncryptionService.recordingClientCallKey(row('ACTIVE', { enabled: true, keyVersion: 1 }), 4)).resolves.toBeNull();
     await expect(callEncryptionService.recordingClientCallKey(row('ACTIVE'), 4)).resolves.toBeNull();
@@ -181,7 +181,7 @@ describe('callEncryptionService with keys from the encryption service', () => {
     await callEncryptionService.credentialsForJoin(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, user);
     expect(generateKey).toHaveBeenCalledWith({ keyType: 'CALL', workspaceId: 'ws-1', keyValue: 'room-1' });
     // The access token only: the service uses the session's registered key, never one sent with the request.
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { authToken: 'jwt' });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { authToken: 'jwt' }, 'ws-1');
   });
 
   it('fails the join when the key comes back still under the DEK (API client encryption off)', async () => {
@@ -193,13 +193,13 @@ describe('callEncryptionService with keys from the encryption service', () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     await expect(callEncryptionService.credentialsForAgent(serviceKeyed, noPin, 3)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
     expect(generateKey).toHaveBeenCalledWith({ keyType: 'CALL', workspaceId: 'ws-1', keyValue: 'room-1' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'transcription', version: 3 } });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'transcription', version: 3 } }, 'ws-1');
   });
 
   it("encrypts the voice agent's key to its own pinned key, never the transcription agent's", async () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     await expect(callEncryptionService.credentialsForVoiceAgent(serviceKeyed, noPin, 2)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'voice-agent', version: 2 } });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'voice-agent', version: 2 } }, 'ws-1');
     await expect(callEncryptionService.credentialsForVoiceAgent(serviceKeyed, noPin, undefined)).rejects.toThrow(/voice agent has no transit key/);
     await expect(callEncryptionService.credentialsForVoiceAgent(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin, undefined)).resolves.toEqual({ key: keyAt(1) });
     expect(generateKey).toHaveBeenCalledTimes(1);
@@ -208,7 +208,7 @@ describe('callEncryptionService with keys from the encryption service', () => {
   it("encrypts the Meet bot's key to its own pinned key (role meet-bot), never an agent's", async () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     await expect(callEncryptionService.credentialsForMeetBot(serviceKeyed, noPin, 4)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'meet-bot', version: 4 } });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'meet-bot', version: 4 } }, 'ws-1');
     await expect(callEncryptionService.credentialsForMeetBot(serviceKeyed, noPin, undefined)).rejects.toThrow(/Meet bot has no transit key/);
     await expect(callEncryptionService.credentialsForMeetBot(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin, undefined)).resolves.toEqual({ key: keyAt(1) });
     // An unencrypted call has no key to give.

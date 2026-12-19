@@ -19,22 +19,22 @@ import {
   CreateTicketRequest,
   GetTicketDetailsResponse,
 } from '../types/ticket';
-import { evaluateAssignmentRule } from '../utils/assignmentEngine';
 import { syncUserWorkload, syncWorkloadForTicket } from '../utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf, secondaryAssignmentsOf } from '../services/ticketAssignmentService';
+import { boardUsesRoleSlots, queueTicketAndAssignNow, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import {
   buildPartialCustomFieldWritePayload,
   syncCustomFieldValues,
   type CustomFieldWritePayload,
 } from '../services/ticketCustomFieldService';
-import { buildCreationFormFieldChanges } from '../services/ticketCustomFieldService';
+import { buildCreationFormFieldChanges, splitTextFields } from '../services/ticketCustomFieldService';
 import {
   resolveBoardTicketFormId,
   resolveFormFieldDefinitionsForForm,
   type ResolvedFormFieldDefinition,
 } from '@/utils/fieldDefinition';
 import type { FormFieldChanges } from '@/automations/triggers/ticket-updated.trigger';
-import type { BoardMetadata } from '@xyne/shared';
+import type { BoardMetadata, FormFieldType } from '@xyne/shared';
 import { syncConversationTicketMdFromPrismaTicket } from '../utils/ticketMd';
 import { TicketAssignmentsSideEffectHandler } from '@/zero/side-effects/tables/ticket-assignments-handler';
 import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
@@ -761,7 +761,6 @@ export class TicketController {
       }
 
       // Auto-assign ticket if userGroupId is provided but assignedTo is not
-      let finalAssignedTo = assignedTo;
       let pendingFullRoleAssignment = false;
 
       if (userGroupId && !assignedTo) {
@@ -775,11 +774,6 @@ export class TicketController {
           ) {
             // Full role assignment will be done after ticket creation
             pendingFullRoleAssignment = true;
-          } else {
-            const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, projectId, channelId);
-            if (assignmentResult.assignedUserId) {
-              finalAssignedTo = assignmentResult.assignedUserId;
-            }
           }
         } catch (error) {
           logger.error('[Ticket Creation] Error during auto-assignment:', error);
@@ -789,7 +783,7 @@ export class TicketController {
 
       let formMapping: Awaited<ReturnType<typeof prisma.formContextMapping.findFirst>> | null = null;
       let formFields: ResolvedFormFieldDefinition[] = [];
-      if (Object.keys(dynamicFields as Record<string, string>).length > 0) {
+      if (body.textFields || Object.keys(dynamicFields as Record<string, string>).length > 0) {
         try {
           formMapping = await prisma.formContextMapping.findFirst({
             where: { contextId: boardId, contextType: FormContextType.BOARD, entityType: FormEntityType.TICKET },
@@ -804,24 +798,31 @@ export class TicketController {
 
       let formFieldChangesForEmit: FormFieldChanges | undefined;
       let duplicateScopeValues: DuplicateScopeFieldValue[] | undefined;
+      let fieldsWithValues: {
+        fieldId: string;
+        fieldName: string;
+        fieldType: FormFieldType;
+        value: unknown;
+        textHash?: string;
+      }[] = [];
       if (formFields.length > 0) {
-        const fieldsWithValues = formFields
-          .filter((f: any) => dynamicFields[f.fieldName] !== undefined)
-          .map((f: any) => ({
-            fieldId: f.id,
-            fieldName: f.fieldName,
-            value: dynamicFields[f.fieldName],
-          }));
+        const texts = body.textFields
+          ? await splitTextFields(body.textFields, formFields, input.user.workspaceId)
+          : undefined;
+        fieldsWithValues = formFields.flatMap(({ id, fieldName, fieldType }) => {
+          const written = texts?.get(fieldName) ?? { value: dynamicFields[fieldName] };
+          return written.value === undefined ? [] : [{ fieldId: id, fieldName, fieldType, ...written }];
+        });
         if (fieldsWithValues.length > 0) {
           formFieldChangesForEmit = buildCreationFormFieldChanges(fieldsWithValues);
-          duplicateScopeValues = fieldsWithValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value }));
+          duplicateScopeValues = fieldsWithValues.map(({ fieldId, value, textHash }) => ({ fieldId, value, textHash }));
         }
       }
 
       // Wrap all database operations in a transaction for data integrity
       let ticket: Awaited<ReturnType<typeof createTicketTx>>['ticket'];
       try {
-        ({ ticket } = await createTicketTx(projectId, this, requestedTicketId, title, description, userId, finalAssignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, channelId, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
+        ({ ticket } = await createTicketTx(projectId, this, requestedTicketId, title, description, userId, assignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, channelId, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
           workspaceId: input.user.workspaceId,
           channelId,
           boardId,
@@ -901,26 +902,23 @@ export class TicketController {
 
 
       // Create FormEntityValues records for dynamic fields
-      if (Object.keys(dynamicFields).length > 0 && formMapping && formFields.length > 0) {
+      if (formMapping && fieldsWithValues.length > 0) {
+        const { formId } = formMapping;
         try {
           // Create FormEntityValues for each dynamic field
-          const formEntityValuesData = formFields
-            .filter((field: any) => dynamicFields[field.fieldName] !== undefined)
-            .map((field: any) => ({
-              fieldType: field.fieldType,
-              value: dynamicFields[field.fieldName],
-              formId: formMapping.formId,
-              entityId: ticket.id,
-              entityType: FormEntityType.TICKET,
-              fieldId: field.id,
-              contextId: boardId,
-              workspaceId: ticket.workspaceId,
-            }));
-
-          if (formEntityValuesData.length > 0) {
-            await createFormEntityValues(prisma, formEntityValuesData);
-            logger.info(`[Ticket Creation] Created ${formEntityValuesData.length} form entity values for ticket ${ticket.id}`);
-          }
+          const formEntityValuesData = fieldsWithValues.map(({ fieldId, fieldType, value, textHash }) => ({
+            fieldType,
+            value,
+            textHash,
+            formId,
+            entityId: ticket.id,
+            entityType: FormEntityType.TICKET,
+            fieldId,
+            contextId: boardId,
+            workspaceId: ticket.workspaceId,
+          }));
+          await createFormEntityValues(prisma, formEntityValuesData);
+          logger.info(`[Ticket Creation] Created ${formEntityValuesData.length} form entity values for ticket ${ticket.id}`);
         } catch (error) {
           logger.error('[Ticket Creation] Error creating form entity values:', error);
           // Don't fail ticket creation if form entity values creation fails
@@ -992,6 +990,11 @@ export class TicketController {
         }
       }
 
+      let queuedAssignee: string | null = null;
+      if (!pendingFullRoleAssignment && userGroupId && !ticket.assignedTo) {
+        queuedAssignee = await queueTicketAndAssignNow({ ticketId: ticket.id, userGroupId, source: 'Ticket created' });
+      }
+
       // Sync workload mapping if ticket was assigned to a user
       const finalAssignedUserId = fraAssignedUserId || ticket.assignedTo;
       if (finalAssignedUserId && userGroupId) {
@@ -1061,7 +1064,7 @@ export class TicketController {
         status: ticket.statusV2 as TicketStatusV2,
         createdBy: ticket.createdBy,
         updatedBy: ticket.updatedBy,
-        assignedTo: ticket.assignedTo,
+        assignedTo: ticket.assignedTo || queuedAssignee,
         conversationId: ticket.conversationId,
         eta: ticket.eta,
         priority: ticket.priority as TicketPriority,
@@ -1539,6 +1542,17 @@ export class TicketController {
       if (!mapping) throw new ContractError(400, { error: 'Ticket is not merged into another ticket' });
 
       await unmergeTicketTx(mapping, ticketId, userId, ticket);
+
+      if (
+        ticket.userGroupId &&
+        !ticket.assignedTo &&
+        ([TicketStatusV2.TODO, TicketStatusV2.STARTED, TicketStatusV2.PAUSED] as string[]).includes(ticket.statusV2)
+      ) {
+        const board = await prisma.board.findUnique({ where: { id: ticket.boardId }, select: { metadata: true } });
+        if (!boardUsesRoleSlots(board?.metadata)) {
+          await queueTicketForAutoAssign({ ticketId, userGroupId: ticket.userGroupId, source: 'Unarchived' });
+        }
+      }
 
       // Unmerging restores the source from archive, so it counts toward workload again.
       syncWorkloadForTicket(ticket, userId).catch((err) => {

@@ -58,7 +58,7 @@ export type SerializedConversationV3Row = {
   ticketId: string | null;
   metadata: Record<string, unknown> | null;
   callId: string | null;
-  replies_md: UnreadableString | null;
+  replies_md: string | null;
   ticket_md: UnreadableString | null;
   initial_message_md: UnreadableString | null;
   parent_message_md: UnreadableString | null;

@@ -983,6 +983,8 @@ export async function branchSession(
   mode: BranchSessionMode = "lastUser",
   /** claw-auth's authorisation to re-seal a sealed session for the target (full clones). */
   encryptionTransferToken?: string,
+  /** The user's device asking for this fork (full clones of a sealed session need it). */
+  forkSignature?: string,
 ): Promise<boolean> {
   const sourceDir = sessionDir(sourceConversationId);
   const targetDir = sessionDir(targetConversationId);
@@ -1009,17 +1011,18 @@ export async function branchSession(
     }
     // A sealed session opens only for its own owner: copy it aside, re-seal every sealed
     // file for the target, and only then put it in place. Without claw-auth's transfer
-    // token it is not copied at all (the target would hold data it can't open).
+    // token and the user's device signature it is not copied at all (the target would hold
+    // data it can't open).
     const sealedFiles = await findSealedSessionFiles(sourceDir);
     if (sealedFiles.length > 0) {
-      if (!encryptionTransferToken) {
-        log.warn(`[session-store] Full clone refused ${sourceConversationId} → ${targetConversationId}: sealed session and no transfer token`);
+      if (!encryptionTransferToken || !forkSignature) {
+        log.warn(`[session-store] Full clone refused ${sourceConversationId} → ${targetConversationId}: sealed session without a transfer token and the user's signature`);
         return false;
       }
       const staging = `${targetDir}.resealing-${randomUUID().slice(0, 8)}`;
       try {
         await cp(sourceDir, staging, { recursive: true });
-        const moved = await resealSessionDir(staging, encryptionTransferToken);
+        const moved = await resealSessionDir(staging, encryptionTransferToken, forkSignature);
         await rename(staging, targetDir);
         log.info(`[session-store] Full clone ${sourceConversationId} → ${targetConversationId} (${moved} sealed files re-sealed)`);
         return true;
@@ -1127,7 +1130,7 @@ export async function branchSession(
 
 /**
  * The data-plane references a session's history points at (its `⟦ref:…⟧` markers). A fork
- * copies them for the new conversation (claw-auth's refs/copy), or its history won't open there.
+ * copies them for the new conversation (encryption-client.ts forkRefs), or its history won't open there.
  */
 export async function sessionRefIds(conversationId: string): Promise<string[]> {
   const dir = sessionDir(conversationId);

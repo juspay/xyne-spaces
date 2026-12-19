@@ -10,7 +10,7 @@
  * returns the right branch id for a given leaf.
  */
 
-import { cloneSession } from "../../lib/run-control.js";
+import { cloneSession, type CloneSessionArgs } from "../../lib/run-control.js";
 
 export type ChatTreeMessage = {
   id: string;
@@ -89,11 +89,6 @@ export function resolvePiConversationIdForPath(
  * expected to mark the pre-created assistant placeholder as "failed" and
  * short-circuit the run dispatch on failure.
  */
-export function cloneBranchSession(args: {
-  sourceConversationId: string;
-  targetConversationId: string;
-  branchMode: BranchMode;
-  encryptionTransferToken?: string | undefined;
-}): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
+export function cloneBranchSession(args: CloneSessionArgs): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
   return cloneSession(args);
 }

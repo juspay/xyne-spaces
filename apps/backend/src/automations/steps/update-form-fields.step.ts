@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { ActivityType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
 import type { AutomationContext } from '../types/context';
@@ -7,6 +6,7 @@ import { variableRef } from '../engine/variable-ref';
 import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
+import { customFieldActivityRows } from '@/utils/customFieldActivity';
 
 const UpdateFormFieldsConfigSchema = z.object({
   ticketId: variableRef(z.string().min(1)).describe('The ticket to update form fields on.'),
@@ -61,7 +61,7 @@ export class UpdateFormFieldsStep extends BaseActionStep<
       return { ticketId, updatedFields: [], skippedFields: fieldPairs.map(f => f.fieldName) };
     }
 
-    const { updatedFields, skippedFields } = await repositories.forms.upsertTicketFormFields(
+    const { updatedFields, skippedFields, fieldTypes } = await repositories.forms.upsertTicketFormFields(
       ticketId,
       ticket.boardId,
       fieldPairs,
@@ -69,20 +69,27 @@ export class UpdateFormFieldsStep extends BaseActionStep<
 
     if (updatedFields.length > 0) {
       const fieldValueMap = new Map(fieldPairs.map(f => [f.fieldName, f.value]));
-      await prisma.ticketActivity.createMany({
-        data: updatedFields.map(fieldName => ({
-          ticketId,
-          updatedBy: context.automation.createdById,
-          workspaceId: context.automation.workspaceId,
-          activityType: ActivityType.METADATA,
-          value: {
-            field: 'customField',
+      const workspaceId = context.automation.workspaceId;
+      // The fields are already saved: a failure here must not fail the step.
+      try {
+        const rows = customFieldActivityRows(
+          [...fieldTypes].map(([fieldName, fieldType]) => ({
             fieldName,
+            fieldType,
+            oldValue: null,
             newValue: fieldValueMap.get(fieldName) ?? null,
             isAutomation: true,
-          },
-        })),
-      });
+          })),
+        );
+        await prisma.ticketActivity.createMany({
+          data: rows.map(row => ({ ticketId, updatedBy: context.automation.createdById, workspaceId, ...row })),
+        });
+      } catch (error) {
+        logger.warn('[automations] UPDATE_FORM_FIELDS — activity not recorded', {
+          ticketId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
     logger.info('[automations] UPDATE_FORM_FIELDS completed', {

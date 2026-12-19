@@ -10,7 +10,7 @@ import {
   sharedProviderCredentialRepository,
   agentProviderCredentialsRepository,
 } from "../repositories/index.js";
-import { getRequesterId, isClawAdmin, isOrgAdmin, requireRequester } from "../middleware/agent-acl.js";
+import { getRequesterId, isAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { encrypt, decrypt } from "../crypto.js";
@@ -26,7 +26,7 @@ import {
   verifyStoredCredential,
 } from "../lib/provider-credential-verify.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, memberLlmEndpointPolicy, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("settings");
@@ -96,7 +96,7 @@ router.put("/provider-credentials/:provider", asyncHandler(async (req: Request<{
   let endpointStatus: LlmEndpointStatus = "approved";
   if (baseUrl) {
     const prior = await userProviderCredentialsRepository.findByUserAndProvider(userId, provider);
-    endpointStatus = await requestLlmEndpoint(orgId, provider, baseUrl, authType ?? prior?.authType, userId, await isOrgAdmin(userId, orgId));
+    endpointStatus = await llmEndpointStatus(orgId, provider, baseUrl, authType ?? prior?.authType);
     if (endpointStatus === "rejected") throw badRequest("An org admin rejected this LLM endpoint");
     if (endpointStatus === "disabled") throw badRequest("Custom LLM endpoints are turned off for this org");
   }
@@ -213,7 +213,7 @@ router.delete("/provider-credentials/:provider", asyncHandler(async (req: Reques
 // becomes a binding too (NOT a sibling copy — two live copies of one OAuth
 // account invalidate each other's sessions; see SharedProviderCredential).
 // Re-calling with more agentIds reuses the existing shared credential.
-// Agents must belong to the requester (or requester is CLAW_ADMIN).
+// Agents must belong to the requester (or requester is an agent admin of the agent's org).
 router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Request<{ provider: string }>, res: Response) => {
   const userId = requireRequester(req);
   const provider = req.params.provider;
@@ -229,7 +229,7 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   if (!user?.orgId) throw badRequest("No org context");
   if (platform) throw badRequest("A shared credential belongs to one org");
-  const admin = await isClawAdmin(userId);
+  const admin = await isAgentAdmin(userId, user.orgId);
 
   // RAW row (not materialized): sharing a binding just reuses its shared cred.
   const raw = await prisma.userProviderCredentials.findUnique({
@@ -299,7 +299,7 @@ router.post("/provider-credentials/:provider/share", asyncHandler(async (req: Re
       results.push({ agentId, ok: false, error: "Agent not found in the credential's org" });
       continue;
     }
-    if (agent.ownerUserId !== userId && !admin) {
+    if (agent.ownerUserId !== userId && !(admin && agent.orgId === user.orgId)) {
       results.push({ agentId, ok: false, error: "You don't own this agent" });
       continue;
     }

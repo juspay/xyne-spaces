@@ -7,7 +7,7 @@ import {
   type AutomationStepConfig,
 } from '../types/automation-config';
 import type { AutomationContext } from '../types/context';
-import { ConditionEvaluator } from '../engine/condition-evaluator';
+import { ConditionEvaluator, answerUnreadableTextConditions } from '../engine/condition-evaluator';
 
 const SwitchCaseEntrySchema = z.object({
   condition: ConditionSchema,
@@ -41,9 +41,10 @@ export class SwitchStep extends BaseControlFlowStep<typeof SwitchConfigSchema, S
     context: AutomationContext,
     ctx: ControlFlowExecutionContext,
   ): Promise<SwitchOutput> {
+    const answered = await answerUnreadableTextConditions(config.cases.map(c => c.condition), context);
     for (let i = 0; i < config.cases.length; i++) {
       const caseEntry = config.cases[i]!;
-      const matched = this.evaluator.evaluate(caseEntry.condition, context);
+      const matched = this.evaluator.evaluate(caseEntry.condition, context, answered);
       if (matched) {
         await ctx.walkBranch(caseEntry.steps as AutomationStepConfig[], context, { kind: 'case', index: i });
         return { matchedIndex: i };

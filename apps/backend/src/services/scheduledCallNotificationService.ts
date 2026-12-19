@@ -14,11 +14,9 @@ import { activityService } from '@/services/activity/activityService';
 import { formatDateTimeShort } from '@/utils/dateUtils';
 import { recurringCallService } from '@/services/recurringCallService';
 import { config } from '@/config/env';
-import { asService } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
-import { db } from '@/database/client';
+import { runScheduledCallReminderInCallWorkspace, runScheduledCallAutoEndInCallWorkspace } from '@/bypassAcl/serviceLayerServices';
 
-interface ScheduledCallReminderData {
+export interface ScheduledCallReminderData {
   callId: string;
   callExternalId: string;
   title: string;
@@ -26,7 +24,7 @@ interface ScheduledCallReminderData {
   participantIds: string[];
 }
 
-interface ScheduledCallAutoEndData {
+export interface ScheduledCallAutoEndData {
   callId: string;
   callExternalId: string;
   endsAt: Date;
@@ -42,22 +40,6 @@ interface ScheduledCallAutoEndData {
  * 
  * Similar to Google Calendar reminders.
  */
-/** Runs a reminder or auto-end job in its call's own workspace (externalId is unique); a call that is gone is skipped. */
-async function inCallWorkspace(callExternalId: string, fn: () => Promise<void>): Promise<void> {
-  const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: callExternalId }).catch(() => null);
-  if (!workspaceId) {
-    logger.warn(`Call ${callExternalId} not found, skipping`);
-    return;
-  }
-  await asService(
-    ['Call', 'CallParticipant', 'User', 'Notification'],
-    'scheduled call jobs: remind or auto-end one call, in its workspace',
-    'scheduled-call-notification',
-    workspaceId,
-    fn,
-  );
-}
-
 class ScheduledCallNotificationService {
   private queue: Bull.Queue<ScheduledCallReminderData | ScheduledCallAutoEndData>;
   private readonly REMINDER_MINUTES_BEFORE = 10;
@@ -92,133 +74,10 @@ class ScheduledCallNotificationService {
     }
 
     // Set up the worker to process reminder jobs
-    this.queue.process('call-reminder', async (job) => await inCallWorkspace((job.data as ScheduledCallReminderData).callExternalId, async () => {
-      const { callId, callExternalId, title, startsAt, participantIds } = job.data as ScheduledCallReminderData;
-
-      logger.info(`📢 Processing call reminder for call ${callExternalId}`, {
-        title,
-        startsAt,
-        participantCount: participantIds.length,
-      });
-
-      try {
-        // Verify the call still exists and is scheduled
-        const call = await repositories.calls.findByExternalId(callExternalId);
-
-        if (!call) {
-          logger.warn(`Call ${callExternalId} not found, skipping reminder`);
-          return;
-        }
-
-        if (call.status === CallStatus.CANCELLED) {
-          logger.info(`Call ${callExternalId} has been cancelled, skipping reminder`);
-          return;
-        }
-
-        // Filter out participants who declined, hidden the call, or have already joined
-        const [declinedUserIds, hiddenUserIds, joinedUserIds] = await Promise.all([
-          repositories.calls.getParticipantIdsByMeetingStatus(callId, MeetingStatus.DECLINED),
-          repositories.calls.getParticipantIdsByMeetingStatus(callId, MeetingStatus.HIDDEN),
-          repositories.calls.getParticipantIdsByResponse(callId, InvitationResponse.ACCEPTED),
-        ]);
-        const excludedUserIdsSet = new Set([...declinedUserIds, ...hiddenUserIds, ...joinedUserIds]);
-
-        // Send reminders to everyone except those who said NO, hidden the call, or are already in the call
-        const participantsToRemind = participantIds.filter(id => !excludedUserIdsSet.has(id));
-
-        if (participantsToRemind.length === 0) {
-          logger.info(`All participants for call ${callExternalId} have either declined, hidden, or already joined, skipping reminders`);
-          return;
-        }
-
-        if (declinedUserIds.length > 0) {
-          logger.info(`Skipping reminder for ${declinedUserIds.length} participant(s) who declined RSVP for call ${callExternalId}`);
-        }
-        if (hiddenUserIds.length > 0) {
-          logger.info(`Skipping reminder for ${hiddenUserIds.length} participant(s) who hid call ${callExternalId}`);
-        }
-        if (joinedUserIds.length > 0) {
-          logger.info(`Skipping reminder for ${joinedUserIds.length} participant(s) who already joined call ${callExternalId}`);
-        }
-
-        // Send notification to participants not currently in the call
-        await this.sendRemindersToParticipants(call, participantsToRemind);
-
-        logger.info(`✅ Successfully sent reminders for call ${callExternalId} to ${participantsToRemind.length} participants`);
-      } catch (error) {
-        logger.error(`Failed to send reminders for call ${callExternalId}:`, error);
-        throw error; // Bull will retry based on configuration
-      }
-    }));
+    this.queue.process('call-reminder', async (job) => await runScheduledCallReminderInCallWorkspace(job.data as ScheduledCallReminderData));
 
     // Set up the worker to process auto-end jobs
-    this.queue.process('call-auto-end', async (job) => await inCallWorkspace((job.data as ScheduledCallAutoEndData).callExternalId, async () => {
-      const { callId, callExternalId, endsAt } = job.data as ScheduledCallAutoEndData;
-
-      logger.info(`⏰ Processing auto-end for call ${callExternalId}`, {
-        endsAt,
-      });
-
-      try {
-        // Verify the call still exists
-        const call = await repositories.calls.findByExternalId(callExternalId);
-
-        if (!call) {
-          logger.warn(`Call ${callExternalId} not found, skipping auto-end`);
-          return;
-        }
-
-        // ── Attempt to end the call if applicable ──
-        if (call.status === CallStatus.CANCELLED) {
-          logger.info(`Call ${callExternalId} has been cancelled, skipping auto-end attempt`);
-        } else if (call.status === CallStatus.SCHEDULED) {
-          const participants = await repositories.calls.findParticipantsWithStatus(callId);
-          const activeParticipants = participants.filter(
-            (p) => p.response === InvitationResponse.ACCEPTED,
-          );
-
-          if (activeParticipants.length > 0) {
-            logger.info(
-              `Call ${callExternalId} has ${activeParticipants.length} active participant(s) at endsAt — not ending`,
-            );
-          } else {
-            await repositories.calls.update(callId, { status: CallStatus.ENDED });
-            logger.info(`✅ Auto-ended call ${callExternalId} — no active participants at scheduled end time`);
-          }
-        } else {
-          logger.info(`Call ${callExternalId} status is ${call.status} — skipping auto-end`);
-        }
-
-        // ── Buffer replenishment for recurring series ──
-        // After an instance ends, trigger buffer replenishment to maintain 60-day count
-        // AND schedule Bull jobs for the next instance (lazy job creation)
-        if (call.recurringSeriesId) {
-          try {
-            await recurringCallService.replenishInstanceBuffer(call.recurringSeriesId);
-            logger.info(`📅 Replenished instance buffer for series ${call.recurringSeriesId}`);
-          } catch (replenishError) {
-            logger.error(
-              `Failed to replenish instance buffer for series ${call.recurringSeriesId}:`,
-              replenishError,
-            );
-          }
-
-          // Schedule Bull jobs for the next instance in the series
-          try {
-            await recurringCallService.scheduleJobsForNextInstance(call.recurringSeriesId, call.endsAt || endsAt);
-            logger.info(`📅 Scheduled Bull jobs for next instance in series ${call.recurringSeriesId}`);
-          } catch (scheduleError) {
-            logger.error(
-              `Failed to schedule jobs for next instance in series ${call.recurringSeriesId}:`,
-              scheduleError,
-            );
-          }
-        }
-      } catch (error) {
-        logger.error(`Failed to auto-end call ${callExternalId}:`, error);
-        throw error; // Bull will retry based on configuration
-      }
-    }));
+    this.queue.process('call-auto-end', async (job) => await runScheduledCallAutoEndInCallWorkspace(job.data as ScheduledCallAutoEndData));
 
     // Event handlers
     this.queue.on('completed', (job) => {
@@ -245,6 +104,135 @@ class ScheduledCallNotificationService {
 
     this.isInitialized = true;
     logger.info('📅 Scheduled Call Notification Service initialized');
+  }
+
+  /** One call's reminder job; runs in the call's workspace (see runScheduledCallReminderInCallWorkspace). */
+  async processReminderJob(data: ScheduledCallReminderData): Promise<void> {
+    const { callId, callExternalId, title, startsAt, participantIds } = data;
+
+    logger.info(`📢 Processing call reminder for call ${callExternalId}`, {
+      title,
+      startsAt,
+      participantCount: participantIds.length,
+    });
+
+    try {
+      // Verify the call still exists and is scheduled
+      const call = await repositories.calls.findByExternalId(callExternalId);
+
+      if (!call) {
+        logger.warn(`Call ${callExternalId} not found, skipping reminder`);
+        return;
+      }
+
+      if (call.status === CallStatus.CANCELLED) {
+        logger.info(`Call ${callExternalId} has been cancelled, skipping reminder`);
+        return;
+      }
+
+      // Filter out participants who declined, hidden the call, or have already joined
+      const [declinedUserIds, hiddenUserIds, joinedUserIds] = await Promise.all([
+        repositories.calls.getParticipantIdsByMeetingStatus(callId, MeetingStatus.DECLINED),
+        repositories.calls.getParticipantIdsByMeetingStatus(callId, MeetingStatus.HIDDEN),
+        repositories.calls.getParticipantIdsByResponse(callId, InvitationResponse.ACCEPTED),
+      ]);
+      const excludedUserIdsSet = new Set([...declinedUserIds, ...hiddenUserIds, ...joinedUserIds]);
+
+      // Send reminders to everyone except those who said NO, hidden the call, or are already in the call
+      const participantsToRemind = participantIds.filter(id => !excludedUserIdsSet.has(id));
+
+      if (participantsToRemind.length === 0) {
+        logger.info(`All participants for call ${callExternalId} have either declined, hidden, or already joined, skipping reminders`);
+        return;
+      }
+
+      if (declinedUserIds.length > 0) {
+        logger.info(`Skipping reminder for ${declinedUserIds.length} participant(s) who declined RSVP for call ${callExternalId}`);
+      }
+      if (hiddenUserIds.length > 0) {
+        logger.info(`Skipping reminder for ${hiddenUserIds.length} participant(s) who hid call ${callExternalId}`);
+      }
+      if (joinedUserIds.length > 0) {
+        logger.info(`Skipping reminder for ${joinedUserIds.length} participant(s) who already joined call ${callExternalId}`);
+      }
+
+      // Send notification to participants not currently in the call
+      await this.sendRemindersToParticipants(call, participantsToRemind);
+
+      logger.info(`✅ Successfully sent reminders for call ${callExternalId} to ${participantsToRemind.length} participants`);
+    } catch (error) {
+      logger.error(`Failed to send reminders for call ${callExternalId}:`, error);
+      throw error; // Bull will retry based on configuration
+    }
+  }
+
+  /** One call's auto-end job; runs in the call's workspace (see runScheduledCallAutoEndInCallWorkspace). */
+  async processAutoEndJob(data: ScheduledCallAutoEndData): Promise<void> {
+    const { callId, callExternalId, endsAt } = data;
+
+    logger.info(`⏰ Processing auto-end for call ${callExternalId}`, {
+      endsAt,
+    });
+
+    try {
+      // Verify the call still exists
+      const call = await repositories.calls.findByExternalId(callExternalId);
+
+      if (!call) {
+        logger.warn(`Call ${callExternalId} not found, skipping auto-end`);
+        return;
+      }
+
+      // ── Attempt to end the call if applicable ──
+      if (call.status === CallStatus.CANCELLED) {
+        logger.info(`Call ${callExternalId} has been cancelled, skipping auto-end attempt`);
+      } else if (call.status === CallStatus.SCHEDULED) {
+        const participants = await repositories.calls.findParticipantsWithStatus(callId);
+        const activeParticipants = participants.filter(
+          (p) => p.response === InvitationResponse.ACCEPTED,
+        );
+
+        if (activeParticipants.length > 0) {
+          logger.info(
+            `Call ${callExternalId} has ${activeParticipants.length} active participant(s) at endsAt — not ending`,
+          );
+        } else {
+          await repositories.calls.update(callId, { status: CallStatus.ENDED });
+          logger.info(`✅ Auto-ended call ${callExternalId} — no active participants at scheduled end time`);
+        }
+      } else {
+        logger.info(`Call ${callExternalId} status is ${call.status} — skipping auto-end`);
+      }
+
+      // ── Buffer replenishment for recurring series ──
+      // After an instance ends, trigger buffer replenishment to maintain 60-day count
+      // AND schedule Bull jobs for the next instance (lazy job creation)
+      if (call.recurringSeriesId) {
+        try {
+          await recurringCallService.replenishInstanceBuffer(call.recurringSeriesId);
+          logger.info(`📅 Replenished instance buffer for series ${call.recurringSeriesId}`);
+        } catch (replenishError) {
+          logger.error(
+            `Failed to replenish instance buffer for series ${call.recurringSeriesId}:`,
+            replenishError,
+          );
+        }
+
+        // Schedule Bull jobs for the next instance in the series
+        try {
+          await recurringCallService.scheduleJobsForNextInstance(call.recurringSeriesId, call.endsAt || endsAt);
+          logger.info(`📅 Scheduled Bull jobs for next instance in series ${call.recurringSeriesId}`);
+        } catch (scheduleError) {
+          logger.error(
+            `Failed to schedule jobs for next instance in series ${call.recurringSeriesId}:`,
+            scheduleError,
+          );
+        }
+      }
+    } catch (error) {
+      logger.error(`Failed to auto-end call ${callExternalId}:`, error);
+      throw error; // Bull will retry based on configuration
+    }
   }
 
   /**

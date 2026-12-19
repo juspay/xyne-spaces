@@ -28,6 +28,8 @@ export const postMessage = controller(
       appId: app?.appId,
       markdownFacts: derived?.fields.markdownText,
       textFacts: derived?.fields.text,
+      attachmentFacts: derived?.fields.attachments,
+      flowFacts: derived?.fields.flow,
       isPostAsUser: false,
     });
   },
@@ -51,6 +53,8 @@ export const postEphemeral = controller(
       appId: app?.appId,
       markdownFacts: derived?.fields.markdownText,
       textFacts: derived?.fields.text,
+      attachmentFacts: derived?.fields.attachments,
+      flowFacts: derived?.fields.flow,
     });
   },
 );
@@ -61,7 +65,15 @@ export const updateMessage = controller(
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) },
   },
   async ({ body, derived, user, app }) =>
-    chat.editMessage({ body, workspaceId: user?.workspaceId, appId: app?.appId, markdownFacts: derived?.fields.markdownText, textFacts: derived?.fields.text }),
+    chat.editMessage({
+      body,
+      workspaceId: user?.workspaceId,
+      appId: app?.appId,
+      markdownFacts: derived?.fields.markdownText,
+      textFacts: derived?.fields.text,
+      attachmentFacts: derived?.fields.attachments,
+      flowFacts: derived?.fields.flowJSON,
+    }),
 );
 
 /** Ids only: no encryption contract. Only the app's own BOT messages (removeMessage). */

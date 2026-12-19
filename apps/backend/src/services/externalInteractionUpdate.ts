@@ -1,6 +1,5 @@
+/** An interaction email's plain columns; the sealed subject and body are compared by digest (emailService). */
 export interface ExternalInteractionEmailSnapshot {
-  subject: string;
-  body: string;
   from: string;
   externalThreadId: string;
   externalMessageId: string;
@@ -16,8 +15,6 @@ export function hasExternalInteractionEmailChanged(
   next: ExternalInteractionEmailSnapshot,
 ): boolean {
   return (
-    current.subject !== next.subject ||
-    current.body !== next.body ||
     current.from !== next.from ||
     current.externalThreadId !== next.externalThreadId ||
     current.externalMessageId !== next.externalMessageId ||

@@ -3,33 +3,57 @@ import { userRoleRepository, agentShareRepository } from "../repositories/index.
 import { agentRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
 import { unauthorized } from "../lib/http.js";
+import { deviceCall } from "../lib/data-plane.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("agent-acl");
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
+/** How long one org's admin list is reused before the data plane is asked again. */
+const ADMIN_LIST_MS = 30_000;
+const adminLists = new Map<string, { until: number; users: ReadonlySet<string> }>();
+
 /**
- * Check whether a user has CLAW_ADMIN role.
+ * `orgId`'s admins, as the data plane keeps them (xyne-claw-encryption plane/admins.rs): the only
+ * list that makes someone an admin. claw-auth's own tables (user_roles, OrgMember roles)
+ * can't: the data plane changes it only with an existing admin's passkey. Asked as `askingUserId`;
+ * reused for ADMIN_LIST_MS. When the data plane can't be asked, no one is an admin (fails closed).
  */
-export async function isClawAdmin(userId: string): Promise<boolean> {
-  if (!userId) return false;
-  const role = await userRoleRepository.findByUserAndRole(userId, "CLAW_ADMIN");
-  return Boolean(role);
+export async function orgAdmins(orgId: string, askingUserId: string, opts: { strict?: boolean } = {}): Promise<ReadonlySet<string>> {
+  const now = Date.now();
+  const kept = adminLists.get(orgId);
+  if (kept && kept.until > now) return kept.users;
+  try {
+    const { admins } = (await deviceCall("admins", { orgId, userId: askingUserId }, {})) as { admins?: Array<{ user?: unknown }> };
+    const users = new Set((admins ?? []).flatMap((a) => (typeof a.user === "string" ? [a.user] : [])));
+    adminLists.set(orgId, { until: now + ADMIN_LIST_MS, users });
+    return users;
+  } catch (err) {
+    log.warn(`[acl] org admins unavailable org=${orgId}: ${err instanceof Error ? err.message : String(err)}`);
+    // `strict`: a caller that must know the list (e.g. "is X off it now?") gets the failure, not
+    // an empty list that would read as "no one is an admin".
+    if (opts.strict) throw err;
+    return new Set();
+  }
+}
+
+/** Forget `orgId`'s kept admin list (after it changes here). */
+export function forgetOrgAdmins(orgId: string): void {
+  adminLists.delete(orgId);
 }
 
 /**
- * Check whether a user can use Search Evals — a narrower grant than full
- * CLAW_ADMIN, since the feature's "without permission" mode runs an
- * ACL-bypassing search. CLAW_ADMINs always qualify (they can already grant
- * themselves this role); SEARCH_EVAL_ACCESS lets an admin extend access to
- * specific individuals without making them a full CLAW_ADMIN.
+ * Whether `userId` may use Search Evals in `orgId`: an admin of that org, or someone that org's
+ * admin gave the narrower SEARCH_EVAL_ACCESS role (the feature's "without permission" mode runs
+ * an ACL-bypassing search).
  */
-export async function hasSearchEvalAccess(userId: string): Promise<boolean> {
-  if (!userId) return false;
-  if (await isClawAdmin(userId)) return true;
-  const role = await userRoleRepository.findByUserAndRole(userId, "SEARCH_EVAL_ACCESS");
-  return Boolean(role);
+export async function hasSearchEvalAccess(userId: string, orgId: string | undefined): Promise<boolean> {
+  if (!userId || !orgId) return false;
+  if (await isOrgAdmin(userId, orgId)) return true;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
+  if (user?.orgId !== orgId) return false;
+  return Boolean(await userRoleRepository.findByUserAndRole(userId, "SEARCH_EVAL_ACCESS"));
 }
 
 /**
@@ -57,9 +81,9 @@ export function getOrgId(req: Request): string | undefined {
 }
 
 /**
- * Phase-1 org roles. `isOrgOwner` is true only for OWNER; `isOrgAdmin` is true
- * for OWNER or ADMIN (admins share day-to-day powers with owners — see
- * completeplan §9). Both are scoped to a specific org via the OrgMember row.
+ * Org roles. `isOrgOwner` is true only for OWNER (claw-auth's own distinction, by the OrgMember
+ * row); `isOrgAdmin` is the data plane's admin list for that org (orgAdmins), which the members
+ * routes keep in line with OWNER and ADMIN.
  */
 export async function isOrgOwner(userId: string, orgId: string): Promise<boolean> {
   if (!userId || !orgId) return false;
@@ -70,13 +94,50 @@ export async function isOrgOwner(userId: string, orgId: string): Promise<boolean
   return Boolean(member && member.leftAt === null && member.role === "OWNER");
 }
 
-export async function isOrgAdmin(userId: string, orgId: string): Promise<boolean> {
+/**
+ * Whether `userId` is an admin of `orgId`: an active member of it (OrgMember not left, and User.orgId;
+ * someone who moved to another org isn't) and on its data-plane admin list. There is no admin of every org: an admin acts on
+ * their org's rows only, so a row found by id is checked with its own org (`isOrgAdmin(user,
+ * row.orgId)`), never with "is this person an admin somewhere".
+ */
+export async function isOrgAdmin(userId: string, orgId: string | null | undefined): Promise<boolean> {
+  if (!userId || !orgId) return false;
+  // An active member of the org (left or never added: not its admin, whatever the list says).
+  const member = await prisma.orgMember.findUnique({
+    where: { userId_orgId: { userId, orgId } },
+    select: { leftAt: true, user: { select: { orgId: true } } },
+  });
+  if (!member || member.leftAt !== null || member.user.orgId !== orgId) return false;
+  return (await orgAdmins(orgId, userId)).has(userId);
+}
+
+/** Whether the requester is an admin of the request's own org (its session, `x-org-id`). */
+export async function isRequestOrgAdmin(req: Request): Promise<boolean> {
+  const userId = getRequesterId(req);
+  return !!userId && isOrgAdmin(userId, getOrgId(req));
+}
+
+/**
+ * Whether `userId` may run all of `orgId`'s agents: edit any of them, review agent requests, see
+ * the org's jobs, metrics and audit log, manage shared model credentials. An org admin, or a member
+ * an org admin made an agent admin (OrgMember.agentAdmin). It never decides trust (members, admins,
+ * others' connections, custom connectors, org credentials: isOrgAdmin), and no admin reads or acts
+ * as another person.
+ */
+export async function isAgentAdmin(userId: string, orgId: string | null | undefined): Promise<boolean> {
   if (!userId || !orgId) return false;
   const member = await prisma.orgMember.findUnique({
     where: { userId_orgId: { userId, orgId } },
-    select: { role: true, leftAt: true },
+    select: { agentAdmin: true, leftAt: true, user: { select: { orgId: true } } },
   });
-  return Boolean(member && member.leftAt === null && (member.role === "OWNER" || member.role === "ADMIN"));
+  if (member?.agentAdmin && member.leftAt === null && member.user.orgId === orgId) return true;
+  return isOrgAdmin(userId, orgId);
+}
+
+/** Whether the requester is an agent admin of the request's own org. */
+export async function isRequestAgentAdmin(req: Request): Promise<boolean> {
+  const userId = getRequesterId(req);
+  return !!userId && isAgentAdmin(userId, getOrgId(req));
 }
 
 type AgentRecord = NonNullable<Awaited<ReturnType<typeof agentRepository.findBySlug>>>;
@@ -119,33 +180,41 @@ export async function getAgentEditAccess(
 
 // ── Middleware ─────────────────────────────────────────────────────────────────
 
-/**
- * Require the requester to have CLAW_ADMIN role.
- */
-export async function requireClawAdmin(
+/** Require the requester to be an admin of the request's own org (isRequestOrgAdmin). */
+export async function requireOrgAdmin(
   req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
+  if (!getRequesterId(req)) {
     res.status(401).json({ success: false, error: "x-user-id header is required" });
     return;
   }
-
-  const admin = await isClawAdmin(requesterId);
-  if (!admin) {
-    res.status(403).json({ success: false, error: "CLAW_ADMIN role required" });
+  if (!(await isRequestOrgAdmin(req))) {
+    res.status(403).json({ success: false, error: "Organization admin required" });
     return;
   }
-
   next();
 }
 
-/**
- * Require the requester to have Search Eval access (CLAW_ADMIN or the
- * narrower SEARCH_EVAL_ACCESS role — see hasSearchEvalAccess()).
- */
+/** Require the requester to be an agent admin of the request's own org (isRequestAgentAdmin). */
+export async function requireAgentAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  if (!getRequesterId(req)) {
+    res.status(401).json({ success: false, error: "x-user-id header is required" });
+    return;
+  }
+  if (!(await isRequestAgentAdmin(req))) {
+    res.status(403).json({ success: false, error: "Agent admin required" });
+    return;
+  }
+  next();
+}
+
+/** Require Search Eval access in the request's org (hasSearchEvalAccess). */
 export async function requireSearchEvalAccess(
   req: Request,
   res: Response,
@@ -157,7 +226,7 @@ export async function requireSearchEvalAccess(
     return;
   }
 
-  const allowed = await hasSearchEvalAccess(requesterId);
+  const allowed = await hasSearchEvalAccess(requesterId, getOrgId(req));
   if (!allowed) {
     res.status(403).json({ success: false, error: "Search Eval access required" });
     return;
@@ -167,7 +236,7 @@ export async function requireSearchEvalAccess(
 }
 
 /**
- * Require the requester to be the agent's owner OR a CLAW_ADMIN.
+ * Require the requester to be the agent's owner OR an agent admin of the agent's org.
  */
 export async function requireAgentOwnerOrAdmin(
   req: Request,
@@ -192,13 +261,13 @@ export async function requireAgentOwnerOrAdmin(
     return;
   }
 
-  const admin = await isClawAdmin(requesterId);
+  const admin = await isAgentAdmin(requesterId, agent.orgId);
   const isOwner = agent.ownerUserId === requesterId;
 
   if (!admin && !isOwner) {
     res.status(403).json({
       success: false,
-      error: "Only the agent owner or a CLAW_ADMIN can perform this action",
+      error: "Only the agent owner or an agent admin can perform this action",
     });
     return;
   }
@@ -241,14 +310,14 @@ export async function requireAgentOwnerContributorOrAdmin(
     return;
   }
 
-  const admin = await isClawAdmin(requesterId);
+  const admin = await isAgentAdmin(requesterId, access.agent.orgId);
   const isOwner = access.isOwner;
   const isContributor = !admin && access.isContributor;
 
   if (!admin && !access.canEdit) {
     res.status(403).json({
       success: false,
-      error: "Only the agent owner, contributors, or a CLAW_ADMIN can perform this action",
+      error: "Only the agent owner, contributors, or an agent admin can perform this action",
     });
     return;
   }

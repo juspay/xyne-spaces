@@ -17,7 +17,9 @@ import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { Prisma } from '@prisma/client';
 import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType } from '@xyne/shared';
-import { api, type UnreadableString } from '@xyne/spec';
+import { api, joinTextTemplate, UnreadableString } from '@xyne/spec';
+import { imgCids } from '@xyne/transform';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
@@ -207,14 +209,6 @@ export class EmailController {
       const quoteSource =
         (replyToEmailId && emails.find(e => e.id === replyToEmailId)) || latestEmail;
       const isGmail = externalSource.sourceType === ExternalSourcePlatform.GOOGLE;
-      const bodyWithQuote =
-        isGmail && quoteSource
-          ? appendReplyQuote(safeBody, {
-              from: quoteSource.from,
-              body: quoteSource.body,
-              createdAt: quoteSource.createdAt,
-            })
-          : safeBody;
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channel.id);
       if (!preference?.ownerUserId) {
@@ -276,15 +270,25 @@ export class EmailController {
           isMailProvider ? { attachmentIds } : {},
         );
 
+      // The new uploads' images are rewritten in the reply itself (plain), before the previous mail
+      // (sealed) is quoted under it.
       const inlineRewrite = isMailProvider
-        ? applyInlineAttachments(bodyWithQuote, preparedAttachments)
+        ? applyInlineAttachments(safeBody, preparedAttachments)
         : {
-            body: bodyWithQuote,
+            body: safeBody,
             attachments: preparedAttachments,
             inlineCidByAttachmentId: new Map<string, string>(),
           };
-          
-      const outboundBody = inlineRewrite.body;
+
+      const quoted =
+        isGmail && quoteSource
+          ? await appendReplyQuote(
+              inlineRewrite.body,
+              { from: quoteSource.from, body: quoteSource.body, createdAt: quoteSource.createdAt },
+              conversation.workspaceId,
+            )
+          : { body: inlineRewrite.body, quotedCids: [] };
+      const outboundBody = quoted.body;
       const inlineCidByAttachmentId = inlineRewrite.inlineCidByAttachmentId;
       const priorEmailIds = emails.map(e => e.id).filter(id => id);
       const priorAttachments = priorEmailIds.length > 0
@@ -304,7 +308,7 @@ export class EmailController {
         : [];
       const trailAttachments = isMailProvider
         ? await reattachTrailImages({
-            body: outboundBody,
+            cids: [...imgCids(inlineRewrite.body), ...quoted.quotedCids],
             excludeCids: inlineCidByAttachmentId.values(),
             priorAttachments,
           })
@@ -315,11 +319,19 @@ export class EmailController {
       // messageId (optional) is the per-message unique id from the provider —
       // used for the email row's externalMessageId + webhook dedup. Falls back
       // to threadId for providers (Zoho/Microsoft) that don't expose one.
-      const baseSubject = requestSubject?.trim()
-        ? requestSubject.trim().replace(/^(re:\s*)+/i, '').trim()
-        : (initialEmail?.subject ?? '').replace(/^(re:\s*)+/i, '').trim();
-      // "Re:" would be a lie on a thread nobody has written to yet.
-      const replySubject = isFirstEmail ? baseSubject : `Re: ${baseSubject}`;
+      // "Re:" would be a lie on a thread nobody has written to yet. Without a subject in the request
+      // it comes from the thread's first mail, whose subject is sealed: composed with its prefixes stripped.
+      const replyPrefix = isFirstEmail ? '' : 'Re: ';
+      const replySubject: string | UnreadableString = requestSubject?.trim()
+        ? `${replyPrefix}${requestSubject.trim().replace(/^(re:\s*)+/i, '').trim()}`
+        : await composeSafe(
+            {
+              template: joinTextTemplate,
+              inputs: { parts: [replyPrefix, { sealed: initialEmail?.subject ?? null, steps: ['stripReplyPrefix'] }] },
+              current: null,
+            },
+            { workspaceId: conversation.workspaceId },
+          ).then(r => (r.unchanged ? replyPrefix : r.value));
 
       let result: { threadId: string; messageId?: string };
 
@@ -394,7 +406,7 @@ export class EmailController {
 
         const zohoResult = await zohoService.sendReply({
           ticketId,
-          content: bodyWithQuote,
+          content: safeBody,
           to: toRecipients,
           cc: ccRecipients,
           bcc: bccRecipients,
@@ -741,14 +753,15 @@ export class EmailController {
         return { contacts: [] };
       }
 
-      let contacts: Array<{ name: string | null; email: string }> = [];
+      let contacts: Array<{ name: UnreadableString | null; email: string }> = [];
       if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
         contacts = await GoogleService.listContacts(externalSource.credentials, externalSource.id);
       } else if (externalSource.sourceType === ExternalSourcePlatform.MICROSOFT) {
-        contacts = await MicrosoftDeskService.listContacts(
-          externalSource.credentials,
-          externalSource.id,
-        );
+        // Microsoft's names are read directly (not through the gateway): boxed as the route marks them.
+        contacts = (await MicrosoftDeskService.listContacts(externalSource.credentials, externalSource.id)).map(contact => ({
+          ...contact,
+          name: contact.name === null ? null : UnreadableString.make(contact.name),
+        }));
       }
       reply.status(200);
       reply.header('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
@@ -949,6 +962,7 @@ export class EmailController {
         targetConversationId,
         userId,
         spacesWorkspaceId: input.user?.workspaceId,
+        deviceSignature: input.body?.deviceSignature,
       });
 
       if (!forked.success) {

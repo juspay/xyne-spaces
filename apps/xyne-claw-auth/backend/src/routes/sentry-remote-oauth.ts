@@ -14,8 +14,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Sentry",
     url: "https://mcp.sentry.dev/mcp",
     description: "Sentry — search issues, events, traces and logs, inspect stack traces, and triage or resolve issues.",
-    writeToolPolicy: { mode: "allowlist", tools: sentryRemoteAdapter.writeTools },
-    healthcheckSpec: sentryRemoteAdapter.healthCheck,
   },
 });
 

@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { CallStatus } from '@xyne/shared';
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller, stream } from '@/framework/api';
-import { repositories } from '@/database/repositories';
+import { findCallInItsWorkspace } from '@/bypassAcl/callServices';
 import { redisService } from '@/services/redisService';
 import { clawClient } from '@/automations/services/claw-client';
 import { config } from '@/config/env';
@@ -28,7 +28,7 @@ const unavailable = () => new ContractError(503, { success: false, error: 'Xyne 
 
 /** The call, 404 when there is none; 409 when it must be live and is not. */
 async function findCall(callId: string, live = true) {
-  const call = await repositories.calls.findByExternalId(callId);
+  const call = await findCallInItsWorkspace(callId, 'xyne-colleague', 'xyne colleague: read the call its URL names, in its workspace');
   if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
   if (live && !LIVE.has(call.status)) throw new ContractError(409, { success: false, error: 'The call is not live' });
   return call;
@@ -78,6 +78,17 @@ async function pipeBody(body: ReadableStream<Uint8Array>, res: Response, signal:
     if (!res.writableEnded) res.end();
   }
 }
+
+/** GET /internal/xyne-colleague/:callId/config: claw-auth's prompts; any failure 503s, so the worker keeps its own. */
+export const colleagueConfig = controller(internalApi.xyneColleague.config, async ({ params }) => {
+  await findCall(params.callId, false);
+  try {
+    return { success: true as const, config: await clawClient.getXyneColleagueConfig() };
+  } catch (error) {
+    logger.warn(`[xyneColleague] ${params.callId} config: claw-auth failed`, error);
+    throw unavailable();
+  }
+});
 
 /** POST /internal/xyne-colleague/:callId/turn: claw-auth's SSE (frames and pings), passed through. */
 export const colleagueTurn = controller(internalApi.xyneColleague.turn, async ({ params, body }) => {

@@ -138,10 +138,10 @@ export async function executeApprovedWrite(input: {
     };
   }
 
-  const { hasConnectorDefinition } = await import("../mcp/connector-definitions.js");
+  const { resolveConnectorDefinitionForUser } = await import("../mcp/connector-definitions.js");
   const { agentOrgIdForSpacesApp, NoConnectionError, runApprovedMcpWrite } = await import("./mcp-connection-relay.js");
 
-  if (!(await hasConnectorDefinition(serverType))) {
+  if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
     return { ok: false, reason: "unsupported", message: `No adapter for ${serverType}.` };
   }
   // Google/Microsoft writes use the person's own OAuth token → ACL-flag the run.

@@ -16,7 +16,6 @@ import {
   recordedSpacesRequest,
   resolveBaseUrl,
   spacesNow,
-  appFetch,
   appFetchBuffer,
   type SpacesAuthContext,
   SpacesApiError,
@@ -1934,36 +1933,6 @@ const spacesChannels: ToolDef = {
         `${rows.length} channel(s):\n\n${lines.join("\n\n")}${paginationFooter({ returned: rows.length, limit: Number(args["limit"] ?? 100), offset: Number(args["offset"] ?? 0) })}`,
         citations,
       );
-    }),
-  // APP MODE: list channels via the app-token route `/api/apps/channel/list`
-  // (returns {items:[{id,name,description,scopeType,...}], hasMore, nextCursor}).
-  // The app route supports scopeType + limit + cursor only, so name filtering
-  // is applied client-side over the returned page.
-  appHandler: withToolErrors("Channels error", async (args) => {
-      const qs = new URLSearchParams();
-      qs.set("limit", String(args["limit"] ?? 100));
-      if (args["scopeType"]) qs.set("scopeType", String(args["scopeType"]));
-      const data = (await appFetch(`/channel/list?${qs.toString()}`, { method: "GET" })) as {
-        items?: Array<{ id: string; name: string; description?: string; scopeType?: string }>;
-      };
-      let items = data.items ?? [];
-      const nameFilter = args["name"] ? String(args["name"]).toLowerCase() : "";
-      if (nameFilter) items = items.filter((c) => c.name?.toLowerCase().includes(nameFilter));
-      if (items.length === 0) return ok("No channels found.");
-      const lines = items.map((c, idx) => {
-        const parts = [`#${c.name} (${c.scopeType ?? "?"})`];
-        if (c.description) parts.push(`  ${c.description}`);
-        parts.push(`  ID: ${c.id}`);
-        return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
-      });
-      // App route is cursor-based (no offset); signal "more" heuristically so
-      // the agent can refine filters or raise the limit.
-      const appLimit = Number(args["limit"] ?? 100);
-      const moreNote =
-        items.length >= appLimit
-          ? `\n\n[Showing ${items.length} channel(s) — more may exist. Raise limit or refine with name/scopeType filters.]`
-          : "";
-      return ok(`${items.length} channel(s):\n\n${lines.join("\n\n")}${moreNote}`);
     }),
 };
 
@@ -4662,7 +4631,7 @@ async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerCont
     case "remove_section":
       return editSdlcSection(args, ctx, { artifact: true });
     case "move":
-      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId", "adoptApproved"]), folderId: args["artifactTypeId"] }, ctx);
+      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId"]), folderId: args["artifactTypeId"] }, ctx);
     default:
       return err(`Unsupported SDLC artifact action: ${action}`);
   }
@@ -4714,7 +4683,7 @@ const spacesSdlcWriteArtifact = sdlcTool({
     "Prefer section actions for focused edits so unrelated content survives. " +
     "move: artifacts take canvasId plus parentId (a track folder in the same track, or the track id for its root) and/or artifactTypeId to change its type; " +
     "artifactTypeId of Hub Knowledge takes the artifact out of its track into Hub Knowledge (no parentId). " +
-    "move also files an existing non-SDLC canvas the user owns into the hub (and makes it visible to hub members): pass artifactTypeId, plus parentId unless the type is Hub Knowledge. " +
+    "move can't file a canvas that isn't in the hub yet (a personal canvas): its owner does that in Spaces. " +
     "Wiki pages take canvasId and folderPath. " +
     "Wiki actions always take channelId and the repoId of that Wiki. Cite code as markdown links pinned to a commit.",
   inputSchema: {
@@ -4727,7 +4696,7 @@ const spacesSdlcWriteArtifact = sdlcTool({
       title: { type: "string", minLength: 1, maxLength: 255 },
       markdown: { type: "string", minLength: 1, maxLength: 5_000_000 },
       heading: { type: "string", minLength: 1, maxLength: 255, description: "Exact existing heading the section action targets." },
-      artifactTypeId: { type: "string", minLength: 1, description: `For create, and for move to change the type or file a non-SDLC canvas. ${SDLC_ARTIFACT_TYPE}` },
+      artifactTypeId: { type: "string", minLength: 1, description: `For create, and for move to change an artifact's type. ${SDLC_ARTIFACT_TYPE}` },
       trackId: { type: "string", minLength: 1, description: "Track id, for create." },
       trackFolderId: { type: "string", minLength: 1, description: `For create, optional: file the artifact in this folder of trackId instead of the track's top level. ${SDLC_TRACK_FOLDER}` },
       parentId: { type: "string", minLength: 1, description: "Artifact move target: a track folder id in the same track, or the track id for its top level. Omit for Hub Knowledge." },

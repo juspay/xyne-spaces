@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { marked } from 'marked';
 import type { AutomationContext } from '../types/context';
 import { tokenize, isPureRef, extractRefPath } from '../util/variable-ref';
+import { UnreadableString } from '@xyne/spec';
+import { UnreadableTemplate } from './unreadable-template';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -66,6 +68,8 @@ export class VariableResolver {
 
     const tokens = tokenize(value);
     let result = '';
+    // UnreadableString refs (an email's subject / body) are kept apart from the text around them.
+    const unreadableParts: (string | UnreadableString)[] = [];
     let stripNextSpanClose = false;
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -75,8 +79,15 @@ export class VariableResolver {
         continue;
       }
 
+      const resolvedValue = resolveAutomationPath(context, token.path);
+      if (resolvedValue instanceof UnreadableString) {
+        unreadableParts.push(result, resolvedValue);
+        result = '';
+        continue;
+      }
+
       if (!isRichTextSlot(tokens[i - 1])) {
-        result += stringifyForTemplate(resolveAutomationPath(context, token.path));
+        result += stringifyForTemplate(resolvedValue);
         continue;
       }
 
@@ -87,9 +98,9 @@ export class VariableResolver {
         continue;
       }
 
-      result += markdownToHtml(stringifyForTemplate(resolveAutomationPath(context, token.path)));
+      result += markdownToHtml(stringifyForTemplate(resolvedValue));
     }
-    return result;
+    return unreadableParts.length > 0 ? new UnreadableTemplate([...unreadableParts, result]) : result;
   }
 }
 

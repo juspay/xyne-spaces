@@ -1,18 +1,9 @@
 import { redisService } from '@/services/redisService';
-import { createVespaService, type VespaDependencies } from '@/vespa/src';
-import config from '@/vespa/src/config';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { userSchema } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import { signalDecayFactor } from '@/services/personalization/types';
 
-// Create dependencies
-const dependencies: VespaDependencies = {
-    logger: logger,
-    config: config
-};
-
-// Create vespa service instance
-const vespaService = createVespaService(dependencies);
 
 
 export class PersonalizationSyncWorker {
@@ -253,7 +244,7 @@ export class PersonalizationSyncWorker {
         lastSyncTime: number;
     }> {
         try {
-            const response = await vespaService.crudService.getDocument(userId, userSchema);
+            const response = await orchestratorWrites.getDocument(userId, userSchema);
 
             if (!response || !response.fields) {
                 // User document doesn't exist or has no personalization data
@@ -403,7 +394,7 @@ export class PersonalizationSyncWorker {
         //
         // create=true so the first sync creates the doc if it doesn't exist yet — a plain
         // partial update no-ops on a missing doc, silently dropping the weights.
-        await vespaService.crudService.update(
+        await orchestratorWrites.update(
             [{ docId: userId, fields: updateFields as any }],
             userSchema,
             { create: true },

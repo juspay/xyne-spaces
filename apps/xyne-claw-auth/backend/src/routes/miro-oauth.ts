@@ -12,27 +12,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Miro",
     url: "https://mcp.miro.com/",
     description: "Miro integration — generate diagrams, read board context, create documents, tables, and code widgets.",
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: [
-        "diagram_create",
-        "doc_create",
-        "doc_update",
-        "table_create",
-        "table_sync_rows",
-        "board_create",
-        "image_create",
-        "image_get_upload_url",
-        "code_widget_create",
-        "code_widget_delete",
-        "code_widget_update",
-        "comment_reply",
-        "comment_resolve",
-        "layout_create",
-        "layout_update",
-      ],
-    },
-    healthcheckSpec: { name: "board_search_boards", params: {} },
   },
 });
 

@@ -14,8 +14,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Jira",
     url: "https://mcp.atlassian.com/v1/mcp",
     description: "Jira & Confluence (Atlassian) — search with JQL, read, create, edit and transition issues, and work with Confluence pages.",
-    writeToolPolicy: { mode: "allowlist", tools: atlassianRemoteAdapter.writeTools },
-    healthcheckSpec: atlassianRemoteAdapter.healthCheck,
   },
 });
 

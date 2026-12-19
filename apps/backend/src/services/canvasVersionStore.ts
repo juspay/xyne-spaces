@@ -8,20 +8,21 @@ import { prepareYSweetDocKey } from '@/services/ysweetDocKeys';
 /**
  * One immutable object per canvas version: `{canvasId}/{versionId}.json`, the blob (CanvasContentKey) encrypted again
  * by Enc under the canvas's own y-sweet store key (`CANVAS_STORE`): the doc and its versions share one store key.
- * An object written before that is the plain blob JSON, and reads it as it is.
+ * The backend never opens it: an answer carries it as it is and the answer step seals it to the reader.
  */
 export const versionObjectKey = (canvasId: string, versionId: string): string => `${canvasId}/${versionId}.json`;
 
 /**
  * Version objects only while Enc encrypts and decrypts and canvases have store keys: with ENABLE_DB_ENCRYPTION off its
- * encrypt passes the value through, and a write-once object would never get the store key. Off: versions stay in the
- * row, M2 writes the objects later.
+ * encrypt passes the value through, and a write-once object would never get the store key. A reader opens one only
+ * through the answer step, which needs client encryption. Off: versions stay in the row, M2 writes the objects later.
  */
 export const versionObjectsOn = (): boolean =>
   !!config.gcs.canvasVersionsBucketName &&
   config.enc.enableDbEncryption &&
   config.enc.enableDbDecryption &&
-  config.enc.enableStorageEncryption;
+  config.enc.enableStorageEncryption &&
+  config.enc.apiClientEncryptionEnabled;
 
 function store() {
   if (!config.gcs.canvasVersionsBucketName) throw new Error('GCS_CANVAS_VERSIONS_BUCKET_NAME is not set');
@@ -42,12 +43,12 @@ export async function putCanvasVersion(canvasId: string, versionId: string, blob
   });
 }
 
-export async function getCanvasVersion(canvasId: string, versionId: string): Promise<CanvasBlob | null> {
+/** The object as stored (`ENC:v1|cs-<canvasId>|…`), for an answer to a reader. */
+export async function getCanvasVersion(canvasId: string, versionId: string): Promise<string | null> {
   const s = store();
   const key = versionObjectKey(canvasId, versionId);
   if (!(await s.fileExists(key))) return null;
-  const [json] = await getEncryptionProvider().decryptBatch([(await s.getFileBuffer(key)).toString('utf8')]);
-  return JSON.parse(json!) as CanvasBlob;
+  return (await s.getFileBuffer(key)).toString('utf8');
 }
 
 export async function hasCanvasVersion(canvasId: string, versionId: string): Promise<boolean> {

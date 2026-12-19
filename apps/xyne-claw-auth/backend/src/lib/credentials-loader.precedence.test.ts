@@ -18,6 +18,7 @@ vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("./errors.js", () => ({ errMsg: (e: unknown) => String(e) }));
 vi.mock("./oauth-server-types.js", () => ({ OAUTH_SERVER_TYPES: new Set<string>() }));
+vi.mock("../routes/oauth-token.js", () => ({ isOAuthConnector: (_type: string, isOauth?: boolean) => isOauth === true }));
 vi.mock("./spaces-db.js", () => ({ getWorkspaceIdForUser: vi.fn(async () => null) }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({ resolveAgentSpacesAuth: vi.fn(async () => null), clawAgentIdForSlug: vi.fn(async () => null) }));
 vi.mock("./mcp-credential-vault.js", () => ({
@@ -38,7 +39,7 @@ vi.mock("../db.js", () => ({
         args.where.slug ? (state.agentConnBySlug[args.where.slug] ?? null) : (Object.values(state.agentConnBySlug)[0] ?? null),
       ),
     },
-    mcpServer: { findUnique: vi.fn(async () => ({ id: "srv-1", allowGlobalFallback: true, enabled: state.serverEnabled })) },
+    mcpServer: { findUnique: vi.fn(async () => ({ id: "srv-1", type: "grafana", isOauth: false, enabled: state.serverEnabled })) },
     globalMcpCredentials: { findFirst: vi.fn(async () => state.globalRow) },
   },
 }));

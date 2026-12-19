@@ -1,11 +1,11 @@
 /**
- * Control Center routes — admin-only operator view across all agents and runs.
+ * Control Center routes — agent-admin operator view of the admin's own org's agents and runs.
  *
  * Endpoints:
  *   GET  /metrics              — stat card counts (sessions, agents, approvals, tool calls)
  *   GET  /agents               — live agent activity feed
  *   GET  /failures             — failed runs with recovery context
- *   GET  /approvals            — pending approval queue (Redis-backed)
+ *   GET  /approvals            — approval queue (Redis-backed): an agent admin sees the org's, anyone else their own pending ones
  *   POST /approvals            — create an approval (S2S-gated, called by xyne-claw)
  *   POST /approvals/:id/approve
  *   POST /approvals/:id/reject
@@ -24,10 +24,13 @@ import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { scanKeys } from "../lib/redis-scan.js";
-import { requireClawAdmin, getRequesterId } from "../middleware/agent-acl.js";
+import { requireAgentAdmin, isAgentAdmin, isRequestAgentAdmin, getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
+import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
+import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import { twinReplyMetricsRouter } from "./control-center-twin-metrics.js";
+import { normalizeError } from "../mcp/adapters/fleet-stats.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("control-center");
@@ -57,9 +60,36 @@ async function ensureCCSubscriber(): Promise<void> {
   sub.on("message", (_ch: string, msg: string) => ccBus.emit("cc", msg));
 }
 
+/** sessionId → its AgentRun's org, for org-filtering events and approvals. */
+const sessionOrgCache = new Map<string, Promise<string | null>>();
+const SESSION_ORG_CACHE_MAX = 10_000;
+
+function orgOfSession(sessionId: string): Promise<string | null> {
+  const cached = sessionOrgCache.get(sessionId);
+  if (cached) return cached;
+  if (sessionOrgCache.size >= SESSION_ORG_CACHE_MAX) {
+    const oldest = sessionOrgCache.keys().next().value;
+    if (oldest !== undefined) sessionOrgCache.delete(oldest);
+  }
+  const lookup = prisma.agentRun
+    .findUnique({ where: { sessionId }, select: { orgId: true } })
+    .then((run) => run?.orgId ?? null)
+    .catch(() => null);
+  sessionOrgCache.set(sessionId, lookup);
+  // Cache only hits: a cc:events start signal can arrive before its run row is written.
+  void lookup.then((orgId) => { if (!orgId) sessionOrgCache.delete(sessionId); });
+  return lookup;
+}
+
 /* ─────────────────────────────────────────────────────────────────────
    Helpers
    ───────────────────────────────────────────────────────────────────── */
+
+/** Run text (task, tool labels, error detail) is the run's own person's; everyone else gets metadata. */
+function taskSnippet(run: { userId: string; task: string }, aliases: readonly string[]): string | null {
+  if (!aliases.includes(run.userId)) return null;
+  return run.task.length > 140 ? run.task.slice(0, 140) + "…" : run.task;
+}
 
 function minutesAgo(date: Date | string): number {
   return Math.floor((Date.now() - new Date(date).getTime()) / 60000);
@@ -128,7 +158,8 @@ interface ControlCenterApproval {
   orgId?: string;
   orgName?: string | null;
   sessionId: string;
-  action: string;
+  /** What the tool call would do; null for viewers other than the run's person on a person-owned run. */
+  action: string | null;
   targetSystem: string;
   status: "pending" | "approved" | "rejected";
   createdAt: string;
@@ -156,15 +187,40 @@ async function getAllApprovals(): Promise<ControlCenterApproval[]> {
   );
 }
 
+/**
+ * Who may approve or reject a tool call: approving acts as the run's owner. The
+ * person who owns the run may; an agent admin may only when the agent owns the
+ * run (heartbeat / reflex, lib/agent-owned-runs.ts). A run with no row is
+ * treated as a person's.
+ */
+async function canResolveApproval(req: Request, sessionId: string, orgId: string): Promise<boolean> {
+  const run = await prisma.agentRun.findUnique({
+    where: { sessionId },
+    select: { userId: true, triggerSource: true },
+  });
+  if (!run) return false;
+  if (run.userId && getRequesterAliases(req).includes(run.userId)) return true;
+  const requesterId = getRequesterId(req);
+  return isAgentOwnedRun(run.triggerSource) && !!requesterId && (await isAgentAdmin(requesterId, orgId));
+}
+
 async function resolveApproval(
+  req: Request,
   id: string,
   resolution: "approved" | "rejected",
   resolvedBy: string,
 ): Promise<void> {
+  const orgId = getOrgId(req);
   const redis = redisService.getConnection();
   const raw = await redis.get(`${APPROVAL_PREFIX}${id}`);
   if (!raw) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
   const approval = JSON.parse(raw) as ControlCenterApproval;
+  // Another org's approval is "not found"; an approval without orgId takes its run's org.
+  const approvalOrgId = approval.orgId ?? (await orgOfSession(approval.sessionId));
+  if (!orgId || approvalOrgId !== orgId) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+  if (!(await canResolveApproval(req, approval.sessionId, orgId))) {
+    throw Object.assign(new Error("FORBIDDEN"), { code: "FORBIDDEN" });
+  }
   if (approval.status !== "pending") {
     throw Object.assign(new Error("ALREADY_RESOLVED"), { code: "ALREADY_RESOLVED" });
   }
@@ -183,7 +239,7 @@ async function resolveApproval(
    GET /metrics
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/metrics", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/metrics", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/metrics");
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -224,7 +280,7 @@ router.get("/metrics", requireClawAdmin, asyncHandler(async (req: Request, res: 
    GET /agents — live activity feed
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/agents", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/agents", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/agents");
   const limit = Math.min(parseInt((req.query["limit"] as string) || "50", 10), 200);
   const statusFilter =
@@ -246,21 +302,24 @@ router.get("/agents", requireClawAdmin, asyncHandler(async (req: Request, res: R
 
   const slugs = [...new Set(runs.map((r) => r.agentSlug))];
   const agentMeta = await prisma.agent.findMany({
-    where: { slug: { in: slugs } },
+    where: { slug: { in: slugs }, ...(scope.orgId ? { orgId: scope.orgId } : {}) },
     select: { slug: true, name: true, color: true },
   });
   const metaBySlug = new Map(agentMeta.map((a) => [a.slug, a]));
   const orgNames = scope.allOrgs ? await getOrgNameMap(runs.map((r) => r.orgId)) : new Map();
+  const aliases = getRequesterAliases(req);
 
   const feed = runs.map((run) => {
     const meta = metaBySlug.get(run.agentSlug);
     const name = meta?.name ?? run.agentSlug;
     const palette = avatarPalette(meta?.color ?? "#6366f1");
+    const own = aliases.includes(run.userId);
     const invocations = Array.isArray(run.toolInvocations)
       ? (run.toolInvocations as Array<Record<string, unknown>>)
       : [];
+    // The live label can quote tool arguments, so others get the tool name only.
     const lastTool =
-      run.currentToolLabel ??
+      (own ? run.currentToolLabel : null) ??
       (invocations.length > 0
         ? String(invocations[invocations.length - 1]?.["toolName"] ?? "")
         : run.toolsUsed.at(-1) ?? "");
@@ -273,12 +332,12 @@ router.get("/agents", requireClawAdmin, asyncHandler(async (req: Request, res: R
       avatarBg: palette.bg,
       avatarText: palette.text,
       agentSlug: run.agentSlug,
-      task: run.task.length > 140 ? run.task.slice(0, 140) + "…" : run.task,
+      task: taskSnippet(run, aliases),
       status: toUIStatus(run.status, run.currentToolLabel),
       integration: lastTool,
       startedAt: run.startedAt,
       minutesAgo: minutesAgo(run.startedAt),
-      error: run.error ?? undefined,
+      error: run.error ? (own ? run.error : normalizeError(run.error)) : undefined,
       ...(scope.allOrgs ? withOrgLabel({ orgId: run.orgId }, orgNames) : {}),
       toolsUsed: run.toolsUsed,
       progress:
@@ -294,7 +353,7 @@ router.get("/agents", requireClawAdmin, asyncHandler(async (req: Request, res: R
    GET /failures
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/failures", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/failures", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/failures");
   const limit = Math.min(parseInt((req.query["limit"] as string) || "20", 10), 100);
 
@@ -311,20 +370,21 @@ router.get("/failures", requireClawAdmin, asyncHandler(async (req: Request, res:
 
   const slugs = [...new Set(runs.map((r) => r.agentSlug))];
   const agentMeta = await prisma.agent.findMany({
-    where: { slug: { in: slugs } },
+    where: { slug: { in: slugs }, ...(scope.orgId ? { orgId: scope.orgId } : {}) },
     select: { slug: true, name: true },
   });
   const metaBySlug = new Map(agentMeta.map((a) => [a.slug, a]));
   const orgNames = scope.allOrgs ? await getOrgNameMap(runs.map((r) => r.orgId)) : new Map();
+  const aliases = getRequesterAliases(req);
 
   const failures = runs.map((run) => ({
     sessionId: run.sessionId,
     agentSlug: run.agentSlug,
     ...(scope.allOrgs ? withOrgLabel({ orgId: run.orgId }, orgNames) : {}),
     agentName: metaBySlug.get(run.agentSlug)?.name ?? run.agentSlug,
-    task: run.task.length > 140 ? run.task.slice(0, 140) + "…" : run.task,
+    task: taskSnippet(run, aliases),
     error: {
-      message: run.error ?? "Unknown error",
+      message: run.error ? (aliases.includes(run.userId) ? run.error : normalizeError(run.error)) : "Unknown error",
       recoveryActions: ["retry"] as string[],
     },
     failedAt: run.completedAt ?? run.startedAt,
@@ -338,12 +398,39 @@ router.get("/failures", requireClawAdmin, asyncHandler(async (req: Request, res:
    GET /approvals
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/approvals", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
-  const scope = getAdminOrgScope(req, "/control-center/approvals");
+// No admin gate: the run's person resolves their own approvals, so they must be able to list them.
+// An agent admin sees the session org's queue; the action text of a person-owned run that is not
+// theirs is withheld (it quotes the tool's arguments). Anyone else sees their own pending ones only.
+router.get("/approvals", asyncHandler(async (req: Request, res: Response) => {
+  requireRequester(req);
+  const orgId = getOrgId(req);
+  if (!orgId) {
+    ok(res, []);
+    return;
+  }
+  const admin = await isRequestAgentAdmin(req);
+  const aliases = getRequesterAliases(req);
   const all = await getAllApprovals();
-  const filtered = scope.allOrgs || !scope.orgId ? all : all.filter((a) => a.orgId === scope.orgId);
-  const orgNames = scope.allOrgs ? await getOrgNameMap(filtered.map((a) => a.orgId)) : new Map();
-  ok(res, filtered.map((a) => (scope.allOrgs ? withOrgLabel(a, orgNames) : a)));
+  const runs = all.length === 0
+    ? []
+    : await prisma.agentRun.findMany({
+        where: { sessionId: { in: [...new Set(all.map((a) => a.sessionId))] } },
+        select: { sessionId: true, userId: true, triggerSource: true, orgId: true },
+      });
+  const runBySession = new Map(runs.map((r) => [r.sessionId, r]));
+  const rows: ControlCenterApproval[] = [];
+  for (const a of all) {
+    const run = runBySession.get(a.sessionId);
+    // An approval without orgId takes its run's org; another org's is not listed.
+    if ((a.orgId ?? run?.orgId) !== orgId) continue;
+    const own = !!run && aliases.includes(run.userId);
+    if (own) {
+      if (admin || a.status === "pending") rows.push(a);
+    } else if (admin) {
+      rows.push(run && isAgentOwnedRun(run.triggerSource) ? a : { ...a, action: null });
+    }
+  }
+  ok(res, rows);
 }));
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -398,15 +485,22 @@ router.post("/approvals", requireRuntime, asyncHandler(async (req: Request, res:
 
 router.post(
   "/approvals/:id/approve",
-  requireClawAdmin,
   async (req: Request<{ id: string }>, res: Response) => {
     try {
-      const userId = getRequesterId(req) ?? "unknown";
-      await resolveApproval(req.params.id, "approved", userId);
+      const userId = getRequesterId(req);
+      if (!userId) {
+        res.status(401).json({ success: false, error: "x-user-id header is required" });
+        return;
+      }
+      await resolveApproval(req, req.params.id, "approved", userId);
       res.json({ success: true });
     } catch (err: any) {
       if (err?.code === "NOT_FOUND") {
         res.status(404).json({ success: false, error: "Approval not found or expired" });
+        return;
+      }
+      if (err?.code === "FORBIDDEN") {
+        res.status(403).json({ success: false, error: "Only the run's owner, or an agent admin for a run the agent owns, can resolve this approval" });
         return;
       }
       if (err?.code === "ALREADY_RESOLVED") {
@@ -421,15 +515,22 @@ router.post(
 
 router.post(
   "/approvals/:id/reject",
-  requireClawAdmin,
   async (req: Request<{ id: string }>, res: Response) => {
     try {
-      const userId = getRequesterId(req) ?? "unknown";
-      await resolveApproval(req.params.id, "rejected", userId);
+      const userId = getRequesterId(req);
+      if (!userId) {
+        res.status(401).json({ success: false, error: "x-user-id header is required" });
+        return;
+      }
+      await resolveApproval(req, req.params.id, "rejected", userId);
       res.json({ success: true });
     } catch (err: any) {
       if (err?.code === "NOT_FOUND") {
         res.status(404).json({ success: false, error: "Approval not found or expired" });
+        return;
+      }
+      if (err?.code === "FORBIDDEN") {
+        res.status(403).json({ success: false, error: "Only the run's owner, or an agent admin for a run the agent owns, can resolve this approval" });
         return;
       }
       if (err?.code === "ALREADY_RESOLVED") {
@@ -451,7 +552,7 @@ router.post(
 
 router.post(
   "/runs/:sessionId/retry",
-  requireClawAdmin,
+  requireAgentAdmin,
   async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/runs/:sessionId/retry");
@@ -459,6 +560,7 @@ router.post(
         where: { sessionId: req.params.sessionId },
         select: {
           orgId: true,
+          userId: true,
           agentSlug: true,
           task: true,
           conversationId: true,
@@ -487,7 +589,8 @@ router.post(
         success: true,
         data: {
           agentSlug: run.agentSlug,
-          task: run.task,
+          // The task is the run's person's: an admin retrying someone else's run gets the params without it.
+          task: getRequesterAliases(req).includes(run.userId) ? run.task : null,
           conversationId: run.conversationId,
           channelId: run.channelId,
           triggerSource: run.triggerSource,
@@ -508,7 +611,7 @@ router.post(
 
 router.post(
   "/runs/:sessionId/resolve",
-  requireClawAdmin,
+  requireAgentAdmin,
   async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/runs/:sessionId/resolve");
@@ -551,7 +654,7 @@ router.post(
 
 router.get(
   "/tasks/:sessionId/deep-link",
-  requireClawAdmin,
+  requireAgentAdmin,
   async (req: Request<{ sessionId: string }>, res: Response) => {
     try {
       const scope = getAdminOrgScope(req, "/control-center/tasks/:sessionId/deep-link");
@@ -592,7 +695,7 @@ router.get(
    to get the authoritative DB snapshot.
    ───────────────────────────────────────────────────────────────────── */
 
-router.get("/events", requireClawAdmin, async (req: Request, res: Response) => {
+router.get("/events", requireAgentAdmin, async (req: Request, res: Response) => {
   await ensureCCSubscriber();
 
   res.setHeader("Content-Type", "text/event-stream");
@@ -602,7 +705,16 @@ router.get("/events", requireClawAdmin, async (req: Request, res: Response) => {
 
   // Keepalive ping every 25s to prevent proxy/load-balancer timeouts.
   const keepalive = setInterval(() => res.write(":ping\n\n"), 25_000);
-  const listener = (msg: string) => res.write(`data: ${msg}\n\n`);
+  // Events name a sessionId only; forward the ones whose run is in the admin's org.
+  const orgId = getOrgId(req);
+  const listener = (msg: string) => {
+    let sessionId: unknown;
+    try { sessionId = (JSON.parse(msg) as { sessionId?: unknown }).sessionId; } catch { return; }
+    if (typeof sessionId !== "string" || !orgId) return;
+    void orgOfSession(sessionId).then((runOrgId) => {
+      if (runOrgId === orgId && !res.writableEnded) res.write(`data: ${msg}\n\n`);
+    });
+  };
   ccBus.on("cc", listener);
 
   req.on("close", () => {

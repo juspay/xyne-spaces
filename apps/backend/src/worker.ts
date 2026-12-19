@@ -8,8 +8,8 @@ import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
 import { initTextHashKey } from '@/utils/formEntityValueHash'
 import { vespaWorker } from './workers/vespaWorker'
+import { startIndexingOrchestrator, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
-import { enterSearchIndexingOnlyMode } from '@/database/searchIndexingMode'
 // import {
 //   startDriveImportWorker,
 //   closeDriveImportQueue,
@@ -48,6 +48,7 @@ import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 // import { decisionEvaluationWorker } from '@/workers/decisionEvaluationWorker';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
+import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
 // import { radarExecutionWorker } from '@/workers/radarExecutionWorker';
@@ -93,21 +94,6 @@ class WorkerService {
       logger.info('Initializing Vespa queue (producer)...')
       await vespaQueue.initialize()
 
-      // VESPA_WORKER_DECRYPT_ALL: this pod indexes search and does nothing else, whatever the other
-      // worker flags say, because only it may read every encrypted column as text.
-      if (appConfig.enc.vespaWorkerDecryptAll) {
-        if (!appConfig.vespaWorkerEnabled && !appConfig.vespaFileWorkerEnabled) {
-          throw new Error('VESPA_WORKER_DECRYPT_ALL is on but no Vespa worker is enabled')
-        }
-        enterSearchIndexingOnlyMode()
-        logger.warn('Search indexing only (VESPA_WORKER_DECRYPT_ALL): starting the Vespa workers alone')
-        if (appConfig.vespaWorkerEnabled) await vespaWorker.start()
-        if (appConfig.vespaFileWorkerEnabled) await vespaFileWorker.start()
-        process.on('SIGINT', () => this.shutdown())
-        process.on('SIGTERM', () => this.shutdown())
-        return
-      }
-
       const vespaEnabled = appConfig.vespaWorkerEnabled
       const vespaFileWorkerEnabled = appConfig.vespaFileWorkerEnabled
       const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
@@ -121,6 +107,10 @@ class WorkerService {
       // Disabled (LLM)
       // const messageClassificationEnabled = appConfig.messageClassificationEnabled
       const enableNotificationProducer = appConfig.notificationProducerEnabled;
+
+      // Before the Vespa workers, so the first job they take can be handed off. An orchestrator-only pod
+      // (ORCHESTRATOR_LANES, no Vespa worker) serves its lanes from here.
+      startIndexingOrchestrator()
 
       if (vespaEnabled) {
         await vespaWorker.start()
@@ -430,7 +420,8 @@ class WorkerService {
           void emitTagGenerated({
             sourceId: result.sourceId,
             sourceType: result.sourceType,
-            tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: t.reason ?? null })),
+            // Tag.reason is sealed: not carried in the automation event (ids and names only).
+            tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: null })),
           });
         });
       }
@@ -497,6 +488,8 @@ class WorkerService {
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.shutdown()
       }
+      // After both Vespa workers, so neither hands a job off to a stopped orchestrator.
+      await stopIndexingOrchestrator()
       // if (appConfig.enableDriveImportWorker) {
       //   await closeDriveImportQueue()
       // }
@@ -588,6 +581,8 @@ class WorkerService {
       if (appConfig.enableEmailClassificationWorker) {
         await emailClassificationWorker.shutdown();
       }
+
+      await assignmentDrainQueue.close();
 
       // Disabled (not yet brought up)
       // if (appConfig.enableCallTranscriptionWorker) {

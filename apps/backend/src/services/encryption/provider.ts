@@ -17,6 +17,11 @@ import type {
   GenerateKeyInput,
   GenerateStorageKeyInput,
   MatchKeywordsInput,
+  MatchTextInput,
+  ExtractFileInput,
+  ExtractFileResult,
+  CanvasIndexChunksInput,
+  CanvasIndexChunksResult,
   OpenFileChunksInput,
   OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
@@ -37,8 +42,6 @@ import type {
   RecordingStorageKey,
   SealCallStorageKeyInput,
   SealRecordingStorageKeyInput,
-  OpenClawUserEnvelopeInput,
-  OpenClawUserEnvelopeResult,
   OpenCanvasContentKeyResult,
   OpenCanvasContentKeyInput,
   GrantCanvasKeyToIngressInput,
@@ -78,10 +81,6 @@ const provider: EncryptionProvider = {
     return unsupported('getTransitServerKeys');
   },
 
-  async registerTransitClientKey(_owner: TransitKeyOwner, _clientKey: string): Promise<TransitServerKeys> {
-    return unsupported('registerTransitClientKey');
-  },
-
   async registerTransitKey(_input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult> {
     return unsupported('registerTransitKey');
   },
@@ -114,10 +113,11 @@ const provider: EncryptionProvider = {
     return unsupported('encryptBatch');
   },
 
-  async decryptBatch(values: string[]): Promise<string[]> {
-    if (!config.enc.enableDbEncryption) return values;
-    return unsupported('decryptBatch');
-  },
+  // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
+  // async decryptBatch(values: string[]): Promise<string[]> {
+  //   if (!config.enc.enableDbEncryption) return values;
+  //   return unsupported('decryptBatch');
+  // },
 
   async encryptResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
@@ -146,17 +146,17 @@ const provider: EncryptionProvider = {
     return unsupported('matchKeywords');
   },
 
+  async matchText(_input: MatchTextInput): Promise<string[]> {
+    return unsupported('matchText');
+  },
+
   async notificationPreviewForLogin(_workspaceAccessId: string, _preview: string): Promise<string> {
     return unsupported('notificationPreviewForLogin');
   },
 
-  async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
+  async transformResponse<T>(body: T, _caller: TransitCaller, _workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
     return unsupported('transformResponse');
-  },
-
-  async openClawUserEnvelope(_input: OpenClawUserEnvelopeInput): Promise<OpenClawUserEnvelopeResult> {
-    return unsupported('openClawUserEnvelope');
   },
 
   async initializeOrg(_orgId: string): Promise<void> {
@@ -185,7 +185,7 @@ const provider: EncryptionProvider = {
     return unsupported('generateStorageKey');
   },
 
-  async unwrapStorageKeys(wrappedKeys: string[]): Promise<Buffer[]> {
+  async unwrapStorageKeys(wrappedKeys: string[], _workspaceId: string): Promise<Buffer[]> {
     if (wrappedKeys.length === 0) return [];
     return unsupported('unwrapStorageKeys');
   },
@@ -216,6 +216,14 @@ const provider: EncryptionProvider = {
 
   async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
     return unsupported('decryptFileChunks');
+  },
+
+  async extractFile(_input: ExtractFileInput): Promise<ExtractFileResult> {
+    return unsupported('extractFile');
+  },
+
+  async canvasIndexChunks(_input: CanvasIndexChunksInput): Promise<CanvasIndexChunksResult> {
+    return unsupported('canvasIndexChunks');
   },
 
 

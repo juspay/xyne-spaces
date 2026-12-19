@@ -5,6 +5,7 @@ import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 
 import { createLogger } from "../logger.js";
+import { isVisibleInOrg } from "../lib/connector-visibility.js";
 import { gatewayCatalogSource, gatewayToolSelectionKey } from "../mcpgateway/key-format.js";
 import { requiresGatewayToolApproval } from "../mcpgateway/tool-approval.js";
 const log = createLogger("tools");
@@ -161,8 +162,10 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
   const gatewayTenant = tenantUniqueId ?? DEFAULT_GATEWAY_TENANT;
   const { SUBAGENT_DEFINITIONS } = await import("xyne-claw-shared");
 
-  // Get MCP servers (available integrations)
-  const servers = await prisma.mcpServer.findMany({ orderBy: { name: "asc" } });
+  // Get MCP servers (available integrations): built-ins, and this org's approved custom connectors.
+  const servers = (await prisma.mcpServer.findMany({ include: { custom: { select: { orgId: true, status: true } } }, orderBy: { name: "asc" } }))
+    .filter((server) => isVisibleInOrg(server, orgId) && (!server.custom || server.custom.status === "approved"))
+    .map(({ custom: _custom, ...server }) => server);
 
     // Filter builtin sandbox tools whose UI toggle has no runtime effect — so
     // they never appear in v1's `serverTools`/`writeTools` arrays or v3's
@@ -220,7 +223,7 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     // building integration cards below.
     const writeToolsByType = new Map<string, Set<string>>();
     for (const server of servers) {
-      const definition = await resolveConnectorDefinition(server.type);
+      const definition = await resolveConnectorDefinition(server.type, orgId);
       const set = new Set<string>();
       for (const toolName of definition?.writeTools ?? []) {
         writeTools.push({ name: toolName, source: server.type });
@@ -254,7 +257,7 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     // tools — see types.ts comments.
     for (const server of servers) {
       const type = server.type;
-      const definition = await resolveConnectorDefinition(type);
+      const definition = await resolveConnectorDefinition(type, orgId);
       const list = serverTools[type] ?? [];
       for (const toolName of [...(definition?.writeTools ?? []), ...(definition?.staticTools ?? [])]) {
         if (!list.some((t) => t.name === toolName)) list.push({ slug: toolName, name: toolName });

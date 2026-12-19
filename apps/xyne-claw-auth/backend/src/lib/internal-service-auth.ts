@@ -6,6 +6,7 @@
  */
 import { CONFIG } from "../config.js";
 import { serviceAuthHeaders, type ServiceName } from "./service-assertion.js";
+import { mintSessionToken } from "./session-tokens.js";
 
 function origin(url: string | undefined): string | undefined {
   if (!url) return undefined;
@@ -30,4 +31,16 @@ export function serviceForUrl(url: string): ServiceName | undefined {
 export function internalServiceHeaders(method: string, url: string): Record<string, string> {
   const aud = serviceForUrl(url);
   return aud ? serviceAuthHeaders(aud, method, url) : {};
+}
+
+/**
+ * A run's result or progress POST that claw-auth (or its local harness relay) sends itself: the
+ * assertion, and, to claw-auth only, the run's own session token, which the result routes
+ * require (require-auth.ts requireResultToken). Minted per call, so it never expires mid-run.
+ */
+export function runCallbackHeaders(run: { sessionId: string; userId: string; agentSlug?: string | null }, url: string): Record<string, string> {
+  const token = serviceForUrl(url) === "xyne-claw-auth"
+    ? mintSessionToken({ sessionId: run.sessionId, userId: run.userId, ...(run.agentSlug ? { agentSlug: run.agentSlug } : {}), ttlSeconds: 3600 })
+    : undefined;
+  return { "Content-Type": "application/json", ...internalServiceHeaders("POST", url), ...(token ? { "x-session-token": token } : {}) };
 }

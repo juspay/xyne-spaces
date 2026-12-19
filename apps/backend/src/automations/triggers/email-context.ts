@@ -7,6 +7,46 @@ import { logger } from '@/utils/logger';
 import { buildTicketContext } from './ticket-context';
 import type { EmailEventPayload } from '../types/automation-events';
 import type { TicketLike } from './ticket-context';
+import { matchTextSafe } from '@/services/encryption/unreadableBuilder';
+
+/** The substring filters an email trigger's config may hold, by the field they look in. */
+type EmailTextFilters = {
+  subjectContains?: unknown;
+  excludedSubjectContains?: unknown;
+  bodyContains?: unknown;
+  excludedBodyContains?: unknown;
+  matchCase?: unknown;
+};
+
+/** The substrings of a trigger's filters that the email's subject / body contain (`textMatches` on the filter payload). */
+export type EmailTextMatches = { subject: string[]; body: string[] };
+
+const needlesOf = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    : typeof value === 'string' && value.trim().length > 0
+      ? [value]
+      : [];
+
+/**
+ * Which of a trigger's subject / body substrings (`subjectContains` and `excludedSubjectContains`,
+ * `bodyContains` and `excludedBodyContains`) the email contains. Subject and body are sealed, so the
+ * encryption service checks them (matchTextSafe: substring, case-insensitive unless `matchCase`);
+ * the trigger's sync matchFilters then reads `textMatches`. No call when the filter has none.
+ */
+export async function emailTextFilterMatches(filter: EmailTextFilters, emailId: unknown): Promise<{ textMatches?: EmailTextMatches }> {
+  const subjectNeedles = [...new Set([...needlesOf(filter.subjectContains), ...needlesOf(filter.excludedSubjectContains)])];
+  const bodyNeedles = [...new Set([...needlesOf(filter.bodyContains), ...needlesOf(filter.excludedBodyContains)])];
+  if ((subjectNeedles.length === 0 && bodyNeedles.length === 0) || typeof emailId !== 'string') return {};
+  const email = await db.email.findUnique({ where: { id: emailId }, select: { subject: true, body: true, workspaceId: true } });
+  if (!email) return { textMatches: { subject: [], body: [] } };
+  const options = { workspaceId: email.workspaceId, caseSensitive: filter.matchCase === true };
+  const [subject, body] = await Promise.all([
+    matchTextSafe(email.subject, subjectNeedles, options),
+    matchTextSafe(email.body, bodyNeedles, options),
+  ]);
+  return { textMatches: { subject, body } };
+}
 
 export function extractEmailAddress(raw: string): string {
   if (!raw) return '';
@@ -62,10 +102,15 @@ function uniqueDomains(addrs: readonly string[]): string[] {
   return Array.from(out);
 }
 
+/**
+ * An email as the triggers' payload carries it. Subject and body are sealed: the payload (stored
+ * with the run) holds no text, only the email id, so `{{trigger.email.subject}}` / `.body` are null
+ * and the substring filters are checked by the encryption service (emailTextFilterMatches).
+ */
 interface EmailRow {
   id: string;
-  subject: string;
-  body: string;
+  subject: null;
+  body: null;
   from: string;
   to: string[];
   cc: string[];
@@ -144,7 +189,7 @@ async function loadTicketContextForEmail(
 }
 
 /** Derived address / domain fields shared by both email triggers. */
-function deriveAddressFields(email: EmailRow): {
+function deriveAddressFields(email: Pick<EmailRow, 'to' | 'cc' | 'bcc'>): {
   toAddresses: string[];
   toDomains: string[];
   ccAddresses: string[];
@@ -172,11 +217,11 @@ function deriveAddressFields(email: EmailRow): {
   };
 }
 
-function emailRowToOutput(email: EmailRow): EmailRow {
+function emailRowToOutput(email: Omit<EmailRow, 'subject' | 'body'>): EmailRow {
   return {
     id: email.id,
-    subject: email.subject,
-    body: email.body,
+    subject: null,
+    body: null,
     from: email.from,
     to: email.to,
     cc: email.cc,
@@ -226,7 +271,7 @@ export async function hydrateEmailReceivedPayload(
 
   return {
     ...payload,
-    email: { ...emailRowToOutput({ ...email, hasAttachments } as EmailRow), url: emailUrl },
+    email: { ...emailRowToOutput({ ...email, type: email.type as EmailType, hasAttachments }), url: emailUrl },
     ...(ticketContext ?? {}),
     requester: {
       email: extractEmailAddress(email.from),
@@ -234,7 +279,7 @@ export async function hydrateEmailReceivedPayload(
     },
     fromDomain: extractDomain(email.from),
     ...(await loadEmailOrigin(email)),
-    ...deriveAddressFields(email as EmailRow),
+    ...deriveAddressFields(email),
     isReply,
   };
 }
@@ -268,7 +313,7 @@ export async function hydrateEmailSentPayload(
 
   return {
     ...payload,
-    email: { ...emailRowToOutput(email as EmailRow), url: emailUrl },
+    email: { ...emailRowToOutput({ ...email, type: email.type as EmailType }), url: emailUrl },
     ...(ticketContext ?? {}),
     sender: {
       email: extractEmailAddress(email.from),
@@ -276,7 +321,7 @@ export async function hydrateEmailSentPayload(
     },
     senderDomain: extractDomain(email.from),
     ...(await loadEmailOrigin(email)),
-    ...deriveAddressFields(email as EmailRow),
+    ...deriveAddressFields(email),
     isFirstReply,
   };
 }

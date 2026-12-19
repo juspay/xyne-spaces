@@ -15,6 +15,8 @@ import { logger } from '@/utils/logger';
 
 export const SPACES_ISSUER = 'xyne-spaces';
 export const CLAW_AUTH_AUDIENCE = 'xyne-claw-auth';
+/** Claw's data plane (xyne-claw-encryption): Spaces' vouches it checks itself, not claw-auth. */
+export const DATA_PLANE_AUDIENCE = 'xyne-claw-data-plane';
 export const SPACES_API_AUDIENCE = 'xyne-spaces-api';
 export const CLAW_AUTH_ISSUER = 'xyne-claw-auth';
 /** An event delivered to an agent principal (events.ts); also proof of a live interaction. */

@@ -12,7 +12,7 @@ import {
   PencilSimpleIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import type { ScheduledJob } from "../../../../lib/types";
+import { RUN_TEXT_HIDDEN, type ScheduledJob } from "../../../../lib/types";
 import type { SpacesChannel } from "../../../../lib/api";
 import {
   approveScheduledJob,
@@ -438,7 +438,7 @@ function JobCard({
             ) : (
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-[14px] font-medium text-xyne-fg-primary">
-                  {job.label || job.task}
+                  {job.label || job.task || RUN_TEXT_HIDDEN}
                 </span>
                 {canEditJob && (
                   <button
@@ -467,7 +467,7 @@ function JobCard({
           )}
           {/* task snippet when a label is set */}
           {job.label && (
-            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{job.task}</p>
+            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{job.task ?? RUN_TEXT_HIDDEN}</p>
           )}
         </div>
         {/* Pause / resume + delete controls */}
@@ -523,11 +523,11 @@ function JobCard({
       <div className="flex flex-col gap-1.5 pl-11">
         <div className="flex items-center gap-1.5">
           <span className="text-[12px] text-xyne-fg-tertiary">prompt:</span>
-          {canEditJob && !editingTask && (
+          {canEditJob && job.task !== null && !editingTask && (
             <button
               type="button"
               onClick={() => {
-                setTaskDraft(job.task);
+                setTaskDraft(job.task ?? "");
                 setEditingTask(true);
               }}
               title="Edit prompt"
@@ -573,7 +573,7 @@ function JobCard({
           </div>
         ) : (
           <p className="whitespace-pre-wrap break-words text-[12px] leading-snug text-xyne-fg-secondary">
-            {job.task}
+            {job.task ?? RUN_TEXT_HIDDEN}
           </p>
         )}
       </div>

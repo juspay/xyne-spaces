@@ -1,14 +1,15 @@
 /**
- * Moving a sealed session to another owner (a conversation forked into another thread,
- * or into another user's private copy).
+ * Moving a sealed session to another conversation of the same user and agent (a conversation
+ * forked into another thread).
  *
  * Sealed transcripts open only for the org / user / agent / conversation they were sealed
  * for, so a plain copy of the session dir would be unreadable to the target. With a
- * transfer token claw-auth signed for exactly this source and target, every sealed chunk in
- * the copy is re-sealed by xyne-claw-encryption; the plaintext never reaches this process.
+ * transfer token claw-auth signed for exactly this source and target, and the user's device
+ * signature for the fork, every sealed chunk in the copy is re-sealed: the data plane checks
+ * the signature and has xyne-claw-encryption re-seal it; the plaintext never reaches this process.
  * Paths are kept: transcript entries stay `transcript/<id>/…`. Saved tool results aren't
- * here: the data plane keeps them by name and copies them, with the references, when
- * claw-auth asks (refs/copy `files`).
+ * here: the data plane keeps them by name and copies them, with the references, when the
+ * clone asks (encryption-client.ts forkRefs).
  */
 
 import { readdir } from "node:fs/promises";
@@ -37,20 +38,21 @@ export async function findSealedSessionFiles(dir: string): Promise<string[]> {
 }
 
 /** Re-seal a transcript's lines (`<shape>\t<chunk> <chunk>…`, each entry under `transcript/<id>`). */
-async function resealTranscript(path: string, transferToken: string): Promise<void> {
+async function resealTranscript(path: string, transferToken: string, deviceSignature: string): Promise<void> {
   const lines = await readSealedLines(path);
   const entries = lines.map((l) => ({ path: recordPath(l.meta.i), chunks: l.sealed.split(" ").filter(Boolean) }));
   const moved = await resealChunks(
     transferToken,
+    deviceSignature,
     entries.flatMap((e) => e.chunks.map((ciphertext, i) => ({ path: chunkPath(e.path, i, e.chunks.length), ciphertext }))),
   );
   let at = 0;
   await writeSealedLines(path, lines.map((l, i) => ({ meta: l.meta, sealed: moved.slice(at, (at += entries[i]!.chunks.length)).join(" ") })));
 }
 
-/** Re-seal every sealed transcript under `dir` (a copy of another owner's session) for the target owner. */
-export async function resealSessionDir(dir: string, transferToken: string): Promise<number> {
+/** Re-seal every sealed transcript under `dir` (a copy of a forked session) for the target conversation. */
+export async function resealSessionDir(dir: string, transferToken: string, deviceSignature: string): Promise<number> {
   const files = await findSealedSessionFiles(dir);
-  for (const file of files) await resealTranscript(file, transferToken);
+  for (const file of files) await resealTranscript(file, transferToken, deviceSignature);
   return files.length;
 }

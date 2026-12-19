@@ -3,6 +3,7 @@
  * Contains system prompts and user prompt templates for various AI-powered features
  */
 
+import { unreadableText, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
 import { ClassifiableTicketTypes, BaseTicketType, type ClassifiableTicketType } from '@xyne/shared';
 
 // ============================================================================
@@ -149,24 +150,18 @@ Output: {"description": "No description available."}
 `;
 }
 
-/**
- * Build user prompt for description generation
- *
- * @param rawContext - Raw source text (email body, chat, note)
- * @param title - Optional title to bias the description
- * @param maxLength - Max length of the description (default: 1500)
- */
-export function buildDescriptionGeneratorUserPrompt(
-  rawContext: string,
-  title?: string,
+/** The description generator's user prompt; sealed context / title stay parts (opened only at egress). */
+export function buildDescriptionGeneratorUserPromptParts(
+  rawContext: UnreadablePart,
+  title?: UnreadablePart,
   maxLength: number = 1500,
-): string {
-  return `
+): UnreadableText {
+  return unreadableText`
 Generate a single-paragraph ticket description from the context below.
 Capture every actionable fact — problem, environment, errors, steps, IDs, timestamps.
 
-Max length: ${maxLength} characters
-${title ? `Working title: ${title}` : ''}
+Max length: ${String(maxLength)} characters
+${title ? unreadableText`Working title: ${title}` : ''}
 
 ---
 CONTEXT:

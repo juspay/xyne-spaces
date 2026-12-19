@@ -1,4 +1,5 @@
 import { prisma } from "../db.js";
+import { withoutRunText } from "./metric-sessions.js";
 import { redisService } from "../redis.js";
 
 const ORPHANED = "interrupted (orphaned run)";
@@ -29,7 +30,7 @@ export interface InflightRun {
   sessionId: string;
   state: InflightState;
   source: RunSource;
-  task: string;
+  task: string | null;
   startedAt: string;
   ageMs: number;
   idleMs: number;
@@ -62,7 +63,7 @@ export interface AgentRunHealth {
     startedAt: string;
     durationMs: number | null;
     model: string | null;
-    task: string;
+    task: string | null;
   }>;
   thresholds: { liveIdleMs: number; lostIdleMs: number };
 }
@@ -72,7 +73,7 @@ export interface AgentRunDetail {
   source: RunSource;
   inflight: { state: InflightState; idleMs: number; owned: boolean } | null;
   requester: { id: string; name: string | null; email: string | null } | null;
-  children: Array<{ sessionId: string; agentSlug: string; status: string; startedAt: string; durationMs: number | null; task: string }>;
+  children: Array<{ sessionId: string; agentSlug: string; status: string; startedAt: string; durationMs: number | null; task: string | null }>;
 }
 
 export function runSource(run: { sessionId: string; parentSessionId: string | null; triggerSource: string | null }): RunSource {
@@ -138,7 +139,8 @@ async function ownedSessions(sessionIds: string[]): Promise<Set<string>> {
   }
 }
 
-export async function loadInflight(agentSlug: string, orgId: string, sessionIds?: string[]): Promise<InflightRun[]> {
+/** `viewer`: the requester's ids (alias-aware); a run's text is shown only to its own person. */
+export async function loadInflight(agentSlug: string, orgId: string, sessionIds?: string[], viewer: ReadonlySet<string> = new Set()): Promise<InflightRun[]> {
   const rows = await prisma.agentRun.findMany({
     where: { agentSlug, orgId, status: "running", ...(sessionIds ? { sessionId: { in: sessionIds } } : {}) },
     orderBy: { startedAt: "asc" },
@@ -150,6 +152,7 @@ export async function loadInflight(agentSlug: string, orgId: string, sessionIds?
       startedAt: true,
       currentToolLabel: true,
       task: true,
+      userId: true,
       toolInvocations: true,
     },
   });
@@ -162,17 +165,17 @@ export async function loadInflight(agentSlug: string, orgId: string, sessionIds?
       sessionId: r.sessionId,
       state: classifyInflight(idleMs, isOwned),
       source: runSource(r),
-      task: r.task.replace(/\s+/g, " ").slice(0, 200),
+      task: viewer.has(r.userId) ? r.task.replace(/\s+/g, " ").slice(0, 200) : null,
       startedAt: r.startedAt.toISOString(),
       ageMs: now - r.startedAt.getTime(),
       idleMs,
       owned: isOwned,
-      currentStep: r.currentToolLabel ?? null,
+      currentStep: viewer.has(r.userId) ? (r.currentToolLabel ?? null) : null,
     };
   });
 }
 
-export async function agentRunHealth(agentSlug: string, orgId: string, windowDays: number): Promise<AgentRunHealth> {
+export async function agentRunHealth(agentSlug: string, orgId: string, windowDays: number, viewer: ReadonlySet<string>): Promise<AgentRunHealth> {
   const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
   const inWindow = { agentSlug, orgId, startedAt: { gte: since } };
 
@@ -194,7 +197,7 @@ export async function agentRunHealth(agentSlug: string, orgId: string, windowDay
         error: true,
       },
     }),
-    loadInflight(agentSlug, orgId),
+    loadInflight(agentSlug, orgId, undefined, viewer),
     prisma.agentRun.findMany({
       where: { ...inWindow, status: { not: "running" } },
       orderBy: { startedAt: "desc" },
@@ -314,13 +317,13 @@ export async function agentRunHealth(agentSlug: string, orgId: string, windowDay
       startedAt: r.startedAt.toISOString(),
       durationMs: r.completedAt ? r.completedAt.getTime() - r.startedAt.getTime() : null,
       model: r.model ?? null,
-      task: r.task.replace(/\s+/g, " ").slice(0, 200),
+      task: viewer.has(r.userId) ? r.task.replace(/\s+/g, " ").slice(0, 200) : null,
     })),
     thresholds: { liveIdleMs: LIVE_IDLE_MS, lostIdleMs: LOST_IDLE_MS },
   };
 }
 
-export async function agentRunDetail(agentSlug: string, orgId: string, sessionId: string): Promise<AgentRunDetail | null> {
+export async function agentRunDetail(agentSlug: string, orgId: string, sessionId: string, viewer: ReadonlySet<string>): Promise<AgentRunDetail | null> {
   const run = await prisma.agentRun.findUnique({ where: { sessionId } });
   if (!run || run.agentSlug !== agentSlug || run.orgId !== orgId) return null;
   const [requester, children, inflight] = await Promise.all([
@@ -329,13 +332,14 @@ export async function agentRunDetail(agentSlug: string, orgId: string, sessionId
       where: { parentSessionId: sessionId },
       orderBy: { startedAt: "asc" },
       take: 50,
-      select: { sessionId: true, agentSlug: true, status: true, startedAt: true, completedAt: true, task: true },
+      select: { sessionId: true, agentSlug: true, status: true, startedAt: true, completedAt: true, task: true, userId: true },
     }),
-    run.status === "running" ? loadInflight(agentSlug, orgId, [sessionId]) : Promise.resolve([]),
+    run.status === "running" ? loadInflight(agentSlug, orgId, [sessionId], viewer) : Promise.resolve([]),
   ]);
   const live = inflight[0];
   return {
-    run: run as unknown as Record<string, unknown>,
+    // The run's text (task, result, tool data) is its own person's only.
+    run: (viewer.has(run.userId) ? run : withoutRunText(run)) as unknown as Record<string, unknown>,
     source: runSource(run),
     inflight: live ? { state: live.state, idleMs: live.idleMs, owned: live.owned } : null,
     requester,
@@ -345,7 +349,7 @@ export async function agentRunDetail(agentSlug: string, orgId: string, sessionId
       status: c.status,
       startedAt: c.startedAt.toISOString(),
       durationMs: c.completedAt ? c.completedAt.getTime() - c.startedAt.getTime() : null,
-      task: c.task.slice(0, 200),
+      task: viewer.has(c.userId) ? c.task.slice(0, 200) : null,
     })),
   };
 }

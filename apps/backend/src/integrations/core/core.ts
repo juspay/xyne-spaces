@@ -3,7 +3,7 @@
  * Main orchestrator: runs adapter flow + syncs to database
  */
 
-import { asService } from '@/bypassAcl/base';
+import { ingestExternalSourceInSourceWorkspace } from '@/bypassAcl/serviceLayerServices';
 import {
   ExternalSourceAdapter,
   ExternalSourcePlatform,
@@ -37,6 +37,7 @@ import { db } from '@/database/client';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
+import { plainTextDigest, textDigestsOf } from '@/utils/textDigest';
 import {
   buildChannelEmailMessageMetadata,
 } from './channelEmailMessageFormatter';
@@ -96,18 +97,12 @@ export class ExternalSourceCore {
   ): Promise<IngestionResult[]> {
     // Everything an ingest writes (and every postprocessor after it) belongs to the source's workspace.
     if (source?.workspaceId) {
-      return asService(
-        ['Conversation', 'Message', 'Ticket', 'ExternalMessage', 'ExternalSource', 'User', 'Channel'],
-        'integration ingest: preprocess, transform and sync one payload into its source\'s workspace',
-        'integration-ingest',
-        source.workspaceId,
-        async () => await this.ingestInScope(adapter, sourceName, rawPayload, source, options),
-      );
+      return ingestExternalSourceInSourceWorkspace(adapter, sourceName, rawPayload, source, options);
     }
     return this.ingestInScope(adapter, sourceName, rawPayload, source, options);
   }
 
-  private async ingestInScope(
+  async ingestInScope(
     adapter: ExternalSourceAdapter,
     sourceName: string,
     rawPayload: any,
@@ -340,7 +335,8 @@ export class ExternalSourceCore {
         if (normalizedData.emailData?.updateExisting) {
           await emailService.updateExternalInteraction({
             emailId: existingEmail.id,
-            subject: normalizedData.emailData.subject ?? existingEmail.subject,
+            // No subject in the update: the stored one (sealed) stays, never copied out.
+            subject: normalizedData.emailData.subject,
             body: normalizedData.content,
             from: normalizedData.emailData.from ?? existingEmail.from,
             externalThreadId: normalizedData.externalThreadId,
@@ -764,17 +760,19 @@ export class ExternalSourceCore {
           refMatch.externalThreadId,
           source.channelId!,
         );
-        if (parentThreadEmail?.subject !== normalizedData.emailData.subject) {
+        // The parent's subject is sealed: compared by digest, never as text.
+        const newSubject = normalizedData.emailData.subject;
+        const sameSubject = parentThreadEmail
+          ? newSubject !== undefined &&
+            (await textDigestsOf('Email', [parentThreadEmail.subject], parentThreadEmail.workspaceId))[0] === plainTextDigest(newSubject)
+          : newSubject === undefined;
+        if (!sameSubject) {
           logger.info('[RFC_REFS_SUBJECT_MISMATCH] Skipping RFC merge, parent thread subject does not match', {
             externalThreadId: refMatch.externalThreadId,
-            parentSubject: parentThreadEmail?.subject,
-            newSubject: normalizedData.emailData.subject,
             channelId: source.channelId,
           });
         }
-        const conversation = parentThreadEmail?.subject === normalizedData.emailData.subject
-          ? await this.conversationRepo.findById(refMatch.conversationId)
-          : null;
+        const conversation = sameSubject ? await this.conversationRepo.findById(refMatch.conversationId) : null;
         if (conversation) {
           logger.info('[RFC_REFS_THREAD_FOUND] Cross-mailbox thread matched via References header', {
             conversationId: conversation.conversationId,
@@ -819,7 +817,6 @@ export class ExternalSourceCore {
       logger.info(`[EMAIL_DUPLICATE_CHECK] Checking Vespa for duplicate email`, {
         channelId: source.channelId,
         emailFrom: normalizedData.emailData.from,
-        emailSubject: normalizedData.emailData.subject,
       });
 
       const duplicateCheckEmailFrom = normalizedData.emailData.replyTo?.[0] || normalizedData.emailData.from || "";
@@ -833,8 +830,6 @@ export class ExternalSourceCore {
         logger.info(`[EMAIL_DUPLICATE_FOUND] Duplicate email found via Vespa - adding to existing conversation`, {
           existingConversationId: duplicateCheck.match.conversationId,
           existingTicketId: duplicateCheck.match.ticketId,
-          existingSubject: duplicateCheck.match.subject,
-          newSubject: normalizedData.emailData.subject,
           from: normalizedData.emailData.from,
         });
 

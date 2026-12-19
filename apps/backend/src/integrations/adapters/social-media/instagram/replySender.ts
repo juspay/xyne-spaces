@@ -14,6 +14,9 @@ import { getMetaReplyWindowState } from '../shared/metaDmThread';
 import { isMetaTokenRejected } from '../shared/metaTokenRejection';
 import { disconnectAndRejectReply } from '@/integrations/core/deskSourceDisconnect';
 
+/** The stored subject until socialMediaService.reply composes the post's (sealed) subject after it. */
+const REPLY_SUBJECT_PREFIX = 'Re: ';
+
 const onTokenRejected = (sourceId: string) =>
   disconnectAndRejectReply(
     sourceId,
@@ -23,7 +26,11 @@ const onTokenRejected = (sourceId: string) =>
 
 export class InstagramReplySender extends BaseInteractionReplySender {
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, subject, body, userId, authorName } = context;
+    if (typeof context.body !== 'string') {
+      throw new InteractionReplyValidationError("This reply cannot carry an email's text");
+    }
+    const { source, externalThreadId, userId, authorName } = context;
+    const body = context.body;
 
     // Meta enforces a 1000 UTF-8 byte limit (not character count); multi-byte chars count more.
     if (Buffer.byteLength(body, 'utf8') > INSTAGRAM_MAX_REPLY_LENGTH) {
@@ -66,7 +73,7 @@ export class InstagramReplySender extends BaseInteractionReplySender {
         author: { name: fromName },
         content: body,
         emailData: {
-          subject: `Re: ${subject}`,
+          subject: REPLY_SUBJECT_PREFIX,
           from: fromName,
           to: [],
           type: EmailType.REPLY,
@@ -121,7 +128,7 @@ export class InstagramReplySender extends BaseInteractionReplySender {
       author: { name: fromName },
       content: body,
       emailData: {
-        subject: `Re: ${subject}`,
+        subject: REPLY_SUBJECT_PREFIX,
         from: fromName,
         to: [],
         type: EmailType.REPLY,

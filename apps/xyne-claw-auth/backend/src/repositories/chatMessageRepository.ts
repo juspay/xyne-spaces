@@ -92,6 +92,14 @@ export const chatMessageRepository = {
       return ids;
     }),
 
+  /** Whether `conversationId` has a message of one of `userIds`: a run's result goes only to its user's conversation. */
+  hasMessageBy: async (conversationId: string, userIds: string[]): Promise<boolean> =>
+    !!(await prisma.chatMessage.findFirst({ where: { conversationId, userId: { in: userIds } }, select: { id: true } })),
+
+  /** Whether `id` is an assistant message of one of `userIds` in `conversationId`: a callback's placeholder must be its run's. */
+  isRunPlaceholder: async (id: string, conversationId: string, userIds: string[]): Promise<boolean> =>
+    !!(await prisma.chatMessage.findFirst({ where: { id, conversationId, role: "assistant", userId: { in: userIds } }, select: { id: true } })),
+
   /** The pending action exactly as the run stored it, found by signature. */
   findPendingAction: async (conversationId: string, signature: string): Promise<Record<string, unknown> | null> => {
     const row = await prisma.chatMessage.findFirst({
@@ -177,7 +185,7 @@ export const chatMessageRepository = {
   /**
    * Newest message id in a conversation, or null when it's empty.
    *
-   * HEADLESS runs (error-pipeline, Spaces automations) persist their assistant
+   * HEADLESS runs (Spaces automations) persist their assistant
    * turn with no parent, which left several messages hanging off the ROOT.
    * The chat then read that as a regenerate FORK: resolvePiConversationIdForPath
    * saw >1 root sibling, returned `<conv>__branch__<assistantId>`, and claw

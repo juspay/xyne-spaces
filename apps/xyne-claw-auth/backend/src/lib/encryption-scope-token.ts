@@ -86,26 +86,16 @@ const ENCRYPTION_TRANSFER_TOKEN_TYP = "xyne-claw-transfer+jwt";
 /** Matches the encryption service's transfer token cap: one copy operation. */
 const TRANSFER_TTL_SECONDS = 10 * 60;
 
-interface EncryptionOwner {
-  userId: string;
-  agentId?: string | undefined;
-  conversationId?: string | undefined;
-}
-
 /**
- * Authorise re-sealing one session's data from `from` to `to` (same org): a session cloned
- * into another conversation or user. Only the runtime may use it, and only xyne-claw-encryption
- * ever sees the plaintext. Callers must have checked the target may hold the source's history.
- * Undefined when xyne-claw-encryption isn't configured here or claw-auth can't sign.
+ * Authorise re-sealing one session's data from conversation `from` to `to` of the same user and
+ * agent (a fork): the vault and the data plane refuse any other pair. Only the runtime and the
+ * data plane may use it, and only xyne-claw-encryption ever sees the plaintext. Undefined when
+ * xyne-claw-encryption isn't configured here or claw-auth can't sign.
  */
-export function encryptionTransferToken(orgId: string, from: EncryptionOwner, to: EncryptionOwner): string | undefined {
+export function encryptionTransferToken(orgId: string, owner: { userId: string; agentId: string }, from: string, to: string): string | undefined {
   if (!CONFIG.clawEncryptionUrl) return undefined;
-  if (!orgId || !from.userId || !to.userId) throw new Error("orgId and both userIds are required");
-  const side = (o: EncryptionOwner) => ({
-    sub: o.userId,
-    ...(o.agentId ? { agt: o.agentId } : {}),
-    ...(o.conversationId ? { conv: o.conversationId } : {}),
-  });
+  if (!orgId || !owner.userId) throw new Error("orgId and userId are required");
+  const side = (conv: string) => ({ sub: owner.userId, agt: owner.agentId, conv });
   const now = Math.floor(Date.now() / 1000);
   try {
     return signWithServiceKey(ENCRYPTION_TRANSFER_TOKEN_TYP, {

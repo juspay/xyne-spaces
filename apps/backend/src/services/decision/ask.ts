@@ -4,7 +4,7 @@ import { asNoulQuestions, readNouls } from './classifierClient';
 import { askEngine, type AskOptions } from './engines';
 import { compareInBackground } from './evaluation';
 import { configuredEngine, isEngineConfigured } from './targets';
-import { holdsBox } from './sealedState';
+import { holdsBox } from './unreadableState';
 import type { DecisionAnswer, DecisionQuestion, DecisionState, QuestionFeature, YesNoQuestion } from './types';
 
 const RETRY_DELAY_MS = 1_000;

@@ -1,22 +1,13 @@
 import Bull from 'bull';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
-import { RotationInterval } from '@xyne/shared';
+import { applyDueOnCallRotationsAcrossWorkspaces } from '@/bypassAcl/queueServices';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
-import { DatabaseClient } from '@/database/client';
-import {
-  getTotalSets,
-  getIntervalDays,
-  calculateActiveSet,
-  applyRotationForSet,
-} from '@/utils/rotationEngine';
 
 // Job Types
 export type OnCallRotationJobType = 'on-call-rotations';
 
 // PRODUCTION CONFIGURATION
 const MIDNIGHT_CRON = '0 0 * * *';
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 class OnCallRotationQueue {
   private queue: Bull.Queue<{ type: OnCallRotationJobType }> | null = null;
@@ -89,12 +80,7 @@ class OnCallRotationQueue {
     // Use named processor - matches working queues like etaDeadlineQueue
     this.queue.process('on-call-rotations', async (job) => {
       logger.info(`[ON-CALL-ROTATION] Processing job ${job.id}`);
-      await forEachWorkspace(
-        ['UserGroup', 'UserGroupMapping'],
-        'on-call rotation: apply due rotations, one workspace at a time',
-        'on-call-rotation-queue',
-        async () => await this.checkAndApplyRotations(),
-      );
+      await applyDueOnCallRotationsAcrossWorkspaces();
       logger.info(`[ON-CALL-ROTATION] Job ${job.id} completed`);
     });
   }
@@ -121,65 +107,6 @@ class OnCallRotationQueue {
     this.queue.on('completed', (job) => {
       logger.info(`[ON-CALL-ROTATION] Job ${job.id} completed`);
     });
-  }
-
-  /**
-   * Check all user groups with auto-rotation enabled and apply rotations
-   * where the interval has been reached
-   */
-  private async checkAndApplyRotations(): Promise<void> {
-    const prisma = DatabaseClient.getInstance();
-    const now = new Date();
-
-    try {
-      // Get all user groups with auto-rotation enabled
-      const groups = await prisma.userGroup.findMany({
-        where: {
-          autoRotationEnabled: true,
-          rotationStartDate: { not: null },
-        },
-      });
-
-
-      for (const group of groups) {
-        if (!group.rotationStartDate || !group.rotationInterval) continue;
-
-        const daysElapsed = Math.round((now.getTime() - group.rotationStartDate.getTime()) / MS_PER_DAY);
-        if (daysElapsed < 0) continue;
-
-        const intervalDays = getIntervalDays(group.rotationInterval as RotationInterval);
-
-        if (daysElapsed % intervalDays === 0) {
-          logger.info(`[ON-CALL-ROTATION] Rotating group ${group.id} (${group.name})`);
-          await this.applyRotationForGroup(group.id, group.rotationStartDate, group.rotationInterval as RotationInterval, daysElapsed);
-        }
-      }
-    } catch (error) {
-      logger.error('[ON-CALL-ROTATION] Error checking rotations:', error);
-      throw error;
-    }
-  }
-
-  /**
-   * Apply rotation for a specific user group.
-   * Only updates onCall field, never mutates isActiveForAssignment.
-   */
-  private async applyRotationForGroup(
-    userGroupId: string,
-    rotationStartDate: Date,
-    interval: RotationInterval,
-    daysElapsed?: number
-  ): Promise<void> {
-    try {
-      const totalSets = await getTotalSets(userGroupId);
-      const activeSet = calculateActiveSet(rotationStartDate, totalSets, interval, daysElapsed);
-      const updatedCount = await applyRotationForSet(userGroupId, activeSet);
-
-      logger.info(`[ON-CALL-ROTATION] Applied rotation for group ${userGroupId}: ${updatedCount} users updated`);
-    } catch (error) {
-      logger.error(`[ON-CALL-ROTATION] Error applying rotation for group ${userGroupId}:`, error);
-      throw error;
-    }
   }
 
   /**

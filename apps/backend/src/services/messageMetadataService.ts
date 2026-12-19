@@ -6,11 +6,12 @@ import {
   addReactionToData,
   removeReactionFromData,
   serializeRepliesMd,
+  parseRepliesMd,
+  addReplyToData,
 } from '@xyne/shared';
-import { initialMessageMdTemplate, parentMessageMdTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { initialMessageMdTemplate, parentMessageMdTemplate } from '@xyne/spec';
 import type { Db } from '@/database/db';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 export class MessageMetadataService {
   constructor(private prisma: Db) {}
@@ -68,22 +69,9 @@ export class MessageMetadataService {
     return hasReactions;
   }
 
-  /**
-   * replies_md with `replierUserId` added. It is sealed, so compose builds it; `current` is the
-   * stored one, and the result is that same box when the replier is already its latest.
-   */
-  async buildRepliesMdAfterReply(
-    currentMd: UnreadableString | null | undefined,
-    replierUserId: string,
-    workspaceId: string,
-  ): Promise<UnreadableString> {
-    const result = await composeSafe(
-      { template: repliesMdAddReplierTemplate, inputs: { repliesMd: currentMd ?? null, replierId: replierUserId }, current: currentMd ?? null },
-      { workspaceId },
-    );
-    if (!result.unchanged) return result.value;
-    if (!currentMd) throw new Error('replies_md: compose returned unchanged without a current value');
-    return currentMd;
+  /** replies_md with `replierUserId` added as the latest replier. */
+  buildRepliesMdAfterReply(currentMd: string | null | undefined, replierUserId: string): string | null {
+    return serializeRepliesMd(addReplyToData(parseRepliesMd(currentMd), replierUserId));
   }
 
 

@@ -26,7 +26,7 @@ import { DatabaseClient } from '@/database/client';
 import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { plainMailText, type MailText } from '@/services/email/sealedMail';
+import { plainMailText, type MailText } from '@/services/email/unreadableMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
@@ -39,9 +39,9 @@ import {
 } from './agentProgressService';
 import { resolveDefaultReplyRecipients } from '@/utils/email';
 import { isRegisteredBot, getBotInfo } from '@/bots/core/bot-utils';
-import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { syncUserWorkload } from '@/utils/workloadUtils';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
+import { queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 import {
   type BoardMetadata,
   isDeskChannelType,
@@ -59,7 +59,9 @@ import {
   AutoDraftStatus,
   AutoDraftMode,
 } from '@xyne/shared';
-import { derive } from '@xyne/spec';
+import { derive, joinTextTemplate, UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { unreadableTextValue, shapedText } from '@/services/llm/unreadablePrompt';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -80,7 +82,7 @@ import { processMeetLinksFromEmail } from './meetLinkService';
 import { repositories } from '@/database/repositories';
 import { notificationService } from '@/services/notificationService';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import { generateDescription } from './agents/description-generator';
+import { generateDescriptionUnreadable } from './agents/description-generator';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
 import { normalizeRfcMessageId } from '@/utils/emailRfcMessageId';
 import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trigger';
@@ -106,6 +108,7 @@ import { updateExternalInteractionTx } from '@/bypassAcl/transactions/emailServi
 import { createConversationWithEmailTx } from '@/bypassAcl/transactions/emailService';
 import { addEmailToConversationTx } from '@/bypassAcl/transactions/emailService';
 import { createConversationFromEmailTx } from '@/bypassAcl/transactions/emailService';
+import { plainTextDigest, textDigestsOf } from '@/utils/textDigest';
 
 export function stripCitationBlock(text: string): string {
   if (!text) return text;
@@ -200,7 +203,8 @@ export interface AddEmailToConversationParams {
 
 export interface UpdateExternalInteractionParams {
   emailId: string;
-  subject: string;
+  /** The provider's new subject; absent when the update carries none (the stored one, sealed, stays). */
+  subject?: string;
   body: string;
   from: string;
   externalThreadId: string;
@@ -217,8 +221,14 @@ export interface UpdateExternalInteractionParams {
 export interface CreateConversationFromEmailParams {
   channelId: string;
   userId: string;
-  emailSubject: string;
-  emailBody: string;
+  /**
+   * The new ticket's title. The email's subject is sealed (read from the database), and
+   * tickets.title is plain: the caller passes a title it holds as text (demerge: the source ticket's).
+   */
+  ticketTitle: string;
+  /** The demerged email's stored subject and body (sealed). */
+  emailSubject: UnreadableString;
+  emailBody: UnreadableString;
   emailTo: string[];
   emailFrom: string;
   emailCc?: string[];
@@ -493,9 +503,11 @@ export class EmailService {
         })
       : null;
 
-    const emailChanged = hasExternalInteractionEmailChanged(currentEmail, {
-      subject: params.subject,
-      body: params.body,
+    // Subject and body are sealed: whether they changed is decided on digests.
+    const [subjectDigest, bodyDigest] = await textDigestsOf('Email', [currentEmail.subject, currentEmail.body], currentEmail.workspaceId);
+    const textChanged =
+      (params.subject !== undefined && subjectDigest !== plainTextDigest(params.subject)) || bodyDigest !== plainTextDigest(params.body);
+    const emailChanged = textChanged || hasExternalInteractionEmailChanged(currentEmail, {
       from: params.from,
       externalThreadId: params.externalThreadId,
       externalMessageId: params.externalMessageId,
@@ -512,7 +524,8 @@ export class EmailService {
       : undefined;
     const descriptionChanged =
       !!currentTicket && currentDescriptionDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
-    const ticketChanged = !!currentTicket && (currentTicket.title !== params.subject || descriptionChanged);
+    const ticketChanged =
+      !!currentTicket && ((params.subject !== undefined && currentTicket.title !== params.subject) || descriptionChanged);
 
     if (!emailChanged && !ticketChanged) return currentEmail;
 
@@ -577,24 +590,23 @@ export class EmailService {
    */
   private async enrichTicketDescription(params: {
     ticketId: string;
-    emailBody: string;
-    emailSubject: string;
+    /** Plain incoming text, or a stored email's sealed body / subject (demerge). */
+    emailBody: string | UnreadableString;
+    emailSubject: string | UnreadableString;
     userId: string;
     channelId: string;
+    workspaceId: string;
   }): Promise<void> {
-    const { ticketId, emailBody, emailSubject, userId, channelId } = params;
+    const { ticketId, emailBody, emailSubject, userId, channelId, workspaceId } = params;
     let updatedTicket;
     try {
-      const result = await generateDescription(
-        { rawContext: emailBody, title: emailSubject },
-        { userId, channelId },
-      );
-
-      if (!result.description || result.description.trim().length === 0) return;
+      // Through the egress gateway, plain or sealed context alike; the description comes back sealed.
+      const description = await generateDescriptionUnreadable({ rawContext: emailBody, title: emailSubject }, { userId, channelId, workspaceId });
+      if (!description) return;
 
       updatedTicket = await this.prisma.ticket.update({
         where: { id: ticketId },
-        data: { description: result.description, updatedBy: userId },
+        data: { description, updatedBy: userId },
       });
 
       // Re-index so search reflects the cleaned description.
@@ -681,7 +693,7 @@ export class EmailService {
           notificationService.createNotification(userId, {
             type: NotificationType.EMAIL_REPLY_RECEIVED,
             title: 'New reply on your ticket',
-            message: `${emailFrom}: ${emailSubject}`,
+            message: emailSubject,
             relatedEntityType: 'ticket',
             relatedEntityId: ticketId,
             actionUrl,
@@ -702,8 +714,9 @@ export class EmailService {
     ticketId: string;
     conversationId: string;
     channelId: string;
-    emailSubject: string;
-    emailBody: string;
+    /** Plain incoming text, or the stored (sealed) subject / body (re-trigger). */
+    emailSubject: string | UnreadableString;
+    emailBody: string | UnreadableString;
     /**
      * The thread has no email on it yet, so the draft OPENS the
      * correspondence instead of replying to it.
@@ -720,8 +733,8 @@ export class EmailService {
       ticketId,
       conversationId,
       channelId,
-      subjectLen: emailSubject?.length ?? 0,
-      bodyLen: emailBody?.length ?? 0,
+      ...(typeof emailSubject === 'string' && { subjectLen: emailSubject.length }),
+      ...(typeof emailBody === 'string' && { bodyLen: emailBody.length }),
     });
 
     const preference =
@@ -788,8 +801,12 @@ export class EmailService {
 
     try {
       const effectiveAgentSlug = autoDraftAgentSlug ?? 'draft-agent';
-      const latestBodyText = htmlToText(emailBody || '', { wordwrap: false }).trim() || emailBody;
-      const clawTask = params.openingEmail
+      // A sealed body (re-trigger) is made text by compose; Claw gets it as stored for now.
+      const latestBodyText =
+        typeof emailBody === 'string'
+          ? htmlToText(emailBody || '', { wordwrap: false }).trim() || emailBody
+          : await shapedText(emailBody, { workspaceId, steps: ['stripHtml'] });
+      const clawTaskText = params.openingEmail
         ? buildOpeningDraftEmailClawTask({
             userInfo,
             hasDeskSignature,
@@ -804,6 +821,7 @@ export class EmailService {
             emailBody: latestBodyText,
             conversationId,
           });
+      const clawTask = await unreadableTextValue(clawTaskText, { workspaceId });
       const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
       const dispatched = await clawClient.runAgentForAutomation({
         sessionId: randomUUID(),
@@ -984,8 +1002,8 @@ export class EmailService {
       ticketId: ticket.id,
       conversationId: ticket.conversationId,
       channelId: ticket.channelId,
-      emailSubject: email.subject ?? '',
-      emailBody: email.body ?? '',
+      emailSubject: email.subject,
+      emailBody: email.body,
     });
     return true;
   }
@@ -1398,6 +1416,7 @@ export class EmailService {
       emailSubject,
       userId,
       channelId,
+      workspaceId: ticket.workspaceId,
     });
 
     void this.triggerAutoDraft({
@@ -1715,6 +1734,7 @@ export class EmailService {
     const {
       channelId,
       userId,
+      ticketTitle,
       emailSubject,
       emailBody,
       projectId,
@@ -1749,9 +1769,10 @@ export class EmailService {
     // Step 2: Create ticket in a transaction.
     // Derive priority + SLA deadline outside the transaction so a slow policy
     // lookup never holds an open DB transaction.
-    const ticketPriority = derivePriorityFromSubject(emailSubject);
+    // From the title, which the caller holds as text (the subject is sealed).
+    const ticketPriority = derivePriorityFromSubject(ticketTitle);
     const slaResolutionDue = await this.getSlaResolutionDue(boardId, ticketPriority, new Date());
-    const ticket = await createConversationFromEmailTx(this, projectId, emailSubject, emailBody, userId, conversation, channelId, channel, boardId, stageName, ticketPriority, slaResolutionDue, userGroupId, ticketMetadata);
+    const ticket = await createConversationFromEmailTx(this, projectId, ticketTitle, emailBody, userId, conversation, channelId, channel, boardId, stageName, ticketPriority, slaResolutionDue, userGroupId, ticketMetadata);
 
     websocketService.broadcastLabelUnreadCountsUpdate(channelId);
 
@@ -1789,6 +1810,7 @@ export class EmailService {
       emailSubject,
       userId,
       channelId,
+      workspaceId: ticket.workspaceId,
     });
 
     // Auto-assign ticket if userGroupId is provided
@@ -1825,22 +1847,7 @@ export class EmailService {
             }
           }
         } else {
-        const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, ticket.projectId, channelId);
-        if (assignmentResult.assignedUserId) {
-          const updatedTicket = await this.prisma.ticket.update({
-            where: { id: ticket.id },
-            data: { assignedTo: assignmentResult.assignedUserId }
-          });
-
-          await syncConversationTicketMdFromPrismaTicket(this.prisma, updatedTicket);
-
-          try {
-            await syncUserWorkload(assignmentResult.assignedUserId, userGroupId, boardId, userId);
-            logger.info(`[EmailService] Synced workload for user ${assignmentResult.assignedUserId}`);
-          } catch (workloadError) {
-            logger.error('[EmailService] Error syncing workload:', workloadError);
-            }
-          }
+          await queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId, source: 'Demerge' });
         }
       } catch (error) {
         logger.error('[EmailService] Auto-assignment failed:', error);
@@ -1962,8 +1969,8 @@ export class EmailService {
       /** HTML sent; may hold sealed parts (a call invite's title). */
       body: MailText;
       /**
-       * What the Email row keeps when `body` holds sealed parts: Email.body is not sealed, so it
-       * gets a text without them (empty when not given).
+       * What the Email row keeps when `body` is made of parts with sealed ones (a call invite):
+       * a text without them (empty when not given). A plain or one sealed body is kept as it is.
        */
       storedBody?: string;
       type: 'REPLY' | 'REPLY_ALL';
@@ -2044,11 +2051,17 @@ export class EmailService {
     });
 
     const externalMessageId = sent.messageId || sent.threadId;
+    // `Re: <first mail's subject>`; that subject is sealed, so the stored one is composed.
+    const composedSubject = await composeSafe(
+      { template: joinTextTemplate, inputs: { parts: ['Re: ', { sealed: initialEmail.subject }] }, current: null },
+      { workspaceId: conversation.workspaceId },
+    );
+    const storedSubject = composedSubject.unchanged ? 'Re: ' : composedSubject.value;
     const email = await client.email.create({
       data: {
         type: params.type === 'REPLY' ? EmailType.REPLY : EmailType.REPLY_ALL,
-        subject: `Re: ${initialEmail.subject}`,
-        body: plainMailText(params.body) ?? params.storedBody ?? '',
+        subject: storedSubject,
+        body: params.body instanceof UnreadableString ? params.body : (plainMailText(params.body) ?? params.storedBody ?? ''),
         to,
         from: fromEmailAddress,
         cc,
@@ -2160,7 +2173,6 @@ export class EmailService {
           vespaMatchConversationId = duplicateCheck.match.conversationId;
           logger.info('[EmailService] ingestEmailThread: Vespa duplicate found, merging into existing conversation', {
             conversationId: vespaMatchConversationId,
-            subject: firstEmail.subject,
             from: firstEmail.from,
           });
         }

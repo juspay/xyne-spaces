@@ -14,6 +14,7 @@ import {
   currentDevice,
   deviceClient,
   forgetDevice,
+  forkSignature,
   HttpError,
   toolSignature,
   type CardClick,
@@ -255,6 +256,15 @@ export function clawShareSignature(
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   return signWithClawDevice(() => shareSignature(sign), user);
+}
+
+/** The device signature that forks `conversationId` into another of this user's conversations
+ *  (op "refs-copy"). Approves this browser first from the same click when it has to. */
+export function clawForkSignature(
+  conversationId: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  return signWithClawDevice(() => forkSignature(conversationId), user);
 }
 
 /** Whether `err` is this browser not being approved for Claw (approve it from a click). */

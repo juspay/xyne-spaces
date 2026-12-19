@@ -46,3 +46,14 @@ export function formatPRActivityParts(value: PRActivityValue): PRActivityPart[] 
 
   return parts;
 }
+
+/** An activity's value as an object: a sealed row's arrives as the JSON text it was decrypted to. */
+export function readActivityValue<T extends object>(value: unknown): T | null {
+  if (typeof value !== 'string') return value as T | null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}

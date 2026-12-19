@@ -7,9 +7,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { CircleDashed, PackageX, Users } from "lucide-react";
 import type { AgentPaletteRow, UnusedGrant } from "../../../../lib/api";
-import { useSummary, useToolStatsBackfill, useUnusedGrants } from "../../../hooks/useDeepMetrics";
+import { useSummary, useUnusedGrants } from "../../../hooks/useDeepMetrics";
 import {
-  BackfillAction,
   CoverageBanner,
   DataTable,
   DrillCount,
@@ -57,7 +56,6 @@ const KIND_GROUP: Record<string, string> = {
 export function CoveragePanel({ scope }: PanelProps): ReactElement {
   const grants = useUnusedGrants(scope);
   const summary = useSummary(scope);
-  const backfill = useToolStatsBackfill(scope.userId);
   const [openAgent, setOpenAgent] = useState<string | null>(null);
 
   const g = grants.data;
@@ -76,7 +74,6 @@ export function CoveragePanel({ scope }: PanelProps): ReactElement {
         total={current.runs}
         verb="have tool stats"
         detail="Unused grants only see runs with tool stats."
-        action={<BackfillAction isAdmin={scope.isAdmin} state={backfill} onRun={backfill.run} />}
       />
     ) : null;
 

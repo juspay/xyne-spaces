@@ -12,7 +12,7 @@ import {
   getAgentRun,
   getAgentRunHealth,
 } from '@/services/claw/clawRunsService';
-import type { AgentRunHealth } from '@/services/claw/clawRunsTypes';
+import { RUN_TEXT_HIDDEN, type AgentRunHealth } from '@/services/claw/clawRunsTypes';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { TablePagination } from '@/components/ui/Table/TablePagination';
@@ -28,8 +28,8 @@ import {
 } from '../../../shared/primitives/DetailPrimitives';
 import { EditScheduleDialog } from './EditScheduleDialog';
 import { ScheduleActions } from './ScheduleActions';
-import { describeSchedule } from './scheduledJobEdit';
-import type { ScheduledJob, ScheduledJobPatch } from '@/services/claw/clawScheduledJobsService';
+import { describeSchedule, type EditableScheduledJob } from './scheduledJobEdit';
+import type { ScheduledJobPatch } from '@/services/claw/clawScheduledJobsService';
 import { useAgentChainWorkflows } from './chainWorkflowsService';
 import { createScheduledJob, type NewScheduledJob } from './createScheduledJob';
 import { CreateScheduleDialog } from './CreateScheduleDialog';
@@ -260,7 +260,7 @@ export function AgentActivityTabV2({
   const [creating, setCreating] = useState(false);
   const [scheduleQuery, setScheduleQuery] = useState('');
   const [scheduleSearchOpen, setScheduleSearchOpen] = useState(false);
-  const [editingJob, setEditingJob] = useState<ScheduledJob | null>(null);
+  const [editingJob, setEditingJob] = useState<EditableScheduledJob | null>(null);
   const [runQuery, setRunQuery] = useState('');
   const [runSearchOpen, setRunSearchOpen] = useState(false);
   const [runStatus, setRunStatus] = useState<AgentRunStatusFilter>('all');
@@ -325,25 +325,30 @@ export function AgentActivityTabV2({
 
   const scheduleJobs = useMemo(() => {
     const q = scheduleQuery.trim().toLowerCase();
-    return (jobs.data ?? []).filter(job => !q || (job.label || job.task).toLowerCase().includes(q));
+    return (jobs.data ?? []).filter(
+      job => !q || (job.label || job.task || '').toLowerCase().includes(q),
+    );
   }, [jobs.data, scheduleQuery]);
 
   const scheduleBusy = jobMutations.pause.isPending || jobMutations.resume.isPending;
   const scheduleItems: DetailListItem[] = scheduleJobs.map(job => {
-    const name = job.label || job.task;
+    const name = job.label || job.task || RUN_TEXT_HIDDEN;
+    // Only the job's owner gets its task back, and only they can edit it.
+    const editable: EditableScheduledJob | null =
+      job.task === null ? null : { ...job, task: job.task };
     return {
       key: job.id,
       name,
       description: describeSchedule(job),
       badge: <Pill tone={SCHEDULE_TONE[job.status] ?? 'neutral'}>{job.status}</Pill>,
       ...(job.runsCount || job.runCount ? { meta: `${job.runsCount ?? job.runCount} runs` } : {}),
-      ...(canEdit
+      ...(canEdit && editable
         ? {
             actions: (
               <ScheduleActions
-                job={job}
+                job={editable}
                 busy={scheduleBusy}
-                onEdit={() => setEditingJob(job)}
+                onEdit={() => setEditingJob(editable)}
                 onPause={() => pauseSchedule(job.id, name)}
                 onResume={() => resumeSchedule(job.id, name)}
               />
@@ -374,7 +379,9 @@ export function AgentActivityTabV2({
     const q = runQuery.trim().toLowerCase();
     return (runs.data?.rows ?? []).filter(
       run =>
-        !q || run.task.toLowerCase().includes(q) || (run.userName ?? '').toLowerCase().includes(q),
+        !q ||
+        (run.task ?? '').toLowerCase().includes(q) ||
+        (run.userName ?? '').toLowerCase().includes(q),
     );
   }, [runs.data, runQuery]);
 
@@ -649,7 +656,7 @@ export function AgentActivityTabV2({
                 <div className='flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden'>
                   <span className='flex min-w-0 items-center gap-1.5'>
                     <span className='truncate text-sm font-medium leading-[22px] text-foreground'>
-                      {run.task || 'Untitled run'}
+                      {run.task === null ? RUN_TEXT_HIDDEN : run.task || 'Untitled run'}
                     </span>
                     <Pill tone={RUN_TONE[run.status] ?? 'neutral'}>{run.status}</Pill>
                   </span>

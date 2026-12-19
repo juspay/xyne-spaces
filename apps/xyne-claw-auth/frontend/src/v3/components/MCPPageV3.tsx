@@ -303,7 +303,7 @@ interface Props {
 }
 
 export function MCPPageV3({ userId }: Props) {
-  const { isAdmin } = useAdminStatus();
+  const { isAgentAdmin } = useAdminStatus();
   const {
     connections,
     servers,
@@ -499,20 +499,6 @@ export function MCPPageV3({ userId }: Props) {
   const handleCreateServer = useCallback(
     async (payload: Parameters<typeof createServer>[0]) => {
       const result = await createServer(payload, userId);
-      // Shared (scope=global) connector: the edit was queued for admin approval,
-      // the live definition is unchanged. Tell the user explicitly instead of
-      // letting the form silently revert to the old content.
-      if (result.kind === "editRequest") {
-        showSnackbar({
-          variant: "success",
-          title: "Sent to admin for approval",
-          description:
-            result.message ||
-            "This is a shared connector, so your changes were submitted for admin review.",
-        });
-        reload();
-        return result;
-      }
       const created = result.server;
       // Make a newly-created connector's form immediately available to the
       // reconnect dialog instead of waiting for the page-level credential map
@@ -524,7 +510,7 @@ export function MCPPageV3({ userId }: Props) {
       reload();
       return result;
     },
-    [userId, reload, showSnackbar]
+    [userId, reload]
   );
 
   const handleRequestPublish = useCallback(
@@ -839,7 +825,7 @@ export function MCPPageV3({ userId }: Props) {
               healthMap={healthMap}
               healthCheckedAt={healthCheckedAt}
               userId={userId}
-              isAdmin={isAdmin}
+              isAgentAdmin={isAgentAdmin}
               onConnect={handleConnect}
               onDisconnect={disconnect}
               onCheckHealth={checkHealth}

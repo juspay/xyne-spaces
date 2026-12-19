@@ -43,6 +43,7 @@ import {
   SavedConfigVisibility,
   SEVERITY,
   TicketReferenceRelation,
+  TicketPriority,
   TicketStageRequestStatus,
   TicketStatusV2,
   UserResponsibility,
@@ -84,6 +85,60 @@ export const canvasStoredContentSchema = z.union([
   z.object({ _migrating: z.literal('v1'), legacySv: z.string(), legacy: canvasBlocks, rev: z.number().optional() }).catchall(otherKeys),
   canvasBlocks,
 ]);
+
+/** formEntityValue.upsertMany's args without textValues, which only the client may read. */
+export const upsertManyFormEntityValuesBase = z
+  .object({
+    entityId: z.string(),
+    entityType: z.nativeEnum(FormEntityType),
+    formId: z.string(),
+    timestamp: z.number(),
+    contextId: z.string().optional(),
+    version: z.number().optional(),
+    values: z
+      .array(
+        z.discriminatedUnion('op', [
+          z.object({
+            op: z.literal('create'),
+            id: z.string(),
+            fieldId: z.string(),
+            newValue: z.array(z.string()).optional(),
+          }),
+          z.object({
+            op: z.literal('update'),
+            formEntityValueId: z.string(),
+            newValue: z.array(z.string()).optional(),
+            expectedValueUpdatedAt: z.number().nullable().optional(),
+          }),
+        ]),
+      )
+      .min(1),
+  })
+  .superRefine(({ values }, ctx) => {
+    const seenValueIds = new Set<string>();
+    const seenCreateFieldIds = new Set<string>();
+    values.forEach((value, index) => {
+      const valueId = value.op === 'create' ? value.id : value.formEntityValueId;
+      if (seenValueIds.has(valueId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['values', index],
+          message: `Form value ${valueId} appears more than once in this save`,
+        });
+      }
+      seenValueIds.add(valueId);
+
+      if (value.op !== 'create') return;
+      if (seenCreateFieldIds.has(value.fieldId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['values', index],
+          message: `Field ${value.fieldId} appears more than once in this save`,
+        });
+      }
+      seenCreateFieldIds.add(value.fieldId);
+    });
+  });
 
 /**
  * Every Zero mutator's request type, by mutator name: the zod schema of its args and
@@ -1277,8 +1332,9 @@ export const mutatorContracts = {
   }),
 
   /**
-   * `content` lists one fact so that "no facts" means empty. The file names sit inside
-   * `attachments`, which a contract cannot mark yet: they stay plaintext.
+   * `content` lists one fact so that "no facts" means empty. Each file name
+   * (`attachments[].originalFilename`) is unreadable: the client cleans it
+   * (`sanitizeAttachmentFilename` in @xyne/shared) before it is encrypted, and the mutator stores it as it is.
    */
   'draft.createAttachments': defineRequestContract({
     sourceToDerived: { content: { textLength: derive.textLength } },
@@ -1287,7 +1343,7 @@ export const mutatorContracts = {
       attachments: z.array(
         z.object({
           attachmentId: z.string(),
-          originalFilename: z.string(),
+          originalFilename: unreadableString(),
           mimetype: z.string(),
           size: z.number(),
           width: z.number().optional(),
@@ -1583,59 +1639,14 @@ export const mutatorContracts = {
     }),
   }),
 
+  /**
+   * STRING fields' text is encrypted, so it is in textValues: one JSON object, row id to text ('' clears it).
+   * Every other type is in newValue, which a text entry leaves out: a server that doesn't know textValues
+   * then refuses the save instead of clearing the text.
+   */
   'formEntityValue.upsertMany': defineRequestContract({
-    schema: z
-      .object({
-        entityId: z.string(),
-        entityType: z.nativeEnum(FormEntityType),
-        formId: z.string(),
-        timestamp: z.number(),
-        contextId: z.string().optional(),
-        version: z.number().optional(),
-        values: z
-          .array(
-            z.discriminatedUnion('op', [
-              z.object({
-                op: z.literal('create'),
-                id: z.string(),
-                fieldId: z.string(),
-                newValue: z.array(z.string()),
-              }),
-              z.object({
-                op: z.literal('update'),
-                formEntityValueId: z.string(),
-                newValue: z.array(z.string()),
-                expectedValueUpdatedAt: z.number().nullable().optional(),
-              }),
-            ]),
-          )
-          .min(1),
-      })
-      .superRefine(({ values }, ctx) => {
-        const seenValueIds = new Set<string>();
-        const seenCreateFieldIds = new Set<string>();
-        values.forEach((value, index) => {
-          const valueId = value.op === 'create' ? value.id : value.formEntityValueId;
-          if (seenValueIds.has(valueId)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['values', index],
-              message: `Form value ${valueId} appears more than once in this save`,
-            });
-          }
-          seenValueIds.add(valueId);
-
-          if (value.op !== 'create') return;
-          if (seenCreateFieldIds.has(value.fieldId)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['values', index],
-              message: `Field ${value.fieldId} appears more than once in this save`,
-            });
-          }
-          seenCreateFieldIds.add(value.fieldId);
-        });
-      }),
+    sourceToDerived: { textValues: { textHashes: derive.textHashes } },
+    schema: upsertManyFormEntityValuesBase.safeExtend({ textValues: unreadableString().optional() }),
   }),
 
   'impact.create': defineRequestContract({
@@ -1849,6 +1860,7 @@ export const mutatorContracts = {
   }),
 
   'nonLinear.transition': defineRequestContract({
+    sourceToDerived: { textValues: { textHashes: derive.textHashes } },
     schema: z.object({
       ticketId: z.string(),
       toStageName: z.string(),
@@ -1857,6 +1869,8 @@ export const mutatorContracts = {
       now: z.number(),
       // JSON-encoded Record<string, unknown> — encoding avoids ReadonlyJSONValue incompatibility
       formValuesJson: z.string().optional(),
+      // STRING fields' text, encrypted: one JSON object, field name to text.
+      textValues: unreadableString().optional(),
     }),
   }),
 
@@ -2584,6 +2598,7 @@ export const mutatorContracts = {
       description: z.string().optional(),
       reassignOnUnavailable: z.boolean().optional(),
       maxWorkload: z.number().int().positive().nullable().optional(),
+      capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
       userResponsibilityUpdates: z
         .record(z.string(), z.nativeEnum(UserResponsibility))
         .optional(),

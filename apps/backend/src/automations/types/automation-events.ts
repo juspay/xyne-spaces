@@ -6,11 +6,12 @@ import { TICKET_CREATED_EVENT } from '../triggers/ticket-created.trigger';
 import {
   TICKET_UPDATED_EVENT,
   type TicketChanges,
-  type FormFieldChanges,
+  type TicketChange,
 } from '../triggers/ticket-updated.trigger';
 import { MESSAGE_RECEIVED_EVENT } from '../triggers/message-received.trigger';
 import { CALL_EVENT, CALL_STARTED, CALL_ENDED } from '../triggers/call.trigger';
 import { TAG_GENERATED_EVENT } from '../triggers/tag-generated.trigger';
+import type { FormFieldTexts } from '../triggers/form-field-text';
 
 export interface TicketEventScope {
   boardId: string | null;
@@ -21,7 +22,9 @@ export interface TicketEventScope {
 export interface TicketCreatedEventPayload {
   ticketId: string;
   scope: TicketEventScope;
-  formFieldChanges?: FormFieldChanges;
+  formFieldChanges?: Record<string, TicketChange>;
+  /** Never persisted or logged, see MessageReceivedEventPayload. */
+  _transient?: { formFieldTexts: FormFieldTexts };
   performedBy?: { id: string | null };
 }
 
@@ -29,7 +32,9 @@ export interface TicketUpdatedEventPayload {
   ticketId: string;
   scope: TicketEventScope;
   changes: TicketChanges;
-  formFieldChanges?: FormFieldChanges;
+  formFieldChanges?: Record<string, TicketChange>;
+  /** Never persisted or logged, see MessageReceivedEventPayload. */
+  _transient?: { formFieldTexts: FormFieldTexts };
   performedBy: { id: string | null };
 }
 

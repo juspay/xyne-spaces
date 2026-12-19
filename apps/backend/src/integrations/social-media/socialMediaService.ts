@@ -1,8 +1,7 @@
-import {
-  type ExternalSource,
-  Prisma,
-  type Email,
-} from '@prisma/client';
+import { type ExternalSource, Prisma } from '@prisma/client';
+import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
+import type { DbEmail as Email } from '@/database/db';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { ActivityType, EmailType, ExternalEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
@@ -82,9 +81,10 @@ class SocialMediaService {
     conversationId: string;
     workspaceId: string;
     userId: string;
-    body: string;
+    /** Plain, or an UnreadableString (an automation reply using an email's text; its caller checks it is not empty). */
+    body: string | UnreadableString;
   }): Promise<Email> {
-    const body = params.body.trim();
+    const body = typeof params.body === 'string' ? params.body.trim() : params.body;
     if (!body) throw new InteractionReplyValidationError('Reply body is required');
 
     const inboundEmail = await db.email.findFirst({
@@ -122,7 +122,6 @@ class SocialMediaService {
     const normalizedReply = await adapter.sendInteractionReply({
       source,
       externalThreadId: inboundEmail.externalThreadId,
-      subject: inboundEmail.subject,
       body,
       userId: params.userId,
       authorName: user?.name ?? source.displayName,
@@ -131,7 +130,25 @@ class SocialMediaService {
     const [result] = await externalSourceCore.sync(adapter, source.name, normalizedReply, source);
     if (!result?.entityId) throw new Error('Social media reply was not persisted');
 
-    const interaction = await db.email.findUnique({ where: { id: result.entityId } });
+    // The reply is stored with its sender's subject prefix ("Re: ", "Developer response to "); the
+    // conversation's subject is sealed, so the full subject is composed and written over it.
+    const subject = await composeSafe(
+      {
+        template: joinTextTemplate,
+        inputs: { parts: [normalizedReply.emailData?.subject ?? '', { sealed: inboundEmail.subject }] },
+        current: null,
+      },
+      { workspaceId: params.workspaceId },
+    );
+    // An UnreadableString body was stored empty by the sender: written here, as the subject.
+    const unreadableBody = typeof body === 'string' ? {} : { body };
+    const interaction =
+      subject.unchanged && typeof body === 'string'
+        ? await db.email.findUnique({ where: { id: result.entityId } })
+        : await db.email.update({
+            where: { id: result.entityId },
+            data: { ...(subject.unchanged ? {} : { subject: subject.value }), ...unreadableBody },
+          });
     if (!interaction) throw new Error('Social media reply was not persisted');
 
     const ticket = await db.ticket.findFirst({

@@ -8,7 +8,7 @@
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 import { prisma } from "../db.js";
-import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
+import { resolveConnectorDefinitionForUser } from "../mcp/connector-definitions.js";
 import { callTool, prepareDispatch } from "../mcp/runner.js";
 import type { McpCallResult } from "../mcp/types.js";
 import { loadEffectiveCredentials, type EffectiveCredentials } from "./credentials-loader.js";
@@ -114,8 +114,15 @@ export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ re
     effective.instance,
     {},
   );
+  // The agent the write is for, whose grants a connection that isn't the person's own needs
+  // (data plane grants.rs); in the connection's org when the caller had none, as the loader falls
+  // back. The person's own connection needs none.
+  const agentId =
+    effective.source !== "user"
+      ? ((await (await import("../surfaces/spaces/user-auth.js")).clawAgentIdForSlug(write.agentSlug, write.agentOrgId ?? effective.sealed.scope.org)) ?? undefined)
+      : undefined;
   const reply = await executeApproved({
-    actor: await connectionActor(write.actorUserId),
+    actor: { ...(await connectionActor(write.actorUserId)), agentId },
     credential: effective.sealed.scope,
     dispatch,
     argsJson: canonicalJson(write.params),
@@ -144,7 +151,7 @@ export interface StoredConnection {
 
 /** A stored connection's health, under the person's device signature for `{ server, owner, action: "health" }`. */
 export async function storedConnectionHealth(actorUserId: string, conn: StoredConnection, proof: ConnectionProof): Promise<ConnectionHealth> {
-  const definition = await resolveConnectorDefinition(conn.serverType);
+  const definition = await resolveConnectorDefinitionForUser(conn.serverType, actorUserId);
   if (!definition) return { healthy: false, message: `No adapter for: ${conn.serverType}`, latencyMs: 0 };
   const { name, params } = definition.healthCheck;
   return connectionHealth({

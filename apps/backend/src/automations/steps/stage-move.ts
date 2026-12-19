@@ -8,7 +8,6 @@ import {
   FormFieldType,
   isFieldActive,
   parseFieldOptionValues,
-  sameFormEntityValue,
 } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -32,6 +31,7 @@ import {
   resolveFormFieldDefinitionsForForm,
   type ResolvedFormFieldDefinition,
 } from '@/utils/fieldDefinition';
+import { sameStoredValue } from '@/utils/formEntityValueHash';
 import { logger } from '@/utils/logger';
 import { variableRef } from '../engine/variable-ref';
 import type { AutomationContext } from '../types/context';
@@ -465,20 +465,21 @@ function changedFields(
   version: number,
 ): ChangedCustomField[] {
   const previousByFieldId = new Map(
-    before.filter(row => (row.version ?? 1) === version).map(row => [row.fieldId, row.value]),
+    before.filter(row => (row.version ?? 1) === version).map(row => [row.fieldId, row]),
   );
   return values.flatMap((entry): ChangedCustomField[] => {
-    const hadPreviousValue = previousByFieldId.has(entry.field.id);
-    const previousValue = previousByFieldId.get(entry.field.id);
-    if (hadPreviousValue && sameFormEntityValue(previousValue, entry.value)) return [];
+    const previous = previousByFieldId.get(entry.field.id);
+    if (previous && sameStoredValue(previous, entry.value)) return [];
     return [
       {
         fieldId: entry.field.id,
         fieldName: entry.field.fieldName,
+        fieldType: entry.field.fieldType,
         newActualValue: entry.value,
         newFieldValue: entry.fieldValue,
-        previousValue: hadPreviousValue ? (previousValue ?? null) : undefined,
-        hadPreviousValue,
+        previousValue: previous?.value,
+        hadPreviousValue: previous !== undefined,
+        valueChanged: true,
       },
     ];
   });

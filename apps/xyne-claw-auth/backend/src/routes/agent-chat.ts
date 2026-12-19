@@ -73,9 +73,12 @@ import { authenticatedProviders, localHarnessRepository } from "../repositories/
 import { localHarnessSessionRepository } from "../repositories/localHarnessSessionRepository.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { extractFollowUpSuggestionsFromInvocations } from "../lib/follow-up-suggestions.js";
-import { getRequesterId, getOrgId, getAgentEditAccess, isClawAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin } from "../middleware/agent-acl.js";
+import { requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { resultStreamIsRuns, bindResultStream } from "../lib/callback-binding.js";
+import { runCallbackHeaders } from "../lib/internal-service-auth.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
-import { resolveCanonicalUserIdOrSelf, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { resolveCanonicalUserIdOrSelf, userIdAliasesFor } from "../lib/users-jit.js";
 import { uploadChatAttachments } from "../services/chatAttachmentService.js";
 import {
   maybeGenerateConversationTitle,
@@ -233,76 +236,47 @@ function chatUserId(req: Request): string | undefined {
 const router = Router();
 const internalRouter = Router();
 
-// Placeholder shown to an admin viewing another user's run in place of a tool
-// RESULT body. We keep toolName/args/status/timing so the admin can audit WHAT
-// ran, but withhold the returned content (a tool's result carries the user's
-// private Spaces data — message/DM/channel text). See the All Runs ACL.
-const REDACTED_TOOL_RESULT = "[result hidden — another user's run]";
+// Placeholder an agent editor sees in another user's run in the debug drawer in
+// place of any text: run text (task, prompts, tool args and results, answers) is
+// the run's own person's. Tool names, ids, status and timing stay so the editor
+// can audit WHAT ran and how long it took.
+const REDACTED_RUN_TEXT = "[hidden — another user's run]";
 
-/**
- * An awakened run (heartbeat / reflex) is owned by the agent's own bot
- * identity, not by a person, so there is no user privacy for the cross-user
- * redaction to protect — and an admin needs to read exactly what it did.
- * See lib/agent-owned-runs.ts.
- */
-function shouldRedactRun(crossUser: boolean, runUserId: string | null | undefined, requesterIds: string | string[], triggerSource?: string | null): boolean {
-  if (!crossUser) return false;
-  const mine = Array.isArray(requesterIds)
-    ? !!runUserId && requesterIds.includes(runUserId)
-    : runUserId === requesterIds;
-  if (mine) return false;
-  return !isAgentOwnedRun(triggerSource);
-}
+/** String values kept for another user's run: names, ids, status and timing. */
+const METADATA_STRING_KEYS = new Set([
+  "schemaVersion", "fileName", "name", "type", "kind", "event", "phase", "status", "state", "role", "stopReason", "outcome",
+  "model", "provider", "hash", "toolName", "toolsUsed", "triggerSource", "errorClass", "failureCode",
+]);
 
-/** Payload keys whose VALUE is withheld from a viewer who doesn't own the run. */
-const REDACTED_KEYS = new Set(["result"]);
+/** Keys whose whole value is run text, so nothing under them (not even an id or `name`) is kept. */
+const RUN_TEXT_KEYS = new Set([
+  "task", "args", "arguments", "input", "toolInput", "params", "result", "output", "toolOutput", "content", "text",
+  "messages", "prompt", "systemPrompt", "reasoning", "answer", "transcript", "currentToolLabel", "label",
+]);
 
-/**
- * A v2 trace carries a large payload either inline (`result`) or interned into
- * the blob log and referenced by the SIBLING key `resultRef`, whose `preview`
- * holds the first ~200 chars of that SAME content. Redacting only the inline
- * spelling would hand a viewer a preview of the body we just withheld, so a
- * redacted key's `<key>Ref` sibling is redacted too. Deriving this from one set
- * keeps the two spellings from drifting if the list ever grows.
- */
-function isRedactedKey(key: string): boolean {
-  return REDACTED_KEYS.has(key) || (key.endsWith("Ref") && REDACTED_KEYS.has(key.slice(0, -"Ref".length)));
+function isMetadataStringKey(key: string | undefined): boolean {
+  if (!key) return false;
+  return METADATA_STRING_KEYS.has(key) || /(Id|Ids|At|Slug|Slugs|Name|Status|Type|Ms)$/.test(key);
 }
 
 /**
- * Strip RESULT bodies from a run's tool invocations while preserving every
- * other field (name, args, isError, status, subagent nesting). Used when an
- * admin inspects a run they don't own.
+ * Another user's debug artifact, metadata only: every string is replaced by the
+ * placeholder unless its key names metadata (ids, names, status, timing), and a
+ * run-text key (task, args, result, messages, …) is replaced whole; numbers and
+ * booleans stay. An allow-list on purpose — claw's snapshot shape is
+ * untyped here, and a new text field must fail closed, not leak. Array items
+ * take their parent's key, so `toolsUsed: ["x"]` keeps its names.
  */
-function redactToolResults(invocations: unknown[]): unknown[] {
-  return invocations.map((inv) => {
-    if (!inv || typeof inv !== "object") return inv;
-    const record = inv as Record<string, unknown>;
-    const hits = Object.keys(record).filter(isRedactedKey);
-    if (hits.length === 0) return inv;
-    const out = { ...record };
-    for (const key of hits) out[key] = REDACTED_TOOL_RESULT;
-    return out;
-  });
-}
-
-/**
- * Deeply replace every redacted field's value (and its blob-ref sibling) with
- * the placeholder, anywhere in a debug-artifact tree, preserving all other keys
- * (toolName, args, input, userId, sessionId, timing). Shape-agnostic on purpose
- * — xyne-claw's snapshot structure isn't typed here, so we redact by key rather
- * than by known path, which fails safe if the shape changes. Used for the deep
- * "Debug" drawer when an admin inspects another user's (non-private) run.
- */
-function redactResultKeysDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactResultKeysDeep);
+function metadataOnlyDeep(value: unknown, key?: string): unknown {
+  if (Array.isArray(value)) return value.map((v) => metadataOnlyDeep(v, key));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = isRedactedKey(k) ? REDACTED_TOOL_RESULT : redactResultKeysDeep(v);
+      out[k] = RUN_TEXT_KEYS.has(k) && v != null ? REDACTED_RUN_TEXT : metadataOnlyDeep(v, k);
     }
     return out;
   }
+  if (typeof value === "string") return isMetadataStringKey(key) ? value : REDACTED_RUN_TEXT;
   return value;
 }
 
@@ -704,9 +678,8 @@ function normalizeRunStatus(status: unknown): "completed" | "failed" | "cancelle
   return "failed";
 }
 
-async function resolveCallbackOrgId(req: Request, sessionId?: string, userId?: string): Promise<string | undefined> {
-  const headerOrgId = getOrgId(req);
-  if (headerOrgId) return headerOrgId;
+/** The run's org from its row, else its user's (never a header the caller chose). */
+async function resolveCallbackOrgId(sessionId?: string, userId?: string): Promise<string | undefined> {
   if (sessionId) {
     const run = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
     if (run?.orgId) return run.orgId;
@@ -874,8 +847,8 @@ router.get("/attachments/:id/download", async (req: Request<{ id: string }>, res
 
     // uploaderUserId may hold either verified representation of the caller —
     // legacy rows predate canonicalization, so compare against both.
-    const allowed = matchesAuthenticatedUserId(req, att.uploaderUserId) || await isClawAdmin(requesterId);
-    if (!allowed) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
+    // Only the uploader: no admin reads another person's attachment.
+    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     res.setHeader("Content-Type", att.mimeType);
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
@@ -916,8 +889,8 @@ router.get("/attachments/:id/slide-json", async (req: Request<{ id: string }>, r
     const att = await chatAttachmentRepository.findById(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    const allowed = matchesAuthenticatedUserId(req, att.uploaderUserId) || await isClawAdmin(requesterId);
-    if (!allowed) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
+    // Only the uploader: no admin reads another person's attachment.
+    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     const metadata = (att as unknown as { metadata?: Record<string, unknown> | null }).metadata;
     const slideJson = metadata && typeof metadata === "object" ? metadata["slideJson"] : undefined;
@@ -941,8 +914,8 @@ router.get("/attachments/:id/thumbnail", async (req: Request<{ id: string }>, re
     const att = await chatAttachmentRepository.findById(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    const allowed = matchesAuthenticatedUserId(req, att.uploaderUserId) || await isClawAdmin(requesterId);
-    if (!allowed) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
+    // Only the uploader: no admin reads another person's attachment.
+    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     if (!att.thumbnailUrl) { res.status(404).json({ success: false, error: "No thumbnail" }); return; }
 
@@ -966,8 +939,8 @@ router.get("/attachments/:id/stream", async (req: Request<{ id: string }>, res: 
     const att = await chatAttachmentRepository.findById(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    const allowed = matchesAuthenticatedUserId(req, att.uploaderUserId) || await isClawAdmin(requesterId);
-    if (!allowed) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
+    // Only the uploader: no admin reads another person's attachment.
+    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     const total = att.size;
     const range = req.headers["range"];
@@ -1693,12 +1666,11 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       "X-Accel-Buffering": "no", // disable proxy buffering (istio/nginx)
     });
 
-    // Whether this subscriber may receive `debug` frames. Same predicate the
-    // stored-history endpoint uses for `debugEvents`, so a caller sees the same
-    // debug content live as it would on replay. Resolved here, before the SSE
+    // Whether this subscriber may receive `debug` frames of its own run: the
+    // agent's editors or an agent admin of the org. Resolved here, before the SSE
     // promise, because the callback that forwards frames arrives on a separate
     // S2S request with no end-user identity of its own.
-    const debugIsAdmin = await isClawAdmin(userId);
+    const debugIsAdmin = await isAgentAdmin(userId, getOrgId(req));
     const debugEditAccess = debugIsAdmin ? null : await getAgentEditAccess(userId, slug, getOrgId(req));
     const allowDebug = debugIsAdmin || Boolean(debugEditAccess?.canEdit);
 
@@ -1720,6 +1692,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     res.on("close", () => clearInterval(heartbeat));
 
     const callbackId = randomUUID();
+    // The result for this stream must be this run's (the /callback below checks it).
+    await bindResultStream(callbackId, runSessionId);
 
     // Create promise for final result
     const resultPromise = new Promise<{
@@ -2552,23 +2526,20 @@ internalRouter.post("/:slug/chat/:convId/progress", revealProgressBody, async (r
   }
 });
 
-// POST /agents/:slug/chat/:convId/callback — final result from xyne-claw (internal, no auth)
-internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
-  res.json({ success: true });
-
+// POST /agents/:slug/chat/:convId/callback — final result from xyne-claw (internal; the run's own token)
+internalRouter.post("/:slug/chat/:convId/callback", requireResultToken((req) => req.body?.sessionId), revealAnswerBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   const callbackId = req.query["callbackId"] as string | undefined;
   // assistantMessageId is the pre-created placeholder row id (branching). Read
   // from query because the callback may land on a different pod than the SSE
   // owner, so pendingStreams may not have it locally.
-  const queryAssistantMessageId = req.query["assistantMessageId"] as string | undefined;
-  const { result: rawResult, status, error, pendingActions, pendingResponses, sessionId, userId, toolsUsed, toolInvocations, attachments, llmCitations, provider, model, fastMode } = req.body as {
+  let queryAssistantMessageId = req.query["assistantMessageId"] as string | undefined;
+  const { result: rawResult, status, error, pendingActions, pendingResponses, sessionId, toolsUsed, toolInvocations, attachments, llmCitations, provider, model, fastMode } = req.body as {
     result?: string;
     status?: string;
     error?: string;
     pendingActions?: Array<Record<string, unknown>>;
     pendingResponses?: Array<{ responseId?: string; message?: string }>;
     sessionId?: string;
-    userId?: string;
     toolsUsed?: string[];
     toolInvocations?: unknown;
     tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
@@ -2578,6 +2549,28 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
     model?: string;
     fastMode?: boolean;
   };
+  // The run its token names (requireResultToken): its user, its agent, its own stream
+  // (lib/callback-binding.ts), in a conversation of that user's. Checked before the ack: a
+  // database error is a 503, which claw retries.
+  const run = resultRun(res);
+  const userId = run.uid;
+  let allowed: boolean;
+  try {
+    const userIds = await userIdAliasesFor(userId);
+    allowed = (!run.aslug || run.aslug === req.params.slug)
+      && (!callbackId || await resultStreamIsRuns(callbackId, run.sid))
+      && await chatMessageRepository.hasMessageBy(req.params.convId, userIds);
+    if (allowed && queryAssistantMessageId && !(await chatMessageRepository.isRunPlaceholder(queryAssistantMessageId, req.params.convId, userIds))) queryAssistantMessageId = undefined;
+  } catch {
+    res.status(503).json({ success: false, error: "try again" });
+    return;
+  }
+  if (!allowed) {
+    log.warn(`[agent-chat/result] session ${run.sid} is not a run of ${req.params.slug} in conversation ${req.params.convId}; result refused`);
+    res.status(403).json({ success: false, error: "not this conversation's run" });
+    return;
+  }
+  res.json({ success: true });
   // Terminal event — stop this session's delta coalescer FIRST so a late
   // debounced partial write can't clobber the final content persisted below.
   if (sessionId) endDeltaCoalescer(sessionId);
@@ -2590,7 +2583,7 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
       : pendingResponses?.length
         ? pendingResponses.map((pr) => pr.message ?? "").filter(Boolean).join("\n\n")
         : rawResult;
-  const callbackOrgId = await resolveCallbackOrgId(req, sessionId, userId);
+  const callbackOrgId = await resolveCallbackOrgId(sessionId, userId);
 
   // Per-agent citation toggle (see webhook.ts for the same pattern). Reads
   // `config.replyOptions.includeCitations` on the agent row; defaults to
@@ -2646,7 +2639,7 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
   }
 
   // Live tap: tell /live viewers the turn finished so they refetch the canonical
-  // transcript. userId comes from the callback body (the triggering user).
+  // transcript. userId is the run's, from its token (the triggering user).
   if (CONFIG.liveToolCallsEnabled && userId) {
     publishLiveEvent(req.params.convId, {
       type: "done",
@@ -3055,7 +3048,8 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
       return;
     }
     const { slug, convId } = req.params;
-    const { targetConversationId } = (req.body ?? {}) as { targetConversationId?: string };
+    // deviceSignature: the user's device asking for this fork (op "refs-copy", from: convId).
+    const { targetConversationId, deviceSignature } = (req.body ?? {}) as { targetConversationId?: string; deviceSignature?: string };
     if (!targetConversationId || typeof targetConversationId !== "string") {
       res.status(400).json({ success: false, error: "targetConversationId is required" });
       return;
@@ -3094,17 +3088,20 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
     // and copy the references its history points at. Same user: the requester's own messages.
     const forkAgent = await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId);
     const forkUserId = await resolveCanonicalUserIdOrSelf(userId);
+    const transferToken = forkAgent?.orgId
+      ? encryptionTransferToken(forkAgent.orgId, { userId: forkUserId, agentId: forkAgent.id }, convId, targetConversationId)
+      : undefined;
+    // A sealed history is copied only with the user's device asking for it.
+    if (transferToken && typeof deviceSignature !== "string") {
+      res.status(403).json({ success: false, error: "Forking needs this browser's device signature", code: "device-signature-required" });
+      return;
+    }
     const cloned = await cloneBranchSession({
       sourceConversationId: piSessionStoreKey(sourcePiConversationId, slug),
       targetConversationId: piSessionStoreKey(targetConversationId, slug),
       branchMode: "full",
-      encryptionTransferToken: forkAgent?.orgId
-        ? encryptionTransferToken(
-            forkAgent.orgId,
-            { userId: forkUserId, agentId: forkAgent.id, conversationId: convId },
-            { userId: forkUserId, agentId: forkAgent.id, conversationId: targetConversationId },
-          )
-        : undefined,
+      encryptionTransferToken: transferToken,
+      forkSignature: deviceSignature,
     });
     if (!cloned.success) {
       log.warn(`[agent-chat/fork] session clone failed ${convId} → ${targetConversationId}: ${cloned.error ?? "unknown"}`);
@@ -3170,18 +3167,10 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
     // across every user in a thread (see buildSandboxStoreKey), so one
     // conversation contains messages from multiple users. Each user must see
     // ONLY their own messages and the assistant replies to them (assistant
-    // rows are tagged with the triggering user's id). Admins see everything.
+    // rows are tagged with the triggering user's id). No admin sees other
+    // users' turns (`?allRuns=1` no longer widens the view).
     // Filtering — rather than an owner-only 403 — is the access boundary:
     // guessing a conversation id returns only your own slice (empty if none).
-    // Cross-user visibility is OPT-IN. A twin thread shares one conversationId
-    // across every mentioned user, so an admin's OWN chat window would otherwise
-    // render a confusing mix of other people's turns. The default (even for
-    // admins) is own-turns-only; cross-user is returned ONLY when the admin
-    // explicitly opened this conversation from the agent "All Runs" inspector,
-    // which passes ?allRuns=1. Admins keep full cross-user access there — this
-    // just stops it leaking into the normal chat view.
-    const isAdmin = await isClawAdmin(userId);
-    const crossUser = isAdmin && req.query["allRuns"] === "1";
     // Rows may be keyed by either verified representation of this caller
     // (canonical Claw id in x-user-id or the current workspace's raw Spaces
     // id in x-spaces-user-id) — match both so older/misscoordinated turns
@@ -3190,7 +3179,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
     // `userId` was required above, so the canonical id is always a valid
     // fallback when no aliases were stamped (defensive; narrowing-friendly).
     const callerMessageIds = userAliases.length > 0 ? userAliases : [userId];
-    const visibleForUser = crossUser ? allMessages : allMessages.filter((m) => userAliases.includes(m.userId));
+    const visibleForUser = allMessages.filter((m) => userAliases.includes(m.userId));
     // Hide the in-progress "running" assistant placeholder from the transcript:
     // the in-flight turn is rendered by the /live stream (snapshot `partial` +
     // `delta` events), so returning it here too would double-render it (a second
@@ -3199,10 +3188,8 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
     const messages = visibleForUser.filter((m) => !(m.role === "assistant" && m.status === "running"));
 
     // Fetch agent runs for this conversation to get tool invocations. Already
-    // user-scoped via listByUser (admins use the conversation-wide view).
-    const agentRuns = crossUser
-      ? await agentRunRepository.listByConversation(req.params.convId, callerMessageIds)
-      : await agentRunRepository.listByUser(callerMessageIds, { conversationId: req.params.convId });
+    // user-scoped via listByUser.
+    const agentRuns = await agentRunRepository.listByUser(callerMessageIds, { conversationId: req.params.convId });
 
     // Strip internal GCS paths from attachment metadata before sending to client.
     // `reactArtifact` is the one metadata key allowed through: it is the small
@@ -3266,10 +3253,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
         if (followUps) followUpsByMsgId[linkedId] = followUps;
         const visibleInvocations = withoutFollowUpRecorderInvocations(invocations as unknown[]);
         if (visibleInvocations.length > 0) {
-          invocationsByMsgId[linkedId] =
-            shouldRedactRun(crossUser, run.userId, userAliases, run.triggerSource)
-              ? redactToolResults(visibleInvocations)
-              : visibleInvocations;
+          invocationsByMsgId[linkedId] = visibleInvocations;
         }
       }
       linkedAssistantIds.add(linkedId);
@@ -3305,10 +3289,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
         // top-level `icons` map below (built from these same iconKeys), so N
         // chips sharing the Spaces mark cost one copy, not N.
         if (visibleInvocations.length > 0) {
-          invocationsByMsgId[msg.id] =
-            shouldRedactRun(crossUser, run.userId, userAliases, run.triggerSource)
-              ? redactToolResults(visibleInvocations)
-              : visibleInvocations;
+          invocationsByMsgId[msg.id] = visibleInvocations;
         }
       }
     }
@@ -3361,8 +3342,8 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
 // report over the callback webhook (/webhook/progress + /webhook/result), which
 // publishes to Redis; this fans those events out to the v3 chat window. Joining
 // mid-run is covered by an initial Postgres snapshot, since Redis pub/sub has no
-// replay. ACL matches /messages: scoped by agentSlug; non-admins only get events
-// for runs they triggered; tool results are redacted for admins viewing others.
+// replay. ACL matches /messages: scoped by agentSlug; everyone, admins included,
+// only gets events for runs they triggered.
 
 /**
  * Real cancel for an in-flight chat run. The input-bar Stop button previously
@@ -3415,12 +3396,6 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
   // Same opt-in as /messages: a direct chat viewed as a whole conversation
   // streams every agent's turns, not just this slug's.
   const conversationScope = req.query["scope"] === "conversation" && isDirectChatConversation(convId);
-  // Cross-user visibility is OPT-IN (mirrors /messages): the default live view
-  // — even for admins — streams ONLY the requester's own runs, so a shared twin
-  // thread doesn't leak other users' in-flight turns into the normal chat. The
-  // agent "All Runs" inspector passes ?allRuns=1 for genuine cross-user viewing.
-  const isAdmin = await isClawAdmin(userId);
-  const crossUser = isAdmin && req.query["allRuns"] === "1";
 
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -3436,25 +3411,21 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
     }
   }, 15_000);
   res.on("close", () => clearInterval(liveHeartbeat));
-  log.info(`[agent-chat] /live connected: conv=${convId} agent=${slug} user=${userId} admin=${isAdmin}`);
+  log.info(`[agent-chat] /live connected: conv=${convId} agent=${slug} user=${userId}`);
 
-  // Only cross-user (admin + All Runs) viewers receive events for other users'
-  // runs; everyone else — including admins in the normal chat view — gets only
-  // the runs they triggered.
+  // Everyone — admins included — gets only the runs they triggered.
   // Rows may be keyed by either verified representation of this caller
   // (canonical Claw id or the workspace's raw Spaces id) — match both.
   const liveUserAliases = getRequesterAliases(req);
-  const allow = (evtUserId: string) => crossUser || liveUserAliases.includes(evtUserId);
+  const allow = (evtUserId: string) => liveUserAliases.includes(evtUserId);
 
   // 1) Snapshot from Postgres so a mid-run joiner sees tool calls already made.
   try {
     const messages = conversationScope
       ? await chatMessageRepository.findByConversation(convId)
       : await chatMessageRepository.findByConversationAndAgent(convId, slug);
-    const visible = crossUser ? messages : messages.filter((m) => liveUserAliases.includes(m.userId));
-    const agentRuns = crossUser
-      ? await agentRunRepository.listByConversation(convId, liveUserAliases)
-      : await agentRunRepository.listByUser(liveUserAliases, { conversationId: convId });
+    const visible = messages.filter((m) => liveUserAliases.includes(m.userId));
+    const agentRuns = await agentRunRepository.listByUser(liveUserAliases, { conversationId: convId });
 
     // Pair completed runs to assistant messages by chronological index — same
     // logic as the /messages read (see its comment for why we don't pre-filter).
@@ -3496,10 +3467,7 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
       if (Array.isArray(invs) && (invs as unknown[]).length > 0) {
         const visibleInvocations = withoutFollowUpRecorderInvocations(invs as unknown[]);
         if (visibleInvocations.length > 0) {
-          invocationsByMsgId[msg.id] =
-            shouldRedactRun(crossUser, run.userId, liveUserAliases, run.triggerSource)
-              ? redactToolResults(visibleInvocations)
-              : visibleInvocations;
+          invocationsByMsgId[msg.id] = visibleInvocations;
         }
       }
     }
@@ -3509,14 +3477,7 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
     // renders against the streaming placeholder.
     const inProgress = agentRuns
       .filter((r) => !r.completedAt && allow(r.userId) && Array.isArray(r.toolInvocations) && (r.toolInvocations as unknown[]).length > 0)
-      .flatMap((r) => {
-        const visibleInvocations = withoutFollowUpRecorderInvocations(
-          r.toolInvocations as unknown[],
-        );
-        return shouldRedactRun(crossUser, r.userId, liveUserAliases, r.triggerSource)
-          ? redactToolResults(visibleInvocations)
-          : visibleInvocations;
-      });
+      .flatMap((r) => withoutFollowUpRecorderInvocations(r.toolInvocations as unknown[]));
 
     // Partial assistant answer-so-far (persisted by the /progress coalescer onto
     // the "running" placeholder row) so a mid-run joiner/reloader sees the text
@@ -3573,15 +3534,8 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
   const unsub = subscribeLive(convId, (evt: LiveEvent) => {
     if (!conversationScope && evt.agentSlug && evt.agentSlug !== slug) return; // scope to this agent
     if (!allow(evt.userId)) return;
-    let data: LiveEvent = evt;
-    // Same rule as the stored transcript above — without this an awakened run
-    // streamed its tool results pre-redacted and only became readable after it
-    // completed and the viewer refetched from Postgres.
-    if (evt.type === "invocation" && shouldRedactRun(crossUser, evt.userId, liveUserAliases, evt.triggerSource)) {
-      data = { ...evt, toolInvocation: redactToolResults([evt.toolInvocation])[0] };
-    }
     try {
-      res.write(`event: ${evt.type}\ndata: ${JSON.stringify(data)}\n\n`);
+      res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
     } catch {
       /* socket gone — close handler will clean up */
     }
@@ -3636,11 +3590,11 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
     // bundle spans every agent that answered (claw probes each agent's keys).
     // Someone else's chat opened via edit access on ONE agent stays scoped to
     // that agent: that access does not extend to the other agents' turns.
-    const isAdmin = await isClawAdmin(requesterId);
+    // No admin path: an admin sees other users' turns here only as an editor.
     const directChatRows = isDirectChatConversation(req.params.convId)
       ? await chatMessageRepository.findByConversation(req.params.convId)
       : [];
-    const spanAgents = directChatRows.length > 0 && (isAdmin || directChatRows.some((m) => m.userId === requesterId));
+    const spanAgents = directChatRows.length > 0 && directChatRows.some((m) => m.userId === requesterId);
     const convMessages = spanAgents
       ? directChatRows
       : await chatMessageRepository.findByConversationAndAgent(req.params.convId, req.params.slug);
@@ -3648,10 +3602,8 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
       ? [...new Set(convMessages.map((m) => m.agentSlug))].filter((s) => s !== req.params.slug)
       : [];
     const ownerId = convMessages[0]?.userId; // first speaker — used only as the xyne-claw GCS-restore hint
-    const editAccess = isAdmin
-      ? null
-      : await getAgentEditAccess(requesterId, req.params.slug, getOrgId(req));
-    const hasElevatedDebugAccess = isAdmin || Boolean(editAccess?.canEdit);
+    const editAccess = await getAgentEditAccess(requesterId, req.params.slug, getOrgId(req));
+    const hasElevatedDebugAccess = Boolean(editAccess?.canEdit);
     // Rows may be keyed by either verified representation of this caller
     // (canonical Claw id or the workspace's raw Spaces id) — match both.
     const requesterAliases = getRequesterAliases(req);
@@ -3809,9 +3761,9 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
 
     // Per-user ACL on debug content. Each run snapshot carries the userId whose
     // CREDENTIALS executed it; subagents carry the parentSessionId of the run
-    // that spawned them. A non-admin viewer sees only runs (and their tool
+    // that spawned them. A viewer without edit access sees only runs (and their tool
     // calls) executed under their own userId, and only subagents belonging to
-    // those runs. Admins and agent contributors use the elevated All Runs view.
+    // those runs. Agent contributors use the elevated All Runs view.
     if (!hasElevatedDebugAccess && body?.data) {
       const d = body.data;
       const ownRuns = (d.runs ?? []).filter((r) => !!r.data?.userId && requesterAliasSet.has(r.data.userId));
@@ -3829,17 +3781,17 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
     } else if (hasElevatedDebugAccess && body?.data) {
       // Elevated viewers see everything EXCEPT other users' runs that executed under a
       // USER credential (usedUserToken) — same ACL the All Runs list enforces.
-      // Without this, an admin/contributor opening a shared conversation's debugger could
+      // Without this, a contributor opening a shared conversation's debugger could
       // read another user's user-token tool I/O / subagents. usedUserToken
       // lives in our DB (xyne-claw's snapshots don't carry it), so map
       // sessionId → hidden here.
       // Two-layer elevated ACL on the debugger:
       //  (1) HIDE entirely — other users' runs that used a PRIVATE credential
       //      (usedUserToken), same rule as the All Runs list.
-      //  (2) REDACT result bodies — other users' remaining (Spaces) runs stay
-      //      visible for auditing, but their tool RESULTS carry the user's
-      //      private Spaces content, so strip result values while keeping
-      //      names/args. The viewer's own runs are untouched.
+      //  (2) METADATA ONLY — other users' remaining runs stay visible for
+      //      auditing, but run text is the run's person's: task, prompts, tool
+      //      args and results are withheld, tool names and timing kept. The
+      //      viewer's own runs are untouched.
       // usedUserToken + ownership live in OUR DB (xyne-claw snapshots don't
       // carry usedUserToken), so resolve sessionId → {owner, hidden} here.
       const aclRuns = await agentRunRepository.listSessionAclForConversation(req.params.convId);
@@ -3848,7 +3800,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
       );
       const ownerBySession = new Map(aclRuns.map((r) => [r.sessionId, r.userId]));
       // Awakened runs have no human owner, so "readable" for them means the
-      // admin can read them — that IS the audit trail for an agent acting
+      // contributor can read them — that IS the audit trail for an agent acting
       // unattended. See lib/agent-owned-runs.ts.
       const agentOwnedSessions = new Set(
         aclRuns.filter((r) => isAgentOwnedRun(r.triggerSource)).map((r) => r.sessionId),
@@ -3867,7 +3819,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
         .map((r) =>
           readable(r.data?.sessionId, r.data?.userId)
             ? r
-            : { ...r, data: redactResultKeysDeep(r.data) as typeof r.data },
+            : { ...r, data: metadataOnlyDeep(r.data) as typeof r.data },
         );
       body.data = {
         ...d,
@@ -3875,17 +3827,17 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
           ? null
           : !d.debugSession || debugSessionOwned
             ? d.debugSession ?? null
-            : (redactResultKeysDeep(d.debugSession) as typeof d.debugSession),
+            : (metadataOnlyDeep(d.debugSession) as typeof d.debugSession),
         debugEvents: hideDebugSession
           ? []
           : !d.debugSession || debugSessionOwned
             ? d.debugEvents ?? null
-            : (redactResultKeysDeep(d.debugEvents ?? []) as unknown[]),
+            : (metadataOnlyDeep(d.debugEvents ?? []) as unknown[]),
         runs: visibleRuns,
         subagents: (d.subagents ?? [])
           .filter((s) => !hiddenSessionIds.has(s.data?.parentSessionId ?? ""))
           .map((s) =>
-            ownsSession(s.data?.parentSessionId) ? s : { ...s, data: redactResultKeysDeep(s.data) as typeof s.data },
+            ownsSession(s.data?.parentSessionId) ? s : { ...s, data: metadataOnlyDeep(s.data) as typeof s.data },
           ),
         ...paginationAfterAcl((d.runs ?? []).length, visibleRuns.length, d.totalRuns, d.truncated),
       };
@@ -3901,6 +3853,8 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
       body.data.followUpDiagnostics = diagnosticRuns
         .filter((run) => spanAgents || run.agentSlug === req.params.slug)
         .map((run) => {
+          // Another user's run (an editor's view): counts and codes, no generated text.
+          const textAllowed = requesterAliasSet.has(run.userId) || isAgentOwnedRun(run.triggerSource);
           const invocations = Array.isArray(run.toolInvocations)
             ? (run.toolInvocations as Array<Record<string, unknown>>)
             : [];
@@ -3957,7 +3911,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
             ...(typeof diagnosticArgs?.["answerLength"] === "number"
               ? { answerLength: diagnosticArgs["answerLength"] }
               : {}),
-            ...(typeof diagnosticArgs?.["generationInput"] === "string"
+            ...(textAllowed && typeof diagnosticArgs?.["generationInput"] === "string"
               ? { generationInput: diagnosticArgs["generationInput"] }
               : {}),
             ...(typeof diagnosticArgs?.["conversationMessageCount"] === "number"
@@ -3969,7 +3923,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
             ...(typeof diagnosticArgs?.["agentContextName"] === "string"
               ? { agentContextName: diagnosticArgs["agentContextName"] }
               : {}),
-            ...(typeof diagnosticArgs?.["agentContextDescription"] === "string"
+            ...(textAllowed && typeof diagnosticArgs?.["agentContextDescription"] === "string"
               ? { agentContextDescription: diagnosticArgs["agentContextDescription"] }
               : {}),
             ...(typeof diagnosticArgs?.["generationSource"] === "string"
@@ -3984,7 +3938,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
             ...(typeof diagnosticArgs?.["failureCode"] === "string"
               ? { failureCode: diagnosticArgs["failureCode"] }
               : {}),
-            ...(typeof diagnosticArgs?.["failureMessage"] === "string"
+            ...(textAllowed && typeof diagnosticArgs?.["failureMessage"] === "string"
               ? { failureMessage: diagnosticArgs["failureMessage"] }
               : {}),
             ...(typeof diagnosticArgs?.["httpStatus"] === "number"
@@ -3992,7 +3946,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
               : {}),
             suggestionCount: suggestions.length,
             persistedRecorder: Boolean(recorder),
-            suggestions,
+            suggestions: textAllowed ? suggestions : [],
           };
         });
     }
@@ -4187,7 +4141,7 @@ async function sendConversationList(
   try {
     // Identity comes from the session, NOT the query param. A caller-supplied
     // ?userId previously overrode the authenticated user, letting anyone list
-    // another user's conversations. Only an admin may target another user.
+    // another user's conversations.
     const userAliases = getRequesterAliases(req);
     const callerId = userAliases[0];
     if (!callerId) {
@@ -4199,36 +4153,11 @@ async function sendConversationList(
     // canonical Claw id (x-user-id) AND the current workspace's raw Spaces id
     // (x-spaces-user-id) — because chat rows may be keyed under either. No
     // org-wide fan-out: the alias pair is already workspace-scoped by auth.
-    let userIds = userAliases;
+    const userIds = userAliases;
+    // No admin may target another user.
     if (requestedUserId && !matchesAuthenticatedUserId(req, requestedUserId)) {
-      if (!(await isClawAdmin(callerId))) {
-        res.status(403).json({ success: false, error: "Cannot list another user's conversations" });
-        return;
-      }
-      // Admin targeting another user: resolve the target's other
-      // representation(s) within THIS request's workspace context only, so the
-      // admin sees exactly the chats that user would see themselves. The
-      // target may arrive in EITHER form, so resolve both directions: a raw
-      // Spaces id forward to the canonical Claw id, and a canonical id
-      // backward to its Spaces aliases via UserSurfaceIdentity.
-      const ws = req.headers["x-spaces-workspace-id"];
-      const workspaceId = typeof ws === "string" && ws.trim() ? ws.trim() : undefined;
-      const targetIds = new Set<string>([requestedUserId]);
-      const canonical = await resolveClawUserIdForSpacesIdentity(requestedUserId, workspaceId).catch(() => undefined);
-      if (canonical) targetIds.add(canonical);
-      const surfaceAliases = await prisma.userSurfaceIdentity
-        .findMany({
-          where: {
-            surfaceId: "spaces",
-            userId: canonical ?? requestedUserId,
-            status: "ACTIVE",
-            ...(workspaceId ? { surfaceWorkspaceId: workspaceId } : {}),
-          },
-          select: { surfaceUserId: true },
-        })
-        .catch(() => []);
-      for (const alias of surfaceAliases) targetIds.add(alias.surfaceUserId);
-      userIds = [...targetIds];
+      res.status(403).json({ success: false, error: "Cannot list another user's conversations" });
+      return;
     }
 
     const rawCursor = opts.paged ? singleQueryParam(req, "cursor") : undefined;
@@ -4598,6 +4527,9 @@ async function runAgentChatViaSse(
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
   const liveUserId = typeof forwardBody["userId"] === "string" ? (forwardBody["userId"] as string) : "";
+  // The replays below go to our own /callback, which takes the run's token for the session they name.
+  const forwardedSessionId = typeof forwardBody["sessionId"] === "string" ? (forwardBody["sessionId"] as string) : "";
+  const replayHeaders = (sessionId: string) => runCallbackHeaders({ sessionId, userId: liveUserId, agentSlug: slug }, callbackUrl);
   return new Promise((resolve) => {
     let handed = false;
     const handoff = (body: { success: boolean; sessionId?: string; error?: string; deferred?: boolean }): void => {
@@ -4608,6 +4540,7 @@ async function runAgentChatViaSse(
 
     void (async () => {
       let capturedSessionId: string | undefined;
+      const sid = () => forwardedSessionId || capturedSessionId || "";
       try {
         const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser }, {
           ...(liveUserId
@@ -4698,7 +4631,7 @@ async function runAgentChatViaSse(
             onDebug: (_sid, debugEvent) => {
               // Same gate as the legacy /progress path (line ~325/1901): debug
               // frames carry the full system prompt / tool policy, so only the
-              // agent's editors or a Claw admin may receive them. Without this
+              // agent's editors or an agent admin may receive them. Without this
               // check the SSE transport (CLAW_SSE_TRANSPORT=on) re-opens PY-JP-012.
               const debugStream = pendingStreams.get(callbackId);
               if (!debugStream?.allowDebug) return;
@@ -4735,15 +4668,12 @@ async function runAgentChatViaSse(
         // verbatim (status, result, pendingActions, toolInvocations,
         // tokenUsage, attachments, llmCitations, provider, model, etc.).
         if (consumeResult.result) {
-          const sid = capturedSessionId ?? (consumeResult.result["sessionId"] as string | undefined) ?? "";
-          const callbackBody = { ...consumeResult.result, sessionId: sid };
+          const doneSid = sid() || ((consumeResult.result["sessionId"] as string | undefined) ?? "");
+          const callbackBody = { ...consumeResult.result, sessionId: doneSid };
           try {
             const cbRes = await internalFetch(callbackUrl, {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...serviceAuthHeaders("xyne-claw-auth", "POST", callbackUrl),
-              },
+              headers: replayHeaders(doneSid),
               body: JSON.stringify(callbackBody),
             }, { timeoutMs: CALLBACK_TIMEOUT_MS });
             if (!cbRes.ok) {
@@ -4760,12 +4690,9 @@ async function runAgentChatViaSse(
           try {
             await internalFetch(callbackUrl, {
               method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...serviceAuthHeaders("xyne-claw-auth", "POST", callbackUrl),
-              },
+              headers: replayHeaders(sid()),
               body: JSON.stringify({
-                sessionId: capturedSessionId ?? "",
+                sessionId: sid(),
                 status: "failed",
                 error: "Claw SSE stream ended without a done frame",
               }),
@@ -4785,12 +4712,9 @@ async function runAgentChatViaSse(
         try {
           await internalFetch(callbackUrl, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...serviceAuthHeaders("xyne-claw-auth", "POST", callbackUrl),
-            },
+            headers: replayHeaders(sid()),
             body: JSON.stringify({
-              sessionId: capturedSessionId ?? "",
+              sessionId: sid(),
               status: "failed",
               error: err instanceof Error ? err.message : "SSE consume failed",
             }),

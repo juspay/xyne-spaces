@@ -1,8 +1,10 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { FormFieldType, type FormEntityValueRead } from '@xyne/shared';
-import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
+import { FormFieldType } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
+import { comparableFormValue, formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { findFormEntityValues, type StoredFormValue } from '@/database/repositories/formEntityValueRepository';
 import {
   buildKanbanTicketWhere,
   type KanbanFormFieldGroup,
@@ -43,18 +45,25 @@ type KanbanCountGroupedRow = {
 export type FormEntityValueRow = {
   entityId: string;
   fieldId: string;
-  value: FormEntityValueRead;
+  value: StoredFormValue;
+  textHash: string | null;
 };
 
 export type KanbanStageCounts = Record<string, number>;
 
+/** Names a group: a form field's text, sealed, or a plain name (a user, a status, an option). */
+type GroupName = string | UnreadableString;
+
 export type KanbanCountGroup = {
-  groupKey: string;
-  displayName: string;
+  groupKey: UnreadableString;
+  displayName: UnreadableString;
   totalCount: number;
   stages: KanbanStageCounts;
   statuses: KanbanStageCounts;
 };
+
+/** A group while it is counted: `name` is what it is shown and, for text, matched by in the client. */
+type CountedGroup = Omit<KanbanCountGroup, 'groupKey' | 'displayName'> & { groupKey: string; name: GroupName };
 
 export type KanbanCountsResponse = {
   groups: KanbanCountGroup[];
@@ -108,10 +117,14 @@ export const getFormEntityValuesByTicketId = (
 };
 
 const matchesDynamicFilter = (
-  value: Prisma.JsonValue | null,
+  entry: FormEntityValueRow,
   filterValue: string[] | { start?: number; end?: number },
 ): boolean => {
+  const value = comparableFormValue(entry);
   if (Array.isArray(filterValue)) {
+    // Text is sealed: its hash already folds case and compares the whole value.
+    if (entry.value instanceof UnreadableString) return filterValue.some(text => formEntityValueTextHash(text) === value);
+
     const normalizedValues = getJsonValueStrings(value);
     if (normalizedValues.length === 0) return false;
 
@@ -124,7 +137,7 @@ const matchesDynamicFilter = (
     return normalizedValues.some(item => needles.has(item.toLowerCase()));
   }
 
-  const scalarValue = getScalarValue(value);
+  const scalarValue = entry.value instanceof UnreadableString ? null : getScalarValue(value);
   if (!scalarValue) return false;
 
   const timestamp = new Date(scalarValue).getTime();
@@ -146,7 +159,7 @@ export const filterTicketsByDynamicFields = <T extends { id: string }>(
 
     for (const [fieldId, filterValue] of Object.entries(dynamicFields)) {
       const fieldEntry = ticketFormValues.find(value => value.fieldId === fieldId);
-      if (!fieldEntry || !matchesDynamicFilter(fieldEntry.value, filterValue)) {
+      if (!fieldEntry || !matchesDynamicFilter(fieldEntry, filterValue)) {
         return false;
       }
     }
@@ -159,11 +172,11 @@ export const getFormFieldGroupKeys = (
   ticketId: string,
   groupBy: KanbanFormFieldGroup,
   formValuesByTicketId: Map<string, FormEntityValueRow[]>,
-): Array<{ groupKey: string; displayName: string }> => {
+): Array<{ groupKey: string; displayName: GroupName }> => {
   const fieldEntry = formValuesByTicketId
     .get(ticketId)
     ?.find(value => value.fieldId === groupBy.fieldId);
-  const actualValue = fieldEntry?.value ?? null;
+  const actualValue = fieldEntry ? comparableFormValue(fieldEntry) : null;
 
   if (groupBy.fieldType === FormFieldType.MULTI_SELECT) {
     const values = getJsonValueStrings(actualValue);
@@ -191,8 +204,11 @@ export const getFormFieldGroupKeys = (
     // token, and `formFields.fieldValue` is an uncased attribute, so the page for "MID 1"
     // and the page for "mid 1" return the same rows — as two groups each ticket would show
     // up in both columns and neither badge would match what is listed under it.
-    // groupTicketsByFormField in the dashboard folds the key the same way; the name shown
-    // keeps the spelling of the first ticket counted into the group.
+    // The name shown keeps the spelling of the first ticket counted into the group. Sealed text is
+    // grouped by its hash, which folds case too; the dashboard folds the name to get the key
+    // groupTicketsByFormField uses.
+    const text = fieldEntry?.value;
+    if (text instanceof UnreadableString) return [{ groupKey: scalarValue, displayName: text }];
     return [{ groupKey: scalarValue.toLowerCase(), displayName: scalarValue }];
   }
 
@@ -237,15 +253,15 @@ const getBuiltInGroupKey = (
 };
 
 const addTicketToGroup = (
-  groupsByKey: Map<string, KanbanCountGroup>,
+  groupsByKey: Map<string, CountedGroup>,
   groupKey: string,
-  displayName: string,
+  name: GroupName,
   columnType: KanbanCountColumnType,
   columnValue: string,
 ): void => {
   const group = groupsByKey.get(groupKey) ?? {
     groupKey,
-    displayName,
+    name,
     totalCount: 0,
     stages: {},
     statuses: {},
@@ -261,16 +277,16 @@ const addTicketToGroup = (
 };
 
 const addAggregateRowToGroup = (
-  groupsByKey: Map<string, KanbanCountGroup>,
+  groupsByKey: Map<string, CountedGroup>,
   groupKey: string,
-  displayName: string,
+  name: GroupName,
   columnType: KanbanCountColumnType,
   columnValue: string,
   count: number,
 ): void => {
   const group = groupsByKey.get(groupKey) ?? {
     groupKey,
-    displayName,
+    name,
     totalCount: 0,
     stages: {},
     statuses: {},
@@ -305,6 +321,21 @@ const getCountColumnType = (context: KanbanTicketQueryContext): KanbanCountColum
 const getCountField = (columnType: KanbanCountColumnType): KanbanCountField =>
   columnType === 'status' ? 'statusV2' : 'stageName';
 
+const sortName = (name: GroupName): string => (name instanceof UnreadableString ? '' : name);
+
+/**
+ * The counted groups as the answer carries them. A sealed name can't be sorted or folded here, so
+ * it is the group's key too: the dashboard folds it into the key and sorts by it.
+ */
+const countsAnswer = (groupsByKey: Map<string, CountedGroup>): KanbanCountsResponse => ({
+  groups: [...groupsByKey.values()]
+    .sort((a, b) => sortName(a.name).localeCompare(sortName(b.name)))
+    .map(({ groupKey, name, ...counts }) => {
+      const displayName = name instanceof UnreadableString ? name : UnreadableString.make(name);
+      return { ...counts, groupKey: name instanceof UnreadableString ? name : UnreadableString.make(groupKey), displayName };
+    }),
+});
+
 export const getKanbanCounts = async (
   context: KanbanTicketQueryContext,
   /** Narrows the tickets counted beyond what the context describes — one track's. */
@@ -317,7 +348,7 @@ export const getKanbanCounts = async (
   const groupBy = context.groupBy ?? 'none';
   const countColumnType = getCountColumnType(context);
   const countField = getCountField(countColumnType);
-  const groupsByKey = new Map<string, KanbanCountGroup>();
+  const groupsByKey = new Map<string, CountedGroup>();
 
   logger.info('[KanbanCountsService] Building ticket count query', {
     viewMode: context.viewMode,
@@ -372,9 +403,7 @@ export const getKanbanCounts = async (
       );
     }
 
-    return {
-      groups: [...groupsByKey.values()].sort((a, b) => a.displayName.localeCompare(b.displayName)),
-    };
+    return countsAnswer(groupsByKey);
   }
 
   const fallbackGroupFields = isFormFieldGroup(groupBy)
@@ -416,7 +445,7 @@ export const getKanbanCounts = async (
       : [];
 
   const formValuesByTicketId = getFormEntityValuesByTicketId(
-    formEntityValues.map(row => ({ entityId: row.entityId, fieldId: row.fieldId, value: row.value })),
+    formEntityValues.map(row => ({ entityId: row.entityId, fieldId: row.fieldId, value: row.value, textHash: row.textHash })),
   );
   const filteredTickets = filterTicketsByDynamicFields(
     tickets,
@@ -440,7 +469,5 @@ export const getKanbanCounts = async (
     }
   }
 
-  return {
-    groups: [...groupsByKey.values()].sort((a, b) => a.displayName.localeCompare(b.displayName)),
-  };
+  return countsAnswer(groupsByKey);
 };

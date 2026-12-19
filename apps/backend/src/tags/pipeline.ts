@@ -1,5 +1,5 @@
 import Bull from 'bull';
-import { asService } from '@/bypassAcl/base';
+import { generateTagsJobInWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { EventEmitter } from 'node:events';
 import { config as appConfig } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -166,13 +166,7 @@ export class TagGenerationPipeline extends EventEmitter {
 
       this.queue.process('generate-tags', appConfig.tagGenerationConcurrency, async (job) =>
         // Runs in the tagged item's own workspace.
-        asService(
-          ['Tag', 'Message', 'Conversation', 'Ticket'],
-          'tag pipeline: generate tags for one item in its workspace',
-          'tag-pipeline',
-          job.data.workspaceId,
-          async () => await this.processGenerateTagsJob(job),
-        ));
+        generateTagsJobInWorkspaceData(job));
 
       this.queue.on('completed', (job, result) => {
         if (!job) return;
@@ -337,7 +331,7 @@ export class TagGenerationPipeline extends EventEmitter {
     return this.generators.get(method);
   }
 
-  private async processGenerateTagsJob(job: Bull.Job<TagGenerationJobData>): Promise<TagGenerationResult> {
+  async processGenerateTagsJob(job: Bull.Job<TagGenerationJobData>): Promise<TagGenerationResult> {
     const { jobId, sourceId, sourceType, workspaceId, configKey } = job.data;
 
     const buildContext = this.getContextBuilder(sourceType);
@@ -413,7 +407,7 @@ export class TagGenerationPipeline extends EventEmitter {
     const generated: GeneratedTag[] = [];
     if (consumeJev) {
       // Jev only, no LLM: a failed call throws so Bull retries.
-      const jevTags = await generateJevTags(context, categories);
+      const jevTags = await generateJevTags(context, categories, workspaceId);
       if (!jevTags) throw new Error(`[TAG][PIPELINE] Jev gave no answer for ${sourceId}`);
       generated.push(...jevTags);
     }
@@ -436,7 +430,7 @@ export class TagGenerationPipeline extends EventEmitter {
     }
 
     // Log-only. Not awaited so a slow candidate cannot hold the job's Bull lock.
-    if (!consumeJev) void runShadowTagGeneration(context, categories, generated, { jobId, sourceId, sourceType });
+    if (!consumeJev) void runShadowTagGeneration(context, categories, generated, { jobId, sourceId, sourceType }, workspaceId);
 
     // If an LLM generator returned a tag outside `tags` for a category with
     // is_new_tag_allowed=true, fold that new tag back into the config's vocabulary

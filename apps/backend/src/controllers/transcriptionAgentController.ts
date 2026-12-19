@@ -9,7 +9,7 @@ import { redisService } from '@/services/redisService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
 // import { CallController } from './callController';
@@ -69,7 +69,7 @@ class TranscriptionAgentController {
    */
   inCallWorkspace = async (callId: string, request: TranscriptionAgentRequest): Promise<AgentAnswer> => {
     try {
-      const call = await repositories.calls.findByExternalId(callId);
+      const call = await findCallInItsWorkspace(callId, 'transcription-agent', 'transcription agent: read the call its URL names, in its workspace');
       if (!call) {
         return { status: 404, body: { success: false, error: 'Call not found' } };
       }

@@ -25,7 +25,11 @@ const SHADOW_TIMEOUT_MS = 30_000;
 /** Queues `task` for the engines that did not answer it live; the worker runs `evaluate`. */
 export function evaluateInBackground<T>(task: DecisionTask<T>, liveRuns: EngineRun<T>[]): void {
   const liveAnswers = liveRuns.filter((run) => run.outcome !== 'unavailable').map((run) => comparedAnswer(task, run));
-  decisionEvaluationQueue.add(EVALUATE_JOB, { feature: task.feature, input: task.input, liveAnswers });
+  const { emailSubject, emailBody, ...input } = task.input;
+  // Job data in Redis carries no sealed text: a sealed email goes by its id and is read again.
+  const text = typeof emailSubject === 'string' && typeof emailBody === 'string' ? { emailSubject, emailBody } : null;
+  if (!text && !input.emailId) return;
+  decisionEvaluationQueue.add(EVALUATE_JOB, { feature: task.feature, input: { ...input, ...text }, liveAnswers });
 }
 
 /** Queues a decision to be put to the engines that did not answer it; the worker runs `compare`. */

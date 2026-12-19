@@ -1,7 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { AGENT_OWNER, isVaultSealed, mcpAgentScope } from "../lib/mcp-credential-vault.js";
-import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
-import { resealCredentials } from "../lib/data-plane.js";
 import { prisma } from "../db.js";
 import { randomBytes } from "node:crypto";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
@@ -114,27 +111,6 @@ export const agentRepository = {
     });
   },
 
-  /**
-   * S2S fallback for callers with NO derivable org — e.g. Spaces' claw-client
-   * (automation RUN_AGENT step) fetches agent metadata via GET /agents/:slug
-   * with an S2S key but no pinned user, so no org context exists. Same
-   * single-match-or-fail rule as the legacy webhook route: serve when the slug
-   * matches EXACTLY one agent (always true until a second org reuses a slug),
-   * fail loudly on cross-org ambiguity. Never silently picks across orgs.
-   */
-  findBySlugSingleMatchWithRelations: async (slug: string) => {
-    const matches = await prisma.agent.findMany({
-      where: { slug },
-      include: { ...INCLUDE_TOOLS_SKILLS, owner: true },
-      take: 2,
-    });
-    if (matches.length === 1) return matches[0];
-    if (matches.length > 1) {
-      log.error("[agentRepository.findBySlugSingleMatchWithRelations] ambiguous slug across orgs; refusing", { slug });
-    }
-    return null;
-  },
-
   findById: (id: string) =>
     prisma.agent.findUnique({ where: { id } }),
 
@@ -181,7 +157,7 @@ export const agentRepository = {
         : { scope: "global" };
     // Phase-2: AND the caller's org when provided. Admin-within-org (`?scope=all`
     // + orgId) sees every agent in THAT org; a platform admin with no orgId still
-    // sees all orgs (the CLAW_ADMIN cross-org decision stays at the route layer).
+    // sees all orgs (the route decides; an admin sees only their own org).
     const where: Prisma.AgentWhereInput = opts.orgId ? { AND: [{ orgId: opts.orgId }, base] } : base;
     return prisma.agent.findMany({
       where,
@@ -245,14 +221,12 @@ export const agentRepository = {
     newOwnerId: string,
     opts: { name?: string; slug?: string } = {},
   ) => {
+    // A clone takes the prompt and skills only (plus name, description and color). Never the
+    // agent's connections, tools, knowledge grants or config: those are the source owner's choices
+    // about what the agent may reach, and the clone's owner sets their own.
     const source = await prisma.agent.findUnique({
       where: { id: sourceId },
-      include: {
-        tools: true,
-        skills: true,
-        collections: true,
-        mcpConnections: true,
-      },
+      include: { skills: { include: { skill: { select: { orgId: true, scope: true, ownerUserId: true } } } } },
     });
     if (!source) return null;
 
@@ -279,92 +253,19 @@ export const agentRepository = {
           systemPrompt,
           description: source.description,
           color: source.color,
-          modelId: source.modelId,
-          enabled: source.enabled,
-          kbScope: source.kbScope,
-          config: source.config as Prisma.InputJsonValue,
           scope: "personal",
           owner: { connect: { id: newOwnerId } },
           ...(owner?.orgId ? { org: { connect: { id: owner.orgId } } } : {}),
         },
       });
 
-      if (source.tools.length > 0) {
-        await tx.agentTool.createMany({
-          data: source.tools.map((t) => ({
-            agentId: clone.id,
-            toolId: t.toolId,
-            permission: t.permission,
-          })),
-        });
-      }
-
-      if (source.skills.length > 0) {
-        await tx.agentSkill.createMany({
-          data: source.skills.map((sk) => ({ agentId: clone.id, skillId: sk.skillId })),
-        });
-      }
-
-      // KB grants. Safe to copy verbatim: stored grants are only ever an
-      // ALLOW-LIST, intersected at runtime with the tree spaces returns for the
-      // CALLING user (xyne-claw-shared spaces-tools/knowledge-base/handlers.ts fileAllowed/collectionAllowed), so a grant
-      // can never widen what the clone's owner may read — only narrow it.
-      if (source.collections.length > 0) {
-        await tx.agentCollection.createMany({
-          data: source.collections.map((c) => ({
-            agentId: clone.id,
-            collectionId: c.collectionId,
-            fileId: c.fileId,
-          })),
-        });
-      }
-
-      // MCP instances — SELF-CLONES ONLY. The row carries the credential blob
-      // (encryptedCreds is NOT NULL, so there is no credential-less
-      // copy to make), and the runtime decrypts it per-agent, meaning the
-      // clone's tool calls authenticate as whoever pasted the secret. Copying
-      // that to an agent owned by SOMEONE ELSE hands them a standing grant on
-      // the source owner's third-party account which outlives both revoking
-      // their share and deleting the connection on the source — nothing ever
-      // rotates or back-references a copied blob. When the cloner is already
-      // the owner no trust boundary is crossed, so their own credentials
-      // travel and cloning your own agent still produces a working replica.
-      const selfClone = source.ownerUserId !== null && source.ownerUserId === newOwnerId;
-      if (selfClone && source.mcpConnections.length > 0) {
-        // A vault-sealed blob is bound to its agent: the data plane has the vault re-seal it from
-        // the source agent to the clone (a transfer token, same org), claw-auth never opens it.
-        // A row that can't move (another org, a vault error) is left for the owner to reconnect.
-        const resealed = new Map<string, string>();
-        const sealedConns = source.mcpConnections.filter((c) => isVaultSealed(c));
-        if (sealedConns.length > 0 && source.orgId && source.orgId === clone.orgId) {
-          const token = encryptionTransferToken(
-            source.orgId,
-            { userId: AGENT_OWNER, agentId: source.id },
-            { userId: AGENT_OWNER, agentId: clone.id },
-          );
-          const items = sealedConns.map((c) => ({ path: mcpAgentScope(source.orgId!, source.id, c.mcpServerId, c.slug).path, ciphertext: c.encryptedCreds }));
-          if (token) {
-            for (const item of await resealCredentials(token, items)) {
-              if ("ciphertext" in item) resealed.set(item.path, item.ciphertext);
-              else log.warn(`[agent-repository] clone ${clone.id}: ${item.path} not re-sealed: ${item.error}`);
-            }
-          }
-        }
-        const data = source.mcpConnections.flatMap((c) => {
-          let creds: { encryptedCreds: string; iv: string | null; authTag: string | null };
-          if (isVaultSealed(c)) {
-            const ciphertext = source.orgId ? resealed.get(mcpAgentScope(source.orgId, source.id, c.mcpServerId, c.slug).path) : undefined;
-            if (!ciphertext) {
-              log.warn(`[agent-repository] clone ${clone.id}: MCP connection ${c.mcpServerId}/${c.slug} not copied (not re-sealed)`);
-              return [];
-            }
-            creds = { encryptedCreds: ciphertext, iv: null, authTag: null };
-          } else {
-            creds = { encryptedCreds: c.encryptedCreds, iv: c.iv, authTag: c.authTag };
-          }
-          return [{ agentId: clone.id, mcpServerId: c.mcpServerId, slug: c.slug, displayName: c.displayName, ...creds, createdByUserId: c.createdByUserId }];
-        });
-        if (data.length > 0) await tx.agentMcpConnection.createMany({ data });
+      // Skills the clone's owner may have: the clone's org's global skills, or their own personal ones
+      // (another person's private skill doesn't come along).
+      const skills = source.skills.filter(
+        (sk) => sk.skill.orgId === clone.orgId && (sk.skill.scope === "global" || sk.skill.ownerUserId === newOwnerId),
+      );
+      if (skills.length > 0) {
+        await tx.agentSkill.createMany({ data: skills.map((sk) => ({ agentId: clone.id, skillId: sk.skillId })) });
       }
 
       // Seed prompt history so the clone's version list isn't empty and the
@@ -469,13 +370,24 @@ export const agentRepository = {
     }),
 
   // Skills (junction table)
-  upsertSkill: (agentId: string, skillId: string) =>
-    prisma.agentSkill.upsert({
+  /**
+   * Attach a skill, only one the agent may have: in the agent's org, and either global there or the
+   * agent owner's own personal skill. Anything else (another org's, someone else's private) → null.
+   */
+  upsertSkill: async (agentId: string, skillId: string) => {
+    const [agent, skill] = await Promise.all([
+      prisma.agent.findUnique({ where: { id: agentId }, select: { orgId: true, ownerUserId: true } }),
+      prisma.skill.findUnique({ where: { id: skillId }, select: { orgId: true, scope: true, ownerUserId: true } }),
+    ]);
+    if (!agent || !skill || skill.orgId !== agent.orgId) return null;
+    if (skill.scope !== "global" && skill.ownerUserId !== agent.ownerUserId) return null;
+    return prisma.agentSkill.upsert({
       where: { agentId_skillId: { agentId, skillId } },
       create: { agentId, skillId },
       update: {},
       include: { skill: true },
-    }),
+    });
+  },
 
   deleteSkill: (agentId: string, skillId: string) =>
     prisma.agentSkill.delete({ where: { agentId_skillId: { agentId, skillId } } }),
@@ -535,19 +447,19 @@ export const agentRepository = {
   findToolById: (id: string) =>
     prisma.tool.findUnique({ where: { id } }),
 
-  /** Aggregate counts for the admin dashboard overview. */
-  dashboardStats: async () => {
+  /** Aggregate counts of `orgId`'s agents for the admin dashboard overview. */
+  dashboardStats: async (orgId: string) => {
     const [total, globalEnabled, globalDisabled, personalEnabled, personalDisabled, pendingRequests,
       registeredGlobal, registeredPersonal] = await Promise.all([
-      prisma.agent.count(),
-      prisma.agent.count({ where: { scope: "global", enabled: true } }),
-      prisma.agent.count({ where: { scope: "global", enabled: false } }),
-      prisma.agent.count({ where: { scope: "personal", enabled: true } }),
-      prisma.agent.count({ where: { scope: "personal", enabled: false } }),
-      prisma.agentRequest.count({ where: { status: "pending", targetType: "agent" } }),
+      prisma.agent.count({ where: { orgId } }),
+      prisma.agent.count({ where: { orgId, scope: "global", enabled: true } }),
+      prisma.agent.count({ where: { orgId, scope: "global", enabled: false } }),
+      prisma.agent.count({ where: { orgId, scope: "personal", enabled: true } }),
+      prisma.agent.count({ where: { orgId, scope: "personal", enabled: false } }),
+      prisma.agentRequest.count({ where: { orgId, status: "pending", targetType: "agent" } }),
       // Spaces registration: spacesAppId is set = registered
-      prisma.agent.count({ where: { scope: "global", spacesAppId: { not: null } } }),
-      prisma.agent.count({ where: { scope: "personal", spacesAppId: { not: null } } }),
+      prisma.agent.count({ where: { orgId, scope: "global", spacesAppId: { not: null } } }),
+      prisma.agent.count({ where: { orgId, scope: "personal", spacesAppId: { not: null } } }),
     ]);
     const globalTotal = globalEnabled + globalDisabled;
     return {
@@ -564,9 +476,10 @@ export const agentRepository = {
     };
   },
 
-  /** Per-agent metadata for dashboard table (no heavy joins). */
-  listForDashboard: () =>
+  /** Per-agent metadata for dashboard table (no heavy joins); `orgId`'s agents when given. */
+  listForDashboard: (orgId: string) =>
     prisma.agent.findMany({
+      where: { orgId },
       select: {
         id: true, slug: true, name: true, description: true,
         scope: true, enabled: true, ownerUserId: true,
@@ -647,10 +560,10 @@ export const agentRepository = {
    * express Postgres' `STRING_AGG(DISTINCT a.name, ', ' ORDER BY a.name)`.
    * The alternative — fetching every agent_skills row and aggregating in
    * Node — would be the very anti-pattern Rule 18/90 flags, so the raw
-   * SQL is the correct trade-off here. Read-only, parameter-free, no
-   * injection surface.
+   * SQL is the correct trade-off here. Read-only; `orgId` is a bound
+   * parameter, no injection surface.
    */
-  skillUsageByGlobalAgents: async () => {
+  skillUsageByGlobalAgents: async (orgId: string) => {
     type Row = {
       skill_id: string;
       skill_slug: string;
@@ -670,7 +583,7 @@ export const agentRepository = {
       FROM agent_skills aks
       JOIN skills s ON s.id = aks."skillId"
       JOIN agents a ON a.id = aks."agentId"
-      WHERE a.scope = 'global'
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;
@@ -684,7 +597,7 @@ export const agentRepository = {
     }));
   },
 
-  subagentUsageByGlobalAgents: async () => {
+  subagentUsageByGlobalAgents: async (orgId: string) => {
     type Row = {
       subagent_name: string;
       agent_count: bigint;
@@ -699,7 +612,7 @@ export const agentRepository = {
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
-      WHERE a.scope = 'global'
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
         AND a.config->'tools'->'subagents' IS NOT NULL
         AND jsonb_array_length(a.config->'tools'->'subagents') > 0
       GROUP BY subagent_name

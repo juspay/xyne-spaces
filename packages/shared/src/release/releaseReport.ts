@@ -2,7 +2,6 @@ export interface ReleaseReportMetadata {
   ticketId: string;
   xyneId: string;
   title: string;
-  version: string | null;
   status: string;
   projectId: string;
   projectName: string;
@@ -31,10 +30,6 @@ export interface ReleaseReportChange {
   filePath: string;
   devTicketId: string | null;
   commitId: string | null;
-  description: string;
-  oldValue: string;
-  newValue: string;
-  changeLog: string;
   createdAt: string;
 }
 

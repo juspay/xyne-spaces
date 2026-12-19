@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { claw } from './claw/index.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // Desk metrics (dashboard login; desk owner, channel admin or the desk's metricsMinAccess tier;
@@ -58,6 +59,8 @@ export const deskMetricsResponse = z.object({
       csatScore: z.number().nullable(),
       csatRating: z.string().nullable(),
       customFields: z.record(z.string(), z.string()).nullable(),
+      /** The ticket's text fields: their values are sealed, and a record can't carry sealed ones. */
+      customFieldTexts: z.array(z.object({ field: z.string(), value: unreadableString() })).optional(),
       tags: z.array(z.object({ tagCategory: z.string(), tag: z.string() })).nullable(),
       hasMergedTickets: z.boolean(),
     }),

@@ -119,7 +119,7 @@ function describeHealth(status: AgentIndexStatus): { tone: Tone; label: string; 
 
 export function AgentIndexPanel({ agentSlug }: Props) {
   // Re-sync is admin-gated server-side, so agent-level edit rights are not enough.
-  const { isAdmin } = useAdminStatus();
+  const { isAgentAdmin } = useAdminStatus();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -323,7 +323,7 @@ export function AgentIndexPanel({ agentSlug }: Props) {
             <div className={`text-[13px] font-semibold ${TONE_TEXT[health.tone]}`}>{health.label}</div>
             <div className="mt-1 text-[12px] leading-relaxed text-xyne-fg-secondary">{health.detail}</div>
           </div>
-          {isAdmin && (
+          {isAgentAdmin && (
             <Button
               variant="secondary"
               size="sm"
@@ -389,7 +389,7 @@ export function AgentIndexPanel({ agentSlug }: Props) {
         {documents.length === 0 ? (
           <div className="rounded-xl border border-xyne-border bg-xyne-surface-subtle p-3 text-[12px] text-xyne-fg-tertiary">
             The bank holds nothing for this agent yet.
-            {isAdmin ? " Re-sync to write its documents." : ""}
+            {isAgentAdmin ? " Re-sync to write its documents." : ""}
           </div>
         ) : (
           <div className="divide-y divide-xyne-border overflow-hidden rounded-xl border border-xyne-border">
@@ -463,7 +463,7 @@ export function AgentIndexPanel({ agentSlug }: Props) {
               <span className="ml-auto font-mono text-[11px] text-xyne-fg-tertiary">
                 {count(patternFile.chars)} chars
               </span>
-              {isAdmin && draft === null && (
+              {isAgentAdmin && draft === null && (
                 <Button size="sm" variant="secondary" onClick={() => setDraft(patternFile.content)}>
                   Edit
                 </Button>
@@ -506,12 +506,12 @@ export function AgentIndexPanel({ agentSlug }: Props) {
           !patternError && (
             <div className="rounded-xl border border-xyne-border bg-xyne-surface-subtle p-3 text-[12px] text-xyne-fg-tertiary">
               Nothing has been distilled from this agent&apos;s runs yet.
-              {isAdmin ? " Pick a window below and generate it." : ""}
+              {isAgentAdmin ? " Pick a window below and generate it." : ""}
             </div>
           )
         )}
 
-        {isAdmin && (
+        {isAgentAdmin && (
           <div className="mt-2 rounded-xl border border-xyne-border bg-xyne-surface p-3">
             <div className="text-[12px] font-medium text-xyne-fg-secondary">Generate from a time window</div>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">

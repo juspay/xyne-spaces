@@ -1,4 +1,5 @@
-import * as XLSX from 'xlsx';
+import { sanitizeExportText } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import type { Board, Project } from '@prisma/client';
 import type { DbChannel, DbTicket, DbUser } from '@/database/db';
 
@@ -11,7 +12,7 @@ export interface TicketExportTicket extends DbTicket {
   updatedByUser: DbUser | null;
   tags: { id: string; name: string }[];
   group?: { id: string; name: string } | null;
-  customFields: Record<string, string | number | Date | null | undefined>;
+  customFields: Record<string, string | number | Date | UnreadableString | null | undefined>;
 }
 
 export interface TicketExportLink {
@@ -79,43 +80,36 @@ export const STANDARD_TICKET_REPORT_COLUMNS = [
   { key: 'tags', label: 'Tags' },
 ] as const;
 
-const FORMULA_TRIGGERS = ['=', '+', '-', '@', '\t', '\r', '\n'];
-const OPAQUE_DATABASE_ID_PATTERNS = [
-  /^c[a-z0-9]{20,}$/i,
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-  /^[0-9a-f]{24}$/i,
-];
+type TicketReportCell = string | number | null | { date: string };
 
-export function redactOpaqueExportIdentifier(value: string): string {
-  return OPAQUE_DATABASE_ID_PATTERNS.some(pattern => pattern.test(value))
-    ? 'Unavailable'
-    : value;
-}
+/** `texts`: the text fields' values, sealed, each with the cell the dashboard puts it in. */
+export type TicketReportSheet = {
+  name: string;
+  rows: TicketReportCell[][];
+  texts: { row: number; column: number; text: UnreadableString }[];
+};
 
-function sanitizeCell(value: unknown): string | number | Date | null {
-  if (value === null || value === undefined) return null;
-  if (value instanceof Date) return value;
+function toCell(value: unknown): TicketReportCell {
+  if (value === null || value === undefined || value instanceof UnreadableString) return null;
+  if (value instanceof Date) return { date: value.toISOString() };
   if (typeof value === 'number') return value;
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  const str = redactOpaqueExportIdentifier(String(value));
-  const needsEscape = FORMULA_TRIGGERS.some(trigger => str.startsWith(trigger));
-  if (needsEscape) {
-    return "'" + str.replace(/'/g, "''");
-  }
-  return str;
+  return sanitizeExportText(String(value));
 }
 
-function buildRow(values: unknown[]): (string | number | Date | null)[] {
-  return values.map(sanitizeCell);
+function sealedCells(rows: unknown[][]): TicketReportSheet['texts'] {
+  return rows.flatMap((values, row) =>
+    values.flatMap((text, column) => (text instanceof UnreadableString ? [{ row, column, text }] : [])),
+  );
 }
 
 export class TicketReportXlsxBuilder {
-  buildWorkbook(input: ExportWorkbookInput): XLSX.WorkBook {
-    const wb = XLSX.utils.book_new();
+  buildSheets(input: ExportWorkbookInput): TicketReportSheet[] {
+    const sheets: TicketReportSheet[] = [];
     const usedSheetNames = new Set<string>();
 
     const summaryWs = this.buildSummarySheet(input);
-    this.appendSheet(wb, summaryWs, 'Summary', usedSheetNames);
+    this.appendSheet(sheets, summaryWs, 'Summary', usedSheetNames);
 
     for (const [, { board, tickets }] of input.ticketsByBoard) {
       const ws = this.buildBoardSheet(
@@ -125,7 +119,7 @@ export class TicketReportXlsxBuilder {
         input.columnsByBoard?.[board.id],
       );
       this.appendSheet(
-        wb,
+        sheets,
         ws,
         board.name || 'Untitled Board',
         usedSheetNames,
@@ -134,7 +128,7 @@ export class TicketReportXlsxBuilder {
 
     if (input.includeLinks) {
       const linksWs = this.buildLinksSheet(input.links);
-      this.appendSheet(wb, linksWs, 'Ticket Links', usedSheetNames);
+      this.appendSheet(sheets, linksWs, 'Ticket Links', usedSheetNames);
     }
 
     if (input.linkedTicketsByBoard) {
@@ -146,7 +140,7 @@ export class TicketReportXlsxBuilder {
           input.columnsByBoard?.[board.id],
         );
         this.appendSheet(
-          wb,
+          sheets,
           ws,
           `Linked - ${board.name || 'Untitled Board'}`,
           usedSheetNames,
@@ -156,13 +150,13 @@ export class TicketReportXlsxBuilder {
 
     if (input.includeActivity) {
       const activityWs = this.buildActivitySheet(input.activities);
-      this.appendSheet(wb, activityWs, 'Activity', usedSheetNames);
+      this.appendSheet(sheets, activityWs, 'Activity', usedSheetNames);
     }
 
-    return wb;
+    return sheets;
   }
 
-  private buildSummarySheet(input: ExportWorkbookInput): XLSX.WorkSheet {
+  private buildSummarySheet(input: ExportWorkbookInput): unknown[][] {
     const rows: (string | number | Date | null)[][] = [
       ['Workspace', input.workspaceName],
       ['Project', input.projectScope],
@@ -178,7 +172,7 @@ export class TicketReportXlsxBuilder {
       ],
       ['Total tickets', Array.from(input.ticketsByBoard.values()).reduce((sum, b) => sum + b.tickets.length, 0)],
     ];
-    return XLSX.utils.aoa_to_sheet(rows.map(buildRow));
+    return rows;
   }
 
   private buildBoardSheet(
@@ -186,7 +180,7 @@ export class TicketReportXlsxBuilder {
     board: TicketExportTicket['board'],
     tickets: TicketExportTicket[],
     selectedColumnKeys?: string[],
-  ): XLSX.WorkSheet {
+  ): unknown[][] {
     const customFieldKeys = new Set<string>();
     for (const t of tickets) {
       Object.keys(t.customFields).forEach(k => customFieldKeys.add(k));
@@ -229,14 +223,12 @@ export class TicketReportXlsxBuilder {
     }
     const headers = columns.map(column => column.label);
 
-    const rows = tickets.map(t =>
-      buildRow(columns.map(column => column.value(t))),
-    );
+    const rows = tickets.map(t => columns.map(column => column.value(t)));
 
-    return XLSX.utils.aoa_to_sheet([buildRow(headers), ...rows]);
+    return [headers, ...rows];
   }
 
-  private buildLinksSheet(links: TicketExportLink[]): XLSX.WorkSheet {
+  private buildLinksSheet(links: TicketExportLink[]): unknown[][] {
     const headers = [
       'Source Ticket Key',
       'Source Ticket Title',
@@ -249,24 +241,22 @@ export class TicketReportXlsxBuilder {
       'Target Status',
       'Target Assignee',
     ];
-    const rows = links.map(l =>
-      buildRow([
-        l.sourceTicketKey,
-        l.sourceTitle,
-        l.sourceBoardName,
-        l.relationshipType,
-        l.targetTicketKey,
-        l.targetTitle,
-        l.targetBoardName,
-        l.targetProjectName,
-        l.targetStatus,
-        l.targetAssigneeName,
-      ]),
-    );
-    return XLSX.utils.aoa_to_sheet([buildRow(headers), ...rows]);
+    const rows = links.map(l => [
+      l.sourceTicketKey,
+      l.sourceTitle,
+      l.sourceBoardName,
+      l.relationshipType,
+      l.targetTicketKey,
+      l.targetTitle,
+      l.targetBoardName,
+      l.targetProjectName,
+      l.targetStatus,
+      l.targetAssigneeName,
+    ]);
+    return [headers, ...rows];
   }
 
-  private buildActivitySheet(activities: TicketExportActivity[]): XLSX.WorkSheet {
+  private buildActivitySheet(activities: TicketExportActivity[]): unknown[][] {
     const headers = [
       'Ticket Key',
       'Ticket Title',
@@ -280,27 +270,25 @@ export class TicketReportXlsxBuilder {
       'New Value',
       'Visibility Result',
     ];
-    const rows = activities.map(a =>
-      buildRow([
-        a.ticketKey,
-        a.ticketTitle,
-        a.projectName,
-        a.boardName,
-        a.timestamp,
-        a.actorName,
-        a.activityType,
-        a.fieldChanged,
-        a.oldValue,
-        a.newValue,
-        a.visibilityResult,
-      ]),
-    );
-    return XLSX.utils.aoa_to_sheet([buildRow(headers), ...rows]);
+    const rows = activities.map(a => [
+      a.ticketKey,
+      a.ticketTitle,
+      a.projectName,
+      a.boardName,
+      a.timestamp,
+      a.actorName,
+      a.activityType,
+      a.fieldChanged,
+      a.oldValue,
+      a.newValue,
+      a.visibilityResult,
+    ]);
+    return [headers, ...rows];
   }
 
   private appendSheet(
-    workbook: XLSX.WorkBook,
-    worksheet: XLSX.WorkSheet,
+    sheets: TicketReportSheet[],
+    rows: unknown[][],
     requestedName: string,
     usedNames: Set<string>,
   ): void {
@@ -313,7 +301,7 @@ export class TicketReportXlsxBuilder {
       suffix += 1;
     }
     usedNames.add(name.toLowerCase());
-    XLSX.utils.book_append_sheet(workbook, worksheet, name);
+    sheets.push({ name, rows: rows.map(row => row.map(toCell)), texts: sealedCells(rows) });
   }
 
   private safeSheetName(name: string): string {

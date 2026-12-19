@@ -1,4 +1,3 @@
-import { createHash } from 'crypto';
 import pLimit from 'p-limit';
 import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
@@ -19,10 +18,6 @@ async function readPage({ batchSize, cursor, userIds }: Page) {
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-// jsonb does not keep key order. The blob is flat, so sorting the top-level keys is enough.
-const sha = (blob: unknown) =>
-  createHash('sha256').update(JSON.stringify(blob, Object.keys(blob as object).sort())).digest('hex');
 
 /** Copies each sealed version row with no object to `{canvasId}/{versionId}.json`. Idempotent: present objects are skipped. */
 export async function backfillM2(opts: Page & { dryRun: boolean; concurrency: number }) {
@@ -65,7 +60,8 @@ export async function verifyM2(opts: Page) {
     try {
       const object = await getCanvasVersionObject(row.workspaceId, row.canvasId, row.id);
       if (!object) missing.push(row.id);
-      else if (sha(object) !== sha(row.content)) mismatches.push(row.id);
+      // the backend never opens an object: one not under this canvas's store key is a mismatch.
+      else if (!object.startsWith(`ENC:v1|cs-${row.canvasId}|`)) mismatches.push(row.id);
       else matched++;
     } catch (e) {
       failures.push({ versionId: row.id, error: errorText(e) });

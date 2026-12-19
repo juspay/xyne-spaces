@@ -89,8 +89,8 @@ export function AgentPeopleTabV2({
 
   const [defaultRole, setDefaultRole] = useState<AgentShareRole>('VIEWER');
 
-  const { isAdmin, isOwner } = actions;
-  const canShare = isOwner || isAdmin;
+  const { isAgentAdmin, isOwner } = actions;
+  const canShare = isOwner || isAgentAdmin;
   const canEdit = actions.permissions?.canEdit ?? false;
   const [transferTarget, setTransferTarget] = useState<{ userId: string; name: string } | null>(
     null,
@@ -283,10 +283,10 @@ export function AgentPeopleTabV2({
       <DetailSection
         label='Access'
         info='Who can find and run this agent'
-        {...(isAdmin ? {} : { trailing: <ReadOnlyBadge />, trailingAlign: 'end' as const })}
+        {...(isAgentAdmin ? {} : { trailing: <ReadOnlyBadge />, trailingAlign: 'end' as const })}
       >
         <DetailCard>
-          {!isAdmin && (
+          {!isAgentAdmin && (
             <DetailLockedNote>
               Only an admin can change who this agent is visible to.
             </DetailLockedNote>
@@ -296,7 +296,7 @@ export function AgentPeopleTabV2({
             <BehaviourSelect
               value={agent.scope === 'global' ? 'global' : 'personal'}
               options={VISIBILITY_OPTIONS}
-              editable={isAdmin}
+              editable={isAgentAdmin}
               disabled={actions.busy.moderating !== null}
               label='Agent visibility'
               trackName='Agent detail v2: set visibility'

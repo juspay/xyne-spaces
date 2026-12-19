@@ -15,7 +15,7 @@ const { verifyMcpCredentials, verificationSkippedFor } = await import("./mcp-cre
 const asana = {
   sessionKey: "user_1",
   serverType: "asana",
-  serverName: "Asana",
+  orgId: null, serverName: "Asana",
   credentials: { token: "secret" },
 };
 
@@ -62,7 +62,7 @@ describe("verifyMcpCredentials", () => {
   });
 
   it("does not spawn anything for OAuth-issued connectors", async () => {
-    const result = await verifyMcpCredentials({ ...asana, serverType: "google", serverName: "Google" });
+    const result = await verifyMcpCredentials({ ...asana, serverType: "google", orgId: null, serverName: "Google" });
     expect(result).toEqual({ ok: true, skipped: true, message: "Connected." });
     expect(checkHealth).not.toHaveBeenCalled();
     expect(verificationSkippedFor("google")).toBe(true);
@@ -87,7 +87,7 @@ describe("verifyMcpCredentials", () => {
       type: "reddit",
       credentialFields: [{ name: "userAgent", optional: true }],
     });
-    const result = await verifyMcpCredentials({ ...asana, serverType: "reddit", serverName: "Reddit" });
+    const result = await verifyMcpCredentials({ ...asana, serverType: "reddit", orgId: null, serverName: "Reddit" });
     expect(result).toEqual({ ok: true, skipped: true, message: "Connected." });
     expect(checkHealth).not.toHaveBeenCalled();
   });

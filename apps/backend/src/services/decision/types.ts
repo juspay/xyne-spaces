@@ -143,11 +143,16 @@ export interface TaskQuestion {
   workspaceId?: string;
 }
 
-/** What the evaluation worker rebuilds a task from. It goes through Redis, so plain data only. */
+/**
+ * What a task is built from. The evaluation worker rebuilds it from what goes through Redis,
+ * plain data only: a sealed subject / body does not go, the worker reads them again by `emailId`.
+ */
 export interface TaskInput {
   channelId: string;
-  emailSubject: string;
-  emailBody: string;
+  /** The email classified; absent for a sample email (the preview). */
+  emailId?: string;
+  emailSubject: string | UnreadableString;
+  emailBody: string | UnreadableString;
   emailMetadata?: EmailMetadata;
   modelName: string;
 }

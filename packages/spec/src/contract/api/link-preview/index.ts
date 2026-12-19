@@ -1,17 +1,21 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // ─── Link previews (/link-preview): dashboard login. ────────────────────────────────────────
 
-/** An external page's metadata (Open Graph, Twitter cards, meta tags). */
+/**
+ * An external page's metadata (Open Graph, Twitter cards, meta tags). Read from the page fetched
+ * through the egress gateway, so each field is sealed, for the browser alone.
+ */
 const metadata = z.object({
   type: z.literal('external').optional(),
   url: z.string(),
-  title: z.string().optional(),
-  description: z.string().optional(),
-  siteName: z.string().optional(),
-  image: z.string().optional(),
-  favicon: z.string().optional(),
+  title: unreadableString().optional(),
+  description: unreadableString().optional(),
+  siteName: unreadableString().optional(),
+  image: unreadableString().optional(),
+  favicon: unreadableString().optional(),
 });
 
 /** A file attached to a linked internal message. */

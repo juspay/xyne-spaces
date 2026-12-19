@@ -12,17 +12,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     url: "https://mcp.clickup.com/mcp",
     description:
       "Cloud-based, all-in-one productivity and project management platform — tasks, docs, goals, and chat.",
-    writeToolPolicy: {
-      // Tool names left empty deliberately — ClickUp's docs
-      // (developer.clickup.com/docs/mcp-tools) only publish human-readable
-      // titles ("Create Task", "Delete task", ...), not the machine tool
-      // identifiers the MCP server actually returns from tools/list. Populate
-      // this allowlist from a live tools/list call once connected, mirroring
-      // webflow/notion-remote's exact-string allowlists.
-      mode: "allowlist",
-      tools: [],
-    },
-    healthcheckSpec: { name: "__list_tools__", params: {} },
   },
 });
 

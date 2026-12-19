@@ -14,6 +14,7 @@ import {
 import { hasText, type UnreadableString } from '@xyne/spec';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { splitJsonTexts } from '@/utils/jsonTexts';
 import { zql } from './queries';
 import type { UnreadableTransaction } from './unreadableTransaction';
 import { mutatorContracts } from '@xyne/spec';
@@ -443,8 +444,15 @@ export async function upsertManyFormEntityValues(
   tx: UnreadableTransaction,
   workspaceId: string,
   args: UpsertManyFormEntityValuesArgs,
+  textHashes: Readonly<Record<string, string>> = {},
 ): Promise<FormEntityValueWrite[]> {
-  const { entityId, entityType, formId, timestamp, contextId, version, values } = args;
+  const { entityId, entityType, formId, timestamp, contextId, version, values, textValues } = args;
+  const textIds = Object.keys(textHashes);
+  const sealed = textValues ? await splitJsonTexts(textValues, textIds, workspaceId) : [];
+  const texts = new Map(sealed.map((textValue, i) => [textIds[i], { textValue, textHash: textHashes[textIds[i]] }]));
+  // Without a newValue the entry is a text one; one with no hash was cleared.
+  const valueOf = (id: string, newValue: string[] | undefined): { newValue: string[]; text?: FormEntityText } =>
+    newValue ? { newValue } : { newValue: [], text: texts.get(id) ?? { textValue: null, textHash: null } };
   const scope: FormEntityValueBatchScope = { entityId, entityType, formId, contextId };
 
   const writes: FormEntityValueWrite[] = [];
@@ -458,7 +466,7 @@ export async function upsertManyFormEntityValues(
         entityType,
         fieldId: value.fieldId,
         formId,
-        newValue: value.newValue,
+        ...valueOf(value.id, value.newValue),
         timestamp,
         contextId,
         version,
@@ -467,7 +475,7 @@ export async function upsertManyFormEntityValues(
         tx,
         {
           formEntityValueId: value.formEntityValueId,
-          newValue: value.newValue,
+          ...valueOf(value.formEntityValueId, value.newValue),
           updatedAt: timestamp,
           expectedValueUpdatedAt: value.expectedValueUpdatedAt,
         },
@@ -486,9 +494,9 @@ export async function upsertManyFormEntityValues(
   return writes;
 }
 
-// Dual write: clients that still read actualFieldValue keep seeing current values.
-const legacyJsonValue = (value: unknown): FormFieldValue => {
-  if (value === null || value === undefined) return null;
+// Dual write: clients that still read actualFieldValue keep seeing current values. Text gets no second copy.
+const legacyJsonValue = (fieldType: FormFieldType, value: unknown): FormFieldValue => {
+  if (fieldType === FormFieldType.STRING || value === null || value === undefined) return null;
   if (typeof value === 'string' || Array.isArray(value)) return value as FormFieldValue;
   return String(value);
 };
@@ -499,13 +507,13 @@ const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, f
   } else if (text) {
     if (fieldType !== FormFieldType.STRING) throw new Error('Only a STRING field is saved with textValue');
     const { columns, items } = toTypedFormEntityValue(FormFieldType.STRING, null);
-    // No dual write: the text can't be read here, and a copy an older write left must not stay.
+    // A copy an older write left must not stay.
     return { fields: { ...columns, ...text, actualFieldValue: null }, items };
   }
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   assertFormEntityValueFitsType(fieldType, value, typed);
   const textHash = typed.textHashInput === null ? null : formEntityValueTextHash(typed.textHashInput);
-  return { fields: { ...typed.columns, textHash, actualFieldValue: legacyJsonValue(value) }, items: typed.items };
+  return { fields: { ...typed.columns, textHash, actualFieldValue: legacyJsonValue(fieldType, value) }, items: typed.items };
 };
 
 // Makes the value's form_entity_value_items rows exactly `items`. Item ids are derived, so

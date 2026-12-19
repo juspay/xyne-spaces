@@ -283,7 +283,8 @@ model Organization {
   skills              Skill[]
   subagentDefinitions SubagentDefinition[]
   surfaceTenantLinks  SurfaceTenantLink[]
-  llmEndpoints        LlmEndpoint[]
+  customConnectors    CustomConnector[]
+  sandboxRepoConfigs  SandboxRepoConfig[]
 
   @@map("organizations")
 }
@@ -510,6 +511,10 @@ model OrgMember {
   orgId     String
   userId    String
   role      OrgRole   @default(MEMBER)
+  /// May run all of the org's agents (edit, review requests, jobs, metrics, shared model
+  /// credentials), without being an org admin. Set only by an org admin (middleware/agent-acl.ts
+  /// isAgentAdmin). Org admins are agent admins anyway.
+  agentAdmin Boolean  @default(false)
   invitedBy String?
   joinedAt  DateTime  @default(now())
   leftAt    DateTime?
@@ -806,12 +811,12 @@ model AgentChainWorkflow {
 /// "Push to global" approval queue. A workflow owner requests that their
 /// workflow be made available to ALL users; an admin reviews in the dashboard
 /// and approves (sets workflow.global=true and rewires its bindings to
-/// userId="*") or rejects. Mirrors the McpConnectorEditRequest flow.
+/// userId="*") or rejects. (Connector definitions are reviewed per org: CustomConnector.)
 model WorkflowGlobalRequest {
   id                String             @id @default(cuid())
   workflowId        String
   workflow          AgentChainWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
-  /// User who requested promotion. Plain id (no FK), mirroring edit-requests.
+  /// User who requested promotion. Plain id (no FK).
   requestedByUserId String
   /// "pending" | "approved" | "rejected" | "cancelled"
   status            String             @default("pending")
@@ -1047,31 +1052,6 @@ model AgentProviderCredentials {
   @@index([createdByUserId])
   @@index([sharedCredentialId])
   @@map("agent_provider_credentials")
-}
-
-/// An LLM endpoint (a provider credential's custom base URL, by origin) an org admin
-/// approved for their org. A credential whose base URL is not the provider's own and
-/// not approved in its org is never used for a run, and its key is never sent there
-/// (lib/llm-endpoints.ts).
-model LlmEndpoint {
-  id                String       @id @default(cuid())
-  orgId             String
-  org               Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  /// scheme://host[:port], lowercase
-  origin            String
-  /// "pending" | "approved" | "rejected"
-  status            String       @default("pending")
-  requestedByUserId String
-  requestedAt       DateTime     @default(now())
-  reviewedByUserId  String?
-  reviewedAt        DateTime?
-  reviewNote        String?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
-
-  @@unique([orgId, origin])
-  @@index([orgId, status])
-  @@map("llm_endpoints")
 }
 
 /// Org-level named provider credential (e.g. "Team Codex") stored ONCE and
@@ -2060,13 +2040,6 @@ model McpServer {
   description          String?
   enabled              Boolean                   @default(true)
   transport            String                    @default("stdio")
-  credentialSchema     Json?
-  credentialForm       Json?
-  launchConfigTemplate Json?
-  httpConfigTemplate   Json?
-  healthcheckSpec      Json?
-  writeToolPolicy      Json?
-  connectorMeta        Json?
   /// Explicitly marks if this connector requires an OAuth browser flow.
   isOauth              Boolean                   @default(false)
   /// Whether this server type can fall back to admin-managed global
@@ -2087,7 +2060,8 @@ model McpServer {
   connections          UserMcpConnection[]
   agentConnections     AgentMcpConnection[]
   globalCredentials    GlobalMcpCredentials[]
-  editRequests         McpConnectorEditRequest[]
+  /// Set only for a custom HTTP connector: its definition and org. A built-in has none (code).
+  custom               CustomConnector?
   subagentConnections  SubagentMcpConnection[]
 
   @@unique([type])
@@ -2096,55 +2070,6 @@ model McpServer {
   @@map("mcp_servers")
 }
 
-/// Pending edit to a `scope=global` McpServer row. Direct edits to global
-/// connectors are forbidden — instead an edit-request is created and a
-/// CLAW_ADMIN reviews/approves before the change touches the live row.
-///
-/// Why: the ppi-grafana-v2 incident on 2026-05-22 (env wiped to `{}` via
-/// a single non-audited save) broke every Twin call for hours. With this
-/// queue, the proposed change sits visible in the admin panel; no live
-/// connector ships with an un-reviewed mutation.
-///
-/// Lifecycle:
-///   pending  → admin approve  → fields copied onto McpServer, row marked approved
-///   pending  → admin reject   → discarded with note
-///   pending  → owner cancel   → discarded by proposer
-/// At most one `pending` request per (mcpServerId) — a new submission while
-/// one is open replaces the previous (the prior row's status flips to
-/// `superseded` so the audit trail is preserved).
-model McpConnectorEditRequest {
-  id          String    @id @default(cuid())
-  mcpServerId String
-  mcpServer   McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
-
-  /// User who proposed the change. Captured via x-user-id at submission time.
-  proposedByUserId String
-  proposedAt       DateTime @default(now())
-
-  /// Full proposed snapshot of the editable McpServer fields. Stored as a
-  /// single JSON blob so adding a new mutable field on McpServer doesn't
-  /// require this model's schema to evolve.
-  /// Shape: { name?, url?, description?, transport?, credentialForm?,
-  ///          credentialSchema?, launchConfigTemplate?, httpConfigTemplate?,
-  ///          healthcheckSpec?, writeToolPolicy?, connectorMeta? }
-  proposedFields Json
-
-  /// "pending" | "approved" | "rejected" | "superseded" | "cancelled"
-  status String @default("pending")
-
-  /// Set on approve/reject/supersede.
-  reviewedByUserId String?
-  reviewedAt       DateTime?
-  /// Admin's reject note OR system-generated note for supersede/cancel.
-  reviewNote       String?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([mcpServerId, status])
-  @@index([status, createdAt])
-  @@map("mcp_connector_edit_requests")
-}
 
 /// Admin-managed global credentials per MCP server. At call time, user-level
 /// credentials take precedence; this row is the fallback when a user hasn't
@@ -2991,42 +2916,39 @@ model GatewayServiceRequest {
   @@map("gateway_service_requests")
 }
 
-// Error-pipeline bucket taxonomy + routing rules (Grafana → Claw auto-fix).
-// The classifier in xyne-claw fetches these at runtime: marker regexes give
-// the deterministic fast-path, descriptions feed the LLM fallback's prompt,
-// mode gates the future runner. Editable without a deploy (admin UI/API).
-// mode is a plain string (auto | review | drop) — no Postgres enum, per the
-// enum→text convention.
-model ErrorBucket {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  description String   @default("") // one-liner for the LLM prompt
-  keywords    String[] @default([]) // literal phrases (auto-escaped, case-insensitive) — the friendly editor
-  markers     String   @default("") // advanced: raw regex, unioned with keywords. Escape hatch for power patterns.
-  matchOrder  Int      @default(20) // pattern-check order, ascending (1 = tried first; default bucket = 25). NOT urgency.
-  enabled     Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  @@index([enabled, matchOrder])
-  @@map("error_buckets")
-}
-
-// workspace-check:ignore — platform-wide sandbox infra config managed by CLAW_ADMIN, not tenant data
+// One org's sandbox profile: its override of a built-in (key of a built-in, no workspace) or a workspace's own.
 model SandboxRepoConfig {
-  id              String   @id @default(cuid())
-  key             String   @unique
+  id              String        @id @default(cuid())
+  // Null only on rows from before profiles were per org; those are never read.
+  orgId           String?
+  organization    Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  key             String
   config          Json
-  enabled         Boolean  @default(true)
+  enabled         Boolean       @default(true)
   // Spaces workspace that owns it. Null: shows nowhere until assigned, unless the key overrides a built-in.
   workspaceId     String?
   createdByUserId String?
   updatedByUserId String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([orgId, key])
+  @@index([orgId])
+  @@index([workspaceId])
+  @@map("sandbox_repo_configs")
+}
+
+/// Xyne Colleague's prompts (one row, id "default"), edited by claw admins. A null prompt means the worker's built-in one.
+// workspace-check:ignore — intentionally global: one platform-wide row for the Xyne Colleague worker, edited only by CLAW_ADMIN; holds prompt text, no tenant data.
+model XyneColleagueConfig {
+  id              String   @id @default("default")
+  voicePrompt     String? // the voice model's persona (the realtime session's instructions); the worker appends today's date and the call so far
+  routerPrompt    String? // the router's prompt; the worker appends the live state (work in hand, recent talk)
+  updatedByUserId String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  @@index([workspaceId])
-  @@map("sandbox_repo_configs")
+  @@map("xyne_colleague_configs")
 }
 
 model EntityTypeDefinition {
@@ -3788,4 +3710,32 @@ model LlmModelPrice {
 
   @@unique([provider, model, serviceTier, effectiveFrom])
   @@map("llm_model_prices")
+}
+
+/// A custom HTTP connector: one org's own, added without a code change. Listed, approved and used
+/// only in `orgId`. It runs only while `status` is "approved" (by an admin of that org); any edit
+/// puts it back to "pending". Built-in connectors have no row here: their definition is code.
+model CustomConnector {
+  mcpServerId        String       @id
+  mcpServer          McpServer    @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
+  orgId              String
+  org                Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /// Who added it.
+  ownerUserId        String
+  /// { url, headers?, fallbackUrl? } with {{credential}} placeholders.
+  httpConfigTemplate Json
+  /// The credentials form: { fields: [{ name, label, type, required? }] }.
+  credentialForm     Json?
+  healthcheckSpec    Json?
+  writeToolPolicy    Json?
+  /// "pending" | "approved" | "rejected"
+  status             String       @default("pending")
+  reviewedByUserId   String?
+  reviewedAt         DateTime?
+  reviewNote         String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([orgId, status])
+  @@map("custom_connectors")
 }

@@ -26,7 +26,7 @@ import type {
 } from '../types';
 import { isEligibleMessage, buildMessageNudgeContext, nudgeText, readNudgeMessageText } from './helpers';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { sealedJson, shaped } from '@/services/llm/sealedPrompt';
+import { unreadableJson, shaped } from '@/services/llm/unreadablePrompt';
 import { UnreadableString } from '@xyne/spec';
 
 const prisma = DatabaseClient.getInstance();
@@ -108,7 +108,7 @@ function createSearchTicketsTool(): Tool<SearchTicketsArgs, NudgeToolContext> {
         }
 
         // Ticket titles in search results are sealed: the JSON is built by a compose.
-        return await sealedJson(tickets, { workspaceId: context.workspaceId, indent: 2 });
+        return await unreadableJson(tickets, { workspaceId: context.workspaceId, indent: 2 });
       } catch (error) {
         logger.warn('[FIND_RELATED_TICKET] search_tickets tool error', {
           error: error instanceof Error ? error.message : String(error),
@@ -197,7 +197,7 @@ async function runRelatedTicketAgent(
   // Message bodies are sealed: the event no longer carries the text, so it is re-read by id,
   // and the input is built as JSON by a compose (HTML stripped there), one sealed value.
   const current = await readNudgeMessageText(context.message.messageId);
-  const userInput = await sealedJson(
+  const userInput = await unreadableJson(
     {
       message: {
         id: context.message.messageId,

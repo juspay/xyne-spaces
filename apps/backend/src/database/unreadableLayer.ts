@@ -1,5 +1,5 @@
 /**
- * The database boundary for sealed columns (SEALED_COLUMNS), as unreadableTransaction is for Zero
+ * The database boundary for sealed columns (UNREADABLE_PRISMA_COLUMNS), as unreadableTransaction is for Zero
  * mutators. Two parts, both driven by the list, both installed on the base client in client.ts
  * before anything else, so every client made from it (the extended `db`, the ACL layer's
  * transaction clients, the read replica) has them:
@@ -22,7 +22,7 @@ import { UnreadableString } from '@xyne/spec';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { openForPrismaWrite } from '@xyne/spec';
 import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
-import { SEALED_COLUMNS, SEALED_ON_ROW, type SealedColumn, type SealedModel, boxableColumnsOf } from './sealedColumns';
+import { UNREADABLE_PRISMA_COLUMNS, type UnreadablePrismaColumn, type UnreadablePrismaModel, boxableColumnsOf } from './unreadablePrismaColumns';
 
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
 
@@ -30,19 +30,9 @@ type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']
 type Sealed<V> = UnreadableString | Extract<V, null>;
 
 /** The result extension, typed per model so the client's read types change with it. */
-type OnRowHooks = {
-  [M in keyof typeof SEALED_ON_ROW as Uncapitalize<M>]: {
-    [C in (typeof SEALED_ON_ROW)[M]['column']]: {
-      needs: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: true };
-      compute: (row: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: Scalars<M>[K & keyof Scalars<M>] }) =>
-        Scalars<M>[C & keyof Scalars<M>] | UnreadableString;
-    };
-  };
-};
-
-type ReadHooks = OnRowHooks & {
-  [M in SealedModel as Uncapitalize<M>]: {
-    [C in SealedColumn<M>]: {
+type ReadHooks = {
+  [M in UnreadablePrismaModel as Uncapitalize<M>]: {
+    [C in UnreadablePrismaColumn<M>]: {
       needs: { [K in C]: true };
       compute: (row: { [K in C]: Scalars<M>[K & keyof Scalars<M>] }) => Sealed<Scalars<M>[C & keyof Scalars<M>]>;
     };
@@ -64,27 +54,13 @@ function seal(value: string | UnreadableString | null, model: string, column: st
 
 function readHooks(): ReadHooks {
   const hooks: Record<string, Record<string, unknown>> = {};
-  for (const [model, columns] of Object.entries(SEALED_COLUMNS)) {
+  for (const [model, columns] of Object.entries(UNREADABLE_PRISMA_COLUMNS)) {
     hooks[model.charAt(0).toLowerCase() + model.slice(1)] = Object.fromEntries(
       columns.map((column: string) => [
         column,
         { needs: { [column]: true }, compute: (row: Record<string, string | null>) => seal(row[column], model, column) },
       ]),
     );
-  }
-  for (const [model, { column, when }] of Object.entries(SEALED_ON_ROW)) {
-    const key = model.charAt(0).toLowerCase() + model.slice(1);
-    hooks[key] = {
-      ...hooks[key],
-      [column]: {
-        needs: { [column]: true, ...Object.fromEntries(Object.keys(when).map((field) => [field, true])) },
-        compute: (row: Record<string, unknown>) => {
-          const sealedRow = Object.entries(when).every(([field, value]) => row[field] === value);
-          const stored = row[column];
-          return sealedRow && typeof stored === 'string' ? seal(stored, model, column) : stored;
-        },
-      },
-    };
   }
   return hooks as unknown as ReadHooks;
 }

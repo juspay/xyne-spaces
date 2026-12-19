@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_CLAW_AGENT_SLUG } from '@xyne/shared';
 import type { DesignSelectionPayload } from '../../components/AIScreen/Workspace/design/designStudioContext';
 import type { PageSelectionPayload } from '../../components/AIScreen/Workspace/pageSelectionContext';
 import type { ApprovedActionPayload } from '../../components/Chat/XyneAISidebar/utils/XyneAITypes';
@@ -276,10 +277,15 @@ async function executeStream(
     // Required: a browser without an approved device can't start a run. The turn then fails
     // with the card that approves it (ClawDeviceApproval). It signs the query exactly as sent:
     // Spaces and claw-auth pass it on unchanged as the run's task.
+    // The agent the run is for: the one this chat names, or the default the Spaces API gives a
+    // chat that names none (the same constant).
+    // What is attached is signed too: the data plane scopes the run's Spaces calls to it.
     const deviceHeader = await runSignatureHeaders(
       sessionId,
+      requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG,
       requestBody.query,
       transitKeyHeader['x-claw-transit-key'],
+      requestBody.attachedContext,
     ).catch(() => {
       throw new Error(CLAW_DEVICE_REQUIRED);
     });

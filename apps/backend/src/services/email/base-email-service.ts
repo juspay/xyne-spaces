@@ -1,6 +1,6 @@
 import { invitationEmailHtml, invitationEmailText } from './templates/invitation';
 import { config } from '../../config/env';
-import type { MailAttachmentContent, MailText } from './sealedMail';
+import type { MailAttachmentContent, MailText } from './unreadableMail';
 
 export interface EmailResult {
   success: boolean;

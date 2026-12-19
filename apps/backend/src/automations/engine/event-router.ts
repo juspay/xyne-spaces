@@ -138,9 +138,10 @@ class EventRouter {
           string,
           unknown
         >;
-        const projected = triggerImpl?.projectPayload?.(
+        const projected = await triggerImpl?.projectPayload?.(
           triggerConfig,
           payload as unknown as Record<string, unknown>,
+          workspaceId,
         );
         // null means the trigger doesn't want this event for this automation —
         // skip before an execution row or queue job exists.

@@ -23,8 +23,8 @@ import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
 import type { CmdkAnswerContext } from '@/services/cmdkAnswer/context';
-import { externalBody, isEgressGatewayOn, sendExternal, type SealedText } from '@/services/encryption/egress';
-import { holdsSealed, sealedTextValue } from '@/services/llm/sealedPrompt';
+import { externalBody, isEgressGatewayOn, sendExternal, type UnreadableText } from '@/services/encryption/egress';
+import { holdsUnreadable, unreadableTextValue } from '@/services/llm/unreadablePrompt';
 
 // A brief run streams nothing while the model composes; undici's default 300s
 // bodyTimeout would sever this pipe mid-run. The AbortSignal below stays the
@@ -120,7 +120,7 @@ export interface ClawRunRequest {
   // each run instead of accumulating in the conversation history.
   // Plain, or with sealed parts (SDLC linked context, a selected artifact's title)
   // kept apart until the run is sent.
-  dashboardContext?: string | SealedText;
+  dashboardContext?: string | UnreadableText;
   // Branching: the dashboard already composes JAF/v1 calls with these names;
   // we forward them through to claw-auth's /run/stream which understands the
   // same tree model. `parentMessageId` is the v1-shared name — see the
@@ -333,7 +333,7 @@ export interface S2SRunAgentRequest {
   sessionId?: string;
   agentSlug: string;
   /** The task; sealed parts (message bodies, a ticket's text) stay apart until the run is sent. */
-  task: string | SealedText;
+  task: string | UnreadableText;
   userId: string;
   userName: string;
   userEmail: string;
@@ -580,8 +580,8 @@ function normalizeAttachmentsForRun(
 // context" block into `context` (see agentChatContextService.buildAttachedContextPayload).
 // Routing them through additionalInstructions instead would bury them under a
 // "## Additional Instructions" heading and duplicate that block.
-function buildAdditionalInstructions(req: ClawRunRequest): SealedText | undefined {
-  const parts: (string | SealedText)[] = [];
+function buildAdditionalInstructions(req: ClawRunRequest): UnreadableText | undefined {
+  const parts: (string | UnreadableText)[] = [];
 
   if (req.approvedAction) {
     parts.push(approvedActionInstructions(req.approvedAction));
@@ -628,11 +628,11 @@ function buildAdditionalInstructions(req: ClawRunRequest): SealedText | undefine
  * A run's text field as one JSON value: plain text when it holds no sealed part, else one box
  * (joinText compose), since the egress gateway opens only whole values.
  */
-async function runTextValue(text: string | SealedText, workspaceId: string | undefined, field: string) {
+async function runTextValue(text: string | UnreadableText, workspaceId: string | undefined, field: string) {
   if (typeof text === 'string') return text;
-  if (!holdsSealed(text)) return text.join('');
+  if (!holdsUnreadable(text)) return text.join('');
   if (!workspaceId) throw new Error(`[ClawAgentService] ${field} holds sealed text but the run names no workspace`);
-  return sealedTextValue(text, { workspaceId });
+  return unreadableTextValue(text, { workspaceId });
 }
 
 /** Forwarded from the browser to claw-auth: its transit key, and its device's signature approving the run. */
@@ -675,7 +675,8 @@ const ClawCitationTokens = z.object({ citationTokens: z.array(z.string()) });
  * un-persisted because the `done` callback never reaches us.
  */
 export async function runClawAgentStream(
-  req: { headers?: { cookie?: string } & Record<string, string | string[] | undefined>; user?: { id: string; workspaceId: string; memberId: string } },
+  // `user` is required: without it no Claw user token goes, and the run's Spaces tools call as the agent.
+  req: { headers?: { cookie?: string } & Record<string, string | string[] | undefined>; user: { id: string; workspaceId: string; memberId: string } },
   res: Response,
   request: ClawRunRequest,
   opts: {
@@ -2782,8 +2783,10 @@ export async function forkClawConversation(params: {
   targetConversationId: string;
   userId: string;
   spacesWorkspaceId?: string;
+  /** The user's Claw device asking for this fork; Claw copies the history only with it. */
+  deviceSignature?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  const { agentSlug, sourceConversationId, targetConversationId, userId, spacesWorkspaceId } =
+  const { agentSlug, sourceConversationId, targetConversationId, userId, spacesWorkspaceId, deviceSignature } =
     params;
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/${encodeURIComponent(sourceConversationId)}/fork`;
   let res: globalThis.Response;
@@ -2795,7 +2798,7 @@ export async function forkClawConversation(params: {
         ...extractUserIdHeader(userId, spacesWorkspaceId),
         ...clawServiceHeaders('POST', url),
       },
-      body: JSON.stringify({ targetConversationId }),
+      body: JSON.stringify({ targetConversationId, deviceSignature }),
       signal: AbortSignal.timeout(30_000),
     });
   } catch (err) {

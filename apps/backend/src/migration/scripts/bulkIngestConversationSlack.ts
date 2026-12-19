@@ -29,7 +29,7 @@ export {};
 // import { buildInitialMessageMd, serializeRepliesMd, serializeParentMessageMd, type InitialMessageSummary } from '@xyne/shared';
 // import { parentMessageMdTemplate } from '@xyne/spec';
 // import { type UnreadableString } from '@xyne/spec';
-// import { composeSafe } from '@/services/encryption/sealedBuilder';
+// import { composeSafe } from '@/services/encryption/unreadableBuilder';
 // import { createId } from '@paralleldrive/cuid2';
 // import { replaceCustomEmojiShortcodesWithImg } from '@/utils/customEmojiUtils';
 // import { isSupportedMimeType } from '@/services/fileProcessor';

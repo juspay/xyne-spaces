@@ -1,13 +1,21 @@
+import type { UnreadableString } from '@xyne/spec';
 import type { ExternalSource } from '@prisma/client';
 import type { NormalizedData } from './types';
 
 export interface InteractionReplyContext {
   source: ExternalSource;
   externalThreadId: string;
-  subject: string;
-  body: string;
+  /** Plain, or an UnreadableString (an automation reply using an email's text): Google Play and App Store only. */
+  body: string | UnreadableString;
   userId: string;
   authorName: string;
+}
+
+/** The workspace of the reply's source: the keys an UnreadableString body is under. */
+export function sourceWorkspaceId(context: InteractionReplyContext): string {
+  const workspaceId = (context.source as { workspaceId?: string | null }).workspaceId;
+  if (!workspaceId) throw new Error('The reply source has no workspace');
+  return workspaceId;
 }
 
 export class InteractionReplyValidationError extends Error {

@@ -151,6 +151,16 @@ export function hasText(value: string | UnreadableString | null | undefined): bo
   return !!value;
 }
 
+/**
+ * Whether an `unreadableJson()` value carries anything: not absent, not `""`, `[]` or `{}`. Reads
+ * only that, never the content. Sealed (ciphertext), it counts as carrying something.
+ */
+export function hasJsonContent(value: UnreadableString | null | undefined): boolean {
+  if (!(value instanceof UnreadableString)) return false;
+  const stored = values.get(value) ?? '';
+  return stored !== '' && stored !== '[]' && stored !== '{}';
+}
+
 const unreadableSchemas = new WeakSet<object>();
 
 /**
@@ -160,6 +170,38 @@ const unreadableSchemas = new WeakSet<object>();
  */
 export function unreadableString(schema: z.ZodType<string, string> = z.string()) {
   const marked = schema.transform((value) => UnreadableString.make(value));
+  unreadableSchemas.add(marked);
+  return marked;
+}
+
+const CIPHERTEXT = /^ENC:v\d+\|/;
+
+/**
+ * Marks a structured contract field (an array or object) as unreadable as a whole: the client
+ * sends it as one encrypted JSON string, and the handler gets that JSON text as an
+ * `UnreadableString`, to hand to compose and to read only through facts. Sent as the value
+ * itself (no client encryption) or as JSON text (a form-encoded body), it is validated as
+ * `schema` first. Chain `.optional()` / `.nullable()` after it.
+ */
+export function unreadableJson<T extends z.ZodType>(schema: T) {
+  const marked = z.union([z.string(), schema]).transform((value, ctx) => {
+    if (typeof value === 'string' && CIPHERTEXT.test(value)) return UnreadableString.make(value);
+    let parsed: unknown = value;
+    if (typeof value === 'string') {
+      try {
+        parsed = JSON.parse(value);
+      } catch {
+        ctx.addIssue({ code: 'custom', message: 'must be JSON' });
+        return z.NEVER;
+      }
+    }
+    const result = schema.safeParse(parsed);
+    if (!result.success) {
+      for (const issue of result.error.issues) ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+      return z.NEVER;
+    }
+    return UnreadableString.make(JSON.stringify(result.data));
+  });
   unreadableSchemas.add(marked);
   return marked;
 }

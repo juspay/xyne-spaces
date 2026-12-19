@@ -9,11 +9,13 @@ import { variableRef } from '../engine/variable-ref';
 import { TicketController } from '@/controllers/ticketController';
 import { logger } from '@/utils/logger';
 import { extractPlainTextFromHtml, sanitizeMessageContent } from '@/utils/contentUtils';
-import { generateTitle } from '@/services/agents/title-generator';
+// AI titles are switched off here (see execute). Through the egress gateway a generated title comes back
+// sealed, and Ticket.title is a plain column: turning them on again needs the title stored sealed.
+// import { generateTitle } from '@/services/agents/title-generator';
 
 const MAX_TITLE_LENGTH = 100;
-const MAX_TITLE_RETRIES = 3;
-const TITLE_RETRY_DELAY_MS = 500;
+// const MAX_TITLE_RETRIES = 3;
+// const TITLE_RETRY_DELAY_MS = 500;
 
 const CreateTicketConfigSchema = z.object({
   title: variableRef(
@@ -48,33 +50,33 @@ function truncateForTitle(text: string): string {
   return `${text.slice(0, MAX_TITLE_LENGTH - 3)}...`;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function generateTitleWithRetry(description: string, userId: string): Promise<string | null> {
-  for (let attempt = 1; attempt <= MAX_TITLE_RETRIES; attempt++) {
-    try {
-      const generated = await generateTitle(
-        { description, maxLength: MAX_TITLE_LENGTH },
-        { userId }
-      );
-      return generated.title;
-    } catch (error) {
-      if (attempt === MAX_TITLE_RETRIES) {
-        logger.warn('[CREATE_TICKET] Title generation failed, falling back to description', error);
-        return null;
-      }
-      logger.warn(
-        `[CREATE_TICKET] Title generation attempt ${attempt}/${MAX_TITLE_RETRIES} failed, retrying...`,
-        error
-      );
-      await delay(TITLE_RETRY_DELAY_MS);
-    }
-  }
-
-  return null;
-}
+// function delay(ms: number): Promise<void> {
+//   return new Promise((resolve) => setTimeout(resolve, ms));
+// }
+//
+// async function generateTitleWithRetry(description: string, userId: string): Promise<string | null> {
+//   for (let attempt = 1; attempt <= MAX_TITLE_RETRIES; attempt++) {
+//     try {
+//       const generated = await generateTitle(
+//         { description, maxLength: MAX_TITLE_LENGTH },
+//         { userId }
+//       );
+//       return generated.title;
+//     } catch (error) {
+//       if (attempt === MAX_TITLE_RETRIES) {
+//         logger.warn('[CREATE_TICKET] Title generation failed, falling back to description', error);
+//         return null;
+//       }
+//       logger.warn(
+//         `[CREATE_TICKET] Title generation attempt ${attempt}/${MAX_TITLE_RETRIES} failed, retrying...`,
+//         error
+//       );
+//       await delay(TITLE_RETRY_DELAY_MS);
+//     }
+//   }
+//
+//   return null;
+// }
 
 export class CreateTicketStep extends BaseActionStep<
   typeof CreateTicketConfigSchema,
@@ -115,9 +117,7 @@ export class CreateTicketStep extends BaseActionStep<
       // title =
       //   (await generateTitleWithRetry(plainDescription, createdBy)) ??
       //   truncateForTitle(plainDescription);
-      title =
-        ((false as boolean) ? await generateTitleWithRetry(plainDescription, createdBy) : null) ??
-        truncateForTitle(plainDescription);
+      title = truncateForTitle(plainDescription);
     }
 
     const reqBody: Record<string, unknown> = {

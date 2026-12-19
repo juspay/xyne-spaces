@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { closeLostRuns, getAgentRunDetail, type AgentRunDetail, type RunSource } from "../../../lib/api";
+import { RUN_TEXT_HIDDEN } from "../../../lib/types";
 import { ToolInvocationList } from "../../../components/ToolInvocationList";
 import { Dialog } from "../ui/Dialog";
 import { useSnackbar } from "../ui/Snackbar";
@@ -204,7 +205,7 @@ export function RunDetailDialog({
               {run.parentSessionId && <Field label="Called by run" value={run.parentSessionId} mono />}
             </div>
 
-            <Block title="Task">{run.task}</Block>
+            <Block title="Task">{run.task ?? RUN_TEXT_HIDDEN}</Block>
 
             <div className="flex flex-col gap-1.5">
               <span className="text-[13px] font-semibold text-xyne-fg-primary">Tool calls ({invocations.length})</span>
@@ -226,7 +227,7 @@ export function RunDetailDialog({
                       <StatusPill status={c.status} />
                       <span className="font-medium text-xyne-fg-primary">{c.agentSlug}</span>
                       <span className="text-xyne-fg-tertiary">{fmtMs(c.durationMs)}</span>
-                      <span className="min-w-0 flex-1 truncate text-xyne-fg-secondary">{c.task}</span>
+                      <span className="min-w-0 flex-1 truncate text-xyne-fg-secondary">{c.task ?? RUN_TEXT_HIDDEN}</span>
                     </div>
                   ))}
                 </div>

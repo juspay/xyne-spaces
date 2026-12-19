@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { authorCanSeeChannel } from '../util/author-access';
 import { z } from 'zod';
 import { MessageType, UserType } from '@xyne/shared';
@@ -40,6 +41,7 @@ export class ReplyOnMessageStep extends BaseActionStep<
   ReplyOnMessageOutput
 > {
   readonly type = 'REPLY_ON_MESSAGE';
+  override readonly unreadableTextFields = ['content'] as const;
   readonly configSchema = ReplyOnMessageConfigSchema;
   readonly outputSchema = ReplyOnMessageOutputSchema;
   readonly name = 'Reply on a message';
@@ -100,7 +102,8 @@ export class ReplyOnMessageStep extends BaseActionStep<
       result = await conversationService.addMessageToConversation({
         conversationId: config.conversationId as string,
         userId: senderId,
-        content: config.content as string,
+        // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
+        content: config.content as string | UnreadableString,
         msgType: isBot ? MessageType.BOT : MessageType.USER,
         isBot,
         metadata: { contentFormat: 'markdown' },

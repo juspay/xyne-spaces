@@ -5,7 +5,7 @@ import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose, ChannelType } from '@xyne/shared';
 import { UnreadableString, derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
-import { shaped } from '@/services/llm/sealedPrompt';
+import { shaped } from '@/services/llm/unreadablePrompt';
 
 export interface TicketDescriptionCleanerResult {
   description_clean: string;

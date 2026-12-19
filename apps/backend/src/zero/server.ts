@@ -29,7 +29,6 @@ import { VespaOperationType } from './vespa-injection/core/mapper';
 import { wrapTransactionWithACL } from './acl';
 import { createZeroAuditJobs, flushAuditTrail } from './audit';
 import type { AuditJobsAccumulator } from './audit';
-import { decryptQueryResult } from './encryption-interceptor';
 import { prepareEncryptedMutations, runEncryptedMutation, type MutationEncryptionContext } from './encryptedMutation';
 import { runWithMutatorName } from './zeroMetrics';
 import type { DerivedFacts } from '@xyne/spec';
@@ -672,7 +671,7 @@ export async function runCatalogQuery(
       executePostgresQuery(tx.dbTransaction, ast, format, schema, serverSchema),
     );
     conformToZeroShape(data, format as ZeroResultFormat);
-    return await decryptQueryResult(data, { queryName: name, ast });
+    return data;
   } catch (error) {
     throw new CatalogQueryError('execute', `Catalog query "${name}" failed.`, error);
   }

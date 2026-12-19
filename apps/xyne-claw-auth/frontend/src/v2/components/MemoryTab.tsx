@@ -66,7 +66,8 @@ interface PendingReview {
   id: string;
   agentSlug: string;
   hindsightMemoryId: string | null;
-  content: string;
+  /** Null (with curatorReasoning) on a session-ingest row for anyone but that session's person. */
+  content: string | null;
   category: string | null;
   subsystem: string | null;
   action: "create" | "update" | null;
@@ -1924,7 +1925,7 @@ function CandidateCard({
       <div className="mb-2">
         <div className="text-[10px] uppercase tracking-wide text-zinc-500 mb-1">Proposed memory</div>
         <pre className="whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900/40 p-2.5 text-xs text-zinc-200 font-sans leading-relaxed">
-          {candidate.content}
+          {candidate.content ?? "Only visible to the person whose session this is"}
         </pre>
       </div>
 

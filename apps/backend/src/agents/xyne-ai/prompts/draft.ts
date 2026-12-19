@@ -9,6 +9,7 @@
  * knows who it is drafting on behalf of and signs the reply accordingly.
  */
 
+import { unreadableText, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
 import type { UserInfo } from '../tools/types.js';
 
 /**
@@ -107,15 +108,16 @@ ${hasDeskSignature ? '<stop after the body; desk signature will be appended by c
 export function buildDraftEmailClawTask(params: {
   userInfo?: UserInfo;
   hasDeskSignature?: boolean;
-  emailSubject: string;
-  emailBody: string;
+  /** Plain incoming text, or a stored email's sealed subject / body (kept apart in the task). */
+  emailSubject: UnreadablePart;
+  emailBody: UnreadablePart;
   conversationId: string;
-}): string {
+}): UnreadableText {
   const { userInfo, hasDeskSignature = false, emailSubject, emailBody, conversationId } = params;
   const rawName = userInfo?.userName?.trim() || 'the support specialist';
   const name = titleCaseName(rawName);
 
-  return `Draft a customer support email reply on behalf of ${name}.
+  return unreadableText`Draft a customer support email reply on behalf of ${name}.
 
 Latest inbound email to reply to:
 Subject: ${emailSubject}
@@ -141,15 +143,15 @@ PS: You can use conversationId="${conversationId}" with your tools to read the p
 export function buildOpeningDraftEmailClawTask(params: {
   userInfo?: UserInfo;
   hasDeskSignature?: boolean;
-  ticketTitle: string;
-  ticketDescription: string;
+  ticketTitle: UnreadablePart;
+  ticketDescription: UnreadablePart;
   conversationId: string;
-}): string {
+}): UnreadableText {
   const { userInfo, hasDeskSignature = false, ticketTitle, ticketDescription, conversationId } = params;
   const rawName = userInfo?.userName?.trim() || 'the support specialist';
   const name = titleCaseName(rawName);
 
-  return `Draft the FIRST customer email on a support ticket, on behalf of ${name}.
+  return unreadableText`Draft the FIRST customer email on a support ticket, on behalf of ${name}.
 
 Nobody has written to the customer yet — this email opens the correspondence, so do not write it as a reply and do not refer to "your email" or "your message".
 

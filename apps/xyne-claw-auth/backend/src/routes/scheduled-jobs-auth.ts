@@ -7,18 +7,19 @@
  *
  * Two caller shapes are supported:
  *   1. Browser session — identified via `getRequesterId` (x-user-id). Owner or
- *      claw-admin may act.
- *   2. S2S tool call — no browser session. The trusted runtime must pass
- *      `userId` + `agentSlug` from execution context; the action is clamped to
- *      the same owner+agent. When the runtime additionally passes
+ *      an agent admin of the job's org may act; with `ownerOnly` (editing the
+ *      job's content or resuming it, both of which make it run as the owner)
+ *      only the owner may.
+ *   2. A running agent's tool — the run's token made its user the requester and
+ *      set req.session (requireAgentRun, scheduled-jobs.ts). It may act only on
+ *      its own user's jobs of its own agent; when the runtime passes
  *      `currentScheduledJobId` (the schedule that triggered the current turn),
- *      the action is further clamped to *that* job, so a model cannot target a
- *      sibling schedule of the same owner+agent by supplying an arbitrary
- *      `:id` in the URL.
+ *      only on that job, so a model cannot target a sibling schedule by
+ *      supplying an arbitrary `:id` in the URL.
  */
 
 import type { Request } from "express";
-import { getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 
 export type ScheduledJobControlAuthResult =
@@ -27,34 +28,28 @@ export type ScheduledJobControlAuthResult =
 
 export async function assertCanControlScheduledJob(
   req: Request,
-  row: { id: string; userId: string; agentSlug: string },
+  row: { id: string; userId: string; agentSlug: string; orgId: string },
+  opts: { ownerOnly?: boolean } = {},
 ): Promise<ScheduledJobControlAuthResult> {
   const requesterId = getRequesterId(req);
-  if (requesterId) {
+  if (!requesterId) return { ok: false, status: 401, error: "Authentication required" };
+  if (!req.session) {
     // The job row may be keyed by either verified id form of the owner
     // (canonical Claw id or the workspace's raw Spaces id) — match both.
-    if (matchesAuthenticatedUserId(req, row.userId) || (await isClawAdmin(requesterId))) {
+    if (
+      matchesAuthenticatedUserId(req, row.userId) ||
+      (!opts.ownerOnly && (await isAgentAdmin(requesterId, row.orgId)))
+    ) {
       return { ok: true, actorUserId: requesterId };
     }
     return { ok: false, status: 404, error: "Not found" };
   }
 
-  // S2S tool calls do not carry a browser session. Require the runtime to pass
-  // the current user/agent from trusted execution context and clamp the action
-  // to that same owner+agent. This keeps a model-supplied arbitrary job id from
-  // cancelling another user's schedule.
-  const body = req.body as {
-    userId?: string;
-    agentSlug?: string;
-    currentScheduledJobId?: string;
-  };
-  const actorUserId = typeof body.userId === "string" ? body.userId.trim() : "";
-  const actorAgentSlug =
-    typeof body.agentSlug === "string" ? body.agentSlug.trim() : "";
-  if (!actorUserId || !actorAgentSlug) {
-    return { ok: false, status: 401, error: "Authentication required" };
-  }
-  if (row.userId !== actorUserId || row.agentSlug !== actorAgentSlug) {
+  // A running agent's tool: its own user's jobs of its own agent only, never an admin's reach.
+  if (
+    !matchesAuthenticatedUserId(req, row.userId) ||
+    row.agentSlug !== req.session.agentSlug
+  ) {
     return { ok: false, status: 404, error: "Not found" };
   }
 
@@ -65,6 +60,7 @@ export async function assertCanControlScheduledJob(
   // of the same owner+agent by passing an arbitrary :id in the URL. If the
   // runtime does not supply it (e.g. an interactive, non-scheduled agent run),
   // the owner+agent match above still applies.
+  const body = req.body as { currentScheduledJobId?: string };
   const currentScheduledJobId =
     typeof body.currentScheduledJobId === "string"
       ? body.currentScheduledJobId.trim()
@@ -76,5 +72,5 @@ export async function assertCanControlScheduledJob(
       error: "A scheduled run may only control its own job",
     };
   }
-  return { ok: true, actorUserId };
+  return { ok: true, actorUserId: requesterId };
 }

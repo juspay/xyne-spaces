@@ -229,6 +229,9 @@ const ticketEmailAttachment = z.object({
   conversationId: z.string().nullable(),
 });
 
+/** A ticket's custom form data. Every field's value is text, whatever its type (lists joined by `, `), and sealed. */
+const customFormData = z.looseObject({ fields: z.array(z.looseObject({ value: unreadableString().nullable() })) });
+
 /** What updateFormField answers. */
 const formFieldUpdated = z.object({ success: z.literal(true), fieldName: z.string(), ticketId: z.string() });
 /** What disableEmailSend / enableEmailSend answer. */
@@ -313,6 +316,7 @@ export const ticket = route('/ticket', {
       xyneId: z.string(),
       conversationId: z.string(),
       messageId: z.string(),
+      assignedTo: z.string().nullable().optional(),
     }),
   },
   /** POST /apps/ticket/createEmailTicket (201): an email-desk ticket on behalf of an external sender. */
@@ -320,7 +324,12 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/createEmailTicket',
     body: createEmailTicketBody,
-    response: z.object({ ticketId: z.string().optional(), xyneId: z.string().optional(), conversationId: z.string().optional() }),
+    response: z.object({
+      ticketId: z.string().optional(),
+      xyneId: z.string().optional(),
+      conversationId: z.string().optional(),
+      assignedTo: z.string().nullable().optional(),
+    }),
   },
   /**
    * POST /apps/ticket/appDeskInbound: a message from an app desk, JSON or multipart (`files`). A new
@@ -335,6 +344,7 @@ export const ticket = route('/ticket', {
       xyneId: z.string().optional(),
       conversationId: z.string().optional(),
       isNew: z.boolean(),
+      assignedTo: z.string().nullable().optional(),
       validationErrors: z.array(z.object({ error: z.string(), code: z.string() })).optional(),
     }),
   },
@@ -372,7 +382,7 @@ export const ticket = route('/ticket', {
     path: '/list/search',
     body: ticketSearchBody,
     response: z.object({
-      items: z.array(z.record(z.string(), z.unknown())),
+      items: z.array(z.looseObject({ customFormData: customFormData.nullish() })),
       nextCursor: z.string().optional(),
       hasMore: z.boolean(),
     }),
@@ -395,8 +405,9 @@ export const ticket = route('/ticket', {
         z.object({
           id: z.string(),
           type: z.string(),
-          subject: z.string(),
-          body: z.string(),
+          /** Sealed (Email.subject / Email.body): converted to the caller's key. */
+          subject: unreadableString(),
+          body: unreadableString(),
           to: z.array(z.string()),
           from: z.string(),
           cc: z.array(z.string()),
@@ -427,6 +438,7 @@ export const ticket = route('/ticket', {
     query: z.object({ historyLimit: z.string().optional() }),
     response: z.looseObject({
       description: unreadableString().nullable(),
+      customFormData: customFormData.nullish(),
       history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })),
     }),
   },
