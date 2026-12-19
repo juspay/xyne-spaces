@@ -12,7 +12,6 @@ interface EncryptionKeys {
   data: Buffer;
   actionSigning: Buffer;
   sessionSigning: Buffer;
-  oauthStateSigning: Buffer;
   legacySessionSigning: Buffer;
 }
 
@@ -38,7 +37,6 @@ export function encryptionKeys(): EncryptionKeys {
     data,
     actionSigning: derivePurposeKey(root, "action-approval/hmac-sha256/v1"),
     sessionSigning: derivePurposeKey(root, "session-token/hmac-sha256/v1"),
-    oauthStateSigning: derivePurposeKey(root, "oauth-state/hmac-sha256/v1"),
     legacySessionSigning: createHmac("sha256", root).update("xyne-claw-auth/session-token/v1").digest(),
   };
   return derived;
@@ -87,17 +85,11 @@ export const CONFIG = {
   get sessionSigningKey(): Buffer {
     return encryptionKeys().sessionSigning;
   },
-  get oauthStateSigningKey(): Buffer {
-    return encryptionKeys().oauthStateSigning;
-  },
   get legacyActionSigningKey(): Buffer {
     return encryptionKeys().root;
   },
   get legacySessionSigningKey(): Buffer {
     return encryptionKeys().legacySessionSigning;
-  },
-  get legacyOauthStateSigningKey(): Buffer {
-    return encryptionKeys().root;
   },
   xyneClawUrl: process.env["XYNE_CLAW_URL"] ?? "http://localhost:3002",
   // Public base URL of the claw SPA, used for post-OAuth browser redirects.

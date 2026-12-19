@@ -149,6 +149,19 @@ const electronAPI = {
     ipcRenderer.on('navigate-to', listener);
     return () => ipcRenderer.removeListener('navigate-to', listener);
   },
+  deepLinkScheme: (): string | undefined => {
+    try {
+      const scheme: unknown = ipcRenderer.sendSync('get-deep-link-scheme');
+      return typeof scheme === 'string' ? scheme : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  onClawOAuthFinish: (callback: (handback: { id: string; proof: string }) => void) => {
+    const listener = (_event: unknown, handback: { id: string; proof: string }) => callback(handback);
+    ipcRenderer.on('claw-oauth-finish', listener);
+    return () => ipcRenderer.removeListener('claw-oauth-finish', listener);
+  },
   onBrowserNewTab: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('browser-new-tab', listener);

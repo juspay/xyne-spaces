@@ -3,11 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../config.js", () => ({
   CONFIG: {
     encryptionKey: Buffer.alloc(32),
-    oauthStateSigningKey: Buffer.alloc(32),
-    legacyOauthStateSigningKey: Buffer.alloc(32),
   },
 }));
 vi.mock("../db.js", () => ({ prisma: {} }));
+const redis = vi.hoisted(() => ({ set: vi.fn(async () => "OK") }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redis } }));
+vi.mock("./users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id }));
 // The token endpoints are stubbed hosts; the stub stands in for the network, so skip
 // safeFetch's DNS check and let it reach the stubbed global fetch.
 vi.mock("./safe-fetch.js", async (importOriginal) => ({
@@ -41,11 +42,13 @@ describe("createClassicOAuthProvider — exports", () => {
     expect(second.provider.serverType).toBe("m");
   });
 
-  it("builds the consent URL with the env client id and a signed state", async () => {
+  it("builds the consent URL with the env client id and a state kept server-side", async () => {
     const url = new URL(await first.provider.authorize!("u1"));
     expect(url.origin + url.pathname).toBe("https://a/authorize");
     expect(url.searchParams.get("client_id")).toBe("gid");
     expect(url.searchParams.get("response_type")).toBe("code");
-    expect(url.searchParams.get("state")).toBeTruthy();
+    const state = url.searchParams.get("state")!;
+    expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(redis.set).toHaveBeenCalledWith(`claw:oauth:state:${state}`, expect.stringContaining('"userId":"u1"'), "EX", 600);
   });
 });

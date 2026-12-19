@@ -11,15 +11,16 @@
  *
  * The token is the only credential on these routes, so it is unguessable,
  * scoped to one connector, and gone after 24 hours. It can only ever connect
- * an account TO the user it was minted for — the worst a forwarded link can do
- * is let someone else attach their own account to that user's Claw, which is
- * why it is sent only to that user's own chat.
+ * an account TO the user it was minted for, and the sign-in finishes only in a
+ * browser signed in to Spaces as that user (lib/oauth-state.ts): a forwarded
+ * link can't attach someone else's account to this user's Claw.
  */
 import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { CONFIG } from "../../config.js";
 import { prisma } from "../../db.js";
 import { errMsg } from "../../lib/errors.js";
+import { htmlPage } from "../../lib/html-page.js";
 import { createLogger } from "../../logger.js";
 import { oauthLimiter } from "../../middleware/rate-limiters.js";
 import { redisService } from "../../redis.js";
@@ -81,33 +82,13 @@ async function isConnected(userId: string, serverType: string): Promise<boolean>
   return !!row;
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
-}
-
-/** A page a phone browser shows for a second before the person goes back to
- *  the chat. Plain, no script, nothing it could leak. */
-function page(res: Response, status: number, title: string, body: string): void {
-  res
-    .status(status)
-    .type("html")
-    .set("Cache-Control", "no-store")
-    .set("X-Content-Type-Options", "nosniff")
-    .send(
-      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-        `<title>${escapeHtml(title)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.25rem;color:#111}` +
-        `h1{font-size:1.3rem;margin:0 0 .5rem}p{color:#555;margin:0}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}p{color:#aaa}}</style></head>` +
-        `<body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p></body></html>`,
-    );
-}
-
 export const connectRouter = Router({ mergeParams: true });
 
 connectRouter.get("/connect/:token", oauthLimiter, async (req: Request, res: Response) => {
   const token = typeof req.params["token"] === "string" ? req.params["token"] : "";
   const grant = await readGrant(token);
   if (!grant || grant.target.channel !== req.params["channel"]) {
-    page(res, 410, "This link has expired", "Ask again in the chat and you'll get a fresh one.");
+    htmlPage(res, 410, "This link has expired", "Ask again in the chat and you'll get a fresh one.");
     return;
   }
   const provider = getOAuthProvider(grant.serverType);
@@ -121,7 +102,7 @@ connectRouter.get("/connect/:token", oauthLimiter, async (req: Request, res: Res
     res.redirect(302, authUrl);
   } catch (err) {
     log.warn(`[connect] authorize failed type=${grant.serverType} user=${grant.userId}: ${errMsg(err)}`);
-    page(res, 502, `Couldn't start the ${grant.serverName} sign-in`, "Try the link again in a minute.");
+    htmlPage(res, 502, `Couldn't start the ${grant.serverName} sign-in`, "Try the link again in a minute.");
   }
 });
 
@@ -129,17 +110,17 @@ connectRouter.get("/connect/:token/done", async (req: Request, res: Response) =>
   const token = typeof req.params["token"] === "string" ? req.params["token"] : "";
   const grant = await readGrant(token);
   if (!grant || grant.target.channel !== req.params["channel"]) {
-    page(res, 410, "This link has expired", "If you finished signing in, you're all set. Head back to the chat.");
+    htmlPage(res, 410, "This link has expired", "If you finished signing in, you're all set. Head back to the chat.");
     return;
   }
   if (!(await isConnected(grant.userId, grant.serverType))) {
-    page(res, 200, "Sign-in didn't finish", `Tap the link in the chat to try ${grant.serverName} again.`);
+    htmlPage(res, 200, "Sign-in didn't finish", `Tap the link in the chat to try ${grant.serverName} again.`);
     return;
   }
   // Spend it before anything is sent, so a reload cannot announce twice or
   // start a second run.
   const claimed = await redisService.getConnection().del(grantKey(token)).catch(() => 0);
-  page(res, 200, `${grant.serverName} is connected`, "You can head back to the chat — I'll take it from here.");
+  htmlPage(res, 200, `${grant.serverName} is connected`, "You can head back to the chat — I'll take it from here.");
   if (!claimed) return;
   log.info(`[connect] connected type=${grant.serverType} user=${grant.userId}`);
   // What the person would otherwise have to come back and type.
