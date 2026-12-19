@@ -3,44 +3,43 @@
  * Human explanation of this file :
  *
  * parseGitScopeRequest    -> checks the runtime's request body: profile, claim name, namespace, template, end time
- * gitScopeSigningKey      -> claw-auth's git-scope private key from its settings (null if not set)
  * resolveGitScopeRunScope -> which org and workspace the run belongs to, from claw-auth's own records
- * decideGitScope          -> may this run have this profile? if yes, sign the profile's repos for that claim
+ * decideGitScope          -> may this run have this profile? if yes, the profile's repos for that claim (not
+ *                            signed here: the vault signs the claim's list, see below)
  *
- * Why this is required : claw-auth is the one place that knows which profiles a run may use and holds
- * the signing key. The runtime only says "profile X, for claim Y"; claw-auth decides and signs.
+ * Why this is required : claw-auth is the one place that knows which profiles a run may use. The runtime only
+ * says "profile X, for claim Y"; claw-auth decides. It no longer signs a claim's list: the vault signs it for that
+ * one claim (the data plane's sandbox/seal-for-claim), and the gateway reads it from the claim. claw-auth holds no
+ * signing key for git.
  *
  * Rule used : built-ins as the run's org has them, plus its own workspace's profiles.
  */
 /**
- * claw-auth as the git-scope signer: one signed repo list per sandbox claim
- * (format: xyne-claw-shared/git-scope). The runtime asks once, when it creates a
- * claim for a profile; the git-gateway verifies with this key's public half.
+ * claw-auth decides one repo list per sandbox claim (format: xyne-claw-shared/git-scope,
+ * checked as a signed one was). The runtime asks once, when it creates a claim for a
+ * profile, and has the vault sign the claim's list (through the data plane).
  *
- * Which profiles a run may have signed: built-ins as the run's org has them (its
- * edits and switched-off ones) plus the run's workspace's own (loadEffectiveRepoConfigs).
+ * Which profiles a run may have a list for: built-ins as the run's org has them (its
+ * edits and switched-off ones) plus the run's workspace's own (effectiveRepoConfigsFromRows).
  * The org and the workspace come from claw-auth's own records for the session token's
  * run and user, never from the request body.
  *
- * No memory: claw-auth keeps no record of what it signed, so it signs again for
+ * No memory: claw-auth keeps no record of what it answered, so it answers again for
  * any request that passes these rules (the same claim twice, or a claim the
- * runtime never creates). Every list it signs is still one the run could use.
+ * runtime never creates). Every list it gives is still one the run could use.
  */
-import { createPrivateKey, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
-  branchPrefix,
   GIT_SCOPE_MAX_LIFETIME_SECONDS,
   GitScopeError,
   isSharedSandboxProfileKey,
-  gitScopePushEntriesForProfile,
+  gitScopePayloadProblem,
+  gitScopeReposForProfile,
   isSameTemplateFamily,
-  signGitScope,
   templateRuleProblem,
   type GitScopeRepo,
   type RepoConfigMap,
 } from "xyne-claw-shared";
-import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { storedRunPrincipal } from "../acl/identity.js";
 import { currentPrincipal } from "../acl/principal.js";
@@ -81,33 +80,6 @@ export function parseGitScopeRequest(body: unknown, now: number): GitScopeParse 
     return { ok: false, error: `endTime must be at most ${GIT_SCOPE_MAX_LIFETIME_SECONDS / 3600} hours away` };
   }
   return { ok: true, request: parsed.data };
-}
-
-export interface GitScopeSigningKey {
-  privateKeyPem: string;
-  kid: string;
-}
-
-let keyCache: { pem: string; key: KeyObject | null } | null = null;
-
-/** The configured key when both it and its kid are set and it is an EC P-256 private key; else null. */
-export function gitScopeSigningKey(): GitScopeSigningKey | null {
-  const pem = CONFIG.clawGitScopePrivateKey ?? "";
-  const kid = CONFIG.clawGitScopeKeyId ?? "";
-  // both settings must be set (CLAW_GIT_SCOPE_PRIVATE_KEY, CLAW_GIT_SCOPE_KEY_ID)
-  if (!pem || !kid || kid.length > 256) return null;
-  // read the key once and keep it; it must be an EC P-256 private key
-  if (!keyCache || keyCache.pem !== pem) {
-    let key: KeyObject | null = null;
-    try {
-      const parsed = createPrivateKey(pem);
-      if (parsed.asymmetricKeyType === "ec" && parsed.asymmetricKeyDetails?.namedCurve === "prime256v1") key = parsed;
-    } catch {
-      key = null;
-    }
-    keyCache = { pem, key };
-  }
-  return keyCache.key ? { privateKeyPem: pem, kid } : null;
 }
 
 /** What claw-auth's records say about the run. */
@@ -157,37 +129,25 @@ async function resolveGitScopeRunOrgId(session: GitScopeSession): Promise<string
   return user?.orgId ?? null;
 }
 
-/**
- * What the run's branch prefix is made from (branchPrefix): its conversation, from claw-auth's run record,
- * else its session. The runtime tells the agent the prefix of the run's conversation the same way.
- */
-export async function resolveGitScopeBranchKey(session: GitScopeSession): Promise<string> {
-  if (!session.sessionId) return session.userId;
-  const run = await prisma.agentRun.findUnique({ where: { sessionId: session.sessionId }, select: { conversationId: true } });
-  return run?.conversationId || session.sessionId;
-}
-
 export type GitScopeDecision =
-  | { ok: true; token: string; repoCount: number }
+  | { ok: true; repos: GitScopeRepo[] }
   | { ok: false; status: 400 | 403 | 404 | 500; error: string };
 
 /**
- * Sign or refuse. `configs` must be the run's effective profiles
- * (loadEffectiveRepoConfigs(orgId, workspaceId)): its org's built-ins plus that workspace's own,
- * without disabled ones. A key missing there is refused, "sbx-git" included.
+ * The claim's list, or a refusal. `configs` must be the run's effective profiles
+ * (effectiveRepoConfigsFromRows(orgId, rows, workspaceId)): its org's built-ins plus that workspace's own,
+ * without disabled ones. A key missing there is refused, "sbx-git" included. The list passes
+ * the same checks a signed one did (gitScopePayloadProblem); it is not signed.
  */
 export function decideGitScope(input: {
   request: GitScopeSignRequest;
   run: GitScopeRunScope;
   configs: RepoConfigMap;
-  key: GitScopeSigningKey;
   now: number;
   /** What each template's disk holds: templateDiskRecord(orgId), loaded by the caller once for the request. */
   diskRecord: RepoConfigMap;
-  /** resolveGitScopeBranchKey: a repo the profile names no branches for may be pushed under branchPrefix(it) only. */
-  branchKey: string;
 }): GitScopeDecision {
-  const { request, configs, key, now } = input;
+  const { request, configs, now } = input;
   // is the profile in this run's list (built-ins + its workspace's own, without switched-off ones)?
   const config = Object.hasOwn(configs, request.profile) ? configs[request.profile] : undefined;
   if (!config) return { ok: false, status: 404, error: `sandbox profile "${request.profile}" is unknown or disabled` };
@@ -200,11 +160,11 @@ export function decideGitScope(input: {
     return { ok: false, status: 400, error: `template is not the template of profile "${request.profile}"` };
   }
   // the profile's repos in standard form; a repo that cannot be read fails the profile
-  let repos: GitScopeRepo[];
+  let repos: string[];
   let templateProblem: string | null;
   try {
     // the list is the profile's repos and nothing else
-    repos = gitScopePushEntriesForProfile({ ...config, slug: request.profile }, [`${branchPrefix(input.branchKey)}*`]);
+    repos = gitScopeReposForProfile({ ...config, slug: request.profile });
     // the template rule, the same function the save check uses: the template's contents are on
     // record, and every repo on its disk is on the profile's own list
     templateProblem = templateRuleProblem(input.diskRecord, { ...config, slug: request.profile }, request.profile);
@@ -213,22 +173,11 @@ export function decideGitScope(input: {
     throw err;
   }
   if (templateProblem) return { ok: false, status: 403, error: templateProblem };
-  // sign: this claim, namespace, template, profile, now, end time, and every repo with that access
-  const token = signGitScope(
-    {
-      v: 1,
-      claim: request.claimName,
-      ns: request.namespace,
-      tpl: request.template,
-      profile: request.profile,
-      iat: now,
-      exp: request.endTime,
-      // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push, the push only to
-      // the branches the profile names (none named: this conversation's claw/<tag>/* only).
-      repos: isSharedSandboxProfileKey(request.profile) ? repos.map(({ repo }) => ({ repo, access: "r" as const })) : repos,
-    },
-    key.privateKeyPem,
-    key.kid,
-  );
-  return { ok: true, token, repoCount: repos.length };
+  const access = isSharedSandboxProfileKey(request.profile) ? ("r" as const) : ("rw" as const);
+  // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push.
+  const list = repos.map((repo) => ({ repo, access }));
+  // the checks a signed list had to pass: this claim, namespace, template, profile, now, end time and every repo
+  const problem = gitScopePayloadProblem({ v: 1, claim: request.claimName, ns: request.namespace, tpl: request.template, profile: request.profile, iat: now, exp: request.endTime, repos: list });
+  if (problem) return { ok: false, status: 500, error: `the list of profile "${request.profile}" is not valid: ${problem}` };
+  return { ok: true, repos: list };
 }

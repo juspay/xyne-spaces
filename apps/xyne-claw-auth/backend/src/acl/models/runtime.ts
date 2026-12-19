@@ -10,4 +10,8 @@ export const RUNTIME_MODELS = {
   SandboxRepoConfig: { org: "orgId", services: { "xyne-spaces": "read" } },
   // Runs sent to a person's own computer. The expiry sweep finds every org's abandoned ones.
   LocalHarnessRun: { owner: "userId", org: "orgId", services: { scheduler: "read" } },
+  // A sandbox environment request is its Claw org's: its admins ask, list and review them signed in
+  // (routes/admin-sandbox-environment-requests.ts). No service reads it; the one look across orgs
+  // (whether a name waits anywhere) is a peek that answers only an id.
+  SandboxRepoConfigRequest: { org: "orgId" },
 } satisfies ModelRules;

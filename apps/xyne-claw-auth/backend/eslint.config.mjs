@@ -116,7 +116,6 @@ export default [
           "src/routes/proactive-inbox.ts#gmailPushRouter",
           "src/routes/gateways.ts#router",
           "src/routes/entity-extraction.ts#router",
-          "src/routes/admin-sandbox-repos.ts#adminSandboxReposRouter",
           "src/routes/gateway-registry-ui.ts#router",
           "src/routes/artifact-app-storage.ts#artifactAppStorageRouter",
           "src/mcpgateway/routes/index.ts#router",

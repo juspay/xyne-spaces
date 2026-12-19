@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { testOrgTokenBox } from "./sandbox-environment/test-fixtures.js";
 
 const store = new Map<string, string>();
 
@@ -32,12 +33,12 @@ vi.mock("../config.js", () => ({
 vi.mock("./encryption-scope-token.js", () => ({
   ENCRYPTION_SCOPE_TOKEN_HEADER: "x-claw-scope-token",
   MAX_RUN_CREDENTIALS: 64,
-  runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
+  runEncryptionScopeToken: (s: { creds: unknown[]; workspaceId?: string }) => `token-with-${s.creds.length}-creds${s.workspaceId ? `-in-${s.workspaceId}` : ""}`,
   mintEncryptionScopeToken: (s: { userId: string; creds: unknown[] }) => `scope-${s.userId}-${s.creds.length}-creds`,
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn, approveSandboxEnvironment, copySandboxOrgToken, dropPendingRequest, keepPendingOrgToken, keepSandboxAsk, listSandboxOrgTokens, listSandboxProfiles, replaceSandboxOrgToken, sandboxEnvironmentFiles, editSandboxProfile, resetSandboxProfile, setSandboxProfileEnabled } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -466,6 +467,18 @@ describe("addRunCredentials", () => {
   });
 });
 
+describe("the run's workspace (ws)", () => {
+  it("stays on the run's token when it is minted again: the vault's seal-for-claim reads it there", async () => {
+    fakePlane();
+    const own = cred("creds/user/claude");
+    await prepareDataPlaneRun({ sessionId: "sess-ws", scopeToken: "t", tokenScope: { ...scope([own]), workspaceId: "ws-1" }, task: "x", context: undefined, providerConfigs: undefined });
+    expect(JSON.parse(store.get("claw:data-plane-run:sess-ws")!).token.workspaceId).toBe("ws-1");
+    await listRunCredential("sess-ws", { org: "org-a", user: "u1", path: "creds/mcp/user/srv-github" });
+    expect(calls.filter((c) => c.path === "/v1/runs/credentials").at(-1)!.headers["x-claw-scope-token"]).toBe("token-with-2-creds-in-ws-1");
+    expect(JSON.parse(store.get("claw:data-plane-run:sess-ws")!).token.workspaceId).toBe("ws-1");
+  });
+});
+
 describe("listRunCredential", () => {
   it("lists an MCP connection in the run's token once, and serializes concurrent additions", async () => {
     fakePlane();
@@ -537,5 +550,168 @@ describe("sealedTaskRefusal", () => {
     expect(sealedTaskRefusal(refused(403, "device-signature-required"))).toBeUndefined();
     expect(sealedTaskRefusal(refused(503, "intake-not-configured"))).toBeUndefined();
     expect(sealedTaskRefusal(new Error("data plane /v1/runs/start 409: intake-key-changed"))).toBeUndefined();
+  });
+});
+
+describe("the sandbox calls, as the data plane takes them", () => {
+  const actor = { org: "org-a", user: "admin-1" };
+  const passkey = { challenge: "VEVTVA", assertion: { id: "VEVTVA", clientDataJSON: "VEVTVA", authenticatorData: "VEVTVA", signature: "VEVTVA" } };
+  /** The vault's summary of a generated environment (sandbox_profiles.rs `summary`). */
+  const generated = {
+    clawOrg: "org-a",
+    key: "acme-web",
+    generated: true,
+    config: { template: "acme-web-workspace-template" },
+    enabled: true,
+    workspaceId: "ws-1",
+    createdBy: "admin-1",
+    updatedBy: "admin-1",
+    createdAt: 1_797_000_000,
+    updatedAt: 1_797_000_000,
+    requestId: "req-1",
+    requestedBy: "asker",
+    approvedBy: "admin-1",
+    approvedAt: 1_797_000_000,
+    filesFingerprint: "f".repeat(64),
+    settings: { repos: [{ repo: "github.com/acme/web", access: "rw" }], network: "package-sites" },
+  };
+  const answer = (reply: unknown, status = 200) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
+        calls.push({ path: new URL(url).pathname, headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> });
+        return new Response(JSON.stringify(reply), { status, headers: { "content-type": "application/json" } });
+      }),
+    );
+
+  it("sends an approval flat, with nothing else in it, under the approving admin's own scope token", async () => {
+    answer({ created: true, key: "acme-web", requestId: "req-1", profile: generated });
+    const approval = {
+      settings: { environment: "acme-web", workspaceId: "ws-1", requestId: "req-1", repos: [{ repo: "github.com/acme/web", access: "rw" as const }], network: "none" as const },
+      config: { template: "t" },
+      files: { "a.yaml": "kind: x\n" },
+      requestedBy: "asker",
+    };
+    await approveSandboxEnvironment({ actor, passkey, requestId: "req-1", ...approval, extra: "never sent" } as never);
+    expect(calls).toEqual([{ path: "/v1/sandbox-env/approve", headers: expect.objectContaining({ "x-claw-scope-token": "scope-admin-1-0-creds" }), body: { actor, passkey, requestId: "req-1", ...approval } }]);
+  });
+
+  it("asks for the files by the request's id, with the passkey", async () => {
+    answer({ key: "acme-web", files: { "a.yaml": "kind: x\n" }, filesFingerprint: "f".repeat(64) });
+    expect(await sandboxEnvironmentFiles({ actor, passkey, requestId: "req-1" })).toEqual({ key: "acme-web", files: { "a.yaml": "kind: x\n" }, filesFingerprint: "f".repeat(64) });
+    expect(calls.map((c) => [c.path, c.headers["x-claw-scope-token"], c.body])).toEqual([["/v1/sandbox-profiles/files", "scope-admin-1-0-creds", { actor, passkey, requestId: "req-1" }]]);
+  });
+
+  it("lists every row as the vault sums it up, a row that no longer checks by its key alone, and names itself as the reader", async () => {
+    const { requestId: _r, requestedBy: _b, approvedBy: _a, approvedAt: _t, filesFingerprint: _f, settings: _s, ...handMade } = { ...generated, key: "mine", generated: false, workspaceId: null, createdBy: null };
+    answer({ profiles: [generated, handMade, { clawOrg: "org-b", key: "broken", recordInvalid: true }] });
+    const at = new Date(1_797_000_000_000);
+    expect(await listSandboxProfiles()).toEqual([
+      { ...generated, createdAt: at, updatedAt: at, approvedAt: at },
+      { ...handMade, createdAt: at, updatedAt: at },
+      { clawOrg: "org-b", key: "broken", recordInvalid: true },
+    ]);
+    expect(calls.map((c) => [c.path, c.headers["x-claw-scope-token"], c.body])).toEqual([["/v1/sandbox-profiles/list", "scope-claw-auth-0-creds", { actor: { org: "claw-auth", user: "claw-auth" } }]]);
+  });
+
+  it("refuses a list with a row that doesn't say whose it is", async () => {
+    for (const clawOrg of [undefined, null, "", "org a", "a".repeat(65)]) {
+      for (const row of [{ ...generated, clawOrg }, { clawOrg, key: "broken", recordInvalid: true }]) {
+        answer({ profiles: [row] });
+        await expect(listSandboxProfiles(), JSON.stringify(row)).rejects.toMatchObject({ status: 502 });
+      }
+    }
+  });
+
+  it("refuses a list with a generated row that lacks any part of its record", async () => {
+    for (const field of ["requestId", "requestedBy", "approvedBy", "approvedAt", "filesFingerprint", "settings", "workspaceId"]) {
+      answer({ profiles: [{ ...generated, [field]: field === "workspaceId" ? null : undefined }] });
+      await expect(listSandboxProfiles(), field).rejects.toMatchObject({ status: 502 });
+    }
+  });
+
+  it("sends a profile's change with exactly the fields the data plane takes, and leaves out what there is none of", async () => {
+    answer({ key: "mine", requestId: "req-3", profile: {} });
+    const edit = { key: "mine", baseHash: "a".repeat(64), config: { name: "Mine" }, requestedBy: "asker" };
+    await editSandboxProfile({ actor, passkey, requestId: "req-3", ...edit, orgTokens: {}, create: true } as never);
+    await editSandboxProfile({ actor, passkey, requestId: "req-3", ...edit, workspaceId: "ws-1", orgTokens: { "github.com/acme": "0".repeat(64) } });
+    expect(calls.map((c) => [c.path, c.headers["x-claw-scope-token"], c.body])).toEqual([
+      ["/v1/sandbox-env/profile-edit", "scope-admin-1-0-creds", { actor, passkey, requestId: "req-3", ...edit }],
+      ["/v1/sandbox-env/profile-edit", "scope-admin-1-0-creds", { actor, passkey, requestId: "req-3", ...edit, workspaceId: "ws-1", orgTokens: { "github.com/acme": "0".repeat(64) } }],
+    ]);
+  });
+
+  it("switches and resets a profile with its key, on and a reset with the passkey too, and takes no other profile's answer for it", async () => {
+    answer({ key: "mine", enabled: false });
+    expect(await setSandboxProfileEnabled({ actor, key: "mine", enabled: false })).toEqual({ key: "mine", enabled: false });
+    for (const wrong of [{ key: "other", enabled: false }, { key: "mine", enabled: true }]) {
+      answer(wrong);
+      await expect(setSandboxProfileEnabled({ actor, key: "mine", enabled: false }), JSON.stringify(wrong)).rejects.toMatchObject({ status: 502 });
+    }
+    answer({ key: "mine", enabled: true });
+    await setSandboxProfileEnabled({ actor, passkey, key: "mine", enabled: true });
+    answer({ key: "mine" });
+    await resetSandboxProfile({ actor, passkey, key: "mine" });
+    answer({ key: "other" });
+    await expect(resetSandboxProfile({ actor, passkey, key: "mine" })).rejects.toMatchObject({ status: 502 });
+    expect(calls.map((c) => [c.path, c.body])).toEqual([
+      ...Array<unknown>(3).fill(["/v1/sandbox-profiles/enabled", { actor, key: "mine", enabled: false }]),
+      ["/v1/sandbox-profiles/enabled", { actor, passkey, key: "mine", enabled: true }],
+      ...Array<unknown>(2).fill(["/v1/sandbox-profiles/reset", { actor, passkey, key: "mine" }]),
+    ]);
+  });
+
+  it("sends each git org token call with exactly its own fields, under the acting person's scope token", async () => {
+    const token = { box: testOrgTokenBox("one"), deviceSignature: "VEVTVA" };
+    const content = JSON.stringify({ v: 2, box: token.box, sig: "VEVTVA.VEVTVA.VEVTVA" });
+    const org = "git.example.net/acme";
+    answer({ ok: true });
+    await keepSandboxAsk({ actor, environment: "acme-web", requestId: "req-1", hash: "0".repeat(64), deviceSignature: "VEVTVA" });
+    await keepPendingOrgToken({ actor, environment: "acme-web", requestId: "req-1", org, ...token });
+    await keepPendingOrgToken({ actor, environment: null, requestId: "req-2", org, ...token });
+    answer({ dropped: 1 });
+    expect(await dropPendingRequest({ actor, environment: "acme-web", requestId: "req-1" })).toBe(1);
+    answer({ org, version: 2 });
+    expect(await replaceSandboxOrgToken({ actor, passkey, requestId: "req-2", org })).toEqual({ org, version: 2 });
+    answer({ org, file: "org-a.git.example.net.acme.kms", content, version: 2 });
+    expect(await copySandboxOrgToken({ actor, passkey, org })).toEqual({ org, file: "org-a.git.example.net.acme.kms", content, version: 2 });
+    expect(calls.map((c) => [c.path, c.body])).toEqual([
+      ["/v1/sandbox-env/ask", { actor, environment: "acme-web", requestId: "req-1", hash: "0".repeat(64), deviceSignature: "VEVTVA" }],
+      ["/v1/sandbox-env/org-token", { actor, environment: "acme-web", requestId: "req-1", org, ...token }],
+      ["/v1/sandbox-env/org-token", { actor, requestId: "req-2", org, ...token }],
+      ["/v1/sandbox-env/reject", { actor, environment: "acme-web", requestId: "req-1" }],
+      ["/v1/sandbox-org-tokens/replace", { actor, passkey, requestId: "req-2", org }],
+      ["/v1/sandbox-org-tokens/copy", { actor, passkey, org }],
+    ]);
+    expect(new Set(calls.map((c) => c.headers["x-claw-scope-token"]))).toEqual(new Set(["scope-admin-1-0-creds"]));
+  });
+
+  it("takes no answer about a git org token but its own: another org, another file name, or an org list it can't read", async () => {
+    const org = "git.example.net/acme";
+    const gatewayFile = { v: 2, box: testOrgTokenBox("one"), sig: "VEVTVA.VEVTVA.VEVTVA" };
+    const content = JSON.stringify(gatewayFile);
+    const copied = { org, file: "org-a.git.example.net.acme.kms", content, version: 2 };
+    answer(copied);
+    expect(await copySandboxOrgToken({ actor, passkey, org })).toEqual(copied);
+    for (const wrong of [{ file: "org-a.git.example.net.other.kms" }, { file: "org-b.git.example.net.acme.kms" }, { file: "git.example.net.acme.kms" }, { file: "../org-a.git.example.net.acme.kms" }, { org: "git.example.net/other" }, { content: "VEVTVA==" }, { content: "" }, { content: gatewayFile }, { content: JSON.stringify({ ...gatewayFile, token: "VEVTVA" }) }, { content: JSON.stringify({ ...gatewayFile, v: 1 }) }, { content: JSON.stringify({ ...gatewayFile, box: "VEVTVA" }) }, { content: JSON.stringify({ ...gatewayFile, sig: "VEVTVA" }) }, { content: content + " ".repeat(8 * 1024) }]) {
+      answer({ ...copied, ...wrong });
+      await expect(copySandboxOrgToken({ actor, passkey, org }), JSON.stringify(wrong)).rejects.toMatchObject({ status: 502 });
+    }
+    answer({ org: "git.example.net/other", version: 2 });
+    await expect(replaceSandboxOrgToken({ actor, passkey, requestId: "req-2", org })).rejects.toMatchObject({ status: 502 });
+    const held = { org, version: 1, requestedBy: "asker", approvedBy: "admin-1", approvedAt: 1_797_000_000 };
+    answer({ orgs: [held] });
+    expect(await listSandboxOrgTokens("org-a")).toEqual([{ ...held, approvedAt: new Date(1_797_000_000_000) }]);
+    // asked in that org's name, by claw-auth itself
+    expect(calls.at(-1)).toMatchObject({ path: "/v1/sandbox-org-tokens/list", body: { actor: { org: "org-a", user: "claw-auth" } } });
+    for (const wrong of [{}, { orgs: null }, { orgs: [{ ...held, org: "acme" }] }]) {
+      answer(wrong);
+      await expect(listSandboxOrgTokens("org-a"), JSON.stringify(wrong)).rejects.toMatchObject({ status: 502 });
+    }
+  });
+
+  it("keeps the data plane's reason on a refusal", async () => {
+    answer({ error: "self-approval: the person who asked for this environment can't approve it" }, 403);
+    await expect(sandboxEnvironmentFiles({ actor, passkey, requestId: "req-1" })).rejects.toMatchObject({ status: 403, reason: expect.stringMatching(/^self-approval:/) });
   });
 });

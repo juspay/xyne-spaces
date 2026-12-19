@@ -12,7 +12,23 @@ const REASONS: Record<string, string> = {
   "no-passkey": "You don't have a passkey yet. Send again to set one up.",
   "device-unknown": "This browser's approval has expired or was revoked. Send again to approve it with your passkey.",
   "signature-expired": "The approval for this message expired. Send again.",
+  "challenge-not-bound": "What your passkey would have approved is not this browser, so nothing was approved. Send again; if it happens again, tell whoever runs Claw.",
 };
+
+/** The same for an admin action that asks for the passkey (the admin page): nothing is sent there, so the words differ. */
+const ADMIN_REASONS: Record<string, string> = {
+  "passkey-cancelled": "The passkey prompt was cancelled or timed out. Nothing changed.",
+  "passkeys-unsupported": "This browser can't use passkeys. Use Chrome, Safari or Edge with Touch ID, Windows Hello or a security key.",
+  "sign-in-again": "Setting up your first passkey needs a recent sign-in. Sign in to Spaces again, then try again.",
+  "bound-to-another-person": "This Claw account is linked to a different Spaces person, so a passkey can't be added.",
+  "challenge-not-bound": "What your passkey would have approved is not what you asked for, so nothing was approved. Try again; if it happens again, tell whoever runs Claw.",
+};
+
+/** Why an admin action's passkey was not given, or null when that isn't why it failed. */
+export function adminPasskeyFailureText(err: unknown): string | null {
+  if (!(err instanceof HttpError)) return null;
+  return ADMIN_REASONS[err.reason] ?? `Couldn't ask for your passkey (${err.reason}). Nothing changed.`;
+}
 
 /** The message for a send that threw. */
 export function sendFailureText(err: unknown): string {

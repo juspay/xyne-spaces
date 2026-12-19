@@ -71,6 +71,7 @@ const TABLES: Record<string, { owner: string | null; org: boolean }> = {
   SharedProviderCredential: { owner: null, org: true },
   Skill: { owner: null, org: true },
   SubagentDefinition: { owner: null, org: true },
+  SandboxRepoConfigRequest: { owner: null, org: true },
 };
 
 const SERVICE_RIGHTS = [
