@@ -129,12 +129,15 @@ export const getActivityDescription = (
       // New TITLE activities carry no text (the title is encrypted); older rows still have old / new.
       return {
         description: 'updated title',
-        details: value?.oldValue || value?.newValue ? (
-          <>
-            from <span className='font-semibold'>{value?.oldValue || ''}</span> to{' '}
-            <span className='font-semibold'>{value?.newValue || ''}</span>
-          </>
-        ) : '',
+        details:
+          value?.oldValue || value?.newValue ? (
+            <>
+              from <span className='font-semibold'>{value?.oldValue || ''}</span> to{' '}
+              <span className='font-semibold'>{value?.newValue || ''}</span>
+            </>
+          ) : (
+            ''
+          ),
       };
 
     case ActivityType.DESCRIPTION:
