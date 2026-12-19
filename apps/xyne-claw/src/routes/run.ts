@@ -1862,10 +1862,7 @@ async function processBoundTask(
 
     // Task commands are parsed before custom-tool loading so command-owned
     // tools can be force-mounted for this run without mutating Agent.config.
-    const forcedTaskCommandTools = new Set([
-      ...(taskCommand?.autoTools ?? []),
-      ...(parseReplyFormat(agentConfig?.["replyFormat"]) ? ["create-pdf"] : []),
-    ]);
+    const forcedTaskCommandTools = new Set([...(taskCommand?.autoTools ?? [])]);
 
     const meta: Record<string, string> = { userId };
     if (userName) meta["userName"] = userName;

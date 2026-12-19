@@ -1,27 +1,15 @@
 FROM node:22.23.4-slim AS base
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl \
     ca-certificates \
     git \
-    zip \
-    curl \
-    gnupg \
-    chromium \
-    fonts-liberation \
-    fonts-noto-core \
-    fonts-noto-color-emoji \
-    libnss3 \
-    libatk-bridge2.0-0 \
-    libdrm2 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxrandr2 \
-    libgbm1 \
-    libasound2 \
-    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+
+# No Chromium, ffmpeg, curl, zip or gnupg (removed 2026-12-18): nothing in this
+# pod runs them. Browser work runs in the sandbox (sandbox-pw drives its
+# Chromium over CDP through the router), and so does /record-skill's ffmpeg.
 
 # Quarto removed 2026-07-14: its only consumers (pgm-* and workload-* tools)
 # are hard-disabled in xyne-claw-shared/src/tools/registry.ts for security
@@ -31,9 +19,6 @@ RUN apt-get update && apt-get install -y \
 
 # @playwright/mcp removed 2026-12-19: it runs in the sandbox next to its
 # Chromium, and sandbox-pw talks to it over HTTP through the router.
-
-ENV CHROMIUM_PATH=/usr/bin/chromium
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 
 
 FROM base AS builder
@@ -91,7 +76,9 @@ RUN mkdir -p data /repos && chown claw:nodejs data /repos
 COPY apps/xyne-claw/infra/kata/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-USER root
+# Non-root by default (uid 1001, the uid prod's securityContext also sets). A pod
+# that still forces runAsUser 0 gets dropped to `claw` by the entrypoint.
+USER claw
 
 EXPOSE 3002
 

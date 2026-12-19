@@ -9,7 +9,6 @@ import {
   type Orchestrator,
   type OrchestratorOptions,
 } from '@xyne/orchestrator';
-import { IngestionStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { logger } from '@/utils/logger';
@@ -33,7 +32,7 @@ import { fetchUser } from './fetchUser';
 import { fetchApp, fetchCall, fetchEmail, fetchProject } from './plainSchemas';
 import { messageFollowUps, syncThread, THREAD_SCHEMA } from './syncThread';
 import { fetchFile } from './fetchFile';
-import { updateCollectionItemStatus } from './collectionItemStatus';
+import { processIndexJobInWorkspace, setIndexJobStatusInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
 import vespaClient from '@/vespa/client';
 import { buildInOrchestrator, buildsInOrchestrator, orchestratorWrites } from './orchestratorClient';
@@ -130,24 +129,6 @@ function handsJobsOff(): boolean {
 }
 
 /**
- * A knowledge-base file's ingestion status, set as the file worker sets it: PROCESSING on a feed, COMPLETED on a feed
- * that indexed the content (a name-only feed leaves that to the full one), FAILED after the last attempt of any job.
- */
-async function onStatus(job: IndexJob, status: 'PROCESSING' | 'COMPLETED' | 'FAILED'): Promise<void> {
-  if (job.schema !== fileSchema) {
-    return;
-  }
-  const isFeed = job.jobType === 'feed';
-  if (status === 'PROCESSING' && !isFeed) {
-    return;
-  }
-  if (status === 'COMPLETED' && (!isFeed || job.nameOnly)) {
-    return;
-  }
-  await updateCollectionItemStatus(job.docId, job.app, IngestionStatus[status]);
-}
-
-/**
  * Where a fetched row is built into its document (shaped, protected, written): by the orchestrator in the indexing
  * network when ORCHESTRATOR_URL is set, else here.
  */
@@ -231,7 +212,7 @@ export function startIndexingOrchestrator(): void {
     fetchers: fetchers(),
     build: builder(),
     remove: removeFromVespa,
-    onStatus,
+    onStatus: setIndexJobStatusInWorkspace,
     handlers: { [THREAD_SCHEMA]: syncThread },
     followUps: { [messageSchema]: messageFollowUps },
   };
@@ -240,6 +221,10 @@ export function startIndexingOrchestrator(): void {
     lanes,
     concurrency: laneConcurrency(),
     logError: logOrchestratorError,
+    // Each job runs in its own workspace, as the Vespa worker's jobs do (processVespaJobInWorkspace): the same
+    // pipeline as `run`, with its reads scoped.
+    runJob: ((_run: () => Promise<unknown>, job: IndexJob) =>
+      processIndexJobInWorkspace(job, deps)) as OrchestratorOptions['runJob'],
   };
   orchestrator = startOrchestrator(deps, options);
   logStarted(lanes);
