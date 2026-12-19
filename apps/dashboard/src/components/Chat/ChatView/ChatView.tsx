@@ -419,6 +419,15 @@ const ChatView = (): ReactElement => {
     );
   }
 
+  const workspacePanelSeparator = (
+    <Separator
+      aria-label='Resize workspace panel'
+      className='w-0 transition-colors cursor-col-resize items-center justify-center group z-10'
+    >
+      <div className='w-0 h-full bg-transparent group-hover:bg-primary group-active:bg-primary outline-solid outline-1 outline-transparent group-hover:outline-primary group-active:outline-primary'></div>
+    </Separator>
+  );
+
   if (isFocusThread && !isThreadProfileActive) {
     const showArtifactsBeside = showThreadArtifacts && !isNarrowView;
     return (
@@ -447,9 +456,7 @@ const ChatView = (): ReactElement => {
           </Panel>
           {showArtifactsBeside && conversationId && (
             <>
-              <Separator className='w-0 transition-colors cursor-col-resize items-center justify-center group z-10'>
-                <div className='w-0 h-full bg-transparent group-hover:bg-primary group-active:bg-primary outline-solid outline-1 outline-transparent group-hover:outline-primary group-active:outline-primary'></div>
-              </Separator>
+              {workspacePanelSeparator}
               <Panel
                 id={THREAD_ARTIFACTS_PANEL_ID}
                 defaultSize={defaultSecondaryPanelSize}
@@ -669,7 +676,9 @@ const ChatView = (): ReactElement => {
             {/* Side-by-side secondary panel — only when wide enough */}
             {showMeasuredSecondaryPanel && !shouldStack && !shouldStackThreadFromParent && (
               <>
-                {!isCanvasFullscreen && (
+                {isCanvasFullscreen ? null : showChannelPane ? (
+                  workspacePanelSeparator
+                ) : (
                   <Separator className='w-[2px] transition-colors cursor-col-resize flex items-center justify-center group'>
                     <div
                       id='panel-resize-divider'

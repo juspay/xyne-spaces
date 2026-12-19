@@ -947,6 +947,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
       <Switch
         id='default-formatting-toolbar-open'
+        aria-label='Open formatting by default'
         checked={state.defaultFormattingToolbarOpen}
         onCheckedChange={state.setDefaultFormattingToolbarOpen}
       />
@@ -962,6 +963,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
       <Switch
         id='allow-thread-broadcast-mentions'
+        aria-label='Allow @channel/@here in thread replies'
         checked={state.allowThreadBroadcastMentions}
         onCheckedChange={state.setAllowThreadBroadcastMentions}
       />
@@ -975,6 +977,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
       <Switch
         id='show-channel-agent-threads'
+        aria-label='Show agent threads in the sidebar'
         checked={state.showChannelAgentThreads}
         onCheckedChange={state.setShowChannelAgentThreads}
       />
@@ -990,6 +993,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       </div>
       <Switch
         id='show-thread-tags'
+        aria-label='Show thread tags'
         checked={state.showThreadTags}
         onCheckedChange={state.setShowThreadTags}
       />
@@ -1007,6 +1011,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
         </div>
         <Switch
           id='links-open-external-by-default'
+          aria-label='Open links in external browser'
           checked={state.linksOpenExternalByDefault}
           onCheckedChange={state.setLinksOpenExternalByDefault}
         />
@@ -1075,6 +1080,7 @@ const RelatedContextPreference: FC = () => {
         </div>
         <Switch
           id='related-context-enabled'
+          aria-label='Suggest related conversations'
           checked={enabled}
           onCheckedChange={value => setUserPreference('relatedContextEnabled', value)}
         />
