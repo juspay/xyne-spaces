@@ -66,7 +66,7 @@ export function SandboxedFrame({ url, title }: { url: string; title: string }): 
         src={url}
         title={title}
         sandbox={iframeSandboxFor(url)}
-        className='h-full w-full border-0 bg-background'
+        className='h-full w-full border-0 bg-white'
         referrerPolicy='no-referrer'
       />
     </UnmountWhenCovered>
@@ -148,7 +148,7 @@ export function HtmlDocView({
         srcDoc={source}
         sandbox='allow-scripts allow-popups'
         referrerPolicy='no-referrer'
-        className='h-full w-full border-0 bg-background'
+        className='h-full w-full border-0 bg-white'
       />
     </UnmountWhenCovered>
   );
