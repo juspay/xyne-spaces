@@ -1,5 +1,5 @@
 import { readTrackSource } from '../../../services/Analytics/trackSource';
-import { ReactElement, useRef, useEffect } from 'react';
+import { ReactElement, useRef, useEffect, useLayoutEffect } from 'react';
 import { useIsNarrowerThan } from '../../../hooks/useIsNarrowerThan';
 import { ResizableGroup, Panel, Separator } from '../../ui/Resizable/Resizable';
 import {
@@ -24,7 +24,9 @@ import {
   announceThreadFile,
   announceThreadLink,
   channelPanelKey,
+  onThreadPanelShowRequest,
   setThreadArtifactsNarrowLayout,
+  setThreadPanelsYieldToAskAI,
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
 import { modalIsOpen, registerArtifactLinkOpener } from '../../../utils/artifactOpenMode';
@@ -32,6 +34,8 @@ import { getAgentItemsOpenMode } from '../../../utils/agentItemsOpenMode';
 import { agentFileForPanel } from '../../../utils/agentFileForPanel';
 import type { PanelFile } from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
 import { registerAttachmentOpenRouter } from '../../../machines/attachmentViewerMachine';
+import { xyneAIActor } from '../../../machines/xyneAIMachine';
+import { useSelector } from '@xstate/react';
 import { registerPanelCardOpener } from '../../../utils/threadPanelCards';
 import { isStandaloneWindow } from '../../../utils/electronApp';
 import { useZero } from '../../../hooks/useZero';
@@ -95,6 +99,24 @@ const ChatView = (): ReactElement => {
   const { baseRoute } = useRouteContext();
   const { isMobile } = usePlatform();
   const isInPanelWebview = useIsInPanelWebview();
+  const isAskAIBeside = useSelector(xyneAIActor, state => state.matches('open')) && !isMobile;
+  const isAskAIBesideRef = useRef(isAskAIBeside);
+  isAskAIBesideRef.current = isAskAIBeside;
+
+  useLayoutEffect(() => {
+    setThreadPanelsYieldToAskAI(isAskAIBeside);
+    return (): void => setThreadPanelsYieldToAskAI(false);
+  }, [isAskAIBeside]);
+
+  useEffect(
+    () =>
+      onThreadPanelShowRequest(() => {
+        if (isAskAIBesideRef.current) {
+          xyneAIActor.send({ type: 'CLOSE' });
+        }
+      }),
+    [],
+  );
   const { displayName: channelDisplayName } = useChannelDisplayName(
     channel ?? null,
     context.userID,

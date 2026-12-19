@@ -63,7 +63,9 @@ const EMPTY_ENTRY: ThreadArtifactsPaneEntry = {
 
 const entries = new Map<string, ThreadArtifactsPaneEntry>();
 const listeners = new Set<() => void>();
+const showListeners = new Set<() => void>();
 let narrowLayout = false;
+let yieldedToAskAI = false;
 let newArtifactSeq = 0;
 
 const notify = (): void => {
@@ -75,6 +77,25 @@ const subscribe = (listener: () => void): (() => void) => {
   return (): void => {
     listeners.delete(listener);
   };
+};
+
+const requestShow = (): void => {
+  showListeners.forEach(listener => listener());
+};
+
+export const onThreadPanelShowRequest = (listener: () => void): (() => void) => {
+  showListeners.add(listener);
+  return (): void => {
+    showListeners.delete(listener);
+  };
+};
+
+export const setThreadPanelsYieldToAskAI = (yielded: boolean): void => {
+  if (yieldedToAskAI === yielded) {
+    return;
+  }
+  yieldedToAskAI = yielded;
+  notify();
 };
 
 const writeEntry = (conversationId: string, next: ThreadArtifactsPaneEntry): void => {
@@ -137,6 +158,7 @@ export const announceThreadLink = (conversationId: string, url: string): void =>
     hasLinks: true,
     newLink: { url, seq: newArtifactSeq },
   });
+  requestShow();
 };
 
 export const announceThreadFile = (conversationId: string, file: PanelFile): void => {
@@ -148,6 +170,7 @@ export const announceThreadFile = (conversationId: string, file: PanelFile): voi
     hasLinks: true,
     newFile: { file, seq: newArtifactSeq },
   });
+  requestShow();
 };
 
 export const consumeThreadFile = (conversationId: string, seq: number): void => {
@@ -167,6 +190,7 @@ export const announceThreadCard = (conversationId: string, card: PanelCardRef): 
     hasLinks: true,
     newCard: { card, seq: newArtifactSeq },
   });
+  requestShow();
 };
 
 export const consumeThreadCard = (conversationId: string, seq: number): void => {
@@ -261,6 +285,9 @@ export const setThreadArtifactsNarrowLayout = (narrow: boolean): void => {
 const setPreference = (conversationId: string, preference: PanePreference): void => {
   const current = entries.get(conversationId) ?? EMPTY_ENTRY;
   writeEntry(conversationId, { ...current, preference });
+  if (preference === 'open') {
+    requestShow();
+  }
 };
 
 const isPaneOpen = (entry: ThreadArtifactsPaneEntry, narrow: boolean): boolean => {
@@ -295,7 +322,8 @@ export function useThreadArtifactsPane(
     conversationId ? (entries.get(conversationId) ?? EMPTY_ENTRY) : EMPTY_ENTRY,
   );
   const narrow = useSyncExternalStore(subscribe, () => narrowLayout);
-  const isOpen = isPaneOpen(entry, narrow);
+  const yielded = useSyncExternalStore(subscribe, () => yieldedToAskAI);
+  const isOpen = !yielded && isPaneOpen(entry, narrow);
 
   const open = useCallback((): void => {
     if (conversationId) {
