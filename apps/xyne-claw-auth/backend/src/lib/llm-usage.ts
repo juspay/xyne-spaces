@@ -12,6 +12,7 @@ import { runAnalytics } from "./metrics-sql.js";
 import { writeAuditLog } from "./audit.js";
 import { parseTz } from "./metrics-core.js";
 import { createLogger } from "../logger.js";
+import { RESULT_GRACE_SECONDS, verifySessionToken, verifyUsageScope } from "./session-tokens.js";
 
 const log = createLogger("llm-usage");
 
@@ -27,6 +28,8 @@ const MAX_SESSION_CALLS = 5_000;
 /** Wire shape posted by xyne-claw (src/llm-usage.ts). */
 export interface LlmCallEventInput {
   id: string;
+  /** Its run's token, or a usage scope claw-auth signed: the only source of who it is for. */
+  proof?: string;
   runId?: string;
   userId?: string;
   agentSlug?: string;
@@ -88,19 +91,43 @@ export function parseLlmCallEvent(raw: unknown): LlmCallEventInput | null {
     input: input!, output: output!, cacheRead: cacheRead!, cacheWrite: cacheWrite!, toolNames,
     ...opt("runId", 100), ...opt("userId", 100), ...opt("orgId", 100), ...opt("agentSlug", 100), ...opt("conversationId", 200),
     ...opt("ticketId", 100), ...opt("subagent", 100), ...opt("servedModel"), ...opt("serviceTier", 20), ...opt("responseId"),
+    ...opt("proof", 4096),
   } as LlmCallEventInput;
 }
 
 /**
- * Stores a batch. Org, user, agent, conversation and trigger come from the run
- * row when the call belongs to one; otherwise the org is the user's, then the
- * agent's (unique per org slug only when unambiguous). Calls with no resolvable
- * org are dropped and counted.
+ * Who an event is for, from its proof alone: its run's token (the run's session, user and
+ * agent), or a usage scope claw-auth signed for a helper call (lib/http.ts usageHeaders).
+ * Null for anything else: the runtime's own word names no one.
+ */
+function provenScope(proof: string | undefined): { runId?: string; userId?: string; orgId?: string; agentSlug?: string; conversationId?: string } | null {
+  const run = verifySessionToken(proof, RESULT_GRACE_SECONDS);
+  if (typeof run !== "string") return { runId: run.sid, userId: run.uid, ...(run.aslug ? { agentSlug: run.aslug } : {}) };
+  const scope = verifyUsageScope(proof);
+  if (!scope) return null;
+  return { ...(scope.run ? { runId: scope.run } : {}), ...(scope.uid ? { userId: scope.uid } : {}), ...(scope.org ? { orgId: scope.org } : {}), ...(scope.aslug ? { agentSlug: scope.aslug } : {}), ...(scope.conv ? { conversationId: scope.conv } : {}) };
+}
+
+/**
+ * Stores a batch. Each call's run, user, agent and conversation come from its proof
+ * (provenScope), and its org, agent, conversation and trigger from the run's row when it has
+ * one; otherwise the org is the user's, then the one claw-auth signed. Calls without a proof or
+ * an org are dropped and counted.
  */
 export async function ingestLlmCalls(raw: unknown[]): Promise<{ inserted: number; dropped: number }> {
   const events = raw.slice(0, MAX_BATCH).map(parseLlmCallEvent);
   let dropped = raw.length - events.length + events.filter((e) => !e).length;
-  const valid = events.filter((e): e is LlmCallEventInput => !!e);
+  // Each call's identity from its proof alone (provenScope); a call without one is dropped.
+  const valid = events.flatMap((e) => {
+    if (!e) return [];
+    const { runId: _r, userId: _u, orgId: _o, agentSlug: _a, conversationId: _c, proof, ...call } = e;
+    const proven = provenScope(proof);
+    return proven ? [{ ...call, ...proven }] : [];
+  });
+  const unproven = events.filter((e) => !!e).length - valid.length;
+  // Calls no proof names anyone for (a runtime that predates proofs, or a forged call): counted apart.
+  if (unproven > 0) log.warn(`dropped ${unproven} call(s) without a valid proof`);
+  dropped += unproven;
   if (valid.length === 0) return { inserted: 0, dropped };
 
   const runIds = [...new Set(valid.map((e) => e.runId).filter((v): v is string => !!v))];
@@ -114,17 +141,12 @@ export async function ingestLlmCalls(raw: unknown[]): Promise<{ inserted: number
   const userIds = [...new Set(valid.filter((e) => !(e.runId && runById.has(e.runId))).map((e) => e.userId).filter((v): v is string => !!v))];
   const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, orgId: true } }) : [];
   const orgByUser = new Map(users.map((u) => [u.id, u.orgId]));
-  const slugs = [...new Set(valid.filter((e) => !(e.runId && runById.has(e.runId)) && !(e.userId && orgByUser.has(e.userId)) && !e.orgId).map((e) => e.agentSlug).filter((v): v is string => !!v))];
-  const agents = slugs.length ? await prisma.agent.findMany({ where: { slug: { in: slugs } }, select: { slug: true, orgId: true } }) : [];
-  const orgsBySlug = new Map<string, Set<string>>();
-  for (const a of agents) orgsBySlug.set(a.slug, (orgsBySlug.get(a.slug) ?? new Set()).add(a.orgId));
   const prices = await loadPrices();
 
   const rows: Prisma.LlmCallUsageCreateManyInput[] = [];
   for (const e of valid) {
     const run = e.runId ? runById.get(e.runId) : undefined;
-    const slugOrgs = e.agentSlug ? orgsBySlug.get(e.agentSlug) : undefined;
-    const orgId = run?.orgId ?? (e.userId ? orgByUser.get(e.userId) : undefined) ?? e.orgId ?? (slugOrgs?.size === 1 ? [...slugOrgs][0] : undefined);
+    const orgId = run?.orgId ?? (e.userId ? orgByUser.get(e.userId) : undefined) ?? e.orgId;
     if (!orgId) {
       dropped++;
       continue;

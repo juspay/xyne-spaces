@@ -102,7 +102,57 @@ export function checkResultCallbackToken(
  * A result may come this long after its run's token expired (a queued or long run): the token
  * still names that run only, so it can post nothing else.
  */
-const RESULT_GRACE_SECONDS = 24 * 3600;
+export const RESULT_GRACE_SECONDS = 24 * 3600;
+
+/**
+ * Who an LLM call claw-auth asked the runtime for outside a run is billed to (lib/http.ts
+ * usageHeaders): the runtime echoes it on the call's usage event, and claw-auth takes the
+ * event's user, org, agent and conversation from it alone (lib/llm-usage.ts). Not a session
+ * token: its own key and shape, so it proves nothing else.
+ */
+export interface UsageScopeClaims {
+  run?: string;
+  uid?: string;
+  org?: string;
+  aslug?: string;
+  conv?: string;
+  exp: number;
+}
+
+const usageKey = (root: Buffer) => createHmac("sha256", root).update("claw:usage-scope").digest();
+const signUsage = (payloadB64: string, root = CONFIG.sessionSigningKey) => b64url(createHmac("sha256", usageKey(root)).update(payloadB64).digest());
+
+export function mintUsageScope(scope: { runId?: string | undefined; userId?: string | undefined; orgId?: string | undefined; agentSlug?: string | undefined; conversationId?: string | undefined }): string {
+  const claims: UsageScopeClaims = {
+    ...(scope.runId ? { run: scope.runId } : {}),
+    ...(scope.userId ? { uid: scope.userId } : {}),
+    ...(scope.orgId ? { org: scope.orgId } : {}),
+    ...(scope.agentSlug ? { aslug: scope.agentSlug } : {}),
+    ...(scope.conversationId ? { conv: scope.conversationId } : {}),
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  };
+  const payloadB64 = b64url(JSON.stringify(claims));
+  return `us1.${payloadB64}.${signUsage(payloadB64)}`;
+}
+
+/** A usage scope claw-auth minted, taken as long as a run's result is (the runtime batches and retries). */
+export function verifyUsageScope(raw: string | undefined): UsageScopeClaims | null {
+  const [tag, payloadB64 = "", sig = ""] = (raw ?? "").split(".");
+  if (tag !== "us1") return null;
+  // The current key, or the legacy one a scope minted before a rotation used (as verifySessionToken).
+  const given = fromB64url(sig);
+  const matches = (root: Buffer) => {
+    const want = fromB64url(signUsage(payloadB64, root));
+    return want.length === given.length && timingSafeEqual(want, given);
+  };
+  if (!matches(CONFIG.sessionSigningKey) && !matches(CONFIG.legacySessionSigningKey)) return null;
+  try {
+    const claims = JSON.parse(fromB64url(payloadB64).toString("utf8")) as UsageScopeClaims;
+    return typeof claims.exp === "number" && claims.exp + RESULT_GRACE_SECONDS > Math.floor(Date.now() / 1000) ? claims : null;
+  } catch {
+    return null;
+  }
+}
 
 export function verifySessionToken(raw: string | undefined, graceSeconds = 0): SessionTokenPayload | VerifyError {
   if (!raw || typeof raw !== "string") return "malformed";
