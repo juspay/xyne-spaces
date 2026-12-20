@@ -1,5 +1,4 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Mic,
   Square,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { Button } from '../../ui/Button/Button';
+import { Dialog } from '../../ui/Dialog';
 import { toast } from '@/utils/toast';
 import {
   uploadVoiceSignature,
@@ -164,282 +164,268 @@ export const VoiceSignatureModal: React.FC<VoiceSignatureModalProps> = ({
         : 'bg-amber-500';
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} modal>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay
-          className={cn(
-            'fixed inset-0 bg-black/50 backdrop-blur-xs z-50',
-            'data-[state=open]:animate-in data-[state=closed]:animate-out',
-            'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-          )}
-        />
-
-        <DialogPrimitive.Content
-          className={cn(
-            'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50',
-            'w-full max-w-md',
-            'bg-popover rounded-xl shadow-xl border border-border',
-            'focus:outline-hidden',
-            'data-[state=open]:animate-in data-[state=closed]:animate-out',
-            'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-            'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-            'duration-200',
-          )}
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      className='max-w-md'
+      title='Voice Signature'
+      description='Record or upload audio to create your voice signature for meeting identification.'
+    >
+      {/* Header */}
+      <div className='flex items-start justify-between p-5 pb-4'>
+        <div className='flex items-center gap-3'>
+          <div className='flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10'>
+            <Waves className='size-5 text-primary' />
+          </div>
+          <div>
+            <h2 className='text-sm font-semibold text-foreground'>Voice Signature</h2>
+            <p className='text-xs text-muted-foreground mt-0.5'>
+              Used to identify you in meeting recordings
+            </p>
+          </div>
+        </div>
+        <Button
+          variant='ghost'
+          size='iconSm'
+          aria-label='Close voice signature dialog'
+          onClick={handleClose}
+          data-track-category='voice-signature'
+          data-track-name='close-modal'
+          className='size-6'
         >
-          <DialogPrimitive.Title className='sr-only'>Voice Signature</DialogPrimitive.Title>
-          <DialogPrimitive.Description className='sr-only'>
-            Record or upload audio to create your voice signature for meeting identification.
-          </DialogPrimitive.Description>
+          <X className='size-4' />
+        </Button>
+      </div>
 
-          {/* Header */}
-          <div className='flex items-start justify-between p-5 pb-4'>
-            <div className='flex items-center gap-3'>
-              <div className='flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10'>
-                <Waves className='size-5 text-primary' />
-              </div>
-              <div>
-                <h2 className='text-sm font-semibold text-foreground'>Voice Signature</h2>
-                <p className='text-xs text-muted-foreground mt-0.5'>
-                  Used to identify you in meeting recordings
-                </p>
-              </div>
+      <div className='px-5 pb-5 space-y-4'>
+        {/* Current status */}
+        {hasVoiceSignature && !isProcessing && (
+          <div className='flex items-center justify-between px-3 py-2.5 rounded-lg bg-green-500/10 border border-green-500/20'>
+            <div className='flex items-center gap-2'>
+              <CheckCircle2 className='size-4 text-green-500 shrink-0' />
+              <p className='text-xs font-medium text-foreground'>Voice signature stored</p>
             </div>
-            <button
-              aria-label='Close voice signature dialog'
-              onClick={handleClose}
-              data-track-category='voice-signature'
-              data-track-name='close-modal'
-              className='text-muted-foreground hover:text-foreground transition-colors rounded-md p-1 hover:bg-muted'
-            >
-              <X className='size-4' />
-            </button>
-          </div>
-
-          <div className='px-5 pb-5 space-y-4'>
-            {/* Current status */}
-            {hasVoiceSignature && !isProcessing && (
-              <div className='flex items-center justify-between px-3 py-2.5 rounded-lg bg-green-500/10 border border-green-500/20'>
-                <div className='flex items-center gap-2'>
-                  <CheckCircle2 className='size-4 text-green-500 shrink-0' />
-                  <p className='text-xs font-medium text-foreground'>Voice signature stored</p>
-                </div>
-                <button
-                  data-ph-capture-attribute-track-id='delete_voice_signature'
-                  onClick={() => void handleDelete()}
-                  data-track-category='voice-signature'
-                  data-track-name='delete-signature'
-                  className='flex items-center gap-1 text-xs text-destructive hover:text-destructive/80 transition-colors'
-                >
-                  <Trash2 className='size-3' />
-                  Remove
-                </button>
-              </div>
-            )}
-
-            {/* Processing bar */}
-            {isProcessing && (
-              <div className='space-y-1.5'>
-                <div className='flex justify-between text-xs text-muted-foreground'>
-                  <span>Processing voice signature…</span>
-                  <span>{uploadProgress}%</span>
-                </div>
-                <div className='h-1.5 rounded-full bg-muted overflow-hidden'>
-                  <div
-                    className='h-full bg-primary transition-all duration-300 rounded-full'
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Tab switcher */}
-            {!isProcessing && (
-              <>
-                <Tabs
-                  value={activeTab}
-                  onValueChange={value => setActiveTab(value as typeof activeTab)}
-                >
-                  <TabsList
-                    variant='enclosed'
-                    size='lg'
-                    aria-label='Voice sample source'
-                    className='w-full'
-                  >
-                    {(['record', 'upload'] as const).map(tab => (
-                      <TabsTrigger
-                        key={tab}
-                        value={tab}
-                        data-track-category='voice-signature'
-                        data-track-name={`tab-${tab}`}
-                      >
-                        {tab === 'record' ? (
-                          <>
-                            <Mic data-icon='inline-start' />
-                            Record
-                          </>
-                        ) : (
-                          <>
-                            <Upload data-icon='inline-start' />
-                            Upload file
-                          </>
-                        )}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
-
-                {/* Record tab */}
-                {activeTab === 'record' && (
-                  <div className='space-y-3'>
-                    {/* Script to read aloud */}
-                    <div className='rounded-lg border border-border bg-muted/40 overflow-hidden'>
-                      <div className='flex items-center gap-1.5 px-3 py-2 border-b border-border bg-muted/60'>
-                        <Quote className='size-3 text-muted-foreground shrink-0' />
-                        <p className='text-[10px] font-medium text-muted-foreground uppercase tracking-wide'>
-                          Read this aloud while recording
-                        </p>
-                      </div>
-                      <p className='px-3 py-2.5 text-sm text-foreground leading-relaxed select-all'>
-                        {VOICE_SCRIPT}
-                      </p>
-                    </div>
-                    <div
-                      className={cn(
-                        'relative flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed py-8 transition-colors',
-                        isRecording
-                          ? 'border-destructive/50 bg-destructive/5'
-                          : 'border-border bg-muted/30',
-                      )}
-                    >
-                      {isRecording ? (
-                        <>
-                          {/* Animated rings */}
-                          <div className='relative flex items-center justify-center'>
-                            <span className='absolute inline-flex h-14 w-14 rounded-full bg-destructive/20 animate-ping' />
-                            <span className='absolute inline-flex h-10 w-10 rounded-full bg-destructive/30 animate-ping [animation-delay:150ms]' />
-                            <button
-                              aria-label='Stop recording'
-                              onClick={handleStopRecording}
-                              data-track-category='voice-signature'
-                              data-track-name='stop-recording'
-                              className='relative z-10 flex items-center justify-center w-12 h-12 rounded-full bg-destructive text-white hover:bg-destructive/90 transition-colors shadow-lg'
-                            >
-                              <Square className='size-4 fill-white' />
-                            </button>
-                          </div>
-
-                          <div className='text-center space-y-1'>
-                            <p className='text-2xl font-mono font-semibold text-foreground tabular-nums'>
-                              {String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:
-                              {String(recordingSeconds % 60).padStart(2, '0')}
-                            </p>
-                            <p className='text-xs text-muted-foreground'>Recording… tap to stop</p>
-                          </div>
-
-                          {/* Duration progress */}
-                          <div className='w-full px-4 space-y-1'>
-                            <div className='h-1.5 rounded-full bg-muted overflow-hidden'>
-                              <div
-                                className={cn(
-                                  'h-full transition-all duration-1000 rounded-full',
-                                  progressColour,
-                                )}
-                                style={{ width: `${progressBarWidth}%` }}
-                              />
-                            </div>
-                            <div className='flex justify-between text-[10px] text-muted-foreground'>
-                              <span>Min {MIN_SECONDS}s</span>
-                              <span>Ideal {RECOMMENDED_SECONDS}s</span>
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            aria-label='Start recording'
-                            onClick={() => void handleStartRecording()}
-                            data-track-category='voice-signature'
-                            data-track-name='start-recording'
-                            className='flex items-center justify-center w-14 h-14 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 transition-all shadow-md hover:shadow-lg hover:scale-105'
-                          >
-                            <Mic className='size-6' />
-                          </button>
-                          <div className='text-center'>
-                            <p className='text-xs font-medium text-foreground'>
-                              {hasVoiceSignature
-                                ? 'Re-record voice signature'
-                                : 'Tap to start recording'}
-                            </p>
-                            <p className='text-xs text-muted-foreground mt-0.5'>
-                              Speak naturally for 10–30 seconds
-                            </p>
-                          </div>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Tips */}
-                    <div className='flex gap-2 px-3 py-2.5 rounded-lg bg-muted/50 border border-border'>
-                      <AlertCircle className='size-3.5 text-muted-foreground shrink-0 mt-0.5' />
-                      <p className='text-[11px] text-muted-foreground leading-relaxed'>
-                        Read the script above in a quiet environment. Speak at a natural pace —
-                        accuracy improves with more varied speech.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Upload tab */}
-                {activeTab === 'upload' && (
-                  <div className='space-y-3'>
-                    <button
-                      onClick={() => fileInputRef.current?.click()}
-                      data-track-category='voice-signature'
-                      data-track-name='upload-file'
-                      className={cn(
-                        'w-full flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed py-10 transition-colors',
-                        'border-border bg-muted/30 hover:border-primary/50 hover:bg-primary/5',
-                      )}
-                    >
-                      <div className='flex items-center justify-center w-12 h-12 rounded-full bg-muted border border-border'>
-                        <Upload className='size-5 text-muted-foreground' />
-                      </div>
-                      <div className='text-center'>
-                        <p className='text-xs font-medium text-foreground'>
-                          Click to select audio file
-                        </p>
-                        <p className='text-xs text-muted-foreground mt-0.5'>
-                          WAV, OGG, MP3, WebM — at least 5 seconds
-                        </p>
-                      </div>
-                    </button>
-                    <input
-                      ref={fileInputRef}
-                      type='file'
-                      accept='audio/*'
-                      className='hidden'
-                      onChange={handleFileChange}
-                    />
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Footer */}
-          <div className='flex justify-end border-t border-border px-5 py-3.5'>
             <Button
-              variant='outline'
-              size='sm'
-              onClick={handleClose}
+              variant='destructive'
+              size='inline'
+              data-ph-capture-attribute-track-id='delete_voice_signature'
+              onClick={() => void handleDelete()}
               data-track-category='voice-signature'
-              data-track-name='CLOSE_VOICE_SIGNATURE_MODAL'
+              data-track-name='delete-signature'
+              className='flex items-center gap-1'
             >
-              {isProcessing ? 'Processing…' : 'Done'}
+              <Trash2 className='size-3' />
+              Remove
             </Button>
           </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+        )}
+
+        {/* Processing bar */}
+        {isProcessing && (
+          <div className='space-y-1.5'>
+            <div className='flex justify-between text-xs text-muted-foreground'>
+              <span>Processing voice signature…</span>
+              <span>{uploadProgress}%</span>
+            </div>
+            <div className='h-1.5 rounded-full bg-muted overflow-hidden'>
+              <div
+                className='h-full bg-primary transition-all duration-300 rounded-full'
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Tab switcher */}
+        {!isProcessing && (
+          <>
+            <Tabs
+              value={activeTab}
+              onValueChange={value => setActiveTab(value as typeof activeTab)}
+            >
+              <TabsList
+                variant='enclosed'
+                size='lg'
+                aria-label='Voice sample source'
+                className='w-full'
+              >
+                {(['record', 'upload'] as const).map(tab => (
+                  <TabsTrigger
+                    key={tab}
+                    value={tab}
+                    data-track-category='voice-signature'
+                    data-track-name={`tab-${tab}`}
+                  >
+                    {tab === 'record' ? (
+                      <>
+                        <Mic data-icon='inline-start' />
+                        Record
+                      </>
+                    ) : (
+                      <>
+                        <Upload data-icon='inline-start' />
+                        Upload file
+                      </>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+
+            {/* Record tab */}
+            {activeTab === 'record' && (
+              <div className='space-y-3'>
+                {/* Script to read aloud */}
+                <div className='rounded-lg border border-border bg-muted/40 overflow-hidden'>
+                  <div className='flex items-center gap-1.5 px-3 py-2 border-b border-border bg-muted/60'>
+                    <Quote className='size-3 text-muted-foreground shrink-0' />
+                    <p className='text-[10px] font-medium text-muted-foreground uppercase tracking-wide'>
+                      Read this aloud while recording
+                    </p>
+                  </div>
+                  <p className='px-3 py-2.5 text-sm text-foreground leading-relaxed select-all'>
+                    {VOICE_SCRIPT}
+                  </p>
+                </div>
+                <div
+                  className={cn(
+                    'relative flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed py-8 transition-colors',
+                    isRecording
+                      ? 'border-destructive/50 bg-destructive/5'
+                      : 'border-border bg-muted/30',
+                  )}
+                >
+                  {isRecording ? (
+                    <>
+                      {/* Animated rings */}
+                      <div className='relative flex items-center justify-center'>
+                        <span className='absolute inline-flex h-14 w-14 rounded-full bg-destructive/20 animate-ping' />
+                        <span className='absolute inline-flex h-10 w-10 rounded-full bg-destructive/30 animate-ping [animation-delay:150ms]' />
+                        <Button
+                          variant='destructive'
+                          size='iconLg'
+                          aria-label='Stop recording'
+                          onClick={handleStopRecording}
+                          data-track-category='voice-signature'
+                          data-track-name='stop-recording'
+                          className='relative z-10 flex items-center justify-center rounded-full shadow-lg w-12 h-12'
+                        >
+                          <Square className='size-4 fill-white' />
+                        </Button>
+                      </div>
+
+                      <div className='text-center space-y-1'>
+                        <p className='text-2xl font-mono font-semibold text-foreground tabular-nums'>
+                          {String(Math.floor(recordingSeconds / 60)).padStart(2, '0')}:
+                          {String(recordingSeconds % 60).padStart(2, '0')}
+                        </p>
+                        <p className='text-xs text-muted-foreground'>Recording… tap to stop</p>
+                      </div>
+
+                      {/* Duration progress */}
+                      <div className='w-full px-4 space-y-1'>
+                        <div className='h-1.5 rounded-full bg-muted overflow-hidden'>
+                          <div
+                            className={cn(
+                              'h-full transition-all duration-1000 rounded-full',
+                              progressColour,
+                            )}
+                            style={{ width: `${progressBarWidth}%` }}
+                          />
+                        </div>
+                        <div className='flex justify-between text-[10px] text-muted-foreground'>
+                          <span>Min {MIN_SECONDS}s</span>
+                          <span>Ideal {RECOMMENDED_SECONDS}s</span>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        variant='default'
+                        size='iconLg'
+                        aria-label='Start recording'
+                        onClick={() => void handleStartRecording()}
+                        data-track-category='voice-signature'
+                        data-track-name='start-recording'
+                        className='flex items-center justify-center rounded-full shadow-md w-14 h-14'
+                      >
+                        <Mic className='size-6' />
+                      </Button>
+                      <div className='text-center'>
+                        <p className='text-xs font-medium text-foreground'>
+                          {hasVoiceSignature
+                            ? 'Re-record voice signature'
+                            : 'Tap to start recording'}
+                        </p>
+                        <p className='text-xs text-muted-foreground mt-0.5'>
+                          Speak naturally for 10–30 seconds
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Tips */}
+                <div className='flex gap-2 px-3 py-2.5 rounded-lg bg-muted/50 border border-border'>
+                  <AlertCircle className='size-3.5 text-muted-foreground shrink-0 mt-0.5' />
+                  <p className='text-[11px] text-muted-foreground leading-relaxed'>
+                    Read the script above in a quiet environment. Speak at a natural pace — accuracy
+                    improves with more varied speech.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Upload tab */}
+            {activeTab === 'upload' && (
+              <div className='space-y-3'>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  data-track-category='voice-signature'
+                  data-track-name='upload-file'
+                  className={cn(
+                    'w-full flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed py-10 transition-colors',
+                    'border-border bg-muted/30 hover:border-primary/50 hover:bg-primary/5',
+                  )}
+                >
+                  <div className='flex items-center justify-center w-12 h-12 rounded-full bg-muted border border-border'>
+                    <Upload className='size-5 text-muted-foreground' />
+                  </div>
+                  <div className='text-center'>
+                    <p className='text-xs font-medium text-foreground'>
+                      Click to select audio file
+                    </p>
+                    <p className='text-xs text-muted-foreground mt-0.5'>
+                      WAV, OGG, MP3, WebM — at least 5 seconds
+                    </p>
+                  </div>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type='file'
+                  accept='audio/*'
+                  className='hidden'
+                  onChange={handleFileChange}
+                />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className='flex justify-end border-t border-border px-5 py-3.5'>
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={handleClose}
+          data-track-category='voice-signature'
+          data-track-name='CLOSE_VOICE_SIGNATURE_MODAL'
+        >
+          {isProcessing ? 'Processing…' : 'Done'}
+        </Button>
+      </div>
+    </Dialog>
   );
 };
