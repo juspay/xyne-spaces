@@ -18,7 +18,8 @@
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UnreadableString, mapStoredPaths } from '@xyne/spec';
+import { type StoredPaths, UnreadableString, mapStoredPaths } from '@xyne/spec';
+import { writtenValue } from '@/services/encryption/storedJson';
 import type { z } from 'zod';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { openForPrismaWrite } from '@xyne/spec';
@@ -138,7 +139,28 @@ function unwrapRecord(modelName: string, data: unknown): unknown {
     }
   }
   const columns = boxableColumnsOf(modelName);
-  return unwrapColumns(modelName, columns, withoutSet(columns, record), openForPrismaWrite, declaredPathsOf(modelName));
+  const nested = declaredPathsOf(modelName);
+  return unwrapColumns(modelName, columns, withoutSet(columns, nestedLists(modelName, nested, record)), openForPrismaWrite, nested);
+}
+
+const NO_COLUMNS: ReadonlySet<string> = new Set();
+
+/**
+ * A String[] column with declared paths written as Prisma's `{ set }` / `{ push }`: the boxes in
+ * its array unwrapped (unwrapColumns, at `[]`) and the wrapper put back, as storedJson reads it.
+ */
+function nestedLists(modelName: string, nested: StoredPaths, data: Data): Data {
+  let out = data;
+  for (const column of nested.keys()) {
+    const value = data[column];
+    if (!isData(value)) continue;
+    const { inner, rebuild } = writtenValue(MODELS.get(modelName)?.dbName ?? modelName, column, value);
+    if (inner === value) continue;
+    const opened = unwrapColumns(modelName, NO_COLUMNS, { [column]: inner }, openForPrismaWrite, nested) as Data;
+    if (out === data) out = { ...data };
+    out[column] = rebuild(opened[column]);
+  }
+  return out;
 }
 
 /** A nested relation write: `{ create, createMany, connectOrCreate, update, updateMany, upsert, ... }`. */

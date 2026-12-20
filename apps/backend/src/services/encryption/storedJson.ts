@@ -61,7 +61,7 @@ export type NestedColumnToEncrypt = {
  * What a write of `column` holds: the value itself or, for a text[] column, the array of
  * Prisma's `{ set: [...] }` / `{ push: x | [...] }`, and how to put it back.
  */
-function writtenValue(table: string, column: string, value: unknown): { inner: unknown; rebuild: (inner: unknown) => unknown } {
+export function writtenValue(table: string, column: string, value: unknown): { inner: unknown; rebuild: (inner: unknown) => unknown } {
   if (LIST_COLUMNS.get(table)?.has(column) && isPlainObject(value)) {
     if ('set' in value) return { inner: value.set, rebuild: (inner) => ({ ...value, set: inner }) };
     if ('push' in value) {
