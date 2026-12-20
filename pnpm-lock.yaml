@@ -1250,9 +1250,6 @@ importers:
       validate:
         specifier: 5.2.0
         version: 5.2.0
-      vaul:
-        specifier: 1.1.2
-        version: 1.1.2(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       web-vitals:
         specifier: 5.3.0
         version: 5.3.0

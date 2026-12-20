@@ -228,7 +228,6 @@
     "unified": "11.0.5",
     "uuid": "14.0.2",
     "validate": "5.2.0",
-    "vaul": "1.1.2",
     "web-vitals": "5.3.0",
     "xlsx": "npm:@e965/xlsx@0.20.3",
     "xstate": "5.32.5",

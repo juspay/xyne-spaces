@@ -1,6 +1,6 @@
 import { ReactElement, useMemo, useState, useCallback, Ref } from 'react';
 import Avatar from '../Avatar/Avatar';
-import { Drawer } from 'vaul';
+import Drawer from '../Drawer';
 import ProfileView from '../../Settings/Views/ProfileView';
 import Preferences from '../../Settings/Preferences';
 import {
@@ -78,47 +78,42 @@ export const MobileProfileMenu = ({ userId }: MobileProfileMenuProps): ReactElem
         )}
         <Avatar userId={userId} size='md' className='shrink-0' />
       </button>
-      <Drawer.Root open={isOpen} onOpenChange={setIsOpen}>
-        <Drawer.Portal>
-          <Drawer.Overlay
-            className='fixed inset-0 z-50 bg-background/80 backdrop-blur-[2px]'
-            onClick={() => setIsOpen(false)}
-            data-track-category='MOBILE_PROFILE_MENU'
-            data-track-name='CLOSE_USER_MENU_BACKDROP'
-          />
-          <Drawer.Content
-            asChild
-            className='fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-border bg-background text-foreground max-h-[90dvh]'
+      <Drawer
+        open={isOpen}
+        onOpenChange={setIsOpen}
+        title='User menu'
+        overlayProps={{
+          'data-track-category': 'MOBILE_PROFILE_MENU',
+          'data-track-name': 'CLOSE_USER_MENU_BACKDROP',
+        }}
+      >
+        <motion.div
+          animate={{
+            height: bounds.height,
+            transition: {
+              duration: 0.27,
+              ease: [0.25, 1, 0.5, 1],
+            },
+          }}
+        >
+          <div
+            ref={elementRef as Ref<HTMLDivElement> | undefined}
+            className='overflow-y-auto max-h-[90dvh]'
           >
-            <motion.div
-              animate={{
-                height: bounds.height,
-                transition: {
-                  duration: 0.27,
-                  ease: [0.25, 1, 0.5, 1],
-                },
-              }}
-            >
-              <div
-                ref={elementRef as Ref<HTMLDivElement> | undefined}
-                className='overflow-y-auto max-h-[90dvh]'
+            <AnimatePresence initial={false} mode='popLayout' custom={view}>
+              <motion.div
+                key={view}
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.27, ease: [0.26, 0.08, 0.25, 1] }}
               >
-                <AnimatePresence initial={false} mode='popLayout' custom={view}>
-                  <motion.div
-                    key={view}
-                    initial={{ opacity: 0, scale: 0.96 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.96 }}
-                    transition={{ duration: 0.27, ease: [0.26, 0.08, 0.25, 1] }}
-                  >
-                    {content}
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-            </motion.div>
-          </Drawer.Content>
-        </Drawer.Portal>
-      </Drawer.Root>
+                {content}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </motion.div>
+      </Drawer>
       <Preferences open={isPreferencesOpen} onClose={() => setIsPreferencesOpen(false)} />
     </>
   );

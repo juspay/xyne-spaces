@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
-import { Drawer } from 'vaul';
+import Drawer from '../Drawer';
 import { parseReactionsMd, ReactionsData } from '@xyne/shared';
 import { Tabs } from '@base-ui/react/tabs';
 import { useAuth } from '../../../hooks/useAuth';
@@ -175,142 +175,136 @@ export default function MobileReactionDrawer({
   }
 
   return (
-    <Drawer.Root open={isOpen} onOpenChange={setIsOpen}>
-      <Drawer.Portal>
-        <Drawer.Overlay
-          className='fixed inset-0 z-100 bg-background/80 backdrop-blur-[2px]'
-          onClick={() => setIsOpen(false)}
-          data-track-category='MESSAGE'
-          data-track-name='CLOSE_REACTION_DRAWER_OVERLAY'
-          onTouchStart={e => e.stopPropagation()}
-          onTouchMove={e => e.stopPropagation()}
-          onTouchEnd={e => e.stopPropagation()}
-          onTouchCancel={e => e.stopPropagation()}
-        />
-        <Drawer.Content
-          asChild
-          className='fixed inset-x-0 bottom-0 z-110 rounded-t-3xl border-t border-border bg-popover text-foreground'
-          onTouchStart={e => e.stopPropagation()}
-          onTouchMove={e => e.stopPropagation()}
-          onTouchEnd={e => e.stopPropagation()}
-          onTouchCancel={e => e.stopPropagation()}
-        >
-          <div className='p-4 py-2'>
-            <Drawer.Handle />
-            <Tabs.Root
-              className='mt-2 grid grid-rows-[auto_1fr]'
-              defaultValue='all'
-              value={activeTab}
+    // The wrapper keeps touches inside the sheet from reaching the message row's own touch handlers
+    // (React bubbles portal events to the parent tree); Base UI's swipe listens inside the sheet.
+    <span
+      className='contents'
+      onTouchStart={e => e.stopPropagation()}
+      onTouchMove={e => e.stopPropagation()}
+      onTouchEnd={e => e.stopPropagation()}
+      onTouchCancel={e => e.stopPropagation()}
+    >
+      <Drawer
+        open={isOpen}
+        onOpenChange={setIsOpen}
+        title='Reactions'
+        overlayProps={{
+          'data-track-category': 'MESSAGE',
+          'data-track-name': 'CLOSE_REACTION_DRAWER_OVERLAY',
+        }}
+      >
+        <div className='p-4 py-2'>
+          <Tabs.Root
+            className='mt-2 grid grid-rows-[auto_1fr]'
+            defaultValue='all'
+            value={activeTab}
+          >
+            <Tabs.List
+              ref={tabsListRef}
+              className='relative z-0 flex gap-1 px-1 pb-1 border-b border-border overflow-x-auto [scrollbar-color:transparent_transparent]'
             >
-              <Tabs.List
-                ref={tabsListRef}
-                className='relative z-0 flex gap-1 px-1 pb-1 border-b border-border overflow-x-auto [scrollbar-color:transparent_transparent]'
+              <Tabs.Tab
+                className='flex py-2 items-center justify-center gap-1 border-0 px-3 text-sm font-medium whitespace-nowrap text-muted-foreground outline-hidden select-none rounded-md ~hover:text-foreground ~hover:bg-accent ~focus-visible:ring-2 ~focus-visible:ring-ring data-active:text-foreground ~data-[active]:bg-accent'
+                value='all'
+                onClick={() => handleTabClick('all')}
+                data-track-category='MESSAGE'
+                data-track-name='SWITCH_REACTION_TAB'
               >
+                <span>All</span>
+                <span className='text-xs text-muted-foreground'>
+                  {Object.values(reactionsData).reduce((sum, ids) => sum + ids.length, 0)}
+                </span>
+              </Tabs.Tab>
+              {groupedReactions.map(({ emojiName, count }) => (
                 <Tabs.Tab
+                  key={emojiName}
                   className='flex py-2 items-center justify-center gap-1 border-0 px-3 text-sm font-medium whitespace-nowrap text-muted-foreground outline-hidden select-none rounded-md ~hover:text-foreground ~hover:bg-accent ~focus-visible:ring-2 ~focus-visible:ring-ring data-active:text-foreground ~data-[active]:bg-accent'
-                  value='all'
-                  onClick={() => handleTabClick('all')}
+                  value={emojiName}
+                  onClick={() => handleTabClick(emojiName)}
                   data-track-category='MESSAGE'
                   data-track-name='SWITCH_REACTION_TAB'
                 >
-                  <span>All</span>
-                  <span className='text-xs text-muted-foreground'>
-                    {Object.values(reactionsData).reduce((sum, ids) => sum + ids.length, 0)}
-                  </span>
+                  <span>{renderEmoji(emojiName)}</span>
+                  <span className='text-xs text-muted-foreground'>{count}</span>
                 </Tabs.Tab>
-                {groupedReactions.map(({ emojiName, count }) => (
-                  <Tabs.Tab
-                    key={emojiName}
-                    className='flex py-2 items-center justify-center gap-1 border-0 px-3 text-sm font-medium whitespace-nowrap text-muted-foreground outline-hidden select-none rounded-md ~hover:text-foreground ~hover:bg-accent ~focus-visible:ring-2 ~focus-visible:ring-ring data-active:text-foreground ~data-[active]:bg-accent'
-                    value={emojiName}
-                    onClick={() => handleTabClick(emojiName)}
-                    data-track-category='MESSAGE'
-                    data-track-name='SWITCH_REACTION_TAB'
-                  >
-                    <span>{renderEmoji(emojiName)}</span>
-                    <span className='text-xs text-muted-foreground'>{count}</span>
-                  </Tabs.Tab>
-                ))}
-                <Tabs.Indicator className='absolute bottom-0 left-0 z-[-1] h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-t-sm bg-primary transition-all duration-200 ease-out' />
-              </Tabs.List>
+              ))}
+              <Tabs.Indicator className='absolute bottom-0 left-0 z-[-1] h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-t-sm bg-primary transition-all duration-200 ease-out' />
+            </Tabs.List>
 
-              {/* Single AnimatePresence wrapping all panels */}
-              <AnimatePresence mode='wait' initial={false}>
-                <motion.div
-                  key={activeTab}
-                  variants={getAnimationVariants(swipeDirection ?? 'none')}
-                  initial='initial'
-                  animate='animate'
-                  exit='exit'
-                  drag='x'
-                  dragConstraints={{ left: 0, right: 0 }}
-                  dragElastic={1}
-                  onDragEnd={(_, { offset, velocity }) => {
-                    const swipe = swipePower(offset.x, velocity.x);
-                    if (swipe < -swipeConfidenceThreshold) {
-                      paginate(1);
-                    } else if (swipe > swipeConfidenceThreshold) {
-                      paginate(-1);
-                    }
-                  }}
-                  transition={{ duration: 0.2, ease: 'easeOut' }}
-                  className='h-[80dvh] overflow-auto'
-                >
-                  {activeTab === 'all' ? (
-                    <div className='py-3'>
-                      {allGroupedWithNames.map((group, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => paginate(idx + 1 - currentTabIndex)}
-                          data-track-category='MESSAGE'
-                          data-track-name='SWITCH_REACTION_TAB'
-                          className='flex items-start gap-3 px-2 py-2 w-full text-left hover:bg-accent active:bg-accent rounded-lg transition-colors'
-                        >
-                          <span className='*:text-2xl shrink-0'>
-                            {renderEmoji(group.emojiName)}
-                          </span>
-                          <p className='text-sm self-center text-foreground line-clamp-3'>
-                            {group.userNames}
-                          </p>
-                        </button>
+            {/* Single AnimatePresence wrapping all panels */}
+            <AnimatePresence mode='wait' initial={false}>
+              <motion.div
+                key={activeTab}
+                variants={getAnimationVariants(swipeDirection ?? 'none')}
+                initial='initial'
+                animate='animate'
+                exit='exit'
+                drag='x'
+                dragConstraints={{ left: 0, right: 0 }}
+                dragElastic={1}
+                onDragEnd={(_, { offset, velocity }) => {
+                  const swipe = swipePower(offset.x, velocity.x);
+                  if (swipe < -swipeConfidenceThreshold) {
+                    paginate(1);
+                  } else if (swipe > swipeConfidenceThreshold) {
+                    paginate(-1);
+                  }
+                }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className='h-[80dvh] overflow-auto'
+              >
+                {activeTab === 'all' ? (
+                  <div className='py-3'>
+                    {allGroupedWithNames.map((group, idx) => (
+                      <button
+                        key={idx}
+                        onClick={() => paginate(idx + 1 - currentTabIndex)}
+                        data-track-category='MESSAGE'
+                        data-track-name='SWITCH_REACTION_TAB'
+                        className='flex items-start gap-3 px-2 py-2 w-full text-left hover:bg-accent active:bg-accent rounded-lg transition-colors'
+                      >
+                        <span className='*:text-2xl shrink-0'>{renderEmoji(group.emojiName)}</span>
+                        <p className='text-sm self-center text-foreground line-clamp-3'>
+                          {group.userNames}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className='py-3 space-y-2'>
+                    {groupedReactions
+                      .find(g => g.emojiName === activeTab)
+                      ?.users.map((user, idx) => (
+                        <>
+                          <button
+                            onClick={() => handleUserClick(user.userId)}
+                            data-track-category='MESSAGE'
+                            data-track-name='OPEN_REACTOR_PROFILE'
+                            key={idx}
+                            className='flex items-center gap-3 px-2 py-2'
+                          >
+                            <Avatar userId={user.userId} size='sm' showActiveStatus={false} />
+                            <span className='text-sm text-foreground truncate flex items-center gap-1'>
+                              {user.name}
+                              {resolveUserStatus(user.user).hasStatus && (
+                                <span className='inline-flex'>
+                                  {renderEmoji(resolveUserStatus(user.user).emoji)}
+                                </span>
+                              )}
+                              {currentUser && user.userId === currentUser.id && (
+                                <span className='text-muted-foreground'>(you)</span>
+                              )}
+                            </span>
+                          </button>
+                        </>
                       ))}
-                    </div>
-                  ) : (
-                    <div className='py-3 space-y-2'>
-                      {groupedReactions
-                        .find(g => g.emojiName === activeTab)
-                        ?.users.map((user, idx) => (
-                          <>
-                            <button
-                              onClick={() => handleUserClick(user.userId)}
-                              data-track-category='MESSAGE'
-                              data-track-name='OPEN_REACTOR_PROFILE'
-                              key={idx}
-                              className='flex items-center gap-3 px-2 py-2'
-                            >
-                              <Avatar userId={user.userId} size='sm' showActiveStatus={false} />
-                              <span className='text-sm text-foreground truncate flex items-center gap-1'>
-                                {user.name}
-                                {resolveUserStatus(user.user).hasStatus && (
-                                  <span className='inline-flex'>
-                                    {renderEmoji(resolveUserStatus(user.user).emoji)}
-                                  </span>
-                                )}
-                                {currentUser && user.userId === currentUser.id && (
-                                  <span className='text-muted-foreground'>(you)</span>
-                                )}
-                              </span>
-                            </button>
-                          </>
-                        ))}
-                    </div>
-                  )}
-                </motion.div>
-              </AnimatePresence>
-            </Tabs.Root>
-          </div>
-        </Drawer.Content>
-      </Drawer.Portal>
-    </Drawer.Root>
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </Tabs.Root>
+        </div>
+      </Drawer>
+    </span>
   );
 }

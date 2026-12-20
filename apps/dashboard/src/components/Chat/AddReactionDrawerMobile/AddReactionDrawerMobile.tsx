@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import EmojiPicker, { EmojiStyle } from 'emoji-picker-react';
-import { Drawer } from 'vaul';
+import Drawer from '../../ui/Drawer';
 import { parseReactionsMd } from '@xyne/shared';
 import { MobileAddReactionDrawerProps } from './types';
 import { FrequentEmojiRow } from '../FrequentEmojis/FrequentEmojiRow';
@@ -42,41 +42,45 @@ const AddReactionDrawerMobile = ({
   };
 
   return (
-    <Drawer.Root open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
-      <Drawer.Trigger asChild>
-        <button
-          type='button'
-          className='inline-flex items-center justify-center w-6 h-6 rounded-full text-muted-foreground bg-muted hover:bg-accent cursor-pointer transition duration-150'
-          onClick={e => e.stopPropagation()}
-          data-track-category='MESSAGE'
-          data-track-name='OPEN_ADD_REACTION_DRAWER'
-          data-track-metadata={JSON.stringify({ messageId })}
+    <>
+      <button
+        type='button'
+        className='inline-flex items-center justify-center w-6 h-6 rounded-full text-muted-foreground bg-muted hover:bg-accent cursor-pointer transition duration-150'
+        onClick={e => {
+          e.stopPropagation();
+          setEmojiPickerOpen(true);
+        }}
+        data-track-category='MESSAGE'
+        data-track-name='OPEN_ADD_REACTION_DRAWER'
+        data-track-metadata={JSON.stringify({ messageId })}
+      >
+        <span className='text-sm font-medium'>+</span>
+      </button>
+      {/* Keeps touches inside the sheet from reaching the message row's own touch handlers (React
+          bubbles portal events to the parent tree); Base UI's swipe listens inside the sheet. */}
+      <span
+        className='contents'
+        onTouchStart={e => e.stopPropagation()}
+        onTouchMove={e => e.stopPropagation()}
+        onTouchEnd={e => e.stopPropagation()}
+        onTouchCancel={e => e.stopPropagation()}
+      >
+        <Drawer
+          open={emojiPickerOpen}
+          onOpenChange={setEmojiPickerOpen}
+          title='Add reaction'
+          focusRef={emojiPickerContainerRef}
+          bodyClassName='overflow-hidden'
+          overlayProps={{
+            'data-track-category': 'MESSAGE',
+            'data-track-name': 'CLOSE_ADD_REACTION_DRAWER_BACKDROP',
+          }}
         >
-          <span className='text-sm font-medium'>+</span>
-        </button>
-      </Drawer.Trigger>
-      <Drawer.Portal>
-        <Drawer.Overlay
-          className='fixed inset-0 z-100 bg-black/30'
-          onClick={() => setEmojiPickerOpen(false)}
-          data-track-category='MESSAGE'
-          data-track-name='CLOSE_ADD_REACTION_DRAWER_BACKDROP'
-          onTouchStart={e => e.stopPropagation()}
-          onTouchMove={e => e.stopPropagation()}
-          onTouchEnd={e => e.stopPropagation()}
-          onTouchCancel={e => e.stopPropagation()}
-        />
-        <Drawer.Content
-          className='fixed bottom-0 z-110 w-full rounded-t-[20px] bg-background p-2 overflow-hidden h-[75dvh]'
-          onTouchStart={e => e.stopPropagation()}
-          onTouchMove={e => e.stopPropagation()}
-          onTouchEnd={e => e.stopPropagation()}
-          onTouchCancel={e => e.stopPropagation()}
-        >
-          <Drawer.Handle className='mt-2 h-2! w-[100px]! bg-gray-300! !dark:bg-gray-600' />
+          {/* 75dvh in all, less the drag handle above it. */}
           <div
             ref={emojiPickerContainerRef}
-            className='flex h-full flex-col'
+            tabIndex={-1}
+            className='flex h-[calc(75dvh-1.5rem)] flex-col p-2 outline-hidden'
             onTouchStart={handleEmojiPickerTouchStart}
           >
             <FrequentEmojiRow onSelect={applyReaction} messageId={messageId} />
@@ -94,9 +98,9 @@ const AddReactionDrawerMobile = ({
               className='w-full! min-h-0! flex-1! rounded-[inherit]! [--epr-picker-border-color:transparent]!'
             />
           </div>
-        </Drawer.Content>
-      </Drawer.Portal>
-    </Drawer.Root>
+        </Drawer>
+      </span>
+    </>
   );
 };
 

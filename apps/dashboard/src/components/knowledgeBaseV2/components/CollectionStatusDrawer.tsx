@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Drawer as DrawerPrimitive } from 'vaul';
+import { Drawer, DrawerContent, DrawerTitle } from '@xyne/ui/components/drawer';
 import { Folder, X } from 'lucide-react';
 import { IngestionStatus } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
@@ -123,25 +123,25 @@ export const CollectionStatusDrawer: React.FC<CollectionStatusDrawerProps> = ({
     .join(' · ');
 
   return (
-    <DrawerPrimitive.Root
+    <Drawer
       open={open}
       onOpenChange={next => {
         if (!next) onClose();
       }}
-      direction='right'
+      swipeDirection='right'
     >
-      <DrawerPrimitive.Portal>
-        <DrawerPrimitive.Overlay className='fixed inset-0 z-50 bg-black/40' />
-        <DrawerPrimitive.Content
-          className={cn(
-            'fixed inset-y-0 right-0 z-50 flex w-full max-w-[480px] flex-col',
-            'bg-background shadow-2xl focus:outline-hidden',
-          )}
-        >
-          <DrawerPrimitive.Title className='sr-only'>
-            {collection?.name ?? 'Collection'} ingestion status
-          </DrawerPrimitive.Title>
+      <DrawerContent
+        className={cn(
+          // 480px cap on wide screens, full width below it; look otherwise from the package.
+          'bg-background shadow-2xl',
+          'data-[swipe-axis=x]:[--drawer-content-width:100%] data-[swipe-axis=x]:sm:[--drawer-content-width:480px]',
+        )}
+      >
+        <DrawerTitle className='sr-only'>
+          {collection?.name ?? 'Collection'} ingestion status
+        </DrawerTitle>
 
+        <div className='flex min-w-0 flex-1 flex-col'>
           {/* Header */}
           <div className='flex items-start justify-between gap-3 border-b border-border px-5 py-4'>
             <div className='flex min-w-0 items-center gap-3'>
@@ -238,8 +238,8 @@ export const CollectionStatusDrawer: React.FC<CollectionStatusDrawerProps> = ({
               ) : null}
             </div>
           </div>
-        </DrawerPrimitive.Content>
-      </DrawerPrimitive.Portal>
-    </DrawerPrimitive.Root>
+        </div>
+      </DrawerContent>
+    </Drawer>
   );
 };
