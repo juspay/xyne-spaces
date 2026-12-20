@@ -673,17 +673,10 @@ export function SdlcKnowledgeSection(props: {
             <SelectTrigger className='h-9 w-44' aria-label='Show'>
               <SelectValue />
             </SelectTrigger>
-            {/* Opts out of the dark theme's hardcoded blue for the chosen option (see global.css). */}
-            <SelectContent data-theme-tokens>
-              <SelectItem value='all' data-theme-tokens>
-                All items
-              </SelectItem>
-              <SelectItem value='file' data-theme-tokens>
-                Knowledge Files
-              </SelectItem>
-              <SelectItem value='skill' data-theme-tokens>
-                Linked Skills
-              </SelectItem>
+            <SelectContent>
+              <SelectItem value='all'>All items</SelectItem>
+              <SelectItem value='file'>Knowledge Files</SelectItem>
+              <SelectItem value='skill'>Linked Skills</SelectItem>
             </SelectContent>
           </Select>
           <Checkbox

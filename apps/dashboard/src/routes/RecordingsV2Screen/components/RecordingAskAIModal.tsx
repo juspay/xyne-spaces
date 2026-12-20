@@ -260,12 +260,7 @@ const RecordingAskAIModal = ({
               No recordings match that search.
             </p>
           ) : (
-            <ul
-              className='flex flex-col'
-              role='listbox'
-              aria-multiselectable='true'
-              data-theme-tokens
-            >
+            <ul className='flex flex-col' role='listbox' aria-multiselectable='true'>
               {rows.map(row =>
                 row.type === 'group' ? (
                   <li
@@ -375,7 +370,6 @@ const RecordingOption = ({
       tabIndex={0}
       aria-selected={checked}
       aria-disabled={blocked}
-      data-theme-tokens
       onClick={() => onToggle(recording.id)}
       onKeyDown={event => {
         if (event.key !== 'Enter' && event.key !== ' ') return;

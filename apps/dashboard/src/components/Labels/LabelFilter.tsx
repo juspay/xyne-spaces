@@ -25,8 +25,6 @@ export interface LabelFilterProps {
 }
 
 const TRIGGER_CLASS_NAME = 'h-9 gap-1.5 rounded-xl border-border px-3 font-medium shadow-none';
-const LIST_INHERITS_POPOVER_CLASS_NAME =
-  '[[data-theme=midnight]_&_[role=listbox][aria-multiselectable]]:bg-transparent!';
 
 export function LabelFilter({
   labels,
@@ -88,7 +86,6 @@ export function LabelFilter({
       emptyMessage='No labels found'
       trackCategory={trackCategory}
       trackName='toggle_label_filter'
-      className={LIST_INHERITS_POPOVER_CLASS_NAME}
       trigger={
         <Button
           type='button'

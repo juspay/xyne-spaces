@@ -23,8 +23,6 @@ interface CallParticipantFilterProps {
 /** Sized to sit level with the Labels and Recents dropdowns beside it. */
 const TRIGGER_CLASS_NAME =
   'h-7 gap-1 rounded-lg border-border px-2.5 text-sm font-medium shadow-none';
-const LIST_INHERITS_POPOVER_CLASS_NAME =
-  '[[data-theme=midnight]_&_[role=listbox][aria-multiselectable]]:bg-transparent!';
 
 /**
  * Participant filter for the Recents list. Selections are handed to the call search
@@ -92,7 +90,6 @@ export function CallParticipantFilter({
       emptyMessage='No people found'
       trackCategory='CallHistory'
       trackName='toggle_participant_filter'
-      className={LIST_INHERITS_POPOVER_CLASS_NAME}
       trigger={
         <Button
           type='button'

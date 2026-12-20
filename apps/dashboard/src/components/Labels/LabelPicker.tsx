@@ -39,9 +39,6 @@ const SUGGESTION_CHIP_CLASS_NAME = cn(
 
 const LOADING_CHIP_CLASS_NAME = 'h-6 w-14 shrink-0 rounded-lg';
 
-const LIST_INHERITS_POPOVER_CLASS_NAME =
-  '[[data-theme=midnight]_&_[role=listbox][aria-multiselectable]]:bg-transparent!';
-
 export function LabelChip({
   label,
   onRemove,
@@ -254,7 +251,6 @@ export function LabelPicker({
         selectedValues={labels}
         onSelectedValuesChange={handleSelectedValuesChange}
         onCreateOption={handleCreate}
-        className={LIST_INHERITS_POPOVER_CLASS_NAME}
         isOpen={isOpen}
         onOpenChange={setIsOpen}
         searchPlaceholder='Search or create...'

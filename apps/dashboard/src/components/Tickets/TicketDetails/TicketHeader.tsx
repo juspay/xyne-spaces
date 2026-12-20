@@ -230,20 +230,13 @@ const ValueListbox = ({
         className,
       )}
     >
-      <ul
-        ref={listRef}
-        role='listbox'
-        aria-label={label}
-        onKeyDown={moveListFocus}
-        data-theme-tokens=''
-      >
+      <ul ref={listRef} role='listbox' aria-label={label} onKeyDown={moveListFocus}>
         {options.map(option => (
           <li
             key={option.value}
             role='option'
             aria-selected={option.selected}
             tabIndex={-1}
-            data-theme-tokens=''
             onClick={() => onPick(option.value)}
             onKeyDown={event => {
               if (event.key !== 'Enter' && event.key !== ' ') return;

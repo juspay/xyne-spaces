@@ -57,7 +57,6 @@ export const SettingsSearchResults: FC<SettingsSearchResultsProps> = ({
       id={SETTINGS_SEARCH_RESULTS_ID}
       role='listbox'
       aria-label='Matching settings'
-      data-theme-tokens=''
       className='flex flex-col gap-2'
     >
       {groups.map(group => {
@@ -88,7 +87,6 @@ export const SettingsSearchResults: FC<SettingsSearchResultsProps> = ({
                   role='option'
                   tabIndex={-1}
                   aria-selected={isActive}
-                  data-theme-tokens=''
                   title={result.label}
                   onClick={() => onSelect(result)}
                   onMouseMove={() => onHover(index)}

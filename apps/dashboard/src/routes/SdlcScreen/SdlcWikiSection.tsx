@@ -315,13 +315,11 @@ export function SdlcWikiExplorer(props: {
         >
           <SelectValue />
         </SelectTrigger>
-        {/* Opts out of the dark theme's hardcoded blue for the chosen option (see global.css). */}
-        <SelectContent data-theme-tokens>
+        <SelectContent>
           {props.scopes.map(scope => (
             <SelectItem
               key={scope.folderId}
               value={scope.folderId}
-              data-theme-tokens
               data-track-category='SdlcHub'
               data-track-name='WikiScopeSelected'
               data-track-metadata={JSON.stringify({ hub: scope.hub })}
