@@ -1,6 +1,7 @@
 import { ReactElement, ReactNode } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
+import { cn } from '@/utils/classNames';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -35,16 +36,17 @@ export const ConfirmDialog = ({
   trackCategory = 'Claw Agents',
 }: ConfirmDialogProps): ReactElement => (
   <Dialog open={open} onOpenChange={onOpenChange} title={title} description={description}>
-    <div className='flex flex-col gap-4 p-6'>
-      <div className='flex flex-col gap-1.5'>
-        <h2 className='text-base font-semibold text-foreground'>{title}</h2>
-        {description && <p className='text-sm text-muted-foreground'>{description}</p>}
-      </div>
-      <div className='flex justify-end gap-2'>
+    <div className='p-6'>
+      <h2 className={cn('text-[18px] font-semibold text-foreground', !!description && 'mb-2')}>
+        {title}
+      </h2>
+      {description && (
+        <p className='text-[14px] leading-6 text-muted-foreground mb-6'>{description}</p>
+      )}
+      <div className={cn('flex justify-end gap-3', !description && 'mt-6')}>
         <Button
           type='button'
-          variant='outline'
-          size='sm'
+          variant='secondary'
           onClick={() => onOpenChange(false)}
           data-track-category={trackCategory}
           data-track-name='CANCEL_CONFIRM_DIALOG'
@@ -55,7 +57,6 @@ export const ConfirmDialog = ({
         <Button
           type='button'
           variant={danger ? 'destructive' : 'default'}
-          size='sm'
           loading={loading}
           onClick={onConfirm}
           data-track-category={trackCategory}

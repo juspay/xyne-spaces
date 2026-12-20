@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input/Input';
 import { SegmentedToggle } from '../../components/ui/SegmentedToggle';
 import { useSelf } from '../../hooks/useUsers';
+import { useConfirmDialog } from '../../hooks/useConfirmDialog';
 import { apiInstance } from '../../services/clients/apiClient';
 
 type Provider = 'GITHUB' | 'BITBUCKET_SERVER';
@@ -124,6 +125,7 @@ function CredentialCard(props: {
   onChanged: () => void;
 }): ReactElement {
   const { credential } = props;
+  const { confirm, ConfirmDialog } = useConfirmDialog();
   const [replacing, setReplacing] = useState(false);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -161,12 +163,13 @@ function CredentialCard(props: {
 
   const remove = async (): Promise<void> => {
     const linked = credential.linkedRepositoryCount;
-    if (
-      !window.confirm(
-        `Delete "${credential.name}"?${linked > 0 ? ` ${linked} repositor${linked === 1 ? 'y loses' : 'ies lose'} private access until a credential for ${credential.host} is added.` : ''}`,
-      )
-    )
-      return;
+    const confirmed = await confirm({
+      title: 'Delete credential?',
+      description: `Delete "${credential.name}"?${linked > 0 ? ` ${linked} repositor${linked === 1 ? 'y loses' : 'ies lose'} private access until a credential for ${credential.host} is added.` : ''}`,
+      confirmLabel: 'Delete',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
     setBusy('delete');
     try {
       await apiInstance.delete(`/sdlc/vcs/credentials/${credential.id}`);
@@ -286,6 +289,7 @@ function CredentialCard(props: {
             </Button>
           </div>
         ))}
+      <ConfirmDialog />
     </div>
   );
 }

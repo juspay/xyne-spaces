@@ -5,6 +5,7 @@ import { SearchDefault } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
 import { Tabs } from '@/components/ui/Tabs';
 import { useAuth } from '@/hooks/useAuth';
+import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
@@ -73,6 +74,7 @@ export function MemoryManageDialog({
   agentConfig,
 }: MemoryManageDialogProps): ReactElement {
   const queryClient = useQueryClient();
+  const { confirm, ConfirmDialog } = useConfirmDialog();
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [search, setSearch] = useState('');
@@ -271,12 +273,16 @@ export function MemoryManageDialog({
               removeLabel={() => 'Delete memory'}
               onRemove={item => {
                 const memory = filtered.find(m => m.id === item.key);
-                if (
-                  memory &&
-                  window.confirm('Delete this memory permanently? Recall history is kept.')
-                ) {
-                  deleteOne.mutate(memory);
-                }
+                if (!memory) return;
+                void (async (): Promise<void> => {
+                  const confirmed = await confirm({
+                    title: 'Delete memory?',
+                    description: 'Delete this memory permanently? Recall history is kept.',
+                    confirmLabel: 'Delete',
+                    variant: 'destructive',
+                  });
+                  if (confirmed) deleteOne.mutate(memory);
+                })();
               }}
             />
           </section>
@@ -303,9 +309,10 @@ export function MemoryManageDialog({
                     Cancel
                   </Button>
                   <Button
+                    variant='destructive'
                     onClick={() => void clearAll()}
                     loading={busy}
-                    className='h-auto rounded-xl bg-destructive px-3 py-2 text-sm text-destructive-foreground hover:bg-destructive/90'
+                    className='h-auto rounded-xl px-3 py-2 text-sm'
                     data-track-category='Claw Agents'
                     data-track-name='Agent detail v2: confirm clear memories'
                   >
@@ -314,10 +321,10 @@ export function MemoryManageDialog({
                 </div>
               ) : (
                 <Button
-                  variant='ghost'
+                  variant='destructive'
                   onClick={() => setConfirmClear(true)}
                   disabled={busy || memoryCount === 0}
-                  className='h-auto w-fit rounded-xl px-3 py-2 text-sm text-destructive hover:bg-destructive/10'
+                  className='h-auto w-fit rounded-xl px-3 py-2 text-sm'
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: clear memories'
                 >
@@ -328,6 +335,7 @@ export function MemoryManageDialog({
           )}
         </>
       )}
+      <ConfirmDialog />
     </V2Dialog>
   );
 }

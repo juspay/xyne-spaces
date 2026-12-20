@@ -37,6 +37,7 @@ import {
 } from '../../components/ui/dropdown-menu';
 import { CollectionTreeNode } from '../../components/knowledgeBase/tree/treeTypes';
 import { useAuth } from '../../hooks/useAuth';
+import { useConfirmDialog } from '../../hooks/useConfirmDialog';
 import { useZero } from '../../hooks/useZero';
 import { ChannelScopeType, IngestionStatus } from '@xyne/shared';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
@@ -166,6 +167,7 @@ function collectSubtreeFolderIds(
 }
 
 export const KnowledgeBaseV2Screen: React.FC = () => {
+  const { confirm, ConfirmDialog } = useConfirmDialog();
   const navigate = useNavigate();
   const location = useLocation();
   // This screen is a leaf under both /knowledge-base and /ai/knowledge; the
@@ -786,7 +788,12 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
         toast.error('Only collection owners can delete collections');
         return;
       }
-      const ok = window.confirm(`Delete collection "${entry.name}"? This removes all its files.`);
+      const ok = await confirm({
+        title: 'Delete collection?',
+        description: `Delete collection "${entry.name}"? This removes all its files.`,
+        confirmLabel: 'Delete',
+        variant: 'destructive',
+      });
       if (!ok) return;
       try {
         await deleteCollectionMutation(entry.id);
@@ -803,7 +810,12 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
       return;
     }
     const what = entry.type === 'FOLDER' ? 'folder' : 'file';
-    const ok = window.confirm(`Delete ${what} "${entry.name}"?`);
+    const ok = await confirm({
+      title: `Delete ${what}?`,
+      description: `Delete ${what} "${entry.name}"?`,
+      confirmLabel: 'Delete',
+      variant: 'destructive',
+    });
     if (!ok) return;
     try {
       await deleteNode(entry.id);
@@ -1552,6 +1564,7 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
         parentId={spParentId}
       />
       <DriveConnectDialog />
+      <ConfirmDialog />
     </div>
   );
 };

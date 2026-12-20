@@ -17,6 +17,7 @@ import { toast } from '@/utils/toast';
 import { useAllChannels } from '../../hooks/useChannels';
 import { useUsers } from '../../hooks/useUsers';
 import { useAuthContextValues } from '../../hooks/useAuth';
+import { useConfirmDialog } from '../../hooks/useConfirmDialog';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { getDMParticipantIdsToFetch } from '../../components/Chat/ChatDirectory/ChatDirectory.utils';
@@ -113,6 +114,7 @@ const parseTargetValue = (
 };
 
 const WhatsAppBulkMigrationScreen = (): ReactElement => {
+  const { confirm, ConfirmDialog } = useConfirmDialog();
   const [workspaceUsers] = useCachedQuery(queries.getUsersV2());
   const allChannels = useAllChannels();
   const hydratedUsers = useUsers();
@@ -489,11 +491,13 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
       toast.error('Select a target channel and imported source first');
       return;
     }
-    if (
-      !window.confirm('Delete imported WhatsApp messages for this source? This cannot be undone.')
-    ) {
-      return;
-    }
+    const confirmed = await confirm({
+      title: 'Delete imported messages?',
+      description: 'Delete imported WhatsApp messages for this source? This cannot be undone.',
+      confirmLabel: 'Delete',
+      variant: 'destructive',
+    });
+    if (!confirmed) return;
 
     setIsPurgeLoading(true);
     try {
@@ -1043,6 +1047,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
           </section>
         </div>
       </div>
+      <ConfirmDialog />
     </div>
   );
 };

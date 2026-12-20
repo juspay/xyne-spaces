@@ -4,6 +4,7 @@ import { Popover } from '../../../ui/Popover';
 import { Drawer } from '../../../ui/Drawer/Drawer';
 import type { ConversationHistory as ConversationHistoryType } from '../utils/XyneAITypes';
 import { usePlatform } from '../../../../hooks/usePlatform';
+import { useConfirmDialog } from '../../../../hooks/useConfirmDialog';
 import { XyneDelete } from '../../../icons/xyne-ai';
 import { cn } from '../../../../utils/classNames';
 import {
@@ -252,37 +253,48 @@ const ConversationSection = ({
   onDeleteConversation,
   setOpenDropdownId,
   isMobile,
-}: ConversationSectionProps): ReactElement => (
-  <section
-    aria-label={title}
-    className={isMobile ? 'mx-4 my-3 rounded-[12px] bg-muted pb-1' : 'pb-1'}
-  >
-    <h3 className='px-4 pb-1 pt-3 text-xs font-medium text-muted-foreground'>{title}</h3>
-    <div className='px-2'>
-      {conversations.map(conversation => (
-        <ConversationItem
-          key={conversation.id}
-          conversation={conversation}
-          isActive={conversation.sessionId === currentConversationId}
-          isLoadingRow={loadingSessionId === conversation.sessionId}
-          isStreamingRow={
-            streamingSessionIds.includes(conversation.sessionId) ||
-            streamingSessionIds.includes(conversation.id)
-          }
-          isDropdownOpen={openDropdownId === conversation.id}
-          onLoad={() => onLoadConversation(conversation)}
-          onDelete={() => {
-            if (window.confirm('Delete this conversation?')) {
-              void onDeleteConversation(conversation);
+}: ConversationSectionProps): ReactElement => {
+  const { confirm, ConfirmDialog } = useConfirmDialog();
+
+  const handleDelete = async (conversation: ConversationHistoryType): Promise<void> => {
+    const confirmed = await confirm({
+      title: 'Delete conversation?',
+      description: 'Delete this conversation?',
+      confirmLabel: 'Delete',
+      variant: 'destructive',
+    });
+    if (confirmed) await onDeleteConversation(conversation);
+  };
+
+  return (
+    <section
+      aria-label={title}
+      className={isMobile ? 'mx-4 my-3 rounded-[12px] bg-muted pb-1' : 'pb-1'}
+    >
+      <h3 className='px-4 pb-1 pt-3 text-xs font-medium text-muted-foreground'>{title}</h3>
+      <div className='px-2'>
+        {conversations.map(conversation => (
+          <ConversationItem
+            key={conversation.id}
+            conversation={conversation}
+            isActive={conversation.sessionId === currentConversationId}
+            isLoadingRow={loadingSessionId === conversation.sessionId}
+            isStreamingRow={
+              streamingSessionIds.includes(conversation.sessionId) ||
+              streamingSessionIds.includes(conversation.id)
             }
-          }}
-          setOpenDropdownId={setOpenDropdownId}
-          isMobile={isMobile}
-        />
-      ))}
-    </div>
-  </section>
-);
+            isDropdownOpen={openDropdownId === conversation.id}
+            onLoad={() => onLoadConversation(conversation)}
+            onDelete={() => void handleDelete(conversation)}
+            setOpenDropdownId={setOpenDropdownId}
+            isMobile={isMobile}
+          />
+        ))}
+      </div>
+      <ConfirmDialog />
+    </section>
+  );
+};
 
 interface ConversationItemProps {
   conversation: ConversationHistoryType;
