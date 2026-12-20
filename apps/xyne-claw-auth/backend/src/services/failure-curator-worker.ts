@@ -23,6 +23,7 @@ import { selectNegativeSessions, type NegativeSession } from "./failure-curator-
 
 import { createLogger } from "../logger.js";
 import { runtimeAuthHeaders } from "../lib/internal-call.js";
+import { usageHeaders } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { CONFIG } from "../config.js";
 const log = createLogger("failure-curator-worker");
@@ -194,7 +195,7 @@ export async function processAgentRange(
       `${CLAW_URL}/internal/failure-curator/distill`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}/internal/failure-curator/distill`) },
+        headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}/internal/failure-curator/distill`), ...usageHeaders({ orgId, agentSlug }) },
         body: JSON.stringify(payload),
       },
       // An LLM distill on claw (its own FAILURE_CURATOR_TIMEOUT_MS is 90 s): above the 15 s default.

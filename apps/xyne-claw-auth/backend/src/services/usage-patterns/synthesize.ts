@@ -28,6 +28,7 @@ import type {
   UsageWindow,
 } from "./types.js";
 import { runtimeAuthHeaders } from "../../lib/internal-call.js";
+import { usageHeaders } from "../../lib/http.js";
 import { internalFetch } from "../../lib/safe-fetch.js";
 
 /**
@@ -216,7 +217,7 @@ function toDistilled(raw: unknown): DistilledPattern | null {
  * returned `markdown` is ignored on purpose — the file is rendered from numbers
  * this side computed, not from numbers the model wrote into prose.
  */
-async function distill(corpus: UsageCorpus, agentDescription: string | null): Promise<DistilledPattern[] | null> {
+async function distill(corpus: UsageCorpus, agentDescription: string | null, orgId: string): Promise<DistilledPattern[] | null> {
   const payload = {
     agentSlug: corpus.slug,
     ...(agentDescription ? { agentDescription } : {}),
@@ -239,7 +240,7 @@ async function distill(corpus: UsageCorpus, agentDescription: string | null): Pr
   try {
     const res = await internalFetch(`${CLAW_URL}${DISTILL_PATH}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}${DISTILL_PATH}`) },
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", `${CLAW_URL}${DISTILL_PATH}`), ...usageHeaders({ orgId, agentSlug: corpus.slug }) },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -357,7 +358,7 @@ export async function synthesizeUsagePatterns(
     where: { orgId, slug: agentSlug },
     select: { id: true, description: true },
   });
-  const distilled = await distill(redactCorpus(corpus), agent?.description ?? null);
+  const distilled = await distill(redactCorpus(corpus), agent?.description ?? null, orgId);
   if (distilled === null) return outcome(corpus, 0, 0, "distill-failed");
 
   const patterns = enforceThresholds(distilled, corpus);

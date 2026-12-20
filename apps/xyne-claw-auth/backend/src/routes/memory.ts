@@ -2766,6 +2766,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (re
           const subsystem = await classifySessionSubsystemForBank(memory, bankId, {
             sessionId,
             agentSlug,
+            uploadedBy: userId,
             agentName: agent.name,
             task: parsed.meta.task ?? `Uploaded session: ${filename}`,
             transcript: parsed.transcript,
