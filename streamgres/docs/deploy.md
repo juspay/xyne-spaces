@@ -27,8 +27,11 @@ docker build -f docker/server/Dockerfile -t streamgres .
 ```
 
 The image runs on Google's distroless `cc-debian13` (built on
-`rust:1.89-trixie`). The runtime has no shell, no package manager and no
-coreutils:
+`rust:1.89-trixie`). Both base images are pinned by digest in the Dockerfile,
+so a rebuild of an unchanged Dockerfile resolves the same bases rather than
+whatever the tags have since been repointed to; the Dockerfile's header says
+how to read the digest a tag names when you move to a newer base. The runtime
+has no shell, no package manager and no coreutils:
 - It has one binary, `/app/server`, run as the unprivileged user `nonroot`
   (uid 65532).
 - It listens on port 4848 and writes JSON log lines to stderr.

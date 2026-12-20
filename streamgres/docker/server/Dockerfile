@@ -13,12 +13,23 @@
 #   docker build -f docker/server/Dockerfile -t streamgres .
 #
 # Both stages are on Debian 13, so the binary is linked against the glibc it
-# runs on. A mirror of the same images is given whole:
+# runs on. Each is pinned by digest, because a tag is a mutable pointer: the
+# same `docker build` a month apart can otherwise produce a different runtime
+# under an unchanged Dockerfile, and nothing in the build would say so. The tag
+# is kept beside the digest to record which release the digest is. Both digests
+# are the image index's, not one platform's manifest, so they still resolve per
+# platform. To move to a newer base, read the digest the tag now names and
+# replace it here:
+#
+#   docker buildx imagetools inspect docker.io/library/rust:1.89-trixie
+#   docker buildx imagetools inspect gcr.io/distroless/cc-debian13:nonroot
+#
+# A mirror of the same images is given whole, digest included or not:
 #
 #   docker build --build-arg BUILD_IMAGE=<mirror>/rust:1.89-trixie \
 #     --build-arg RUNTIME_IMAGE=<mirror>/distroless/cc-debian13:nonroot ...
-ARG BUILD_IMAGE=docker.io/library/rust:1.89-trixie
-ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot
+ARG BUILD_IMAGE=docker.io/library/rust:1.89-trixie@sha256:57407b378b2b6e07b48a6135a20c87cc22ea6e249c0acf6cb1833ead3cf116e9
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 FROM ${BUILD_IMAGE} AS builder
 WORKDIR /build
