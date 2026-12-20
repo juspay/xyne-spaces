@@ -1470,6 +1470,9 @@ model ChatAttachment {
   id               String   @id @default(cuid())
   chatMessageId    String?
   uploaderUserId   String
+  /// The uploader's org (acl/models/conversation.ts). Every new row sets it; rows from before
+  /// 20261220170000 whose uploader had no org stay null, and no one reads them.
+  orgId            String?
   storageProvider  String   @default("gcs")
   url              String // GCS object path (bucket-relative)
   thumbnailUrl     String?
@@ -1486,6 +1489,7 @@ model ChatAttachment {
 
   @@index([chatMessageId])
   @@index([uploaderUserId, createdAt])
+  @@index([orgId])
   @@map("chat_attachments")
 }
 
@@ -1514,6 +1518,22 @@ model ChatConversationMeta {
   @@index([userId, agentSlug])
   @@index([orgId])
   @@map("chat_conversation_meta")
+}
+
+/// Who a conversation belongs to (acl/policies/conversation.ts). The first person to write to an
+/// id owns it; every later write is checked against this row. A Spaces thread (`kind` "thread")
+/// holds each participant's own messages, so its other members write when Spaces says they may.
+model Conversation {
+  id          String   @id
+  orgId       String
+  ownerUserId String
+  /// From the id's form: direct (chat-), app (app_), a2a (a2a_), scheduled (scheduled_),
+  /// automation (automation-), agent (agent-), else thread.
+  kind        String
+  createdAt   DateTime @default(now())
+
+  @@index([orgId, ownerUserId])
+  @@map("conversations")
 }
 
 /// A chat artifact the user chose to keep: a generated React project promoted out
@@ -2384,7 +2404,7 @@ model PendingBatchReview {
   updatedAt          DateTime @updatedAt
   orgId              String
 
-  @@unique([agentSlug, reviewDate])
+  @@unique([orgId, agentSlug, reviewDate])
   @@index([status])
   @@index([agentSlug, status])
   @@index([orgId])

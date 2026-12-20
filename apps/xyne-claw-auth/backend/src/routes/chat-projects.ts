@@ -19,7 +19,6 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { prisma } from "../db.js";
 import {
   chatProjectRepository,
   chatProjectKnowledgeRepository,
@@ -27,8 +26,9 @@ import {
   isChatProjectKnowledgeType,
   DuplicateKnowledgeError,
 } from "../repositories/index.js";
-import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
-import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, principalOf } from "../acl/principal.js";
+import * as chatProject from "../acl/policies/chat-project.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("chat-projects");
@@ -163,27 +163,17 @@ interface ProjectCaller {
 }
 
 /**
- * Projects are not conversation-scoped, so orgId cannot be taken from an owning
- * chat row the way title/pin do it. Use the header, falling back to the
- * caller's own org.
+ * The signed-in person (the guard admitted only users). A person with no org is refused: projects
+ * are scoped to it.
  * Writes the error response itself and returns null when it cannot resolve.
  */
-async function requireProjectCaller(req: Request, res: Response): Promise<ProjectCaller | null> {
-  const aliases = getRequesterAliases(req);
-  if (aliases.length === 0) {
-    res.status(401).json({ success: false, error: "Authentication required" });
-    return null;
-  }
-  const headerOrgId = getOrgId(req);
-  const orgId = headerOrgId
-    ?? (await prisma.user
-      .findFirst({ where: { id: { in: aliases } }, select: { orgId: true } })
-      .catch(() => null))?.orgId;
-  if (!orgId) {
+function requireProjectCaller(req: Request, res: Response): ProjectCaller | null {
+  const p = principalOf(req);
+  if (!isPerson(p) || !p.orgId) {
     res.status(400).json({ success: false, error: "Organization context is required" });
     return null;
   }
-  return { aliases, primaryUserId: getRequesterId(req) ?? aliases[0]!, orgId };
+  return { aliases: [...p.ids], primaryUserId: p.userId, orgId: p.orgId };
 }
 
 interface ProjectFields {
@@ -264,9 +254,9 @@ function parseProjectBody(
 }
 
 // GET /agent-chat/chat/projects — the caller's projects, with chat counts
-chatProjectsRouter.get("/chat/projects", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.get("/chat/projects", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   try {
-    const caller = await requireProjectCaller(req, res);
+    const caller = requireProjectCaller(req, res);
     if (!caller) return;
 
     const [projects, counts] = await Promise.all([
@@ -285,9 +275,9 @@ chatProjectsRouter.get("/chat/projects", async (req: Request, res: Response): Pr
 });
 
 // POST /agent-chat/chat/projects — create
-chatProjectsRouter.post("/chat/projects", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.post("/chat/projects", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   try {
-    const caller = await requireProjectCaller(req, res);
+    const caller = requireProjectCaller(req, res);
     if (!caller) return;
 
     const parsed = parseProjectBody(req.body, true);
@@ -314,9 +304,9 @@ chatProjectsRouter.post("/chat/projects", async (req: Request, res: Response): P
 
 // PUT /agent-chat/chat/projects/reorder
 // Declared before `/chat/projects/:projectId` so "reorder" is never read as an id.
-chatProjectsRouter.put("/chat/projects/reorder", async (req: Request, res: Response): Promise<void> => {
+chatProjectsRouter.put("/chat/projects/reorder", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   try {
-    const caller = await requireProjectCaller(req, res);
+    const caller = requireProjectCaller(req, res);
     if (!caller) return;
 
     const projectIds = (req.body as { projectIds?: unknown } | undefined)?.projectIds;
@@ -400,9 +390,10 @@ function parseKnowledgeBody(body: unknown): { value: ParsedKnowledge } | { error
 // GET /agent-chat/chat/projects/:projectId/knowledge
 chatProjectsRouter.get(
   "/chat/projects/:projectId/knowledge",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -427,9 +418,10 @@ chatProjectsRouter.get(
 // POST /agent-chat/chat/projects/:projectId/knowledge
 chatProjectsRouter.post(
   "/chat/projects/:projectId/knowledge",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -502,12 +494,13 @@ chatProjectsRouter.post(
 // DELETE /agent-chat/chat/projects/:projectId/knowledge/:knowledgeId
 chatProjectsRouter.delete(
   "/chat/projects/:projectId/knowledge/:knowledgeId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (
     req: Request<{ projectId: string; knowledgeId: string }>,
     res: Response,
   ): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -540,9 +533,10 @@ chatProjectsRouter.delete(
 // GET /agent-chat/chat/projects/:projectId — owner-only
 chatProjectsRouter.get(
   "/chat/projects/:projectId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const project = await chatProjectRepository.findOwned(
@@ -573,9 +567,10 @@ chatProjectsRouter.get(
 // PATCH /agent-chat/chat/projects/:projectId — owner-only field updates
 chatProjectsRouter.patch(
   "/chat/projects/:projectId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const parsed = parseProjectBody(req.body, false);
@@ -611,9 +606,10 @@ chatProjectsRouter.patch(
 // Cascades its membership rows; the chats themselves return to the main list.
 chatProjectsRouter.delete(
   "/chat/projects/:projectId",
+  guard({ who: ["user"], params: { projectId: chatProject.own } }),
   async (req: Request<{ projectId: string }>, res: Response): Promise<void> => {
     try {
-      const caller = await requireProjectCaller(req, res);
+      const caller = requireProjectCaller(req, res);
       if (!caller) return;
 
       const removed = await chatProjectRepository.remove(

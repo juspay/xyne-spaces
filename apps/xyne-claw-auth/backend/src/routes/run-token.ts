@@ -11,12 +11,14 @@
 import { Router, type Request, type Response } from "express";
 import { refreshRunToken } from "../lib/session-tokens.js";
 import { requireRuntime } from "../lib/service-assertion.js";
+import { guard } from "../acl/guard.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("run-token");
 const router = Router();
 
-router.post("/:sessionId/run-token", requireRuntime, (req: Request<{ sessionId: string }>, res: Response) => {
+// The run's own token is checked against :sessionId by refreshRunToken.
+router.post("/:sessionId/run-token", requireRuntime, guard({ who: ["service:xyne-claw", "service:xyne-claw-auth"] }), (req: Request<{ sessionId: string }>, res: Response) => {
   const raw = req.headers["x-session-token"];
   const out = refreshRunToken(typeof raw === "string" ? raw : undefined, req.params.sessionId);
   if ("refused" in out) {

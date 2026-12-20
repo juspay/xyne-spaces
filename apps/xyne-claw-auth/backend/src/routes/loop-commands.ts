@@ -1,13 +1,17 @@
 import { Router, type Request, type Response } from "express";
 import { Prisma, type LoopCommandDefinition } from "@prisma/client";
 import { LOOP_COMMANDS, LOOP_SKILL_BUNDLES, LOOP_TEMPLATES } from "xyne-claw-shared";
-import { asyncHandler, badRequest, forbidden, HttpError, notFound, ok, unauthorized } from "../lib/http.js";
+import { asyncHandler, badRequest, HttpError, notFound, ok, unauthorized } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { createLogger } from "../logger.js";
 import { LoopCommandValidationError, checkSequenceSteps, validateLoopCommand, type ValidatedLoopCommand } from "../lib/loop-command-defs.js";
 import { EXPERIMENT_PROVIDERS } from "../lib/experiment.js";
 import { loadLoopCommandStats } from "../lib/loop-command-stats.js";
+import { guard } from "../acl/guard.js";
+import { principalOf } from "../acl/principal.js";
+import { member } from "../acl/policies/org.js";
+import { edit, read } from "../acl/policies/loop-command.js";
 
 const log = createLogger("loop-commands");
 const router = Router();
@@ -37,17 +41,17 @@ function snapshot(v: ValidatedLoopCommand): Prisma.InputJsonValue {
   return rest as unknown as Prisma.InputJsonValue;
 }
 
+/** The command the guard let the caller edit (acl/policies/loop-command.ts). */
 async function editable(req: Request): Promise<{ row: LoopCommandDefinition; userId: string }> {
   const userId = getRequesterId(req);
-  if (!userId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
-  const row = orgId ? await prisma.loopCommandDefinition.findFirst({ where: { id: String(req.params.id), orgId } }) : null;
+  if (!userId || !orgId) throw unauthorized("x-user-id header is required");
+  const row = await prisma.loopCommandDefinition.findFirst({ where: { id: String(req.params.id), orgId } });
   if (!row) throw notFound("loop command not found");
-  if (row.createdByUserId !== userId && !(await isAgentAdmin(userId, row.orgId))) throw forbidden("Only the creator or an agent admin can change this loop command");
   return { row, userId };
 }
 
-router.get("/templates", asyncHandler(async (_req: Request, res: Response) => {
+router.get("/templates", guard({ who: ["user"], check: member }), asyncHandler(async (_req: Request, res: Response) => {
   ok(res, {
     templates: LOOP_TEMPLATES,
     skillBundles: LOOP_SKILL_BUNDLES,
@@ -56,7 +60,7 @@ router.get("/templates", asyncHandler(async (_req: Request, res: Response) => {
   });
 }));
 
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
+router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
@@ -69,26 +73,28 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
   ok(res, rows.map((r) => view(r, userId)));
 }));
 
-router.get("/stats", asyncHandler(async (req: Request, res: Response) => {
+router.get("/stats", guard({ who: ["user"], query: { commandId: read } }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
+  const p = principalOf(req)!;
+  const ids = p.kind === "user" ? p.ids : [userId];
   const days = Math.min(90, Math.max(1, Number(req.query["days"]) || 30));
   const commandId = typeof req.query["commandId"] === "string" ? req.query["commandId"] : undefined;
-  ok(res, { days, commands: await loadLoopCommandStats(orgId, userId, { days, ...(commandId ? { commandId } : {}) }) });
+  ok(res, { days, commands: await loadLoopCommandStats(orgId, ids, { days, ...(commandId ? { commandId } : {}) }) });
 }));
 
-router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
+router.get("/:id", guard({ who: ["user"], params: { id: read } }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
   const row = orgId ? await prisma.loopCommandDefinition.findFirst({ where: { id: String(req.params.id), orgId } }) : null;
-  if (!row || (!row.published && row.createdByUserId !== userId && !(await isAgentAdmin(userId, row.orgId)))) throw notFound("loop command not found");
+  if (!row) throw notFound("loop command not found");
   ok(res, view(row, userId));
 }));
 
-router.post("/", asyncHandler(async (req: Request, res: Response) => {
+router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
@@ -113,19 +119,19 @@ async function saveVersion(row: LoopCommandDefinition, v: ValidatedLoopCommand, 
   });
 }
 
-router.put("/:id", asyncHandler(async (req: Request, res: Response) => {
+router.put("/:id", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row, userId } = await editable(req);
   const v = await validated({ ...(req.body as Record<string, unknown>), name: row.name }, false, row.orgId);
   ok(res, view(await saveVersion(row, v, userId), userId));
 }));
 
-router.get("/:id/versions", asyncHandler(async (req: Request, res: Response) => {
+router.get("/:id/versions", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row } = await editable(req);
   const versions = await prisma.loopCommandVersion.findMany({ where: { commandId: row.id }, orderBy: { version: "desc" }, take: 50 });
   ok(res, versions.map((x) => ({ version: x.version, createdAt: x.createdAt, createdByUserId: x.createdByUserId, snapshot: x.snapshot, current: x.version === row.version })));
 }));
 
-router.post("/:id/rollback", asyncHandler(async (req: Request, res: Response) => {
+router.post("/:id/rollback", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row, userId } = await editable(req);
   const version = Number((req.body as Record<string, unknown>)?.["version"]);
   if (!Number.isInteger(version) || version < 1) throw badRequest("version must be a positive integer");
@@ -138,7 +144,7 @@ router.post("/:id/rollback", asyncHandler(async (req: Request, res: Response) =>
   ok(res, view(updated, userId));
 }));
 
-router.post("/:id/publish", asyncHandler(async (req: Request, res: Response) => {
+router.post("/:id/publish", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row, userId } = await editable(req);
   const published = (req.body as Record<string, unknown>)?.["published"] !== false;
   const updated = await prisma.loopCommandDefinition.update({ where: { id: row.id }, data: { published } });
@@ -146,7 +152,7 @@ router.post("/:id/publish", asyncHandler(async (req: Request, res: Response) => 
   ok(res, view(updated, userId));
 }));
 
-router.delete("/:id", asyncHandler(async (req: Request, res: Response) => {
+router.delete("/:id", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row } = await editable(req);
   await prisma.loopCommandDefinition.delete({ where: { id: row.id } });
   ok(res);

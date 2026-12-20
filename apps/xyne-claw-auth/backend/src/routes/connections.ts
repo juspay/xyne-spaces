@@ -11,26 +11,34 @@ import { evictSession } from "../mcp/runner.js";
 import { recordServerTools } from "../tool-sync.js";
 import { DataPlaneError } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
-import { getCanonicalRequesterId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
+import { getCanonicalRequesterId } from "../middleware/pin-user-id-param.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { verifiedUser } from "../middleware/require-auth.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, principalOf, type Principal } from "../acl/principal.js";
+import { mayPruneCatalog } from "../lib/catalog-prune.js";
+import * as userAcl from "../acl/policies/user.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("connections");
 
 const router = Router();
 
-router.use("/:userId", pinUserIdParam);
+/** A connection of the person's own. */
+async function connection(p: Principal, id: string): Promise<boolean> {
+  return isPerson(p) && !!(await prisma.userMcpConnection.findFirst({ where: { id, userId: { in: [...p.ids] } }, select: { id: true } }));
+}
 
 // Route parameters may contain the verified raw Spaces membership ID. Never
 // use that ID for persistence: all Claw connection rows are keyed by the
 // canonical identity that requireAuth placed in x-user-id.
 function canonicalUserId(req: Request): string {
   const userId = getCanonicalRequesterId(req);
-  if (!userId) throw unauthorized("authenticated user required after pinUserIdParam");
+  if (!userId) throw unauthorized("authenticated user required");
   return userId;
 }
 
-router.get("/:userId/connections", asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+router.get("/:userId/connections", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
 
   const connections = await prisma.userMcpConnection.findMany({
@@ -52,7 +60,7 @@ router.get("/:userId/connections", asyncHandler(async (req: Request<{ userId: st
 }));
 
 // GET /:userId/connections/availability
-router.get("/:userId/connections/availability", asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+router.get("/:userId/connections/availability", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
   const servers = await prisma.mcpServer.findMany({ where: { enabled: true }, select: { id: true, type: true } });
   const availability = await availabilityForServerIds(userId, servers.map((s) => s.id));
@@ -68,7 +76,7 @@ router.get("/:userId/connections/availability", asyncHandler(async (req: Request
   );
 }));
 
-router.post("/:userId/connections", asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/:userId/connections", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
   const { mcpServerId, credentials } = req.body as {
     mcpServerId?: string;
@@ -139,7 +147,7 @@ router.post("/:userId/connections", asyncHandler(async (req: Request<{ userId: s
   });
 }));
 
-router.delete("/:userId/connections/:id", asyncHandler(async (req: Request<{ userId: string; id: string }>, res: Response) => {
+router.delete("/:userId/connections/:id", guard({ who: ["user"], params: { userId: userAcl.self, id: connection } }), asyncHandler(async (req: Request<{ userId: string; id: string }>, res: Response) => {
   const userId = canonicalUserId(req);
   const id = req.params.id;
 
@@ -193,7 +201,7 @@ function sendDataPlaneFailure(res: Response, err: unknown, label: string): void 
  * device signature (header x-claw-device-signature) over
  * { op: "connection", server, owner: "user", action: "health" }. claw-auth never opens it.
  */
-router.get("/:userId/connections/:id/health", async (req: Request<{ userId: string; id: string }>, res: Response) => {
+router.get("/:userId/connections/:id/health", guard({ who: ["user"], params: { userId: userAcl.self, id: connection } }), async (req: Request<{ userId: string; id: string }>, res: Response) => {
   try {
     const userId = canonicalUserId(req);
     const deviceSignature = deviceSignatureOf(req.headers);
@@ -218,7 +226,7 @@ router.get("/:userId/connections/:id/health", async (req: Request<{ userId: stri
  * { op: "connection", server, owner: "user", action: "list" }. The connect screen calls it right
  * after connecting: it is what fills the tool catalog (tool-sync.ts) for the agent-config picker.
  */
-router.post("/:userId/connections/:id/tools", async (req: Request<{ userId: string; id: string }>, res: Response) => {
+router.post("/:userId/connections/:id/tools", guard({ who: ["user"], params: { userId: userAcl.self, id: connection } }), async (req: Request<{ userId: string; id: string }>, res: Response) => {
   try {
     const userId = canonicalUserId(req);
     const deviceSignature = deviceSignatureOf(req.headers);
@@ -232,7 +240,8 @@ router.post("/:userId/connections/:id/tools", async (req: Request<{ userId: stri
       return;
     }
     const tools = await storedConnectionTools(userId, connection, { deviceSignature });
-    await recordServerTools(connection.serverType, tools, { prune: true }).catch((err: unknown) =>
+    const prune = await mayPruneCatalog(principalOf(req), connection.serverType);
+    await recordServerTools(connection.serverType, tools, { prune }).catch((err: unknown) =>
       log.error(`[connections] catalog record failed for ${connection.serverType}:`, err),
     );
     res.json({ success: true, data: { tools } });
@@ -241,7 +250,7 @@ router.post("/:userId/connections/:id/tools", async (req: Request<{ userId: stri
   }
 });
 
-router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/:userId/connections/auto-connect-spaces", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
   const { spacesToken: bodyToken } = req.body as { spacesToken?: string };
 
@@ -262,11 +271,18 @@ router.post("/:userId/connections/auto-connect-spaces", asyncHandler(async (req:
   const legacyJwt = legacyRaw && legacyRaw.split(".").length === 3 ? legacyRaw : undefined;
   const cookieToken = workspaceToken ?? legacyJwt;
   const sessionId = readCookie("user_session_id");
-  const spacesToken = bodyToken || cookieToken;
 
-  if (!spacesToken || typeof spacesToken !== "string") {
-    throw badRequest("spacesToken is required (via body or cookie)");
+  // Only the caller's own token is stored: the cookie Spaces just verified as this person
+  // (requireAuth's session branch). A body token is taken only when it is that same token, so a
+  // caller can't file someone else's Spaces JWT under their own connection.
+  const ownSession = verifiedUser(req)?.via === "session";
+  if (!ownSession || !cookieToken) {
+    throw badRequest("a Spaces session cookie is required");
   }
+  if (bodyToken && bodyToken !== cookieToken) {
+    throw badRequest("spacesToken must be the signed-in session's own token");
+  }
+  const spacesToken = cookieToken;
 
   const serverType = "xyne-spaces";
   let server = await prisma.mcpServer.findFirst({ where: { type: serverType } });

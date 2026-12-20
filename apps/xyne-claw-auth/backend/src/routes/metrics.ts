@@ -9,7 +9,7 @@
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
-import { isAgentAdmin, getOrgId } from "../middleware/agent-acl.js";
+import { getOrgId } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { fetchToolRollup } from "../lib/tool-analytics.js";
 import { fetchMetricSessions } from "../lib/metric-sessions.js";
@@ -44,7 +44,19 @@ import {
 } from "../lib/metrics-core.js";
 
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, principalOf, type Principal } from "../acl/principal.js";
+import { edit, see } from "../acl/policies/agent.js";
+import { seeById, visibleWhere } from "../acl/policies/agent-list.js";
+import { member } from "../acl/policies/org.js";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 const log = createLogger("metrics");
+
+/** The ids of the agents `p` may see (acl/policies/agent-list.ts), for the awakening rollups' raw SQL. */
+async function visibleAgentIds(p: Principal): Promise<string[]> {
+  const where = await visibleWhere(p);
+  return where ? (await prisma.agent.findMany({ where, select: { id: true } })).map((a) => a.id) : [];
+}
 
 /** Destructuring shape the awakening handlers below use; scope rules live in resolveRequestWindow. */
 async function resolveMetricsScope(req: Request, endpoint: string): Promise<{
@@ -67,6 +79,13 @@ async function resolveMetricsScope(req: Request, endpoint: string): Promise<{
 }
 
 export const metricsRouter = Router();
+
+/** An improvement candidate of the person's org, on an agent they may edit. */
+async function editCandidate(p: Principal, id: string): Promise<boolean> {
+  if (!isPerson(p) || !p.orgId) return false;
+  const candidate = await prisma.agentImprovementCandidate.findFirst({ where: { id, orgId: p.orgId }, select: { agentSlug: true } });
+  return !!candidate && edit(p, candidate.agentSlug);
+}
 
 const CACHE_CONTROL = "private, max-age=30";
 
@@ -106,7 +125,7 @@ const judgeBlock = (w: AnalyticsWindow) => cachedMetric({ endpoint: KEY.judge, w
 const sentimentBlock = (w: AnalyticsWindow) => cachedMetric({ endpoint: KEY.sentiment, window: w }, METRIC_TTL.current, () => fetchSentiment(w));
 
 /** GET /summary — headline figures for the window and the previous window of equal length. */
-metricsRouter.get("/summary", async (req: Request, res: Response) => {
+metricsRouter.get("/summary", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/summary");
     const { value, cached } = await summaryBlock(window);
@@ -117,7 +136,7 @@ metricsRouter.get("/summary", async (req: Request, res: Response) => {
 });
 
 /** GET /runs/daily?tz= — zero-filled calendar days in `tz`, plus the trigger breakdown. */
-metricsRouter.get("/runs/daily", async (req: Request, res: Response) => {
+metricsRouter.get("/runs/daily", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/runs/daily");
     const tz = parseTz(req);
@@ -129,7 +148,7 @@ metricsRouter.get("/runs/daily", async (req: Request, res: Response) => {
 });
 
 /** GET /agents/top?limit=20 — agent leaderboard by runs. */
-metricsRouter.get("/agents/top", async (req: Request, res: Response) => {
+metricsRouter.get("/agents/top", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/agents/top");
     const limit = parseIntParam(req.query["limit"], DEFAULT_TOP_AGENTS, 1, MAX_TOP_AGENTS);
@@ -141,7 +160,7 @@ metricsRouter.get("/agents/top", async (req: Request, res: Response) => {
 });
 
 /** GET /agents/active — agents with a finished run in the last 30 days whatever the page's range, for the agent picker. */
-metricsRouter.get("/agents/active", async (req: Request, res: Response) => {
+metricsRouter.get("/agents/active", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window: base, scope } = await resolveRequestWindow(req, "/metrics/agents/active");
     const window: AnalyticsWindow = {
@@ -157,7 +176,7 @@ metricsRouter.get("/agents/active", async (req: Request, res: Response) => {
 });
 
 /** GET /routes — run-level route (agent_runs.provider) x model table. */
-metricsRouter.get("/routes", async (req: Request, res: Response) => {
+metricsRouter.get("/routes", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/routes");
     const { value, cached } = await routesBlock(window);
@@ -167,7 +186,7 @@ metricsRouter.get("/routes", async (req: Request, res: Response) => {
   }
 });
 
-metricsRouter.get("/judge", async (req: Request, res: Response) => {
+metricsRouter.get("/judge", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/judge");
     const { value, cached } = await judgeBlock(window);
@@ -178,7 +197,7 @@ metricsRouter.get("/judge", async (req: Request, res: Response) => {
 });
 
 /** GET /sentiment?agentSlug=<one> — ratings, behavioural rates and memory recall for ONE agent. */
-metricsRouter.get("/sentiment", async (req: Request, res: Response) => {
+metricsRouter.get("/sentiment", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/sentiment");
     if (agentSlugs.length !== 1) {
@@ -492,7 +511,7 @@ async function legacyToolLatency(w: AnalyticsWindow): Promise<ToolLatencyRow[]> 
 }
 
 /** GET /agent/:slug — legacy shape (apps/dashboard): /global for one agent plus tool latency, sentiment and memory recall. */
-metricsRouter.get("/agent/:slug", async (req: Request<{ slug: string }>, res: Response) => {
+metricsRouter.get("/agent/:slug", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const { window: base, scope } = await resolveRequestWindow(req, "/metrics/agent");
     const slug = req.params.slug;
@@ -535,7 +554,7 @@ metricsRouter.get("/agent/:slug", async (req: Request<{ slug: string }>, res: Re
 });
 
 /** GET /global — legacy shape (apps/dashboard): workspace run-level rollup. */
-metricsRouter.get("/global", async (req: Request, res: Response) => {
+metricsRouter.get("/global", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window: w, scope } = await resolveRequestWindow(req, "/metrics/global");
     const days = parseDays(req);
@@ -575,49 +594,21 @@ metricsRouter.get("/global", async (req: Request, res: Response) => {
 //   POST   /improvements/:id/apply           — mark applied
 //   POST   /improvements/:id/dismiss         — mark dismissed (7d cool-down)
 //
-// All three accept admins, the agent's OWNER, and contributors (users with
-// an AgentShare of role EDITOR or CONTRIBUTOR). Anyone else gets 403. The
-// existing `requireAgentOwnerContributorOrAdmin` middleware enforces the
-// same rule used for agent settings / agent-pinned MCP credentials, so this
-// stays consistent with the rest of the app's permission model.
-//
-// For the :id-based endpoints (apply/dismiss) we look up the candidate
-// first to find its agentSlug, then run the same gate.
+// All three accept agent admins, the agent's owner, and contributors (an
+// AgentShare of role EDITOR or CONTRIBUTOR): acl/policies/agent.ts `edit`, on
+// the slug or on the candidate's agent (editCandidate above).
 
-async function authorizeAgentEdit(req: Request, res: Response, agentSlug: string): Promise<{ userId: string; orgId: string } | null> {
+/** The caller the guard let edit the agent. */
+function authorizeAgentEdit(req: Request, res: Response): { userId: string; orgId: string } | null {
   const userId = String(req.headers["x-user-id"] ?? "");
-  if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return null; }
-  const editOrgId = getOrgId(req);
-  if (!editOrgId) {
-    log.error(`[metrics/authorize-agent-edit] orgId is required; refusing global agent lookup agentSlug=${agentSlug} userId=${userId}`);
-    res.status(400).json({ error: "orgId is required" });
-    return null;
-  }
-  const agent = await prisma.agent.findFirst({
-    where: { slug: agentSlug, orgId: editOrgId },
-    select: { id: true, ownerUserId: true },
-  });
-  if (!agent) {
-    log.warn(`[metrics/authorize-agent-edit] agent org-scoped miss slug=${agentSlug} orgId=${editOrgId ?? "none"} userId=${userId}`);
-    res.status(404).json({ error: "Agent not found" });
-    return null;
-  }
-  // The agent is in the session org (found with it above), so an agent admin of that org.
-  const admin = await isAgentAdmin(userId, editOrgId);
-  if (admin) return { userId, orgId: editOrgId };
-  if (agent.ownerUserId === userId) return { userId, orgId: editOrgId };
-  const share = await prisma.agentShare.findUnique({
-    where: { agentId_userId: { agentId: agent.id, userId } },
-    select: { role: true },
-  });
-  if (share && (share.role === "EDITOR" || share.role === "CONTRIBUTOR")) return { userId, orgId: editOrgId };
-  res.status(403).json({ error: "Only the agent owner, contributors, or an agent admin can perform this action" });
-  return null;
+  const orgId = getOrgId(req);
+  if (!userId || !orgId) { res.status(401).json({ error: "x-user-id header is required" }); return null; }
+  return { userId, orgId };
 }
 
-metricsRouter.get("/agent/:slug/improvements", async (req: Request<{ slug: string }>, res: Response) => {
+metricsRouter.get("/agent/:slug/improvements", guard({ who: ["user"], params: { slug: edit } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
-    const authorized = await authorizeAgentEdit(req, res, req.params.slug);
+    const authorized = await authorizeAgentEdit(req, res);
     if (!authorized) return;
     const slug = req.params.slug;
     const candidates = await prisma.agentImprovementCandidate.findMany({
@@ -646,7 +637,7 @@ metricsRouter.get("/agent/:slug/improvements", async (req: Request<{ slug: strin
   }
 });
 
-metricsRouter.post("/improvements/:id/apply", async (req: Request<{ id: string }>, res: Response) => {
+metricsRouter.post("/improvements/:id/apply", guard({ who: ["user"], params: { id: editCandidate } }), async (req: Request<{ id: string }>, res: Response) => {
   try {
     // Resolve the candidate first so we know which agent to gate on.
     const candidate = await prisma.agentImprovementCandidate.findUnique({
@@ -654,7 +645,7 @@ metricsRouter.post("/improvements/:id/apply", async (req: Request<{ id: string }
       select: { agentSlug: true, orgId: true },
     });
     if (!candidate) { res.status(404).json({ error: "Candidate not found" }); return; }
-    const authorized = await authorizeAgentEdit(req, res, candidate.agentSlug);
+    const authorized = await authorizeAgentEdit(req, res);
     if (!authorized) return;
     if (candidate.orgId !== authorized.orgId) {
       log.warn(`[metrics/improvements] candidate org mismatch; refusing apply candidateId=${req.params.id} candidateOrgId=${candidate.orgId} orgId=${authorized.orgId} agentSlug=${candidate.agentSlug}`);
@@ -675,14 +666,14 @@ metricsRouter.post("/improvements/:id/apply", async (req: Request<{ id: string }
   }
 });
 
-metricsRouter.post("/improvements/:id/dismiss", async (req: Request<{ id: string }>, res: Response) => {
+metricsRouter.post("/improvements/:id/dismiss", guard({ who: ["user"], params: { id: editCandidate } }), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const candidate = await prisma.agentImprovementCandidate.findUnique({
       where: { id: req.params.id },
       select: { agentSlug: true, orgId: true },
     });
     if (!candidate) { res.status(404).json({ error: "Candidate not found" }); return; }
-    const authorized = await authorizeAgentEdit(req, res, candidate.agentSlug);
+    const authorized = await authorizeAgentEdit(req, res);
     if (!authorized) return;
     if (candidate.orgId !== authorized.orgId) {
       log.warn(`[metrics/improvements] candidate org mismatch; refusing dismiss candidateId=${req.params.id} candidateOrgId=${candidate.orgId} orgId=${authorized.orgId} agentSlug=${candidate.agentSlug}`);
@@ -757,9 +748,12 @@ metricsRouter.post("/improvements/:id/dismiss", async (req: Request<{ id: string
  * requires: is it running, what is it deciding, and is anything broken.
  * Scoped by org only; there is no user dimension to scope by.
  */
-metricsRouter.get("/awakening", async (req: Request, res: Response) => {
+metricsRouter.get("/awakening", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { orgFilter, scopeOrgId } = await resolveMetricsScope(req, "/metrics/awakening");
+    // Only the agents the caller may see (an agent admin: all of the org's).
+    const agentIds = await visibleAgentIds(principalOf(req)!);
+    const agentFilter = Prisma.sql`AND "agentId" = ANY(${agentIds}::text[])`;
     const days = parseDays(req);
     const windowEnd = new Date();
     const windowStart = new Date(windowEnd.getTime() - days * 24 * 60 * 60 * 1000);
@@ -778,7 +772,7 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
           COALESCE(SUM("injectionsUsed"), 0)              AS injections,
           COALESCE(SUM("eventCount"), 0)                  AS events
         FROM "agent_awakening_runs"
-        WHERE "startedAt" >= ${windowStart} AND "startedAt" < ${windowEnd} ${orgFilter}
+        WHERE "startedAt" >= ${windowStart} AND "startedAt" < ${windowEnd} ${orgFilter} ${agentFilter}
       `,
       prisma.$queryRaw<Array<{
         day: Date; ran: bigint; skipped: bigint; failed: bigint;
@@ -789,7 +783,7 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
           COUNT(*) FILTER (WHERE outcome = 'skipped')     AS skipped,
           COUNT(*) FILTER (WHERE outcome = 'failed')      AS failed
         FROM "agent_awakening_runs"
-        WHERE "startedAt" >= ${windowStart} AND "startedAt" < ${windowEnd} ${orgFilter}
+        WHERE "startedAt" >= ${windowStart} AND "startedAt" < ${windowEnd} ${orgFilter} ${agentFilter}
         GROUP BY 1 ORDER BY 1 ASC
       `,
       prisma.$queryRaw<Array<{
@@ -810,6 +804,7 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
         LEFT JOIN "agents" a ON a.id = r."agentId"
         WHERE r."startedAt" >= ${windowStart} AND r."startedAt" < ${windowEnd}
           ${scopeOrgId ? Prisma.sql`AND r."orgId" = ${scopeOrgId}` : Prisma.empty}
+          AND r."agentId" = ANY(${agentIds}::text[])
         GROUP BY 1, 2, 3
         ORDER BY runs DESC
         LIMIT 50
@@ -818,7 +813,7 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
         SELECT "skipReason" AS reason, COUNT(*) AS count
         FROM "agent_awakening_runs"
         WHERE "startedAt" >= ${windowStart} AND "startedAt" < ${windowEnd}
-          AND outcome = 'skipped' ${orgFilter}
+          AND outcome = 'skipped' ${orgFilter} ${agentFilter}
         GROUP BY 1 ORDER BY count DESC LIMIT 20
       `,
       // Current health, independent of the window: an agent the workers switched
@@ -838,6 +833,7 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
         FROM "agent_awakening_state" s
         LEFT JOIN "agents" a ON a.id = s."agentId"
         WHERE TRUE ${scopeOrgId ? Prisma.sql`AND s."orgId" = ${scopeOrgId}` : Prisma.empty}
+          AND s."agentId" = ANY(${agentIds}::text[])
         ORDER BY s.enabled DESC, a.slug ASC
         LIMIT 100
       `,
@@ -906,10 +902,13 @@ metricsRouter.get("/awakening", async (req: Request, res: Response) => {
  * WAKE KIND, so drilling into an agent's heartbeat row must not return its
  * reflex wakes as well.
  */
-metricsRouter.get("/awakening/:agentId/runs", async (req: Request<{ agentId: string }>, res: Response) => {
+metricsRouter.get("/awakening/:agentId/runs", guard({ who: ["user"], params: { agentId: seeById } }), async (req: Request<{ agentId: string }>, res: Response) => {
   try {
     const { scopeOrgId } = await resolveMetricsScope(req, "/metrics/awakening/runs");
     const { agentId } = req.params;
+    // A wake's run is the agent's own; any other run joined here must be the caller's.
+    const p = principalOf(req)!;
+    const runOwners = [AGENT_RUN_USER, ...(isPerson(p) ? p.ids : [])];
     const days = parseDays(req);
     const windowEnd = new Date();
     const windowStart = new Date(windowEnd.getTime() - days * 24 * 60 * 60 * 1000);
@@ -949,7 +948,7 @@ metricsRouter.get("/awakening/:agentId/runs", async (req: Request<{ agentId: str
           r."startedAt"       AS started_at,
           r."completedAt"     AS completed_at
         FROM "agent_awakening_runs" r
-        LEFT JOIN "agent_runs" ar ON ar."sessionId" = r."sessionId"
+        LEFT JOIN "agent_runs" ar ON ar."sessionId" = r."sessionId" AND ar."orgId" = r."orgId" AND ar."userId" = ANY(${runOwners}::text[])
         WHERE r."agentId" = ${agentId}
           AND r."startedAt" >= ${windowStart} AND r."startedAt" < ${windowEnd}
           ${scope} ${kindFilter}

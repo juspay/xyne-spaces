@@ -48,7 +48,9 @@
  *
  * Callers: the user's browser session, for every op; a Spaces delegation token, for revoke only.
  * Nothing else names the user here: a run token (the Claw runtime, acting in a run) could
- * otherwise revoke all of the user's devices and scheduled-job delegations.
+ * otherwise revoke all of the user's devices and scheduled-job delegations. The data plane is told
+ * only the caller's own user and org; which of their devices or delegations a body id names is
+ * the data plane's to check. An `agent` must be an agent of the caller's org.
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
@@ -59,6 +61,10 @@ import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
+import { guard } from "../acl/guard.js";
+import { member } from "../acl/policies/org.js";
+import { orgAgent } from "../acl/policies/runtime.js";
+import { principalOf, type Principal, type PersonPrincipal } from "../acl/principal.js";
 
 const log = createLogger("devices");
 const router: Router = Router();
@@ -113,22 +119,20 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
 
 const ReasonCode = z.string().regex(/^[\w-]+$/);
 
-router.post("/:op", async (req: Request<{ op: string }>, res: Response) => {
+/** A browser session for every op; a Spaces delegation token for revoke only. And an org to act in. */
+function browserOrRevoke(p: Principal, req: Request): boolean {
+  const via = verifiedUser(req)?.via;
+  return member(p) && (via === "session" || (via === "delegation" && req.params["op"] === "revoke"));
+}
+
+router.post("/:op", guard({ who: ["user"], body: { agent: orgAgent }, check: browserOrRevoke }), async (req: Request<{ op: string }>, res: Response) => {
   const { op } = req.params;
   const schema = Object.hasOwn(BODIES, op) ? BODIES[op] : undefined;
-  const user = verifiedUser(req);
   if (!schema) {
     res.status(404).json({ success: false, error: "Not found" });
     return;
   }
-  if (!user) {
-    res.status(401).json({ success: false, error: "Authentication required" });
-    return;
-  }
-  if (!(user.via === "session" || (user.via === "delegation" && op === "revoke"))) {
-    res.status(403).json({ success: false, error: "browser-session-required" });
-    return;
-  }
+  const user = principalOf(req) as PersonPrincipal & { orgId: string };
   const body = schema.safeParse(req.body ?? {});
   if (!body.success) {
     res.status(400).json({ success: false, error: "invalid-body" });
@@ -144,10 +148,10 @@ router.post("/:op", async (req: Request<{ op: string }>, res: Response) => {
         return;
       }
     }
-    const data = await deviceCall(op, { orgId: user.orgId ?? "-", userId: user.userId }, body.data);
+    const data = await deviceCall(op, { orgId: user.orgId, userId: user.userId }, body.data);
     // The org's admins changed: claw-auth's kept copy of the list (agent-acl.ts) is stale.
-    if (op === "admins-change" && user.orgId) forgetOrgAdmins(user.orgId);
-    if (op === "llm-endpoints-change" && user.orgId) forgetLlmEndpoints(user.orgId);
+    if (op === "admins-change") forgetOrgAdmins(user.orgId);
+    if (op === "llm-endpoints-change") forgetLlmEndpoints(user.orgId);
     res.json({ success: true, data });
   } catch (err) {
     const status = err instanceof DataPlaneError && err.status < 500 ? err.status : 502;

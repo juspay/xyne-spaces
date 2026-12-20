@@ -25,6 +25,7 @@ import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("git-scope");
 const router = Router();
@@ -39,7 +40,7 @@ router.use("/:sessionId/git-scope", requireRuntime, requireSessionToken);
  * 400 bad input · 404 unknown, disabled, or another workspace's or org's profile · 503 not configured.
  * One log line per decision; never the token.
  */
-router.post("/:sessionId/git-scope", async (req: Request, res: Response) => {
+router.post("/:sessionId/git-scope", guard({ who: ["run"] }), async (req: Request, res: Response) => {
   const session = req.session!;
   // every refusal is logged with its reason; the token is never logged
   const refuse = (status: number, error: string, profile?: string) => {

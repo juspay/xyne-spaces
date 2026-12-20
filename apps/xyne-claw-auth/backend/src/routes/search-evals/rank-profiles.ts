@@ -9,6 +9,8 @@ import { resolveArea } from "xyne-claw-shared/mcp/vespa-search-areas";
 import { TYPE_TO_AREA, ALL_AREAS } from "xyne-claw-shared/mcp/search-eval-vespa";
 import { getSchemaRankProfiles, getCommonRankProfiles } from "xyne-claw-shared/mcp/vespa-schema-profiles";
 
+import { guard } from "../../acl/guard.js";
+import * as searchEval from "../../acl/policies/search-eval.js";
 import { createLogger } from "../../logger.js";
 const log = createLogger("search-evals/rank-profiles");
 
@@ -18,7 +20,7 @@ const router = Router();
 // Omitted/"" type = "All types" — returns the intersection across every
 // area's schema, since Vespa applies exactly ONE ranking.profile to a
 // federated query (see buildFederatedYqlFromParams).
-router.get("/rank-profiles", async (req: Request, res: Response) => {
+router.get("/rank-profiles", guard({ who: ["user"], check: searchEval.access }), async (req: Request, res: Response) => {
   const type = typeof req.query["type"] === "string" ? req.query["type"] : "";
   try {
     if (!type) {

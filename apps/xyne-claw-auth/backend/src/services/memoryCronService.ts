@@ -35,10 +35,13 @@ import { readFile, unlink } from "node:fs/promises";
 import { errMsg } from "../lib/errors.js";
 import { join } from "node:path";
 import type { Prisma } from "@prisma/client";
-import { bankIdForAgent, buildRetainMission, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { bankIdForAgentOrg, buildRetainMission, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { acquireCronLeaderLock } from "../lib/cron-leader-lock.js";
+import { currentPrincipal, isPerson, runAs } from "../acl/principal.js";
+import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { shouldReviewSession } from "./sessionHeuristic.js";
 import { classifySessionSubsystemForBank, distillSession } from "./sessionCurator.js";
 import type { SubsystemUpdate } from "./sessionCurator.js";
@@ -94,7 +97,7 @@ export interface SessionTranscript {
 
 async function createBatchReviews(
   dateStr: string,
-  opts: { agentFilter?: string } = {},
+  opts: { agentFilter?: { orgId: string; agentSlug: string } } = {},
 ): Promise<{
   batchesCreated: number;
   sessionsIncluded: number;
@@ -110,7 +113,7 @@ async function createBatchReviews(
     where: {
       status: "completed",
       startedAt: { gte: dayStart, lt: dayEnd },
-      ...(opts.agentFilter ? { agentSlug: opts.agentFilter } : {}),
+      ...(opts.agentFilter ?? {}),
     },
     select: {
       sessionId: true,
@@ -216,8 +219,8 @@ async function createBatchReviews(
     // Preserve admin decisions: don't overwrite an existing batch unless it's
     // still "pending". An approved or rejected batch is a deliberate human
     // call; a backfill re-run shouldn't reset it.
-    const existing = await prisma.pendingBatchReview.findFirst({
-      where: { orgId, agentSlug, reviewDate: dateStr },
+    const existing = await prisma.pendingBatchReview.findUnique({
+      where: { orgId_agentSlug_reviewDate: { orgId, agentSlug, reviewDate: dateStr } },
     });
     if (existing && existing.status !== "pending") {
       logger.info("[memory-cron] Existing non-pending batch — leaving untouched", {
@@ -313,6 +316,21 @@ async function createBatchReviews(
  * once per batch (the batch's status transitions away from "pending"
  * after the first auto-curation).
  */
+/**
+ * Curating a session writes its org's review rows (PendingMemoryReview is org-only). An editor's
+ * backfill already acts in that org, so it runs as them; only the nightly scheduler switches to
+ * the session's own person. Never from one person to another.
+ */
+export async function asSessionUser<T>(t: SessionTranscript, fn: () => Promise<T>): Promise<T> {
+  const p = currentPrincipal();
+  if (isPerson(p)) {
+    if (!p.orgId || p.orgId !== t.orgId) throw new Error(`acl: session ${t.sessionId} is not in the curator's org`);
+    return fn();
+  }
+  if (p?.kind !== "service" || p.name !== "scheduler") throw new Error("acl: only the scheduler curates as a session's person");
+  return runAs(await userPrincipal(t.userId, t.orgId), fn);
+}
+
 async function runBatchCuration(
   batchId: string,
   sessionIds: string[],
@@ -335,7 +353,7 @@ async function runBatchCuration(
       continue;
     }
     try {
-      const reviewIds = await curateApprovedTranscript(transcript, reviewDate);
+      const reviewIds = await asSessionUser(transcript, () => curateApprovedTranscript(transcript, reviewDate));
       retainedByid[sid] = reviewIds;
       totalCandidates += reviewIds.length;
       curated++;
@@ -380,11 +398,12 @@ async function runBatchCuration(
 // ── Backfill API (used by admin "trigger memory creation for past N days") ─
 
 /**
- * Run batch creation across an explicit date range for one agent.
+ * Run batch creation across an explicit date range for one agent of one org.
  * `from` and `to` are inclusive ISO dates (YYYY-MM-DD); `to` defaults to today.
  * Idempotent — existing non-pending batches are preserved.
  */
 export async function backfillBatches(
+  orgId: string,
   agentSlug: string,
   range: { from: string; to: string },
 ): Promise<{
@@ -414,7 +433,7 @@ export async function backfillBatches(
     daysProcessed++;
     const dateStr = d.toISOString().slice(0, 10);
     try {
-      const r = await createBatchReviews(dateStr, { agentFilter: agentSlug });
+      const r = await createBatchReviews(dateStr, { agentFilter: { orgId, agentSlug } });
       if (!r.transcriptsFound) {
         skippedDays.push(dateStr);
         continue;
@@ -504,16 +523,15 @@ async function runMemorySync(): Promise<void> {
   // newest recall hits. Retention ships dark: both the global switch and the
   // per-agent string flag must be explicitly enabled before this pass exists.
   if (process.env["MEMORY_RETENTION_ENABLED"] === "1") {
-    const agents = await prisma.agent.findMany({ select: { slug: true, config: true } });
-    const optedIn = [...new Set(agents
-      .filter((agent) => ((agent.config ?? null) as Record<string, unknown> | null)?.["memoryRetention"] === "on")
-      .map((agent) => agent.slug))];
-    for (const agentSlug of optedIn) {
+    const agents = await prisma.agent.findMany({ select: { orgId: true, slug: true, config: true } });
+    const optedIn = agents.filter((agent) => ((agent.config ?? null) as Record<string, unknown> | null)?.["memoryRetention"] === "on");
+    for (const { orgId, slug: agentSlug } of optedIn) {
       try {
-        const summary = await runRetentionSweep(agentSlug, { dryRun: false });
-        logger.info("[memory-cron] Retention sweep complete", { agentSlug, ...summary });
+        const summary = await runRetentionSweep(orgId, agentSlug, { dryRun: false });
+        logger.info("[memory-cron] Retention sweep complete", { orgId, agentSlug, ...summary });
       } catch (err) {
         logger.error("[memory-cron] Retention sweep failed", {
+          orgId,
           agentSlug,
           err: errMsg(err),
         });
@@ -600,10 +618,24 @@ async function ingestRecallHits(dateStr: string): Promise<void> {
   }
 
   try {
-    const result = await prisma.memoryRecallHit.createMany({ data: rowsWithOrg, skipDuplicates: true });
+    // Each person's hits are written as that person, in the org of their session; an agent-owned
+    // run's hits as that agent (MemoryRecallHit's `agent` rule).
+    const byOwner = new Map<string, typeof rowsWithOrg>();
+    for (const r of rowsWithOrg) {
+      const key = `${r.orgId}\u0000${r.userId}\u0000${r.userId === AGENT_RUN_USER ? r.agentSlug : ""}`;
+      byOwner.set(key, [...(byOwner.get(key) ?? []), r]);
+    }
+    let inserted = 0;
+    for (const group of byOwner.values()) {
+      const { userId, orgId, agentSlug } = group[0]!;
+      const owner = userId === AGENT_RUN_USER ? agentPrincipal(orgId, agentSlug) : await userPrincipal(userId, orgId);
+      const result = await runAs(owner, () =>
+        prisma.memoryRecallHit.createMany({ data: group, skipDuplicates: true }));
+      inserted += result.count;
+    }
     logger.info("[memory-cron] Recall-hits ingested", {
       dateStr,
-      inserted: result.count,
+      inserted,
       parsed: rows.length,
       skippedMissingOrg: rows.length - rowsWithOrg.length,
       parseFailed,
@@ -640,7 +672,8 @@ function scheduleNextRun(): void {
       // Multi-replica guard: every pod arms this timer; only the pod that wins
       // the date-scoped Redis lock actually runs the sync (cron-leader-lock.ts).
       if (await acquireCronLeaderLock("memory-cron")) {
-        await runMemorySync();
+        // A sweep across every org's agents and runs; each session's curation acts as its person.
+        await runAs(servicePrincipal("scheduler"), runMemorySync);
       } else {
         logger.info("[memory-cron] Skipped — another replica is running tonight's sync");
       }
@@ -721,7 +754,7 @@ export async function curateApprovedTranscript(
     // immediately; write an APPROVED review row as the audit trail so the
     // Memory tab history shows exactly what was ingested and when.
     const content = buildTranscriptBlob(transcript).slice(0, INGEST_TRANSCRIPT_MAX_CHARS);
-    const bankId = bankIdForAgent(transcript.agentSlug);
+    const bankId = bankIdForAgentOrg(transcript.agentSlug, transcript.orgId);
     const agentRow = await prisma.agent.findFirst({
       where: { slug: transcript.agentSlug, orgId: transcript.orgId },
       select: { name: true, description: true },
@@ -800,7 +833,7 @@ export async function curateApprovedTranscript(
     result: transcript.result,
     toolsUsed: transcript.toolsUsed,
     transcript: buildTranscriptBlob(transcript),
-  });
+  }, bankIdForAgentOrg(transcript.agentSlug, transcript.orgId));
 
   if (candidates.length === 0) {
     logger.info("[memory-cron] Curator returned 0 subsystem updates — no review rows created", {
@@ -848,7 +881,7 @@ export async function persistSubsystemReviews(
     const qualifies = autoApprove && typeof c.confidence === "number" && c.confidence >= minConfidence;
     if (qualifies) {
       try {
-        const bankId = bankIdForAgent(transcript.agentSlug);
+        const bankId = bankIdForAgentOrg(transcript.agentSlug, transcript.orgId);
         await memory.ensureBank(bankId, {
           mission: `Shared memory for xyne-claw agent "${transcript.agentSlug}".`,
           retainMission: buildRetainMission({ name: agentRow?.name ?? transcript.agentSlug, description: agentRow?.description ?? null }),

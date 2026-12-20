@@ -10,6 +10,9 @@ import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
+import { AGENT_RUN_USER, isAgentRunUser } from "../lib/agent-owned-run.js";
+import { runAs, type Principal } from "../acl/principal.js";
+import { runPrincipal, userPrincipal } from "../acl/identity.js";
 const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "run-recovery:";
@@ -653,7 +656,25 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
 
 const QUEUED_RECHECK_MS = 60_000;
 
+/** A recovery job acts as its run: the run's person in its org, or the agent for its own run. */
+async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | null> {
+  const { userId, orgId, agentSlug } = state.dispatchPayload;
+  if (!userId || !orgId) return null;
+  if (!isAgentRunUser(userId)) return userPrincipal(userId, orgId);
+  const { prisma } = await import("../db.js");
+  const agent = await prisma.agent.findUnique({ where: { orgId_slug: { orgId, slug: agentSlug } }, select: { spacesAppId: true } });
+  const now = Math.floor(Date.now() / 1000);
+  return runPrincipal({ v: 1, sid: state.activeSessionId, uid: AGENT_RUN_USER, aslug: agentSlug, ...(agent?.spacesAppId ? { appid: agent.spacesAppId } : {}), iat: now, exp: now });
+}
+
 async function processRecoveryJob(job: Job<RunRecoveryJobData>): Promise<void> {
+  const state = await loadState(job.data.rootSessionId);
+  const principal = state ? await recoveryPrincipal(state) : null;
+  if (!principal) return processRecoveryJobAs(job);
+  return runAs(principal, () => processRecoveryJobAs(job));
+}
+
+async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void> {
   const data = job.data;
 
   if (data.type === "dispatch") {

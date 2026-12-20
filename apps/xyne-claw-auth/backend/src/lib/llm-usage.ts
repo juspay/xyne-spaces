@@ -7,6 +7,7 @@
 import type { Request } from "express";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 import { prisma } from "../db.js";
+import { addGrant } from "../acl/principal.js";
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { runAnalytics } from "./metrics-sql.js";
 import { writeAuditLog } from "./audit.js";
@@ -766,7 +767,7 @@ function fallbackLabel(groupBy: GroupBy, key: string): string {
   return key;
 }
 
-async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
+async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "isAdmin">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
   const { orgId } = q;
   const ids = keys.filter((k) => k !== "");
   const out = new Map<string, { label: string; sublabel?: string; spacesUserId?: string }>();
@@ -784,6 +785,12 @@ async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId">, groupBy: 
     for (const i of identities) if (i.userId && !spaces.has(i.userId)) spaces.set(i.userId, i.surfaceUserId);
     for (const u of users) out.set(u.id, { label: u.name || u.email, sublabel: u.email, ...(spaces.get(u.id) ? { spacesUserId: spaces.get(u.id)! } : {}) });
   } else if (groupBy === "session") {
+    // An agent admin's view (resolveUsageQuery checked it) lists the org's sessions: their titles
+    // and first messages open for the request. Anyone else sees only their own sessions here.
+    if (q.isAdmin) {
+      addGrant("ChatConversationMeta", { orgId, conversationId: { in: ids } }, { read: true });
+      addGrant("AgentRun", { orgId, conversationId: { in: ids } }, { read: true });
+    }
     const metas = await prisma.chatConversationMeta.findMany({ where: { orgId, conversationId: { in: ids } }, select: { conversationId: true, title: true } });
     for (const m of metas) if (m.title && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
     // Untitled sessions fall back to their first message, as the chat sidebar does.

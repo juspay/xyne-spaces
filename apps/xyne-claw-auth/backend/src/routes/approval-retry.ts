@@ -13,6 +13,8 @@ import { verifiedUser } from "../middleware/require-auth.js";
 import { createLogger } from "../logger.js";
 import { setSession } from "../lib/session-context.js";
 import { errMsg } from "../lib/errors.js";
+import { guard } from "../acl/guard.js";
+import { principalOf, type PersonPrincipal } from "../acl/principal.js";
 
 const log = createLogger("approval-retry");
 const router = Router();
@@ -22,13 +24,8 @@ const Body = z.object({
   deviceSignature: z.string().min(1).max(4096),
 });
 
-router.post("/", async (req: Request, res: Response) => {
-  const user = verifiedUser(req);
-  if (!user) {
-    res.status(401).json({ success: false, error: "Authentication required" });
-    return;
-  }
-  if (user.via !== "session") {
+router.post("/", guard({ who: ["user"] }), async (req: Request, res: Response) => {
+  if (verifiedUser(req)?.via !== "session") {
     res.status(403).json({ success: false, error: "browser-session-required" });
     return;
   }
@@ -37,7 +34,8 @@ router.post("/", async (req: Request, res: Response) => {
     res.status(400).json({ success: false, error: "invalid-body" });
     return;
   }
-  const kept = await takeApprovalRetry(body.data.token, user.userId);
+  // The token is the sender's alone: anyone else's call finds nothing.
+  const kept = await takeApprovalRetry(body.data.token, (principalOf(req) as PersonPrincipal).ids);
   if (!kept) {
     res.status(404).json({ success: false, error: "not-found" });
     return;

@@ -83,6 +83,9 @@ export interface EvalState {
   channelId: string;
   conversationId: string;
   agentSlug: string;
+  /** Who asked for it, in the agent's org: the arms are their runs, and the sweeper reads them as them. */
+  userId: string;
+  orgId: string;
   spacesAppUserId: string;
   bot: BotRef;
   dispatches: EvalDispatch[];

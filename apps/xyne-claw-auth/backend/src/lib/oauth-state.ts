@@ -22,6 +22,7 @@
  * Redis, not process memory: the callback and the finish may land on another replica.
  */
 
+import { guard } from "../acl/guard.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { CONFIG } from "../config.js";
@@ -34,6 +35,8 @@ import { HttpError, ok } from "./http.js";
 import { htmlPage } from "./html-page.js";
 import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "./oauth-return.js";
 import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("oauth-state");
 
@@ -165,7 +168,7 @@ function spacesSignInUrl(): string {
 export const oauthFinishRouter = Router();
 
 /** `GET /oauth/finish/:id`: stores the connection only for the signed-in person who started it. */
-oauthFinishRouter.get("/oauth/finish/:id", oauthLimiter, async (req: Request, res: Response) => {
+oauthFinishRouter.get("/oauth/finish/:id", oauthLimiter, guard({ who: ["public"] }), async (req: Request, res: Response) => {
   const id = String(req.params["id"] ?? "");
   const key = FINISH_PREFIX + id;
   const again = { href: `${FINISH_PATH}/${encodeURIComponent(id)}`, label: "Finish connecting" };
@@ -222,13 +225,17 @@ oauthFinishRouter.get("/oauth/finish/:id", oauthLimiter, async (req: Request, re
   }
 });
 
-/** Takes the parked sign-in and runs its finisher: where to land, or null when already taken. */
+/**
+ * Takes the parked sign-in and runs its finisher, as the person who started it (the callers checked
+ * that it is the signed-in person): where to land, or null when already taken.
+ */
 async function complete(key: string, finish: Finisher): Promise<{ result: FinishResult; type: string; landing: string } | null> {
   const mine = await take<Parked>(key);
   if (!mine) return null;
   let result: FinishResult;
   try {
-    result = await finish(mine.userId, mine.code, mine.extra);
+    const starter = await userPrincipal(mine.userId, undefined);
+    result = await runAs(starter, () => finish(mine.userId, mine.code, mine.extra));
   } catch (err) {
     log.error(`[${mine.type}-oauth] finish failed for user ${mine.userId}: ${errMsg(err)}`);
     result = { ok: false, error: "internal_error" };

@@ -20,6 +20,8 @@ import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { searchEvalVespa } from "xyne-claw-shared/mcp/search-eval-vespa";
 import type { SearchEvalRunJobData, SearchEvalRunProgress } from "./search-eval-run-queue.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("search-eval-run-worker");
@@ -102,10 +104,19 @@ function extractDebugPayloads(resp: unknown): SearchDebugPayload[] {
   return Array.isArray(debug?.payloads) ? (debug.payloads as SearchDebugPayload[]) : [];
 }
 
+/**
+ * Each job runs as the person who started it, in the run's org. A job queued before jobs named
+ * the org fails (the run is marked failed below) rather than guess one.
+ */
 async function processJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
-  const { runId, sheetId, permissionMode, queryType, rankProfile, rankProfileInputs, asOfTimestamp, userId } = job.data;
+  if (!job.data.userId || !job.data.orgId) throw new Error("search-eval job names no person and org (queued before they were recorded); start the run again");
+  return runAs(await userPrincipal(job.data.userId, job.data.orgId), () => runJob(job));
+}
 
-  const sheet = await searchEvalRepository.getSheet(sheetId);
+async function runJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRunProgress> {
+  const { runId, sheetId, orgId, permissionMode, queryType, rankProfile, rankProfileInputs, asOfTimestamp, userId } = job.data;
+
+  const sheet = await searchEvalRepository.getSheet(sheetId, orgId);
   const queries = sheet?.queries ?? [];
 
   const progress: SearchEvalRunProgress = { phase: "running", queriesTotal: queries.length, queriesDone: 0 };
@@ -215,7 +226,7 @@ async function processJob(job: Job<SearchEvalRunJobData>): Promise<SearchEvalRun
   progress.phase = "done";
   await job.updateProgress(progress);
   const summary = computeSearchEvalSummary(outcomes);
-  await searchEvalRepository.updateRunStatus(runId, "completed", summary);
+  await searchEvalRepository.updateRunStatus(runId, orgId, "completed", summary);
   return progress;
 }
 
@@ -229,7 +240,16 @@ export function initSearchEvalRunWorker(): Worker<SearchEvalRunJobData> {
   });
   worker.on("failed", (job, err) => {
     log.error(`[search-eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
-    if (job?.data?.runId) void searchEvalRepository.updateRunStatus(job.data.runId, "failed").catch(() => {});
+    const data = job?.data;
+    if (data?.runId && data.userId) {
+      // An old job without its org marks the run failed in its person's own org, the only one it can be in.
+      void userPrincipal(data.userId, data.orgId || undefined)
+        .then((p) => {
+          const orgId = p.kind === "user" ? p.orgId : undefined;
+          return orgId ? runAs(p, () => searchEvalRepository.updateRunStatus(data.runId, orgId, "failed")) : undefined;
+        })
+        .catch(() => {});
+    }
   });
   log.info("[search-eval-run] Worker started");
   return worker;

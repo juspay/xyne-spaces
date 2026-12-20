@@ -75,8 +75,9 @@ class ClawClient {
     return serviceAuthHeaders('xyne-claw-auth', method, url);
   }
 
-  async listAgents(): Promise<ClawAgent[]> {
-    const url = `${this.authUrl}/claw/api/v1/agents`;
+  /** The enabled agents added to `workspaceId` (its org's), each with its app and bot there. */
+  async listAgents(workspaceId: string): Promise<ClawAgent[]> {
+    const url = `${this.authUrl}/claw/api/v1/internal/agents/installed?workspaceId=${encodeURIComponent(workspaceId)}`;
     let res: Response;
     try {
       res = await fetch(url, {
@@ -264,14 +265,13 @@ async function safeReadText(res: Response): Promise<string> {
 export const clawClient = new ClawClient();
 
 const AGENT_LIST_CACHE_TTL_MS = 60_000;
-let agentListCache: { agents: ClawAgent[]; fetchedAt: number } | null = null;
+const agentListCache = new Map<string, { agents: ClawAgent[]; fetchedAt: number }>();
 
-async function listAgentsCached(): Promise<ClawAgent[]> {
-  if (agentListCache && Date.now() - agentListCache.fetchedAt < AGENT_LIST_CACHE_TTL_MS) {
-    return agentListCache.agents;
-  }
-  const agents = await clawClient.listAgents();
-  agentListCache = { agents, fetchedAt: Date.now() };
+async function listAgentsCached(workspaceId: string): Promise<ClawAgent[]> {
+  const hit = agentListCache.get(workspaceId);
+  if (hit && Date.now() - hit.fetchedAt < AGENT_LIST_CACHE_TTL_MS) return hit.agents;
+  const agents = await clawClient.listAgents(workspaceId);
+  agentListCache.set(workspaceId, { agents, fetchedAt: Date.now() });
   return agents;
 }
 
@@ -293,11 +293,11 @@ export async function resolveAgentSpacesAppId(
     );
   }
 
-  const agents = await listAgentsCached();
+  const agents = await listAgentsCached(workspaceId);
   const candidates = agents.filter(a => a.slug === agentSlug && a.spacesAppId);
   if (candidates.length === 0) {
     throw new Error(
-      `[RUN_AGENT] agent "${agentSlug}" not found in the claw catalog (disabled, deleted, or never published as a Spaces app)`,
+      `[RUN_AGENT] agent "${agentSlug}" is not added to workspace ${workspaceId} (disabled, deleted, or never installed there)`,
     );
   }
   if (candidates.length === 1) return candidates[0].spacesAppId as string;

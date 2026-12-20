@@ -15,6 +15,7 @@
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
+import { asPerson } from "../lib/act-as.js";
 import type { TwinResponseFeedback } from "@prisma/client";
 import { twinDeliveryParts, type UserMemoryRecord, type TwinDelivery } from "xyne-claw-shared";
 
@@ -48,16 +49,18 @@ export async function recordTwinApprovalPending(row: {
   delivery: TwinDelivery;
 }): Promise<void> {
   if (!row.userId || !row.sourceMessageId) return;
+  const { userId, sourceMessageId } = row;
   try {
-    await prisma.twinResponseFeedback.upsert({
-      where: { userId_sourceMessageId: { userId: row.userId, sourceMessageId: row.sourceMessageId } },
+    // As the twin's owner: their run, or the webhook's signed event for them.
+    await asPerson(userId, undefined, () => prisma.twinResponseFeedback.upsert({
+      where: { userId_sourceMessageId: { userId, sourceMessageId } },
       update: {}, // never overwrite an existing (possibly already-decided) row
       create: {
-        userId: row.userId,
+        userId,
         conversationId: row.conversationId,
         channelId: row.channelId ?? null,
         channelName: row.channelName ?? null,
-        sourceMessageId: row.sourceMessageId,
+        sourceMessageId,
         incomingTask: row.incomingTask ? row.incomingTask.slice(0, 2000) : null,
         deliveryAction: row.delivery.action,
         deliveryEmoji: row.delivery.emoji ?? null,
@@ -65,7 +68,7 @@ export async function recordTwinApprovalPending(row: {
         draftMessage: row.delivery.message ? row.delivery.message.slice(0, 4000) : null,
         status: "pending",
       },
-    });
+    }));
   } catch (err) {
     log.warn("[twin-feedback] pending write failed", {
       userId: row.userId,
@@ -103,23 +106,26 @@ export async function recordTwinApprovalOutcome(
     ...decided,
   };
   try {
-    if (sourceMessageId) {
-      await prisma.twinResponseFeedback.upsert({
-        where: { userId_sourceMessageId: { userId, sourceMessageId } },
-        update: decided,
-        create: {
-          ...core,
-          channelId: (data["targetChannelId"] as string | undefined) ?? null,
-          channelName: (data["channelName"] as string | undefined) ?? null,
-          sourceMessageId,
-          incomingTask: clip(data["incomingTask"], 2000),
-          deliveryEmoji: (data["deliveryEmoji"] as string | undefined) ?? null,
-          destinationKind: (data["destinationKind"] as string | undefined) ?? null,
-        },
-      });
-    } else {
-      await prisma.twinResponseFeedback.create({ data: core });
-    }
+    // As the twin's owner: the card's clicker, or the signed callback, must be acting for them.
+    await asPerson(userId, undefined, async () => {
+      if (sourceMessageId) {
+        await prisma.twinResponseFeedback.upsert({
+          where: { userId_sourceMessageId: { userId, sourceMessageId } },
+          update: decided,
+          create: {
+            ...core,
+            channelId: (data["targetChannelId"] as string | undefined) ?? null,
+            channelName: (data["channelName"] as string | undefined) ?? null,
+            sourceMessageId,
+            incomingTask: clip(data["incomingTask"], 2000),
+            deliveryEmoji: (data["deliveryEmoji"] as string | undefined) ?? null,
+            destinationKind: (data["destinationKind"] as string | undefined) ?? null,
+          },
+        });
+      } else {
+        await prisma.twinResponseFeedback.create({ data: core });
+      }
+    });
     log.info("[twin-feedback] recorded outcome", { userId, sourceMessageId: sourceMessageId || "(none)", status });
   } catch (err) {
     log.warn("[twin-feedback] outcome write failed", {

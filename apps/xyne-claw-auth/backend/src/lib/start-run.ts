@@ -63,6 +63,7 @@ import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { isScheduledOrAutomationEvent } from "./run-bridge.js";
 import { dispatchRun } from "./dispatch-run.js";
 import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
+import { runMemoryFields } from "./run-memory.js";
 import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
@@ -1549,6 +1550,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(agent.modelId ? { modelId: agent.modelId } : {}),
       agentConfig: mergedAgentConfig,
       agentSlug,
+      ...runMemoryFields(agentSlug, agent.orgId),
       channelId: effectiveChannelId,
       ...(projectId ? { projectId } : {}),
       ...(projectName ? { projectName } : {}),

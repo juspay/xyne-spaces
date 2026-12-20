@@ -9,6 +9,9 @@ import { prisma } from "../../../db.js";
 import { createLogger } from "../../../logger.js";
 import { getOrgId, getRequesterId, isOrgAdmin } from "../../../middleware/agent-acl.js";
 import { requireUserAuth } from "../../../middleware/require-auth.js";
+import { guard } from "../../../acl/guard.js";
+import * as org from "../../../acl/policies/org.js";
+import * as agentAcl from "../../../acl/policies/agent.js";
 import { encryptSurfaceSecret } from "../../../lib/surface-resolver.js";
 import { slackClient, slackErrorCode, type SlackManifest } from "../api.js";
 import {
@@ -127,7 +130,8 @@ async function registerUmbrellaCommand(input: {
   });
 }
 
-router.post("/config-token", requireUserAuth, async (req: Request, res: Response) => {
+// An org admin, for their own org only.
+router.post("/config-token", requireUserAuth, guard({ who: ["user"], body: { orgId: org.ownOrg }, check: org.admin }), async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     const sessionOrgId = getOrgId(req);
@@ -182,7 +186,7 @@ router.post("/config-token", requireUserAuth, async (req: Request, res: Response
   }
 });
 
-router.get("/agents/status", requireUserAuth, async (req: Request, res: Response) => {
+router.get("/agents/status", requireUserAuth, guard({ who: ["user"], check: org.admin }), async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     const sessionOrgId = getOrgId(req);
@@ -252,7 +256,7 @@ router.get("/agents/status", requireUserAuth, async (req: Request, res: Response
   }
 });
 
-router.post("/agents/:slug/sync-app", requireUserAuth, async (req: Request, res: Response) => {
+router.post("/agents/:slug/sync-app", requireUserAuth, guard({ who: ["user"], params: { slug: agentAcl.see }, check: org.admin }), async (req: Request, res: Response) => {
   try {
     const resolved = await resolveSlackAgentRequest(req);
     if (!resolved.ok) {
@@ -329,7 +333,7 @@ router.post("/agents/:slug/sync-app", requireUserAuth, async (req: Request, res:
   }
 });
 
-router.post("/agents/:slug/create-app", requireUserAuth, async (req: Request, res: Response) => {
+router.post("/agents/:slug/create-app", requireUserAuth, guard({ who: ["user"], params: { slug: agentAcl.see }, check: org.admin }), async (req: Request, res: Response) => {
   try {
     const resolved = await resolveSlackAgentRequest(req);
     if (!resolved.ok) {
@@ -450,7 +454,7 @@ router.post("/agents/:slug/create-app", requireUserAuth, async (req: Request, re
   }
 });
 
-router.delete("/agents/:slug/slack-app", requireUserAuth, async (req: Request, res: Response) => {
+router.delete("/agents/:slug/slack-app", requireUserAuth, guard({ who: ["user"], params: { slug: agentAcl.see }, check: org.admin }), async (req: Request, res: Response) => {
   try {
     const resolved = await resolveSlackAgentRequest(req);
     if (!resolved.ok) {
@@ -479,7 +483,7 @@ router.delete("/agents/:slug/slack-app", requireUserAuth, async (req: Request, r
   }
 });
 
-router.post("/agents/:slug/register-command", requireUserAuth, async (req: Request, res: Response) => {
+router.post("/agents/:slug/register-command", requireUserAuth, guard({ who: ["user"], params: { slug: agentAcl.see }, check: org.admin }), async (req: Request, res: Response) => {
   try {
     const resolved = await resolveSlackAgentRequest(req);
     if (!resolved.ok) {

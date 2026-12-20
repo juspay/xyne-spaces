@@ -12,6 +12,11 @@ const state = vi.hoisted(() => ({
   handoffResult: { handedOff: false, reason: "no_active_run" } as { handedOff: boolean; reason: string },
   /** Args every AgentRun.start received — i.e. the pre-dispatch run rows. */
   runStarts: [] as Array<Record<string, unknown>>,
+  /** Who requireAuth signs in as (acl/principal.ts). */
+  principal: { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" } as { kind: "user"; userId: string; ids: string[]; orgId: string },
+  /** Conversation owner rows (acl/policies/conversation.ts), scoped as the backstop scopes them. */
+  conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string }>,
+  invocable: true,
   /** Ordered trace of the two events whose ORDER is the whole bug. */
   order: [] as string[],
   config: {
@@ -32,14 +37,26 @@ vi.mock("../logger.js", () => ({
   createTraceId: () => "trace-1",
 }));
 
+// The gates set the principal the route's guard and stores act as (acl/principal.ts). Imported
+// per call: vi.resetModules gives each test a fresh principal module.
 vi.mock("../middleware/require-auth.js", () => ({
-  requireAuth: vi.fn((_req: Request, _res: Response, next: () => void) => next()),
-  requireResultToken: vi.fn(() => (req: Request, res: Response, next: () => void) => {
-    res.locals = { resultRun: { sid: (req.body as { sessionId: string }).sessionId, uid: "user-1" } };
-    next();
+  requireAuth: vi.fn(async (req: Request, _res: Response, next: () => void) => {
+    const { enterAs } = await import("../acl/principal.js");
+    enterAs(req, state.principal, next);
+  }),
+  requireResultToken: vi.fn(() => async (req: Request, res: Response, next: () => void) => {
+    const { enterAs } = await import("../acl/principal.js");
+    const sid = (req.body as { sessionId: string }).sessionId;
+    res.locals = { resultRun: { sid, uid: "user-1" } };
+    enterAs(req, { kind: "run", userId: "user-1", ids: ["user-1"], orgId: "org-1", sessionId: sid, agentSlug: "assistant" }, next);
   }),
   resultRun: (res: Response) => res.locals["resultRun"],
+  requireAgentRun: vi.fn(),
 }));
+
+// The agent policy is tested on its own; conversation.write runs for real on the rows below.
+vi.mock("../acl/policies/agent.js", () => ({ invoke: vi.fn(async () => state.invocable) }));
+vi.mock("../acl/policies/attachment.js", () => ({ own: vi.fn(async () => true) }));
 
 // Each stream is bound to the run it starts (lib/callback-binding.ts): the harness result names it.
 vi.mock("../lib/callback-binding.js", () => ({
@@ -67,6 +84,18 @@ vi.mock("../db.js", () => ({
       })),
     },
     chatAttachment: { create: vi.fn(async () => ({})), findMany: vi.fn(async () => []) },
+    conversation: {
+      createMany: vi.fn(async ({ data }: { data: Array<{ id: string; ownerUserId: string; orgId: string }> }) => {
+        for (const row of data) if (!state.conversations.some((c) => c.id === row.id)) state.conversations.push(row);
+      }),
+      // The Conversation scope: found only when it's the acting person's, in their org.
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const { currentPrincipal } = await import("../acl/principal.js");
+        const p = currentPrincipal();
+        const row = state.conversations.find((c) => c.id === where.id);
+        return row && p && p.kind !== "service" && p.ids.includes(row.ownerUserId) && row.orgId === p.orgId ? row : null;
+      }),
+    },
   },
 }));
 
@@ -77,7 +106,7 @@ vi.mock("../repositories/index.js", () => ({
       state.messageUpdates.push(data);
       return { id: "assistant-1" };
     }),
-    findByConversation: vi.fn(async () => []),
+    forConversation: vi.fn(async () => []),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
     partialParts: vi.fn(async () => null),
@@ -254,6 +283,9 @@ describe("run/stream local harness", () => {
     state.handoffResult = { handedOff: false, reason: "no_active_run" };
     state.runStarts = [];
     state.order = [];
+    state.principal = { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" };
+    state.conversations = [{ id: "conv-1", ownerUserId: "user-1", orgId: "org-1" }];
+    state.invocable = true;
     vi.stubGlobal("fetch", vi.fn(async (_input: unknown, init?: RequestInit) => {
       if (typeof init?.body === "string") state.fetchBodies.push(JSON.parse(init.body) as Record<string, unknown>);
       return new Response(JSON.stringify({ success: true, sessionId: "server-session" }), {
@@ -566,5 +598,87 @@ describe("run/stream local harness", () => {
     expect(done.data["status"]).toBe("completed");
     expect(done.data["clawRunOrigin"]).toMatchObject({ kind: "local-harness", label: "Ann's Codex CLI" });
     expect(chatMessageRepository.update).toHaveBeenCalled();
+  });
+});
+
+describe("run/stream access", () => {
+  const bob = { kind: "user" as const, userId: "user-2", ids: ["user-2"], orgId: "org-1" };
+  const carol = { kind: "user" as const, userId: "user-3", ids: ["user-3"], orgId: "org-2" };
+
+  beforeEach(() => {
+    vi.resetModules();
+    state.target = null;
+    state.stickyFolder = null;
+    state.handoffResult = { handedOff: false, reason: "no_active_run" };
+    state.fetchBodies = [];
+    state.runStarts = [];
+    state.principal = { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" };
+    // A's direct chat and A's Spaces thread (Spaces is unreachable here: "unknown").
+    state.conversations = [
+      { id: "chat-a", ownerUserId: "user-1", orgId: "org-1" },
+      { id: "thread-a", ownerUserId: "user-1", orgId: "org-1" },
+    ];
+    state.invocable = true;
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ success: true, sessionId: "server-session" }), { status: 200 })));
+  });
+
+  async function post(body: Record<string, unknown>) {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { chatMessageRepository } = await import("../repositories/index.js");
+    const { res } = makeResponse();
+    handle(runStreamRouter, makeRequest(body), res);
+    await vi.waitFor(() => expect((res.status as unknown as ReturnType<typeof vi.fn>).mock.calls.length + state.fetchBodies.length).toBeGreaterThan(0), { timeout: 5_000 });
+    return { status: (res.status as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[0], created: chatMessageRepository.create as ReturnType<typeof vi.fn> };
+  }
+
+  it("runs in the person's own conversation", async () => {
+    const out = await post({ userId: "user-1", task: "hi", conversationId: "chat-a" });
+    expect(out.status).toBeUndefined();
+    expect(state.fetchBodies.length).toBeGreaterThan(0);
+  });
+
+  it("refuses another person's conversation, in the same org or another, and writes nothing", async () => {
+    for (const [principal, conversationId] of [[bob, "chat-a"], [carol, "chat-a"], [bob, "thread-a"], [carol, "thread-a"]] as const) {
+      state.principal = principal;
+      const out = await post({ userId: principal.userId, task: "hi", conversationId });
+      expect(out.status).toBe(404);
+      expect(out.created).not.toHaveBeenCalled();
+    }
+    expect(state.fetchBodies).toHaveLength(0);
+    expect(state.conversations.map((c) => c.ownerUserId)).toEqual(["user-1", "user-1"]);
+  });
+
+  it("refuses a body userId that isn't the signed-in person", async () => {
+    state.principal = bob;
+    const out = await post({ userId: "user-1", task: "hi" });
+    expect(out.status).toBe(404);
+    expect(out.created).not.toHaveBeenCalled();
+  });
+
+  it("refuses an agent the person may not invoke", async () => {
+    state.invocable = false;
+    const out = await post({ userId: "user-1", task: "hi", conversationId: "chat-a", agentSlug: "private" });
+    expect(out.status).toBe(404);
+    expect(out.created).not.toHaveBeenCalled();
+  });
+
+  it("claims a minted conversation for the person before writing to it", async () => {
+    await post({ userId: "user-1", task: "hi" });
+    expect(state.conversations.find((c) => c.id.startsWith("chat-") && c.id !== "chat-a")).toMatchObject({ ownerUserId: "user-1", orgId: "org-1" });
+  });
+
+  it("refuses late follow-ups into a stream bound to another run", async () => {
+    const { runStreamInternalRouter } = await import("./run-stream.js");
+    const { agentRunRepository } = await import("../repositories/index.js");
+    const { res } = makeResponse();
+    const now = new Date().toISOString();
+    handle(runStreamInternalRouter, makeRequest(
+      { sessionId: "someone-elses-session", suggestions: ["a", "b", "c"], startedAt: now, completedAt: now, enabledByV2Flag: true },
+      "/stream-1/callback/follow-ups",
+    ), res);
+    await vi.waitFor(() => expect(res.status).toHaveBeenCalled());
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(agentRunRepository.appendToolInvocation).not.toHaveBeenCalled();
   });
 });

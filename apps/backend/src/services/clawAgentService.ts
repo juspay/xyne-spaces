@@ -2193,9 +2193,13 @@ export function agentSlugFromWebhookUrl(url: string | null | undefined): string 
   return null;
 }
 
-/** List enabled Claw agents via S2S (used by email auto-draft agent picker). */
-export async function listS2SClawAgents(): Promise<S2SClawAgent[]> {
-  const url = `${getClawBaseUrl()}/claw/api/v1/agents`;
+/**
+ * The enabled Claw agents added to `workspaceId`, via S2S, for callers acting in a workspace with
+ * no person (dispatch, pickers, proactivity). Each carries the app and bot of its install in this
+ * workspace. claw-auth answers only for a workspace mapped to its org (404 otherwise).
+ */
+export async function listS2SClawAgents(workspaceId: string): Promise<S2SClawAgent[]> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?workspaceId=${encodeURIComponent(workspaceId)}`;
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, {
@@ -2262,8 +2266,8 @@ export class ClawAgentLookupError extends Error {
 /**
  * Whether a Claw agent is published as this Spaces app. Asks claw-auth, which
  * owns the agent↔app link, via its internal by-spaces-app lookup — unfiltered by
- * visibility/org/enabled, unlike listS2SClawAgents (which would miss personal and
- * disabled agents). Authenticated with Spaces' signed service assertion.
+ * visibility/org/enabled, unlike listS2SClawAgents (which lists only a workspace's
+ * enabled global agents). Authenticated with Spaces' signed service assertion.
  * Returns true/false only on a well-formed answer; every other outcome throws
  * ClawAgentLookupError. With Claw off (XYNE_CLAW_ENABLED=false: a stack with no
  * claw-auth) no app can be a Claw agent, so the answer is false without asking.
@@ -2337,18 +2341,16 @@ export interface ScopedClawIdentity {
 /**
  * Agents this specific user can reach, rather than every agent that exists.
  *
- * The difference from `listS2SClawAgents` is one query parameter, and it is the
- * whole point: `?userId=` makes claw-auth's `listVisible` return global ∪ owned
- * ∪ shared for that user, so private agents appear and other orgs' agents do
- * not. Without it the caller gets the unscoped roster — the same agent repeated
- * once per org, and dispatches that fail later because the chosen agent has no
- * app installed in the caller's workspace.
+ * Unlike `listS2SClawAgents` (a workspace's installed global agents, no person),
+ * this rides the user's delegation token: claw-auth's `listVisible` returns
+ * global ∪ owned ∪ shared for that user in their org, so private agents appear
+ * and other orgs' agents do not.
  *
  * `x-org-id` completes the narrowing. The dashboard gets it for free because it
  * forwards a session cookie and claw-auth's `requireAuth` derives the org from
  * it; a bearer-authenticated caller has no cookie, so the org is sent directly.
  *
- * Returns the same `S2SClawAgent` shape as the unscoped list — claw-auth's
+ * Returns the same `S2SClawAgent` shape as the workspace list — claw-auth's
  * default `light` projection carries `spacesAppId` and `spacesAppUserId`, so a
  * dispatch can still resolve its install from this result.
  */
@@ -2411,7 +2413,11 @@ export async function runScopedClawAgent(
 
 /** Run a claw agent via S2S (non-streaming, callback-based). Mirrors legacy clawClient.runAgent(). */
 export async function runS2SClawAgent(req: S2SRunAgentRequest): Promise<S2SRunAgentResponse> {
-  const agent = (await listS2SClawAgents()).find((candidate) => candidate.slug === req.agentSlug);
+  const workspaceId = req.workspaceId ?? req.spacesWorkspaceId;
+  if (!workspaceId) {
+    throw new Error(`[ClawAgentService] runS2SClawAgent: a workspace is required to run agent "${req.agentSlug}"`);
+  }
+  const agent = (await listS2SClawAgents(workspaceId)).find((candidate) => candidate.slug === req.agentSlug);
   if (!agent?.spacesAppId) {
     throw new Error(
       `[ClawAgentService] runS2SClawAgent: agent "${req.agentSlug}" has no registered Spaces app`
@@ -2611,7 +2617,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
   // /webhook/<agentSlug> URL was removed from the installation flow, so the
   // webhook cannot be resolved from its URL suffix anymore. Resolve the agent
   // first and use its Spaces app user id to find the corresponding install.
-  const agents = await listS2SClawAgents();
+  const agents = await listS2SClawAgents(req.workspaceId);
   const agent = agents.find((candidate) => candidate.slug === req.agentSlug);
 
   let installedApp = agent?.spacesAppUserId

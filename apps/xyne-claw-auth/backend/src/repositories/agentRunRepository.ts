@@ -6,6 +6,8 @@ import { formatDayIST } from "../lib/ist-time.js";
 import { persistRunStats, summarizeRun, type RunStatsTarget } from "../lib/tool-stats.js";
 import { createLogger } from "../logger.js";
 import { userIdFilter } from "./userIdFilter.js";
+import { rawScope } from "../acl/raw-scope.js";
+import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
 
 const log = createLogger("agent-run");
 
@@ -92,6 +94,8 @@ const TOOL_INVOCATION_FLUSH_MS = Number(process.env["TOOL_INVOCATION_FLUSH_MS"] 
 
 interface PendingToolInvocations {
   entries: Map<string, Record<string, unknown>>;
+  /** Who sent them (the run, on its progress callback): the flush writes as them, also at shutdown. */
+  principal: Principal | undefined;
   waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }>;
   timer: NodeJS.Timeout | null;
 }
@@ -140,17 +144,18 @@ async function writePendingToolInvocations(sessionId: string): Promise<void> {
   pendingToolInvocations.delete(sessionId);
   if (pending.timer) clearTimeout(pending.timer);
   const batch = [...pending.entries.values()];
-  try {
-    await withSessionWriteLock(sessionId, async (tx) => {
-      const run = await tx.agentRun.findUnique({ where: { sessionId }, select: { toolInvocations: true } });
-      const existing = Array.isArray(run?.toolInvocations)
-        ? (run!.toolInvocations as Array<Record<string, unknown>>)
-        : [];
-      await tx.agentRun.update({
-        where: { sessionId },
-        data: { toolInvocations: mergeToolInvocations(existing, batch) as Prisma.InputJsonValue },
-      });
+  const write = () => withSessionWriteLock(sessionId, async (tx) => {
+    const run = await tx.agentRun.findUnique({ where: { sessionId }, select: { toolInvocations: true } });
+    const existing = Array.isArray(run?.toolInvocations)
+      ? (run!.toolInvocations as Array<Record<string, unknown>>)
+      : [];
+    await tx.agentRun.update({
+      where: { sessionId },
+      data: { toolInvocations: mergeToolInvocations(existing, batch) as Prisma.InputJsonValue },
     });
+  });
+  try {
+    await (pending.principal ? runAs(pending.principal, write) : write());
     for (const waiter of pending.waiters) waiter.resolve();
   } catch (err) {
     log.warn(
@@ -177,7 +182,7 @@ function enqueueToolInvocation(sessionId: string, invocation: unknown): Promise<
   const inv = stripNulDeep(invocation) as Record<string, unknown>;
   let pending = pendingToolInvocations.get(sessionId);
   if (!pending) {
-    pending = { entries: new Map(), waiters: [], timer: null };
+    pending = { entries: new Map(), principal: currentPrincipal(), waiters: [], timer: null };
     pendingToolInvocations.set(sessionId, pending);
   }
   const key = invocationKey(inv);
@@ -1561,6 +1566,7 @@ export const agentRunRepository = {
         COALESCE(SUM("tokensCacheRead"), 0) + COALESCE(SUM("tokensCacheWrite"), 0) AS total_tokens_cached
       FROM agent_runs
       WHERE "orgId" = ${orgId}
+        AND ${rawScope("AgentRun")}
         AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
     `;
@@ -1604,6 +1610,7 @@ export const agentRunRepository = {
         COALESCE(SUM("tokensOut"), 0)     AS total_tokens_out
       FROM agent_runs
       WHERE "orgId" = ${orgId}
+        AND ${rawScope("AgentRun")}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "agentSlug"
       ORDER BY total_runs DESC
@@ -1635,7 +1642,8 @@ export const agentRunRepository = {
         COUNT(DISTINCT "agentSlug")           AS unique_agents,
         COALESCE(SUM(COALESCE("tokensIn", 0) + COALESCE("tokensOut", 0)), 0) AS total_tokens
       FROM agent_runs
-      ${cutoff ? Prisma.sql`WHERE "startedAt" >= ${cutoff}` : Prisma.empty}
+      WHERE ${rawScope("AgentRun")}
+      ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
       ORDER BY run_count DESC
       LIMIT ${limit}
@@ -1668,7 +1676,7 @@ export const agentRunRepository = {
     const rows = await prisma.$queryRaw<Row[]>`
       WITH bounds AS (
         SELECT
-          COALESCE(${startTs}::timestamptz, (SELECT MIN("startedAt") FROM agent_runs)) AS start_ts,
+          COALESCE(${startTs}::timestamptz, (SELECT MIN("startedAt") FROM agent_runs WHERE ${rawScope("AgentRun")})) AS start_ts,
           COALESCE(${endTs}::timestamptz, NOW()) AS end_ts
       ),
       bucket_range AS (
@@ -1685,7 +1693,8 @@ export const agentRunRepository = {
           COUNT(*) FILTER (WHERE status = 'completed')::bigint AS completed,
           COUNT(*) FILTER (WHERE status = 'failed')::bigint AS failed
         FROM agent_runs
-        WHERE "startedAt" >= (SELECT start_ts FROM bounds)
+        WHERE ${rawScope("AgentRun")}
+          AND "startedAt" >= (SELECT start_ts FROM bounds)
           AND "startedAt" <  (SELECT end_ts FROM bounds) + INTERVAL '1 day'
         GROUP BY 1
       )
@@ -1712,7 +1721,8 @@ export const agentRunRepository = {
     const rows = await prisma.$queryRaw<Row[]>`
       SELECT "triggerSource" AS trigger_source, COUNT(*) AS count
       FROM agent_runs
-      ${cutoff ? Prisma.sql`WHERE "startedAt" >= ${cutoff}` : Prisma.empty}
+      WHERE ${rawScope("AgentRun")}
+      ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "triggerSource"
       ORDER BY count DESC
     `;
@@ -1743,6 +1753,7 @@ export const agentRunRepository = {
         COALESCE(SUM("tokensOut"), 0)                        AS total_tokens_out
       FROM agent_runs
       WHERE "userId" = ${userId}
+        AND ${rawScope("AgentRun")}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
     `;
     const r = rows[0]!;
@@ -1784,6 +1795,7 @@ export const agentRunRepository = {
         MAX("startedAt")                  AS last_run_at
       FROM agent_runs
       WHERE "userId" = ${userId}
+        AND ${rawScope("AgentRun")}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "agentSlug"
       ORDER BY total_runs DESC
@@ -1809,7 +1821,7 @@ export const agentRunRepository = {
     const rows = await prisma.$queryRaw<Row[]>`
       WITH bounds AS (
         SELECT
-          COALESCE(${startTs}::timestamptz, (SELECT MIN("startedAt") FROM agent_runs WHERE "userId" = ${userId})) AS start_ts,
+          COALESCE(${startTs}::timestamptz, (SELECT MIN("startedAt") FROM agent_runs WHERE "userId" = ${userId} AND ${rawScope("AgentRun")})) AS start_ts,
           COALESCE(${endTs}::timestamptz, NOW()) AS end_ts
       ),
       bucket_range AS (
@@ -1827,6 +1839,7 @@ export const agentRunRepository = {
           COUNT(*) FILTER (WHERE status = 'failed')::bigint AS failed
         FROM agent_runs
         WHERE "userId" = ${userId}
+          AND ${rawScope("AgentRun")}
           AND "startedAt" >= (SELECT start_ts FROM bounds)
           AND "startedAt" <  (SELECT end_ts FROM bounds) + INTERVAL '1 day'
         GROUP BY 1
@@ -1855,6 +1868,7 @@ export const agentRunRepository = {
       SELECT "triggerSource" AS trigger_source, COUNT(*) AS count
       FROM agent_runs
       WHERE "userId" = ${userId}
+        AND ${rawScope("AgentRun")}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "triggerSource"
       ORDER BY count DESC
@@ -1901,6 +1915,7 @@ export const agentRunRepository = {
         COALESCE(SUM("tokensOut"), 0)         AS total_tokens_out
       FROM agent_runs
       WHERE "orgId" = ${orgId}
+        AND ${rawScope("AgentRun")}
         AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
@@ -1939,6 +1954,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "userId" = ANY(${topUserIds}::text[])
         AND "orgId" = ${orgId}
+        AND ${rawScope("AgentRun")}
         AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId", "agentSlug"
@@ -2020,6 +2036,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "projectId" IS NOT NULL
         AND "orgId" = ${orgId}
+        AND ${rawScope("AgentRun")}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "projectId"
       ORDER BY run_count DESC
@@ -2063,6 +2080,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "projectId" = ${projectId}
         AND "orgId" = ${orgId}
+        AND ${rawScope("AgentRun")}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "agentSlug"
       ORDER BY total_runs DESC
@@ -2099,6 +2117,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "projectId" = ${projectId}
         AND "orgId" = ${orgId}
+        AND ${rawScope("AgentRun")}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
       ORDER BY run_count DESC
@@ -2140,6 +2159,7 @@ export const agentRunRepository = {
         FROM agent_runs
         WHERE "projectId" = ${projectId}
           AND "orgId" = ${orgId}
+          AND ${rawScope("AgentRun")}
           AND "userId" = ANY(${userIds}::text[])
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
         GROUP BY "userId", "agentSlug"
@@ -2207,6 +2227,7 @@ export const agentRunRepository = {
         FROM agent_runs
         WHERE "projectId" = ${projectId}
           AND "orgId" = ${orgId}
+          AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
       JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId},
@@ -2247,6 +2268,7 @@ export const agentRunRepository = {
         FROM agent_runs
         WHERE "projectId" = ${projectId}
           AND "orgId" = ${orgId}
+          AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
       JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId}

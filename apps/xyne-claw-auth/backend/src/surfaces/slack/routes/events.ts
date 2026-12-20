@@ -8,6 +8,9 @@ import type { Prisma } from "@prisma/client";
 import { errMsg } from "../../../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../../../db.js";
+import { guard } from "../../../acl/guard.js";
+import { runAs } from "../../../acl/principal.js";
+import { servicePrincipal } from "../../../acl/identity.js";
 import { createLogger } from "../../../logger.js";
 import { getSurfaceAdapter } from "../../../lib/surface-adapter.js";
 import {
@@ -148,7 +151,8 @@ async function processBoundSlackEvent(input: {
  * Slack's ":"-separated ids and "."-form timestamps must be flattened.
  */
 
-router.post("/events", async (req: Request, res: Response) => {
+// Slack signs every event (checked below with the agent's or the team's signing secret).
+router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Response) => {
   let claimedEventKey: string | null = null;
   try {
     const payload = objectPayload(req.body);
@@ -259,13 +263,14 @@ router.post("/events", async (req: Request, res: Response) => {
     if (surfaceAgent && (event.eventType === "APP_MENTIONED" || event.eventType === "DIRECT_MESSAGE")) {
       // Slack's three-second deadline ends here. Identity auto-link, provider
       // resolution and run dispatch all happen after the response is committed.
-      void processBoundSlackEvent({
+      // A Slack-signed event: the run it starts acts as the Slack user's linked person (asPerson).
+      void runAs(servicePrincipal("slack-ingress"), () => processBoundSlackEvent({
         event,
         surfaceId: tenant.surface.id,
         orgId: tenant.connectedSurface.orgId,
         resolvedUserId: resolved.userId,
         surfaceAgent: surfaceAgent as BoundSlackSurfaceAgent,
-      }).catch(async (error) => {
+      })).catch(async (error) => {
         log.error("[surfaces-slack] asynchronous event dispatch failed", {
           eventId: event.eventId,
           error: errMsg(error),

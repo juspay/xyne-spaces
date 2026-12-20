@@ -21,6 +21,7 @@ import { CONFIG } from "../config.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { ensureUserExists } from "../lib/users-jit.js";
 import { chatMessageRepository } from "../repositories/index.js";
+import { asPerson } from "../lib/act-as.js";
 import { setSession } from "../lib/session-context.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { renderWindow } from "./render.js";
@@ -87,8 +88,18 @@ export interface DispatchResult {
 /**
  * Fire the run. Returns the claw sessionId on success.
  * The caller owns idempotency (the AgentAwakeningRun row) and the watermark.
+ * Runs as the agent's own Spaces user, in the agent's org: the conversation and its rows are theirs.
  */
 export async function dispatchAwakening(
+  window: AwakeningWindow,
+  agent: AgentIdentityRow,
+  identity: AgentSpacesIdentity,
+  idempotencyKey: string,
+): Promise<DispatchResult> {
+  return asPerson(identity.spacesAppUserId, agent.orgId, () => dispatchAsAgent(window, agent, identity, idempotencyKey), { background: true });
+}
+
+async function dispatchAsAgent(
   window: AwakeningWindow,
   agent: AgentIdentityRow,
   identity: AgentSpacesIdentity,

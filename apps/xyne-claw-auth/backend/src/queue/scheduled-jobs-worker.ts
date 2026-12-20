@@ -23,6 +23,8 @@ import { notificationSurfaceInstructions } from "../surfaces/messaging/dispatch.
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
 import { JOB_APPROVAL_ENDED } from "../lib/start-run.js";
+import { runAs } from "../acl/principal.js";
+import { servicePrincipal, userPrincipal } from "../acl/identity.js";
 const log = createLogger("scheduled-jobs-worker");
 
 let worker: Worker<ScheduledJobData> | undefined;
@@ -30,14 +32,28 @@ let worker: Worker<ScheduledJobData> | undefined;
 const WRITE_SLOT_RETRY_MS = 30_000;
 
 async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<void> {
-  const { scheduledJobId, userId: jobUserId, agentSlug, channelId, conversationId } = job.data;
+  const { scheduledJobId, agentSlug } = job.data;
 
   log.info(`[scheduler] Firing job ${scheduledJobId} (agent: ${agentSlug})`);
 
+  // The scheduler reads only whose job this is (acl/models/agent-views.ts); the job then runs as
+  // its owner, the row's own user and org, never the queue payload's.
+  const owner = await runAs(servicePrincipal("scheduler"), () =>
+    prisma.scheduledJob.findUnique({ where: { id: scheduledJobId }, select: { userId: true, orgId: true } }));
+  if (!owner) {
+    log.info(`[scheduler] Job ${scheduledJobId} is missing, skipping`);
+    return;
+  }
   // Rows may predate canonicalization (keyed by the raw Spaces workspace id).
   // Normalize once: the dispatch payload, run/chat persistence, and the
   // session token the runtime mints all key on Claw's canonical id.
-  const userId = await resolveCanonicalUserIdOrSelf(jobUserId);
+  const userId = await resolveCanonicalUserIdOrSelf(owner.userId);
+  const principal = await userPrincipal(userId, owner.orgId, [owner.userId]);
+  await runAs(principal, () => fireJob(job, userId, token));
+}
+
+async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: string): Promise<void> {
+  const { scheduledJobId, agentSlug, channelId, conversationId } = job.data;
 
   // Verify the job is still active
   const row = await prisma.scheduledJob.findUnique({ where: { id: scheduledJobId } });

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   resolveAgentSpacesAuth: vi.fn(),
   shouldTwinRespond: vi.fn(),
   recordTwinSilence: vi.fn(),
+  userPrincipal: vi.fn(async (userId: string) => ({ kind: "user", userId, ids: [userId], orgId: "org-1" })),
   FAIL_CLOSED: {
     respond: false,
     confidence: 0,
@@ -21,6 +22,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../repositories/index.js", () => ({ userRepository: { findById: mocks.findById } }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({ resolveAgentSpacesAuth: mocks.resolveAgentSpacesAuth }));
+// Runs as the mentioned user.
+vi.mock("../acl/identity.js", () => ({ userPrincipal: mocks.userPrincipal }));
 vi.mock("./twinRespondGate.js", () => ({
   shouldTwinRespond: mocks.shouldTwinRespond,
   recordTwinSilence: mocks.recordTwinSilence,
@@ -29,6 +32,7 @@ vi.mock("./twinRespondGate.js", () => ({
 
 import type { Logger } from "../logger.js";
 import { findEligibleTwins, twinGateAllowsDispatch, type TwinMentionPayload } from "./twinMentionIntake.js";
+import { currentPrincipal, runAs } from "../acl/principal.js";
 
 const info = vi.fn();
 const log = { info } as unknown as Logger;
@@ -145,6 +149,16 @@ describe("findEligibleTwins", () => {
 });
 
 describe("twinGateAllowsDispatch", () => {
+  it("runs the gate as the mentioned user, not the webhook's sender", async () => {
+    const seen: unknown[] = [];
+    mocks.shouldTwinRespond.mockImplementationOnce(async () => {
+      seen.push(currentPrincipal());
+      return { respond: true, confidence: 1, reason: "", source: "llm" };
+    });
+    await runAs({ kind: "user", userId: "sender", ids: ["sender"], orgId: "org-1" }, () => twinGateAllowsDispatch("u1", PAYLOAD, log));
+    expect(seen).toEqual([expect.objectContaining({ userId: "u1" })]);
+  });
+
   it("returns true and logs proceeding when the gate says respond", async () => {
     mocks.shouldTwinRespond.mockResolvedValue({ respond: true, confidence: 0.876, reason: "asked a question", source: "llm" });
 

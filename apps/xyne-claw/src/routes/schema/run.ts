@@ -170,6 +170,8 @@ export const internalRunPayloadSchema = z.looseObject({
   resumedFromHandoff: z.boolean().optional(),
   optimizations: z.unknown().optional(),
   memoryBankId: z.string().optional(),
+  // The org the run acts in; names the agent's memory bank when memoryBankId is absent.
+  orgId: z.string().optional(),
   senderName: z.string().optional(),
   channelName: z.string().optional(),
   mode: z.enum(["plan", "auto", "daily_brief"]).optional(),
@@ -178,10 +180,9 @@ export const internalRunPayloadSchema = z.looseObject({
   generateFollowUpSuggestions: z.boolean().optional(),
   agentHandoff: agentHandoff.optional(),
 
-  // Declared passengers: sent by claw-auth, never read by the runtime.
+  // Declared passenger: sent by claw-auth, never read by the runtime.
   // `__persistedByCaller` is consumed by claw-auth's own start-run.ts and only
   // rides along because the same object is forwarded verbatim.
-  orgId: z.string().optional(),
   __persistedByCaller: z.boolean().optional(),
 });
 

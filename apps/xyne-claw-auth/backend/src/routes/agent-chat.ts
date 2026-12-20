@@ -11,7 +11,7 @@ import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
-import { isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
+import { IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import {
@@ -103,6 +103,12 @@ import { resolveSdlcRepositoryForUser } from "../lib/sdlc-repository-context.js"
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { createLogger } from "../logger.js";
 import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
+import { guard } from "../acl/guard.js";
+import { addGrant, isPerson, isSelf, principalOf } from "../acl/principal.js";
+import * as agentAcl from "../acl/policies/agent.js";
+import * as conversation from "../acl/policies/conversation.js";
+import * as attachment from "../acl/policies/attachment.js";
+import * as session from "../acl/policies/session.js";
 const log = createLogger("agent-chat");
 
 const XYNE_CHAT_SURFACE_PRIMER = [
@@ -220,18 +226,14 @@ function extractSlideJsonByFilename(toolInvocations: unknown): Map<string, unkno
   return map;
 }
 
-/**
- * The chatting user: the verified requester (Spaces session, Spaces delegation
- * token, run token). Only claw-auth's own internal callers may name the user in
- * the body; any other service must send a user token.
- */
+/** The chatting person: the request's principal (a Spaces session or delegation token). */
 function chatUserId(req: Request): string | undefined {
-  const verified = getRequesterId(req);
-  if (verified) return verified;
-  if (callerService(req) !== "xyne-claw-auth") return undefined;
-  const bodyUserId = (req.body as { userId?: unknown } | undefined)?.userId;
-  return typeof bodyUserId === "string" && bodyUserId ? bodyUserId : undefined;
+  const p = principalOf(req);
+  return isPerson(p) ? p.userId : undefined;
 }
+
+/** A query `userId` may only name the caller. */
+const selfUserId = (p: Parameters<typeof isSelf>[0], id: string) => isSelf(p, id);
 
 const router = Router();
 const internalRouter = Router();
@@ -371,6 +373,7 @@ import { z } from "zod";
 import { browserRunFromRequest, DeviceSignature, TransitKey, type BrowserRun } from "../lib/transit.js";
 import { citationTokensOf, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
 import { encryptionTransferToken, runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
+import { inRootContext } from "../lib/root-context.js";
 
 interface PersistedAttachment {
   id: string;
@@ -438,8 +441,15 @@ type ChatBusEvent =
     };
 
 let _chatSubscriberReady = false;
+// Created in the root context (lib/root-context.ts): the connection serves every stream on the pod.
+// Its handler only writes to a stream's response and settles its promise, which resumes in the
+// stream's own request.
 function ensureChatEventsSubscriber(): void {
   if (_chatSubscriberReady) return;
+  inRootContext(openChatEventsSubscriber);
+}
+
+function openChatEventsSubscriber(): void {
   _chatSubscriberReady = true;
   const sub = redisService.getConnection().duplicate();
   sub.subscribe(CHAT_EVENTS_CHANNEL).catch((err) => {
@@ -634,6 +644,7 @@ async function persistAssistantResult(args: {
           data: {
             chatMessageId: finalAssistantMsg.id,
             uploaderUserId: args.userId,
+            orgId: args.orgId,
             url: destPath,
             originalFilename: att.fileName,
             mimeType: att.mimeType,
@@ -769,6 +780,7 @@ const uploadMiddleware = multer({
 // POST /agents/:slug/chat/attachments/upload — upload files to GCS, return IDs
 router.post(
   "/:slug/chat/attachments/upload",
+  guard({ who: ["user"], params: { slug: agentAcl.see } }),
   uploadMiddleware.fields([
     { name: "files", maxCount: 10 },
     { name: "thumbnails", maxCount: 10 },
@@ -824,18 +836,14 @@ router.post(
 );
 
 // GET /agents/attachments/:id/download — stream the full file
-router.get("/attachments/:id/download", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment scope).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
-
-    // uploaderUserId may hold either verified representation of the caller —
-    // legacy rows predate canonicalization, so compare against both.
-    // Only the uploader: no admin reads another person's attachment.
-    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     res.setHeader("Content-Type", att.mimeType);
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
@@ -868,16 +876,14 @@ router.get("/attachments/:id/download", async (req: Request<{ id: string }>, res
 });
 
 // GET /agents/attachments/:id/slide-json — slide JSON for the PPT viewer
-router.get("/attachments/:id/slide-json", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/slide-json", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment scope).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
-
-    // Only the uploader: no admin reads another person's attachment.
-    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     const metadata = (att as unknown as { metadata?: Record<string, unknown> | null }).metadata;
     const slideJson = metadata && typeof metadata === "object" ? metadata["slideJson"] : undefined;
@@ -893,16 +899,14 @@ router.get("/attachments/:id/slide-json", async (req: Request<{ id: string }>, r
 });
 
 // GET /agents/attachments/:id/thumbnail — serve thumbnail if present
-router.get("/attachments/:id/thumbnail", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment scope).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
-
-    // Only the uploader: no admin reads another person's attachment.
-    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     if (!att.thumbnailUrl) { res.status(404).json({ success: false, error: "No thumbnail" }); return; }
 
@@ -918,16 +922,14 @@ router.get("/attachments/:id/thumbnail", async (req: Request<{ id: string }>, re
 });
 
 // GET /agents/attachments/:id/stream — range-aware streaming for video/audio
-router.get("/attachments/:id/stream", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attachment.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment scope).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
-
-    // Only the uploader: no admin reads another person's attachment.
-    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     const total = att.size;
     const range = req.headers["range"];
@@ -970,7 +972,7 @@ router.get("/attachments/:id/stream", async (req: Request<{ id: string }>, res: 
 });
 
 // GET /agents/:slug/context/search — typeahead for attach-context picker
-router.get("/:slug/context/search", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.get("/:slug/context/search", guard({ who: ["user"], params: { slug: agentAcl.see } }), async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -1102,7 +1104,7 @@ async function resolveHarnessModelEntries(
   return entries;
 }
 
-router.get("/:slug/litellm-models", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.get("/:slug/litellm-models", guard({ who: ["user"], params: { slug: agentAcl.see } }), async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -1186,7 +1188,15 @@ function evalRunSwitches(req: Request, optimizations: unknown): { optimizations?
   return typeof optimizations === "string" && /^[a-z0-9_,+\-]{1,400}$/i.test(optimizations) ? { optimizations } : {};
 }
 
-router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response) => {
+// The conversation must be the caller's to write (claimed on first write); a design artifact must be their upload.
+router.post(
+  "/:slug/chat",
+  guard({
+    who: ["user"],
+    params: { slug: agentAcl.invoke },
+    body: { conversationId: conversation.write, designArtifactAttachmentId: attachment.own },
+  }),
+  async (req: Request<{ slug: string }>, res: Response) => {
   // Visible to the outer catch. A turn that throws after these are set owns a
   // placeholder and a run row that must both be driven to a terminal state —
   // otherwise the assistant row sits at "running" forever and the run row (if it
@@ -1343,14 +1353,13 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
-    // Invocation whitelist — dashboard chat surface. Same rule as every other
-    // entry point; refused like a disabled/absent agent.
-    if (!isAgentInvocableBy(agent.config as Record<string, unknown> | null, userId)) {
-      log.warn(`[agent-chat/chat] invocation denied (not whitelisted) slug=${slug} userId=${userId}`);
-      res.status(403).json({ success: false, error: `agent "${slug}" is restricted — you don't have access to it` });
+    // The invocation whitelist is checked by the guard (agent.invoke, all of the caller's ids).
+    const conversationId = existingConvId ?? `chat-${randomUUID()}`;
+    // A minted id is claimed now, so no one else can write into it later.
+    if (!existingConvId && !(await conversation.write(principalOf(req)!, conversationId))) {
+      res.status(404).json({ success: false, error: "Not found" });
       return;
     }
-    const conversationId = existingConvId ?? `chat-${randomUUID()}`;
 
     const sdlcResolution = await resolveSdlcRepositoryForUser(userId, researchContext, conversationId, extractSpacesWorkspaceId(req), { cookie: req.headers.cookie });
     if (!sdlcResolution.ok) {
@@ -1413,7 +1422,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     //     endpoint can pair runs ↔ assistant messages once branching produces
     //     multiple siblings under the same user parent).
     const existingMessageRows = existingConvId
-      ? await chatMessageRepository.findByConversation(conversationId)
+      ? await chatMessageRepository.forConversation(conversationId)
       : [];
     const existingMessages = existingMessageRows.map((m) => ({
       id: m.id,
@@ -2233,7 +2242,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
 });
 
 // POST /agents/:slug/chat/cancel — cancel an in-flight chat run
-router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.post("/:slug/chat/cancel", guard({ who: ["user"], params: { slug: agentAcl.see } }), async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = chatUserId(req);
     if (!userId) {
@@ -2302,7 +2311,7 @@ router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Re
 // path and returns its parent-user content + id so the client can post a
 // follow-up to POST /:slug/chat with isRegenerate=true to spawn a sibling
 // assistant under the same user message.
-router.post("/:slug/chat/:convId/regenerate", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.post("/:slug/chat/:convId/regenerate", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const { slug, convId } = req.params;
     const userId = getRequesterId(req);
@@ -2364,7 +2373,8 @@ async function ownStream(req: Request<{ slug: string; convId: string }>, res: Re
 }
 
 // POST /agents/:slug/chat/:convId/progress — tool progress from xyne-claw (internal; the run's own token)
-internalRouter.post("/:slug/chat/:convId/progress", requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+// The conversation is checked against the run's bound stream (ownStream).
+internalRouter.post("/:slug/chat/:convId/progress", requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: session.own }, required: ["sessionId"] }), revealProgressBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   const callbackId = req.query["callbackId"] as string | undefined;
   // Only the stream bound to the run its token names, in that run's conversation
   // (lib/callback-binding.ts); the agent may be a callee's, so not checked.
@@ -2531,7 +2541,8 @@ internalRouter.post("/:slug/chat/:convId/progress", requireResultToken((req) => 
 });
 
 // POST /agents/:slug/chat/:convId/callback — final result from xyne-claw (internal; the run's own token)
-internalRouter.post("/:slug/chat/:convId/callback", requireResultToken((req) => req.body?.sessionId), revealAnswerBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+// The conversation and agent are checked against the run's bound stream (ownStream).
+internalRouter.post("/:slug/chat/:convId/callback", requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: session.own }, required: ["sessionId"] }), revealAnswerBody, async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   const callbackId = req.query["callbackId"] as string | undefined;
   const { result: rawResult, status, error, pendingActions, pendingResponses, sessionId, toolsUsed, toolInvocations, attachments, llmCitations, provider, model, fastMode } = req.body as {
     result?: string;
@@ -2894,7 +2905,7 @@ internalRouter.post("/:slug/chat/:convId/callback", requireResultToken((req) => 
 // history like any other turn. No run: the agent's session never sees them, and
 // the rows are chained after the reply the user is on (`parentId`, else the
 // latest), so the next turn continues that path and resumes the same session.
-router.post("/:slug/chat/:convId/notes", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.post("/:slug/chat/:convId/notes", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.write } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -2921,7 +2932,7 @@ router.post("/:slug/chat/:convId/notes", async (req: Request<{ slug: string; con
       return;
     }
 
-    const existing = await chatMessageRepository.findByConversation(convId);
+    const existing = await chatMessageRepository.forConversation(convId);
     const aliases = new Set(getRequesterAliases(req));
     if (existing.length > 0 && !existing.some((m) => aliases.has(m.userId))) {
       res.status(404).json({ success: false, error: "Conversation not found" });
@@ -2958,7 +2969,8 @@ router.post("/:slug/chat/:convId/notes", async (req: Request<{ slug: string; con
 // GET /agents/:slug/chat/stream-keys/:runId — the run key of the requester's own transit run,
 // wrapped for their browser keys by the data plane. By run id: each `ENC:s1` delta names its
 // run, and a retried run has a new one.
-router.get("/:slug/chat/stream-keys/:runId", async (req: Request<{ slug: string; runId: string }>, res: Response) => {
+// runId: the requester's own transit run (streamKeysForRun filters by their ids).
+router.get("/:slug/chat/stream-keys/:runId", guard({ who: ["user"], params: { slug: agentAcl.see } }), async (req: Request<{ slug: string; runId: string }>, res: Response) => {
   if (!chatUserId(req)) {
     res.status(401).json({ success: false, error: "Authentication required" });
     return;
@@ -2985,7 +2997,7 @@ const OpenBody = z.object({
 // POST /agents/:slug/chat/:convId/open { refs, key, deviceSignature? } — history for one browser
 // key: the conversation's references, opened at the data plane and sealed to that key, with the
 // user's device signature over them. Only for a conversation the requester has messages in.
-router.post("/:slug/chat/:convId/open", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.post("/:slug/chat/:convId/open", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = chatUserId(req);
     if (!userId) {
@@ -3029,7 +3041,17 @@ router.post("/:slug/chat/:convId/open", async (req: Request<{ slug: string; conv
 
 // POST /agents/:slug/chat/:convId/fork — copy a finished conversation into a
 // NEW conversation owned by the requesting user.
-router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+// Both conversations must be the caller's to write: the source (their own rows are copied) and
+// the target (claimed by this fork, or already theirs).
+router.post(
+  "/:slug/chat/:convId/fork",
+  guard({
+    who: ["user"],
+    params: { slug: agentAcl.see, convId: conversation.write },
+    body: { targetConversationId: conversation.write },
+    required: ["targetConversationId"],
+  }),
+  async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -3076,6 +3098,10 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
     // seal under the new conversation. The transfer token lets the clone re-seal the session
     // and copy the references its history points at. Same user: the requester's own messages.
     const forkAgent = await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId);
+    if (!forkAgent) {
+      res.status(404).json({ success: false, error: "Agent not found" });
+      return;
+    }
     const forkUserId = await resolveCanonicalUserIdOrSelf(userId);
     const transferToken = forkAgent?.orgId
       ? encryptionTransferToken(forkAgent.orgId, { userId: forkUserId, agentId: forkAgent.id }, convId, targetConversationId)
@@ -3129,7 +3155,7 @@ router.post("/:slug/chat/:convId/fork", async (req: Request<{ slug: string; conv
 });
 
 // GET /agents/:slug/chat/:convId/messages — get conversation history
-router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.get("/:slug/chat/:convId/messages", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     // Get userId from request (x-user-id header for API calls, session for web)
     const userId = getRequesterId(req);
@@ -3149,7 +3175,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
     // Spaces thread id — that is where the twin rows above live.
     const conversationScope = req.query["scope"] === "conversation" && isDirectChatConversation(req.params.convId);
     const allMessages = conversationScope
-      ? await chatMessageRepository.findByConversation(req.params.convId)
+      ? await chatMessageRepository.forConversation(req.params.convId)
       : await chatMessageRepository.findByConversationAndAgent(req.params.convId, req.params.slug);
 
     // Per-user ACL. Sessions are now keyed by conversation+agent and SHARED
@@ -3341,7 +3367,7 @@ router.get("/:slug/chat/:convId/messages", async (req: Request<{ slug: string; c
  * recovery first (so the watchdog can't resurrect it), then the runtime's
  * per-session cancel. Ownership: the AgentRun row must belong to the caller.
  */
-router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
+router.post("/:slug/chat/cancel", guard({ who: ["user"], params: { slug: agentAcl.see } }), async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
   try {
     const userId = chatUserId(req);
     const sessionId = typeof (req.body as { sessionId?: unknown }).sessionId === "string"
@@ -3371,7 +3397,7 @@ router.post("/:slug/chat/cancel", async (req: Request<{ slug: string }>, res: Re
   }
 });
 
-router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.get("/:slug/chat/:convId/live", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   if (!CONFIG.liveToolCallsEnabled) {
     res.status(404).json({ success: false, error: "Live streaming disabled" });
     return;
@@ -3411,7 +3437,7 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
   // 1) Snapshot from Postgres so a mid-run joiner sees tool calls already made.
   try {
     const messages = conversationScope
-      ? await chatMessageRepository.findByConversation(convId)
+      ? await chatMessageRepository.forConversation(convId)
       : await chatMessageRepository.findByConversationAndAgent(convId, slug);
     const visible = messages.filter((m) => liveUserAliases.includes(m.userId));
     const agentRuns = await agentRunRepository.listByUser(liveUserAliases, { conversationId: convId });
@@ -3552,7 +3578,7 @@ router.get("/:slug/chat/:convId/live", async (req: Request<{ slug: string; convI
 });
 
 // GET /agents/:slug/chat/:convId/debug — read filesystem-backed debugger artifacts
-router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.get("/:slug/chat/:convId/debug", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) {
@@ -3580,8 +3606,15 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
     // Someone else's chat opened via edit access on ONE agent stays scoped to
     // that agent: that access does not extend to the other agents' turns.
     // No admin path: an admin sees other users' turns here only as an editor.
+    // An editor of this agent reads the conversation's turns and runs with it (not other agents'):
+    // grants for this request, since the ChatMessage and AgentRun scopes are otherwise the requester's own.
+    const debugPrincipal = principalOf(req);
+    if (isPerson(debugPrincipal) && (await agentAcl.edit(debugPrincipal, req.params.slug))) {
+      addGrant("ChatMessage", { conversationId: req.params.convId, agentSlug: req.params.slug, orgId: debugPrincipal.orgId }, { read: true });
+      addGrant("AgentRun", { conversationId: req.params.convId, agentSlug: req.params.slug, orgId: debugPrincipal.orgId }, { read: true });
+    }
     const directChatRows = isDirectChatConversation(req.params.convId)
-      ? await chatMessageRepository.findByConversation(req.params.convId)
+      ? await chatMessageRepository.forConversation(req.params.convId)
       : [];
     const spanAgents = directChatRows.length > 0 && directChatRows.some((m) => m.userId === requesterId);
     const convMessages = spanAgents
@@ -3952,7 +3985,9 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
 // so a delete on another user's conversation is a no-op (count: 0). We still
 // return 200 OK in that case so the client doesn't leak information about
 // other users' conversations.
-router.delete("/:slug/chat/:convId", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+// read, not write: a delete removes only the caller's own rows (the ChatMessage scope), and a
+// person who left a Spaces thread may still delete what they wrote in it.
+router.delete("/:slug/chat/:convId", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.read } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     // For destructive operations always use the authenticated identity — never
     // accept a caller-supplied userId override (unlike read routes that follow
@@ -3981,7 +4016,7 @@ router.delete("/:slug/chat/:convId", async (req: Request<{ slug: string; convId:
   }
 });
 
-router.patch("/:slug/chat/:convId", async (req: Request<{ slug: string; convId: string }>, res: Response) => {
+router.patch("/:slug/chat/:convId", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.write } }), async (req: Request<{ slug: string; convId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -4017,7 +4052,7 @@ router.patch("/:slug/chat/:convId", async (req: Request<{ slug: string; convId: 
     // agent's meta row so every agent's list shows the same name.
     const directChat = isDirectChatConversation(req.params.convId);
     const messages = directChat
-      ? await chatMessageRepository.findByConversation(req.params.convId)
+      ? await chatMessageRepository.forConversation(req.params.convId)
       : await chatMessageRepository.findByConversationAndAgent(req.params.convId, req.params.slug);
     // Chat rows may be keyed under EITHER the canonical id or the raw Spaces id
     // (pre/post canonicalization), so match against the caller's alias set and
@@ -4137,17 +4172,12 @@ async function sendConversationList(
       res.status(401).json({ success: false, error: "Authentication required" });
       return;
     }
-    const requestedUserId = req.query["userId"] as string | undefined;
     // Own reads span ALL verified representations of this caller — the
     // canonical Claw id (x-user-id) AND the current workspace's raw Spaces id
     // (x-spaces-user-id) — because chat rows may be keyed under either. No
     // org-wide fan-out: the alias pair is already workspace-scoped by auth.
     const userIds = userAliases;
-    // No admin may target another user.
-    if (requestedUserId && !matchesAuthenticatedUserId(req, requestedUserId)) {
-      res.status(403).json({ success: false, error: "Cannot list another user's conversations" });
-      return;
-    }
+    // No admin may target another user: the guard admits only the caller's own ids.
 
     const rawCursor = opts.paged ? singleQueryParam(req, "cursor") : undefined;
     const cursor = rawCursor ? decodeCursor(rawCursor) : null;
@@ -4268,13 +4298,13 @@ async function sendConversationList(
 
 // GET /agent-chat/conversations — every agent's chats, newest first, in pages.
 // Query: agentSlug (filter), q (title search), limit (default 50), cursor.
-router.get("/conversations", async (req: Request, res: Response) => {
+router.get("/conversations", guard({ who: ["user"], query: { agentSlug: agentAcl.see, userId: selfUserId } }), async (req: Request, res: Response) => {
   await sendConversationList(req, res, { agentSlug: singleQueryParam(req, "agentSlug") ?? null, paged: true });
 });
 
 // GET /agent-chat/:slug/conversations — one agent's whole list, unpaged, kept
 // for clients that predate the route above.
-router.get("/:slug/conversations", async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/conversations", guard({ who: ["user"], params: { slug: agentAcl.see }, query: { userId: selfUserId } }), async (req: Request<{ slug: string }>, res: Response) => {
   await sendConversationList(req, res, { agentSlug: req.params.slug, paged: false });
 });
 
@@ -4296,7 +4326,7 @@ router.get("/:slug/conversations", async (req: Request<{ slug: string }>, res: R
  */
 const DEVICE_PROOF_REASON = /^(device-|signature-|delegation-)/;
 
-router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug: agentAcl.invoke }, body: { conversationId: conversation.read } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const callerUserId = chatUserId(req);
     if (!callerUserId) {

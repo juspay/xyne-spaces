@@ -1,13 +1,13 @@
 /** get_agent_metrics / find_metric_sessions. The real metrics-core scope builder and cache run; only the DB, Redis and analytics readers are faked. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-type Fns<A extends unknown[] = []> = A["length"] extends 13 ? A : Fns<[...A, ReturnType<typeof vi.fn>]>;
-const [agentFindUnique, agentFindMany, userFindUnique, onAdminList, fetchRunSummary, fetchAgentLeaderboard, fetchToolRollup, fetchToolStatsCoverage, fetchErrorClasses, fetchUnusedGrants, fetchLlmCalls, fetchMetricSessions, userIdAliasesFor] = Array.from({ length: 13 }, () => vi.fn()) as unknown as Fns;
+type Fns<A extends unknown[] = []> = A["length"] extends 14 ? A : Fns<[...A, ReturnType<typeof vi.fn>]>;
+const [agentFindUnique, agentFindMany, agentFindFirst, userFindUnique, onAdminList, fetchRunSummary, fetchAgentLeaderboard, fetchToolRollup, fetchToolStatsCoverage, fetchErrorClasses, fetchUnusedGrants, fetchLlmCalls, fetchMetricSessions, userIdAliasesFor] = Array.from({ length: 14 }, () => vi.fn()) as unknown as Fns;
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../../db.js", () => ({
   prisma: {
-    agent: { findUnique: agentFindUnique, findMany: agentFindMany },
+    agent: { findUnique: agentFindUnique, findMany: agentFindMany, findFirst: agentFindFirst },
     user: { findUnique: userFindUnique },
     agentRun: { findMany: vi.fn() },
   },
@@ -16,6 +16,7 @@ vi.mock("../../db.js", () => ({
 vi.mock("../../middleware/agent-acl.js", () => ({
   isAgentAdmin: async (userId: string, orgId: string) =>
     Boolean(await onAdminList(userId)) && (await userFindUnique({ where: { id: userId } }))?.orgId === orgId,
+  isOrgAdmin: async () => false,
   getOrgId: () => undefined,
   getRequesterId: () => undefined,
 }));
@@ -39,6 +40,7 @@ vi.mock("../../services/agent-index/index.js", () => ({ findAgents: vi.fn(), IND
 vi.mock("../../services/tool-index/index.js", () => ({ listTools: vi.fn(), searchTools: vi.fn() }));
 
 const m = await import("./agent-metrics.js");
+const { runAs } = await import("../../acl/principal.js");
 const { invalidateMetricsCache, snapDays } = await import("../../lib/metrics-core.js");
 const { decodeCursor } = await import("../../lib/metric-sessions.js");
 const { AGENT_INTROSPECT_TOOLS, handleAgentIntrospect } = await import("./agent-introspect.js");
@@ -89,8 +91,11 @@ const pageOf = (rows: SessionRow[], over = {}) => ({
 });
 const parse = (s: string) => JSON.parse(s) as Record<string, any>;
 const lastWindow = (fn: ReturnType<typeof vi.fn>): AnalyticsWindow => fn.mock.calls.at(-1)![0] as AnalyticsWindow;
-const metrics = async (args: Record<string, unknown> = {}) => parse(await m.handleGetAgentMetrics(args, ORG, ME));
-const sessions = async (args: Record<string, unknown>) => parse(await m.handleFindMetricSessions(args, ORG, ME));
+// The tools run under the calling run's principal (routes/mcp.ts): ME's run of another agent.
+const myRun = { kind: "run" as const, userId: ME, ids: [ME], orgId: ORG, sessionId: "sess_run", agentSlug: "orchestrator" };
+const asMyRun = <T>(fn: () => Promise<T>) => runAs(myRun, fn);
+const metrics = async (args: Record<string, unknown> = {}) => parse(await asMyRun(() => m.handleGetAgentMetrics(args, ORG, ME)));
+const sessions = async (args: Record<string, unknown>) => parse(await asMyRun(() => m.handleFindMetricSessions(args, ORG, ME)));
 const analyticsCalls = () =>
   [fetchRunSummary, fetchAgentLeaderboard, fetchToolRollup, fetchToolStatsCoverage, fetchErrorClasses, fetchUnusedGrants, fetchLlmCalls, fetchMetricSessions]
     .reduce((n, f) => n + f.mock.calls.length, 0);
@@ -102,6 +107,8 @@ beforeEach(async () => {
   userFindUnique.mockResolvedValue({ orgId: ORG });
   agentFindUnique.mockImplementation(async ({ where }: { where: { orgId_slug: { slug: string } } }) => (where.orgId_slug.slug === "xyne" ? { slug: "xyne" } : null));
   agentFindMany.mockResolvedValue([{ slug: "xyne" }, { slug: "orchestrator" }, { slug: "daily-brief" }]);
+  // Visible to ME (acl/policies/agent.ts see): "xyne" is global; "secret" is someone's private agent.
+  agentFindFirst.mockImplementation(async ({ where }: { where: { slug: string } }) => (where.slug === "xyne" ? { id: "a-xyne", config: null, ownerUserId: null } : null));
   fetchRunSummary.mockResolvedValue({ current: summary(), previous: summary({ runs: 4, completed: 4, successRate: 1, wall: pct(4) }) });
   fetchAgentLeaderboard.mockResolvedValue([]);
   fetchToolRollup.mockResolvedValue(rollup([toolRow("webfetch"), toolRow("spaces-search", { errors: 33, calls: 410 })]));
@@ -166,6 +173,21 @@ describe("scope", () => {
     expect(out["scope"]["level"]).toBe("own");
   });
 
+  it("a private agent the run may not see reads as missing, and suggestions come only from visible agents", async () => {
+    agentFindUnique.mockResolvedValue({ slug: "secret" });
+    const miss = await metrics({ agentSlug: "secret" });
+    expect(miss["error"]).toMatch(/No agent with slug "secret"/);
+    expect(agentFindUnique).not.toHaveBeenCalled();
+    const rosterWhere = agentFindMany.mock.calls.at(-1)![0].where;
+    expect(rosterWhere).toMatchObject({ orgId: ORG });
+    expect(JSON.stringify(rosterWhere.OR)).toContain('"scope":"global"');
+    expect(analyticsCalls()).toBe(0);
+    // No run principal in this org: no agent at all.
+    const outside = parse(await runAs({ ...myRun, orgId: "org_b" }, () => m.handleGetAgentMetrics({ agentSlug: "xyne" }, ORG, ME)));
+    expect(outside["error"]).toMatch(/No agent/);
+    expect(outside["didYouMean"]).toEqual([]);
+  });
+
   it("an unknown agent suggests slugs and runs no query; a known one narrows window and link", async () => {
     const miss = await metrics({ agentSlug: "xyn" });
     expect(miss["error"]).toMatch(/No agent with slug "xyn"/);
@@ -180,7 +202,7 @@ describe("scope", () => {
 describe("views", () => {
   it("tools: a 5,000-tool rollup still fits the output budget", async () => {
     fetchToolRollup.mockResolvedValue(rollup(Array.from({ length: 5_000 }, (_, i) => toolRow(`Some_Very_Long_Server_Name__tool_with_a_long_name_${i}`, { errors: 5_000 - i }))));
-    const raw = await m.handleGetAgentMetrics({ view: "tools", limit: 500 }, ORG, ME);
+    const raw = await asMyRun(() => m.handleGetAgentMetrics({ view: "tools", limit: 500 }, ORG, ME));
     const out = parse(raw);
     expect(out["data"]["rows"].length).toBeGreaterThan(0);
     expect(out["data"]["rows"].length).toBeLessThanOrEqual(25);
@@ -264,7 +286,7 @@ describe("find_metric_sessions", () => {
       sessionRow(2, { userId: "someone_else", triggerSource: "scheduled" }),
       sessionRow(3, { userId: "someone_else", restricted: true, task: null, sample: null }),
     ]));
-    const raw = await m.handleFindMetricSessions({ kind: "tool_errored", tool: "webfetch", agentSlug: "xyne", days: 30 }, ORG, ME);
+    const raw = await asMyRun(() => m.handleFindMetricSessions({ kind: "tool_errored", tool: "webfetch", agentSlug: "xyne", days: 30 }, ORG, ME));
     expect(raw).not.toMatch(/me@example\.com|Me Person|someone_else|user_me/);
     const out = parse(raw);
     expect(out["sessions"][0]).toMatchObject({ sessionId: "sess_0", byYou: true, task: "summarise the release notes", errorSample: "HTTP 429 from upstream", tool: { calls: 3, errors: 2, recovered: 1 }, durationS: 20 });
@@ -280,7 +302,7 @@ describe("find_metric_sessions", () => {
     const long = "word ".repeat(400);
     const rows = Array.from({ length: 25 }, (_, i) => sessionRow(i, { task: long, sample: long }));
     fetchMetricSessions.mockResolvedValue(pageOf(rows, { page: { limit: 25, nextCursor: "lib-cursor", hasMore: true } }));
-    const raw = await m.handleFindMetricSessions({ kind: "tool_errored", tool: "webfetch", limit: 25 }, ORG, ME);
+    const raw = await asMyRun(() => m.handleFindMetricSessions({ kind: "tool_errored", tool: "webfetch", limit: 25 }, ORG, ME));
     const out = parse(raw);
     const kept = out["sessions"].length;
     expect(Buffer.byteLength(raw)).toBeLessThan(m.OUTPUT_BUDGET_BYTES);

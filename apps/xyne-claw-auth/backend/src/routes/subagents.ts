@@ -17,7 +17,7 @@
 import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, notFound, HttpError } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
@@ -27,7 +27,11 @@ import {
   subagentShareRepository,
   userRepository,
 } from "../repositories/index.js";
-import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
+import { principalOf, isPerson } from "../acl/principal.js";
+import * as org from "../acl/policies/org.js";
+import * as subagent from "../acl/policies/subagent.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import {
   ValidationError,
@@ -142,23 +146,13 @@ function dbRowAsListItem(
 }
 
 
-// ── ACL helpers ──────────────────────────────────────────────────────────
-
-/**
- * Return true if `userId` may edit/delete/share-manage this subagent. Owner,
- * an agent admin of the subagent's org, or any EDITOR share row qualifies.
- */
-async function canEditSubagent(row: NonNullable<DbRow>, userId: string): Promise<boolean> {
-  if (row.createdByUserId === userId) return true;
-  if (await isAgentAdmin(userId, row.orgId)) return true;
-  const share = await subagentShareRepository.findBySubagentAndUser(row.id, userId);
-  return share?.role === "EDITOR";
-}
 
 // ── GET / — list all (builtins + customs) ────────────────────────────────
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
-  // Phase-2: org-scope custom subagents (built-ins are platform-wide below).
-  const customs = await subagentDefinitionRepository.listAll(getOrgId(req));
+router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
+  // Custom subagents of the person's org (built-ins are platform-wide below).
+  const p = principalOf(req);
+  if (!isPerson(p) || !p.orgId) throw badRequest("orgId is required");
+  const customs = await subagentDefinitionRepository.listAll(p.orgId);
   // Batch-load shares for every custom in one query so the list view can
   // show share badges without N round-trips.
   const sharesByDef = new Map<string, Awaited<ReturnType<typeof subagentShareRepository.listBySubagent>>>();
@@ -183,7 +177,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 // ── GET /fast/stats — fast subagent dashboard ─────────────────────────────
-router.get("/fast/stats", asyncHandler(async (req: Request, res: Response) => {
+router.get("/fast/stats", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   if (!getRequesterId(req)) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
@@ -223,26 +217,31 @@ router.get("/fast/stats", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 // ── POST /fast/drift/check — run the drift check now (admin) ─────────────
-router.post("/fast/drift/check", asyncHandler(async (req: Request, res: Response) => {
+router.post("/fast/drift/check", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
-  if (!(await isRequestAgentAdmin(req))) throw forbidden("Only agent admins can run the drift check");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
   ok(res, { created: await runDriftCheck(orgId) });
 }));
 
 // ── POST /fast/alerts/:id/ack ─────────────────────────────────────────────
-router.post("/fast/alerts/:id/ack", asyncHandler(async (req: Request, res: Response) => {
+router.post("/fast/alerts/:id/ack", guard({ who: ["user"], params: { id: subagent.alert } }), asyncHandler(async (req: Request, res: Response) => {
   if (!getRequesterId(req)) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
-  const { count } = await prisma.fastSubagentAlert.updateMany({ where: { id: String(req.params.id), ...(orgId ? { orgId } : { id: "__none__" }) }, data: { acknowledgedAt: new Date() } });
+  if (!orgId) throw notFound("alert not found");
+  const { count } = await prisma.fastSubagentAlert.updateMany({ where: { id: String(req.params.id), orgId }, data: { acknowledgedAt: new Date() } });
   if (count === 0) throw notFound("alert not found");
   ok(res);
 }));
 
 // ── GET /fast/reviews — confident xor answers waiting for a human verdict ─
-router.get("/fast/reviews", asyncHandler(async (req: Request, res: Response) => {
+// Review samples hold items from people's runs: a subagent's editors (or an agent admin) only.
+router.get("/fast/reviews", guard({
+  who: ["user"],
+  query: { subagent: subagent.reviewSubagent },
+  check: (p, req) => typeof req.query["subagent"] === "string" && req.query["subagent"] !== "" ? true : subagent.reviewAll(p),
+}), asyncHandler(async (req: Request, res: Response) => {
   if (!getRequesterId(req)) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
@@ -257,14 +256,15 @@ router.get("/fast/reviews", asyncHandler(async (req: Request, res: Response) => 
 }));
 
 // ── POST /fast/reviews/:id — mark a confident answer right or wrong ──────
-router.post("/fast/reviews/:id", asyncHandler(async (req: Request, res: Response) => {
+router.post("/fast/reviews/:id", guard({ who: ["user"], params: { id: subagent.review } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
   const verdict = (req.body as Record<string, unknown>)?.["verdict"];
   if (verdict !== "correct" && verdict !== "wrong") throw badRequest('verdict must be "correct" or "wrong"');
+  if (!orgId) throw notFound("review sample not found");
   const { count } = await prisma.xorReviewSample.updateMany({
-    where: { id: String(req.params.id), ...(orgId ? { orgId } : { id: "__none__" }) },
+    where: { id: String(req.params.id), orgId },
     data: { verdict, reviewedBy: requesterId, reviewedAt: new Date() },
   });
   if (count === 0) throw notFound("review sample not found");
@@ -272,7 +272,7 @@ router.post("/fast/reviews/:id", asyncHandler(async (req: Request, res: Response
 }));
 
 // ── GET /templates — cloneable fast subagent templates ───────────────────
-router.get("/templates", asyncHandler(async (_req: Request, res: Response) => {
+router.get("/templates", guard({ who: ["user"], check: org.member }), asyncHandler(async (_req: Request, res: Response) => {
   const items = await Promise.all(
     SUBAGENT_TEMPLATES.map(async (t) => ({
       id: t.id,
@@ -291,7 +291,7 @@ router.get("/templates", asyncHandler(async (_req: Request, res: Response) => {
 }));
 
 // ── POST /templates/:id/clone — create a subagent from a template ────────
-router.post("/templates/:id/clone", asyncHandler(async (req: Request, res: Response) => {
+router.post("/templates/:id/clone", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
@@ -335,7 +335,7 @@ async function freeName(base: string, orgId: string): Promise<string> {
 }
 
 // ── GET /:name — single subagent ─────────────────────────────────────────
-router.get("/:name", asyncHandler(async (req: Request, res: Response) => {
+router.get("/:name", guard({ who: ["user"], params: { name: subagent.see } }), asyncHandler(async (req: Request, res: Response) => {
   const name = typeof req.params.name === "string" ? req.params.name : "";
   if (!name) throw badRequest("name is required");
 
@@ -359,7 +359,7 @@ router.get("/:name", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 // ── POST / — create (any authenticated user) ─────────────────────────────
-router.post("/", asyncHandler(async (req: Request, res: Response) => {
+router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized("x-user-id header is required");
@@ -429,10 +429,9 @@ function parseVariants(raw: unknown): Record<string, string[]> | undefined {
 }
 
 // ── POST /checks/eval-all — score every subagent's checks on new models (admin) ─
-router.post("/checks/eval-all", asyncHandler(async (req: Request, res: Response) => {
+router.post("/checks/eval-all", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
-  if (!(await isRequestAgentAdmin(req))) throw forbidden("Only agent admins can run evals across all subagents");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
   const compare = parseModels((req.body as Record<string, unknown>)?.["compare"], 1)!;
@@ -465,13 +464,12 @@ router.post("/checks/eval-all", asyncHandler(async (req: Request, res: Response)
 }));
 
 // ── POST /:name/checks/eval — score this subagent's checks on its samples ───
-router.post("/:name/checks/eval", asyncHandler(async (req: Request, res: Response) => {
+router.post("/:name/checks/eval", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
   const name = typeof req.params.name === "string" ? req.params.name : "";
   const existing = await subagentDefinitionRepository.findByName(name, getOrgId(req));
   if (!existing) throw notFound("subagent not found");
-  if (!(await canEditSubagent(existing, requesterId))) throw forbidden("Only the owner, contributors, or admins can run this subagent's evals");
   const body = (req.body ?? {}) as Record<string, unknown>;
   const checks = storedChecks(existing.checks);
   const samples = storedSamples(existing.samples);
@@ -487,7 +485,7 @@ router.post("/:name/checks/eval", asyncHandler(async (req: Request, res: Respons
 }));
 
 // ── POST /checks/try — run one xor decision on a pasted sample ──────────
-router.post("/checks/try", asyncHandler(async (req: Request, res: Response) => {
+router.post("/checks/try", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   if (!getRequesterId(req)) throw unauthorized("x-user-id header is required");
   const body = (req.body ?? {}) as { checks?: unknown; text?: unknown; image?: unknown; context?: unknown };
   const v = validateDecideQuestions(body.checks);
@@ -505,7 +503,7 @@ router.post("/checks/try", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 // ── PUT /:name — update (owner OR admin OR EDITOR share) ─────────────────
-router.put("/:name", asyncHandler(async (req: Request, res: Response) => {
+router.put("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized("x-user-id header is required");
@@ -522,9 +520,6 @@ router.put("/:name", asyncHandler(async (req: Request, res: Response) => {
     throw notFound("subagent not found");
   }
 
-  if (!(await canEditSubagent(existing, requesterId))) {
-    throw forbidden("Only the owner, contributors, or admins can update this subagent");
-  }
 
   const incomingName = (req.body as Record<string, unknown>)?.["name"];
   if (typeof incomingName === "string" && incomingName !== name) {
@@ -580,7 +575,7 @@ router.put("/:name", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 // ── DELETE /:name — soft-delete (owner OR admin OR EDITOR share) ─────────
-router.delete("/:name", asyncHandler(async (req: Request, res: Response) => {
+router.delete("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized("x-user-id header is required");
@@ -595,15 +590,12 @@ router.delete("/:name", asyncHandler(async (req: Request, res: Response) => {
     log.warn(`[subagents/delete] subagent org-scoped miss name=${name} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
     throw notFound("subagent not found");
   }
-  if (!(await canEditSubagent(existing, requesterId))) {
-    throw forbidden("Only the owner, contributors, or admins can disable this subagent");
-  }
   await subagentDefinitionRepository.disable(name, existing.orgId);
   ok(res);
 }));
 
 // ── POST /:name/enable — undo soft-delete (owner OR admin OR EDITOR share) ──
-router.post("/:name/enable", asyncHandler(async (req: Request, res: Response) => {
+router.post("/:name/enable", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized("x-user-id header is required");
@@ -618,9 +610,6 @@ router.post("/:name/enable", asyncHandler(async (req: Request, res: Response) =>
     log.warn(`[subagents/restore] subagent org-scoped miss name=${name} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
     throw notFound("subagent not found");
   }
-  if (!(await canEditSubagent(existing, requesterId))) {
-    throw forbidden("Only the owner, contributors, or admins can re-enable this subagent");
-  }
   const updated = await subagentDefinitionRepository.enable(name, existing.orgId);
   const shares = await subagentShareRepository.listBySubagent(updated.id);
   ok(res, dbRowAsListItem(updated, shares));
@@ -628,7 +617,7 @@ router.post("/:name/enable", asyncHandler(async (req: Request, res: Response) =>
 
 // ── Shares ───────────────────────────────────────────────────────────────
 
-router.get("/:name/shares", asyncHandler(async (req: Request, res: Response) => {
+router.get("/:name/shares", guard({ who: ["user"], params: { name: subagent.see } }), asyncHandler(async (req: Request, res: Response) => {
   const name = typeof req.params.name === "string" ? req.params.name : "";
   if (!name) throw badRequest("name is required");
   if (SUBAGENT_DEFINITIONS.some((d) => d.name === name)) {
@@ -650,7 +639,7 @@ router.get("/:name/shares", asyncHandler(async (req: Request, res: Response) => 
   })));
 }));
 
-router.post("/:name/shares", asyncHandler(async (req: Request, res: Response) => {
+router.post("/:name/shares", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized("x-user-id header is required");
@@ -664,9 +653,6 @@ router.post("/:name/shares", asyncHandler(async (req: Request, res: Response) =>
   if (!row) {
     log.warn(`[subagents/share] subagent org-scoped miss name=${name} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
     throw notFound("subagent not found");
-  }
-  if (!(await canEditSubagent(row, requesterId))) {
-    throw forbidden("Only the owner, contributors, or admins can add a contributor");
   }
 
   const body = req.body as { userIdOrEmail?: string; role?: string };
@@ -707,7 +693,7 @@ router.post("/:name/shares", asyncHandler(async (req: Request, res: Response) =>
   });
 }));
 
-router.delete("/:name/shares/:userId", asyncHandler(async (req: Request, res: Response) => {
+router.delete("/:name/shares/:userId", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     throw unauthorized("x-user-id header is required");
@@ -724,9 +710,6 @@ router.delete("/:name/shares/:userId", asyncHandler(async (req: Request, res: Re
   if (!row) {
     log.warn(`[subagents/unshare] subagent org-scoped miss name=${name} orgId=${getOrgId(req) ?? "none"} userId=${requesterId} targetUserId=${userId}`);
     throw notFound("subagent not found");
-  }
-  if (!(await canEditSubagent(row, requesterId))) {
-    throw forbidden("Only the owner, contributors, or admins can remove a contributor");
   }
   await subagentShareRepository.delete(row.id, userId).catch(() => undefined);
   ok(res);
@@ -750,14 +733,11 @@ async function resolveEditableSubagent(req: Request): Promise<NonNullable<DbRow>
   if (!requesterId) throw unauthorized("authentication required");
   const row = await subagentDefinitionRepository.findByName(name, getOrgId(req));
   if (!row) throw notFound("subagent not found");
-  if (!(await canEditSubagent(row, requesterId))) {
-    throw forbidden("you do not have edit access to this subagent");
-  }
   return row;
 }
 
 // GET /:name/mcp/connections — list pinned instances (metadata only, no secrets).
-router.get("/:name/mcp/connections", asyncHandler(async (req: Request, res: Response) => {
+router.get("/:name/mcp/connections", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const subagent = await resolveEditableSubagent(req);
   const connections = await prisma.subagentMcpConnection.findMany({
     where: { subagentDefinitionId: subagent.id },
@@ -780,7 +760,7 @@ router.get("/:name/mcp/connections", asyncHandler(async (req: Request, res: Resp
 
 // POST /:name/mcp/connections — create or update a pinned instance in place.
 // Identified by (subagent, serverType, slug). slug defaults to 'default'.
-router.post("/:name/mcp/connections", asyncHandler(async (req: Request, res: Response) => {
+router.post("/:name/mcp/connections", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const subagent = await resolveEditableSubagent(req);
   const requesterId = getRequesterId(req)!;
   const { mcpServerType, slug: rawSlug, displayName, credentials, nonOverridable } = req.body as {
@@ -881,6 +861,7 @@ router.post("/:name/mcp/connections", asyncHandler(async (req: Request, res: Res
 // DELETE /:name/mcp/connections/:mcpServerType/:instanceSlug
 router.delete(
   "/:name/mcp/connections/:mcpServerType/:instanceSlug",
+  guard({ who: ["user"], params: { name: subagent.edit } }),
   asyncHandler(async (req: Request, res: Response) => {
     const subagent = await resolveEditableSubagent(req);
     const requesterId = getRequesterId(req)!;

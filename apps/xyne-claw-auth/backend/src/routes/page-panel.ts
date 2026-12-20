@@ -1,10 +1,12 @@
 import { Router, type Request, type Response } from "express";
 import { getRequesterId } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
 import { nextPagePanelCall, resolvePagePanelCall, servePagePanelStream } from "../lib/page-panel-calls.js";
 
 const router = Router();
 
-router.get("/page-calls/next", async (req: Request, res: Response) => {
+// Each run id and call id is matched to its owner in lib/page-panel-calls.ts.
+router.get("/page-calls/next", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Not signed in" });
@@ -20,7 +22,7 @@ router.get("/page-calls/next", async (req: Request, res: Response) => {
 // Under the presence TTL, so the run reads as open for as long as the stream is.
 const STREAM_HEARTBEAT_MS = 3_000;
 
-router.get("/page-calls/stream", async (req: Request, res: Response) => {
+router.get("/page-calls/stream", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Not signed in" });
@@ -57,7 +59,7 @@ router.get("/page-calls/stream", async (req: Request, res: Response) => {
   else stop = started;
 });
 
-router.post("/page-calls/:callId/result", async (req: Request<{ callId: string }>, res: Response) => {
+router.post("/page-calls/:callId/result", guard({ who: ["user"] }), async (req: Request<{ callId: string }>, res: Response) => {
   const userId = getRequesterId(req);
   if (!userId) {
     res.status(401).json({ success: false, error: "Not signed in" });

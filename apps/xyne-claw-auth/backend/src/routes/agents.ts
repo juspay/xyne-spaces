@@ -3,6 +3,7 @@ import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-v
 import { DataPlaneError, deviceCall, type ConnectionActor } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
+import { mayPruneCatalog } from "../lib/catalog-prune.js";
 import { agentCredentialScope, userCredentialScope } from "../lib/provider-credential-vault.js";
 import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, orgOfUser, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";
@@ -39,7 +40,6 @@ import { extractClaudeBearer } from "../lib/claude-creds.js";
 import { resolveClaudeModelsCredential } from "../lib/claude-models-credential.js";
 import { redisService } from "../redis.js";
 import {
-  requireAgentAdmin,
   requireAgentOwnerOrAdmin,
   requireAgentOwnerContributorOrAdmin,
   getAgentEditAccess,
@@ -50,7 +50,7 @@ import {
   isOrgAdmin,
   requireRequester,
 } from "../middleware/agent-acl.js";
-import { getRequesterAliases, matchesAuthenticatedUserId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
+import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
@@ -66,6 +66,12 @@ import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders } from "../lib/http.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
+import { guard, type Check } from "../acl/guard.js";
+import { currentPrincipal, isPerson, isSelf, principalOf } from "../acl/principal.js";
+import { edit, see } from "../acl/policies/agent.js";
+import { agentView } from "../acl/policies/agent-run.js";
+import { agentAdmin, member } from "../acl/policies/org.js";
+import { workspace } from "../acl/policies/spaces-target.js";
 
 import { createLogger } from "../logger.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
@@ -75,6 +81,17 @@ import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgent
 const log = createLogger("agents");
 
 const router = Router();
+
+/** A `:userId` that is the caller's own (any of their ids). */
+const self: Check = (p, userId) => isSelf(p, userId);
+
+/** An agent/skill request of the person's org. */
+const orgRequest: Check = async (p, id) =>
+  isPerson(p) && !!p.orgId && !!(await prisma.agentRequest.findFirst({ where: { id, orgId: p.orgId }, select: { id: true } }));
+
+/** A request the person raised, in their org. */
+const ownRequest: Check = async (p, id) =>
+  isPerson(p) && !!p.orgId && !!(await prisma.agentRequest.findFirst({ where: { id, orgId: p.orgId, requesterId: { in: [...p.ids] } }, select: { id: true } }));
 
 function logAgentScopedMiss(req: Request, routeName: string, slug: string | undefined, orgId?: string | null): void {
   log.warn(`[${routeName}] agent org-scoped miss slug=${slug ?? "none"} orgId=${orgId ?? getOrgId(req) ?? "none"} userId=${getRequesterId(req) ?? "none"}`);
@@ -258,7 +275,7 @@ async function normalizeGatewayServicesInConfig(config: Record<string, unknown> 
 
 // ── Generate prompt (proxy to xyne-claw) ─────────────────────────────
 
-router.post("/generate-prompt", async (req: Request, res: Response) => {
+router.post("/generate-prompt", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-prompt`;
     const clawRes = await internalFetch(clawUrl, {
@@ -284,7 +301,7 @@ router.post("/generate-prompt", async (req: Request, res: Response) => {
 // User describes the desired final-answer shape in plain text; xyne-claw
 // generates the structured-output JSON Schema + markdown template pair.
 
-router.post("/generate-output-format", async (req: Request, res: Response) => {
+router.post("/generate-output-format", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const clawUrl = `${CONFIG.xyneClawUrl}/generate-output-format`;
     const clawRes = await internalFetch(clawUrl, {
@@ -313,7 +330,7 @@ router.post("/generate-output-format", async (req: Request, res: Response) => {
 // /suggest-tools route which does the LLM call. The response is a
 // proposal; the UI renders it as a diff for the user to accept.
 
-router.post("/suggest-tools", async (req: Request, res: Response) => {
+router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { systemPrompt, description } = req.body as {
       systemPrompt?: string;
@@ -375,7 +392,7 @@ router.post("/suggest-tools", async (req: Request, res: Response) => {
 
 // ── Name availability check ──────────────────────────────────────────
 
-router.get("/check-name", asyncHandler(async (req: Request, res: Response, next) => {
+router.get("/check-name", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response, next) => {
   const name = (req.query["name"] as string ?? "").trim();
   const slug = (req.query["slug"] as string ?? "").trim();
 
@@ -401,7 +418,7 @@ router.get("/check-name", asyncHandler(async (req: Request, res: Response, next)
  *
  * GET /api/v1/agents/optimizations → { success, data: { groups, optimizations, tierDefaults } }
  */
-router.get("/optimizations", (_req: Request, res: Response) => {
+router.get("/optimizations", guard({ who: ["user"] }), (_req: Request, res: Response) => {
   ok(res, {
     groups: OPTIMIZATION_GROUPS,
     optimizations: optimizationCatalog(),
@@ -411,25 +428,8 @@ router.get("/optimizations", (_req: Request, res: Response) => {
 
 // ── Agent CRUD ───────────────────────────────────────────────────────
 
-/** Union one name-sorted listVisible result per identity alias into a single
- *  name-sorted list, dropping the global agents every alias call returns. */
-function mergeVisibleAgentLists(
-  lists: Array<Awaited<ReturnType<typeof agentRepository.listVisible>>>,
-): Awaited<ReturnType<typeof agentRepository.listVisible>> {
-  const seen = new Set<string>();
-  const merged = [];
-  for (const list of lists) {
-    for (const agent of list) {
-      if (seen.has(agent.id)) continue;
-      seen.add(agent.id);
-      merged.push(agent);
-    }
-  }
-  merged.sort((a, b) => a.name.localeCompare(b.name));
-  return merged;
-}
-
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
+// The person's org's agents only: a caller with no org (or a service with no person) is refused.
+router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   // The caller-passed userId is honoured as a "scope" hint (lets a frontend
   // ask "what would user X see"), but the ADMIN bypass is determined from
   // the AUTHENTICATED user — requireAuth has already verified their cookie
@@ -465,10 +465,9 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
   // Agent.ownerUserId / AgentShare.userId may be keyed by EITHER verified
   // representation of the scoped caller — the canonical Claw id OR the raw
   // workspace-scoped Spaces id (rows written before canonicalization, or by
-  // clients posting their raw dashboard id as ownerUserId). listVisible
-  // filters one id per call, so an OWN-scope read unions each alias's
-  // results; an admin's explicit foreign scope resolves to the target's
-  // canonical id only.
+  // clients posting their raw dashboard id as ownerUserId), so an OWN-scope
+  // read matches every alias; an admin's explicit foreign scope resolves to
+  // the target's canonical id only.
   const visibilityUserIds = (() => {
     if (scopedUser && !matchesAuthenticatedUserId(req, scopedUser.id)) {
       return [scopedUser.id];
@@ -489,22 +488,12 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
   const wantAllAgents = req.query["scope"] === "all";
   const adminScope = getAdminOrgScope(req, "/agents", admin && wantAllAgents);
   const listOrgId = adminScope.orgId ?? getOrgId(req);
-  const agents = visibilityUserIds.length > 0
-    ? mergeVisibleAgentLists(
-        await Promise.all(
-          visibilityUserIds.map((id) =>
-            agentRepository.listVisible({
-              userId: id,
-              ...(listOrgId ? { orgId: listOrgId } : {}),
-              isAdmin: admin && wantAllAgents,
-            }),
-          ),
-        ),
-      )
-    : await agentRepository.listVisible({
-        ...(listOrgId ? { orgId: listOrgId } : {}),
-        isAdmin: admin && wantAllAgents,
-      });
+  if (!listOrgId) throw badRequest("orgId is required");
+  const agents = await agentRepository.listVisible({
+    userIds: visibilityUserIds,
+    orgId: listOrgId,
+    isAdmin: admin && wantAllAgents,
+  });
   const orgNames = adminScope.allOrgs ? await getOrgNameMap(agents.map((a) => a.orgId)) : new Map();
 
   const view = req.query["view"] === "full" ? "full" : "light";
@@ -523,7 +512,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
   ok(res, sanitized);
 }));
 
-router.get("/user-config", asyncHandler(async (req: Request, res: Response) => {
+router.get("/user-config", guard({ who: ["user"], query: { userId: self }, required: ["userId"] }), asyncHandler(async (req: Request, res: Response) => {
   const userId = (req.query["userId"] as string | undefined)?.trim();
   if (!userId) throw badRequest("userId is required");
   const requesterId = requireRequester(req, "authenticated user required");
@@ -554,7 +543,7 @@ router.get("/user-config", asyncHandler(async (req: Request, res: Response) => {
 // Registered BEFORE GET "/:slug" so GET "/draft-requests" is not shadowed by it.
 
 /** Submit an agent draft for approval. Returns the pending request id. */
-router.post("/draft-requests", asyncHandler(async (req: Request, res: Response) => {
+router.post("/draft-requests", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId) throw unauthorized("Authenticated user is required");
@@ -595,7 +584,7 @@ router.post("/draft-requests", asyncHandler(async (req: Request, res: Response) 
 }));
 
 /** List the caller's own pending agent drafts awaiting approval. */
-router.get("/draft-requests", asyncHandler(async (req: Request, res: Response) => {
+router.get("/draft-requests", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId) throw unauthorized("Authenticated user is required");
@@ -611,7 +600,7 @@ router.get("/draft-requests", asyncHandler(async (req: Request, res: Response) =
  *  agent through the exact resolver the Spaces draft card uses, so the
  *  self-approval boundary ("only the requester can decide") and every capability
  *  gate are enforced identically — this route grants no new authority. */
-router.post("/draft-requests/:requestId/decision", asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/draft-requests/:requestId/decision", guard({ who: ["user"], params: { requestId: ownRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("Authenticated user is required");
   const body = (req.body ?? {}) as { decision?: unknown; keptCapabilityIds?: unknown };
@@ -636,11 +625,12 @@ router.post("/draft-requests/:requestId/decision", asyncHandler(async (req: Requ
  * Which of the org's Claw agents are added to the person's current Spaces workspace (the installs
  * claw-auth recorded when they were added). Must stay above GET /:slug.
  */
-router.get("/spaces-registrations", asyncHandler(async (req: Request, res: Response) => {
+router.get("/spaces-registrations", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const workspaceId = extractWorkspaceId(req as Request<{ slug: string }>);
   if (!workspaceId) { res.status(401).json({ success: false, error: "Sign in to Spaces first" }); return; }
   const orgId = getOrgId(req);
-  const rows = orgId
+  // The workspace comes from the client: answer only for one the person is in.
+  const rows = orgId && (await workspace(principalOf(req)!, workspaceId, req))
     ? await prisma.agentSpacesInstall.findMany({ where: { workspaceId, agent: { orgId } }, select: { agentId: true } })
     : [];
   res.json({ success: true, data: { agentIds: rows.map((r) => r.agentId) } });
@@ -652,7 +642,7 @@ router.get("/spaces-registrations", asyncHandler(async (req: Request, res: Respo
  * agent-grants-change). Anyone else gets none. Listing grants nothing: the data plane checks the
  * admin and the passkey.
  */
-router.get("/grant-requests", asyncHandler(async (req: Request, res: Response) => {
+router.get("/grant-requests", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const orgId = getOrgId(req);
   const viewerId = getRequesterId(req);
   const who = orgId && viewerId ? { orgId, userId: viewerId } : null;
@@ -664,7 +654,7 @@ router.get("/grant-requests", asyncHandler(async (req: Request, res: Response) =
   ok(res, { orgId: who.orgId, orgAdmin: true, ...(await grantRequests(who)) });
 }));
 
-router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
+router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
   // Org-scope this read so agent metadata can't be read across orgs by slug.
   // A caller with no org (a service with no user) reads nothing.
   const orgId = getOrgId(req);
@@ -676,27 +666,12 @@ router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Re
   }
 
   const record = agent as unknown as Record<string, unknown>;
-  const viewerId = getRequesterId(req);
-  const access = viewerId ? await getAgentEditAccess(viewerId, req.params.slug, orgId).catch(() => null) : null;
-  const canEdit = Boolean(access?.canEdit) || (!!viewerId && (await isAgentAdmin(viewerId, agent.orgId)));
-  // The slug is caller-supplied, so org scope alone is tenant isolation, not
-  // authorization: a same-org user must not read another user's private agent
-  // (system prompt / tools / knowledge base) by guessing its slug. Gate the
-  // full read to agents the viewer may actually see — owned, shared, or global —
-  // the same visibility used on the execution path. Editors/admins (canEdit) are
-  // already past this. A not-visible agent resolves to 404, never 403, so the
-  // slug is not confirmed to someone probing.
-  if (!canEdit) {
-    const visible = await agentRepository.findBySlugVisibleTo(req.params.slug, orgId, viewerId);
-    if (!visible) {
-      logAgentScopedMiss(req, "agents/get", req.params.slug, orgId);
-      throw notFound("Agent not found");
-    }
-  }
+  // The guard let only those who may see it through (acl/policies/agent.ts see).
+  const canEdit = await edit(principalOf(req)!, req.params.slug);
   ok(res, { ...sanitizeAgent(record), canEdit });
 }));
 
-router.post("/", asyncHandler(async (req: Request, res: Response) => {
+router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const { slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
     slug?: string;
     name?: string;
@@ -833,7 +808,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   ok(res, agent, rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {});
 }));
 
-router.patch("/:slug/design-system", asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
+router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit } }), asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
   const orgId = getOrgId(req);
   const requesterId = getRequesterId(req);
   if (!orgId) throw badRequest("Organization context is required");
@@ -930,7 +905,7 @@ router.patch("/:slug/design-system", asyncHandler(async (req: Request<{ slug: st
   ok(res, sanitizeAgent(updated as unknown as Record<string, unknown>));
 }));
 
-router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
+router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const orgId = getOrgId(req);
     if (!orgId) {
@@ -1204,7 +1179,7 @@ router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
 
 // ── Prompt versions ──────────────────────────────────────────────────
 // List an agent's prompt version history (newest first) + which is active.
-router.get("/:slug/prompt-versions", requireAgentOwnerOrAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
+router.get("/:slug/prompt-versions", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
   const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
   if (!agent) {
     logAgentScopedMiss(req, "agents/prompt-versions", req.params.slug);
@@ -1218,7 +1193,7 @@ router.get("/:slug/prompt-versions", requireAgentOwnerOrAdmin, asyncHandler(asyn
 // row (no new version created); the active pointer can move backwards.
 router.post(
   "/:slug/prompt-versions/:version/activate",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   asyncHandler(async (req: Request<{ slug: string; version: string }>, res: Response, next) => {
     const version = Number(req.params.version);
     if (!Number.isInteger(version) || version < 1) {
@@ -1329,7 +1304,7 @@ async function notifyDelegationRequesterOfDecisionInSpaces(args: {
   });
 }
 
-router.get("/delegation-requests/pending-for-me", asyncHandler(async (req: Request, res: Response) => {
+router.get("/delegation-requests/pending-for-me", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = requireRequester(req, "x-user-id required");
   const orgId = getOrgId(req);
   const requests = await prisma.agentDelegationGrant.findMany({
@@ -1391,7 +1366,7 @@ router.get("/delegation-requests/pending-for-me", asyncHandler(async (req: Reque
 
 router.get(
   "/:slug/delegation-grants",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   asyncHandler(async (req: Request, res: Response) => {
     const caller = req.agentContext!.agent;
     const grants = await prisma.agentDelegationGrant.findMany({
@@ -1428,7 +1403,7 @@ router.get(
 
 router.post(
   "/:slug/delegation-grants",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const caller = req.agentContext!.agent;
@@ -1571,6 +1546,7 @@ router.post(
 
 router.get(
   "/:slug/monitor",
+  guard({ who: ["user"], params: { slug: agentView } }),
   requireAgentOwnerOrAdmin,
   asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
@@ -1581,6 +1557,7 @@ router.get(
 
 router.get(
   "/:slug/monitor/runs/:sessionId",
+  guard({ who: ["user"], params: { slug: agentView } }),
   requireAgentOwnerOrAdmin,
   asyncHandler(async (req: Request<{ slug: string; sessionId: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
@@ -1592,6 +1569,7 @@ router.get(
 
 router.post(
   "/:slug/monitor/close-lost",
+  guard({ who: ["user"], params: { slug: agentView } }),
   requireAgentOwnerOrAdmin,
   asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
@@ -1615,7 +1593,7 @@ router.post(
 
 router.get(
   "/:slug/delegation-requests",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const callee = req.agentContext!.agent;
@@ -1668,7 +1646,7 @@ router.get(
 
 router.post(
   "/:slug/delegation-requests/:grantId/decision",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const callee = req.agentContext!.agent;
@@ -1729,7 +1707,7 @@ router.post(
 
 router.post(
   "/:slug/delegation-requests/:grantId/revoke",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const callee = req.agentContext!.agent;
@@ -1785,7 +1763,7 @@ router.post(
 
 router.delete(
   "/:slug/delegation-grants/:grantId",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const caller = req.agentContext!.agent;
@@ -1807,7 +1785,7 @@ router.delete(
   },
 );
 
-router.delete("/:slug", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.delete("/:slug", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -1847,7 +1825,7 @@ router.delete("/:slug", requireAgentOwnerOrAdmin, async (req: Request<{ slug: st
 // ── Agent Requests (Push to Spaces / Push to Global) ──────────────────────────
 
 // POST /agents/:slug/request — user submits request
-router.post("/:slug/request", async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/request", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -1883,7 +1861,7 @@ router.post("/:slug/request", async (req: Request<{ slug: string }>, res: Respon
 });
 
 // GET /agents/requests/pending — admin lists pending requests
-router.get("/requests/pending", requireAgentAdmin, async (req: Request, res: Response) => {
+router.get("/requests/pending", guard({ who: ["user"], check: agentAdmin }), async (req: Request, res: Response) => {
   try {
     const scope = getAdminOrgScope(req, "/agents/requests/pending");
     const requests = await agentRequestRepository.listPending(scope.orgId);
@@ -1943,7 +1921,7 @@ async function requestInOrg(
 }
 
 // POST /agents/requests/:requestId/approve — admin approves
-router.post("/requests/:requestId/approve", requireAgentAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { requestId: orgRequest }, check: agentAdmin }), async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
     const request = await agentRequestRepository.findById(req.params.requestId);
@@ -1995,7 +1973,7 @@ router.post("/requests/:requestId/approve", requireAgentAdmin, async (req: Reque
 });
 
 // POST /agents/requests/:requestId/reject — admin rejects
-router.post("/requests/:requestId/reject", requireAgentAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/requests/:requestId/reject", guard({ who: ["user"], params: { requestId: orgRequest }, check: agentAdmin }), async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
     const { note } = req.body as { note?: string };
@@ -2129,7 +2107,8 @@ async function resolveCloneRelation(agent: { id: string; ownerUserId: string | n
 }
 
 // POST /agents/:slug/clone — clone now (privileged) or raise a clone request.
-router.post("/:slug/clone", async (req: Request<{ slug: string }>, res: Response) => {
+// Only an agent the caller may see: a private agent can't be probed for, or its owner pinged.
+router.post("/:slug/clone", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2207,7 +2186,7 @@ router.post("/:slug/clone", async (req: Request<{ slug: string }>, res: Response
 
 // GET /agents/clone-requests/incoming — clone requests awaiting MY approval
 // (agents I own). Agent admins see all pending clone requests of their org's agents.
-router.get("/clone-requests/incoming", async (req: Request, res: Response) => {
+router.get("/clone-requests/incoming", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2249,7 +2228,7 @@ router.get("/clone-requests/incoming", async (req: Request, res: Response) => {
 });
 
 // GET /agents/clone-requests/outgoing — clone requests I raised (their status).
-router.get("/clone-requests/outgoing", async (req: Request, res: Response) => {
+router.get("/clone-requests/outgoing", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2281,7 +2260,9 @@ export async function resolveCloneRequest(
   if (!agent) return { ok: false, code: 404, error: "Source agent not found" };
 
   const admin = await isAgentAdmin(reviewerId, agent.orgId);
-  if (agent.ownerUserId !== reviewerId && !admin) {
+  // The owner by any of their ids (the acting principal is the reviewer on both callers).
+  const owner = agent.ownerUserId === reviewerId || isSelf(currentPrincipal(), agent.ownerUserId);
+  if (!owner && !admin) {
     return { ok: false, code: 403, error: "Only the agent owner or an admin can resolve this request" };
   }
 
@@ -2358,7 +2339,7 @@ export async function resolveCloneRequest(
 }
 
 // POST /agents/clone-requests/:requestId/approve — owner/admin approves.
-router.post("/clone-requests/:requestId/approve", async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/clone-requests/:requestId/approve", guard({ who: ["user"], params: { requestId: orgRequest } }), async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2372,7 +2353,7 @@ router.post("/clone-requests/:requestId/approve", async (req: Request<{ requestI
 });
 
 // POST /agents/clone-requests/:requestId/reject — owner/admin rejects.
-router.post("/clone-requests/:requestId/reject", async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/clone-requests/:requestId/reject", guard({ who: ["user"], params: { requestId: orgRequest } }), async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
@@ -2389,7 +2370,7 @@ router.post("/clone-requests/:requestId/reject", async (req: Request<{ requestId
 // ── Promote / Demote (Admin only) ─────────────────────────────────────────────
 
 // POST /agents/:slug/promote — move agent from personal → global
-router.post("/:slug/promote", requireAgentAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, check: agentAdmin }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -2422,7 +2403,7 @@ router.post("/:slug/promote", requireAgentAdmin, async (req: Request<{ slug: str
 });
 
 // POST /agents/:slug/demote — move agent from global → personal (back to owner)
-router.post("/:slug/demote", requireAgentAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check: agentAdmin }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -2464,7 +2445,7 @@ router.post("/:slug/demote", requireAgentAdmin, async (req: Request<{ slug: stri
 //   - Global agent    → owner / admin / contributors. Contributors can
 //                       co-manage the team because everyone can see the
 //                       agent anyway; this is about granting EDIT rights.
-router.post("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/shares", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
@@ -2530,7 +2511,7 @@ router.post("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Re
 //
 // Same scope-aware ACL as POST: contributors can remove a share only on
 // global agents. On personal agents, owner/admin only.
-router.delete("/:slug/shares/:userId", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.delete("/:slug/shares/:userId", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
@@ -2569,7 +2550,7 @@ router.delete("/:slug/shares/:userId", requireAgentOwnerContributorOrAdmin, asyn
 // GET /agents/:slug/shares — list who an agent is shared with.
 // Visible to owner, admin, and contributors so contributors can see who
 // else is on the team. Read-only — no privilege-escalation risk.
-router.get("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/shares", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
     const shares = await agentShareRepository.listByAgent(ctx.agent.id);
@@ -2609,7 +2590,7 @@ router.get("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Req
 // only durable trace — hence AGENT_OWNERSHIP_TRANSFERRED with both user ids.
 router.post(
   "/:slug/transfer-ownership",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
     const ctx = (req as Request & { agentContext: import("../middleware/agent-acl.js").AgentContext }).agentContext;
     const agent = ctx.agent;
@@ -2707,7 +2688,7 @@ router.post(
 
 // ── Tool attach/detach ───────────────────────────────────────────────
 
-router.post("/:slug/tools", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/tools", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -2738,7 +2719,7 @@ router.post("/:slug/tools", requireAgentOwnerOrAdmin, async (req: Request<{ slug
   }
 });
 
-router.delete("/:slug/tools/:toolId", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string; toolId: string }>, res: Response) => {
+router.delete("/:slug/tools/:toolId", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string; toolId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -2979,7 +2960,7 @@ async function appManagementCall<T>(session: Record<string, string>, method: "GE
  * Claw checks the person owns or administers the agent (requireAgentOwnerOrAdmin); Spaces checks
  * their app rights. Safe to repeat: a second install re-syncs the scopes.
  */
-router.post("/:slug/register-in-spaces", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/register-in-spaces", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const session = spacesSessionHeaders(req);
     const workspaceId = extractWorkspaceId(req);
@@ -3026,7 +3007,7 @@ router.post("/:slug/register-in-spaces", requireAgentOwnerOrAdmin, async (req: R
 });
 
 /** Is this agent added to the person's current Spaces workspace? */
-router.get("/:slug/spaces-registration", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/spaces-registration", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -3047,7 +3028,7 @@ const pictureUpload = multer({
 
 router.post(
   "/:slug/upload-picture",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   pictureUpload.single("picture") as unknown as RequestHandler<{ slug: string }>,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
@@ -3091,7 +3072,7 @@ router.post(
 
 // ── User Agent Config (per-user provider override) ──────────────────
 
-router.get("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.get("/:slug/user-config/:userId", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { logAgentScopedMiss(req, "agents/get-user-config", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -3112,7 +3093,7 @@ router.get("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ s
   }
 });
 
-router.put("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.put("/:slug/user-config/:userId", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const { provider } = req.body as { provider?: string };
     const allowedProviders = [
@@ -3140,7 +3121,7 @@ router.put("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ s
 
 // ── User Chain Config (per-user agent chaining) ──────────────────────
 
-router.get("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.get("/:slug/chain-config/:userId", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { logAgentScopedMiss(req, "agents/get-chain-config", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -3153,7 +3134,7 @@ router.get("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ 
   }
 });
 
-router.put("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.put("/:slug/chain-config/:userId", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const chainConfig = req.body.chainConfig ?? null;
 
@@ -3169,7 +3150,7 @@ router.put("/:slug/chain-config/:userId", pinUserIdParam, async (req: Request<{ 
   }
 });
 
-router.delete("/:slug/user-config/:userId", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.delete("/:slug/user-config/:userId", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { res.json({ success: true }); return; }
@@ -3210,7 +3191,7 @@ export async function fetchAnthropicModels(actor: ConnectionActor, row: StoredMo
 // GitHub Copilot sign-in for this user (device flow), run by the data plane: it keeps the device
 // code and the token; claw-auth stores the sealed result. The poll carries the person's device
 // signature over the flow (op "credential").
-router.post("/:slug/user-config/:userId/github-login", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.post("/:slug/user-config/:userId/github-login", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
     const orgId = await orgOfUser(userId);
@@ -3222,7 +3203,7 @@ router.post("/:slug/user-config/:userId/github-login", pinUserIdParam, async (re
   }
 });
 
-router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.post("/:slug/user-config/:userId/github-poll", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const { flow, deviceSignature } = (req.body ?? {}) as { flow?: string; deviceSignature?: string };
     if (!flow || !deviceSignature) {
@@ -3250,7 +3231,7 @@ router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req
   }
 });
 
-router.post("/:slug/user-config/:userId/claude-models", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
+router.post("/:slug/user-config/:userId/claude-models", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     // Credentials are stored under Claw's canonical id; the URL param may be the caller's raw
     // Spaces alias, so canonicalize before the lookup. Models come from a saved key only: a
@@ -3273,7 +3254,7 @@ router.post("/:slug/user-config/:userId/claude-models", pinUserIdParam, async (r
 
 // ── Agent Knowledge Base (mirrors skills pattern) ────────────────────
 
-router.get("/:slug/knowledge-base", async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/knowledge-base", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3293,7 +3274,7 @@ router.get("/:slug/knowledge-base", async (req: Request<{ slug: string }>, res: 
 
 // Regenerate the agent's routing card for answering without a mention. Writing it is an
 // LLM call that can outlast the gateway, so this only starts it; the page polls the agent.
-router.post("/:slug/proactivity/card", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/proactivity/card", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3315,7 +3296,7 @@ router.post("/:slug/proactivity/card", requireAgentOwnerOrAdmin, async (req: Req
   }
 });
 
-router.get("/:slug/skills", async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/skills", guard({ who: ["user"], params: { slug: see } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3331,7 +3312,7 @@ router.get("/:slug/skills", async (req: Request<{ slug: string }>, res: Response
   }
 });
 
-router.post("/:slug/skills", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/skills", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3356,7 +3337,7 @@ router.post("/:slug/skills", requireAgentOwnerOrAdmin, async (req: Request<{ slu
   }
 });
 
-router.delete("/:slug/skills/:skillId", requireAgentOwnerOrAdmin, async (req: Request<{ slug: string; skillId: string }>, res: Response) => {
+router.delete("/:slug/skills/:skillId", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string; skillId: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {
@@ -3396,7 +3377,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const isValidSlug = (s: unknown): s is string =>
   typeof s === "string" && SLUG_RE.test(s);
 
-router.get("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = req.agentContext!.agent;
     const connections = await prisma.agentMcpConnection.findMany({
@@ -3428,7 +3409,7 @@ router.get("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async 
 // Identified by (agent, mcpServerType, slug). slug defaults to 'default'
 // (same key the backfill migration writes), so old single-instance callers
 // that didn't send a slug keep working — they always upsert the same row.
-router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = req.agentContext!.agent;
     const requesterId = getRequesterId(req);
@@ -3531,7 +3512,7 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
 
 router.delete(
   "/:slug/mcp/connections/:mcpServerType/:instanceSlug",
-  requireAgentOwnerContributorOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin,
   async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -3641,7 +3622,7 @@ function sendAgentConnectionFailure(res: Response, err: unknown, label: string):
 
 router.get(
   "/:slug/mcp/connections/:mcpServerType/:instanceSlug/health",
-  requireAgentOwnerContributorOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin,
   async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
     try {
       const found = await agentStoredConnectionFor(req, res);
@@ -3658,13 +3639,15 @@ router.get(
 // catalog (tool-sync.ts) for the agent-config picker.
 router.post(
   "/:slug/mcp/connections/:mcpServerType/:instanceSlug/tools",
-  requireAgentOwnerContributorOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin,
   async (req: Request<{ slug: string; mcpServerType: string; instanceSlug: string }>, res: Response) => {
     try {
       const found = await agentStoredConnectionFor(req, res);
       if (!found) return;
       const tools = await storedConnectionTools(found.requesterId, found.connection, { deviceSignature: found.deviceSignature });
-      await recordServerTools(found.connection.serverType, tools, { prune: true }).catch((err: unknown) =>
+      // The catalog is every org's: only an org admin's listing of their own org's connector prunes it.
+      const prune = await mayPruneCatalog(principalOf(req), found.connection.serverType);
+      await recordServerTools(found.connection.serverType, tools, { prune }).catch((err: unknown) =>
         log.error(`[agents] catalog record failed for ${found.connection.serverType}:`, err),
       );
       res.json({ success: true, data: { tools } });
@@ -3697,7 +3680,7 @@ router.post(
 // don't carry the builtin's tool surface into a custom row cleanly without
 // inventing a tool config. Caller should pick a CUSTOM source. Builtin
 // forking is a separate v1.5 follow-up.
-router.post("/:slug/fork-subagent", requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = req.agentContext!.agent;
     const requesterId = getRequesterId(req);
@@ -3963,7 +3946,7 @@ function pastedCode(raw: string | undefined): { code?: string; flow?: string } {
 }
 
 for (const [provider, connect] of Object.entries(AGENT_CONNECTS)) {
-  router.post(`/:slug/provider-credentials/${connect.start}`, requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+  router.post(`/:slug/provider-credentials/${connect.start}`, guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = requireRequester(req);
@@ -3976,7 +3959,7 @@ for (const [provider, connect] of Object.entries(AGENT_CONNECTS)) {
     }
   });
 
-  router.post(`/:slug/provider-credentials/${connect.finish}`, requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+  router.post(`/:slug/provider-credentials/${connect.finish}`, guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = requireRequester(req);
@@ -4026,7 +4009,7 @@ interface AgentCodexBackendModel {
 
 router.get(
   "/:slug/provider-credentials/codex/models",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -4077,7 +4060,7 @@ router.get(
 // ─────────────────────────────────────────────────────────────────────────────
 router.post(
   "/:slug/provider-credentials/litellm/models",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -4130,7 +4113,7 @@ const ALLOWED_PROVIDERS = new Set(["copilot", "claude", "codex", "openrouter", "
 
 router.get(
   "/:slug/provider-credentials",
-  requireAgentOwnerContributorOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -4181,7 +4164,7 @@ router.get(
 // (or requester is an admin of the agent's org).
 router.post(
   "/:slug/provider-credentials/:provider/share",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string; provider: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -4302,7 +4285,7 @@ const AgentSaveBody = SaveCredentialBody.extend({ provider: z.string().optional(
 
 router.post(
   "/:slug/provider-credentials",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -4431,7 +4414,7 @@ const AgentIntakeParams = z.object({ provider: z.string().refine((p) => ALLOWED_
 
 router.get(
   "/:slug/provider-credentials/:provider/intake",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string; provider: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -4456,7 +4439,7 @@ router.get(
 
 router.post(
   "/:slug/provider-credentials/:provider/verify",
-  requireAgentOwnerContributorOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerContributorOrAdmin,
   async (req: Request<{ slug: string; provider: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
@@ -4511,7 +4494,7 @@ router.post(
 
 router.delete(
   "/:slug/provider-credentials/:provider",
-  requireAgentOwnerOrAdmin,
+  guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin,
   async (req: Request<{ slug: string; provider: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;

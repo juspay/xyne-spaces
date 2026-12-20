@@ -86,6 +86,8 @@ import {
 import { keywordQueryWords, listTools, searchToolsWithFallback } from "../services/tool-index/index.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
+import { guard } from "../acl/guard.js";
+import { ownSubagent } from "../acl/policies/runtime.js";
 
 const log = createLogger("mcp");
 
@@ -457,6 +459,19 @@ export function signAction(action: Record<string, unknown>): string {
   return hmac(CONFIG.actionSigningKey, canonicalActionPayload(action));
 }
 
+/** The fields an agent-call proposal card's HMAC covers (minted in postAgentCallProposal, checked by flow-action). */
+export function agentCallPayload(card: {
+  targetAgentSlug: string;
+  task: string;
+  proposerAgentSlug: string;
+  conversationId: string;
+  channelId: string;
+  spacesAppId: string;
+  orgId: string;
+}): Record<string, unknown> {
+  return { actionType: "agent-call", ...card };
+}
+
 export type WriteActionCore = {
   serverType: string;
   tool: string;
@@ -576,13 +591,16 @@ async function postAgentCallProposal(
     return `propose-agent-call failed: target agent "${targetSlug}" was not found or is not visible to the running user.`;
   }
 
-  const actionPayload = {
-    actionType: "agent-call",
+  // Signed over everything the click acts on: who proposes, in which org, and where the run posts.
+  const actionPayload = agentCallPayload({
     targetAgentSlug: target.slug,
     task,
     proposerAgentSlug: proposer.slug,
     conversationId,
-  };
+    channelId,
+    spacesAppId: proposer.spacesAppId ?? "",
+    orgId: proposer.orgId,
+  });
   const flow = buildAgentCallProposalFlow({
     proposerAgentSlug: proposer.slug,
     proposerAgentName: proposer.name,
@@ -594,7 +612,7 @@ async function postAgentCallProposal(
     channelId,
     signature: signAction(actionPayload),
   });
-  flow.data = { ...(flow.data ?? {}), ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
+  flow.data = { ...(flow.data ?? {}), orgId: proposer.orgId, ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
 
   const postRes = await internalFetch(spacesBotUrl("/chat/postMessage"), {
     method: "POST",
@@ -1577,7 +1595,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   };
 }
 
-router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
@@ -1850,7 +1868,7 @@ const queuedForApproval = (tool: string) =>
   `ends, and it runs only if they approve. Do not call ${tool} again for this action; finish your reply and say ` +
   `it is waiting for their approval.`;
 
-router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -2407,7 +2425,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
   }
 });
 
-router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId: ownSubagent } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const agentSlug = req.session?.agentSlug;
@@ -2636,7 +2654,7 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
  * Must stay nested under `/mcp/`: `requireRuntime` + `requireSessionToken`
  * are registered on that prefix — a sibling path would be unauthenticated.
  */
-router.get("/:sessionId/mcp/tools/search", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = req.session!.userId;
     const orgId = await resolveSessionAgentOrgId(userId, req.session?.spacesAppId);

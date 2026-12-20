@@ -28,7 +28,7 @@ export interface ClawRunIdentity {
 }
 
 const AGENT_LIST_CACHE_TTL_MS = 60_000;
-let agentListCache: { agents: S2SClawAgent[]; fetchedAt: number } | null = null;
+const agentListCache = new Map<string, { agents: S2SClawAgent[]; fetchedAt: number }>();
 
 /**
  * Claw agents this deployment can actually dispatch to, cached briefly.
@@ -42,20 +42,19 @@ let agentListCache: { agents: S2SClawAgent[]; fetchedAt: number } | null = null;
  * signing secret, and the run needs `spacesAppUserId` for its identity. An
  * agent without them would only fail later, mid-run.
  */
-export async function listDispatchableClawAgents(): Promise<S2SClawAgent[]> {
-  if (agentListCache && Date.now() - agentListCache.fetchedAt < AGENT_LIST_CACHE_TTL_MS) {
-    return agentListCache.agents;
-  }
-  const agents = (await listS2SClawAgents()).filter(
+export async function listDispatchableClawAgents(workspaceId: string): Promise<S2SClawAgent[]> {
+  const hit = agentListCache.get(workspaceId);
+  if (hit && Date.now() - hit.fetchedAt < AGENT_LIST_CACHE_TTL_MS) return hit.agents;
+  const agents = (await listS2SClawAgents(workspaceId)).filter(
     (agent) => Boolean(agent.spacesAppId) && Boolean(agent.spacesAppUserId),
   );
-  agentListCache = { agents, fetchedAt: Date.now() };
+  agentListCache.set(workspaceId, { agents, fetchedAt: Date.now() });
   return agents;
 }
 
 /** Test seam — the cache is process-global and would otherwise leak between cases. */
 export function resetClawAgentCache(): void {
-  agentListCache = null;
+  agentListCache.clear();
 }
 
 /**
@@ -73,20 +72,20 @@ export async function resolveClawRunIdentity(
   agentSlug: string,
   workspaceId: string,
 ): Promise<ClawRunIdentity> {
-  const agents = await listDispatchableClawAgents();
+  const agents = await listDispatchableClawAgents(workspaceId);
   const agent = agents.find((candidate) => candidate.slug === agentSlug);
 
   if (!agent) {
     // Distinguish "no such agent" from "exists but not dispatchable" — the
     // second is a claw-side publishing problem, not a typo in the workflow.
-    const known = await listS2SClawAgents();
+    const known = await listS2SClawAgents(workspaceId);
     const unpublished = known.find((candidate) => candidate.slug === agentSlug);
     throw new Error(
       unpublished
         ? `[workflows] claw agent "${agentSlug}" is not published as a Spaces app `
           + '(no spacesAppId/spacesAppUserId), so a workflow cannot run it'
-        : `[workflows] claw agent "${agentSlug}" not found — check the agent slug, `
-          + 'or whether the agent is enabled in claw',
+        : `[workflows] claw agent "${agentSlug}" not found in this workspace — check the agent slug, `
+          + 'or whether the agent is enabled in claw and added to the workspace',
     );
   }
 

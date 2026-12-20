@@ -20,9 +20,10 @@ import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, unauthorized, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { evictSession } from "../mcp/runner.js";
-import { pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 
+import { guard } from "../acl/guard.js";
+import * as userAcl from "../acl/policies/user.js";
 import { createLogger } from "../logger.js";
 import { safeFetch } from "../lib/safe-fetch.js";
 const log = createLogger("rapidapi-linkedin");
@@ -80,8 +81,7 @@ async function storeApiKey(userId: string, apiKey: string): Promise<void> {
 
 const router = Router();
 
-// CSRF / IDOR guard — userId in path must match the session user.
-router.use("/:userId", pinUserIdParam);
+// CSRF / IDOR guard: the userId in the path must be the caller (each route's guard).
 
 // ── POST /:userId/oauth/rapidapi-linkedin/connect ──────────────────────────
 
@@ -91,6 +91,7 @@ router.use("/:userId", pinUserIdParam);
  */
 router.post(
   "/:userId/oauth/rapidapi-linkedin/connect",
+  guard({ who: ["user"], params: { userId: userAcl.self } }),
   asyncHandler(async (req: Request, res: Response) => {
     const { userId } = req.params as { userId: string };
     const { apiKey } = req.body as { apiKey?: string };

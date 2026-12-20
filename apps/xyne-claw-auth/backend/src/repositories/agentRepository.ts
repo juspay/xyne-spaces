@@ -134,13 +134,13 @@ export const agentRepository = {
     prisma.agent.findFirst({ where: { name: { equals: name, mode: "insensitive" }, ...(orgId ? { orgId } : {}) } }),
 
   /**
-   * Visibility rules:
-   *   - admin            → ALL agents, no filter
-   *   - authenticated    → global ∪ owned ∪ shared-with-me
+   * The org's agents, by visibility:
+   *   - admin            → every agent of the org
+   *   - authenticated    → global ∪ owned ∪ shared-with-me, for any of the person's ids
    *   - anonymous (no id) → only global
    *
-   * Admin bypass: when `isAdmin` is set, NO filter — every agent is returned.
-   * NOTE: this bypass is OPT-IN at the route layer (GET /agents only sets
+   * The org is required: a caller with no org lists nothing (the route refuses it).
+   * The admin view is OPT-IN at the route layer (GET /agents only sets
    * isAdmin=true when `?scope=all` is passed — see routes/agents.ts). The
    * default agent list (the main "My Agents" view) stays filtered to
    * global ∪ owned ∪ shared even for admins; only the admin panel's
@@ -148,19 +148,15 @@ export const agentRepository = {
    * listing — added 2026-06-06 — leaked every user's private agents into
    * admins' normal list; that is the regression this gating reverts.)
    */
-  listVisible: (opts: { userId?: string; isAdmin?: boolean; orgId?: string } = {}) => {
-    // Base visibility (scope='global' now means ORG-global once orgId is applied).
+  listVisible: (opts: { orgId: string; userIds?: readonly string[]; isAdmin?: boolean }) => {
+    const ids = [...(opts.userIds ?? [])];
     const base: Prisma.AgentWhereInput = opts.isAdmin
       ? {}
-      : opts.userId
-        ? { OR: [{ scope: "global" }, { ownerUserId: opts.userId }, { shares: { some: { userId: opts.userId } } }] }
+      : ids.length > 0
+        ? { OR: [{ scope: "global" }, { ownerUserId: { in: ids } }, { shares: { some: { userId: { in: ids } } } }] }
         : { scope: "global" };
-    // Phase-2: AND the caller's org when provided. Admin-within-org (`?scope=all`
-    // + orgId) sees every agent in THAT org; a platform admin with no orgId still
-    // sees all orgs (the route decides; an admin sees only their own org).
-    const where: Prisma.AgentWhereInput = opts.orgId ? { AND: [{ orgId: opts.orgId }, base] } : base;
     return prisma.agent.findMany({
-      where,
+      where: { AND: [{ orgId: opts.orgId }, base] },
       include: { ...INCLUDE_TOOLS_SKILLS, owner: true },
       orderBy: { name: "asc" as const },
     });

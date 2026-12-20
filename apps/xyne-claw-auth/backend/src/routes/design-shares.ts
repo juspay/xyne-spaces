@@ -6,6 +6,10 @@ import { decrypt, encrypt } from "../crypto.js";
 import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { isOrgMember } from "./organizations.js";
 import { gcsService } from "../services/storageService.js";
+import { guard } from "../acl/guard.js";
+import { addGrant, isPerson, type Principal } from "../acl/principal.js";
+import * as org from "../acl/policies/org.js";
+import * as conversation from "../acl/policies/conversation.js";
 import { createLogger } from "../logger.js";
 import { publicShareLimiter } from "../middleware/rate-limiters.js";
 
@@ -179,7 +183,13 @@ export async function upsertDesignShare(params: {
 }
 
 /** Publish or update the stable share link for one Design Studio conversation. */
-designSharesRouter.post("/", async (req: Request, res: Response): Promise<void> => {
+/** An active share the person owns, in their org. */
+async function ownShare(p: Principal, id: string): Promise<boolean> {
+  if (!isPerson(p) || !p.orgId) return false;
+  return !!(await prisma.designArtifactShare.findFirst({ where: { id, ownerUserId: { in: [...p.ids] }, orgId: p.orgId }, select: { id: true } }));
+}
+
+designSharesRouter.post("/", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   try {
     const ownerUserId = getRequesterId(req);
     const requestOrgId = getOrgId(req);
@@ -297,7 +307,7 @@ designSharesRouter.post("/", async (req: Request, res: Response): Promise<void> 
 });
 
 /** Return the active owner-visible link without changing the published version. */
-designSharesRouter.get("/conversation/:conversationId", async (req: Request<{ conversationId: string }>, res: Response): Promise<void> => {
+designSharesRouter.get("/conversation/:conversationId", guard({ who: ["user"], params: { conversationId: conversation.read } }), async (req: Request<{ conversationId: string }>, res: Response): Promise<void> => {
   try {
     const ownerUserId = getRequesterId(req);
     const orgId = getOrgId(req);
@@ -320,7 +330,7 @@ designSharesRouter.get("/conversation/:conversationId", async (req: Request<{ co
   }
 });
 
-designSharesRouter.delete("/:shareId", async (req: Request<{ shareId: string }>, res: Response): Promise<void> => {
+designSharesRouter.delete("/:shareId", guard({ who: ["user"], params: { shareId: ownShare } }), async (req: Request<{ shareId: string }>, res: Response): Promise<void> => {
   try {
     const ownerUserId = getRequesterId(req);
     const orgId = getOrgId(req);
@@ -348,6 +358,8 @@ async function resolvePublicShare(req: Request) {
   const raw = req.headers[TOKEN_HEADER];
   if (typeof raw !== "string" || !TOKEN_RE.test(raw)) return null;
   const hash = tokenHash(raw);
+  // The bearer token is the capability: it opens the one share it hashes to, whoever owns it.
+  addGrant("DesignArtifactShare", { tokenHash: hash });
   const share = await prisma.designArtifactShare.findUnique({
     where: { tokenHash: hash },
     include: { attachment: true },
@@ -382,7 +394,7 @@ function denyPublicShare(res: Response): void {
   res.status(404).json({ success: false, error: "Shared design not found or no longer available" });
 }
 
-publicDesignSharesRouter.get("/metadata", publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
+publicDesignSharesRouter.get("/metadata", guard({ who: ["user"] }), publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
     const share = await authorizePublicShare(req);
     if (!share) {
@@ -404,7 +416,7 @@ publicDesignSharesRouter.get("/metadata", publicShareLimiter, async (req: Reques
   }
 });
 
-publicDesignSharesRouter.get("/content", publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
+publicDesignSharesRouter.get("/content", guard({ who: ["user"] }), publicShareLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
     const share = await authorizePublicShare(req);
     if (!share) {

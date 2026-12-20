@@ -121,7 +121,8 @@ export async function classifySessionSubsystemForBank(
  * POST transcript to claw's /internal/curator/distill and return the
  * SubsystemUpdate candidates. Returns [] on any failure.
  */
-export async function distillSession(t: SessionTranscriptForCurator): Promise<SubsystemUpdate[]> {
+/** `bankId` is the agent's bank in its org (bankIdForAgentOrg); claw reads its known subsystems from it. */
+export async function distillSession(t: SessionTranscriptForCurator, bankId: string): Promise<SubsystemUpdate[]> {
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/internal/curator/distill`;
 
   if (!serviceCallsConfigured()) {
@@ -138,7 +139,7 @@ export async function distillSession(t: SessionTranscriptForCurator): Promise<Su
         "Content-Type": "application/json",
         ...runtimeAuthHeaders("POST", url),
       },
-      body: JSON.stringify(t),
+      body: JSON.stringify({ ...t, bankId }),
       signal: AbortSignal.timeout(CURATE_TIMEOUT_MS),
     });
 
@@ -185,6 +186,8 @@ export interface DistillSessionFileArgs {
   source?: "claude" | "opencode" | "codex" | (string & {});
   /** Raw uploaded Claude/OpenCode/Codex export. */
   rawSession: string;
+  /** The agent's bank in its org (bankIdForAgentOrg). */
+  bankId: string;
 }
 
 /**

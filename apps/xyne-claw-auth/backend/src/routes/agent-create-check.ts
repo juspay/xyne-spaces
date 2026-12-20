@@ -3,12 +3,14 @@ import { prisma } from "../db.js";
 import { createAgentNotGranted, createAgentQueueError } from "../lib/agent-draft-card.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("agent-create-check");
 
 export const agentCreateCheckRouter = Router();
 
-agentCreateCheckRouter.post("/check", async (req: Request, res: Response) => {
+// The runtime asks for the run's user (body.userId): a trusted service, mounted behind requireRuntime.
+agentCreateCheckRouter.post("/check", guard({ who: ["service:xyne-claw", "service:xyne-claw-auth"] }), async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as { userId?: unknown; params?: unknown };
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const params =

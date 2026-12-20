@@ -10,9 +10,13 @@ export const sandboxRepoConfigRepository = {
 
   find: (orgId: string, key: string) => prisma.sandboxRepoConfig.findUnique({ where: { orgId_key: { orgId, key } } }),
 
-  /** Whether any org has a row under `key`: a workspace's own profile key stays unique across orgs for the runtime's cache. */
+  /**
+   * Whether any org has a row under `key`: a workspace's own profile key stays unique across orgs
+   * for the runtime's cache. Raw SQL on purpose: it answers taken or free across every org (the
+   * backstop would see only the caller's), and reads nothing else.
+   */
   keyTakenInAnyOrg: async (key: string) =>
-    (await prisma.sandboxRepoConfig.count({ where: { key, orgId: { not: null } } })) > 0,
+    (await prisma.$queryRaw<unknown[]>`SELECT 1 FROM "sandbox_repo_configs" WHERE "key" = ${key} AND "orgId" IS NOT NULL LIMIT 1`).length > 0,
 
   // Plain insert: a key taken meanwhile fails with P2002 instead of being overwritten.
   create: (orgId: string, key: string, config: Prisma.InputJsonValue, workspaceId: string, userId: string) =>

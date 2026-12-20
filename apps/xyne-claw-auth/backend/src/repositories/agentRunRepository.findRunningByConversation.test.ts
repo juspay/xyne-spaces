@@ -62,7 +62,7 @@ vi.mock("../db.js", () => ({
 }));
 
 vi.mock("@prisma/client", () => ({
-  Prisma: { sql: () => ({}), empty: {}, PrismaClientKnownRequestError: class extends Error {} },
+  Prisma: { sql: () => ({}), empty: {}, defineExtension: (e: unknown) => e, PrismaClientKnownRequestError: class extends Error {} },
 }));
 
 vi.mock("../logger.js", () => ({

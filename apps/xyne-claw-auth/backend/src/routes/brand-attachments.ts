@@ -13,8 +13,9 @@ import { parseBrandSummary } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { chatAttachmentRepository, designSystemRepository } from "../repositories/index.js";
 import { gcsService } from "../services/storageService.js";
-import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
-import { matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, principalOf } from "../acl/principal.js";
+import { own as ownAttachment } from "../acl/policies/attachment.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("brand-attachments");
@@ -45,27 +46,11 @@ function savedDesignSystemIdOf(metadata: unknown): string | null {
  *
  * Same ACL as the download route below — this exposes the same bytes.
  */
-/** The caller's org: the header requireAuth stamped, falling back to their own
- *  row. Same order the chat-project routes use. */
-async function resolveCallerOrgId(req: Request, requesterId: string): Promise<string | null> {
-  const headerOrgId = getOrgId(req);
-  if (headerOrgId) return headerOrgId;
-  const row = await prisma.user
-    .findFirst({ where: { id: requesterId }, select: { orgId: true } })
-    .catch(() => null);
-  return row?.orgId ?? null;
-}
-
-brandAttachmentsRouter.get("/attachments/:id/brand-summary", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+brandAttachmentsRouter.get("/attachments/:id/brand-summary", guard({ who: ["user"], params: { id: ownAttachment } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
-    const requesterId = getRequesterId(req);
-    if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
-
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (the guard, and the ChatAttachment scope).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
-
-    // Only the uploader: no admin reads another person's attachment.
-    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     // A brand summary is a few KB. Refusing anything larger keeps a malformed
     // or hostile upload from being read wholly into memory to be parsed.
@@ -116,10 +101,8 @@ brandAttachmentsRouter.get("/attachments/:id/brand-summary", async (req: Request
  * than overwriting it, so a double-click cannot silently repoint the card at a
  * duplicate.
  */
-brandAttachmentsRouter.post("/attachments/:id/brand-saved", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+brandAttachmentsRouter.post("/attachments/:id/brand-saved", guard({ who: ["user"], params: { id: ownAttachment } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
-    const requesterId = getRequesterId(req);
-    if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
     const designSystemId = (req.body as { designSystemId?: unknown } | undefined)?.designSystemId;
     if (typeof designSystemId !== "string" || !designSystemId.trim()) {
@@ -127,11 +110,8 @@ brandAttachmentsRouter.post("/attachments/:id/brand-saved", async (req: Request<
       return;
     }
 
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
-
-    // Only the uploader: no admin reads another person's attachment.
-    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     const existing = savedDesignSystemIdOf(att.metadata);
     if (existing) {
@@ -142,7 +122,8 @@ brandAttachmentsRouter.post("/attachments/:id/brand-saved", async (req: Request<
     // The id is recorded on an org-visible attachment and later used to show the
     // card as saved, so it must name a design system that actually exists in the
     // caller's org — not any string they send.
-    const callerOrgId = await resolveCallerOrgId(req, requesterId);
+    const p = principalOf(req);
+    const callerOrgId = isPerson(p) ? p.orgId : undefined;
     const target = callerOrgId
       ? await designSystemRepository.findById(designSystemId.trim(), callerOrgId)
       : null;

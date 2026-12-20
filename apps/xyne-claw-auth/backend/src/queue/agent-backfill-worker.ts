@@ -13,22 +13,37 @@ import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { backfillBatches } from "../services/memoryCronService.js";
+import { currentPrincipal, runAs } from "../acl/principal.js";
+import { agentView } from "../acl/policies/agent-run.js";
+import { userPrincipal } from "../acl/identity.js";
 import { AGENT_BACKFILL_QUEUE_NAME, type AgentBackfillJobData } from "./agent-backfill-queue.js";
 
 const logger = createLogger("agent-backfill-worker", createTraceId());
 
 let worker: Worker<AgentBackfillJobData> | undefined;
 
+export async function runAgentBackfillJob(job: Pick<Job<AgentBackfillJobData>, "id" | "data">) {
+  const { orgId, agentSlug, from, to, requestedBy } = job.data;
+  // Jobs queued before orgId/requestedBy were required name no org or person to act as: drop them.
+  if (!orgId || !requestedBy) {
+    logger.warn("[agent-backfill] skipping job with no orgId or requestedBy", { agentSlug, jobId: job.id });
+    return { skipped: true as const };
+  }
+  logger.info("[agent-backfill] start", { orgId, agentSlug, from, to, requestedBy, jobId: job.id });
+  // As the person who asked for it, in the agent's org (the route checked they may edit it);
+  // the agent view opens that agent's runs in the org, whoever ran them.
+  const summary = await runAs(await userPrincipal(requestedBy, orgId), async () => {
+    if (!(await agentView(currentPrincipal()!, agentSlug))) throw new Error(`agent-backfill: ${requestedBy} may no longer edit ${agentSlug}`);
+    return backfillBatches(orgId, agentSlug, { from, to });
+  });
+  logger.info("[agent-backfill] done", { agentSlug, jobId: job.id, ...summary });
+  return summary;
+}
+
 export function initAgentBackfillWorker(): Worker<AgentBackfillJobData> {
   worker = new Worker<AgentBackfillJobData>(
     AGENT_BACKFILL_QUEUE_NAME,
-    async (job: Job<AgentBackfillJobData>) => {
-      const { agentSlug, from, to, requestedBy } = job.data;
-      logger.info("[agent-backfill] start", { agentSlug, from, to, requestedBy, jobId: job.id });
-      const summary = await backfillBatches(agentSlug, { from, to });
-      logger.info("[agent-backfill] done", { agentSlug, jobId: job.id, ...summary });
-      return summary;
-    },
+    runAgentBackfillJob,
     {
       connection: redisService.getConnection(),
       concurrency: 1,

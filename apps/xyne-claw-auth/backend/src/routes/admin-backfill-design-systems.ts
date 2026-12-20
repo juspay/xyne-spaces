@@ -29,6 +29,8 @@ import { errMsg } from "../lib/errors.js";
 import { getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
 
+import { guard } from "../acl/guard.js";
+import * as org from "../acl/policies/org.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("admin-backfill-design-systems");
 
@@ -76,7 +78,7 @@ async function linkAgent(agentId: string, designSystemId: string): Promise<boole
   return false;
 }
 
-router.post("/backfill-design-systems", async (req: Request, res: Response): Promise<void> => {
+router.post("/backfill-design-systems", guard({ who: ["user"], check: org.agentAdmin }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "x-user-id required" });

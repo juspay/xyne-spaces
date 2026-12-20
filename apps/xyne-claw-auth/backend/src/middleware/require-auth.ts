@@ -8,6 +8,9 @@ import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload 
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
+import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
+import { runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("require-auth");
@@ -30,6 +33,69 @@ export function verifiedUser(req: Request): VerifiedUser | undefined {
 
 function rememberUser(req: Request, userId: string, orgId: string | undefined, via: VerifiedVia): void {
   verifiedUsers.set(req, { userId, ...(orgId ? { orgId } : {}), via });
+}
+
+// The people this request's gates already built principals for: a stacked gate (mount level and
+// per route, or a session gate then a run gate) for the same person reuses their ids.
+const builtPrincipals = new WeakMap<Request, PersonPrincipal[]>();
+
+function remembered(req: Request, userId: string): PersonPrincipal | undefined {
+  return builtPrincipals.get(req)?.find((p) => p.userId === userId);
+}
+
+function remember(req: Request, p: Principal): Principal {
+  if (isPerson(p)) builtPrincipals.set(req, [...(builtPrincipals.get(req) ?? []), p]);
+  return p;
+}
+
+async function userPrincipalFor(req: Request, userId: string, orgId: string | undefined, extraIds: readonly (string | undefined)[]): Promise<Principal> {
+  const known = remembered(req, userId);
+  if (!known) return remember(req, await userPrincipal(userId, orgId, extraIds));
+  const ids = [...new Set([...known.ids, ...extraIds.filter((v): v is string => !!v)])];
+  return { kind: "user", userId, ids, orgId: orgId ?? known.orgId };
+}
+
+/**
+ * The run's principal, as acl/identity.ts runPrincipal builds it, without repeating the lookups
+ * this request already made: the org attachOrgContext read for the run's user (`orgId`), and the
+ * ids of a principal a stacked gate built for them. An agent-owned run takes the agent's org.
+ */
+async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: string): Promise<Principal> {
+  if (run.uid === AGENT_RUN_USER) return runPrincipal(run);
+  const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
+  if (!person) return remember(req, await runPrincipal(run));
+  const org = orgId ?? person.orgId;
+  return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug });
+}
+
+/**
+ * Continue as the principal `build` makes. Building it reads the database; a failure there is
+ * answered 503 (Express 4 drops an async middleware's rejection, which would leave the caller
+ * waiting), never treated as "no one".
+ */
+async function enterBuilt(req: Request, res: Response, next: NextFunction, build: () => Promise<Principal>): Promise<void> {
+  let principal: Principal;
+  try {
+    principal = await build();
+  } catch (err) {
+    log.warn(`[require-auth] building the principal failed ${req.method} ${req.originalUrl ?? req.url}:`, err instanceof Error ? err.message : err);
+    res.setHeader("Retry-After", "1");
+    res.status(503).json({ success: false, error: "Authentication service unavailable", code: "AUTH_UPSTREAM_UNAVAILABLE" });
+    return;
+  }
+  enterAs(req, principal, next);
+}
+
+/** Continue the request as the person this gate verified (acl/principal.ts). Stacked gates reuse it. */
+async function continueAsVerifiedUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterBuilt(req, res, next, async () => {
+    const user = verifiedUsers.get(req);
+    if (!user) throw new Error("require-auth: no verified user to continue as");
+    const known = principalOf(req);
+    return known?.kind === "user" && known.userId === user.userId
+      ? known
+      : userPrincipalFor(req, user.userId, user.orgId, [headerValue(req, "x-spaces-user-id")]);
+  });
 }
 
 /**
@@ -366,7 +432,7 @@ export async function requireAuth(
       log.warn(`[require-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
     });
     await stampVerifiedIdentity(req, spacesIdentity, "[require-auth]", "session");
-    next();
+    await continueAsVerifiedUser(req, res, next);
     return;
   }
 
@@ -383,7 +449,7 @@ export async function requireAuth(
     return;
   }
   if (signed) {
-    next();
+    await continueAsVerifiedUser(req, res, next);
     return;
   }
 
@@ -395,7 +461,7 @@ export async function requireAuth(
   }
   if (service !== "missing" && service !== "rejected") {
     clearUserPin(req);
-    next();
+    enterAs(req, servicePrincipal(service), next);
     return;
   }
 
@@ -435,8 +501,9 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     ...(run.aslug ? { agentSlug: run.aslug } : {}),
     ...(run.appid ? { spacesAppId: run.appid } : {}),
   };
-  rememberUser(req, run.uid, await attachOrgContext(req, run.uid), "run-token");
-  next();
+  const orgId = await attachOrgContext(req, run.uid);
+  rememberUser(req, run.uid, orgId, "run-token");
+  await enterBuilt(req, res, next, () => runPrincipalFor(req, run, orgId));
 }
 
 /**
@@ -452,7 +519,7 @@ export function resultRun(res: Response): SessionTokenPayload {
 }
 
 export function requireResultToken(getSessionId: (req: Request) => string | string[] | undefined) {
-  return (req: Request, res: Response, next: NextFunction): void => {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const raw = getSessionId(req);
     const sid = (Array.isArray(raw) ? raw[0] : raw) ?? "";
     const check = checkResultCallbackToken(req.headers["x-session-token"] as string | undefined, sid);
@@ -461,9 +528,10 @@ export function requireResultToken(getSessionId: (req: Request) => string | stri
       res.status(401).json({ success: false, error: `session token ${check.reason}` });
       return;
     }
-    // The run the token names, for the route to take its user from (resultRun).
+    // The run the token names, for the route to take its user from (resultRun); the rest of the
+    // request acts as that run.
     res.locals["resultRun"] = check.run;
-    next();
+    await enterBuilt(req, res, next, () => runPrincipalFor(req, check.run));
   };
 }
 
@@ -501,5 +569,5 @@ export async function requireUserAuth(
     log.warn(`[require-user-auth] ensureUserExists(${userId}) failed:`, err instanceof Error ? err.message : err);
   });
   await stampVerifiedIdentity(req, spacesIdentity, "[require-user-auth]", "session");
-  next();
+  await continueAsVerifiedUser(req, res, next);
 }

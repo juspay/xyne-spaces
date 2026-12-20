@@ -40,6 +40,10 @@ vi.mock("../db.js", () => ({
       }),
     },
     designArtifactShare: {
+      findFirst: vi.fn(async (args: { where: { id: string; ownerUserId: { in: string[] }; orgId: string } }) =>
+        state.share && state.share["id"] === args.where.id && args.where.ownerUserId.in.includes(state.share["ownerUserId"] as string) &&
+        state.share["orgId"] === args.where.orgId ? state.share : null,
+      ),
       findUnique: vi.fn(async (args: { where: Record<string, unknown>; include?: unknown }) => {
         if (!state.share) return null;
         const compound = args.where["ownerUserId_conversationId"] as { ownerUserId: string; conversationId: string } | undefined;
@@ -95,6 +99,8 @@ async function requestJson(
 ): Promise<{ status: number; body: Record<string, any>; headers: Record<string, string> }> {
   const { designSharesRouter, publicDesignSharesRouter } = await import("./design-shares.js");
   const router = routerName === "owner" ? designSharesRouter : publicDesignSharesRouter;
+  const { runAs } = await import("../acl/principal.js");
+  const userId = options.userId === null ? null : options.userId ?? "user-1";
   return await new Promise((resolve, reject) => {
     let statusCode = 200;
     const headers: Record<string, string> = {};
@@ -113,11 +119,14 @@ async function requestJson(
       setHeader(name: string, value: string) { headers[name.toLowerCase()] = value; return this; },
       json(payload: Record<string, any>) { resolve({ status: statusCode, body: payload, headers }); return this; },
     } as unknown as Response;
-    (router as unknown as { handle: (req: Request, res: Response, next: (err?: unknown) => void) => void })
+    const handle = () => (router as unknown as { handle: (req: Request, res: Response, next: (err?: unknown) => void) => void })
       .handle(req, res, (err?: unknown) => {
         if (err) reject(err);
         else resolve({ status: 404, body: {}, headers });
       });
+    // The auth gate's principal for the signed-in person (none when signed out).
+    if (userId) runAs({ kind: "user", userId, ids: [userId], orgId: "org-1" }, handle);
+    else handle();
   });
 }
 
@@ -235,5 +244,13 @@ describe("design artifact sharing", () => {
     });
     expect(result.status).toBe(404);
     expect(state.share).toBeNull();
+  });
+
+  it("does not let another person revoke someone's share", async () => {
+    await requestJson("owner", "POST", "/", {
+      body: { attachmentId: "attachment-1", conversationId: "conv-1", title: "Checkout" },
+    });
+    expect((await requestJson("owner", "DELETE", "/share-1", { userId: "user-2" })).status).toBe(404);
+    expect(state.share?.["revokedAt"]).toBeNull();
   });
 });

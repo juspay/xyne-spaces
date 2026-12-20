@@ -17,6 +17,7 @@ import { errMsg } from "../lib/errors.js";
 import type { Request, Response } from "express";
 import { gcsService } from "../services/storageService.js";
 import { redisService } from "../redis.js";
+import { guard } from "../acl/guard.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("sessions-archive");
@@ -81,6 +82,10 @@ export function isSafeConversationId(id: string): boolean {
 
 export const sessionsArchiveRouter = Router();
 
+// The runtime's own session files and locks (GCS and Redis), keyed by the id it runs under; no
+// person's rows are read or written here, so the runtime service is the only caller.
+const RUNTIME = ["service:xyne-claw", "service:xyne-claw-auth"] as const;
+
 /**
  * POST /archive
  * Body: { conversationId, files: [{ path, contentBase64 }] }
@@ -90,7 +95,7 @@ export const sessionsArchiveRouter = Router();
  * dir; we just persist them verbatim. If any single upload fails, the whole
  * request returns 500 — caller MUST treat that as "do not delete locally".
  */
-sessionsArchiveRouter.post("/archive", async (req: Request, res: Response) => {
+sessionsArchiveRouter.post("/archive", guard({ who: RUNTIME }), async (req: Request, res: Response) => {
   const body = req.body as ArchiveRequestBody;
   const conversationId = body.conversationId;
   const files = body.files;
@@ -153,7 +158,7 @@ function isNotFound(err: unknown): boolean {
   return /not found|does not exist|no such bucket/i.test(errMsg(err));
 }
 
-sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: Response) => {
+sessionsArchiveRouter.get("/restore/:conversationId", guard({ who: RUNTIME }), async (req: Request, res: Response) => {
   const rawParam = req.params["conversationId"];
   const conversationId = typeof rawParam === "string" ? rawParam : undefined;
 
@@ -199,7 +204,7 @@ sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: 
  * GET /lock/:conversationId
  * Non-mutating status check for migration/backfill tooling.
  */
-sessionsArchiveRouter.get("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.get("/lock/:conversationId", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   if (!isSafeConversationId(conversationId)) {
     res.status(400).json({ success: false, error: "conversationId required" });
@@ -220,7 +225,7 @@ sessionsArchiveRouter.get("/lock/:conversationId", async (req: Request<{ convers
  * Acquire the conversation lock. Returns { success, acquired }. `acquired` is
  * false when another holder already owns it. SET NX PX = atomic acquire+expire.
  */
-sessionsArchiveRouter.post("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.post("/lock/:conversationId", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
   if (!isSafeConversationId(conversationId) || !holder) {
@@ -245,7 +250,7 @@ sessionsArchiveRouter.post("/lock/:conversationId", async (req: Request<{ conver
  * POST /lock/:conversationId/refresh  body { holder, ttlMs }
  * Extend the TTL, but only if the caller still owns the lock.
  */
-sessionsArchiveRouter.post("/lock/:conversationId/refresh", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.post("/lock/:conversationId/refresh", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
   if (!isSafeConversationId(conversationId) || !holder) {
@@ -275,7 +280,7 @@ sessionsArchiveRouter.post("/lock/:conversationId/refresh", async (req: Request<
  * DELETE /lock/:conversationId  body { holder }
  * Release the lock, but only if the caller owns it (compare-and-delete).
  */
-sessionsArchiveRouter.delete("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.delete("/lock/:conversationId", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder } = (req.body ?? {}) as { holder?: string };
   if (!isSafeConversationId(conversationId) || !holder) {

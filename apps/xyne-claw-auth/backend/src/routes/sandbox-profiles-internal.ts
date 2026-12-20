@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { DEFAULT_REPO_CONFIGS, isSharedSandboxProfileKey, type RepoSetupConfig } from "xyne-claw-shared";
 import { asyncHandler, badRequest, conflict, notFound, ok } from "../lib/http.js";
 import { isOrgAdmin } from "../middleware/agent-acl.js";
@@ -15,14 +15,20 @@ import {
   templateDiskRecord,
 } from "../lib/sandbox-repo-configs.js";
 import { listSandboxTemplates } from "../lib/sandbox-templates.js";
+import { workspaceOrgId } from "../lib/workspace-org.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import { admin } from "../acl/policies/org.js";
+import { enterAs, principalOf, type Principal } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("sandbox-profiles-internal");
 
 /**
- * Spaces → sandbox profile editor (Spaces service assertion). Spaces decides who may edit; this layer only
- * keeps ownership straight: every row is one org's (the org of the Spaces user or workspace), and a
- * workspace's profile is reachable only with that workspaceId. An org's edit of a built-in is that org's.
+ * Spaces → sandbox profile editor (Spaces service assertion). Every row is one org's (the org of the
+ * Spaces user or workspace), and a workspace's profile is reachable only with that workspaceId. An
+ * org's edit of a built-in is that org's. A change runs as its actor, who must be an org admin of the
+ * org they act in (checked here, not only by Spaces).
  */
 export const sandboxProfilesInternalRouter = Router();
 
@@ -41,25 +47,6 @@ const isBuiltIn = (key: string): boolean => Object.hasOwn(DEFAULT_REPO_CONFIGS, 
 
 function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
-}
-
-/**
- * The claw org a Spaces workspace belongs to: its Spaces mapping (connected_surfaces, written by
- * spaces-sync), else the older surface_tenant_links. A workspace mapped to two orgs has none.
- */
-async function workspaceOrgId(workspaceId: string): Promise<string | null> {
-  const mapped = await prisma.connectedSurface.findMany({
-    where: { surfaceId: "spaces", surfaceTenantId: workspaceId },
-    select: { orgId: true },
-    distinct: ["orgId"],
-    take: 2,
-  });
-  if (mapped.length > 0) return mapped.length === 1 ? mapped[0]!.orgId : null;
-  const link = await prisma.surfaceTenantLink.findUnique({
-    where: { surfaceType_surfaceTenantId: { surfaceType: "spaces", surfaceTenantId: workspaceId } },
-    select: { orgId: true },
-  });
-  return link?.orgId ?? null;
 }
 
 /**
@@ -89,16 +76,36 @@ async function isSpacesUserOrgAdmin(spacesUserId: string, workspaceId: string): 
   return !!who && isOrgAdmin(who.userId, who.orgId);
 }
 
-/** The org every change below is made in: the actor's, or 404 when they have no claw org. */
-async function actorOrgId(actorUserId: string, workspaceId: string): Promise<string> {
-  const who = await spacesUserOrg(actorUserId, workspaceId);
-  if (!who) throw notFound("no claw org for this user", "sandbox_profile_org_not_found");
-  return who.orgId;
+const actors = new WeakMap<Request, Principal>();
+
+/** The policy on a change's `actorUserId`: an org admin of the claw org they act in (for the body's workspace). */
+async function orgAdminActor(_p: Principal, actorUserId: string, req: Request): Promise<boolean> {
+  const who = await spacesUserOrg(actorUserId, str((req.body as Record<string, unknown> | undefined)?.["workspaceId"]));
+  if (!who) return false;
+  const actor = await userPrincipal(who.userId, who.orgId, [actorUserId]);
+  if (!(await admin(actor))) return false;
+  actors.set(req, actor);
+  return true;
+}
+
+/** The rest of a change runs as its actor (the guard checked them). */
+function actAsActor(req: Request, _res: Response, next: NextFunction): void {
+  const actor = actors.get(req);
+  if (!actor) throw new Error("sandbox-profiles: no checked actor");
+  enterAs(req, actor, next);
+}
+
+/** The org every change below is made in: its actor's. */
+function actorOrgId(req: Request): string {
+  const p = principalOf(req);
+  if (p?.kind !== "user" || !p.orgId) throw notFound("no claw org for this user", "sandbox_profile_org_not_found");
+  return p.orgId;
 }
 
 /** Built-ins (with the org's override, if any) plus the workspace's own rows, disabled ones included. */
 sandboxProfilesInternalRouter.get(
   "/",
+  guard({ who: ["service:xyne-spaces"] }),
   asyncHandler(async (req, res) => {
     const workspaceId = str(req.query["workspaceId"]);
     if (!workspaceId) throw badRequest("workspaceId is required");
@@ -144,6 +151,7 @@ sandboxProfilesInternalRouter.get(
 
 sandboxProfilesInternalRouter.get(
   "/templates",
+  guard({ who: ["service:xyne-spaces"] }),
   asyncHandler(async (req, res) => {
     // the workspace's org when Spaces names one; else every template a profile uses (the runtime's set)
     const workspaceId = str(req.query["workspaceId"]);
@@ -158,6 +166,7 @@ sandboxProfilesInternalRouter.get(
 // user's org. A change is made for that org only, a built-in's included.
 sandboxProfilesInternalRouter.get(
   "/claw-admin",
+  guard({ who: ["service:xyne-spaces"] }),
   asyncHandler(async (req, res) => {
     const userId = str(req.query["userId"]);
     if (!userId) throw badRequest("userId is required");
@@ -184,13 +193,15 @@ async function ownedRow(orgId: string, key: string, workspaceId: string) {
 
 sandboxProfilesInternalRouter.put(
   "/:key",
+  guard({ who: ["service:xyne-spaces"], body: { actorUserId: orgAdminActor }, required: ["actorUserId"] }),
+  actAsActor,
   asyncHandler(async (req, res) => {
     const key = String(req.params["key"] ?? "");
     const body = (req.body ?? {}) as Record<string, unknown>;
     const workspaceId = str(body["workspaceId"]);
     const actorUserId = str(body["actorUserId"]);
-    if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
-    const orgId = await actorOrgId(actorUserId, workspaceId);
+    if (!workspaceId) throw badRequest("workspaceId is required");
+    const orgId = actorOrgId(req);
     // A shared read-only sandbox is one disk for every org, so its list is never one org's to change.
     if (body["create"] !== true && isBuiltIn(key) && isSharedSandboxProfileKey(key)) {
       throw badRequest(`"${key}" is the shared read-only sandbox's profile and is the same for every org`, "sandbox_profile_shared");
@@ -230,15 +241,17 @@ sandboxProfilesInternalRouter.put(
 
 sandboxProfilesInternalRouter.post(
   "/:key/enabled",
+  guard({ who: ["service:xyne-spaces"], body: { actorUserId: orgAdminActor }, required: ["actorUserId"] }),
+  actAsActor,
   asyncHandler(async (req, res) => {
     const key = String(req.params["key"] ?? "");
     const body = (req.body ?? {}) as Record<string, unknown>;
     const workspaceId = str(body["workspaceId"]);
     const actorUserId = str(body["actorUserId"]);
-    if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
+    if (!workspaceId) throw badRequest("workspaceId is required");
     if (typeof body["enabled"] !== "boolean") throw badRequest("enabled must be a boolean");
     const enabled = body["enabled"];
-    const orgId = await actorOrgId(actorUserId, workspaceId);
+    const orgId = actorOrgId(req);
     const existing = await ownedRow(orgId, key, workspaceId);
     log.info(`[sandbox-profiles] ${actorUserId} set "${key}" enabled=${enabled} (org ${orgId})`);
     // A built-in back on with an unedited copy: drop the org's row so code updates reach it again.
@@ -264,13 +277,14 @@ sandboxProfilesInternalRouter.post(
 /** Built-in only: drop the org's stored copy so the code version applies to it again. */
 sandboxProfilesInternalRouter.post(
   "/:key/reset",
+  guard({ who: ["service:xyne-spaces"], body: { actorUserId: orgAdminActor }, required: ["actorUserId"] }),
+  actAsActor,
   asyncHandler(async (req, res) => {
     const key = String(req.params["key"] ?? "");
     const body = (req.body ?? {}) as Record<string, unknown>;
     const actorUserId = str(body["actorUserId"]);
     if (!isBuiltIn(key)) throw badRequest("only a built-in sandbox profile can be reset");
-    if (!actorUserId) throw badRequest("actorUserId is required");
-    const orgId = await actorOrgId(actorUserId, str(body["workspaceId"]));
+    const orgId = actorOrgId(req);
     // the org's override, or an older workspace profile of the org that holds the key (a repair)
     const row = await sandboxRepoConfigRepository.find(orgId, key);
     if (row) await sandboxRepoConfigRepository.delete(orgId, key);
