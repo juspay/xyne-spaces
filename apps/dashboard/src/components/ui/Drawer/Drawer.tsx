@@ -10,6 +10,9 @@ import { cn } from '../../../utils/classNames';
 import { useNativeDrawerBridge } from '../../../hooks/useNativeDrawerBridge';
 import { popupWasOpen, tooltipWasOpen } from '../overlayGuard';
 
+/** `data-*` attributes for the area around an overlay, e.g. `data-track-name` for click analytics. */
+export type OverlayDataProps = Record<`data-${string}`, string>;
+
 export interface DrawerChangeDetails {
   reason: string;
   event: Event;
@@ -28,6 +31,8 @@ export interface DrawerProps {
   focusRef?: RefObject<HTMLElement | null>;
   /** Merged onto the scroll wrapper around `children`. */
   bodyClassName?: string;
+  /** `data-*` attributes for the area outside the sheet, so a tap on the backdrop can be tracked. */
+  overlayProps?: OverlayDataProps;
 }
 
 /**
@@ -57,6 +62,7 @@ export const Drawer = ({
   description,
   focusRef,
   bodyClassName,
+  overlayProps,
 }: DrawerProps): React.ReactElement => {
   useNativeDrawerBridge({ open, onOpenChange });
 
@@ -88,6 +94,7 @@ export const Drawer = ({
       {trigger && <DrawerTrigger render={trigger as ReactElement} />}
 
       <DrawerContent
+        {...(overlayProps !== undefined && { overlayProps })}
         {...(focusRef !== undefined && { initialFocus: focusRef })}
         // Styling-only, kept so the phone sheet looks as today until the user rules on the Drawer's
         // look (listed in the REVIEW): background, 20px top corners, no top border, 96dvh cap, text size (16px with the page's unitless 1.5 line-height:

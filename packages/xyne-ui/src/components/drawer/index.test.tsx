@@ -43,4 +43,9 @@ describe("Drawer (shadcn base-nova)", () => {
   it("draws its scrim even when nested (Base UI hides a nested backdrop unless forceRender is set)", () => {
     expect(source).toMatch(/forceRender\s*\n\s*\{\.\.\.props\}/);
   });
+  it("passes overlayProps to the backdrop and lets presses through the viewport only then", () => {
+    expect(source).toMatch(/\{\.\.\.overlayProps\}/);
+    expect(source).toContain('"data-[modal=true]:pointer-events-none"');
+    expect(source).toContain('"data-[modal=true]:pointer-events-auto"');
+  });
 });

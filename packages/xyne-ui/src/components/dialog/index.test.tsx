@@ -65,4 +65,7 @@ describe("Dialog (shadcn base-nova)", () => {
     expect(source).toContain("@xyne/icons");
     expect(source).not.toContain("lucide-react");
   });
+  it("passes overlayProps to the backdrop (click-tracking attributes)", () => {
+    expect(source).toContain("<DialogOverlay {...overlayProps} />");
+  });
 });

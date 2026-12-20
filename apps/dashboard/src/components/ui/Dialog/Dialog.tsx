@@ -8,6 +8,7 @@ import {
   DialogTrigger,
 } from '@xyne/ui/components/dialog';
 import Drawer from '../Drawer';
+import type { OverlayDataProps } from '../Drawer/Drawer';
 import { cn } from '../../../utils/classNames';
 import { OverlayZIndexContext } from '../../../contexts/OverlayZIndexContext';
 import { useOverlayEffect } from '../../../machines/stateMachine';
@@ -95,8 +96,13 @@ export interface DialogProps {
   onPointerDownOutside?: ContentProps['onPointerDownOutside'];
   onInteractOutside?: ContentProps['onInteractOutside'];
   testId?: string;
-  /** Keep the Radix modal on small screens instead of switching to the default drawer. */
+  /** Keep the centred dialog on small screens instead of switching to the bottom drawer. */
   mobileVariant?: 'drawer' | 'dialog';
+  /**
+   * `data-*` attributes (e.g. `data-track-name`) for the area a press outside the dialog lands on,
+   * so a click on the backdrop can be tracked as it was before the move to Base UI.
+   */
+  overlayProps?: OverlayDataProps;
 }
 
 /**
@@ -134,6 +140,7 @@ export const Dialog = ({
   onInteractOutside,
   testId,
   mobileVariant = 'drawer',
+  overlayProps,
 }: DialogProps): React.ReactElement => {
   const [isMobile, setIsMobile] = useState(false);
   useOverlayEffect(open ?? false);
@@ -226,6 +233,7 @@ export const Dialog = ({
       <Drawer
         {...(trigger !== undefined && { trigger })}
         {...(open !== undefined && { open })}
+        {...(overlayProps !== undefined && { overlayProps })}
         // Same Escape / outside-press rules as the desktop dialog (a Radix select open on top is
         // closed by the press, not the sheet).
         onOpenChange={handleOpenChange}
@@ -242,6 +250,7 @@ export const Dialog = ({
 
       <DialogContent
         showCloseButton={false}
+        {...(overlayProps !== undefined && { overlayProps })}
         {...(initialFocus !== undefined && { initialFocus })}
         data-testid={testId ?? 'dialog-content'}
         className={cn(
