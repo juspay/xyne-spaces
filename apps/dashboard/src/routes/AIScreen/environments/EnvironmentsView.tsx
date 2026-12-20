@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from '@/utils/toast';
 import {
@@ -39,6 +38,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import Input from '@/components/ui/Input';
 import { Panel, ResizableGroup, Separator } from '@/components/ui/Resizable/Resizable';
+import { SideSheet } from '@/components/ui/SideSheet';
 import { Tabs } from '@/components/ui/Tabs';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
 import { Switch } from '@/components/ui/Switch';
@@ -332,7 +332,7 @@ function RawConfig({ config }: { config: ProfileConfig }): ReactElement {
       <Button
         variant='ghost'
         size='sm'
-        className='absolute right-3 top-3 text-zinc-300 hover:bg-white/10 hover:text-white'
+        className='absolute right-3 top-3 text-zinc-300 hover:bg-white/10 hover:text-white border-transparent bg-transparent dark:bg-transparent dark:border-transparent dark:hover:bg-white/10'
         onClick={() => {
           void navigator.clipboard.writeText(json);
           setCopied(true);
@@ -693,18 +693,14 @@ function EnvironmentsLayout({
   return (
     <>
       {children}
-      <DialogPrimitive.Root open={Boolean(detail)} onOpenChange={open => !open && onClose()}>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className='fixed inset-0 z-50 bg-black/40' />
-          <DialogPrimitive.Content
-            className='fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col border-l border-border bg-background shadow-xl focus:outline-hidden'
-            aria-describedby={undefined}
-          >
-            <DialogPrimitive.Title className='sr-only'>{title}</DialogPrimitive.Title>
-            {detail}
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+      <SideSheet
+        open={Boolean(detail)}
+        onOpenChange={open => !open && onClose()}
+        title={title}
+        width='min(100%, 42rem)'
+      >
+        {detail}
+      </SideSheet>
     </>
   );
 }

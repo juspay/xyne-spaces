@@ -85,6 +85,7 @@ import { TRACK_ICON_GROUPS } from './trackIcons';
 import { TabsList, TabsTrigger, Tabs as UiTabs } from '@xyne/ui/components/tabs';
 import { CreateTicketModal } from '../../components/Tickets/CreateTicketModal/CreateTicketModal';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
+import { SideSheet } from '../../components/ui/SideSheet';
 import Input from '../../components/ui/Input';
 import Textarea from '../../components/ui/Textarea';
 import { Panel, ResizableGroup, Separator } from '../../components/ui/Resizable/Resizable';
@@ -5278,80 +5279,73 @@ export default function SdlcScreen(): ReactElement {
           so the columns stay visible and the reader is still a comfortable
           measure. */}
       {readerCanvasId && (
-        <div className='fixed inset-0 z-50 flex' role='dialog' aria-modal='true'>
-          <button
-            type='button'
-            aria-label='Close preview'
-            onClick={closeReader}
-            className={cn(
-              'flex-1 bg-black/50 backdrop-blur-xs duration-200',
-              readerClosing ? 'animate-out fade-out' : 'animate-in fade-in',
-            )}
-            data-track-category='SdlcHub'
-            data-track-name='ArtifactReaderDismissed'
-          />
-          <div
-            className={cn(
-              'flex h-full w-2/3 min-w-[520px] flex-col border-l border-border bg-background shadow-2xl duration-200 ease-out motion-reduce:animate-none',
-              readerClosing ? 'animate-out slide-out-to-right' : 'animate-in slide-in-from-right',
-            )}
-          >
-            <div className='flex h-[52px] shrink-0 items-center gap-2 border-b border-border px-4'>
-              <span className='min-w-0 flex-1 truncate text-[13px] font-semibold'>
-                {readerTitle || 'Artifact'}
-              </span>
-              {/* Icons: this bar sits directly above the canvas's own toolbar, and
+        <SideSheet
+          open={!readerClosing}
+          onOpenChange={next => {
+            if (!next) closeReader();
+          }}
+          title={readerTitle || 'Artifact'}
+          width='min(100%, max(66.667vw, 520px))'
+          overlayProps={{
+            'data-track-category': 'SdlcHub',
+            'data-track-name': 'ArtifactReaderDismissed',
+          }}
+        >
+          <div className='flex h-[52px] shrink-0 items-center gap-2 border-b border-border px-4'>
+            <span aria-hidden className='min-w-0 flex-1 truncate text-[13px] font-semibold'>
+              {readerTitle || 'Artifact'}
+            </span>
+            {/* Icons: this bar sits directly above the canvas's own toolbar, and
                   two worded buttons made the two rows compete. */}
-              <button
-                type='button'
-                onClick={event => {
-                  const id = readerCanvasId;
-                  closeReader();
-                  openCanvas(id, { event });
-                }}
-                title='Open in a new window'
-                aria-label='Open in a new window'
-                className='rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-                data-track-category='SdlcHub'
-                data-track-name='ArtifactReaderOpenedInWindow'
-              >
-                <ExternalLink className='size-4' />
-              </button>
-              <button
-                type='button'
-                onClick={() => {
-                  const id = readerCanvasId;
-                  closeReader();
-                  openCanvas(id);
-                }}
-                title='Open the artifact'
-                aria-label='Open the artifact'
-                className='rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-                data-track-category='SdlcHub'
-                data-track-name='ArtifactReaderOpened'
-              >
-                <Maximize2 className='size-4' />
-              </button>
-              <button
-                type='button'
-                onClick={closeReader}
-                aria-label='Close'
-                className='-mr-1 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-                data-track-category='SdlcHub'
-                data-track-name='ArtifactReaderClosed'
-              >
-                <X className='size-4' />
-              </button>
-            </div>
-            <div className='min-h-0 flex-1 overflow-hidden'>
-              <StableCanvasScreen
-                key={readerCanvasId}
-                canvasId={readerCanvasId}
-                showAskAiAction={false}
-              />
-            </div>
+            <button
+              type='button'
+              onClick={event => {
+                const id = readerCanvasId;
+                closeReader();
+                openCanvas(id, { event });
+              }}
+              title='Open in a new window'
+              aria-label='Open in a new window'
+              className='rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              data-track-category='SdlcHub'
+              data-track-name='ArtifactReaderOpenedInWindow'
+            >
+              <ExternalLink className='size-4' />
+            </button>
+            <button
+              type='button'
+              onClick={() => {
+                const id = readerCanvasId;
+                closeReader();
+                openCanvas(id);
+              }}
+              title='Open the artifact'
+              aria-label='Open the artifact'
+              className='rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              data-track-category='SdlcHub'
+              data-track-name='ArtifactReaderOpened'
+            >
+              <Maximize2 className='size-4' />
+            </button>
+            <button
+              type='button'
+              onClick={closeReader}
+              aria-label='Close'
+              className='-mr-1 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              data-track-category='SdlcHub'
+              data-track-name='ArtifactReaderClosed'
+            >
+              <X className='size-4' />
+            </button>
           </div>
-        </div>
+          <div className='min-h-0 flex-1 overflow-hidden'>
+            <StableCanvasScreen
+              key={readerCanvasId}
+              canvasId={readerCanvasId}
+              showAskAiAction={false}
+            />
+          </div>
+        </SideSheet>
       )}
 
       <Dialog open={linkDialog} onOpenChange={setLinkDialog} title='Link context'>
