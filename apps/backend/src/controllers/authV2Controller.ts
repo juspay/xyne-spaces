@@ -1,11 +1,10 @@
 import { Request, Response } from 'express';
 import {
-  autoLoginSingleWorkspaceData,
-  getElectronExchangeOrgRoleData,
   getLastWorkspaceAccessForRefreshData,
   hasWorkspaceAccessForRefreshData,
   loginToWorkspaceData,
   validateRefreshSessionData,
+  type LoginToWorkspaceResult,
 } from '@/bypassAcl/appCoreServices';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
@@ -63,26 +62,8 @@ const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
   count === 0 ? 'no_workspace' : count === 1 ? 'single_workspace' : 'multi_workspace';
 
-/**
- * Result type for single workspace auto-login
- */
-type AutoLoginResult = {
-  workspaceUser: {
-    id: string;
-    email: string;
-    name: string;
-    picture: string | null;
-    workspaceId: string | null;
-    orgMemberId: string;
-    providerUserId: string;
-    role: string;
-  };
-  /** auth_sessions.id the login was issued under. */
-  sessionId: string;
-  isNewUser: boolean;
-  /** Epoch ms the issued JWT expires. */
-  accessTokenExpiresAt: number;
-};
+/** A completed single-workspace auto-login: the same results login-workspace gets. */
+type AutoLoginResult = Extract<LoginToWorkspaceResult, { kind: 'ok' }>;
 
 export class AuthV2Controller {
   private googleClient: OAuth2Client;
@@ -132,8 +113,9 @@ export class AuthV2Controller {
   }
 
   /**
-   * Performs single-workspace auto-login (core logic shared across web, mobile, electron).
-   * Creates the workspace user, then the auth session + JWT cookies via completeLogin.
+   * Performs single-workspace auto-login from the mobile and Electron code exchanges, through the
+   * same loginToWorkspaceData that login-workspace uses (user, presence, self DM, session, cookies).
+   * Refuses an inactive or departed member with a 403, as login-workspace does.
    * Throws MissingDeviceKeyError (→ respondDeviceKeyRequired) without x-device-id.
    */
   private async performSingleWorkspaceAutoLogin(
@@ -144,21 +126,32 @@ export class AuthV2Controller {
       picture?: string;
     },
     workspaceId: string,
+    platform: 'mobile' | 'electron',
     providerTokens: ProviderTokens,
     req: CookieRequest,
     res: CookieWriter,
     cookieOptions?: AccessCookieOverrides,
   ): Promise<AutoLoginResult> {
-    const { workspaceUser, isNewUser, login } = await autoLoginSingleWorkspaceData({
+    const result = await loginToWorkspaceData({
       req,
       res,
       workspaceId,
+      platform,
+      provider: AuthProvider.GOOGLE,
+      isAutoLogin: true,
       oauthUserData: googleUserData,
-      providerTokens,
+      pendingRefreshToken: providerTokens.refreshToken ?? undefined,
+      pendingAccessToken: providerTokens.accessToken ?? undefined,
+      pendingAccessTokenExpiry: providerTokens.accessTokenExpiry ?? undefined,
       cookieOptions,
     });
-
-    return { workspaceUser, sessionId: login.sessionId, isNewUser, accessTokenExpiresAt: login.accessToken.expiresAt };
+    if (result.kind === 'inactive') {
+      throw new ContractError(403, {
+        error: 'User inactive',
+        message: 'Your account has been deactivated or you have left this workspace'
+      });
+    }
+    return result;
   }
 
   /**
@@ -931,14 +924,11 @@ export class AuthV2Controller {
           autoLogin = await this.performSingleWorkspaceAutoLogin(
             googleUserData,
             workspaceId,
+            'electron',
             { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
             input,
             reply,
           );
-          setOnboardingCookie(reply, autoLogin.isNewUser, {
-            secure: isProduction,
-            sameSite: 'strict' as const,
-          });
         } catch (error) {
           if (error instanceof ContractError) throw error;
           if (!(error instanceof MissingDeviceKeyError)) throw error;
@@ -946,11 +936,7 @@ export class AuthV2Controller {
         }
 
         if (autoLogin) {
-          const { workspaceUser, isNewUser, accessTokenExpiresAt } = autoLogin;
-          await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
-          const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
-          const workspace = await getWorkspaceLandingChannelData(workspaceId);
-          const orgRole = (await getElectronExchangeOrgRoleData(workspaceUser.id, workspaceId, workspaceUser.orgMemberId)) ?? '';
+          const { workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace } = autoLogin;
 
           logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
@@ -977,7 +963,7 @@ export class AuthV2Controller {
             isNewUser,
             selfDmChannelId,
             landingChannelId: workspace?.landingChannelId ?? null,
-            accessTokenExpiresAt,
+            accessTokenExpiresAt: login.accessToken.expiresAt,
           };
         }
       }
@@ -1261,26 +1247,22 @@ export class AuthV2Controller {
         logger.info(`${tag()} Single workspace detected - auto-logging in to ${workspaceId}`);
 
         // Mobile cookie options: native WebView needs sameSite none + secure.
-        const { workspaceUser, sessionId, isNewUser } = await this.performSingleWorkspaceAutoLogin(
+        const { workspaceUser, login } = await this.performSingleWorkspaceAutoLogin(
           googleUserData,
           workspaceId,
+          'mobile',
           { refreshToken: refresh_token, accessToken: access_token, accessTokenExpiry },
           input,
           reply,
           { secure: isProduction || isMobileNative, sameSite: isMobileNative ? 'none' : 'lax' },
         );
 
-        setOnboardingCookie(reply, isNewUser, {
-          secure: isProduction || isMobileNative,
-          sameSite: (isMobileNative ? 'none' : 'lax') as 'none' | 'lax',
-        });
-
         logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 
         // Return JSON instead of redirect (mobile expects this)
         return {
           success: true,
-          sessionId,
+          sessionId: login.sessionId,
           userId: workspaceUser.id,
           email: googleUserData.email,
           name: googleUserData.name,
