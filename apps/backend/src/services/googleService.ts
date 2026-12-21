@@ -23,6 +23,7 @@ import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
+import { gmailGatewayAdapter } from './gmailGateway';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 import { buildGmailRaw, plainMailText, sendUnreadableGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/unreadableMail';
 import { sendExternal } from '@/services/encryption/egress';
@@ -1257,6 +1258,7 @@ export class GoogleService {
       clientId: appConfig.email.clientId,
       clientSecret: appConfig.email.clientSecret,
       redirectUri: appConfig.email.redirectUri,
+      transporterOptions: { adapter: gmailGatewayAdapter },
     }) as unknown as OAuth2Client;
 
     client.setCredentials({
