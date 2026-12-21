@@ -9,13 +9,12 @@ import { ListEmpty } from '@/src/features/conversation/components/channel-lists/
 import { PersonFace } from '@/src/features/conversation/components/person-face';
 import type { SearchNavigation } from '@/src/features/global-search/hooks/use-search-navigation';
 import type { SearchPersonItem } from '@/src/features/global-search/types';
-import { HashGlyph, LockGlyph, SearchGlyph } from '@/src/ui/icons';
+import { HashGlyph, LockGlyph } from '@/src/ui/icons';
 import { DM_BADGE_PADDING_X, DM_BADGE_SIZE } from '@/src/features/dms/constants';
 
 import type { DeviceChannel, DeviceResults } from '../hooks/use-device-search';
 
 import { LineDetail, SEARCH_LINE, SearchLine } from './search-line';
-import { EmptyRoom } from './server-results';
 
 const FACE_SIZE = SEARCH_LINE.picture;
 const TILE_ICON_SIZE = 24;
@@ -67,13 +66,11 @@ export function DeviceResultsList({
 
   const empty =
     query.trim() === '' ? null : (
-      <EmptyRoom>
-        <ListEmpty
-          icon={SearchGlyph}
-          title={mode === 'people' ? 'No people' : 'No channels'}
-          body={`Nothing on this device matches "${query.trim()}".`}
-        />
-      </EmptyRoom>
+      <ListEmpty
+        illustration='searchNone'
+        title={mode === 'people' ? 'No people' : 'No channels'}
+        body={`Nothing on this device matches "${query.trim()}".`}
+      />
     );
 
   return (

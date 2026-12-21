@@ -2,7 +2,7 @@ import { observable, type Observable } from '@legendapp/state';
 import { useObservable } from '@legendapp/state/react';
 import { addDays } from 'date-fns';
 import { useFocusEffect } from 'expo-router';
-import { Clock, CloudOff, PencilLine, Send, Sparkle } from 'lucide-react-native';
+import { Clock, PencilLine, Send, Sparkle } from 'lucide-react-native';
 import {
   memo,
   useCallback,
@@ -14,6 +14,7 @@ import {
 } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 
+import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
 import { clearDraft } from '@/src/components/input-composer/utils/drafts';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { reminderSetLabel } from '@/src/features/bookmarks/bookmark-utils';
@@ -102,18 +103,24 @@ const SCHEDULED_GROUP_LABELS: Record<ScheduledGroup, string> = {
 };
 
 /** `failed`: nothing loaded and the sync failed, which is not "none yet". */
-const EMPTY: Record<DraftsSentView, { title: string; body: string; failed: string }> = {
+const EMPTY: Record<
+  DraftsSentView,
+  { illustration: EmptyIllustrationName; title: string; body: string; failed: string }
+> = {
   drafts: {
+    illustration: 'drafts',
     title: 'No drafts',
     body: 'Messages you start and don’t send stay here.',
     failed: 'Couldn’t load drafts',
   },
   scheduled: {
+    illustration: 'scheduled',
     title: 'Nothing scheduled',
     body: 'Hold a draft and choose Schedule to send it later.',
     failed: 'Couldn’t load scheduled messages',
   },
   sent: {
+    illustration: 'sent',
     title: 'Nothing sent yet',
     body: 'Messages you send show up here.',
     failed: 'Couldn’t load sent messages',
@@ -416,10 +423,10 @@ type PageProps = {
 const emptyOf = (
   view: DraftsSentView,
   loadFailed: boolean,
-): { icon: ComponentType<GlyphProps>; title: string; body: string } =>
+): { illustration: EmptyIllustrationName; title: string; body: string } =>
   loadFailed
-    ? { icon: CloudOff, title: EMPTY[view].failed, body: LOAD_FAILED_BODY }
-    : { icon: TABS[view].icon, title: EMPTY[view].title, body: EMPTY[view].body };
+    ? { illustration: 'loadFailed', title: EMPTY[view].failed, body: LOAD_FAILED_BODY }
+    : { illustration: EMPTY[view].illustration, title: EMPTY[view].title, body: EMPTY[view].body };
 
 /** Drafts: Twin's suggestions under their sparkle, then the user's own by when they were edited. */
 const DraftsPage = memo(function DraftsPage({

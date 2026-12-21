@@ -14,7 +14,6 @@ import { LIST_LINE_LEADING, LIST_LINE_TEXT_INSET, ListLine, ListLineDetail } fro
 import { ListEmpty } from './list-empty';
 import { groupByMonth, MonthSections } from './month-sections';
 import type { ListPageProps } from './use-page-limit';
-import { PinGlyph } from '@/src/ui/icons';
 
 const FACE = 44;
 
@@ -59,7 +58,7 @@ export function PinnedList({ channelId }: ListPageProps): ReactElement {
   if (lines.length === 0) {
     return (
       <ListEmpty
-        icon={PinGlyph}
+        illustration='pinned'
         title='No pinned messages yet'
         body='Pin important messages to find them quickly.'
       />

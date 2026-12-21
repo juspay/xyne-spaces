@@ -84,13 +84,13 @@ function getFilterEmptyMessage(activeTab: ChannelFilterTab): ChannelEmptyContent
   switch (activeTab) {
     case 'mentions':
       return {
-        illustration: 'channelMentions',
+        illustration: 'activityMentions',
         title: 'No mentions',
         subtitle: 'Channels where someone mentions you will appear here.',
       };
     case 'starred':
       return {
-        illustration: 'channelStarred',
+        illustration: 'starred',
         title: 'No starred channels',
         subtitle: 'Star a channel to keep it within reach.',
       };

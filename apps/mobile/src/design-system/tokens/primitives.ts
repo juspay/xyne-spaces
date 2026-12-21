@@ -25,12 +25,20 @@ export const neutral = {
   100: '#f2f2f2',
   200: '#e5e5e5',
   300: '#cfcfcf',
+  /** An empty-state drawing's outline on the light page. */
+  350: '#bcbcbc',
   400: '#9b9b9b',
+  /** An empty-state drawing's outline on the dark page. */
+  450: '#8b8b8b',
   500: '#727272',
   600: '#595959',
+  /** An empty-state drawing's inner lines on the dark page. */
+  650: '#4d4d4d',
   700: '#3c3c3c',
   800: '#222222',
   900: '#181819',
+  /** An empty-state drawing's top face on the dark page: a step under the page. */
+  925: '#111111',
   950: '#0c0c0c',
 } as const;
 
