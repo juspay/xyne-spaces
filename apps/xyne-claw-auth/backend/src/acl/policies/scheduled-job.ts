@@ -9,32 +9,33 @@
  *   userJobs       another person's jobs, for an agent admin of their org (read only)
  *   agent          the agent a new job runs: one the person may invoke; a run: its own agent
  */
-import type { Prisma } from "@prisma/client";
 import { prisma } from "../../db.js";
 import { findUserByAnyId, userIdAliasesFor } from "../../lib/users-jit.js";
-import { addGrant, isPerson, type PersonPrincipal, type Principal } from "../principal.js";
-import { edit, invoke, ownRun } from "./agent.js";
+import { addGrant, isPersonInOrg, memoized, type PersonInOrg, type Principal } from "../principal.js";
+import { edit, editableWhere, invoke, ownRun } from "./agent.js";
 import { agentAdmin } from "./org.js";
 
-/** The job, in the person's org; `where` narrows it to the ones this decision covers. */
-function find(id: string, orgId: string, where: Prisma.ScheduledJobWhereInput = {}) {
-  return prisma.scheduledJob.findFirst({ where: { ...where, id, orgId }, select: { agentSlug: true } });
+/** The job's row, read once per request (its policies and the delivery target's both need it). */
+export function jobOf(id: string) {
+  return memoized(`scheduledJob:${id}`, () => prisma.scheduledJob.findUnique({ where: { id }, select: { orgId: true, userId: true, agentSlug: true } }));
+}
+
+type JobRow = NonNullable<Awaited<ReturnType<typeof jobOf>>>;
+
+/** The job, in the person's org; `match` narrows it to the ones this decision covers. */
+async function find(id: string, orgId: string, match: (job: JobRow) => boolean = () => true): Promise<JobRow | null> {
+  const job = await jobOf(id);
+  return job && job.orgId === orgId && match(job) ? job : null;
 }
 
 /** The slugs of the person's org's agents they own or edit. */
-async function editableSlugs(p: PersonPrincipal, orgId: string): Promise<string[]> {
-  const ids = [...p.ids];
-  const shares = await prisma.agentShare.findMany({ where: { userId: { in: ids }, role: { in: ["EDITOR", "CONTRIBUTOR"] } }, select: { agentId: true } });
-  const rows = await prisma.agent.findMany({
-    where: { orgId, OR: [{ ownerUserId: { in: ids } }, { id: { in: shares.map((s) => s.agentId) } }] },
-    select: { slug: true },
-  });
-  return rows.map((r) => r.slug);
+async function editableSlugs(p: PersonInOrg): Promise<string[]> {
+  return (await prisma.agent.findMany({ where: editableWhere(p), select: { slug: true } })).map((r) => r.slug);
 }
 
 export async function own(p: Principal, id: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
-  const job = await find(id, p.orgId, { userId: { in: [...p.ids] } });
+  if (!isPersonInOrg(p)) return false;
+  const job = await find(id, p.orgId, (j) => p.ids.includes(j.userId));
   return !!job && (p.kind !== "run" || job.agentSlug === p.agentSlug);
 }
 
@@ -47,11 +48,11 @@ export async function control(p: Principal, id: string): Promise<boolean> {
 
 export async function view(p: Principal, id: string): Promise<boolean> {
   if (await control(p, id)) return true;
-  if (p.kind !== "user" || !p.orgId) return false;
-  const slugs = await editableSlugs(p, p.orgId);
+  if (p.kind !== "user" || !isPersonInOrg(p)) return false;
+  const slugs = await editableSlugs(p);
   if (slugs.length === 0) return false;
   addGrant("ScheduledJob", { id, orgId: p.orgId, agentSlug: { in: slugs } }, { read: true });
-  return !!(await find(id, p.orgId, { agentSlug: { in: slugs } }));
+  return !!(await find(id, p.orgId, (j) => slugs.includes(j.agentSlug)));
 }
 
 export async function agentJobs(p: Principal, slug: string): Promise<boolean> {
@@ -69,5 +70,5 @@ export async function userJobs(p: Principal, userId: string): Promise<boolean> {
 }
 
 export async function agent(p: Principal, slug: string): Promise<boolean> {
-  return p.kind === "run" ? ownRun(p, slug) : invoke(p, slug);
+  return p.kind === "run" ? ownRun(p, slug) : !!(await invoke(p, slug));
 }

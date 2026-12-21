@@ -7,7 +7,7 @@
 import { Router, type Request, type Response } from "express";
 import { searchEvalRepository, type SearchEvalQueryInput } from "../../repositories/index.js";
 import { guard } from "../../acl/guard.js";
-import { principalOf, isPerson } from "../../acl/principal.js";
+import { isPersonInOrg, principalOf } from "../../acl/principal.js";
 import * as searchEval from "../../acl/policies/search-eval.js";
 
 import { createLogger } from "../../logger.js";
@@ -50,7 +50,7 @@ function normalizeQueries(raw: unknown): { queries: SearchEvalQueryInput[] } | {
 // POST /search-evals/sheets — upload a parsed sheet
 router.post("/sheets", guard({ who: ["user"], check: searchEval.access }), async (req: Request, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Could not resolve org for this request" });
     return;
   }
@@ -105,7 +105,7 @@ router.post("/sheets", guard({ who: ["user"], check: searchEval.access }), async
 // GET /search-evals/sheets — list sheets for the caller's org
 router.get("/sheets", guard({ who: ["user"], check: searchEval.access }), async (req: Request, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Could not resolve org for this request" });
     return;
   }
@@ -121,7 +121,7 @@ router.get("/sheets", guard({ who: ["user"], check: searchEval.access }), async 
 // GET /search-evals/sheets/:id — sheet detail incl. its query rows
 router.get("/sheets/:id", guard({ who: ["user"], params: { id: searchEval.sheet } }), async (req: Request<{ id: string }>, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(404).json({ success: false, error: "Sheet not found" });
     return;
   }

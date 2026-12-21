@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
+import { withChatLink } from "../lib/conversation-kind.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
 import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
@@ -18,7 +19,7 @@ import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { guard } from "../acl/guard.js";
 import { principalOf, type Principal } from "../acl/principal.js";
-import { edit, see } from "../acl/policies/agent.js";
+import { edit, exportOf, see } from "../acl/policies/agent.js";
 import { agentView, orgView, own } from "../acl/policies/agent-run.js";
 import { read } from "../acl/policies/conversation.js";
 import { channel } from "../acl/policies/spaces-target.js";
@@ -47,11 +48,6 @@ export function ownTextOnly<T extends { userId: string; agentSlug?: string }>(ro
 /** The agent an agent-owned run acts for ("" when its token names none); undefined for a person's run. */
 export function agentOwnedRunAgent(p: Principal | undefined): string | undefined {
   return p?.kind === "run" && p.userId === AGENT_RUN_USER ? (p.agentSlug ?? "") : undefined;
-}
-
-/** A session export: the agent's own config (prompt, skills) goes only to those who may edit it. */
-async function exportAgent(p: Principal, slug: string, req: { query: Record<string, unknown> }): Promise<boolean> {
-  return req.query["format"] === "claude-project" ? edit(p, slug) : see(p, slug);
 }
 
 // GET /runs — list runs for the requesting user
@@ -84,7 +80,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
       ...(conversationId ? { conversationId } : {}),
       limit,
     });
-    ok(res, ownTextOnly(allRuns, aliases));
+    ok(res, ownTextOnly(allRuns, aliases).map(withChatLink));
     return;
   }
 
@@ -96,7 +92,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
     ...(agentSlug ? { agentSlug } : {}),
     limit,
   });
-  ok(res, runs);
+  ok(res, runs.map(withChatLink));
 }));
 
 // GET /runs/light — minimal-payload variant for the v3 home page.
@@ -131,7 +127,7 @@ router.get("/light", guard({ who: ["user"] }), asyncHandler(async (req: Request,
     ...(agentSlug ? { agentSlug } : {}),
     ...(conversationId ? { conversationId } : {}),
   });
-  ok(res, runs);
+  ok(res, runs.map(withChatLink));
 }));
 
 // GET /runs/search — content search over the requester's OWN runs.
@@ -352,7 +348,7 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
     agentRunRepository.listPaged(filter, { limit, offset }),
     wantFacets ? agentRunRepository.listPagedFacets(filter) : Promise.resolve(null),
   ]);
-  ok(res, ownTextOnly(page.rows, filter.requesterIds), { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
+  ok(res, ownTextOnly(page.rows, filter.requesterIds).map(withChatLink), { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
 }));
 
 // GET /internal/runs/by-agent/:slug — cross-user run history for one agent.
@@ -429,7 +425,7 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, guard({ who: ["run"], par
 
 // GET /runs/session/export — download a full session (thread + agent) as Claude Code .jsonl or markdown.
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/session/export", guard({ who: ["user"], query: { conversationId: read, agentSlug: exportAgent }, required: ["conversationId", "agentSlug"] }), async (req: Request, res: Response) => {
+router.get("/session/export", guard({ who: ["user"], query: { conversationId: read, agentSlug: exportOf }, required: ["conversationId", "agentSlug"] }), async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -554,7 +550,7 @@ router.get("/:sessionId", guard({ who: ["user"], params: { sessionId: own } }), 
       res.status(403).json({ success: false, error: "Forbidden" });
       return;
     }
-    res.json({ success: true, data: run });
+    res.json({ success: true, data: withChatLink(run) });
   } catch (err) {
     log.error("[runs] get error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });

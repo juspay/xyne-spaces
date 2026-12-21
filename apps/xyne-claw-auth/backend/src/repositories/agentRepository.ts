@@ -56,9 +56,10 @@ const INCLUDE_TOOLS_SKILLS = {
  * Org scoping is applied separately by the caller — it is a different question
  * (which tenant) from this one (which agent within it).
  */
-export function agentVisibleToUser(userId: string): Prisma.AgentWhereInput {
+export function agentVisibleToUser(userIds: string | readonly string[]): Prisma.AgentWhereInput {
+  const ids = typeof userIds === "string" ? [userIds] : [...userIds];
   return {
-    OR: [{ scope: "global" }, { ownerUserId: userId }, { shares: { some: { userId } } }],
+    OR: [{ scope: "global" }, { ownerUserId: { in: ids } }, { shares: { some: { userId: { in: ids } } } }],
   };
 }
 
@@ -149,12 +150,7 @@ export const agentRepository = {
    * admins' normal list; that is the regression this gating reverts.)
    */
   listVisible: (opts: { orgId: string; userIds?: readonly string[]; isAdmin?: boolean }) => {
-    const ids = [...(opts.userIds ?? [])];
-    const base: Prisma.AgentWhereInput = opts.isAdmin
-      ? {}
-      : ids.length > 0
-        ? { OR: [{ scope: "global" }, { ownerUserId: { in: ids } }, { shares: { some: { userId: { in: ids } } } }] }
-        : { scope: "global" };
+    const base: Prisma.AgentWhereInput = opts.isAdmin ? {} : agentVisibleToUser(opts.userIds ?? []);
     return prisma.agent.findMany({
       where: { AND: [{ orgId: opts.orgId }, base] },
       include: { ...INCLUDE_TOOLS_SKILLS, owner: true },

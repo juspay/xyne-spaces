@@ -215,6 +215,11 @@ export interface StartRunInput {
   parentSessionId?: string | null;
   parentAgentSlug?: string | null;
   parentToolCallId?: string | null;
+  /** The run's binding (AgentRun.rootSessionId, canvasConversationId, workspaceId). The root
+   *  defaults to the run's own session. */
+  rootSessionId?: string | null;
+  canvasConversationId?: string | null;
+  workspaceId?: string | null;
 }
 
 export interface FinalizeRunInput {
@@ -529,6 +534,9 @@ export const agentRunRepository = {
           ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
           ...(input.parentAgentSlug ? { parentAgentSlug: input.parentAgentSlug } : {}),
           ...(input.parentToolCallId ? { parentToolCallId: input.parentToolCallId } : {}),
+          rootSessionId: input.rootSessionId ?? input.sessionId,
+          ...(input.canvasConversationId ? { canvasConversationId: input.canvasConversationId } : {}),
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         },
       });
       log.info(
@@ -568,6 +576,33 @@ export const agentRunRepository = {
       }
       throw err;
     }
+  },
+
+  /**
+   * A retry's row, written before it is dispatched: run `fromSessionId`'s binding (its root, job,
+   * desk canvas and workspace) and attribution copied, under the retry's own session and
+   * conversation. Null when that run has no row: the retry is bound to nothing.
+   */
+  startRetry: async (fromSessionId: string, sessionId: string, conversationId: string) => {
+    const from = await prisma.agentRun.findUnique({ where: { sessionId: fromSessionId } });
+    if (!from) return null;
+    return agentRunRepository.start({
+      sessionId,
+      userId: from.userId,
+      agentSlug: from.agentSlug,
+      orgId: from.orgId,
+      triggerSource: from.triggerSource as StartRunInput["triggerSource"],
+      task: from.task,
+      conversationId,
+      scheduledJobId: from.scheduledJobId,
+      channelId: from.channelId,
+      projectId: from.projectId,
+      projectName: from.projectName,
+      ...(from.metadata !== null ? { metadata: from.metadata } : {}),
+      rootSessionId: from.rootSessionId ?? from.sessionId,
+      canvasConversationId: from.canvasConversationId,
+      workspaceId: from.workspaceId,
+    });
   },
 
   /** Close a run that never reached a terminal callback. Guarded on status

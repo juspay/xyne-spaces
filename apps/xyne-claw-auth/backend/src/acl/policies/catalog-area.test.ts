@@ -70,6 +70,7 @@ const skill = await import("./skill.js");
 const user = await import("./user.js");
 const connector = await import("./connector.js");
 const credential = await import("./provider-credential.js");
+const agentAcl = await import("./agent.js");
 const designSystem = await import("./design-system.js");
 const artifactApp = await import("./artifact-app.js");
 const harness = await import("./local-harness.js");
@@ -227,8 +228,8 @@ describe("provider-credential policy", () => {
   it("finds a shared credential and an agent by id in the person's org only", async () => {
     expect(await credential.shared(admin, "cred-1")).toBe(true);
     expect(await credential.shared(C, "cred-1")).toBe(false);
-    expect(await credential.orgAgent(admin, "agent-1")).toBe(true);
-    expect(await credential.orgAgent(admin, "agent-9")).toBe(false);
+    expect(await agentAcl.orgAgent(admin, "agent-1")).toBe(true);
+    expect(await agentAcl.orgAgent(admin, "agent-9")).toBe(false);
   });
 });
 

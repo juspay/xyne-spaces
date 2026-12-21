@@ -57,6 +57,7 @@ import { channelOfConversationId } from "../surfaces/messaging/ids.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
 import { guard } from "../acl/guard.js";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { isPerson, principalOf } from "../acl/principal.js";
 import * as job from "../acl/policies/scheduled-job.js";
 import { channel, conversation, workspace } from "../acl/policies/spaces-target.js";
@@ -139,27 +140,6 @@ function validateCronExpression(
 }
 
 // ── Auth helpers ────────────────────────────────────────────────────
-
-/**
- * READ-ONLY visibility over every schedule configured on an agent.
- *
- * A ScheduledJob is keyed by its CREATING user, and resolveScopedUserId below
- * clamps every list to the requester. That is right for "my schedules", but it
- * meant an agent editor opening the agent's Schedules tab saw an empty list —
- * the tab is rendered for anyone with canEdit (frontend agentPermissions), while
- * the data was scoped to self. This grants the same set the UI assumes: owner,
- * EDITOR/CONTRIBUTOR share, or an agent admin of the agent's org (the session org).
- *
- * Deliberately READ-only. Mutations (pause/resume/patch/delete) still go through
- * assertCanControlScheduledJob, because a scheduled run executes under its
- * creator's identity and credentials — letting any editor re-point someone
- * else's cron would run work as that person.
- */
-async function canViewAgentSchedules(req: Request, agentSlug: string): Promise<boolean> {
-  // A running agent's tool sees its own user's jobs only.
-  if (req.session) return false;
-  return job.agentJobs(principalOf(req)!, agentSlug);
-}
 
 /**
  * The userId filter for list/read operations: always the requester (a running agent's tool: its
@@ -613,21 +593,47 @@ router.post("/", guard({
 
 // ── GET / — list jobs ───────────────────────────────────────────────
 
-router.get("/", guard({ who: ["user", "run"] }), asyncHandler(async (req: Request, res: Response) => {
-  const { userId: qUserId, status, agentSlug } = req.query as { userId?: string; status?: string; agentSlug?: string };
+/**
+ * The jobs a list may show (null: none), of one agent when `agentSlug` names it.
+ *
+ * READ-ONLY visibility over every schedule configured on an agent: a ScheduledJob is keyed by its
+ * CREATING user, and resolveScopedUserIdFilter clamps a list to the requester. That is right for
+ * "my schedules", but an agent editor opening the agent's Schedules tab would see an empty list,
+ * though the tab is rendered for anyone with canEdit (frontend agentPermissions). So one agent's
+ * full set is shown to its owner, an EDITOR/CONTRIBUTOR share or an agent admin of the session org
+ * (acl/policies/scheduled-job.ts agentJobs); a running agent's tool sees its own user's jobs only.
+ * Mutations (pause/resume/patch/delete) are the job's owner's or an agent admin's (job.control): a
+ * scheduled run executes under its creator's identity and credentials.
+ *
+ * A run lists its own org's jobs, and an agent's own run only its agent's: none with no org or for
+ * another agent.
+ */
+async function jobFilter(req: Request, agentSlug: string | undefined, qUserId: string | undefined): Promise<Record<string, unknown> | null> {
+  const p = principalOf(req);
   const requesterId = getRequesterId(req);
-  // Asking for ONE agent's schedules as a maintainer of that agent => show the
-  // agent's full set. Otherwise fall back to the self-scoped view.
-  const agentScoped =
-    Boolean(agentSlug) && Boolean(requesterId) && (await canViewAgentSchedules(req, agentSlug!));
-  const userIdFilterValue = agentScoped ? undefined : await resolveScopedUserIdFilter(req, qUserId);
-  const where: Record<string, unknown> = {};
-  if (userIdFilterValue) where["userId"] = userIdFilterValue;
+  const where: Record<string, unknown> = agentSlug ? { agentSlug } : {};
+  const agentScoped = !!agentSlug && !!requesterId && !req.session && (await job.agentJobs(p!, agentSlug));
+  if (!agentScoped) where["userId"] = await resolveScopedUserIdFilter(req, qUserId);
   // Session callers see their session org's jobs only.
   const sessionOrgId = getOrgId(req);
   if (requesterId && sessionOrgId) where["orgId"] = sessionOrgId;
+  if (p?.kind !== "run") return where;
+  if (!p.orgId) return null;
+  where["orgId"] = p.orgId;
+  if (p.userId !== AGENT_RUN_USER) return where;
+  if (!p.agentSlug || (agentSlug && agentSlug !== p.agentSlug)) return null;
+  where["agentSlug"] = p.agentSlug;
+  return where;
+}
+
+router.get("/", guard({ who: ["user", "run"] }), asyncHandler(async (req: Request, res: Response) => {
+  const { userId: qUserId, status, agentSlug } = req.query as { userId?: string; status?: string; agentSlug?: string };
+  const where = await jobFilter(req, agentSlug, qUserId);
+  if (!where) {
+    ok(res, []);
+    return;
+  }
   if (status) where["status"] = status;
-  if (agentSlug) where["agentSlug"] = agentSlug;
 
   const rows = await prisma.scheduledJob.findMany({
     where,
@@ -650,13 +656,11 @@ router.get("/runs", guard({ who: ["user", "run"] }), asyncHandler(async (req: Re
     throw badRequest("agentSlug is required");
   }
 
-  const requesterId = getRequesterId(req);
-  const agentScoped = Boolean(requesterId) && (await canViewAgentSchedules(req, agentSlug));
-  const userIdFilterValue = agentScoped ? undefined : await resolveScopedUserIdFilter(req, qUserId);
-  const jobWhere: Record<string, unknown> = { agentSlug };
-  if (userIdFilterValue) jobWhere["userId"] = userIdFilterValue;
-  const sessionOrgId = getOrgId(req);
-  if (requesterId && sessionOrgId) jobWhere["orgId"] = sessionOrgId;
+  const jobWhere = await jobFilter(req, agentSlug, qUserId);
+  if (!jobWhere) {
+    ok(res, []);
+    return;
+  }
 
   const jobIds = await prisma.scheduledJob.findMany({
     where: jobWhere,
@@ -1186,17 +1190,42 @@ export interface ScheduledJobResultPayload {
 }
 
 /**
+ * Whether session `sid` is a run the scheduler started for job `id`, or a retry of one: its
+ * AgentRun names the job (a retry's row copies its root's).
+ */
+async function isJobRun(id: string, sid: string): Promise<boolean> {
+  return !!(await prisma.agentRun.findFirst({ where: { scheduledJobId: id, sessionId: sid }, select: { id: true } }));
+}
+
+/**
  * A scheduled job run's result (/:id/result), for the run `run` names: refused unless the run is
- * the job owner's, else acked, then the result finalized and delivered.
+ * one the scheduler started for this job, by the job's owner, else acked, then the result
+ * finalized and delivered.
  */
 export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "sid" | "uid">, id: string, payload: ScheduledJobResultPayload): Promise<CallbackOutcome> {
-  // Only a run of the job's owner, by its token's user: no result lands in someone else's job.
-  // Checked before the ack: a database error is a 503, which claw retries.
-  const job = await prisma.scheduledJob.findUnique({ where: { id }, select: { userId: true } }).catch(() => undefined);
-  if (job === undefined) return { status: 503, body: { success: false, error: "try again" } };
-  if (!job || !(await userIdAliasesFor(job.userId)).includes(run.uid)) {
-    log.warn(`[scheduled-jobs/result] session ${run.sid} is not a run of job ${id}'s owner; result refused`);
+  // Only this job's own run, by its token's session and user: no result lands in another job.
+  // Checked before the ack: a database or Redis error is a 503, which claw retries.
+  let job: { userId: string } | null;
+  let jobRun: boolean;
+  let delivered: boolean;
+  try {
+    job = await prisma.scheduledJob.findUnique({ where: { id }, select: { userId: true } });
+    jobRun = !!job && (await isJobRun(id, run.sid));
+    // Once per run: a result already delivered for this session (its job run completed) is acked.
+    delivered = jobRun && !!(await prisma.scheduledJobRun.findFirst({
+      where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null } },
+      select: { id: true },
+    }));
+  } catch {
+    return { status: 503, body: { success: false, error: "try again" } };
+  }
+  if (!job || !jobRun || !(await userIdAliasesFor(job.userId)).includes(run.uid)) {
+    log.warn(`[scheduled-jobs/result] session ${run.sid} is not job ${id}'s run; result refused`);
     return { status: 403, body: { success: false, error: "not this job's run" } };
+  }
+  if (delivered) {
+    log.info(`[scheduled-jobs/result] Job ${id}: session ${run.sid} already delivered; ignoring a repeat`);
+    return { status: 200, body: { success: true } };
   }
   log.info(`[scheduled-jobs/result] Job ${id}: status=${payload.status}`);
   return { status: 200, body: { success: true }, after: () => deliverScheduledJobResult(id, payload) };

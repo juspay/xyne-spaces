@@ -88,7 +88,7 @@ async function requestJson(
 
 const artifact = (over: Record<string, unknown>) => ({
   id: "art-1",
-  conversationId: "conv-1",
+  conversationId: "cconv10000000000000000000",
   kind: "CANVAS",
   refService: "SPACES",
   refId: "cv-1",
@@ -108,16 +108,17 @@ describe("conversation artifact route authorization", () => {
   beforeEach(() => {
     state.tables = {
       ConversationArtifact: [artifact({})],
-      // A and B both wrote in thread conv-1; A owns it.
-      Conversation: [{ id: "conv-1", ownerUserId: "user-a", orgId: ORG, kind: "thread" }],
+      // A and B both wrote in thread cconv10000000000000000000; A owns it.
+      Conversation: [{ id: "cconv10000000000000000000", ownerUserId: "user-a", orgId: ORG, kind: "thread" }],
       ChatMessage: [
-        { id: "m1", conversationId: "conv-1", userId: "user-a", orgId: ORG },
-        { id: "m2", conversationId: "conv-1", userId: "user-b", orgId: ORG },
+        { id: "m1", conversationId: "cconv10000000000000000000", userId: "user-a", orgId: ORG },
+        { id: "m2", conversationId: "cconv10000000000000000000", userId: "user-b", orgId: ORG },
       ],
       ArtifactComment: [],
       User: [],
     };
-    state.spacesAccess = new Set();
+    // Spaces admits both writers to the thread (a thread follows conversation.read).
+    state.spacesAccess = new Set(["cconv10000000000000000000|user-a", "cconv10000000000000000000|user-b"]);
     state.accessChecks = [];
     vi.clearAllMocks();
   });
@@ -168,7 +169,7 @@ describe("conversation artifact route authorization", () => {
   describe("comments", () => {
     beforeEach(() => {
       state.tables["ArtifactComment"] = [
-        { id: "cm-a", artifactId: "art-1", conversationId: "conv-1", orgId: ORG, userId: "user-a", body: "A's note", resolved: false, byAgent: false, createdAt: new Date(0) },
+        { id: "cm-a", artifactId: "art-1", conversationId: "cconv10000000000000000000", orgId: ORG, userId: "user-a", body: "A's note", resolved: false, byAgent: false, createdAt: new Date(0) },
       ];
     });
 
@@ -197,33 +198,33 @@ describe("conversation artifact route authorization", () => {
   describe("collaborators who have not posted (XYNE-66344)", () => {
     beforeEach(() => {
       state.tables["ConversationArtifact"]!.push(
-        artifact({ id: "art-thread", conversationId: "thread-1", refId: "pv-1", kind: "PREVIEW", title: "Owner's preview" }),
+        artifact({ id: "art-thread", conversationId: "cthread100000000000000000", refId: "pv-1", kind: "PREVIEW", title: "Owner's preview" }),
         artifact({ id: "art-chat", conversationId: "chat-abc", refId: "pv-2", kind: "PREVIEW", title: "Owner's direct-chat preview" }),
       );
       state.tables["Conversation"]!.push(
-        { id: "thread-1", ownerUserId: "user-a", orgId: ORG, kind: "thread" },
+        { id: "cthread100000000000000000", ownerUserId: "user-a", orgId: ORG, kind: "thread" },
         { id: "chat-abc", ownerUserId: "user-a", orgId: ORG, kind: "direct" },
       );
     });
 
     it("lists the owner's artifacts to a channel member who has never posted", async () => {
-      state.spacesAccess.add("thread-1|spaces-d");
-      const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-d", spacesUserId: "spaces-d" });
+      state.spacesAccess.add("cthread100000000000000000|spaces-d");
+      const listed = await requestJson("GET", "/?conversationId=cthread100000000000000000", { userId: "user-d", spacesUserId: "spaces-d" });
       expect(listed.status).toBe(200);
       expect(listed.body["artifacts"].map((a: { id: string }) => a.id)).toEqual(["art-thread"]);
       // Spaces' ACL is keyed by the workspace-scoped id, which is one of the person's ids.
-      expect(state.accessChecks).toContainEqual({ conversationId: "thread-1", userId: "spaces-d" });
+      expect(state.accessChecks).toContainEqual({ conversationId: "cthread100000000000000000", userId: "spaces-d" });
     });
 
     it("lets that member GET the artifact, but not PATCH it", async () => {
-      state.spacesAccess.add("thread-1|spaces-d");
+      state.spacesAccess.add("cthread100000000000000000|spaces-d");
       expect((await requestJson("GET", "/art-thread", { userId: "user-d", spacesUserId: "spaces-d" })).status).toBe(200);
       const patched = await requestJson("PATCH", "/art-thread", { userId: "user-d", spacesUserId: "spaces-d", body: { title: "hijacked" } });
       expect(patched.status).toBe(404);
     });
 
     it("hides the artifacts from a user Spaces denies", async () => {
-      const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-e", spacesUserId: "spaces-e" });
+      const listed = await requestJson("GET", "/?conversationId=cthread100000000000000000", { userId: "user-e", spacesUserId: "spaces-e" });
       expect(listed.body["artifacts"]).toEqual([]);
       expect((await requestJson("GET", "/art-thread", { userId: "user-e", spacesUserId: "spaces-e" })).status).toBe(404);
     });

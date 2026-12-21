@@ -63,6 +63,11 @@ vi.mock("./agent.js", () => {
       return !!a && (p.ids.includes(a["ownerUserId"]) || editors(a).some((e) => p.ids.includes(e)) || admin(p));
     },
     ownRun: (p: { kind: string; agentSlug?: string }, slug: string) => p.kind === "run" && p.agentSlug === slug,
+    // The real one filters on the shares relation; the in-memory store matches by the share rows.
+    editableWhere: (p: { ids: string[]; orgId: string }) => {
+      const shared = (state.tables["AgentShare"] ?? []).filter((s) => p.ids.includes(s["userId"]) && ["EDITOR", "CONTRIBUTOR"].includes(s["role"])).map((s) => s["agentId"]);
+      return { orgId: p.orgId, OR: [{ ownerUserId: { in: p.ids } }, { id: { in: shared } }] };
+    },
   };
 });
 vi.mock("../../db.js", async () => {
@@ -75,7 +80,7 @@ vi.mock("../../db.js", async () => {
 });
 
 const { grantsFor, runAs } = await import("../principal.js");
-const { servicePrincipal: servicePrincipalOf, runPrincipal } = await import("../identity.js");
+const { servicePrincipal: servicePrincipalOf, runPrincipal, storedRunPrincipal } = await import("../identity.js");
 type Principal = import("../principal.js").Principal;
 const { prisma } = await import("../../db.js");
 const job = await import("./scheduled-job.js");
@@ -92,8 +97,8 @@ const B = user("user-b");
 const D = user("user-d");
 const M = user("user-m");
 const C = user("user-c", ORG2);
-const runOf = (userId: string, agentSlug: string, sessionId = "sess-a"): Principal =>
-  ({ kind: "run", userId, ids: [userId], orgId: ORG1, sessionId, agentSlug });
+const runOf = (userId: string, agentSlug: string, sessionId = "sess-a", workspaceId: string | null = "ws-1"): Principal =>
+  ({ kind: "run", userId, ids: [userId], orgId: ORG1, sessionId, agentSlug, ...(workspaceId ? { workspaceId } : {}) });
 const as = <T>(p: Principal, fn: () => T) => runAs(p, fn);
 const req = (over: Partial<{ cookie: string; spacesUserId: string; workspace: string; agentSlug: string }> = {}) => ({
   body: over.agentSlug ? { agentSlug: over.agentSlug } : {},
@@ -121,8 +126,8 @@ beforeEach(() => {
       { id: "job-c", userId: "user-c", orgId: ORG2, agentSlug: "helper", task: "other org" },
     ],
     AgentRun: [
-      { id: "r1", sessionId: "sess-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-a", conversationId: "thread-a" },
-      { id: "r2", sessionId: "sess-c", userId: "user-c", orgId: ORG2, agentSlug: "helper", channelId: "chan-c", conversationId: "thread-c" },
+      { id: "r1", sessionId: "sess-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-a", conversationId: "cthreada00000000000000000" },
+      { id: "r2", sessionId: "sess-c", userId: "user-c", orgId: ORG2, agentSlug: "helper", channelId: "chan-c", conversationId: "cthreadc00000000000000000" },
     ],
     UserSurfaceIdentity: [
       { id: "usi-a", surfaceId: "spaces", surfaceWorkspaceId: "ws-1", surfaceUserId: "spaces-a", userId: "user-a", orgId: ORG1, status: "ACTIVE" },
@@ -186,19 +191,6 @@ describe("agent-run policy", () => {
     expect(await as(A, () => run.orgView(A))).toBe(false);
   });
 
-  it("threadRuns: a writer of the thread sees the agent's running runs in it, whoever started them", async () => {
-    state.tables["Conversation"] = [{ id: "thread-a", ownerUserId: "user-a", orgId: ORG1, kind: "thread" }];
-    state.tables["AgentRun"]!.push(
-      { id: "r3", sessionId: "sess-b", userId: "user-b", orgId: ORG1, agentSlug: "helper", conversationId: "thread-a", status: "running" },
-      { id: "r4", sessionId: "sess-b2", userId: "user-b", orgId: ORG1, agentSlug: "helper", conversationId: "thread-a", status: "completed" },
-    );
-    expect(await as(A, async () => (await run.threadRuns(A, "thread-a", "helper")) && grantsFor("AgentRun")))
-      .toEqual([{ orgId: ORG1, conversationId: "thread-a", agentSlug: "helper", status: "running" }]);
-    // Not a writer of the thread (an agent admin is not one by that alone): nothing opens; nor for C, another org.
-    expect(await as(M, async () => [await run.threadRuns(M, "thread-a", "helper"), grantsFor("AgentRun")])).toEqual([false, []]);
-    expect(await as(C, () => run.threadRuns(C, "thread-a", "helper"))).toBe(false);
-  });
-
   it("openSessions: only the named sessions of that agent, in the person's org", async () => {
     expect(await as(B, () => { run.openSessions(B, "helper", ["sess-a", "sess-c"]); return grantsFor("AgentRun"); }))
       .toEqual([{ orgId: ORG1, agentSlug: "helper", sessionId: { in: ["sess-a", "sess-c"] } }]);
@@ -213,6 +205,15 @@ describe("agent-run policy", () => {
     expect(await runPrincipal(token(undefined))).toMatchObject({ orgId: undefined });
   });
 
+  it("storedRunPrincipal: a run by its row; an agent's own run in its row's org; ids that aren't the row's get none", async () => {
+    state.tables["AgentRun"]!.push({ id: "r3", sessionId: "sess-g", userId: "agent", orgId: ORG2, agentSlug: "helper", channelId: null, conversationId: "automation-1" });
+    expect(await storedRunPrincipal("sess-g")).toEqual({ kind: "run", userId: "agent", ids: ["agent"], orgId: ORG2, sessionId: "sess-g", agentSlug: "helper" });
+    expect(await storedRunPrincipal("sess-g", { userId: "agent", agentSlug: "global-bot" })).toBeUndefined();
+    expect(await storedRunPrincipal("sess-a")).toMatchObject({ kind: "run", userId: "user-a", orgId: ORG1, sessionId: "sess-a", agentSlug: "helper" });
+    expect(await storedRunPrincipal("sess-a", { userId: "user-b" })).toBeUndefined();
+    expect(await storedRunPrincipal("sess-none")).toBeUndefined();
+  });
+
   it("orgView / agentView: a person's run has its person's views; an agent-owned run has none", async () => {
     const adminRun = runOf("user-m", "global-bot", "sess-m");
     expect(await as(adminRun, async () => (await run.orgView(adminRun)) && grantsFor("AgentRun"))).toEqual([{ orgId: ORG1 }]);
@@ -222,11 +223,6 @@ describe("agent-run policy", () => {
     const agentRun = runOf("agent", "helper", "sess-h");
     expect(await as(agentRun, () => run.orgView(agentRun))).toBe(false);
     expect(await as(agentRun, () => run.agentView(agentRun, "helper"))).toBe(false);
-  });
-
-  it("openChildren: the runs a visible run delegated to, other agents' too, in the person's org only", async () => {
-    expect(await as(D, () => { run.openChildren(D, "sess-a"); return grantsFor("AgentRun"); })).toEqual([{ orgId: ORG1, parentSessionId: "sess-a" }]);
-    expect(await as(C, () => { run.openChildren(C, "sess-a"); return grantsFor("AgentRun"); })).toEqual([{ orgId: ORG2, parentSessionId: "sess-a" }]);
   });
 
   it("agentView: the agent's owner, editor or an agent admin", async () => {
@@ -247,13 +243,35 @@ describe("spaces-target policy", () => {
     expect(await target.channel(C, "chan-a", req({ spacesUserId: "spaces-c", agentSlug: "helper" }))).toBe(false);
   });
 
+  it("channel: an existing job's or run's own agent delivers, whatever agent the body names", async () => {
+    const at = (params: Record<string, string>, agentSlug: string) =>
+      ({ ...req({ spacesUserId: "spaces-a", agentSlug }), params }) as unknown as Request;
+    expect(await target.channel(A, "chan-a", at({ id: "job-a" }, "no-such-agent"))).toBe(true);
+    expect(await target.channel(A, "chan-a", at({ sessionId: "sess-a" }, "no-such-agent"))).toBe(true);
+    // A new job (no job or run yet): the body's agent.
+    expect(await target.channel(A, "chan-a", at({}, "no-such-agent"))).toBe(false);
+  });
+
   it("channel / conversation: a run delivers only to its own run's channel and thread", async () => {
     const r = runOf("user-a", "helper");
     expect(await as(r, () => target.channel(r, "chan-a", req()))).toBe(true);
     expect(await as(r, () => target.channel(r, "chan-c", req()))).toBe(false);
-    expect(await as(r, () => target.conversation(r, "thread-a"))).toBe(true);
+    expect(await as(r, () => target.conversation(r, "cthreada00000000000000000"))).toBe(true);
     const other = runOf("user-b", "helper");
     expect(await as(other, () => target.channel(other, "chan-a", req()))).toBe(false);
+    // Its own channel needs no workspace (it is already there); another one does.
+    const unplaced = runOf("user-a", "helper", "sess-a", null);
+    expect(await as(unplaced, () => target.channel(unplaced, "chan-a", req()))).toBe(true);
+    expect(await as(unplaced, () => target.channel(unplaced, "chan-c", req()))).toBe(false);
+  });
+
+  it("workspace, for a run: only the one recorded when it started, never its person's current one", async () => {
+    // user-a has an active identity in ws-1, and the request names ws-2: neither counts for a run.
+    const inWs2 = runOf("user-a", "helper", "sess-a", "ws-2");
+    expect(await as(inWs2, () => target.workspace(inWs2, "ws-2", req()))).toBe(true);
+    expect(await as(inWs2, () => target.workspace(inWs2, "ws-1", req({ workspace: "ws-1" })))).toBe(false);
+    const unplaced = runOf("user-a", "helper", "sess-a", null);
+    expect(await as(unplaced, () => target.workspace(unplaced, "ws-1", req({ workspace: "ws-1" })))).toBe(false);
   });
 
   it("workspace: the one Spaces verified for the request, or one the person has an active identity in", async () => {

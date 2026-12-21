@@ -5,7 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
-import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
+import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
@@ -110,7 +110,7 @@ import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import { enterAs } from "../acl/principal.js";
 import { appEventSender, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
-import { own as ownSession } from "../acl/policies/session.js";
+import * as session from "../acl/policies/session.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
 import {
@@ -219,7 +219,7 @@ function modelRefusalNotice(rawErr: string): string | null {
 
 async function scheduleCapacityRetryIfNeeded(
   ctx: SessionContext,
-  payload: { status?: string; error?: unknown; emptyReason?: string; provider?: string; model?: string },
+  payload: { sessionId?: string; status?: string; error?: unknown; emptyReason?: string; provider?: string; model?: string },
   interactive: boolean,
 ): Promise<boolean> {
   // Experiments run their own recovery loop (experiment supervisor); don't
@@ -250,6 +250,8 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.resultForwardUrl ? { eventType: "automation" } : {}),
     ...(provider ? { provider } : {}),
     ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
+    ...(isAgentRunUser(ctx.senderId) ? { agentOwned: true } : {}),
+    ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
   };
 
   let card: { messageId: string; spacesAppId?: string } | undefined;
@@ -579,6 +581,7 @@ import {
 } from "../surfaces/spaces/attachments.js";
 import { internalServiceHeaders, isOwnUrl } from "../lib/internal-service-auth.js";
 import { postOwnCallback } from "../lib/run-callbacks.js";
+import { deskCanvasOf } from "../lib/callback-binding.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { BrowserRun } from "../lib/transit.js";
@@ -2731,9 +2734,12 @@ export async function handleAutomationWebhook(
           ? { conversationId: agentRunConversationId(sessionId!) }
           : payload.conversationId ? { conversationId: payload.conversationId } : {}),
         ...(payload.channelId ? { channelId: payload.channelId } : {}),
+        ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       },
-      { userId },
+      // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), since an
+      // agent's own run is moved to a conversation of its own above.
+      { userId, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
     );
   } catch (err) {
     clog.error(
@@ -2788,7 +2794,10 @@ export async function handleAutomationWebhook(
     const recoveryPayload = {
       userId: clawUserId,
       task: task!,
-      conversationId: payload.conversationId ?? "",
+      // A retry of an agent's own run gets its new session's conversation; a desk canvas's, a
+      // binding of its new session (run-recovery-worker.ts dispatchRetry).
+      conversationId: agentOwned ? agentRunConversationId(runSessionId) : payload.conversationId ?? "",
+      ...(agentOwned ? { agentOwned: true } : {}),
       agentSlug,
       orgId: agent.orgId,
       eventType: "automation",
@@ -2862,7 +2871,7 @@ export async function handleAutomationWebhook(
  * callback / any automation forward). Best-effort, service-signed; matches the
  * autodraft-callback payload shape the Spaces side expects.
  */
-async function forwardResult(
+export async function forwardResult(
   url: string,
   payload: {
     sessionId?: string;
@@ -2872,8 +2881,6 @@ async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
-  /** The run's user: a claw-auth target (a desk canvas's callback) is called as the run. */
-  runUserId?: string,
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
   // run-agent.step.ts) reads the forwarded `result` field, runs JSON.parse on it
@@ -2927,14 +2934,18 @@ async function forwardResult(
     // (agent proactivity's check before posting).
     ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
   };
-  // A claw-auth target (a desk canvas's callback): the function its route calls, as the run.
+  // A claw-auth target (a desk canvas's callback): the function its route calls, as the run (its
+  // row's user and agent, the ones its token names).
   if (isOwnUrl(url)) {
-    if (!payload.sessionId || !runUserId) {
+    const run = payload.sessionId
+      ? await prisma.agentRun.findUnique({ where: { sessionId: payload.sessionId }, select: { userId: true, agentSlug: true } }).catch(() => null)
+      : null;
+    if (!payload.sessionId || !run) {
       forwardFailure("no_run", "a claw-auth target takes the run, and this result names none — result DROPPED");
       return;
     }
     try {
-      const res = await postOwnCallback({ sessionId: payload.sessionId, userId: runUserId }, url, forwardBody, { timeoutMs: 60_000 });
+      const res = await postOwnCallback({ sessionId: payload.sessionId, userId: run.userId, agentSlug: run.agentSlug }, url, forwardBody, { timeoutMs: 60_000 });
       if (!res.ok) forwardFailure(`http_${res.status}`, "delivery rejected by claw-auth's own callback");
     } catch (err) {
       forwardFailure("in_process_error", errMsg(err));
@@ -3052,7 +3063,7 @@ async function publishThreadArtifactShare(
   }
 }
 
-router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard({ who: ["run"], body: { sessionId: ownSession }, required: ["sessionId"] }), revealAnswerBody, async (req: Request, res: Response) => {
+router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request, res: Response) => {
   // Acknowledge immediately (per-run token already verified by
   // requireResultToken middleware).
   res.json({ success: true });
@@ -3196,7 +3207,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       }
     }
 
-    let ctx = await resolveResultContext(sessionId, payload.conversationId, payload.agentSlug, payload.userId);
+    let ctx = await resolveResultContext(sessionId);
     if (!ctx) {
       // Nothing of this run's to settle: never drain or release a queue the body named.
       resultConversationId = "";
@@ -3749,7 +3760,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       // the user finding it undone hours later. The retry is a fresh dispatch
       // carrying the same resultForwardUrl, so its eventual success forwards on.
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
-      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "", ctx.senderId);
+      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "");
       return;
     }
 
@@ -4021,7 +4032,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
-    await forwardResult(ctx.resultForwardUrl, payload, forwardText, ctx.senderId);
+    await forwardResult(ctx.resultForwardUrl, payload, forwardText);
     return;
   }
 
@@ -6066,7 +6077,7 @@ router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spa
 // The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
 router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationTurn);
 router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationCancel);
-router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: ownSession } }), handleAgentConversationProgress);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: session.own } }), handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
@@ -6401,7 +6412,7 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: ownSession } }), revealProgressBody, async (req: Request, res: Response) => {
+router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: session.own } }), revealProgressBody, async (req: Request, res: Response) => {
   // Acknowledge immediately — we never block xyne-claw
   res.json({ success: true });
   await handleRunProgress({ ...req.body, sessionId: resultRun(res).sid });

@@ -18,16 +18,12 @@ import { guard } from "../acl/guard.js";
 import { isPerson, principalOf, type Principal } from "../acl/principal.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
 import * as userAcl from "../acl/policies/user.js";
+import * as mcpConnection from "../acl/policies/mcp-connection.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("connections");
 
 const router = Router();
-
-/** A connection of the person's own. */
-async function connection(p: Principal, id: string): Promise<boolean> {
-  return isPerson(p) && !!(await prisma.userMcpConnection.findFirst({ where: { id, userId: { in: [...p.ids] } }, select: { id: true } }));
-}
 
 // Route parameters may contain the verified raw Spaces membership ID. Never
 // use that ID for persistence: all Claw connection rows are keyed by the
@@ -147,7 +143,7 @@ router.post("/:userId/connections", guard({ who: ["user"], params: { userId: use
   });
 }));
 
-router.delete("/:userId/connections/:id", guard({ who: ["user"], params: { userId: userAcl.self, id: connection } }), asyncHandler(async (req: Request<{ userId: string; id: string }>, res: Response) => {
+router.delete("/:userId/connections/:id", guard({ who: ["user"], params: { userId: userAcl.self, id: mcpConnection.own } }), asyncHandler(async (req: Request<{ userId: string; id: string }>, res: Response) => {
   const userId = canonicalUserId(req);
   const id = req.params.id;
 
@@ -201,7 +197,7 @@ function sendDataPlaneFailure(res: Response, err: unknown, label: string): void 
  * device signature (header x-claw-device-signature) over
  * { op: "connection", server, owner: "user", action: "health" }. claw-auth never opens it.
  */
-router.get("/:userId/connections/:id/health", guard({ who: ["user"], params: { userId: userAcl.self, id: connection } }), async (req: Request<{ userId: string; id: string }>, res: Response) => {
+router.get("/:userId/connections/:id/health", guard({ who: ["user"], params: { userId: userAcl.self, id: mcpConnection.own } }), async (req: Request<{ userId: string; id: string }>, res: Response) => {
   try {
     const userId = canonicalUserId(req);
     const deviceSignature = deviceSignatureOf(req.headers);
@@ -226,7 +222,7 @@ router.get("/:userId/connections/:id/health", guard({ who: ["user"], params: { u
  * { op: "connection", server, owner: "user", action: "list" }. The connect screen calls it right
  * after connecting: it is what fills the tool catalog (tool-sync.ts) for the agent-config picker.
  */
-router.post("/:userId/connections/:id/tools", guard({ who: ["user"], params: { userId: userAcl.self, id: connection } }), async (req: Request<{ userId: string; id: string }>, res: Response) => {
+router.post("/:userId/connections/:id/tools", guard({ who: ["user"], params: { userId: userAcl.self, id: mcpConnection.own } }), async (req: Request<{ userId: string; id: string }>, res: Response) => {
   try {
     const userId = canonicalUserId(req);
     const deviceSignature = deviceSignatureOf(req.headers);

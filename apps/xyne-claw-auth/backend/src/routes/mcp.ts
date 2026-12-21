@@ -1094,7 +1094,8 @@ const router = Router();
 // which 401'd "Bearer token required" on every delivery: claw callbacks send
 // a service assertion + x-session-token, never a Bearer. Found 2026-07-16 when a drain
 // dropped ~50 handoff callbacks; the route had never worked.
-router.use("/:sessionId/mcp", requireService("xyne-claw", "xyne-claw-data-plane"), mcpCallerGate, requireSessionToken);
+const requireRuntimeOrDataPlane = requireService("xyne-claw", "xyne-claw-data-plane");
+router.use("/:sessionId/mcp", requireRuntimeOrDataPlane, mcpCallerGate, requireSessionToken);
 router.use("/:sessionId/actions", requireRuntime, requireSessionToken);
 
 /**

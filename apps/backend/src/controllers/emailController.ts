@@ -956,7 +956,8 @@ export class EmailController {
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
-      const targetConversationId = uuidv4().replace(/_/g, '-');
+      // A chat of the user's own: claw-auth lets a person claim only `chat-` conversations.
+      const targetConversationId = `chat-${uuidv4()}`;
 
       const forked = await forkClawConversation({
         agentSlug,

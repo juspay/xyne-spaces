@@ -9,10 +9,11 @@
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
  * Claims { iss <service>, aud <service>, htm method, htu path (no query),
- *          iat, exp (≤ 60 s), jti (single use) }.
+ *          iat, exp (≤ 60 s), jti (single use), qh (optional: SHA-256 hex of the query string,
+ *          which binds it; only a bound query's facts are taken, signedQuery) }.
  */
 
-import { createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
@@ -161,6 +162,13 @@ function decodePart(part: string | undefined): Record<string, unknown> | null {
 export interface VerifiedService {
   iss: CallerService;
   jti: string;
+  /** The assertion binds the request's query string (its `qh`). */
+  queryBound: boolean;
+}
+
+/** `qh`: the SHA-256 hex of a query string (without its `?`). */
+export function queryHash(query: string): string {
+  return createHash("sha256").update(query).digest("hex");
 }
 
 export type ServiceAssertionError =
@@ -178,7 +186,7 @@ export type ServiceAssertionError =
 /** Verify signature, type, issuer, audience, lifetime and request binding. Replay is checked separately. */
 export function verifyServiceAssertion(
   raw: unknown,
-  opts: { allow: readonly CallerService[]; method: string; path: string; now?: number },
+  opts: { allow: readonly CallerService[]; method: string; path: string; query?: string; now?: number },
 ): VerifiedService | ServiceAssertionError {
   if (typeof raw !== "string" || !raw.trim()) return "missing";
   const parts = raw.trim().split(".");
@@ -202,9 +210,11 @@ export function verifyServiceAssertion(
   if (exp - iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
   if (exp < now - CLOCK_SKEW_SECONDS || iat > now + CLOCK_SKEW_SECONDS) return "expired";
   if (payload["htm"] !== opts.method.toUpperCase() || payload["htu"] !== opts.path.split("?")[0]) return "not-bound-to-request";
+  const qh = payload["qh"];
+  if (qh !== undefined && qh !== queryHash(opts.query ?? "")) return "not-bound-to-request";
   const jti = payload["jti"];
   if (typeof jti !== "string" || !jti) return "malformed";
-  return { iss: iss as CallerService, jti };
+  return { iss: iss as CallerService, jti, queryBound: qh !== undefined };
 }
 
 /** Accept each assertion once (shared across replicas). Fails closed when Redis is down. */
@@ -222,9 +232,23 @@ function requestPath(req: Request): string {
   return (req.originalUrl || req.url || "").split("?")[0] ?? "";
 }
 
+/** The request's query string as received, without its `?`. */
+function requestQuery(req: Request): string {
+  const url = req.originalUrl || req.url || "";
+  const at = url.indexOf("?");
+  return at === -1 ? "" : url.slice(at + 1);
+}
+
 /** The service that signed this request, when a route was reached through requireService. */
 export function callerService(req: Request): CallerService | undefined {
   return (req as Request & { callerService?: CallerService }).callerService;
+}
+
+const boundQueries = new WeakSet<Request>();
+
+/** Whether the request's service assertion signed its query string (qh). */
+export function signedQuery(req: Request): boolean {
+  return boundQueries.has(req);
 }
 
 /**
@@ -240,7 +264,7 @@ export async function authenticateCaller(
   if (known) return allow.includes(known) ? known : "rejected";
   const raw = req.headers[SERVICE_ASSERTION_HEADER];
   if (raw === undefined || raw === "") return "missing";
-  const result = verifyServiceAssertion(raw, { allow, method: req.method, path: requestPath(req) });
+  const result = verifyServiceAssertion(raw, { allow, method: req.method, path: requestPath(req), query: requestQuery(req) });
   if (typeof result === "string") {
     log.warn(`[service-assertion] rejected (${result}) ${req.method} ${requestPath(req)}`);
     return "rejected";
@@ -252,6 +276,7 @@ export async function authenticateCaller(
     return "rejected";
   }
   (req as Request & { callerService?: CallerService }).callerService = result.iss;
+  if (result.queryBound) boundQueries.add(req);
   return result.iss;
 }
 

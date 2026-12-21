@@ -8,7 +8,7 @@ import { requireResultToken } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import { canvasRun } from "../acl/policies/runtime.js";
 import { enterAs, isSelf, principalOf, type Principal } from "../acl/principal.js";
-import { userPrincipal } from "../acl/identity.js";
+import { storedRunPrincipal, userPrincipal } from "../acl/identity.js";
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 import { forwardAttachmentIngest } from "./attachments.js";
@@ -66,9 +66,18 @@ async function canvasOp(op: "read" | "edit", body: Record<string, unknown> | und
 /**
  * `${BASE}/internal/spaces-tools`: the MCP service's host relay for the Spaces tools, under the
  * host token claw-auth minted into the call's dispatch (lib/spaces-request-auth.ts). The token is
- * the caller's proof: the request runs as the token's user, and acts for them only.
+ * the caller's proof: the request runs as the run that made the call when the token names one
+ * (an agent's own run calls Spaces as its bot, which is no Claw user), else as the token's
+ * person, and acts for the token's Spaces user only.
  */
 export const spacesToolsRelayRouter = Router();
+
+/** Who the token's call acts as: its run (by the run's row), else the person it names. */
+async function hostPrincipal(claims: { user: string; ws: string; run?: string | undefined }): Promise<Principal | undefined> {
+  if (claims.run) return storedRunPrincipal(claims.run);
+  const userId = await resolveClawUserIdForSpacesIdentity(claims.user, claims.ws || undefined);
+  return userId ? userPrincipal(userId, undefined, [claims.user]) : undefined;
+}
 
 function hostToken(op: SpacesHostOp) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -77,11 +86,9 @@ function hostToken(op: SpacesHostOp) {
       res.status(403).json({ error: "Invalid Spaces host token" });
       return;
     }
-    // The token names the person by their Spaces id in its workspace.
     let principal: Principal | undefined;
     try {
-      const userId = await resolveClawUserIdForSpacesIdentity(claims.user, claims.ws || undefined);
-      principal = userId ? await userPrincipal(userId, undefined, [claims.user]) : undefined;
+      principal = await hostPrincipal(claims);
     } catch (err) {
       log.warn(`[spaces-tools] ${op}: could not resolve the token's user: ${errMsg(err)}`);
       res.status(503).json({ error: "try again" });
@@ -113,7 +120,7 @@ const canvasAs = (op: "read" | "edit") => (body: Record<string, unknown>, user: 
   return canvasOp(op, body);
 };
 
-const relayGuard = { who: ["user"] } as const;
+const relayGuard = { who: ["user", "run"] } as const;
 
 spacesToolsRelayRouter.post("/canvas/read", hostToken("canvas-read"), guard(relayGuard), hostOp("canvas-read", canvasAs("read")));
 spacesToolsRelayRouter.post("/canvas/edit", hostToken("canvas-edit"), guard(relayGuard), hostOp("canvas-edit", canvasAs("edit")));

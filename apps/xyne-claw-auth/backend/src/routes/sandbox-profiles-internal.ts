@@ -15,12 +15,11 @@ import {
   templateDiskRecord,
 } from "../lib/sandbox-repo-configs.js";
 import { listSandboxTemplates } from "../lib/sandbox-templates.js";
-import { workspaceOrgId } from "../lib/workspace-org.js";
+import { resolveWorkspaceOrg, spacesWorkspaceFacts } from "../lib/spaces-mapping.js";
 import { createLogger } from "../logger.js";
-import { guard } from "../acl/guard.js";
-import { admin } from "../acl/policies/org.js";
+import { checked, guard } from "../acl/guard.js";
+import { orgAdminActor, spacesUserOrg } from "../acl/policies/sandbox-profile.js";
 import { enterAs, principalOf, type Principal } from "../acl/principal.js";
-import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("sandbox-profiles-internal");
 
@@ -49,50 +48,21 @@ function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/**
- * The claw user and org a Spaces user acts as in `workspaceId`: their Spaces identity there (one per
- * workspace membership; any workspace when none is named), else a claw user by that id in its own org.
- */
-async function spacesUserOrg(spacesUserId: string, workspaceId: string): Promise<{ userId: string; orgId: string } | null> {
-  const identity = await prisma.userSurfaceIdentity.findFirst({
-    where: {
-      surfaceId: "spaces",
-      surfaceUserId: spacesUserId,
-      status: "ACTIVE",
-      userId: { not: null },
-      ...(workspaceId ? { surfaceWorkspaceId: workspaceId } : {}),
-    },
-    select: { userId: true, orgId: true },
-    orderBy: { updatedAt: "desc" },
-  });
-  if (identity?.userId) return { userId: identity.userId, orgId: identity.orgId };
-  const user = await prisma.user.findUnique({ where: { id: spacesUserId }, select: { id: true, orgId: true } });
-  return user ? { userId: user.id, orgId: user.orgId } : null;
-}
-
 /** Whether the Spaces user `spacesUserId` is an org admin of the claw org they act in for `workspaceId`. */
 async function isSpacesUserOrgAdmin(spacesUserId: string, workspaceId: string): Promise<boolean> {
   const who = await spacesUserOrg(spacesUserId, workspaceId);
   return !!who && isOrgAdmin(who.userId, who.orgId);
 }
 
-const actors = new WeakMap<Request, Principal>();
-
-/** The policy on a change's `actorUserId`: an org admin of the claw org they act in (for the body's workspace). */
-async function orgAdminActor(_p: Principal, actorUserId: string, req: Request): Promise<boolean> {
-  const who = await spacesUserOrg(actorUserId, str((req.body as Record<string, unknown> | undefined)?.["workspaceId"]));
-  if (!who) return false;
-  const actor = await userPrincipal(who.userId, who.orgId, [actorUserId]);
-  if (!(await admin(actor))) return false;
-  actors.set(req, actor);
-  return true;
+/** The workspace's active claw org, its mapping registered or confirmed from what Spaces sent (lib/spaces-mapping.ts). */
+async function activeWorkspaceOrg(workspaceId: string, req: Request): Promise<string | null> {
+  const mapping = await resolveWorkspaceOrg(workspaceId, spacesWorkspaceFacts(req));
+  return mapping.kind === "active" ? mapping.orgId : null;
 }
 
 /** The rest of a change runs as its actor (the guard checked them). */
 function actAsActor(req: Request, _res: Response, next: NextFunction): void {
-  const actor = actors.get(req);
-  if (!actor) throw new Error("sandbox-profiles: no checked actor");
-  enterAs(req, actor, next);
+  enterAs(req, checked<Principal>(req, "actorUserId"), next);
 }
 
 /** The org every change below is made in: its actor's. */
@@ -110,8 +80,8 @@ sandboxProfilesInternalRouter.get(
     const workspaceId = str(req.query["workspaceId"]);
     if (!workspaceId) throw badRequest("workspaceId is required");
     const userId = str(req.query["userId"]);
-    // a workspace with no org shows the code's built-ins only
-    const orgId = userId ? (await spacesUserOrg(userId, workspaceId))?.orgId ?? null : await workspaceOrgId(workspaceId);
+    // a workspace with no (active) org shows the code's built-ins only
+    const orgId = userId ? (await spacesUserOrg(userId, workspaceId))?.orgId ?? null : await activeWorkspaceOrg(workspaceId, req);
     const rows = new Map((orgId ? await sandboxRepoConfigRepository.list(orgId) : []).map((row) => [row.key, row]));
     const profiles: SandboxProfileRow[] = [];
     for (const [key, builtIn] of Object.entries(DEFAULT_REPO_CONFIGS)) {
@@ -156,7 +126,7 @@ sandboxProfilesInternalRouter.get(
     // the workspace's org when Spaces names one; else every template a profile uses (the runtime's set)
     const workspaceId = str(req.query["workspaceId"]);
     const configs = workspaceId
-      ? await loadEffectiveRepoConfigs(await workspaceOrgId(workspaceId))
+      ? await loadEffectiveRepoConfigs(await activeWorkspaceOrg(workspaceId, req))
       : await loadRuntimeRepoConfigs();
     ok(res, await listSandboxTemplates(configs));
   }),

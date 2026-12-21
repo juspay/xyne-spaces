@@ -9,13 +9,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Array<Record<string, unknown>>>,
   spacesOk: new Set<string>(),
+  spacesDown: false,
 }));
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../../lib/conversation-access.js", () => ({
   baseConversationId: (id: string | null | undefined) => (id ? id.split("__branch__")[0] : undefined),
   checkConversationAccess: vi.fn(async (conversationId: string, userId: string) =>
-    state.spacesOk.has(`${conversationId}|${userId}`) ? "ok" : "denied"),
+    state.spacesOk.has(`${conversationId}|${userId}`) ? "ok" : state.spacesDown ? "unknown" : "denied"),
 }));
 vi.mock("../../db.js", async () => {
   const { memoryDb } = await import("../memory-db.testkit.js");
@@ -40,12 +41,13 @@ const as = <T>(p: Principal, fn: () => Promise<T> | T) => runAs(p, async () => f
 
 beforeEach(() => {
   state.spacesOk = new Set();
+  state.spacesDown = false;
   state.tables = {
     ChatAttachment: [{ id: "att-a", uploaderUserId: "a-spaces", orgId: "org-1" }],
     ChatProject: [{ id: "proj-a", ownerUserId: "a", orgId: "org-1" }],
-    Conversation: [{ id: "thread-1", ownerUserId: "a", orgId: "org-1", kind: "thread" }],
+    Conversation: [{ id: "cthread100000000000000000", ownerUserId: "a", orgId: "org-1", kind: "thread" }],
     ChatMessage: [],
-    ConversationArtifact: [{ id: "art-a", conversationId: "thread-1", createdByUserId: "a", orgId: "org-1" }],
+    ConversationArtifact: [{ id: "art-a", conversationId: "cthread100000000000000000", createdByUserId: "a", orgId: "org-1" }],
   };
 });
 
@@ -83,23 +85,36 @@ describe("conversation-artifact", () => {
   });
 
   it("lets a thread member Spaces admits read, and opens the conversation only for that request", async () => {
-    state.spacesOk.add("thread-1|b");
+    state.spacesOk.add("cthread100000000000000000|b");
     const { grantsFor } = await import("../principal.js");
     expect(await as(B, async () => (await artifact.read(B, "art-a")) && grantsFor("ConversationArtifact")))
-      .toEqual([{ conversationId: "thread-1", orgId: "org-1" }]);
+      .toEqual([{ conversationId: "cthread100000000000000000", orgId: "org-1" }]);
     // A new request starts with no grants.
     expect(await as(B, () => grantsFor("ConversationArtifact"))).toEqual([]);
   });
 
   it("refuses a non-member, and another org's user even when Spaces says yes", async () => {
     expect(await as(B, () => artifact.read(B, "art-a"))).toBe(false);
-    state.spacesOk.add("thread-1|c");
+    state.spacesOk.add("cthread100000000000000000|c");
     expect(await as(C, () => artifact.read(C, "art-a"))).toBe(false);
   });
 
-  it("counts a person who wrote in the conversation as a participant, without asking Spaces", async () => {
-    state.tables["ChatMessage"]!.push({ id: "m1", conversationId: "thread-1", userId: "b", orgId: "org-1" });
-    expect(await as(B, () => artifact.participant(B, "thread-1__branch__m9"))).toBe(true);
+  it("a thread follows conversation.read: Spaces denying every id refuses its owner and its writers too", async () => {
+    state.tables["ChatMessage"]!.push({ id: "m1", conversationId: "cthread100000000000000000", userId: "b", orgId: "org-1" });
+    expect(await as(B, () => artifact.participant(B, "cthread100000000000000000__branch__m9"))).toBe(false);
+    expect(await as(A, () => artifact.participant(A, "cthread100000000000000000"))).toBe(false);
+  });
+
+  it("a thread while Spaces can't answer: its owner only, not someone who wrote in it", async () => {
+    state.spacesDown = true;
+    state.tables["ChatMessage"]!.push({ id: "m1", conversationId: "cthread100000000000000000", userId: "b", orgId: "org-1" });
+    expect(await as(A, () => artifact.participant(A, "cthread100000000000000000"))).toBe(true);
+    expect(await as(B, () => artifact.participant(B, "cthread100000000000000000"))).toBe(false);
+  });
+
+  it("counts a person who wrote in a chat as a participant, without asking Spaces", async () => {
+    state.tables["ChatMessage"]!.push({ id: "m2", conversationId: "chat-x", userId: "b", orgId: "org-1" });
+    expect(await as(B, () => artifact.participant(B, "chat-x__branch__m9"))).toBe(true);
   });
 
   it("never asks Spaces about a direct chat", async () => {

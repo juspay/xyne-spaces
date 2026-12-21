@@ -9,10 +9,10 @@ import { requireAuth, requireResultToken, resultRun } from "../middleware/requir
 import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
-import { requestWorkspaceHint } from "../lib/spaces-db.js";
+import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
 import { guard } from "../acl/guard.js";
-import { currentPrincipal, isPerson, isSelf, type Principal } from "../acl/principal.js";
+import { currentPrincipal, isPerson, isPersonInOrg, isSelf, type Principal } from "../acl/principal.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as agent from "../acl/policies/agent.js";
 import * as attachment from "../acl/policies/attachment.js";
@@ -574,7 +574,7 @@ publicRouter.post(
     who: ["user"],
     body: { userId: self, conversationId: conversation.write, designArtifactAttachmentId: attachment.own },
     required: ["userId"],
-    check: (p, req) => agent.invoke(p, runAgentSlug(req)),
+    check: async (p, req) => !!(await agent.invoke(p, runAgentSlug(req))),
   }),
   async (req: Request, res: Response) => {
   const streamId = randomUUID();
@@ -801,7 +801,7 @@ publicRouter.post(
     const convId = typeof conversationId === "string" && conversationId ? conversationId : `chat-${randomUUID()}`;
     // A supplied id passed conversation.write in the guard; a minted one is claimed for this
     // person before anything is written under it.
-    if (convId !== conversationId && !(await conversation.write(principal, convId))) {
+    if (convId !== conversationId && (!isPersonInOrg(principal) || !(await conversation.claimAtCreation({ ...conversation.ownerOf(principal), id: convId, kind: "direct" })))) {
       res.status(404).json({ success: false, error: "Not found" });
       return;
     }
@@ -1133,6 +1133,12 @@ publicRouter.post(
     // from the dispatch response — see lib/chat-run-record.ts for why. Awaited
     // and fatal: a turn whose run cannot be recorded must not run.
     const runSessionId = mintChatSessionId();
+    // The run's channel and workspace go on its row (a run may schedule into its own channel,
+    // acl/policies/spaces-target.ts); the workspace is resolved as the run's token resolves it.
+    const runChannelId = typeof channelId === "string" && channelId ? channelId : undefined;
+    const runWorkspaceId = userId
+      ? ((await getWorkspaceIdForUser(userId, "start-run", requestWorkspaceHint(req)).catch(() => null)) ?? undefined)
+      : undefined;
     if (convId && userId && orgId) {
       try {
         await beginChatRun({
@@ -1142,6 +1148,8 @@ publicRouter.post(
           orgId,
           task: effectiveTask,
           conversationId: convId,
+          channelId: runChannelId,
+          workspaceId: runWorkspaceId,
         });
         pendingRunSessionId = runSessionId;
       } catch (startErr) {
@@ -1610,6 +1618,7 @@ publicRouter.post(
       callbackUrl: internalCallbackUrl,
       progressUrl: internalProgressUrl,
       channelId,
+      ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
       canvasIds,
       ticketIds,
       callIds,
@@ -2139,7 +2148,7 @@ publicRouter.post("/cancel", requireAuth, guard({ who: ["user"] }), async (req: 
  * owning pod to forward. agent_run progress updates run on this pod
  * regardless — they're keyed on sessionId.
  */
-internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: session.own }, required: ["sessionId"] }), revealProgressBody, async (req: Request<{ streamId: string }>, res: Response) => {
+internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealProgressBody, async (req: Request<{ streamId: string }>, res: Response) => {
   const out = await handleRunStreamProgress(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>);
   res.status(out.status).json(out.body);
   await out.after?.();
@@ -2262,7 +2271,7 @@ async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid"
  * `event: done`. Redis SETNX on sessionId makes persistence idempotent
  * across claw's 3 callback retries.
  */
-internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: session.own }, required: ["sessionId"] }), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
+internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
   const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
   const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, hint);
   res.status(out.status).json(out.body);
@@ -2749,7 +2758,7 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
 internalRouter.post(
   "/:streamId/callback/follow-ups",
   requireResultToken((req) => extractLateFollowUpSessionId(req.body)),
-  guard({ who: ["run"], body: { sessionId: session.own }, required: ["sessionId"] }),
+  guard(session.RUN_SESSION_BODY),
   async (req: Request<{ streamId: string }>, res: Response) => {
     const parsed = parseLateFollowUpCallback(req.body);
     if (!parsed.success) {

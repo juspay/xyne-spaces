@@ -2,6 +2,8 @@ import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { resolveWorkspaceOrg } from "../lib/spaces-mapping.js";
+import { HttpError } from "../lib/http.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { authenticateCaller } from "../lib/service-assertion.js";
 import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
@@ -384,6 +386,16 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
       return "rejected";
     }
     clearUserPin(req);
+    // The token's workspace mapping is registered or confirmed from what Spaces signed into it; a
+    // workspace mapped to another org refuses the token.
+    if (delegation.workspaceId && delegation.workspace) {
+      try {
+        await resolveWorkspaceOrg(delegation.workspaceId, delegation.workspace);
+      } catch (err) {
+        log.warn(`[require-auth] delegation workspace ${delegation.workspaceId} not confirmed: ${err instanceof Error ? err.message : err}`);
+        return err instanceof HttpError ? "rejected" : "unavailable";
+      }
+    }
     await ensureUserExists(delegation.spacesUserId, "require-auth").catch((err) => {
       log.warn(`[require-auth] ensureUserExists(${delegation.spacesUserId}) for delegation failed:`, err instanceof Error ? err.message : err);
     });

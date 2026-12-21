@@ -29,7 +29,7 @@ import {
 } from "../repositories/index.js";
 import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 import { guard } from "../acl/guard.js";
-import { principalOf, isPerson } from "../acl/principal.js";
+import { isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import * as subagent from "../acl/policies/subagent.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -151,7 +151,7 @@ function dbRowAsListItem(
 router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   // Custom subagents of the person's org (built-ins are platform-wide below).
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) throw badRequest("orgId is required");
+  if (!isPersonInOrg(p)) throw badRequest("orgId is required");
   const customs = await subagentDefinitionRepository.listAll(p.orgId);
   // Batch-load shares for every custom in one query so the list view can
   // show share badges without N round-trips.
@@ -529,7 +529,7 @@ router.put("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), 
   const validated = await validateSubagentInput(
     prisma,
     { ...(req.body as Record<string, unknown>), name } as Parameters<typeof validateSubagentInput>[1],
-    { isCreate: false, orgId: existing.orgId },
+    { isCreate: false, orgId: existing.orgId, linkedSkillIds: existing.skills.map((s) => s.skillId) },
   ).catch((err) => {
     if (err instanceof ValidationError) throw new HttpError(400, err.message, undefined, { field: err.field });
     throw err;

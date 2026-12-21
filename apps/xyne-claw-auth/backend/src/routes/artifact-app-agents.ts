@@ -47,6 +47,8 @@ import { mintChatSessionId } from "../lib/chat-run-record.js";
 import { guard } from "../acl/guard.js";
 import * as org from "../acl/policies/org.js";
 import * as artifactApp from "../acl/policies/artifact-app.js";
+import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
+import { personInOrg } from "../acl/principal.js";
 import { createLogger } from "../logger.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 
@@ -345,6 +347,14 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
     return;
   }
 
+  // The app's conversation is the person's running it (acl/policies/conversation.ts): never run
+  // into one someone else owns.
+  const runner = personInOrg(req)!;
+  if (!(await claimAtCreation({ ...ownerOf(runner), id: conversationId, kind: "app" }))) {
+    res.status(404).json({ success: false, error: "Not found" });
+    return;
+  }
+
   const row = await prisma.artifactAppAgentRun.create({
     data: {
       workspaceId: ctx.workspaceId,
@@ -370,6 +380,7 @@ artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }
       agentSlug: chosen.slug,
       artifactAppId: ctx.appId ?? ctx.attachmentId ?? "",
       runKey,
+      workspaceId: ctx.workspaceId,
     });
 
     res.status(202).json({
@@ -475,6 +486,8 @@ async function dispatchRun(input: {
   agentSlug: string;
   artifactAppId: string;
   runKey: string;
+  /** The app's workspace: the run's, on its row and its token. */
+  workspaceId: string;
 }): Promise<{ sessionId: string }> {
   const { providerConfigs, providerOrder, parent: providerParent } = await resolveAgentProviderConfigs(
     input.agentRow,
@@ -518,6 +531,7 @@ async function dispatchRun(input: {
     agentSlug: input.agentSlug,
     orgId: input.agentRow.orgId,
     conversationId: input.conversationId,
+    workspaceId: input.workspaceId,
     traceId: input.conversationId,
     callbackUrl: `${base}/callback?${query}`,
     progressUrl: `${base}/progress?${query}`,
@@ -563,6 +577,7 @@ async function dispatchRun(input: {
       // Attribution: what makes a run traceable back to the app that issued it
       // from the Agent Control Center.
       metadata: { artifactAppId: input.artifactAppId, runKey: input.runKey, appRunId: input.row.id },
+      workspaceId: input.workspaceId,
       fastMode: fastModeEnabled,
     })
     .catch((e) => log.warn(`AgentRun.start failed: ${e instanceof Error ? e.message : String(e)}`));

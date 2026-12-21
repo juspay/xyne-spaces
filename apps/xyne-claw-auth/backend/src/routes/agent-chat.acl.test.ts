@@ -8,10 +8,9 @@ import { runAs, type Principal } from "../acl/principal.js";
 
 /**
  * Who may post into, or fork, a conversation (agent-chat.ts POST /:slug/chat and
- * POST /:slug/chat/:convId/fork). agent-chat.ts can't be imported in a test (its dependency
- * graph pulls in packages that need a build), so the routes' guard specs are checked against its
- * source below and exercised here with the real policies and the real Prisma backstop
- * (acl/backstop.ts `enforce`) over an in-memory store.
+ * POST /:slug/chat/:convId/fork). The routes' guard specs are checked against its source below
+ * and exercised here with the real policies and the real Prisma backstop (acl/backstop.ts
+ * `enforce`) over an in-memory store; agent-chat.routes.acl.test.ts drives the router itself.
  */
 
 type Row = Record<string, any>;
@@ -125,7 +124,7 @@ describe("agent-chat.ts declares these guards", () => {
     expect(squash(source)).toContain(squash(`"/:slug/chat", guard({ who: ["user"], params: { slug: agentAcl.invoke }, body: { conversationId: conversation.write, designArtifactAttachmentId: attachment.own }, }),`));
   });
   it("POST /:slug/chat/:convId/fork", () => {
-    expect(squash(source)).toContain(squash(`"/:slug/chat/:convId/fork", guard({ who: ["user"], params: { slug: agentAcl.see, convId: conversation.write }, body: { targetConversationId: conversation.write }, required: ["targetConversationId"], }),`));
+    expect(squash(source)).toContain(squash(`"/:slug/chat/:convId/fork", guard({ who: ["user"], params: { slug: agentAcl.seen, convId: conversation.write }, body: { targetConversationId: conversation.write }, required: ["targetConversationId"], }),`));
   });
 });
 

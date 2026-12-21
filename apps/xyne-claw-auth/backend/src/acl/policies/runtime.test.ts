@@ -5,7 +5,7 @@ import type { Principal } from "../principal.js";
 const m = vi.hoisted(() => ({
   agents: [] as Array<{ id: string; orgId: string; slug: string; spacesAppId?: string; config: unknown; delegationTier: string | null }>,
   subagents: [] as Array<{ id: string; orgId: string; name: string; enabled: boolean }>,
-  runs: new Map<string, { conversationId: string | null }>(),
+  runs: new Map<string, { canvasConversationId: string | null }>(),
   questions: new Map<string, { userId: string }>(),
 }));
 
@@ -25,7 +25,7 @@ vi.mock("../../db.js", () => ({
 }));
 vi.mock("../../lib/pending-questions.js", () => ({ getQuestion: vi.fn(async (id: string) => m.questions.get(id) ?? null) }));
 
-const { canvasRun, orgAgent, ownQuestion, ownSubagent, self } = await import("./runtime.js");
+const { canvasRun, ownQuestion, ownSubagent, self } = await import("./runtime.js");
 
 const userA: Principal = { kind: "user", userId: "user-a", ids: ["user-a", "spaces-a"], orgId: "org-1" };
 const userB: Principal = { kind: "user", userId: "user-b", ids: ["user-b"], orgId: "org-1" };
@@ -48,7 +48,7 @@ beforeEach(() => {
     { id: "sub-off", orgId: "org-1", name: "researcher-old", enabled: false },
     { id: "sub-research-2", orgId: "org-2", name: "researcher", enabled: true },
   ];
-  m.runs = new Map([["s-1", { conversationId: "desk-canvas-cv-1" }], ["s-2", { conversationId: "chat-x" }]]);
+  m.runs = new Map([["s-1", { canvasConversationId: "desk-canvas-cv-1" }], ["s-2", { canvasConversationId: null }], ["s-retry", { canvasConversationId: "desk-canvas-cv-1" }]]);
   m.questions = new Map([["q-a", { userId: "spaces-a" }]]);
 });
 
@@ -92,20 +92,14 @@ describe("ownQuestion", () => {
   });
 });
 
-describe("orgAgent", () => {
-  it("is an agent of the person's own org", async () => {
-    expect(await orgAgent(userA, "ag-1")).toBe(true);
-    expect(await orgAgent(userB, "ag-1")).toBe(true);
-    expect(await orgAgent(userC, "ag-1")).toBe(false);
-    expect(await orgAgent(service, "ag-1")).toBe(false);
-  });
-});
-
 describe("canvasRun", () => {
   it("is the run generating that canvas only", async () => {
     expect(await canvasRun(run(), "cv-1")).toBe(true);
     expect(await canvasRun(run(), "cv-2")).toBe(false);
     expect(await canvasRun(run({ sessionId: "s-2" }), "cv-1")).toBe(false);
+    // A retry's row carries its root's binding; a session with no row is bound to nothing.
+    expect(await canvasRun(run({ sessionId: "s-retry" }), "cv-1")).toBe(true);
+    expect(await canvasRun(run({ sessionId: "s-missing" }), "cv-1")).toBe(false);
     expect(await canvasRun(userA, "cv-1")).toBe(false);
   });
 });

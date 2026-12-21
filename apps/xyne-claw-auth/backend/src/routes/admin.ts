@@ -19,14 +19,15 @@ import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-
 import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { orgCredentialsFallBack } from "../lib/connector-availability.js";
 
-import { guard } from "../acl/guard.js";
-import { isPerson, principalOf } from "../acl/principal.js";
+import { guard, type GuardSpec } from "../acl/guard.js";
+import { isPersonInOrg, principalOf } from "../acl/principal.js";
 // The run views below are an agent admin's: orgView checks that and opens the org's runs.
 import { orgView } from "../acl/policies/agent-run.js";
 import * as org from "../acl/policies/org.js";
 import * as userAcl from "../acl/policies/user.js";
 import * as connector from "../acl/policies/connector.js";
 import * as credential from "../acl/policies/provider-credential.js";
+import { orgAgent } from "../acl/policies/agent.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("admin");
 
@@ -303,7 +304,7 @@ router.get("/scheduled-jobs", guard({ who: ["user"], check: org.agentAdmin }), a
 
   // The admin's org-wide view (the guard checked they're an agent admin): their own org's jobs.
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) throw notFound("Not found");
+  if (!isPersonInOrg(p)) throw notFound("Not found");
 
   const where: Record<string, unknown> = { orgId: p.orgId };
   if (status) where["status"] = status;
@@ -584,10 +585,18 @@ router.get("/provider-credentials", guard({ who: ["user"], check: org.agentAdmin
   })));
 }));
 
+/** A shared credential of the admin's org and an agent of it (bind, unbind, adopt). */
+const CREDENTIAL_AGENT = {
+  who: ["user"],
+  params: { id: credential.shared },
+  body: { agentId: orgAgent },
+  check: org.agentAdmin,
+} as const satisfies GuardSpec;
+
 /** Promote an agent's existing DEDICATED credential into a shared org
  *  credential and re-bind that agent to it. The natural creation flow: connect
  *  the provider on one agent via the existing UI, then promote + bind others. */
-router.post("/provider-credentials/promote", guard({ who: ["user"], body: { agentId: credential.orgAgent }, check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
+router.post("/provider-credentials/promote", guard({ who: ["user"], body: { agentId: orgAgent }, check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, provider, name, platform, sharedId, deviceSignature } = req.body as { agentId?: string; provider?: string; name?: string; platform?: boolean; sharedId?: string; deviceSignature?: string };
   if (!agentId || !provider || !name?.trim()) throw badRequest("agentId, provider and name are required");
@@ -638,7 +647,7 @@ router.post("/provider-credentials/promote", guard({ who: ["user"], body: { agen
   ok(res, { id: shared.id, provider, name: shared.name });
 }));
 
-router.post("/provider-credentials/:id/bind", guard({ who: ["user"], params: { id: credential.shared }, body: { agentId: credential.orgAgent }, check: org.agentAdmin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/bind", guard(CREDENTIAL_AGENT), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, model, reasoningEffort } = req.body as { agentId?: string; model?: string; reasoningEffort?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -660,7 +669,7 @@ router.post("/provider-credentials/:id/bind", guard({ who: ["user"], params: { i
   ok(res, { agentId, provider: shared.provider, sharedCredentialId: shared.id });
 }));
 
-router.post("/provider-credentials/:id/unbind", guard({ who: ["user"], params: { id: credential.shared }, body: { agentId: credential.orgAgent }, check: org.agentAdmin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/unbind", guard(CREDENTIAL_AGENT), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId } = req.body as { agentId?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -684,7 +693,7 @@ router.post("/provider-credentials/:id/unbind", guard({ who: ["user"], params: {
  *  the shared row and re-bind the agent. Every bound agent picks up the new
  *  session on its next run — no per-agent reconnects. */
 // The credential and the agent are both checked to be the admin's org before anything is read.
-router.post("/provider-credentials/:id/adopt", guard({ who: ["user"], params: { id: credential.shared }, body: { agentId: credential.orgAgent }, check: org.agentAdmin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/adopt", guard(CREDENTIAL_AGENT), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, deviceSignature } = req.body as { agentId?: string; deviceSignature?: string };
   if (!agentId) throw badRequest("agentId is required");

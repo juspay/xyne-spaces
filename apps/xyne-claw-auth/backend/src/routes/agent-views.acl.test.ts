@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   agentAdmins: new Set<string>(),
   members: new Map<string, string[]>(),
   raw: [] as Array<{ text: string; values: unknown[] }>,
+  /** Rows a raw read answers, by a fragment of its SQL. */
+  rawRows: [] as Array<{ match: string; rows: unknown[] }>,
   posted: [] as unknown[],
   usagePatterns: vi.fn(async () => ({ content: "patterns" })),
   detail: vi.fn(async () => ({ status: { agentId: "ag-1" } })),
@@ -105,6 +107,11 @@ vi.mock("../acl/policies/agent.js", () => {
     invoke: async (p: any, slug: string) => { const a = find(p, slug); return !!a && (a["scope"] === "global" || p.ids.includes(a["ownerUserId"])); },
     edit: async (p: any, slug: string) => { const a = find(p, slug); return !!a && (p.ids.includes(a["ownerUserId"]) || state.agentAdmins.has(`${p.orgId}|${p.userId}`)); },
     ownRun: () => false,
+    exportOf: async (p: any, slug: string, req: any) => {
+      const a = find(p, slug);
+      if (!a) return false;
+      return req.query["format"] === "claude-project" ? p.ids.includes(a["ownerUserId"]) || state.agentAdmins.has(`${p.orgId}|${p.userId}`) : visible(p, a);
+    },
   };
 });
 vi.mock("../acl/policies/agent-list.js", () => ({
@@ -125,7 +132,7 @@ vi.mock("../db.js", async () => {
       ? async (strings: TemplateStringsArray, ...values: unknown[]) => {
           const sql = Prisma.sql(strings, ...values);
           state.raw.push({ text: sql.sql, values: sql.values });
-          return [];
+          return state.rawRows.find((r) => sql.sql.includes(r.match))?.rows ?? [];
         }
       : (target as Record<string | symbol, unknown>)[name],
   });
@@ -179,9 +186,14 @@ beforeEach(() => {
   state.agentAdmins = new Set([`${ORG1}|user-m`]);
   state.members = new Map([["chan-a", ["spaces-a"]]]);
   state.raw = [];
+  state.rawRows = [];
   state.posted = [];
   state.usagePatterns.mockClear();
   state.tables = {
+    Conversation: [
+      { id: "chat-a", ownerUserId: "user-a", orgId: ORG1, kind: "direct" },
+      { id: "chat-b", ownerUserId: "user-b", orgId: ORG1, kind: "direct" },
+    ],
     Agent: [
       { id: "ag-1", slug: "helper", orgId: ORG1, scope: "personal", ownerUserId: "user-a", name: "Helper", spacesAppId: "app-1" },
       { id: "ag-2", slug: "global-bot", orgId: ORG1, scope: "global", ownerUserId: "user-m", name: "Bot", spacesAppId: "app-2", isDefault: true },
@@ -205,6 +217,8 @@ describe("GET /runs/session/export (runs.ts:417)", () => {
   it("a plain export still needs an agent the person may see", async () => {
     expect((await call(runsRouter, B, "GET", "/session/export?conversationId=chat-b&agentSlug=helper")).status).toBe(404);
     expect((await call(runsRouter, B, "GET", "/session/export?conversationId=chat-b&agentSlug=global-bot")).status).not.toBe(404);
+    // Another person's conversation in the same org: not theirs to read.
+    expect((await call(runsRouter, B, "GET", "/session/export?conversationId=chat-a&agentSlug=global-bot")).status).toBe(404);
   });
 });
 
@@ -235,6 +249,19 @@ describe("awakening metrics (metrics.ts:760, 909)", () => {
     expect((await call(metricsRouter, C, "GET", "/awakening/ag-1/runs")).status).toBe(404);
     expect(state.raw).toEqual([]);
     expect((await call(metricsRouter, A, "GET", "/awakening/ag-1/runs")).status).toBe(200);
+  });
+
+  it("links a wake's transcript to the chat page only when its conversation is a chat", async () => {
+    const wake = (id: string, conversationId: string | null) => ({
+      id, kind: "heartbeat", outcome: "completed", skip_reason: null, event_count: 1, injections_used: 0, session_id: `s-${id}`,
+      conversation_id: conversationId, run_status: "completed", window_start_ms: 0n, window_end_ms: 1n, started_at: new Date(), completed_at: null,
+    });
+    state.rawRows = [
+      { match: "LIMIT", rows: [wake("w-1", "awaken_ag-1_1"), wake("w-2", "chat-1"), wake("w-3", null)] },
+      { match: "COUNT(*)", rows: [{ count: 3n }] },
+    ];
+    const res = await call(metricsRouter, A, "GET", "/awakening/ag-1/runs");
+    expect(res.body["runs"].map((r: { opensInChat: boolean }) => r.opensInChat)).toEqual([false, true, false]);
   });
 });
 

@@ -6,17 +6,17 @@
  *   edit   one they created, or any of the org's for an agent admin
  */
 import { designSystemRepository } from "../../repositories/index.js";
-import { isAgentAdmin } from "../../middleware/agent-acl.js";
-import { isPerson, type Principal } from "../principal.js";
+import { isPersonInOrg, type Principal } from "../principal.js";
+import { agentAdmin } from "./org.js";
 
 export async function see(p: Principal, id: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
+  if (!isPersonInOrg(p)) return false;
   return !!(await designSystemRepository.findById(id, p.orgId));
 }
 
 export async function edit(p: Principal, id: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
+  if (!isPersonInOrg(p)) return false;
   const row = await designSystemRepository.findById(id, p.orgId);
   if (!row) return false;
-  return p.ids.includes(row.createdBy) || isAgentAdmin(p.userId, p.orgId);
+  return p.ids.includes(row.createdBy) || agentAdmin(p);
 }

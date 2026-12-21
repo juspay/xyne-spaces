@@ -1,4 +1,5 @@
 import tseslint from "typescript-eslint";
+import acl from "./eslint-rules/acl.mjs";
 
 const slackFiles = ["src/surfaces/slack/**/*.ts"];
 
@@ -92,6 +93,42 @@ export default [
     },
     rules: {
       "no-restricted-syntax": ["error", ...NO_MCP_OPEN],
+    },
+  },
+  {
+    // Every route declares who may call it (src/acl/guard.ts, eslint-rules/acl.mjs). Exempt: only
+    // the routers that are not mounted (their mounts are commented out in src/http/routes.ts), by
+    // file and router name. Each needs guards before it is mounted again; acl/coverage.test.ts
+    // fails if it is mounted without. This list may only shrink.
+    files: ["src/**/*.ts"],
+    plugins: { acl },
+    rules: {
+      "acl/route-needs-guard": ["error", {
+        unmountedRouters: [
+          "src/routes/chain-workflows.ts#router",
+          "src/routes/evals/folders.ts#router",
+          "src/routes/evals/generations.ts#router",
+          "src/routes/evals/import.ts#router",
+          "src/routes/evals/index.ts#router",
+          "src/routes/evals/judging.ts#router",
+          "src/routes/experiments-internal.ts#experimentsInternalRouter",
+          "src/routes/proactive-inbox.ts#proactiveInboxRouter",
+          "src/routes/proactive-inbox.ts#gmailPushRouter",
+          "src/routes/gateways.ts#router",
+          "src/routes/entity-extraction.ts#router",
+          "src/routes/admin-sandbox-repos.ts#adminSandboxReposRouter",
+          "src/routes/gateway-registry-ui.ts#router",
+          "src/routes/artifact-app-storage.ts#artifactAppStorageRouter",
+          "src/routes/awakening.ts#awakeningRouter",
+          "src/mcpgateway/routes/index.ts#router",
+          "src/routes/xyne-colleague-config.ts#adminXyneColleagueRouter",
+          "src/surfaces/messaging/connect.ts#connectRouter",
+          "src/surfaces/messaging/routes/webhook.ts#webhookRouter",
+          "src/surfaces/messaging/hosted-files.ts#hostedFilesRouter",
+          "src/surfaces/messaging/routes/accounts.ts#router",
+          "src/surfaces/messaging/routes/numbers.ts#router",
+        ],
+      }],
     },
   },
   {

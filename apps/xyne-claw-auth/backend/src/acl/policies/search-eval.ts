@@ -8,18 +8,18 @@
  */
 import { prisma } from "../../db.js";
 import { hasSearchEvalAccess } from "../../middleware/agent-acl.js";
-import { isPerson, type Principal } from "../principal.js";
+import { isPersonInOrg, type Principal } from "../principal.js";
 
 export async function access(p: Principal): Promise<boolean> {
-  return isPerson(p) && !!p.orgId && hasSearchEvalAccess(p.userId, p.orgId);
+  return isPersonInOrg(p) && hasSearchEvalAccess(p.userId, p.orgId);
 }
 
 export async function sheet(p: Principal, id: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId || !(await access(p))) return false;
+  if (!isPersonInOrg(p) || !(await access(p))) return false;
   return !!(await prisma.searchEvalSheet.findFirst({ where: { id, orgId: p.orgId }, select: { id: true } }));
 }
 
 export async function run(p: Principal, id: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId || !(await access(p))) return false;
+  if (!isPersonInOrg(p) || !(await access(p))) return false;
   return !!(await prisma.searchEvalRun.findFirst({ where: { id, orgId: p.orgId }, select: { id: true } }));
 }

@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { skillRepository, agentRequestRepository, userRepository } from "../repositories/index.js";
 import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin, getAgentEditAccess, requireRequester } from "../middleware/agent-acl.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, isSelf, principalOf } from "../acl/principal.js";
+import { isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import * as skillAcl from "../acl/policies/skill.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
@@ -72,7 +72,7 @@ export function canProposerPostAsAgent<T extends { canEdit: boolean; agent: { sc
 // else's to list. The raw Spaces id or a workspace alias is one of the person's ids.
 router.get("/", guard({ who: ["user"], query: { userId: (p, id) => isSelf(p, id) }, check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) throw notFound("Not found");
+  if (!isPersonInOrg(p)) throw notFound("Not found");
   const scopeUserId = (req.query["userId"] as string | undefined) ?? undefined;
   const admin = await isRequestAgentAdmin(req);
   // Gate the admin "see ALL (incl. others' private)" bypass behind ?scope=all,
@@ -608,7 +608,7 @@ async function notifyApproverOfSkillUpdateInSpaces(args: {
 // (oldText not found, shrink guard, identical content) would otherwise tell them about its content.
 internalRouter.post("/:slug/propose-update", requireAgentRun, guard({ who: ["run"], params: { slug: skillAcl.read } }), asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const run = principalOf(req);
-  if (!isPerson(run) || !run.orgId) throw notFound("Skill not found");
+  if (!isPersonInOrg(run)) throw notFound("Skill not found");
   const requesterId = run.userId;
   const orgId = run.orgId;
 

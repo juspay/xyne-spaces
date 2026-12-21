@@ -1,8 +1,9 @@
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { OrgRole } from "@prisma/client";
-import { prisma, type AppPrismaClient, type AppTransactionClient } from "../db.js";
+import { prisma } from "../db.js";
 import { asyncHandler, badRequest, conflict, ok } from "../lib/http.js";
+import { ensureOrgMapping, ensureWorkspaceMapping, mapSurfaceStatus, type DbClient } from "../lib/spaces-mapping.js";
 import { resolveSurfacePerson } from "../lib/identity-resolution.js";
 import { provisionDefaultAgents } from "../lib/provision-org-agents.js";
 import { createLogger } from "../logger.js";
@@ -10,8 +11,6 @@ import { guard } from "../acl/guard.js";
 
 const log = createLogger("spaces-sync");
 const router = Router();
-
-type DbClient = AppPrismaClient | AppTransactionClient;
 
 function stringField(body: Record<string, unknown>, key: string): string {
   const value = body[key];
@@ -41,21 +40,6 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-// The producer (Spaces) owns the status vocabulary. Unknown/missing values
-// deliberately coerce to ACTIVE rather than 400 — the external provisioning
-// contract must not break when Spaces ships a newer status value.
-function mapOrgStatus(status: string | undefined): "ACTIVE" | "ARCHIVED" | "DELETED" {
-  if (status === "ARCHIVED" || status === "DELETED") return status;
-  return "ACTIVE";
-}
-
-// Same lenient producer contract as mapOrgStatus: any value other than an
-// explicit "ACTIVE" (including unknown future statuses) coerces to INACTIVE
-// so an unrecognized status fails safe (surface disabled, not hidden-active).
-function mapSurfaceStatus(status: string | undefined): "ACTIVE" | "INACTIVE" {
-  return status === "ACTIVE" || !status ? "ACTIVE" : "INACTIVE";
-}
-
 function mapOrgRole(role: string | undefined): OrgRole {
   const normalized = role?.trim().toUpperCase();
   if (
@@ -68,202 +52,6 @@ function mapOrgRole(role: string | undefined): OrgRole {
   }
   // Unrecognized or missing role falls back to MEMBER.
   return OrgRole.MEMBER;
-}
-
-async function ensureSpacesSurface(client: DbClient): Promise<void> {
-  const byId = await client.surface.findUnique({ where: { id: "spaces" }, select: { id: true, key: true } });
-  if (byId) {
-    if (byId.key !== "spaces") {
-      await client.surface.update({ where: { id: "spaces" }, data: { key: "spaces" } });
-    }
-    return;
-  }
-
-  const byKey = await client.surface.findUnique({ where: { key: "spaces" }, select: { id: true } });
-  if (byKey && byKey.id !== "spaces") {
-    throw conflict(`surface key "spaces" already exists with id ${byKey.id}; expected id "spaces"`);
-  }
-
-  await client.surface.create({
-    data: {
-      id: "spaces",
-      key: "spaces",
-      identityMode: "USER_ID",
-      supportsUserResolution: true,
-      status: "ACTIVE",
-    },
-  });
-}
-
-async function ensureOrgMapping(
-  client: DbClient,
-  input: {
-    spacesOrgId: string;
-    name?: string | undefined;
-    description?: string | undefined;
-    createdBySpacesUserId?: string | undefined;
-    status?: string | undefined;
-    metadata?: unknown;
-  },
-): Promise<{ orgId: string; created: boolean }> {
-  await ensureSpacesSurface(client);
-
-  const rows = await client.connectedSurface.findMany({
-    where: {
-      surfaceId: "spaces",
-      surfaceTenantId: "",
-      surfaceOrgId: input.spacesOrgId,
-    },
-    select: { id: true, orgId: true },
-    orderBy: { createdAt: "asc" },
-    take: 2,
-  });
-
-  const orgIds = [...new Set(rows.map((row) => row.orgId))];
-  if (orgIds.length > 1) {
-    throw conflict(`Spaces org ${input.spacesOrgId} maps to multiple Claw orgs: ${orgIds.join(",")}`);
-  }
-
-  if (rows[0]) {
-    if (input.name || input.description || input.status) {
-      await client.organization.update({
-        where: { id: rows[0].orgId },
-        data: {
-          ...(input.name ? { name: input.name } : {}),
-          ...(input.description !== undefined ? { description: input.description } : {}),
-          ...(input.status ? { status: mapOrgStatus(input.status) } : {}),
-        },
-      });
-    }
-    return { orgId: rows[0].orgId, created: false };
-  }
-
-  if (!input.name) {
-    throw conflict(`No Claw org mapping exists for Spaces org ${input.spacesOrgId}`);
-  }
-
-  const nameCollision = await client.organization.findUnique({
-    where: { name: input.name },
-    select: { id: true },
-  });
-  if (nameCollision) {
-    throw conflict(`Claw organization name "${input.name}" already exists without a Spaces mapping`);
-  }
-
-  const org = await client.organization.create({
-    data: {
-      name: input.name,
-      description: input.description ?? null,
-      createdBy: input.createdBySpacesUserId || "spaces-sync",
-      status: mapOrgStatus(input.status),
-      metadata: {
-        source: "spaces",
-        spacesOrgId: input.spacesOrgId,
-        spacesMetadata: input.metadata ?? null,
-      },
-    },
-    select: { id: true },
-  });
-
-  await client.connectedSurface.create({
-    data: {
-      orgId: org.id,
-      surfaceId: "spaces",
-      surfaceTenantId: "",
-      surfaceOrgId: input.spacesOrgId,
-      status: "ACTIVE",
-      config: { kind: "spaces-org" },
-    },
-  });
-
-  return { orgId: org.id, created: true };
-}
-
-async function ensureWorkspaceMapping(
-  client: DbClient,
-  input: {
-    spacesWorkspaceId: string;
-    spacesOrgId: string;
-    name?: string | undefined;
-    orgName?: string | undefined;
-    description?: string | undefined;
-    createdBySpacesUserId?: string | undefined;
-    status?: string | undefined;
-    metadata?: unknown;
-  },
-): Promise<{ orgId: string; connectedSurfaceId: string; created: boolean }> {
-  const org = await ensureOrgMapping(client, {
-    spacesOrgId: input.spacesOrgId,
-    name: input.orgName,
-    createdBySpacesUserId: input.createdBySpacesUserId,
-  });
-
-  const existingRows = await client.connectedSurface.findMany({
-    where: {
-      surfaceId: "spaces",
-      surfaceTenantId: input.spacesWorkspaceId,
-    },
-    select: { id: true, orgId: true, surfaceOrgId: true },
-    orderBy: { createdAt: "asc" },
-    take: 2,
-  });
-  const conflicting = existingRows.find((row) => row.orgId !== org.orgId);
-  if (conflicting) {
-    throw conflict(`Spaces workspace ${input.spacesWorkspaceId} is already mapped to Claw org ${conflicting.orgId}`);
-  }
-  const mismatched = existingRows.find((row) => row.surfaceOrgId && row.surfaceOrgId !== input.spacesOrgId);
-  if (mismatched) {
-    throw conflict(
-      `Spaces workspace ${input.spacesWorkspaceId} mapping has surfaceOrgId ${mismatched.surfaceOrgId}; Spaces says ${input.spacesOrgId}`,
-    );
-  }
-
-  const before = await client.connectedSurface.findUnique({
-    where: {
-      orgId_surfaceId_surfaceTenantId: {
-        orgId: org.orgId,
-        surfaceId: "spaces",
-        surfaceTenantId: input.spacesWorkspaceId,
-      },
-    },
-    select: { id: true },
-  });
-
-  const row = await client.connectedSurface.upsert({
-    where: {
-      orgId_surfaceId_surfaceTenantId: {
-        orgId: org.orgId,
-        surfaceId: "spaces",
-        surfaceTenantId: input.spacesWorkspaceId,
-      },
-    },
-    create: {
-      orgId: org.orgId,
-      surfaceId: "spaces",
-      surfaceTenantId: input.spacesWorkspaceId,
-      surfaceOrgId: input.spacesOrgId,
-      status: mapSurfaceStatus(input.status),
-      config: {
-        kind: "spaces-workspace",
-        name: input.name ?? null,
-        description: input.description ?? null,
-        spacesMetadata: input.metadata ?? null,
-      },
-    },
-    update: {
-      surfaceOrgId: input.spacesOrgId,
-      status: mapSurfaceStatus(input.status),
-      config: {
-        kind: "spaces-workspace",
-        name: input.name ?? null,
-        description: input.description ?? null,
-        spacesMetadata: input.metadata ?? null,
-      },
-    },
-    select: { id: true },
-  });
-
-  return { orgId: org.orgId, connectedSurfaceId: row.id, created: !before };
 }
 
 async function linkSpacesUserIdentity(

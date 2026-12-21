@@ -13,13 +13,13 @@
 import { isDigitalTwinAgent } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
 import { getAgentBackfillQueue } from "../../queue/agent-backfill-queue.js";
-import { addGrant, isPerson, type Principal } from "../principal.js";
+import { addGrant, isPersonInOrg, isSelf, type Principal } from "../principal.js";
 import * as agent from "./agent.js";
 import * as org from "./org.js";
 import { openSessions } from "./agent-run.js";
 
 function twinBank(p: Principal, slug: string): boolean {
-  return isDigitalTwinAgent(slug) && isPerson(p) && !!p.orgId;
+  return isDigitalTwinAgent(slug) && isPersonInOrg(p);
 }
 
 function runOfAgent(p: Principal, slug: string): boolean {
@@ -27,7 +27,7 @@ function runOfAgent(p: Principal, slug: string): boolean {
 }
 
 function openRecallHits(p: Principal, slug: string): void {
-  if (isPerson(p) && p.orgId) addGrant("MemoryRecallHit", { orgId: p.orgId, agentSlug: slug });
+  if (isPersonInOrg(p)) addGrant("MemoryRecallHit", { orgId: p.orgId, agentSlug: slug });
 }
 
 export async function read(p: Principal, slug: string): Promise<boolean> {
@@ -51,8 +51,7 @@ export async function wipe(p: Principal, slug: string): Promise<boolean> {
   if (p.kind !== "user" || !p.orgId || isDigitalTwinAgent(slug)) return false;
   const row = await prisma.agent.findUnique({ where: { orgId_slug: { orgId: p.orgId, slug } }, select: { ownerUserId: true } });
   if (!row) return false;
-  if (row.ownerUserId && p.ids.includes(row.ownerUserId)) return true;
-  return org.agentAdmin(p);
+  return isSelf(p, row.ownerUserId) || org.agentAdmin(p);
 }
 
 /** A review row of the principal's org on an agent they may edit. */

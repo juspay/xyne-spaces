@@ -7,8 +7,9 @@
  * calls. Route modules load on first use: they import this one.
  */
 import { createLogger } from "../logger.js";
-import { runAs } from "../acl/principal.js";
-import { runPrincipal } from "../acl/identity.js";
+import { runAs, type Principal } from "../acl/principal.js";
+import { runPrincipal, storedRunPrincipal } from "../acl/identity.js";
+import { AGENT_RUN_USER } from "./agent-owned-run.js";
 import { checkResultCallbackToken, type SessionTokenPayload } from "./session-tokens.js";
 import { finishAnswer, revealProgressPost } from "./reveal-answer.js";
 import { isOwnUrl, type CallbackReply } from "./internal-service-auth.js";
@@ -80,15 +81,35 @@ async function asRun(
     log.warn(`[result-token] rejecting result (session=${sessionId || "?"}): ${claims}`);
     return { status: 401, body: { success: false, error: `session token ${claims}` } };
   }
-  // As the run, as requireResultToken enters it (acl/identity.ts runPrincipal).
-  const now = Math.floor(Date.now() / 1000);
   let principal;
   try {
-    principal = await runPrincipal({ v: 1, iat: now, exp: now, ...claims });
+    principal = await principalFor(claims, !("token" in run));
   } catch (err) {
     return { status: 503, body: { success: false, error: errMsg(err) } };
   }
   return runAs(principal, () => settle(claims.sid, () => fn(claims, parsed)));
+}
+
+/** A run's principal, kept for a minute: a change to its person's ids or org reaches its next callbacks. */
+const PRINCIPAL_TTL_MS = 60_000;
+const principals = new Map<string, { principal: Principal; at: number }>();
+
+/**
+ * As the run, as requireResultToken enters it (acl/identity.ts runPrincipal), built once per run.
+ * Ids with no token (`tokenless`) for an agent's own run carry no app to find its org by: the
+ * run's row names it.
+ */
+async function principalFor(claims: RunClaims, tokenless: boolean): Promise<Principal> {
+  const key = JSON.stringify([claims.sid, claims.uid, claims.aslug ?? "", claims.appid ?? "", tokenless]);
+  const hit = principals.get(key);
+  if (hit && Date.now() - hit.at < PRINCIPAL_TTL_MS) return hit.principal;
+  const now = Math.floor(Date.now() / 1000);
+  const stored = tokenless && claims.uid === AGENT_RUN_USER ? await storedRunPrincipal(claims.sid, { userId: claims.uid, agentSlug: claims.aslug }) : undefined;
+  const principal = stored ?? (await runPrincipal({ v: 1, iat: now, exp: now, ...claims }));
+  principals.delete(key);
+  principals.set(key, { principal, at: Date.now() });
+  if (principals.size > 5000) principals.delete(principals.keys().next().value!);
+  return principal;
 }
 
 async function settle(label: string, fn: () => Promise<CallbackOutcome>): Promise<CallbackOutcome> {
@@ -191,9 +212,8 @@ export function runStreamCallback(run: CallbackRun, streamId: string, body: unkn
 /** POST /internal/desk-canvas/callback/:canvasId: only the run generating the canvas (acl/policies/runtime.ts canvasRun). */
 export function deskCanvasCallback(run: CallbackRun, canvasId: string, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    const { prisma } = await import("../db.js");
-    const own = await prisma.agentRun.findUnique({ where: { sessionId: claims.sid }, select: { conversationId: true } });
-    if (own?.conversationId !== `desk-canvas-${canvasId}`) return { status: 404, body: { success: false, error: "Not found" } };
+    const { isCanvasRun } = await import("./callback-binding.js");
+    if (!(await isCanvasRun(claims.sid, canvasId))) return { status: 404, body: { success: false, error: "Not found" } };
     const { handleDeskCanvasCallback } = await import("./desk-canvas-callback.js");
     return { status: 200, body: await handleDeskCanvasCallback(canvasId, b) };
   });

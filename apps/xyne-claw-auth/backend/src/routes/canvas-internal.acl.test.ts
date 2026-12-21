@@ -1,6 +1,6 @@
 /**
- * Canvas relays act for their own caller only: the signed-in person, the person a Spaces host token
- * names, or the run generating that canvas.
+ * Canvas relays act for their own caller only: the signed-in person, the person (or the run) a
+ * Spaces host token names, or the run generating that canvas.
  */
 import type { NextFunction, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,20 +16,29 @@ vi.mock("../services/canvasContent.js", () => ({
   reportDeskCanvasStatus: m.report,
 }));
 vi.mock("./attachments.js", () => ({ forwardAttachmentIngest: vi.fn() }));
-// A host token is "token-<spaces id>" (lib/spaces-request-auth.ts mints and checks the real ones).
+// A host token is "token-<spaces id>", or "run|<spaces id>|<session>" for a run's call
+// (lib/spaces-request-auth.ts mints and checks the real ones).
 vi.mock("../lib/spaces-request-auth.js", () => ({
-  verifySpacesHostToken: (token: unknown) =>
-    typeof token === "string" && token.startsWith("token-") ? { user: token.slice("token-".length), ws: "ws-1" } : undefined,
+  verifySpacesHostToken: (token: unknown) => {
+    if (typeof token !== "string") return undefined;
+    if (token.startsWith("token-")) return { user: token.slice("token-".length), ws: "ws-1" };
+    const [kind, user, run] = token.split("|");
+    return kind === "run" && user && run ? { user, ws: "ws-1", run } : undefined;
+  },
 }));
+vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ get: async () => null, set: async () => "OK" }) } }));
 vi.mock("../lib/users-jit.js", () => ({
   resolveClawUserIdForSpacesIdentity: vi.fn(async (spacesId: string) => (spacesId === "spaces-a" ? "user-a" : undefined)),
 }));
 vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string, orgId: string | undefined, extra: string[]) => ({ kind: "user", userId, ids: [userId, ...extra], orgId: orgId ?? "org-1" }),
+  // s-app is the agent's own run (its bot calls Spaces); it has no Claw user.
+  storedRunPrincipal: async (sid: string) =>
+    sid === "s-app" ? { kind: "run", userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: sid, agentSlug: "desk" } : undefined,
 }));
 vi.mock("../middleware/require-auth.js", () => ({ requireResultToken: () => (_q: Request, _s: Response, n: NextFunction) => n() }));
 vi.mock("../db.js", () => ({
-  prisma: { agentRun: { findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => (m.runs.has(where.sessionId) ? { conversationId: m.runs.get(where.sessionId) } : null)) } },
+  prisma: { agentRun: { findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => (m.runs.has(where.sessionId) ? { canvasConversationId: m.runs.get(where.sessionId) } : null)) } },
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
@@ -100,6 +109,17 @@ describe("POST /internal/spaces-tools/canvas/read (the MCP service's host relay)
   it("reads as the person the host token names", async () => {
     expect((await relay("token-spaces-a", "spaces-a")).status).toBe(200);
     expect(m.read).toHaveBeenCalledWith("cv-1", "spaces-a", undefined);
+  });
+
+  it("acts as the run a token names, for an agent's own run whose bot has no Claw user", async () => {
+    expect((await relay("run|bot-desk|s-app", "bot-desk")).status).toBe(200);
+    expect(m.read).toHaveBeenCalledWith("cv-1", "bot-desk", undefined);
+  });
+
+  it("refuses a run token for a run that doesn't exist, or for another Spaces user than its own", async () => {
+    expect((await relay("run|bot-desk|s-gone", "bot-desk")).status).toBe(403);
+    expect((await relay("run|bot-desk|s-app", "spaces-a")).status).toBe(403);
+    expect(m.read).not.toHaveBeenCalled();
   });
 
   it("refuses a token for someone with no Claw user, a missing token, and another person's userId", async () => {

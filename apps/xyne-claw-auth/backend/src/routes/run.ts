@@ -37,6 +37,7 @@ import { guard } from "../acl/guard.js";
 import { currentPrincipal, isPerson, type Principal } from "../acl/principal.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as session from "../acl/policies/session.js";
+import * as agentAcl from "../acl/policies/agent.js";
 import { own as ownRun } from "../acl/policies/agent-run.js";
 const log = createLogger("run");
 
@@ -185,19 +186,10 @@ const DelegatedRunStartBody = z.object({
   parentToolCallId: Id.optional(),
 });
 
-/** A delegation's callee: the agent this run token is for, or one the running agent may call
- *  for the run's person (the same resolution callable-agent-spec makes). */
-async function calleeOfRun(p: Principal, slug: string): Promise<boolean> {
-  if (p.kind !== "run" || !p.agentSlug) return false;
-  if (p.agentSlug === slug) return true;
-  const resolved = await resolveCallableAgentSpecForOrchestratorCall(prisma, { callerSlug: p.agentSlug, calleeSlug: slug, userId: p.userId });
-  return !("error" in resolved);
-}
-
 internalRouter.post(
   "/delegated-run/start",
   requireAgentRun,
-  guard({ who: ["run"], body: { agentSlug: calleeOfRun, conversationId: conversation.write }, required: ["agentSlug", "conversationId"] }),
+  guard({ who: ["run"], body: { agentSlug: agentAcl.callee, conversationId: conversation.write }, required: ["agentSlug", "conversationId"] }),
   async (req: Request, res: Response) => {
   try {
     const parsed = DelegatedRunStartBody.safeParse(req.body ?? {});

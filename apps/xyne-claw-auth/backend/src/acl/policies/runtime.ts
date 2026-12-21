@@ -5,13 +5,13 @@
  *   ownSubagent   a subagent of the run's own agent: its org, enabled, and in the agent's tool
  *                 selection (an orchestrator's selection is open: any of its org's subagents)
  *   ownQuestion   a pending question the run's person was asked
- *   orgAgent      an agent id in the person's own org
- *   canvasRun     the run is the one generating this desk canvas (its conversation is the canvas's)
+ *   canvasRun     the run is the one generating this desk canvas (lib/callback-binding.ts isCanvasRun)
  */
 import type { Request } from "express";
 import { resolveAgentToolsConfig } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
 import { getQuestion } from "../../lib/pending-questions.js";
+import { isCanvasRun } from "../../lib/callback-binding.js";
 import { isPerson, isSelf, type Principal } from "../principal.js";
 
 export function self(p: Principal, userId: string): boolean {
@@ -49,12 +49,5 @@ export async function ownQuestion(p: Principal, questionId: string): Promise<boo
 }
 
 export async function canvasRun(p: Principal, canvasId: string): Promise<boolean> {
-  if (p.kind !== "run") return false;
-  const run = await prisma.agentRun.findUnique({ where: { sessionId: p.sessionId }, select: { conversationId: true } });
-  return run?.conversationId === `desk-canvas-${canvasId}`;
-}
-
-export async function orgAgent(p: Principal, agentId: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
-  return !!(await prisma.agent.findFirst({ where: { id: agentId, orgId: p.orgId }, select: { id: true } }));
+  return p.kind === "run" && isCanvasRun(p.sessionId, canvasId);
 }

@@ -45,21 +45,16 @@ import {
 
 import { createLogger } from "../logger.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, principalOf, type Principal } from "../acl/principal.js";
+import { isPerson, isPersonInOrg, type Principal, principalOf } from "../acl/principal.js";
 import { edit, see } from "../acl/policies/agent.js";
 import { seeById, visibleWhere } from "../acl/policies/agent-list.js";
 import { member } from "../acl/policies/org.js";
+import * as candidateAcl from "../acl/policies/improvement-candidate.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
+import { isChatConversation } from "../lib/conversation-kind.js";
 const log = createLogger("metrics");
 
 export const metricsRouter = Router();
-
-/** An improvement candidate of the person's org, on an agent they may edit. */
-async function editCandidate(p: Principal, id: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
-  const candidate = await prisma.agentImprovementCandidate.findFirst({ where: { id, orgId: p.orgId }, select: { agentSlug: true } });
-  return !!candidate && edit(p, candidate.agentSlug);
-}
 
 const CACHE_CONTROL = "private, max-age=30";
 
@@ -570,7 +565,7 @@ metricsRouter.get("/global", guard({ who: ["user"], check: member }), async (req
 //
 // All three accept agent admins, the agent's owner, and contributors (an
 // AgentShare of role EDITOR or CONTRIBUTOR): acl/policies/agent.ts `edit`, on
-// the slug or on the candidate's agent (editCandidate above).
+// the slug or on the candidate's agent (acl/policies/improvement-candidate.ts).
 
 /** The caller the guard let edit the agent. */
 function authorizeAgentEdit(req: Request, res: Response): { userId: string; orgId: string } | null {
@@ -611,7 +606,7 @@ metricsRouter.get("/agent/:slug/improvements", guard({ who: ["user"], params: { 
   }
 });
 
-metricsRouter.post("/improvements/:id/apply", guard({ who: ["user"], params: { id: editCandidate } }), async (req: Request<{ id: string }>, res: Response) => {
+metricsRouter.post("/improvements/:id/apply", guard({ who: ["user"], params: { id: candidateAcl.edit } }), async (req: Request<{ id: string }>, res: Response) => {
   try {
     // Resolve the candidate first so we know which agent to gate on.
     const candidate = await prisma.agentImprovementCandidate.findUnique({
@@ -640,7 +635,7 @@ metricsRouter.post("/improvements/:id/apply", guard({ who: ["user"], params: { i
   }
 });
 
-metricsRouter.post("/improvements/:id/dismiss", guard({ who: ["user"], params: { id: editCandidate } }), async (req: Request<{ id: string }>, res: Response) => {
+metricsRouter.post("/improvements/:id/dismiss", guard({ who: ["user"], params: { id: candidateAcl.edit } }), async (req: Request<{ id: string }>, res: Response) => {
   try {
     const candidate = await prisma.agentImprovementCandidate.findUnique({
       where: { id: req.params.id },

@@ -21,7 +21,14 @@ async function orgOfUser(userId: string): Promise<string | undefined> {
 
 /** A signed-in person. `orgId` is the org their session acts in (attachOrgContext). */
 export async function userPrincipal(userId: string, orgId: string | undefined, extraIds: readonly (string | undefined)[] = []): Promise<Principal> {
-  return { kind: "user", userId, ids: await idsOf(userId, extraIds), orgId: orgId ?? (await orgOfUser(userId)) };
+  const [ids, org] = await Promise.all([idsOf(userId, extraIds), orgId ?? orgOfUser(userId)]);
+  return { kind: "user", userId, ids, orgId: org };
+}
+
+/** A person's run: acts as that person in their org, with the workspace it started in. */
+async function personRun(run: { userId: string; sessionId: string; agentSlug: string | undefined; workspaceId: string | null | undefined }): Promise<Principal> {
+  const [ids, orgId] = await Promise.all([idsOf(run.userId), orgOfUser(run.userId)]);
+  return { kind: "run", userId: run.userId, sessionId: run.sessionId, agentSlug: run.agentSlug, ids, orgId, ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}) };
 }
 
 /**
@@ -31,20 +38,38 @@ export async function userPrincipal(userId: string, orgId: string | undefined, e
  * and its slug, or it has no org (and so no rows).
  */
 export async function runPrincipal(run: SessionTokenPayload): Promise<Principal> {
-  const base = { kind: "run" as const, userId: run.uid, sessionId: run.sid, agentSlug: run.aslug };
-  if (run.uid === AGENT_RUN_USER) {
-    const agent = run.appid ? await prisma.agent.findUnique({ where: { spacesAppId: run.appid }, select: { orgId: true, slug: true } }) : null;
-    return { ...base, ids: [AGENT_RUN_USER], orgId: agent && agent.slug === run.aslug ? agent.orgId : undefined };
-  }
-  return { ...base, ids: await idsOf(run.uid), orgId: await orgOfUser(run.uid) };
+  if (run.uid !== AGENT_RUN_USER) return personRun({ userId: run.uid, sessionId: run.sid, agentSlug: run.aslug, workspaceId: run.ws });
+  const agent = run.appid ? await prisma.agent.findUnique({ where: { spacesAppId: run.appid }, select: { orgId: true, slug: true } }) : null;
+  return {
+    kind: "run",
+    userId: run.uid,
+    sessionId: run.sid,
+    agentSlug: run.aslug,
+    ...(run.ws ? { workspaceId: run.ws } : {}),
+    ids: [AGENT_RUN_USER],
+    orgId: agent && agent.slug === run.aslug ? agent.orgId : undefined,
+  };
 }
 
 /**
  * A run the agent itself owns in its org, for work with no person or token behind it (a roster
  * job): it owns only this agent's rows there, as runPrincipal's agent-owned run does.
  */
-export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `agent-${agentSlug}`): Principal {
-  return { kind: "run", userId: AGENT_RUN_USER, ids: [AGENT_RUN_USER], orgId, sessionId, agentSlug };
+export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `agent-${agentSlug}`, workspaceId?: string | null): Principal {
+  return { kind: "run", userId: AGENT_RUN_USER, ids: [AGENT_RUN_USER], orgId, sessionId, agentSlug, ...(workspaceId ? { workspaceId } : {}) };
+}
+
+/**
+ * A run by its session's AgentRun row, for code holding the run's ids but not its token (ids
+ * claw-auth minted, or signed into a token of its own): a person's run as runPrincipal builds it,
+ * an agent's own run as agentPrincipal in the row's org, each with the workspace its row recorded.
+ * Undefined without a row, or when the ids held (`held`) aren't the row's.
+ */
+export async function storedRunPrincipal(sessionId: string, held: { userId?: string | undefined; agentSlug?: string | undefined } = {}): Promise<Principal | undefined> {
+  const row = await prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true } });
+  if (!row || (held.userId && held.userId !== row.userId) || (held.agentSlug && held.agentSlug !== row.agentSlug)) return undefined;
+  if (row.userId !== AGENT_RUN_USER) return personRun({ userId: row.userId, sessionId, agentSlug: row.agentSlug, workspaceId: row.workspaceId });
+  return agentPrincipal(row.orgId, row.agentSlug, sessionId, row.workspaceId);
 }
 
 export function servicePrincipal(name: ServicePrincipalName): Principal {

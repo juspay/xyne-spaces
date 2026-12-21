@@ -5,6 +5,7 @@ import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { listS2SClawAgents } from '@/services/clawAgentService';
 import crypto from 'crypto';
 
 function signWebhookPayload(payload: string, signingSecret: string): string {
@@ -75,32 +76,9 @@ class ClawClient {
     return serviceAuthHeaders('xyne-claw-auth', method, url);
   }
 
-  /** The enabled agents added to `workspaceId` (its org's), each with its app and bot there. */
+  /** The enabled agents added to `workspaceId` (its org's), each with its app and bot there (listS2SClawAgents). */
   async listAgents(workspaceId: string): Promise<ClawAgent[]> {
-    const url = `${this.authUrl}/claw/api/v1/internal/agents/installed?workspaceId=${encodeURIComponent(workspaceId)}`;
-    let res: Response;
-    try {
-      res = await fetch(url, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('GET', url) },
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch (err) {
-      throw new Error(
-        `[claw-client] listAgents: failed to reach claw-auth at ${url}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-
-    if (!res.ok) {
-      const body = await safeReadText(res);
-      throw new Error(`[claw-client] listAgents: HTTP ${res.status} — ${body}`);
-    }
-
-    const json = (await res.json()) as { success: boolean; data?: ClawAgent[]; error?: string };
-    if (!json.success || !Array.isArray(json.data)) {
-      throw new Error(`[claw-client] listAgents: bad response shape — ${JSON.stringify(json)}`);
-    }
-    return json.data.filter(a => a.enabled);
+    return listS2SClawAgents(workspaceId);
   }
 
   async runAgent(req: RunAgentRequest): Promise<RunAgentResponse> {
@@ -264,17 +242,6 @@ async function safeReadText(res: Response): Promise<string> {
 
 export const clawClient = new ClawClient();
 
-const AGENT_LIST_CACHE_TTL_MS = 60_000;
-const agentListCache = new Map<string, { agents: ClawAgent[]; fetchedAt: number }>();
-
-async function listAgentsCached(workspaceId: string): Promise<ClawAgent[]> {
-  const hit = agentListCache.get(workspaceId);
-  if (hit && Date.now() - hit.fetchedAt < AGENT_LIST_CACHE_TTL_MS) return hit.agents;
-  const agents = await clawClient.listAgents(workspaceId);
-  agentListCache.set(workspaceId, { agents, fetchedAt: Date.now() });
-  return agents;
-}
-
 /**
  * The Spaces app id to dispatch `agentSlug` through for `workspaceId`: the
  * configured one when it belongs to the workspace, else the catalog agent whose
@@ -293,7 +260,7 @@ export async function resolveAgentSpacesAppId(
     );
   }
 
-  const agents = await listAgentsCached(workspaceId);
+  const agents = await clawClient.listAgents(workspaceId);
   const candidates = agents.filter(a => a.slug === agentSlug && a.spacesAppId);
   if (candidates.length === 0) {
     throw new Error(

@@ -10,7 +10,7 @@ import ExcelJS from "exceljs";
 import { Router, type Request, type Response } from "express";
 import { searchEvalRepository, toMetricsSummary, type SearchEvalTopResult } from "../../repositories/index.js";
 import { guard } from "../../acl/guard.js";
-import { principalOf, isPerson } from "../../acl/principal.js";
+import { isPersonInOrg, principalOf } from "../../acl/principal.js";
 import * as searchEval from "../../acl/policies/search-eval.js";
 
 import { createLogger } from "../../logger.js";
@@ -50,7 +50,7 @@ function titleOf(r: SearchEvalTopResult): string {
 // GET /search-evals/runs/:id/export — full per-query result data as .xlsx
 router.get("/runs/:id/export", guard({ who: ["user"], params: { id: searchEval.run } }), async (req: Request<{ id: string }>, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(404).json({ success: false, error: "Run not found" });
     return;
   }

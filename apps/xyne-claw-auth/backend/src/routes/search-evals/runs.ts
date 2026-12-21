@@ -4,7 +4,7 @@
 import { Router, type Request, type Response } from "express";
 import { searchEvalRepository, computeSearchEvalSummary, toMetricsSummary, type SearchEvalRunSummary } from "../../repositories/index.js";
 import { guard } from "../../acl/guard.js";
-import { principalOf, isPerson } from "../../acl/principal.js";
+import { isPersonInOrg, principalOf } from "../../acl/principal.js";
 import * as searchEval from "../../acl/policies/search-eval.js";
 import { enqueueSearchEvalRun, getSearchEvalRunStatus } from "../../queue/search-eval-run-queue.js";
 import { requestWorkspaceHint } from "../../lib/spaces-db.js";
@@ -50,7 +50,7 @@ function parseRankProfileInputs(raw: unknown): Record<string, number> | null {
 // GET /search-evals/sheets/:id/runs — run history for a sheet (newest first)
 router.get("/sheets/:id/runs", guard({ who: ["user"], params: { id: searchEval.sheet } }), async (req: Request<{ id: string }>, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(404).json({ success: false, error: "Sheet not found" });
     return;
   }
@@ -78,7 +78,7 @@ router.get("/sheets/:id/runs", guard({ who: ["user"], params: { id: searchEval.s
 // POST /search-evals/sheets/:id/runs — kick off a background run
 router.post("/sheets/:id/runs", guard({ who: ["user"], params: { id: searchEval.sheet } }), async (req: Request<{ id: string }>, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Could not resolve requester/org for this request" });
     return;
   }
@@ -133,7 +133,7 @@ router.post("/sheets/:id/runs", guard({ who: ["user"], params: { id: searchEval.
 // GET /search-evals/runs/:id — status + progress, and results once available
 router.get("/runs/:id", guard({ who: ["user"], params: { id: searchEval.run } }), async (req: Request<{ id: string }>, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(404).json({ success: false, error: "Run not found" });
     return;
   }

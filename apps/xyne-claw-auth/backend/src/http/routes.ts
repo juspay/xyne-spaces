@@ -142,18 +142,21 @@ function mountRequestContext(app: Express): void {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
-  app.use(BASE, (req: Request, res: Response, next: NextFunction) => {
-    if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
-      next();
-      return;
-    }
-    sampleClientIp(req);
-    if (isUnlimitedSpacesCall(req)) {
-      next();
-      return;
-    }
-    apiLimiter(req, res, next);
-  });
+  app.use(BASE, limitApi);
+}
+
+/** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
+function limitApi(req: Request, res: Response, next: NextFunction): void {
+  if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
+    next();
+    return;
+  }
+  sampleClientIp(req);
+  if (isUnlimitedSpacesCall(req)) {
+    next();
+    return;
+  }
+  apiLimiter(req, res, next);
 }
 
 function mountCoreApi(app: Express): void {

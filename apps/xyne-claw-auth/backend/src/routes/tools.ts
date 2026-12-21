@@ -3,7 +3,7 @@ import { asyncHandler, ok, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, principalOf } from "../acl/principal.js";
+import { isPerson, isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 
 import { createLogger } from "../logger.js";
@@ -513,7 +513,7 @@ router.get("/available", guard({ who: ["user"], check: org.member }), asyncHandl
 
 router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) throw badRequest("orgId is required");
+  if (!isPersonInOrg(p)) throw badRequest("orgId is required");
   ok(res, await toolsVisibleInOrg(p.orgId));
 }));
 

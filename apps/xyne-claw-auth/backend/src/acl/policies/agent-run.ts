@@ -9,21 +9,16 @@
  *   orgRun       a run in the org, for an agent admin of it
  *   orgView      an agent admin: the org's runs
  *   agentView    the owner, an editor or an agent admin of the agent: that agent's runs in the org
- *   threadRuns   a writer of the conversation (its owner, or a Spaces thread member): the agent's
- *                running runs in it, whoever started them (any participant may /stop the agent)
  *   openSessions after the caller's own decision on the agent (a memory batch it may review):
  *                those sessions of that agent in the org
- *   openChildren after the caller found a run it may see: the runs it delegated to (other agents'
- *                too), for their metadata
  */
 import { prisma } from "../../db.js";
-import { addGrant, isPerson, type Principal } from "../principal.js";
+import { addGrant, isPersonInOrg, type Principal } from "../principal.js";
 import { edit } from "./agent.js";
-import { write as conversationWrite } from "./conversation.js";
 import { agentAdmin } from "./org.js";
 
 export async function own(p: Principal, sessionId: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
+  if (!isPersonInOrg(p)) return false;
   return !!(await prisma.agentRun.findFirst({ where: { sessionId, orgId: p.orgId, userId: { in: [...p.ids] } }, select: { id: true } }));
 }
 
@@ -34,29 +29,18 @@ export async function orgRun(p: Principal, sessionId: string): Promise<boolean> 
 }
 
 export async function orgView(p: Principal): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId || !(await agentAdmin(p))) return false;
+  if (!isPersonInOrg(p) || !(await agentAdmin(p))) return false;
   addGrant("AgentRun", { orgId: p.orgId }, { read: true });
   return true;
 }
 
 export async function agentView(p: Principal, slug: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId || !(await edit(p, slug))) return false;
+  if (!isPersonInOrg(p) || !(await edit(p, slug))) return false;
   addGrant("AgentRun", { orgId: p.orgId, agentSlug: slug });
   return true;
 }
 
 /** Open these sessions of `slug` in the person's org; the caller has decided they may see them. */
 export function openSessions(p: Principal, slug: string, sessionIds: readonly string[]): void {
-  if (isPerson(p) && p.orgId) addGrant("AgentRun", { orgId: p.orgId, agentSlug: slug, sessionId: { in: [...sessionIds] } });
-}
-
-/** Open the runs `sessionId` delegated to, in the person's org; the caller found that run in its scope. */
-export function openChildren(p: Principal, sessionId: string): void {
-  if (isPerson(p) && p.orgId) addGrant("AgentRun", { orgId: p.orgId, parentSessionId: sessionId }, { read: true });
-}
-
-export async function threadRuns(p: Principal, conversationId: string, slug: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId || !(await conversationWrite(p, conversationId))) return false;
-  addGrant("AgentRun", { orgId: p.orgId, conversationId, agentSlug: slug, status: "running" });
-  return true;
+  if (isPersonInOrg(p)) addGrant("AgentRun", { orgId: p.orgId, agentSlug: slug, sessionId: { in: [...sessionIds] } });
 }

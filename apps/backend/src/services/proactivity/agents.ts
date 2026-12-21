@@ -4,23 +4,15 @@ import { listS2SClawAgents, type S2SClawAgent } from '@/services/clawAgentServic
 import type { AgentCard } from './types';
 
 /**
- * claw-auth's list of the agents added to a workspace, cached briefly per workspace: it is read
- * on every episode that passes the gate, and agent settings change rarely. A failed fetch keeps
- * the last good list.
+ * claw-auth's list of the agents added to a workspace (cached in listS2SClawAgents): it is read on
+ * every episode that passes the gate. A failed fetch keeps the last good list, else none.
  */
-const CACHE_MS = 60_000;
-const cache = new Map<string, { at: number; agents: S2SClawAgent[] }>();
-
 async function allAgents(workspaceId: string): Promise<S2SClawAgent[]> {
-  const hit = cache.get(workspaceId);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.agents;
   try {
-    const agents = await listS2SClawAgents(workspaceId);
-    cache.set(workspaceId, { at: Date.now(), agents });
-    return agents;
+    return await listS2SClawAgents(workspaceId, { lastGoodOnError: true });
   } catch (error) {
     logger.warn('[Proactivity] agent list unavailable', { workspaceId, error });
-    return hit?.agents ?? [];
+    return [];
   }
 }
 

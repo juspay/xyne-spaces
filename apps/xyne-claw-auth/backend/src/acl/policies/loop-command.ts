@@ -5,11 +5,11 @@
  *   edit   the person created it, or an agent admin of the org
  */
 import { prisma } from "../../db.js";
-import { isPerson, type Principal } from "../principal.js";
+import { isPerson, isPersonInOrg, type Principal } from "../principal.js";
 import { agentAdmin } from "./org.js";
 
 async function commandOf(p: Principal, id: string) {
-  if (!isPerson(p) || !p.orgId) return null;
+  if (!isPersonInOrg(p)) return null;
   return prisma.loopCommandDefinition.findFirst({ where: { id, orgId: p.orgId }, select: { published: true, createdByUserId: true } });
 }
 

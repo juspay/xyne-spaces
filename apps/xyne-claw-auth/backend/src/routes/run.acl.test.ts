@@ -9,24 +9,29 @@ import { runAs, type Principal } from "../acl/principal.js";
 
 const m = vi.hoisted(() => ({
   resolve: vi.fn(),
-  conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string }>,
+  conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string; kind: string }>,
   runs: [] as Array<{ sessionId: string; userId: string; orgId: string }>,
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../db.js", () => {
-  // The policy's owner lookup: the row of that id, in that org, owned by one of the ids.
-  type OwnerWhere = { id: string; orgId: string; ownerUserId: { in: string[] } };
+  // The policy's owner lookup (the row of that id, in that org, owned by one of the ids), or
+  // whether anyone holds the id at all.
+  type OwnerWhere = { id: string; orgId?: string; ownerUserId?: { in: string[] } };
+  // findUnique (by id alone) answers whoever holds it.
   const owned = (where: OwnerWhere) =>
-    m.conversations.find((c) => c.id === where.id && c.orgId === where.orgId && where.ownerUserId.in.includes(c.ownerUserId)) ?? null;
+    m.conversations.find((c) => c.id === where.id && (!where.orgId || c.orgId === where.orgId) && (!where.ownerUserId || where.ownerUserId.in.includes(c.ownerUserId))) ?? null;
   return {
     prisma: {
       conversation: {
-        createMany: vi.fn(async ({ data }: { data: Array<{ id: string; ownerUserId: string; orgId: string }> }) => {
-          for (const row of data) if (!m.conversations.some((c) => c.id === row.id)) m.conversations.push(row);
+        createMany: vi.fn(async ({ data }: { data: Array<{ id: string; ownerUserId: string; orgId: string; kind: string }> }) => {
+          let count = 0;
+          for (const row of data) if (!m.conversations.some((c) => c.id === row.id)) (m.conversations.push(row), count++);
+          return { count };
         }),
         findFirst: vi.fn(async ({ where }: { where: OwnerWhere }) => owned(where)),
+        findUnique: vi.fn(async ({ where }: { where: OwnerWhere }) => owned(where)),
       },
       agentRun: {
         findFirst: vi.fn(async ({ where }: { where: { sessionId: string; userId: { in: string[] }; orgId: string } }) =>
@@ -75,7 +80,7 @@ const C = { run: run("user-c", "org-2"), user: user("user-c", "org-2") };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  m.conversations = [{ id: "a2a_a", ownerUserId: "user-a", orgId: "org-1" }];
+  m.conversations = [{ id: "a2a_a", ownerUserId: "user-a", orgId: "org-1", kind: "a2a" }];
   m.runs = [{ sessionId: "run-a", userId: "user-a", orgId: "org-1" }];
   m.resolve.mockResolvedValue({ spec: { slug: "callee" }, callerOrgId: "org-1" });
 });
@@ -92,7 +97,7 @@ describe("POST /internal/delegated-run/start", () => {
     for (const p of [B.run, C.run]) {
       expect(await guarded(internalRunRouter, "/delegated-run/start", p, { body })).toEqual({ passed: false, status: 404 });
     }
-    expect(m.conversations).toEqual([{ id: "a2a_a", ownerUserId: "user-a", orgId: "org-1" }]);
+    expect(m.conversations).toEqual([{ id: "a2a_a", ownerUserId: "user-a", orgId: "org-1", kind: "a2a" }]);
   });
 
   it("refuses an agent the running agent may not call", async () => {

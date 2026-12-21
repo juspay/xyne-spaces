@@ -10,7 +10,7 @@
  */
 import { prisma } from "../../db.js";
 import { resolveCanonicalUserIdOrSelf } from "../../lib/users-jit.js";
-import { addGrant, isPerson, type Principal } from "../principal.js";
+import { addGrant, isPersonInOrg, type Principal } from "../principal.js";
 import * as org from "./org.js";
 
 export async function candidate(p: Principal, id: string): Promise<boolean> {
@@ -34,7 +34,7 @@ export async function orgUser(p: Principal, userId: string): Promise<boolean> {
 const REPLY_METRIC_MODELS = ["TwinResponseFeedback", "DigitalTwinPipelineEvent", "TwinBehaviorSignal"] as const;
 
 export async function orgReplyMetrics(p: Principal): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId || !(await org.admin(p))) return false;
+  if (!isPersonInOrg(p) || !(await org.admin(p))) return false;
   const people = await prisma.user.findMany({ where: { orgId: p.orgId }, select: { id: true } });
   const where = { userId: { in: people.map((u) => u.id) } };
   for (const model of REPLY_METRIC_MODELS) addGrant(model, where, { read: true });

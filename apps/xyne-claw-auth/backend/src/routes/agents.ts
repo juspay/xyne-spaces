@@ -66,7 +66,7 @@ import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders } from "../lib/http.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
-import { currentPrincipal, isPerson, isSelf, principalOf } from "../acl/principal.js";
+import { currentPrincipal, isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import { edit, see } from "../acl/policies/agent.js";
 import { agentView } from "../acl/policies/agent-run.js";
 import { agentAdmin, member } from "../acl/policies/org.js";
@@ -86,11 +86,11 @@ const self: Check = (p, userId) => isSelf(p, userId);
 
 /** An agent/skill request of the person's org. */
 const orgRequest: Check = async (p, id) =>
-  isPerson(p) && !!p.orgId && !!(await prisma.agentRequest.findFirst({ where: { id, orgId: p.orgId }, select: { id: true } }));
+  isPersonInOrg(p) && !!(await prisma.agentRequest.findFirst({ where: { id, orgId: p.orgId }, select: { id: true } }));
 
 /** A request the person raised, in their org. */
 const ownRequest: Check = async (p, id) =>
-  isPerson(p) && !!p.orgId && !!(await prisma.agentRequest.findFirst({ where: { id, orgId: p.orgId, requesterId: { in: [...p.ids] } }, select: { id: true } }));
+  isPersonInOrg(p) && !!(await prisma.agentRequest.findFirst({ where: { id, orgId: p.orgId, requesterId: { in: [...p.ids] } }, select: { id: true } }));
 
 function logAgentScopedMiss(req: Request, routeName: string, slug: string | undefined, orgId?: string | null): void {
   log.warn(`[${routeName}] agent org-scoped miss slug=${slug ?? "none"} orgId=${orgId ?? getOrgId(req) ?? "none"} userId=${getRequesterId(req) ?? "none"}`);
@@ -665,8 +665,10 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
   }
 
   const record = agent as unknown as Record<string, unknown>;
-  // The guard let only those who may see it through (acl/policies/agent.ts see).
-  const canEdit = await edit(principalOf(req)!, req.params.slug);
+  // The guard let only those who may see it through (acl/policies/agent.ts see). Its owner edits
+  // it (the row says so); anyone else as acl/policies/agent.ts edit decides.
+  const p = principalOf(req)!;
+  const canEdit = isSelf(p, agent.ownerUserId) || (await edit(p, req.params.slug));
   ok(res, { ...sanitizeAgent(record), canEdit });
 }));
 
@@ -3786,7 +3788,8 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
         skillIds: source.skillIds,
         mcpInstanceMap,
       },
-      { isCreate: true, orgId },
+      // The source's skills come along; the source was checked when they were linked.
+      { isCreate: true, orgId, linkedSkillIds: source.skillIds },
     );
 
     // 4) Create the new SubagentDefinition AND (optionally) enable it on the

@@ -138,10 +138,21 @@ describe("conversation list", () => {
     // a single-agent direct chat
     group("chat-2", "beta", 40, 41),
     // a Spaces thread with the host agent and the user's twin
-    group("thread-1", "alpha", 5, 6),
-    group("thread-1", "digital-twin", 7, 8),
-    // machine-initiated threads never appear
+    group("cthread100000000000000000", "alpha", 5, 6),
+    group("cthread100000000000000000", "digital-twin", 7, 8),
+    // runs' own conversations, and ids of no known kind, never appear: only chats and Spaces threads do
     group("scheduled_x", "alpha", 50, 51),
+    group("daily_brief_u1_2026", "alpha", 52, 53),
+    group("whatsapp-919", "alpha", 54, 55),
+    group("slack-T1-C1", "alpha", 56, 57),
+    group("eval-1", "alpha", 58, 59),
+    group("desk-canvas-1", "alpha", 60, 61),
+    group("awaken_x", "alpha", 62, 63),
+    group("app_x_1", "alpha", 64, 65),
+    group("a2a_s1", "alpha", 66, 67),
+    group("automation-0f3c", "alpha", 68, 69),
+    group("agent-0f3c", "alpha", 70, 71),
+    group("thread-1", "alpha", 72, 73),
   ];
   const entries = conversationEntries(groups);
   const rows = (meta: Parameters<typeof buildConversationList>[0]["meta"] = [], firstUserMessages: Parameters<typeof buildConversationList>[0]["firstUserMessages"] = []) =>
@@ -160,13 +171,13 @@ describe("conversation list", () => {
   });
 
   it("keeps one row per agent for a non-direct conversation, with unique row ids", () => {
-    const thread = rows().filter((r) => r.conversationId === "thread-1");
-    expect(thread.map((r) => r.rowId).sort()).toEqual(["thread-1:alpha", "thread-1:digital-twin"]);
+    const thread = rows().filter((r) => r.conversationId === "cthread100000000000000000");
+    expect(thread.map((r) => r.rowId).sort()).toEqual(["cthread100000000000000000:alpha", "cthread100000000000000000:digital-twin"]);
     expect(thread.every((r) => r.agentSlugs.length === 1)).toBe(true);
   });
 
   it("drops machine-initiated conversations and sorts by last activity", () => {
-    expect(rows().map((r) => r.rowId)).toEqual(["chat-2", "chat-1", "thread-1:digital-twin", "thread-1:alpha"]);
+    expect(rows().map((r) => r.rowId)).toEqual(["chat-2", "chat-1", "cthread100000000000000000:digital-twin", "cthread100000000000000000:alpha"]);
   });
 
   it("takes a switched chat's title and pin from its home agent's meta row", () => {
@@ -181,19 +192,19 @@ describe("conversation list", () => {
     const byRow = new Map(rows([], [
       { conversationId: "chat-1", agentSlug: "alpha", content: "first ever" },
       { conversationId: "chat-1", agentSlug: "beta", content: "later" },
-      { conversationId: "thread-1", agentSlug: "alpha", content: "to host" },
-      { conversationId: "thread-1", agentSlug: "digital-twin", content: "to twin" },
+      { conversationId: "cthread100000000000000000", agentSlug: "alpha", content: "to host" },
+      { conversationId: "cthread100000000000000000", agentSlug: "digital-twin", content: "to twin" },
     ]).map((r) => [r.rowId, r.title]));
     expect(byRow.get("chat-1")).toBe("first ever");
-    expect(byRow.get("thread-1:alpha")).toBe("to host");
-    expect(byRow.get("thread-1:digital-twin")).toBe("to twin");
+    expect(byRow.get("cthread100000000000000000:alpha")).toBe("to host");
+    expect(byRow.get("cthread100000000000000000:digital-twin")).toBe("to twin");
   });
 
   it("asks for fallback titles only where the meta row has none", () => {
     const ids = entriesNeedingFallbackTitle(entries, [
       { conversationId: "chat-1", agentSlug: "alpha", title: "Pets", pinned: false },
     ]);
-    expect(ids.sort()).toEqual(["chat-2", "thread-1"]);
+    expect(ids.sort()).toEqual(["chat-2", "cthread100000000000000000"]);
   });
 
   it("offers every agent in the history, most recently active first, with counts", () => {
@@ -292,11 +303,11 @@ describe("paging a project with more than one page of chats", () => {
   // 60 chats filed into one project, plus 5 outside it. The route applies the
   // project filter inside the aggregate, so paging only ever sees the 60.
   const TOTAL = 60;
-  const filedIds = Array.from({ length: TOTAL }, (_, i) => `p-chat-${String(i).padStart(3, "0")}`);
+  const filedIds = Array.from({ length: TOTAL }, (_, i) => `chat-p${String(i).padStart(3, "0")}`);
   const inProject = conversationEntries(filedIds.map((id, i) => group(id, "alpha", i, i + 1)));
   const everything = conversationEntries([
     ...filedIds.map((id, i) => group(id, "alpha", i, i + 1)),
-    ...Array.from({ length: 5 }, (_, i) => group(`other-${i}`, "alpha", 200 + i, 201 + i)),
+    ...Array.from({ length: 5 }, (_, i) => group(`chat-other-${i}`, "alpha", 200 + i, 201 + i)),
   ]);
 
   it("walks all 60 across pages of 50, exactly once each, newest first", () => {
@@ -319,12 +330,12 @@ describe("paging a project with more than one page of chats", () => {
     expect(seen).toHaveLength(TOTAL);
     expect(new Set(seen).size).toBe(TOTAL);
     // Newest first, and no chat from outside the project leaked in.
-    expect(seen[0]).toBe(`p-chat-${String(TOTAL - 1).padStart(3, "0")}`);
-    expect(seen.some((id) => id.startsWith("other-"))).toBe(false);
+    expect(seen[0]).toBe(`chat-p${String(TOTAL - 1).padStart(3, "0")}`);
+    expect(seen.some((id) => id.startsWith("chat-other-"))).toBe(false);
   });
 
   it("would otherwise page the unfiltered history — which is why the filter is in the query", () => {
     const unfiltered = selectPage(everything, { isPinned: () => false, limit: 50, cursor: null });
-    expect(unfiltered.items.some((item) => item.conversationId.startsWith("other-"))).toBe(true);
+    expect(unfiltered.items.some((item) => item.conversationId.startsWith("chat-other-"))).toBe(true);
   });
 });

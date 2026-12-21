@@ -63,8 +63,8 @@ import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
-import { orgAgent } from "../acl/policies/runtime.js";
-import { principalOf, type Principal, type PersonPrincipal } from "../acl/principal.js";
+import { orgAgent } from "../acl/policies/agent.js";
+import { personInOrg, principalOf, type Principal, type PersonPrincipal } from "../acl/principal.js";
 
 const log = createLogger("devices");
 const router: Router = Router();
@@ -132,7 +132,7 @@ router.post("/:op", guard({ who: ["user"], body: { agent: orgAgent }, check: bro
     res.status(404).json({ success: false, error: "Not found" });
     return;
   }
-  const user = principalOf(req) as PersonPrincipal & { orgId: string };
+  const user = personInOrg(req)!;
   const body = schema.safeParse(req.body ?? {});
   if (!body.success) {
     res.status(400).json({ success: false, error: "invalid-body" });

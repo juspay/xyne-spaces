@@ -1,8 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
-import { guard } from "../acl/guard.js";
-import { principalOf, isPerson, isSelf, type PersonPrincipal } from "../acl/principal.js";
+import { checked, guard } from "../acl/guard.js";
+import { principalOf, isPerson, isSelf, personInOrg, type PersonInOrg } from "../acl/principal.js";
 import * as artifactAcl from "../acl/policies/conversation-artifact.js";
 import {
   findArtifactsByRef,
@@ -25,17 +25,10 @@ function serialize(artifact: NonNullable<ArtifactRow>): Record<string, unknown> 
 }
 
 /** The person the guard admitted, in their org. */
-function caller(req: Request): PersonPrincipal & { orgId: string } {
-  const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) throw new Error("conversation-artifacts: route reached without a person in an org");
-  return p as PersonPrincipal & { orgId: string };
-}
-
-// An artifact of the person's org they created, or one of a conversation they take part in
-// (XYNE-66344: anyone Spaces lets into the thread sees every artifact, not just their own).
-async function canRead(artifact: NonNullable<ArtifactRow>, p: PersonPrincipal & { orgId: string }): Promise<boolean> {
-  if (artifact.orgId !== p.orgId) return false;
-  return isSelf(p, artifact.createdByUserId) || artifactAcl.participant(p, artifact.conversationId);
+function caller(req: Request): PersonInOrg {
+  const p = personInOrg(req);
+  if (!p) throw new Error("conversation-artifacts: route reached without a person in an org");
+  return p;
 }
 
 // Reading is conversation-scoped: anyone who takes part in the conversation reads its artifacts
@@ -48,7 +41,7 @@ conversationArtifactsRouter.get(
     try {
       const conversationId = String(req.query["conversationId"]).trim();
       const p = caller(req);
-      const rows = await listConversationArtifacts(conversationId, p.orgId, p.ids, await artifactAcl.participant(p, conversationId));
+      const rows = await listConversationArtifacts(conversationId, p.orgId, p.ids, checked<boolean>(req, "conversationId"));
       res.json({ success: true, artifacts: rows.map(serialize) });
     } catch (err) {
       log.error("list failed", err);
@@ -65,13 +58,16 @@ conversationArtifactsRouter.get("/by-ref", guard({ who: ["user"] }), async (req:
       res.status(400).json({ success: false, error: "service and refId are required" });
       return;
     }
-    const rows = await findArtifactsByRef(service, refId);
     const p = caller(req);
-    const visible: Record<string, unknown>[] = [];
-    for (const row of rows) {
-      if (await canRead(row, p)) visible.push(serialize(row));
-    }
-    res.json({ success: true, artifacts: visible });
+    // An artifact of the person's org they created, or one of a conversation they take part in
+    // (XYNE-66344: anyone Spaces lets into the thread sees every artifact, not just their own).
+    // Each conversation is checked once.
+    const rows = (await findArtifactsByRef(service, refId)).filter((row) => row.orgId === p.orgId);
+    const others = [...new Set(rows.filter((row) => !isSelf(p, row.createdByUserId)).map((row) => row.conversationId))];
+    const verdicts = await Promise.all(others.map((id) => artifactAcl.participant(p, id)));
+    const joined = new Set(others.filter((_, i) => verdicts[i]));
+    const visible = rows.filter((row) => isSelf(p, row.createdByUserId) || joined.has(row.conversationId));
+    res.json({ success: true, artifacts: visible.map(serialize) });
   } catch (err) {
     log.error("by-ref failed", err);
     res.status(500).json({ success: false, error: "Failed to look up artifacts" });

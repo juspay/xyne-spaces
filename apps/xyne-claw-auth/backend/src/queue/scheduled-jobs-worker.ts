@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { DelayedError, UnrecoverableError, Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
-import { ensureUserExists, resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
+import { ensureUserExists, resolveCanonicalUserIdOrSelf, userIdAliasesFor } from "../lib/users-jit.js";
+import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveFastMode } from "../lib/fast-mode.js";
 import { registerRunRecovery, type RecoverySessionContext } from "./run-recovery-worker.js";
@@ -23,6 +25,8 @@ import { notificationSurfaceInstructions } from "../surfaces/messaging/dispatch.
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
 import { JOB_APPROVAL_ENDED } from "../lib/start-run.js";
+import { claimAtCreation } from "../acl/policies/conversation.js";
+import { errMsg } from "../lib/errors.js";
 const log = createLogger("scheduled-jobs-worker");
 
 let worker: Worker<ScheduledJobData> | undefined;
@@ -73,6 +77,9 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
   // starts only in a conversation of that job (devices.rs, is_job_conversation).
   const scheduledFireTs = Date.now();
   const runConversationId = `scheduled_${scheduledJobId}_${scheduledFireTs}`;
+  // Chosen here, not by the run start: the AgentRun row naming the job is written under it before
+  // dispatch, so the result callback can always tie the run to this job (scheduled-jobs.ts isJobRun).
+  const sessionId = randomUUID();
   const idempotencyKey = `scheduled_${scheduledJobId}_${scheduledFireTs}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128);
   // The run's task and context are exactly the job's own: the user's delegation for this job
   // (signed in the Claw UI) covers their SHA-256, and the data plane compares them on every fire.
@@ -121,6 +128,8 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
     agentSlug,
     orgId: row.orgId,
     channelId: channelId ?? "",
+    ...(row.workspaceId ? { workspaceId: row.workspaceId } : {}),
+    sessionId,
     conversationId: runConversationId,
     traceId: runConversationId,
     callbackUrl,
@@ -135,7 +144,7 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
     // Thread the row id into the run so the scheduledJobControl tool can
     // resolve jobId:"current" (xyne-claw run.ts puts it on tool meta).
     scheduledJobId,
-    // We persist the user ChatMessage and AgentRun ourselves below (with the
+    // We persist the user ChatMessage and AgentRun ourselves (with the
     // correct triggerSource: "scheduled"). Without this flag, the run start
     // also inserts an AgentRun for the same sessionId — tagged "spaces" — and
     // our insert then loses the race with a P2002 unique-constraint error
@@ -161,6 +170,36 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
     throw new DelayedError();
   }
 
+  try {
+    // The run's conversation is the job owner's (acl/policies/conversation.ts), claimed once the
+    // fire has its write slot: a delayed fire claims nothing.
+    const ownerIds = isAgentRunUser(userId) ? [userId] : await userIdAliasesFor(userId);
+    if (!(await claimAtCreation({ userId, ids: ownerIds, orgId: row.orgId, agentSlug, id: runConversationId, kind: "scheduled" }))) {
+      log.error(`[scheduler] Job ${scheduledJobId} not dispatched: its run conversation ${runConversationId} is held by another user`);
+      await prisma.scheduledJobRun.create({
+        data: { scheduledJobId, status: "failed", error: "run conversation held by another user", completedAt: new Date() },
+      });
+      throw new UnrecoverableError(`run conversation ${runConversationId} is not the job owner's`);
+    }
+    // No row, no run: a run that can't be tied to its job is not dispatched, and BullMQ retries the fire.
+    await agentRunRepository.start({
+      sessionId,
+      userId,
+      agentSlug,
+      orgId: row.orgId,
+      triggerSource: "scheduled",
+      task,
+      conversationId: runConversationId,
+      scheduledJobId,
+      ...(channelId ? { channelId } : {}),
+      ...(row.workspaceId ? { workspaceId: row.workspaceId } : {}),
+      fastMode: fastModeEnabled,
+    });
+  } catch (err) {
+    if (runCapped) await releaseAutomationRun(runQueueKey, runSlotId);
+    throw err;
+  }
+
   let body: { success: boolean; sessionId?: string; error?: string };
   try {
     const started = await runFor(dispatchPayload, {
@@ -169,6 +208,7 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
     body = started.ok ? { success: true, sessionId: started.sessionId } : { success: false, error: started.error };
   } catch (err) {
     if (runCapped) await releaseAutomationRun(runQueueKey, runSlotId);
+    await agentRunRepository.failIfRunning(sessionId, errMsg(err)).catch(() => {});
     throw err;
   }
 
@@ -178,6 +218,7 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
   }
 
   if (!body.success) {
+    await agentRunRepository.failIfRunning(sessionId, body.error ?? "unknown").catch(() => {});
     // Persist failed run
     await prisma.scheduledJobRun.create({
       data: {
@@ -201,20 +242,7 @@ async function processJob(job: Job<ScheduledJobData>, token?: string): Promise<v
     },
   });
 
-  // Track the run for the Agent Control Center
   if (body.sessionId) {
-    await agentRunRepository.start({
-      sessionId: body.sessionId,
-      userId,
-      agentSlug,
-      orgId: agentRow?.orgId ?? row.orgId ?? null,
-      triggerSource: "scheduled",
-      task,
-      conversationId: runConversationId,
-      scheduledJobId,
-      ...(channelId ? { channelId } : {}),
-      fastMode: fastModeEnabled,
-    }).catch((e) => log.warn(`[scheduler] AgentRun.start failed:`, e instanceof Error ? e.message : e));
     await chatMessageRepository.create({
       conversationId: runConversationId,
       agentSlug,

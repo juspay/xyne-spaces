@@ -27,7 +27,7 @@ import { requireAgentRun, requireUserAuth } from "../middleware/require-auth.js"
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, isSelf, principalOf, type PersonPrincipal } from "../acl/principal.js";
+import { isSelf, personInOrg, type PersonInOrg, principalOf } from "../acl/principal.js";
 import * as memoryBank from "../acl/policies/memory-bank.js";
 import * as org from "../acl/policies/org.js";
 import { curateApprovedTranscript, persistSubsystemReviews, readSessionTranscript, type SessionTranscript } from "../services/memoryCronService.js";
@@ -77,26 +77,26 @@ async function canonicalTwinTag(tag: string | undefined, requesterId: string | u
 
 
 /** The acting person (the guard admitted only people). */
-function caller(req: Request): PersonPrincipal {
-  const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) throw new Error("memory: route reached without a person in an org");
+function caller(req: Request): PersonInOrg {
+  const p = personInOrg(req);
+  if (!p) throw new Error("memory: route reached without a person in an org");
   return p;
 }
 
 /** The caller's org as a filter value. */
 function sessionOrgId(req: Request): string {
-  return caller(req).orgId as string;
+  return caller(req).orgId;
+}
+
+/** The person a `user:<id>` tag names; undefined for any other tag. */
+function taggedUser(tag: string): string | undefined {
+  return tag.startsWith("user:") ? tag.slice("user:".length) : undefined;
 }
 
 /** A memory tagged for a person other than the caller (`user:<id>`), which a shared bank may hold. */
 function someoneElses(req: Request, tags: readonly string[] | undefined): boolean {
   const p = caller(req);
-  return (tags ?? []).some((t) => t.startsWith("user:") && !p.ids.includes(t.slice("user:".length)));
-}
-
-/** A query or body userId that must be the person themselves. */
-function self(p: Parameters<typeof isSelf>[0], userId: string): boolean {
-  return isSelf(p, userId);
+  return (tags ?? []).some((t) => taggedUser(t) !== undefined && !isSelf(p, taggedUser(t)));
 }
 
 /** The agent a run's memory-file call is for: its own, whatever the query names (checked by the guard). */
@@ -118,7 +118,7 @@ export const memoryInternalRouter = Router();
  * injects into the agent's system prompt at run start. Degrades to an empty list on any error so a
  * missing/slow file store never breaks a run.
  */
-memoryInternalRouter.get("/agent-prompt-files", requireAgentRun, guard({ who: ["run"], query: { userId: self, agentSlug: memoryBank.read } }), async (req, res) => {
+memoryInternalRouter.get("/agent-prompt-files", requireAgentRun, guard({ who: ["run"], query: { userId: isSelf, agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const userId = typeof req.query["userId"] === "string" ? req.query["userId"].trim() : "";
     const agentSlug = runAgent(req);
@@ -160,7 +160,7 @@ memoryInternalRouter.get("/agent-prompt-files", requireAgentRun, guard({ who: ["
  * Internal (running agent): deterministic file read for the mid-chat read-memory-file
  * tool. With `name` → that file's content; without → the list of file names.
  */
-memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], query: { userId: self, agentSlug: memoryBank.read } }), async (req, res) => {
+memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], query: { userId: isSelf, agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const userId = typeof req.query["userId"] === "string" ? req.query["userId"].trim() : "";
     const agentSlug = runAgent(req);
@@ -193,7 +193,7 @@ memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], q
  * Internal (running agent): mid-chat write-memory-file tool. mode "append" (default)
  * concatenates to the existing file; "replace" overwrites. Provenance "agent".
  */
-memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], body: { userId: self, agentSlug: memoryBank.write }, required: ["userId"] }), async (req, res) => {
+memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], body: { userId: isSelf, agentSlug: memoryBank.write }, required: ["userId"] }), async (req, res) => {
   try {
     const body = (req.body ?? {}) as {
       agentSlug?: unknown;
@@ -324,7 +324,7 @@ async function checkTwinAccess(
       res.status(404).json({ success: false, error: "Memory not found" });
       return false;
     }
-    if (!(memo.tags ?? []).some((t) => t.startsWith("user:") && person.ids.includes(t.slice("user:".length)))) {
+    if (!(memo.tags ?? []).some((t) => isSelf(person, taggedUser(t)))) {
       res.status(403).json({
         success: false,
         error: "Cannot delete another user's Digital Twin memory",
@@ -1220,7 +1220,7 @@ memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, guard({ who: ["user
     //
     // Entities the user never mentions are dropped entirely.
     if (isDigitalTwinAgent(agentSlug) && userTag) {
-      const requesterId = userTag.startsWith("user:") ? userTag.slice("user:".length) : "";
+      const requesterId = taggedUser(userTag) ?? "";
 
       const [bankGraph, userMemoriesPage] = await Promise.all([
         getGraph(bankId).catch(() => ({ nodes: [], edges: [] })),
@@ -2038,7 +2038,9 @@ memoryInternalRouter.post("/recall-hits", requireAgentRun, guard({ who: ["run"] 
       res.status(404).json({ success: false, error: "Not found" });
       return;
     }
-    const { userId, orgId, agentSlug, sessionId } = { ...run, agentSlug: run.agentSlug, orgId: run.orgId };
+    const { userId, sessionId } = run;
+    const orgId = run.orgId;
+    const agentSlug = run.agentSlug;
 
     const rows = hits
       .filter((h) => h && h.hindsightMemoryId && h.scope && h.recalledAt)

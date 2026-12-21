@@ -9,6 +9,7 @@ import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
+import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
 import { clawDelegationHeaders } from '@/services/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
@@ -516,9 +517,9 @@ const DelegationFor = z.object({ userId: z.string(), workspaceId: z.string().opt
  * token for this exact request (method, path, body), which claw-auth accepts once.
  * Without Spaces' signing key Claw isn't called at all (fail closed).
  */
-function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
+async function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Response> {
   if (!spacesCanSign()) {
-    return Promise.reject(new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth'));
+    throw new Error('Spaces signing key not configured (CLAW_DELEGATION_PRIVATE_KEY); cannot call xyne-claw-auth');
   }
   const headers = { ...((init.headers ?? {}) as Record<string, string>) };
   const pending = headers[DELEGATION_FOR];
@@ -531,7 +532,11 @@ function clawFetch(url: string, init: RequestInit = {}): Promise<globalThis.Resp
   }
   Object.assign(
     headers,
-    clawDelegationHeaders(userId, { method: init.method ?? 'GET', url, body }, workspaceId)
+    clawDelegationHeaders(
+      userId,
+      { method: init.method ?? 'GET', url, body },
+      { workspaceId, workspace: workspaceId ? await workspaceFacts(workspaceId) : undefined }
+    )
   );
   return fetch(url, { ...init, headers });
 }
@@ -2194,12 +2199,51 @@ export function agentSlugFromWebhookUrl(url: string | null | undefined): string 
 }
 
 /**
- * The enabled Claw agents added to `workspaceId`, via S2S, for callers acting in a workspace with
- * no person (dispatch, pickers, proactivity). Each carries the app and bot of its install in this
- * workspace. claw-auth answers only for a workspace mapped to its org (404 otherwise).
+ * A workspace's agent list, reused for a minute: it is read on every dispatch (repair re-runs
+ * included) and every routed message, and agent settings change rarely. Bounded: the oldest
+ * workspace's is dropped first. An entry past its minute stays as the last good list.
  */
-export async function listS2SClawAgents(workspaceId: string): Promise<S2SClawAgent[]> {
-  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?workspaceId=${encodeURIComponent(workspaceId)}`;
+const AGENT_LIST_TTL_MS = 60_000;
+const AGENT_LIST_MAX = 1_000;
+const agentLists = new Map<string, { at: number; agents: S2SClawAgent[] }>();
+
+/**
+ * The enabled Claw agents added to `workspaceId`, via S2S, for callers acting in a workspace with
+ * no person (dispatch, pickers, proactivity), cached a minute. Each carries the app and bot of its
+ * install in this workspace. A workspace claw-auth has no org for (its 404 `workspace_unmapped`)
+ * has none. `lastGoodOnError`: when claw-auth can't answer (network error, 5xx), the workspace's
+ * last list, if any; never on a refusal (a 4xx, e.g. 409 for a workspace mapped elsewhere).
+ */
+export async function listS2SClawAgents(workspaceId: string, opts: { lastGoodOnError?: boolean } = {}): Promise<S2SClawAgent[]> {
+  const hit = agentLists.get(workspaceId);
+  if (hit && Date.now() - hit.at < AGENT_LIST_TTL_MS) return hit.agents;
+  let agents: S2SClawAgent[];
+  try {
+    agents = await fetchS2SClawAgents(workspaceId);
+  } catch (err) {
+    // Only while claw-auth can't answer (network, 5xx): a refusal (409, …) is its answer.
+    const refused = err instanceof ClawAgentsHttpError && err.status < 500;
+    if (opts.lastGoodOnError && hit && !refused) return hit.agents;
+    throw err;
+  }
+  agentLists.delete(workspaceId);
+  agentLists.set(workspaceId, { at: Date.now(), agents });
+  if (agentLists.size > AGENT_LIST_MAX) agentLists.delete(agentLists.keys().next().value!);
+  return agents;
+}
+
+/** claw-auth answered /installed with an error status. */
+class ClawAgentsHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+async function fetchS2SClawAgents(workspaceId: string): Promise<S2SClawAgent[]> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/installed?${await workspaceQuery(workspaceId)}`;
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, {
@@ -2213,9 +2257,11 @@ export async function listS2SClawAgents(workspaceId: string): Promise<S2SClawAge
     );
   }
 
+  // A workspace claw-auth has no org for has no agents; any other 404 is an error.
+  if (await isWorkspaceUnmapped(res)) return [];
   if (!res.ok) {
     const body = await safeReadText(res);
-    throw new Error(`[ClawAgentService] listS2SClawAgents: HTTP ${res.status} — ${body}`);
+    throw new ClawAgentsHttpError(res.status, `[ClawAgentService] listS2SClawAgents: HTTP ${res.status} — ${body}`);
   }
 
   const json = (await res.json()) as { success: boolean; data?: S2SClawAgent[]; error?: string };

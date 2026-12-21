@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
 import { guard } from "../acl/guard.js";
-import { isPerson, principalOf } from "../acl/principal.js";
+import { isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import { hiddenToolSources } from "./tools.js";
 import { errMsg } from "../lib/errors.js";
@@ -40,7 +40,7 @@ function fail(res: Response, err: unknown, what: string): void {
 toolIndexRouter.get("/overview", guard({ who: ["user"], check: org.admin }), async (req, res) => {
   try {
     const p = principalOf(req);
-    if (!isPerson(p) || !p.orgId) {
+    if (!isPersonInOrg(p)) {
       res.status(400).json({ success: false, error: "orgId is required" });
       return;
     }
@@ -72,7 +72,7 @@ toolIndexRouter.get("/overview", guard({ who: ["user"], check: org.admin }), asy
 toolIndexRouter.post("/search", guard({ who: ["user"], check: org.member }), async (req, res) => {
   try {
     const p = principalOf(req);
-    if (!isPerson(p) || !p.orgId) {
+    if (!isPersonInOrg(p)) {
       res.status(400).json({ success: false, error: "orgId is required" });
       return;
     }

@@ -20,14 +20,17 @@ import { isAgentInvocableBy } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { agentRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
-import { guard } from "../acl/guard.js";
+import { checked, guard, type Verdict } from "../acl/guard.js";
 import type { Principal } from "../acl/principal.js";
-import { workspaceOrgId } from "../lib/workspace-org.js";
+import { resolveWorkspaceOrg, spacesWorkspaceFacts, type WorkspaceOrg } from "../lib/spaces-mapping.js";
 import { resolveProactivityConfig } from "../agent-proactivity/config.js";
 
 const log = createLogger("agents-internal");
 
 export const agentsInternalRouter = Router();
+
+/** /installed's answer for a workspace with no Claw org: Spaces reads it as "no agents"; any other 404 is an error. */
+const WORKSPACE_UNMAPPED = "workspace_unmapped";
 
 agentsInternalRouter.get("/by-spaces-app/:spacesAppId", guard({ who: ["service:xyne-spaces"] }), async (req: Request<{ spacesAppId: string }>, res: Response) => {
   const spacesAppId = req.params.spacesAppId.trim();
@@ -45,14 +48,13 @@ agentsInternalRouter.get("/by-spaces-app/:spacesAppId", guard({ who: ["service:x
   }
 });
 
-const workspaceOrgs = new WeakMap<Request, string>();
-
-/** The policy on `workspaceId`: a Spaces workspace mapped to one claw org (remembered for the handler). */
-async function mappedWorkspace(_p: Principal, workspaceId: string, req: Request): Promise<boolean> {
-  const orgId = await workspaceOrgId(workspaceId);
-  if (!orgId) return false;
-  workspaceOrgs.set(req, orgId);
-  return true;
+/**
+ * The policy on `workspaceId`: Spaces names its own workspaces, so any; its mapping is registered
+ * or confirmed from what Spaces sends with it, signed (`spacesOrgId`, `workspaceStatus`,
+ * `spacesOrgName`), and passed to the handler. A workspace mapped to another org refuses (409).
+ */
+async function spacesWorkspace(_p: Principal, workspaceId: string, req: Request): Promise<Verdict<WorkspaceOrg>> {
+  return { ok: true, value: await resolveWorkspaceOrg(workspaceId, spacesWorkspaceFacts(req)) };
 }
 
 /**
@@ -60,15 +62,25 @@ async function mappedWorkspace(_p: Principal, workspaceId: string, req: Request)
  * (automation dispatch and pickers, workflows, proactivity, the email auto-draft picker). Only the
  * workspace's org's enabled global agents that have an install there, each with its app and bot
  * in that workspace. The user-facing `/agents` list stays person-only.
- *   GET /internal/agents/installed?workspaceId=… → { success, data: [{ id, slug, name, … }] }
+ *   GET /internal/agents/installed?workspaceId=…&spacesOrgId=…&workspaceStatus=…
+ *     → { success, data: [{ id, slug, name, … }] }; an INACTIVE workspace has none;
+ *     a workspace with no Claw org → 404 { error: "workspace_unmapped" }
  */
 agentsInternalRouter.get(
   "/installed",
-  guard({ who: ["service:xyne-spaces"], query: { workspaceId: mappedWorkspace }, required: ["workspaceId"] }),
+  guard({ who: ["service:xyne-spaces"], query: { workspaceId: spacesWorkspace }, required: ["workspaceId"] }),
   async (req: Request, res: Response) => {
     const workspaceId = String(req.query["workspaceId"]);
-    const orgId = workspaceOrgs.get(req);
-    if (!orgId) throw new Error("agents-internal: no checked workspace");
+    const mapping = checked<WorkspaceOrg>(req, "workspaceId");
+    if (mapping.kind === "unmapped") {
+      res.status(404).json({ success: false, error: WORKSPACE_UNMAPPED });
+      return;
+    }
+    if (mapping.kind === "inactive") {
+      res.json({ success: true, data: [] });
+      return;
+    }
+    const orgId = mapping.orgId;
     try {
       const installs = await prisma.agentSpacesInstall.findMany({
         where: { workspaceId },

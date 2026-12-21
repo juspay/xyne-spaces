@@ -8,17 +8,17 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../db.js";
-import { isPerson, type Principal } from "../principal.js";
+import { agentVisibleToUser } from "../../repositories/agentRepository.js";
+import { isPersonInOrg, type Principal } from "../principal.js";
 import { see } from "./agent.js";
 import { agentAdmin } from "./org.js";
 
 /** Null when the principal has no person or no org: it sees no agent. */
 export async function visibleWhere(p: Principal): Promise<Prisma.AgentWhereInput | null> {
-  if (!isPerson(p) || !p.orgId) return null;
+  if (!isPersonInOrg(p)) return null;
   if (await agentAdmin(p)) return { orgId: p.orgId };
-  const ids = [...p.ids];
   const own = p.kind === "run" && p.agentSlug ? [{ slug: p.agentSlug }] : [];
-  return { orgId: p.orgId, OR: [{ scope: "global" }, { ownerUserId: { in: ids } }, { shares: { some: { userId: { in: ids } } } }, ...own] };
+  return { orgId: p.orgId, OR: [...(agentVisibleToUser(p.ids).OR as Prisma.AgentWhereInput[]), ...own] };
 }
 
 /** The slugs of the agents `p` may see. */
@@ -29,7 +29,7 @@ export async function visibleSlugs(p: Principal): Promise<Set<string>> {
 }
 
 export async function seeById(p: Principal, agentId: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
+  if (!isPersonInOrg(p)) return false;
   const agent = await prisma.agent.findFirst({ where: { id: agentId, orgId: p.orgId }, select: { slug: true } });
   return !!agent && see(p, agent.slug);
 }

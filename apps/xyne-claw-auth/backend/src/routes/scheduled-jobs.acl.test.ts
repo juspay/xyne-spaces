@@ -90,6 +90,11 @@ vi.mock("../acl/policies/agent.js", () => {
       return !!a && (p.ids.includes(a["ownerUserId"]) || editor(a, p.ids) || state.agentAdmins.has(`${p.orgId}|${p.userId}`));
     },
     ownRun: (p: { kind: string; agentSlug?: string }, slug: string) => p.kind === "run" && p.agentSlug === slug,
+    // The real one filters on the shares relation; the in-memory store matches by the share rows.
+    editableWhere: (p: { ids: string[]; orgId: string }) => {
+      const shared = (state.tables["AgentShare"] ?? []).filter((s) => p.ids.includes(s["userId"] as string)).map((s) => s["agentId"]);
+      return { orgId: p.orgId, OR: [{ ownerUserId: { in: p.ids } }, { id: { in: shared } }] };
+    },
   };
 });
 vi.mock("../db.js", async () => {
@@ -103,7 +108,7 @@ vi.mock("../db.js", async () => {
 
 const { runAs } = await import("../acl/principal.js");
 type Principal = import("../acl/principal.js").Principal;
-const { scheduledJobsRouter } = await import("./scheduled-jobs.js");
+const { handleScheduledJobResult, scheduledJobsRouter } = await import("./scheduled-jobs.js");
 
 const ORG1 = "org-1";
 const ORG2 = "org-2";
@@ -210,6 +215,40 @@ describe("POST /scheduled-jobs (scheduled-jobs.ts:395)", () => {
   });
 });
 
+describe("POST /scheduled-jobs from a run", () => {
+  const runOf = (sessionId: string, workspaceId?: string): Principal =>
+    ({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId, agentSlug: "helper", ...(workspaceId ? { workspaceId } : {}) });
+
+  beforeEach(() => {
+    state.tables["AgentRun"] = [
+      // A WhatsApp run: its channel is the phone chat, and it has no workspace.
+      { id: "ar-wa", sessionId: "sess-wa", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "wa-chat", conversationId: "wa-conv" },
+      { id: "ar-ask", sessionId: "sess-ask", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-ask", conversationId: "chat-ask" },
+      // Another person's run in a channel A's runs are not in.
+      { id: "ar-b", sessionId: "sess-b", userId: "user-b", orgId: ORG1, agentSlug: "helper", channelId: "chan-b", conversationId: "chat-b" },
+    ];
+  });
+
+  it("schedules into its own run's channel and conversation without a workspace", async () => {
+    const res = await call(runOf("sess-wa"), "POST", "/", create({ channelId: "wa-chat", conversationId: "wa-conv" }));
+    expect(res.status).toBe(200);
+    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "wa-chat", conversationId: "wa-conv" });
+  });
+
+  it("needs its recorded workspace and the Spaces check for any other channel", async () => {
+    expect((await call(runOf("sess-ask"), "POST", "/", create({ channelId: "chan-a" }))).status).toBe(404);
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-x" }))).status).toBe(404);
+    expect(jobs()).toHaveLength(1);
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-a" }))).status).toBe(200);
+  });
+
+  it("can't name another run's channel", async () => {
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-b" }))).status).toBe(404);
+    expect((await call(runOf("sess-b"), "POST", "/", create({ channelId: "chan-b" }))).status).toBe(404);
+    expect(jobs()).toHaveLength(1);
+  });
+});
+
 describe("PATCH /scheduled-jobs/:id (scheduled-jobs.ts:731)", () => {
   it("lets the owner point results at a channel they are in, not at one they aren't", async () => {
     expect((await call(A, "PATCH", "/job-a", { targetChannelId: "chan-x" }, session("spaces-a"))).status).toBe(404);
@@ -249,5 +288,77 @@ describe("reading and controlling a job", () => {
     expect(jobs()[0]!["status"]).toBe("active");
     expect((await call(M, "DELETE", "/job-a")).status).toBe(200);
     expect(jobs()[0]!["status"]).toBe("cancelled");
+  });
+});
+
+describe("a run listing jobs (GET / and /runs)", () => {
+  const agentJob = (id: string, orgId: string, agentSlug: string) => ({
+    id, userId: "agent", orgId, agentSlug, task: "t", context: null, type: "cron", status: "active",
+    cronExpression: "0 9 * * *", delayMs: null, targetChannelId: null, channelId: null, conversationId: null,
+  });
+  const run = (userId: string, orgId: string | undefined, agentSlug: string): Principal =>
+    ({ kind: "run", userId, ids: [userId], orgId, sessionId: `s-${userId}`, agentSlug });
+  const noOrgHeader = { "x-org-id": "" };
+  const ids = (res: { body: Record<string, any> }) => (res.body["data"] as Array<{ id: string }>).map((j) => j.id).sort();
+
+  beforeEach(() => {
+    state.tables["ScheduledJob"]!.push(agentJob("job-g1", ORG1, "helper"), agentJob("job-g2", ORG1, "global-bot"), agentJob("job-g3", ORG2, "helper"));
+    state.tables["ScheduledJobRun"] = [
+      { id: "r-1", scheduledJobId: "job-g1", createdAt: new Date(), scheduledJob: {} },
+      { id: "r-3", scheduledJobId: "job-g3", createdAt: new Date(), scheduledJob: {} },
+    ];
+  });
+
+  it("an agent's own run sees its own agent's jobs in its org, never another org's or agent's", async () => {
+    const r = run("agent", ORG1, "helper");
+    expect(ids(await call(r, "GET", "/", {}, noOrgHeader))).toEqual(["job-g1"]);
+    expect(ids(await call(r, "GET", "/?agentSlug=global-bot", {}, noOrgHeader))).toEqual([]);
+    expect(ids(await call(r, "GET", "/runs?agentSlug=helper", {}, noOrgHeader))).toEqual(["r-1"]);
+    expect(ids(await call(r, "GET", "/runs?agentSlug=global-bot", {}, noOrgHeader))).toEqual([]);
+  });
+
+  it("a run with no org lists nothing", async () => {
+    const r = run("agent", undefined, "helper");
+    expect(ids(await call(r, "GET", "/", {}, noOrgHeader))).toEqual([]);
+    expect(ids(await call(r, "GET", "/runs?agentSlug=helper", {}, noOrgHeader))).toEqual([]);
+  });
+
+  it("a person's run sees its person's jobs in its org", async () => {
+    expect(ids(await call(run("user-a", ORG1, "helper"), "GET", "/", {}, noOrgHeader))).toEqual(["job-a"]);
+  });
+});
+
+describe("a job's result (handleScheduledJobResult)", () => {
+  beforeEach(() => {
+    state.tables["AgentRun"] = [
+      { id: "ar-1", sessionId: "sess-job-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", scheduledJobId: "job-a", rootSessionId: "sess-job-a" },
+      { id: "ar-2", sessionId: "sess-chat-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", scheduledJobId: null, rootSessionId: "sess-chat-a" },
+      // A recovery retry's row, written before its dispatch with its root's binding copied.
+      { id: "ar-3", sessionId: "sess-retry", userId: "user-a", orgId: ORG1, agentSlug: "helper", scheduledJobId: "job-a", rootSessionId: "sess-job-a" },
+    ];
+  });
+
+  it("takes the run the scheduler started for this job, or a recovery retry of it", async () => {
+    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).status).toBe(200);
+    expect((await handleScheduledJobResult({ sid: "sess-retry", uid: "user-a" }, "job-a", {})).status).toBe(200);
+  });
+
+  it("delivers once per run: a repeat for a session already delivered is acked and does nothing", async () => {
+    state.tables["ScheduledJobRun"] = [{ id: "jr-1", scheduledJobId: "job-a", sessionId: "sess-job-a", status: "completed", completedAt: new Date() }];
+    const repeat = await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", { sessionId: "sess-job-a", status: "completed" });
+    expect(repeat.status).toBe(200);
+    expect(repeat.after).toBeUndefined();
+    // A run still waiting for its result is delivered.
+    state.tables["ScheduledJobRun"] = [{ id: "jr-1", scheduledJobId: "job-a", sessionId: "sess-job-a", status: "started", completedAt: null }];
+    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).after).toBeTypeOf("function");
+  });
+
+  it("refuses a session with no row: nothing ties it to the job", async () => {
+    expect((await handleScheduledJobResult({ sid: "sess-unbound", uid: "user-a" }, "job-a", {})).status).toBe(403);
+  });
+
+  it("refuses another run of the job's owner, and this job's run under another user", async () => {
+    expect((await handleScheduledJobResult({ sid: "sess-chat-a", uid: "user-a" }, "job-a", {})).status).toBe(403);
+    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-b" }, "job-a", {})).status).toBe(403);
   });
 });

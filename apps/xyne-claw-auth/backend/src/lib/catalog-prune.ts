@@ -5,10 +5,10 @@
  */
 import { prisma } from "../db.js";
 import { isOrgAdmin } from "../middleware/agent-acl.js";
-import { isPerson, type Principal } from "../acl/principal.js";
+import { isPersonInOrg, type Principal } from "../acl/principal.js";
 
 export async function mayPruneCatalog(p: Principal | undefined, serverType: string): Promise<boolean> {
-  if (!isPerson(p) || !p.orgId) return false;
+  if (!isPersonInOrg(p)) return false;
   const server = await prisma.mcpServer.findUnique({ where: { type: serverType }, select: { custom: { select: { orgId: true } } } });
   if (server?.custom?.orgId !== p.orgId) return false;
   return isOrgAdmin(p.userId, p.orgId);

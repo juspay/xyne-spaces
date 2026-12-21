@@ -27,7 +27,7 @@ import {
   DuplicateKnowledgeError,
 } from "../repositories/index.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, principalOf } from "../acl/principal.js";
+import { isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as chatProject from "../acl/policies/chat-project.js";
 
 import { createLogger } from "../logger.js";
@@ -169,7 +169,7 @@ interface ProjectCaller {
  */
 function requireProjectCaller(req: Request, res: Response): ProjectCaller | null {
   const p = principalOf(req);
-  if (!isPerson(p) || !p.orgId) {
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Organization context is required" });
     return null;
   }

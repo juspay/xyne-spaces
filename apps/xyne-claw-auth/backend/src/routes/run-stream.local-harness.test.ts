@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   /** Who requireAuth signs in as (acl/principal.ts). */
   principal: { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" } as { kind: "user"; userId: string; ids: string[]; orgId: string },
   /** Conversation owner rows (acl/policies/conversation.ts). */
-  conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string }>,
+  conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string; kind?: string }>,
   invocable: true,
   /** Ordered trace of the two events whose ORDER is the whole bug. */
   order: [] as string[],
@@ -61,7 +61,7 @@ vi.mock("../acl/policies/attachment.js", () => ({ own: vi.fn(async () => true) }
 // Each stream is bound to the run it starts (lib/callback-binding.ts): the harness result names it.
 vi.mock("../lib/callback-binding.js", () => ({
   bindRun: vi.fn(async () => undefined),
-  boundRun: vi.fn(async () => ({ sid: "harness-session", userId: "user-1", orgId: "org-1", conversationId: "conv-1", agentSlug: "assistant" })),
+  boundRun: vi.fn(async () => ({ sid: "harness-session", userId: "user-1", orgId: "org-1", conversationId: "chat-conv-1", agentSlug: "assistant" })),
 }));
 
 vi.mock("../middleware/agent-acl.js", () => ({
@@ -86,11 +86,15 @@ vi.mock("../db.js", () => ({
     chatAttachment: { create: vi.fn(async () => ({})), findMany: vi.fn(async () => []) },
     conversation: {
       createMany: vi.fn(async ({ data }: { data: Array<{ id: string; ownerUserId: string; orgId: string }> }) => {
-        for (const row of data) if (!state.conversations.some((c) => c.id === row.id)) state.conversations.push(row);
+        let count = 0;
+        for (const row of data) if (!state.conversations.some((c) => c.id === row.id)) (state.conversations.push(row), count++);
+        return { count };
       }),
-      // The policy's owner lookup: the row of that id, in that org, owned by one of the ids.
-      findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string; ownerUserId: { in: string[] } } }) =>
-        state.conversations.find((c) => c.id === where.id && c.orgId === where.orgId && where.ownerUserId.in.includes(c.ownerUserId)) ?? null),
+      // The policy's owner lookup (the row of that id, in that org, owned by one of the ids), or
+      // whether anyone holds the id at all.
+      findFirst: vi.fn(async ({ where }: { where: { id: string; orgId?: string; ownerUserId?: { in: string[] } } }) =>
+        state.conversations.find((c) => c.id === where.id && (!where.orgId || c.orgId === where.orgId) && (!where.ownerUserId || where.ownerUserId.in.includes(c.ownerUserId))) ?? null),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => state.conversations.find((c) => c.id === where.id) ?? null),
     },
   },
 }));
@@ -159,7 +163,7 @@ vi.mock("../lib/run-control.js", () => ({
 vi.mock("./lib/branching.js", () => ({
   branchPiConversationId: vi.fn((id: string) => id),
   piSessionStoreKey: vi.fn(() => "pi-key"),
-  resolvePiConversationIdForPath: vi.fn(() => "conv-1"),
+  resolvePiConversationIdForPath: vi.fn(() => "chat-conv-1"),
   cloneBranchSession: vi.fn(async () => ({ ok: true })),
 }));
 
@@ -265,7 +269,7 @@ const localFolder = {
   metadata: { path: "/Users/ann/code/app", branch: "feature/x" },
 };
 
-const runBody = { userId: "user-1", task: "do a thing", agentSlug: "assistant", conversationId: "conv-1" };
+const runBody = { userId: "user-1", task: "do a thing", agentSlug: "assistant", conversationId: "chat-conv-1" };
 
 describe("run/stream local harness", () => {
   beforeEach(() => {
@@ -280,7 +284,7 @@ describe("run/stream local harness", () => {
     state.runStarts = [];
     state.order = [];
     state.principal = { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" };
-    state.conversations = [{ id: "conv-1", ownerUserId: "user-1", orgId: "org-1" }];
+    state.conversations = [{ id: "chat-conv-1", ownerUserId: "user-1", orgId: "org-1" }];
     state.invocable = true;
     vi.stubGlobal("fetch", vi.fn(async (_input: unknown, init?: RequestInit) => {
       if (typeof init?.body === "string") state.fetchBodies.push(JSON.parse(init.body) as Record<string, unknown>);
@@ -495,7 +499,7 @@ describe("run/stream local harness", () => {
     await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
 
     expect(state.handoffs).toHaveLength(1);
-    expect(state.handoffs[0]).toMatchObject({ conversationId: "conv-1", agentSlug: "assistant", userId: "user-1" });
+    expect(state.handoffs[0]).toMatchObject({ conversationId: "chat-conv-1", agentSlug: "assistant", userId: "user-1" });
     const label = capture.frames.find((f) => f.event === "label");
     expect(label?.data["toolLabel"]).toBe("Wrapping up the previous reply first…");
   });
@@ -611,8 +615,8 @@ describe("run/stream access", () => {
     state.principal = { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" };
     // A's direct chat and A's Spaces thread (Spaces is unreachable here: "unknown").
     state.conversations = [
-      { id: "chat-a", ownerUserId: "user-1", orgId: "org-1" },
-      { id: "thread-a", ownerUserId: "user-1", orgId: "org-1" },
+      { id: "chat-a", ownerUserId: "user-1", orgId: "org-1", kind: "direct" },
+      { id: "cthreada00000000000000000", ownerUserId: "user-1", orgId: "org-1", kind: "thread" },
     ];
     state.invocable = true;
     vi.clearAllMocks();
@@ -635,7 +639,7 @@ describe("run/stream access", () => {
   });
 
   it("refuses another person's conversation, in the same org or another, and writes nothing", async () => {
-    for (const [principal, conversationId] of [[bob, "chat-a"], [carol, "chat-a"], [bob, "thread-a"], [carol, "thread-a"]] as const) {
+    for (const [principal, conversationId] of [[bob, "chat-a"], [carol, "chat-a"], [bob, "cthreada00000000000000000"], [carol, "cthreada00000000000000000"]] as const) {
       state.principal = principal;
       const out = await post({ userId: principal.userId, task: "hi", conversationId });
       expect(out.status).toBe(404);
