@@ -77,6 +77,8 @@ export const EXTRACTORS = [
   'isoDateTime',
   'httpEtag',
   'pageToken',
+  'gmailMessage',
+  'subjectHash',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -279,6 +281,69 @@ export interface ExtractorOutput {
   httpEtag: string | null;
   /** An opaque paging or sync token (letters, numerals, `- _ . ~ + / =`, at most 2048); null otherwise. */
   pageToken: string | null;
+  /**
+   * A desk mailbox's Gmail message (users.messages.get, format `full`, as JSON): what the backend may
+   * read of it, every value shaped (ids, addresses, dates, numbers) or a keyed hash, never its text. The
+   * subject, body, sender name and attachment names stay sealed (compose `gmailMessageText`). Null when
+   * it is not a Gmail message.
+   */
+  gmailMessage: GmailMessageFacts | null;
+  /**
+   * The keyed hash (`textHash`) of an email subject without its reply / forward prefixes: equal for a
+   * subject and its `Re:` / `Fwd:`, for matching an email to a ticket (Ticket.titleHash). Null when empty.
+   */
+  subjectHash: string | null;
+}
+
+/** fact `gmailMessage`: a Gmail message's shaped values (each null or left out when not shaped). */
+export interface GmailMessageFacts {
+  /** Gmail's message and thread ids (`externalId` shape). */
+  id: string | null;
+  threadId: string | null;
+  /** Label ids (INBOX, SENT, DRAFT, Label_12…), the id-shaped ones. */
+  labelIds: string[];
+  /** When Gmail received it, milliseconds since the epoch. */
+  internalDate: number | null;
+  /** The Date header as ISO 8601; null when it does not parse. */
+  date: string | null;
+  /** Message-ID, In-Reply-To and References (`messageRef` shape). */
+  rfcMessageId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  /** The From address (its display name stays sealed), and the To / Cc / Bcc / Reply-To addresses (`emailAddress` shape). */
+  from: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  replyTo: string[];
+  /** Whether it has a non-empty subject; its priority keywords; its keyed hash (fact `subjectHash`). */
+  hasSubject: boolean;
+  subjectPriority: SubjectPriority;
+  subjectHash: string | null;
+  /** Which body the desk stores: the HTML part, else the text part; null when it has neither. */
+  bodyFormat: 'html' | 'text' | null;
+  /** Google Meet links in the stored body (as fact `meetLinks`). */
+  meetLinks: string[];
+  /** The attachment-like parts, in order (compose `gmailMessageText` `attachmentName` takes the same index). */
+  attachments: GmailAttachmentFacts[];
+}
+
+/** One attachment of fact `gmailMessage`: never its name or bytes. */
+export interface GmailAttachmentFacts {
+  /** Its place in `attachments`. */
+  index: number;
+  partId: string | null;
+  /** For attachments.get (`pageToken` shape); null when the bytes are in the message (`inline`). */
+  attachmentId: string | null;
+  /** A small `cid:` image whose bytes are in the message itself. */
+  inline: boolean;
+  /** `type/subtype`, lowercase, at most 127; `application/octet-stream` when not shaped. */
+  mimeType: string;
+  size: number;
+  /** The Content-ID without angle brackets (`externalId` shape). */
+  contentId: string | null;
+  /** The file name's extension, lowercase letters and numerals, at most 10; null otherwise. */
+  extension: string | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -441,6 +506,42 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   isoDateTime: z.string().nullable().optional(),
   httpEtag: z.string().nullable().optional(),
   pageToken: z.string().nullable().optional(),
+  gmailMessage: z
+    .object({
+      id: z.string().nullable(),
+      threadId: z.string().nullable(),
+      labelIds: z.array(z.string()),
+      internalDate: z.number().nullable(),
+      date: z.string().nullable(),
+      rfcMessageId: z.string().nullable(),
+      inReplyTo: z.string().nullable(),
+      references: z.array(z.string()),
+      from: z.string().nullable(),
+      to: z.array(z.string()),
+      cc: z.array(z.string()),
+      bcc: z.array(z.string()),
+      replyTo: z.array(z.string()),
+      hasSubject: z.boolean(),
+      subjectPriority: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']),
+      subjectHash: z.string().nullable(),
+      bodyFormat: z.enum(['html', 'text']).nullable(),
+      meetLinks: z.array(z.string()),
+      attachments: z.array(
+        z.object({
+          index: z.number(),
+          partId: z.string().nullable(),
+          attachmentId: z.string().nullable(),
+          inline: z.boolean(),
+          mimeType: z.string(),
+          size: z.number(),
+          contentId: z.string().nullable(),
+          extension: z.string().nullable(),
+        }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  subjectHash: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

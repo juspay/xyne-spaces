@@ -5,6 +5,7 @@
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
+import { gmailMessageText, parseGmailMessage } from './utils/gmailMessage.js';
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from './utils/forwardedMessage.js';
@@ -162,6 +163,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('ticketMd: no ticket id');
     return md;
   },
+  gmailMessageText: ({ message, part, index }) => gmailMessageText(parseGmailMessage(message as unknown as string), part, index),
   jsonText: ({ json, key }) => {
     const texts = JSON.parse(json) as Record<string, unknown>;
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;

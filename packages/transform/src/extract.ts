@@ -17,7 +17,8 @@ import type { SlackAttachment, SlackBlock } from './utils/slack/blockKitTypes.js
 import { flowErrorsOf } from './utils/appFlowMessage.js';
 import { collectShortcodeNames } from './utils/customEmoji.js';
 import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
-import { imgCids, isXChatPlaceholder, subjectPriority, telephonyCallState } from './utils/deskEmail.js';
+import { imgCids, isXChatPlaceholder, stripReplyPrefix, subjectPriority, telephonyCallState } from './utils/deskEmail.js';
+import { gmailMessageBody, parseGmailMessage, senderAddress } from './utils/gmailMessage.js';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
 
@@ -116,6 +117,8 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   ticketTitleReply: g => extractTicketTitleReply(g.raw),
   resourceName: g => extractResourceName(g.raw),
   emailAddress: g => extractEmailAddress(g.raw),
+  gmailMessage: g => extractGmailMessage(g.raw),
+  subjectHash: g => extractSubjectHash(g.raw),
   hrefUrls: g => extractHrefUrls(g.raw),
   isoDateTime: g => extractIsoDateTime(g.raw),
   httpEtag: g => extractHttpEtag(g.raw),
@@ -682,6 +685,72 @@ export function extractHttpsUrl(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+// ─── desk Gmail ──────────────────────────────────────────────────────────────────────────────────
+
+/** fact `subjectHash`: the keyed hash of a subject without its reply / forward prefixes; null when empty. */
+export function extractSubjectHash(subject: string): string | null {
+  const stripped = stripReplyPrefix(subject);
+  return normalizeTextForHash(stripped) === '' ? null : textHash(stripped);
+}
+
+const MIME_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,62}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,62}$/;
+const FILE_EXTENSION = /^[a-z0-9]{1,10}$/;
+
+function shapedList(values: string[], shape: (raw: string) => string | null): string[] {
+  return [...new Set(values.map(shape).filter((value): value is string => value !== null))];
+}
+
+/**
+ * fact `gmailMessage`: a Gmail message's ids, addresses, dates, keyed subject hash and attachment
+ * list, each shaped (anything else null or left out). Null when the text is not a Gmail message.
+ */
+export function extractGmailMessage(json: string): ExtractorOutput['gmailMessage'] {
+  let parsed: ReturnType<typeof parseGmailMessage>;
+  try {
+    parsed = parseGmailMessage(json);
+  } catch {
+    return null;
+  }
+  const internalDate = parsed.internalDate !== null && /^\d{1,15}$/.test(parsed.internalDate) ? Number(parsed.internalDate) : null;
+  const dateMs = parsed.date ? Date.parse(parsed.date) : Number.NaN;
+  const from = senderAddress(parsed.from);
+  const subject = parsed.subject ?? '';
+  return {
+    id: parsed.id === null ? null : extractExternalId(parsed.id),
+    threadId: parsed.threadId === null ? null : extractExternalId(parsed.threadId),
+    labelIds: shapedList(parsed.labelIds, extractExternalId),
+    internalDate,
+    date: Number.isNaN(dateMs) ? null : new Date(dateMs).toISOString(),
+    rfcMessageId: parsed.rfcMessageId === null ? null : extractMessageRef(parsed.rfcMessageId),
+    inReplyTo: parsed.inReplyTo === null ? null : extractMessageRef(parsed.inReplyTo),
+    references: shapedList(parsed.references, extractMessageRef),
+    from: from === null ? null : extractEmailAddress(from),
+    to: shapedList(parsed.to, extractEmailAddress),
+    cc: shapedList(parsed.cc, extractEmailAddress),
+    bcc: shapedList(parsed.bcc, extractEmailAddress),
+    replyTo: shapedList(parsed.replyTo, extractEmailAddress),
+    hasSubject: subject.trim() !== '',
+    subjectPriority: subjectPriority(subject),
+    subjectHash: extractSubjectHash(subject),
+    bodyFormat: parsed.htmlBody ? 'html' : parsed.textBody ? 'text' : null,
+    meetLinks: extractLinks(gmailMessageBody(parsed)).meet,
+    attachments: parsed.attachments.map((attachment, index) => {
+      const mimeType = attachment.mimeType.trim().toLowerCase();
+      const extension = extractFileExtension(attachment.filename);
+      return {
+        index,
+        partId: attachment.partId === null ? null : extractExternalId(attachment.partId),
+        attachmentId: attachment.attachmentId === null ? null : extractPageToken(attachment.attachmentId),
+        inline: attachment.inlineData !== null,
+        mimeType: MIME_TYPE.test(mimeType) ? mimeType : 'application/octet-stream',
+        size: Number.isSafeInteger(attachment.size) && attachment.size >= 0 ? attachment.size : 0,
+        contentId: attachment.contentId === null ? null : extractExternalId(attachment.contentId),
+        extension: extension !== null && FILE_EXTENSION.test(extension) ? extension : null,
+      };
+    }),
+  };
 }
 
 // ── Model answers: facts read from an AI model's JSON reply ────────────────────────────────────

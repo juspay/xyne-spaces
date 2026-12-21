@@ -32,7 +32,7 @@ export {
 } from './utils/transcriptFormat.js';
 export { cleanNotificationText, extractCleanTextFromFlowJson, extractTextFromFlowJson, flowMessagePreviewText, flowMessageSearchText } from './utils/flowText.js';
 export { buildKeywordRegex, matchKeywordsForUsers } from './utils/keywordMatch.js';
-export { CALL_PROVIDER_IDS, type CallProviderId, hasExistingQuote, imgCids, isCallProviderSourceType, isXChatPlaceholder, SUBJECT_PREFIX_REGEX } from './utils/deskEmail.js';
+export { CALL_PROVIDER_IDS, type CallProviderId, cleanEmailBodyHtml, cleanEmailBodyText, hasExistingQuote, imgCids, isCallProviderSourceType, isXChatPlaceholder, sanitizeEmailBodyHtml, SUBJECT_PREFIX_REGEX } from './utils/deskEmail.js';
 export { extractPrNumbers, extractPrUrls, normalisePrUrl } from './utils/prRefs.js';
 export { applyCustomEmojis, collectShortcodeNames, type CustomEmojiRef } from './utils/customEmoji.js';
 export { buildMailMime, bytesToBase64, textToBase64, toBase64Url, type MailMimeAttachment, type MailMimeInput } from './utils/mailMime.js';

@@ -1,6 +1,7 @@
 // Desk email text (emails.subject / emails.body are sealed): the logic the backend ran on the
 // plaintext, now run here as facts (extract.ts) and compose templates (compose.ts).
 import type { SubjectPriority, TelephonyCallState } from '@xyne/spec';
+import DOMPurify from 'isomorphic-dompurify';
 
 /** Leading `Re:` / `Fwd:` / `Fw:` (repeated, any case), as emailService's SUBJECT_PREFIX_REGEX. */
 export const SUBJECT_PREFIX_REGEX = /^(\s*(re|fwd|fw)\s*:\s*)+/i;
@@ -217,4 +218,50 @@ export function deskEmailTagContext(input: {
 }): string {
   const sections = input.emails.map((e) => `${e.label}\nFrom: ${e.from}\nDate: ${e.date}\n\n${tagContextText(e.body)}`);
   return `Subject: ${input.subject}\n\n${sections.join('\n\n---\n\n')}`;
+}
+
+// ─── desk email bodies (moved from the backend's contentUtils, unchanged) ───────────────────────
+
+export function sanitizeEmailBodyHtml(html: string): string {
+  if (!html) return '';
+  return DOMPurify.sanitize(html);
+}
+
+export function cleanEmailBodyHtml(html: string): string {
+  if (!html?.trim()) return html;
+
+  const working = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+
+  return sanitizeEmailBodyHtml(working);
+}
+
+export function cleanEmailBodyText(text: string): string {
+  if (!text?.trim()) return text;
+
+  const lines = text.split('\n');
+  const cleanLines: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+
+    if (
+      (trimmed.startsWith('From:') &&
+        i + 1 < lines.length &&
+        lines[i + 1].trim().startsWith('Sent:')) ||
+      /\bFrom:.*\bSent:\s/i.test(trimmed)
+    ) {
+      break;
+    }
+
+    if (/^On .+ wrote:/.test(trimmed)) break;
+    if (/^-{5,}/.test(trimmed) || /^_{5,}/.test(trimmed)) break;
+    if (trimmed.startsWith('>')) break;
+
+    cleanLines.push(lines[i]);
+  }
+
+  return cleanLines.join('\n').trimEnd().replace(/\n+/g, '<br>');
 }
