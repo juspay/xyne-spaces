@@ -638,6 +638,11 @@ const CODE_BLOCK_COLLAPSE_THRESHOLD = 50;
 const CODE_BLOCK_PREVIEW_LINES = 20;
 const CODE_BLOCK_PREVIEW_MAX_HEIGHT = CODE_BLOCK_PREVIEW_LINES * 20 + 16;
 
+function UnfoldedFlowCard({ children }: { children: React.ReactNode }): React.ReactElement {
+  useReportExpandedToMessage(true);
+  return <>{children}</>;
+}
+
 function MessageCodeBlock({
   children,
   codeText,
@@ -1194,14 +1199,16 @@ const parseNode = (
             key={`${keyPrefix}-flow-${idx}-${flowJSON.screenId}`}
             className='mt-1 [&>.flow-ui-container]:gap-2'
           >
-            <FlowScreenManager
-              flow={flowJSON}
-              messageId={messageId ?? ''}
-              conversationId={conversationId ?? ''}
-              {...(slashCommandArtifactContext && {
-                messageContext: slashCommandArtifactContext,
-              })}
-            />
+            <UnfoldedFlowCard>
+              <FlowScreenManager
+                flow={flowJSON}
+                messageId={messageId ?? ''}
+                conversationId={conversationId ?? ''}
+                {...(slashCommandArtifactContext && {
+                  messageContext: slashCommandArtifactContext,
+                })}
+              />
+            </UnfoldedFlowCard>
           </div>
         );
       } catch (e) {
