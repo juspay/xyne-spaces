@@ -246,6 +246,8 @@ export const pauseState = z.object({
   recalc: z
     .array(z.object({ target: z.string(), expr: z.string(), dependsOn: z.array(z.string()), override: z.boolean().optional() }))
     .optional(),
+  /** What the step is for, with its `{{}}` filled in. */
+  purpose: z.string().optional(),
 });
 
 // ── Server-sent events (`event: <name>`, `data: <JSON>`, `: keepalive` comments between) ──
