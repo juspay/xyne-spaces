@@ -2,7 +2,7 @@
 // into src/components/ui/empty-state/drawings/. Edit drawings.mjs (what each object
 // is) or geometry.mjs (how every object is lit and shaded), never the output.
 //
-//   npm i --no-save --prefix scripts/empty-state-drawings paper   (once)
+//   npm i --no-save --prefix scripts/empty-state-drawings paper@0.17.0   (once)
 //   node scripts/empty-state-drawings/generate.mjs
 /* global console */
 import { execFileSync } from 'node:child_process';
@@ -130,6 +130,6 @@ files.push(indexPath);
 
 execFileSync(resolve(APP, 'node_modules/.bin/prettier'), ['--write', ...files], {
   cwd: APP,
-  stdio: 'ignore',
+  stdio: ['ignore', 'ignore', 'inherit'],
 });
 console.log(`wrote ${ORDER.length} drawings in ${files.length - 1} files`);

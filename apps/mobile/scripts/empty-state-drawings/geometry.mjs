@@ -97,11 +97,13 @@ const num = v => {
   const n = Math.round(v * 10) / 10;
   return (n < 0 ? '-' : '') + String(Math.abs(n)).replace(/^0\./, '.');
 };
-const pair = p =>
-  `${num(p.x)}${p.y < 0 || (Math.round(Math.abs(p.y) * 10) / 10 < 1 && p.y !== 0) ? '' : ' '}${num(p.y)}`.replace(
-    / -/g,
-    '-',
-  );
+/** A point as "x y": no separator only where y's own sign or point keeps the numbers apart. */
+const pair = p => {
+  const x = num(p.x),
+    y = num(p.y);
+  const apart = y.startsWith('-') || (y.startsWith('.') && x.includes('.'));
+  return x + (apart ? '' : ' ') + y;
+};
 /** A path as absolute M/L/C/Z with one decimal and no spare separators. */
 function compact(q) {
   let out = '';
