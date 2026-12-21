@@ -9,7 +9,6 @@ import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
 import { GoogleService } from '@/services/googleService';
-import { gmailGatewayAdapter } from '@/services/gmailGateway';
 import { ExternalSourcePlatform } from '../core/types';
 import { db } from '@/database/client';
 import { redisService } from '@/services/redisService';
@@ -164,15 +163,11 @@ export function getGoogleIntegrationRedirectUri(req: UrlRequest | null = null): 
   return `${getBackendUrl(req)}/api/integrations/google/auth/callback`;
 }
 
-export function createOAuth2Client(
-  redirectUri?: string,
-  adapter?: typeof gmailGatewayAdapter
-): InstanceType<typeof google.auth.OAuth2> {
+export function createOAuth2Client(redirectUri?: string): InstanceType<typeof google.auth.OAuth2> {
   return new google.auth.OAuth2({
     clientId: config.email.clientId,
     clientSecret: config.email.clientSecret,
     redirectUri: redirectUri || config.email.redirectUri || getGoogleIntegrationRedirectUri(),
-    transporterOptions: { adapter },
   });
 }
 
@@ -659,8 +654,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
 
     // Exchange code for tokens
     logger.info(`${TAG} Exchanging code for tokens`);
-    const isRecording = stateData.mode === 'recording-email' || stateData.mode === 'recording-doc';
-    const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(input), isRecording ? undefined : gmailGatewayAdapter);
+    const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(input));
     const { tokens } = await oauth2Client.getToken(code as string);
 
     if (!tokens.access_token || !tokens.refresh_token) {
