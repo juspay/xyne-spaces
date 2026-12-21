@@ -62,6 +62,8 @@ export type ThreadMessageRowProps = {
   previousConversation?: ConversationItem | undefined;
   /** This message is open in the composer for editing. */
   isEditing?: boolean | undefined;
+  /** Set on the thread's root message when the renderers draw it as a post (`threadRootPost`). */
+  threadRoot?: { replyCount: number } | undefined;
 };
 
 export type ChatRowRenderers = {
@@ -92,12 +94,13 @@ export type ChatRowRenderers = {
   dateRowHeight?: number | undefined;
   /** Fixed height of the replaced unread divider row. */
   unreadDividerHeight?: number | undefined;
-  /** Formats ChatThread's date rows and floating date; unset keeps `formatDateLabel`. */
-  formatThreadDate?: ((timestamp: number) => string) | undefined;
-  /** False drops the date row above the thread's root message (ChatThread); unset keeps it. */
-  showThreadRootDate?: boolean | undefined;
-  /** Replaces the "N replies" divider under the thread's root message (ChatThread). */
-  ReplyDivider?: ComponentType<{ replyCount: number }> | undefined;
+  /**
+   * The custom `ThreadMessageRow` draws the thread's root as a post with its
+   * reply count under it, and every message carries its day in its time
+   * (ChatThread). The thread then draws no reply divider, no date rows and no
+   * floating date.
+   */
+  threadRootPost?: boolean | undefined;
   /**
    * Replaces the per-row height estimate that seeds the list's item size
    * (ChatList). `previous` is the message row directly above, when there is one.

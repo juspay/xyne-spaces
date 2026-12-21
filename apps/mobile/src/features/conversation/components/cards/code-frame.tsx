@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
-import { memo, useMemo, useState, type ComponentProps, type ReactElement } from 'react';
+import { memo, useContext, useMemo, useState, type ComponentProps, type ReactElement } from 'react';
 import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
 import { useConversationComposer } from '@/src/features/chat/v2/components/conversation-composer';
@@ -8,6 +8,10 @@ import { MessageType } from '@xyne/shared';
 
 import { FONTS, TEXT_STYLE } from '@/src/design-system';
 import { ConversationComposerMarkdownBody } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-markdown-body';
+import {
+  TRAILING_MARK_BELOW_STYLE,
+  TrailingMarkContext,
+} from '@/src/features/chat/v2/components/conversation-composer/rich-inline-text';
 import { withAlpha } from '@/src/utils/color';
 import { Event, logger } from '@/src/utils/logger';
 import { showMessageToast } from '@/src/utils/toast';
@@ -15,6 +19,7 @@ import { showMessageToast } from '@/src/utils/toast';
 import {
   BODY_GUARD_LINE_HEIGHT,
   CODE_FADE_LOCATIONS,
+  CODE_FRAME_GAP_BELOW,
   CODE_FOLD_ROWS,
   CODE_FOLD_STYLE,
   CODE_FRAME_STYLE,
@@ -81,42 +86,63 @@ export function ConversationMarkdownBody(props: MarkdownBodyProps): ReactElement
     [bodyWidth, collapsedNumberOfLines, parts],
   );
 
+  // The list's trailing mark ("(edited)") follows the last part alone: on its
+  // words' last line when they are words, under a closing block, and not at
+  // all while the body is folded.
+  const trailing = useContext(TrailingMarkContext);
+
   if (parts.every(part => part.kind === 'prose')) {
     return <ConversationComposerMarkdownBody {...props} />;
   }
 
+  const lastPart = shown[shown.length - 1];
+  const markBelow = !collapsedNumberOfLines && lastPart?.kind !== 'prose' ? trailing : null;
+
   return (
     <View style={rest.containerStyle}>
-      {shown.map((part, index) => {
-        const previous = shown[index - 1];
-        // Words ending in a list carry the renderer's empty guard line; the gap is measured from the list.
-        const guard =
-          previous?.kind === 'prose' && runEndsWithGuardLine(previous.markdown)
-            ? BODY_GUARD_LINE_HEIGHT
-            : 0;
-        const marginTop = partGap(previous, part) - guard;
-        // Keyed by message, so a recycled row never keeps another message's unfolded block.
-        const key = `${item.conversationId}:${index}`;
-        if (part.kind === 'links') {
-          return (
-            <SmartLinkLine key={key} segments={part.segments} marginTop={marginTop} body={rest} />
+      <TrailingMarkContext.Provider value={null}>
+        {shown.map((part, index) => {
+          const previous = shown[index - 1];
+          // Words ending in a list carry the renderer's empty guard line; the gap is measured from the list.
+          const guard =
+            previous?.kind === 'prose' && runEndsWithGuardLine(previous.markdown)
+              ? BODY_GUARD_LINE_HEIGHT
+              : 0;
+          const marginTop = partGap(previous, part) - guard;
+          // Keyed by message, so a recycled row never keeps another message's unfolded block.
+          const key = `${item.conversationId}:${index}`;
+          if (part.kind === 'links') {
+            return (
+              <SmartLinkLine key={key} segments={part.segments} marginTop={marginTop} body={rest} />
+            );
+          }
+          return part.kind === 'code' ? (
+            <CodeFrame key={key} code={part.code} language={part.language} marginTop={marginTop} />
+          ) : (
+            <View key={key} style={{ marginTop }}>
+              <TrailingMarkContext.Provider
+                value={part === lastPart && !collapsedNumberOfLines ? trailing : null}
+              >
+                <ConversationComposerMarkdownBody
+                  {...rest}
+                  markdown={part.markdown}
+                  {...(part.lines ? { collapsedNumberOfLines: part.lines } : {})}
+                />
+              </TrailingMarkContext.Provider>
+            </View>
           );
-        }
-        return part.kind === 'code' ? (
-          <CodeFrame key={key} code={part.code} language={part.language} marginTop={marginTop} />
-        ) : (
-          <View key={key} style={{ marginTop }}>
-            <ConversationComposerMarkdownBody
-              {...rest}
-              markdown={part.markdown}
-              {...(part.lines ? { collapsedNumberOfLines: part.lines } : {})}
-            />
-          </View>
-        );
-      })}
+        })}
+      </TrailingMarkContext.Provider>
+      {markBelow ? <View style={MARK_BELOW_BLOCK_STYLE}>{markBelow}</View> : null}
     </View>
   );
 }
+
+/** A closing block's trailing mark sits under it, at the right. */
+const MARK_BELOW_BLOCK_STYLE = {
+  ...TRAILING_MARK_BELOW_STYLE,
+  marginTop: CODE_FRAME_GAP_BELOW,
+} as const;
 
 const CodeFrame = memo(function CodeFrame({
   code,

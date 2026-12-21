@@ -83,6 +83,7 @@ const Content = memo((props: ContentProps): ReactElement | null => {
     rootTextUser,
     tableBorderColor,
     tableHeaderBg,
+    bodyFonts,
   } = useChatRenderTokens();
   const [expandedConversationId, setExpandedConversationId] = useState<string | null>(null);
 
@@ -166,6 +167,7 @@ const Content = memo((props: ContentProps): ReactElement | null => {
         variant: contentVariant,
         ...(lineHeight !== undefined ? { lineHeight } : {}),
         ...(codeBlockStyle ? { codeBlock: codeBlockStyle } : {}),
+        fonts: bodyFonts,
       }),
     [
       resolvedForeground,
@@ -178,6 +180,7 @@ const Content = memo((props: ContentProps): ReactElement | null => {
       contentVariant,
       lineHeight,
       codeBlockStyle,
+      bodyFonts,
     ],
   );
 
