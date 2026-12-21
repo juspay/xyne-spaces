@@ -2603,6 +2603,7 @@ export const mutatorContracts = {
       reassignOnUnavailable: z.boolean().optional(),
       maxWorkload: z.number().int().positive().nullable().optional(),
       capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
+      easeInNewMembers: z.boolean().optional(),
       userResponsibilityUpdates: z
         .record(z.string(), z.nativeEnum(UserResponsibility))
         .optional(),
