@@ -846,6 +846,7 @@ class MultiUserTranscriber:
             # Sessions are created on unmute, destroyed on mute
             self.ctx.room.on("track_muted", self._on_track_muted)
             self.ctx.room.on("track_unmuted", self._on_track_unmuted)
+            self.ctx.room.on("e2ee_state_changed", self._on_e2ee_state_changed)
             
             logger.info(f"transcriber_started | mode=mute_lifecycle, pool_size={self._session_pool.qsize()}")
         except Exception as e:
@@ -891,6 +892,7 @@ class MultiUserTranscriber:
             self.ctx.room.off("participant_disconnected", self._on_participant_disconnected)
             self.ctx.room.off("track_muted", self._on_track_muted)
             self.ctx.room.off("track_unmuted", self._on_track_unmuted)
+            self.ctx.room.off("e2ee_state_changed", self._on_e2ee_state_changed)
             logger.info("room_event_handlers_unregistered")
         except Exception as e:
             logger.warning(f"room_event_handlers_unregister_error | error={e}")
@@ -905,6 +907,13 @@ class MultiUserTranscriber:
         except asyncio.CancelledError:
             pass
     
+    def _on_e2ee_state_changed(self, participant, state):
+        """Log whether a participant's audio can be decrypted: when it can't, all we hear is silence."""
+        identity = participant.identity if participant else None
+        name = rtc.EncryptionState.Name(state)
+        failed = state in (rtc.EncryptionState.DECRYPTION_FAILED, rtc.EncryptionState.MISSING_KEY)
+        (logger.warning if failed else logger.info)(f"e2ee_state | participant_id={identity}, state={name}")
+
     def _on_track_subscribed(
         self,
         track: rtc.Track,
@@ -933,17 +942,15 @@ class MultiUserTranscriber:
                 )
             return
 
-        participant_name = participant.name or participant.identity
         logger.info(
             f"track_subscribed | participant_id={participant.identity}, "
-            f"participant_name={participant_name}, track_sid={track.sid}, "
+            f"track_sid={track.sid}, "
             f"publication_muted={publication.muted}, pool_available={self._session_pool.qsize()}"
         )
         
         if publication.muted:
             logger.info(
-                f"track_subscribed_muted_no_session | participant_id={participant.identity}, "
-                f"participant_name={participant_name}"
+                f"track_subscribed_muted_no_session | participant_id={participant.identity}"
             )
         else:
             self._create_participant_session(participant)
@@ -976,16 +983,14 @@ class MultiUserTranscriber:
         if has_other_audio:
             return
         
-        participant_name = participant.name or participant.identity
-        logger.info(f"track_unsubscribed | participant_id={participant.identity}, participant_name={participant_name}")
+        logger.info(f"track_unsubscribed | participant_id={participant.identity}")
         self._destroy_participant_session(participant)
         if self._identifier is not None:
             self._identifier.cancel_participant(participant.identity)
     
     def _on_participant_disconnected(self, participant: rtc.RemoteParticipant):
         """Handle participant disconnection - final cleanup."""
-        participant_name = participant.name or participant.identity
-        logger.info(f"participant_disconnected | participant_id={participant.identity}, participant_name={participant_name}")
+        logger.info(f"participant_disconnected | participant_id={participant.identity}")
         self._destroy_participant_session(participant)
         if self._identifier is not None:
             self._identifier.cancel_participant(participant.identity)
@@ -1001,10 +1006,9 @@ class MultiUserTranscriber:
             if publication.kind != rtc.TrackKind.KIND_AUDIO or publication.source != rtc.TrackSource.SOURCE_MICROPHONE:
                 return
             
-            participant_name = participant.name or participant.identity
             logger.info(
                 f"track_muted_destroying_session | participant_id={participant.identity}, "
-                f"participant_name={participant_name}, publication_sid={publication.sid}"
+                f"publication_sid={publication.sid}"
             )
             self._destroy_participant_session(participant)
         except Exception as e:
@@ -1021,10 +1025,9 @@ class MultiUserTranscriber:
             if publication.kind != rtc.TrackKind.KIND_AUDIO or publication.source != rtc.TrackSource.SOURCE_MICROPHONE:
                 return
             
-            participant_name = participant.name or participant.identity
             logger.info(
                 f"track_unmuted_creating_session | participant_id={participant.identity}, "
-                f"participant_name={participant_name}, publication_sid={publication.sid}, "
+                f"publication_sid={publication.sid}, "
                 f"pool_available={self._session_pool.qsize()}"
             )
             self._create_participant_session(participant)
@@ -1088,6 +1091,17 @@ class MultiUserTranscriber:
                         text=ev.transcript,
                         language=ev.language,
                     )
+
+        # Once per session: audible speech arrived. Without it, the audio was silent (or not decrypted);
+        # with it but no transcription_generated, the STT is what failed.
+        speech_logged = False
+
+        @session.on("user_state_changed")
+        def _on_user_state(ev):
+            nonlocal speech_logged
+            if ev.new_state == "speaking" and not speech_logged:
+                speech_logged = True
+                logger.info(f"speech_detected | participant_id={participant.identity}")
 
         # Start session with participant-specific options
         try:
@@ -1401,12 +1415,11 @@ class MultiUserTranscriber:
             logger.debug(f"session_already_exists_or_pending | participant_id={participant.identity}")
             return
         
-        participant_name = participant.name or participant.identity
         self._pending_sessions.add(participant.identity)
         
         logger.info(
             f"session_creating | participant_id={participant.identity}, "
-            f"participant_name={participant_name}, pool_available={self._session_pool.qsize()}"
+            f"pool_available={self._session_pool.qsize()}"
         )
         
         task = asyncio.create_task(self._start_session(participant))
@@ -1428,14 +1441,13 @@ class MultiUserTranscriber:
                 
                 if is_still_unmuted:
                     logger.info(
-                        f"participant_session_started | participant_id={participant.identity}, "
-                        f"participant_name={participant_name}"
+                        f"participant_session_started | participant_id={participant.identity}"
                     )
                 else:
                     # Muted during creation — destroy immediately
                     logger.info(
                         f"session_created_but_now_muted | participant_id={participant.identity}, "
-                        f"participant_name={participant_name}, closing_immediately=True"
+                        f"closing_immediately=True"
                     )
                     self._destroy_participant_session(participant)
             except Exception as e:
@@ -1458,8 +1470,7 @@ class MultiUserTranscriber:
         if session is None:
             return
         
-        participant_name = participant.name or participant.identity
-        logger.info(f"session_destroying | participant_id={participant.identity}, participant_name={participant_name}")
+        logger.info(f"session_destroying | participant_id={participant.identity}")
         
         task = asyncio.create_task(self._close_session(session, participant.identity))
         self._tasks.add(task)
