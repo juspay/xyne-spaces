@@ -248,6 +248,25 @@ export const RATE_LIMITS = {
   sdkWrite: { max: 60, windowSec: 60, by: 'user', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
   transitRegister: { max: 30, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
   transitVerify: { max: 20, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
+  // DLP. A reveal shows a customer's hidden PII value, so a burst is worth stopping and worth
+  // recording: the controller's onRateLimitBlocked hook writes one DENIED / rate_limited row per token.
+  dlpReveal: {
+    max: 30,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { error: 'Too many reveal requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
+  },
+  // Each call can run a DLP detection per value and answers "is this text PII": bounded like a reveal, with room for typing.
+  formFieldFingerprint: {
+    max: 60,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
+  },
 } as const satisfies Record<string, RateLimitRow>;
 
 export type RateLimitName = keyof typeof RATE_LIMITS;
@@ -375,6 +394,13 @@ export const rateLimitRefusal = (req: Request, res: Response, next: NextFunction
 
 const steps = new Map<RateLimitName, RequestHandler>();
 
+const blockedHooks = new Map<RateLimitName, (req: Request) => Promise<void>>();
+
+/** Runs `hook` each time the named limit refuses a request (the answer does not wait for it). One hook per limit. */
+export function onRateLimitBlocked(name: RateLimitName, hook: (req: Request) => Promise<void>): void {
+  blockedHooks.set(name, hook);
+}
+
 /** The limiter for a row, built once: routes that share a name share the count. */
 export function rateLimitStep(name: RateLimitName): RequestHandler {
   const cached = steps.get(name);
@@ -405,8 +431,10 @@ export function rateLimitStep(name: RateLimitName): RequestHandler {
           blocked: enforced,
         });
       }
-      if (enforced) rateLimitRefusal(req, res, next, options);
-      else next();
+      if (enforced) {
+        void blockedHooks.get(name)?.(req).catch(() => undefined);
+        rateLimitRefusal(req, res, next, options);
+      } else next();
     },
   });
   steps.set(name, limiter);

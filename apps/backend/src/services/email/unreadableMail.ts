@@ -6,6 +6,10 @@
  * - Microsoft Graph: JSON; each sealed field is a box built by `mailText`, sent as a whole value
  *   through `sendExternal` (`microsoft-graph`).
  * Mail with no sealed part is built here with the same builder and sent as before.
+ *
+ * DLP tokens never go out in a mail: both builders turn them into placeholders, or, inside a
+ * reply to the customer (withCustomerReplyDlp), into their real values. Plain text is rewritten
+ * here; sealed parts by the compose call, before the message is encoded.
  */
 import { randomBytes, randomUUID } from 'crypto';
 import { buildMailMime, toBase64Url } from '@xyne/transform';
@@ -16,6 +20,7 @@ import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import { currentMailEgress, mailEgressValue } from '@/services/dlp/egress';
 
 export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem' | 'stripReplyPrefix';
 
@@ -151,6 +156,15 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
   const attachments = message.attachments ?? [];
 
   if (!hasUnreadablePart(message)) {
+    const texts = await mailEgressValue(
+      {
+        subject: plainMailText(message.subject) ?? '',
+        html: plainMailText(message.html) ?? '',
+        ...(message.text !== undefined && { text: plainMailText(message.text) ?? '' }),
+      },
+      workspaceId,
+      'gmail',
+    );
     const raw = buildMailMime({
       from: message.from,
       to: message.to,
@@ -158,9 +172,7 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
       ...(message.replyTo && { replyTo: message.replyTo }),
       ...(message.inReplyTo && { inReplyTo: message.inReplyTo }),
       ...(message.references && { references: message.references }),
-      subject: plainMailText(message.subject) ?? '',
-      html: plainMailText(message.html) ?? '',
-      ...(message.text !== undefined && { text: plainMailText(message.text) ?? '' }),
+      ...texts,
       attachments: attachments.map((a) => ({
         name: plainMailText(a.name) ?? '',
         contentType: a.contentType,
@@ -198,7 +210,7 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
     })),
     ...random,
   };
-  const result = await composeSafe({ template: mailMimeTemplate, inputs }, { workspaceId });
+  const result = await composeSafe({ template: mailMimeTemplate, inputs }, { workspaceId, egress: currentMailEgress() });
   if (result.unchanged) throw new Error('mailMime compose returned no message');
   return result.value;
 }
@@ -256,12 +268,15 @@ export async function graphMailField(
   workspaceId: string | undefined,
   encoding: 'text' | 'base64' = 'text',
 ): Promise<string | UnreadableString> {
-  const plain = plainMailText(text);
-  if (plain !== null) return encoding === 'base64' ? Buffer.from(plain, 'utf8').toString('base64') : plain;
+  const held = plainMailText(text);
+  if (held !== null) {
+    const plain = await mailEgressValue(held, workspaceId, 'graph');
+    return encoding === 'base64' ? Buffer.from(plain, 'utf8').toString('base64') : plain;
+  }
   if (!workspaceId) throw new Error('A mail with protected text needs its workspace');
   const result = await composeSafe(
     { template: mailTextTemplate, inputs: { parts: mailTextParts(text), encoding } },
-    { workspaceId },
+    { workspaceId, egress: currentMailEgress() },
   );
   if (result.unchanged) throw new Error('mailText compose returned no value');
   return result.value;

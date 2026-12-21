@@ -49,6 +49,7 @@ const MODEL_TO_TABLE: Record<string, string> = {
   UserExpertiseMapping: 'user_expertise_mappings',
   EmailChannelPreference: 'email_channel_preferences',
   ClassificationMapping: 'classification_mappings',
+  PiiRevealGrant: 'pii_reveal_grants',
 };
 
 const AUDITED_PRISMA_OPERATIONS = new Set([

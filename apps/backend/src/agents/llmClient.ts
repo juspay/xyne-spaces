@@ -5,6 +5,7 @@ import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { logger } from '@/utils/logger';
+import { stripDlpInValue } from '@xyne/transform/utils/dlpTokens';
 
 // ─── LLMClient: one LiteLLM /chat/completions call ──────────────────────────────
 // Takes the removed framework client's constructor and `generate` request, so the agents written
@@ -108,7 +109,10 @@ export class LLMClient {
 
   private async post(request: LLMGenerateRequest, model: string, stream: boolean): Promise<Response> {
     const { apiKey, baseUrl, timeout, retries } = this.config.provider.config;
-    const messages = request.systemPrompt ? [{ role: 'system' as const, content: request.systemPrompt }, ...request.messages] : request.messages;
+    // An AI call never carries a DLP token or a hidden value: every token goes out as its placeholder.
+    const messages = stripDlpInValue(
+      request.systemPrompt ? [{ role: 'system' as const, content: request.systemPrompt }, ...request.messages] : request.messages,
+    );
     const { maxTokens, topP } = request.parameters ?? {};
     const temperature = this.config.temperature ?? request.parameters?.temperature;
     // OpenAI 400s on unrecognised body params; only GLM takes `chat_template_kwargs`.

@@ -1,4 +1,4 @@
-import { sameFormEntityValue, type FormEntityValueRead } from '@xyne/shared';
+import { sameFormEntityValue, textHashOfFingerprintFilterValue, type FormEntityValueRead } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { setTextHashKey, textHash } from '@xyne/transform';
 import { config as appConfig } from '@/config/env';
@@ -14,6 +14,9 @@ export function initTextHashKey(): void {
 
 /** textHash for a STRING custom-field value: hex HMAC-SHA256 of the lowercased, trimmed text. */
 export const formEntityValueTextHash = textHash;
+
+/** textHash a text filter value stands for: a fingerprint value (`fp` + 64 hex) names it, typed text is hashed. */
+export const filterTextHash = (value: string): string => textHashOfFingerprintFilterValue(value) ?? textHash(value);
 
 /** What a stored value is compared by: sealed text by its hash, anything else by its value. */
 export const comparableFormValue = (stored: {

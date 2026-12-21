@@ -3402,6 +3402,28 @@ export const brainInboxItemTable = table("brain_inbox")
   })
   .primaryKey("id");
 
+export const dlpFieldStateTable = table("dlp_field_state")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    entityType: string(),
+    entityId: string(),
+    column: string(),
+    status: string(),
+    mode: string().optional(),
+    contentHash: string().optional(),
+    hasTokens: boolean(),
+    found: json().optional(),
+    tokenCount: number(),
+    attempts: number(),
+    lastError: string().optional(),
+    nextRetryAt: number().optional(),
+    scannedAt: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
 export const brainPageTable = table("brain_pages")
   .columns({
     id: string(),
@@ -3437,6 +3459,48 @@ export const brainPageTable = table("brain_pages")
     lastDate: string().optional(),
     createdAt: number(),
     updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const piiRevealGrantTable = table("pii_reveal_grants")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    subjectType: string(),
+    userId: string().optional(),
+    userGroupId: string().optional(),
+    scopeType: string(),
+    scopeId: string(),
+    channelId: string().optional(),
+    piiType: string(),
+    source: string(),
+    createdBy: string(),
+    createdAt: number(),
+    revokedAt: number().optional(),
+    revokedBy: string().optional(),
+    revokeReason: string().optional(),
+  })
+  .primaryKey("id");
+
+export const piiRevealAuditTable = table("pii_reveal_audit")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    actorUserId: string(),
+    entityType: string(),
+    entityId: string(),
+    tokenId: string(),
+    piiType: string().optional(),
+    originScopeType: string().optional(),
+    originScopeId: string().optional(),
+    decision: string(),
+    basis: string().optional(),
+    grantId: string().optional(),
+    denyReason: string().optional(),
+    detail: json().optional(),
+    ip: string().optional(),
+    userAgent: string().optional(),
+    createdAt: number(),
   })
   .primaryKey("id");
 
@@ -5842,6 +5906,9 @@ export const schema = createSchema(
       clawUserBindingTable,
       brainInboxItemTable,
       brainPageTable,
+      dlpFieldStateTable,
+      piiRevealGrantTable,
+      piiRevealAuditTable,
     ],
     relationships: [
       agentTableRelationships,
@@ -6176,3 +6243,6 @@ export type AgentProactivityXorQuestion = Row<typeof schema.tables.agent_proacti
 export type ClawUserBinding = Row<typeof schema.tables.claw_user_bindings>;
 export type BrainInboxItem = Row<typeof schema.tables.brain_inbox>;
 export type BrainPage = Row<typeof schema.tables.brain_pages>;
+export type DlpFieldState = Row<typeof schema.tables.dlp_field_state>;
+export type PiiRevealGrant = Row<typeof schema.tables.pii_reveal_grants>;
+export type PiiRevealAudit = Row<typeof schema.tables.pii_reveal_audit>;

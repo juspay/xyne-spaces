@@ -126,6 +126,17 @@ export { listMerchants } from '@/api/merchants/merchants.controller';
 export { transitConfig, transitRegister, transitRegisterResend, transitRegisterVerify, transitServerKeys } from '@/api/transit/transit.controller';
 export { draftAttachmentController } from '@/controllers/draftAttachmentController';
 export { AuditLogController } from '@/controllers/auditLogController';
+export {
+  dlpCreateGrant,
+  dlpListAudit,
+  dlpListConversationShare,
+  dlpListGrants,
+  dlpRevealTokens,
+  dlpRevokeGrant,
+  dlpShareConversation,
+  dlpStatus,
+  dlpUnshareConversation,
+} from '@/api/dlp/dlp.controller';
 export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';
 export { callLobbyController } from '@/controllers/callLobbyController';
 export { ClearqueueManagementController } from '@/controllers/clearqueueManagementController';
@@ -258,13 +269,14 @@ export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-w
 // Disabled: join requests.
 // export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
-export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
+export { fingerprintFormFieldValues, listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
 export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentShareCollections, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
+export { dlpBackfillRun, dlpBackfillStatus } from '@/api/admin/dlp-backfill.controller';
 export { activateWorkflow, approveWorkflow, createTriggerDraft, createWorkflow, createWorkflowFolder, deactivateWorkflow, deleteTriggerDraft, deleteWorkflow, deleteWorkflowFolder, deleteWorkflowTemplate, getWorkflow, getWorkflowFolder, listMyTriggerDrafts, listPendingWorkflows, listTriggerDrafts, listWorkflowFolders, listWorkflowTemplates, listWorkflows, moveWorkflowsBatch, rejectWorkflow, runTriggerDraft, saveWorkflowTemplate, triggerWorkflowManually, updateTriggerDraft, updateWorkflow, updateWorkflowFolder, useWorkflowTemplate, validateWorkflow, workflowCapabilities, workflowCounts, workflowLastRuns } from '@/api/workflows-v2/workflows.controller';
 export { auditTrail as workflowsV2AuditTrail, cancelExecution as workflowsV2CancelExecution, converse as workflowsV2Converse, downloadAttachment as workflowsV2DownloadAttachment, endConversation as workflowsV2EndConversation, executionStepEvents as workflowsV2ExecutionStepEvents, executionStream as workflowsV2ExecutionStream, getConversation as workflowsV2GetConversation, getExecution as workflowsV2GetExecution, listExecutions as workflowsV2ListExecutions, pendingApprovals as workflowsV2PendingApprovals, pendingApprovalsCount as workflowsV2PendingApprovalsCount, pendingApprovalsFacets as workflowsV2PendingApprovalsFacets, rerunExecution as workflowsV2RerunExecution, resumeExecution as workflowsV2ResumeExecution, uploadFiles as workflowsV2UploadFiles, workflowEvents as workflowsV2WorkflowEvents } from '@/api/workflows-v2/executions.controller';
 export { workflowsAnalyticsSummary, workflowsAnalyticsApprovals, workflowsAnalyticsTopErrors, workflowsAnalyticsConversations, workflowsSchemaCredentials, workflowsSchemaTriggers, workflowsSchemaSteps, workflowsSchemaTrigger, workflowsSchemaStep, workflowsSchemaFieldOptions, workflowsSchemaOperators, workflowsSchemaAvailableContext, workflowsCredentialsList, workflowsCredentialsCreate, workflowsCredentialsReplace, workflowsCredentialsRevoke, workflowsCredentialsUpdateAccess, workflowsBackfillCredentials, workflowsBackfillRuns, workflowsBackfillOwners } from '@/api/workflows-v2/settings.controller';
