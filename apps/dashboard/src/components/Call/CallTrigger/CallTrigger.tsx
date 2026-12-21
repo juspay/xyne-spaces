@@ -10,6 +10,7 @@ import { CallConfirmationModal } from '../CallConfirmationModal';
 import { useCallConfirmation } from '../../../hooks/useCallConfirmation';
 import { useShortcutById } from '../../../shortcuts';
 import { usePlatform } from '../../../hooks/usePlatform';
+import { Button } from '@/components/ui/Button';
 
 interface CallTriggerProps {
   channelId: string;
@@ -89,6 +90,7 @@ export const CallTrigger: React.FC<CallTriggerProps> = ({
 
   const { isMobile } = usePlatform();
   const usesCustomTriggerStyle = Boolean(className?.trim());
+  const isActiveCallByOthers = hasActiveCallInChannel && !isUserInCurrentChannelCall && !isMobile;
 
   // Check if user is alone in the channel
   const isAlone = participantCount === 1;
@@ -127,7 +129,15 @@ export const CallTrigger: React.FC<CallTriggerProps> = ({
         }
         side='left'
       >
-        <button
+        <Button
+          variant={
+            isActiveCallByOthers
+              ? 'default'
+              : isMobile || usesCustomTriggerStyle
+                ? 'outline'
+                : 'ghost'
+          }
+          size='iconSm'
           onClick={handleButtonClick}
           disabled={isAlone || isNotMember}
           aria-label={tooltipContent}
@@ -145,29 +155,18 @@ export const CallTrigger: React.FC<CallTriggerProps> = ({
             participantCount,
           })}
           className={cn(
-            'flex items-center justify-center transition-colors',
             // Desktop default: matches the other header action buttons (28px ghost)
-            !isMobile &&
-              !usesCustomTriggerStyle &&
-              'h-7 w-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground',
+            !isMobile && !usesCustomTriggerStyle && 'size-7',
             // Desktop custom trigger: keep the bordered pill
-            !isMobile &&
-              usesCustomTriggerStyle &&
-              'h-full w-full p-2 border border-border rounded-lg bg-background hover:bg-muted',
+            !isMobile && usesCustomTriggerStyle && 'h-full w-full p-2',
             // Mobile: floating rounded button
-            isMobile && 'h-full p-2 border',
-            isMobile &&
-              (usesCustomTriggerStyle
-                ? 'w-full rounded-full'
-                : 'p-3 rounded-full border-border bg-background shadow-xs hover:bg-accent'),
+            isMobile && 'size-auto h-full rounded-full',
+            isMobile && (usesCustomTriggerStyle ? 'w-full p-2' : 'p-3'),
             // Active call in channel (started by someone else): green filled
-            hasActiveCallInChannel &&
-              !isUserInCurrentChannelCall &&
-              !isMobile &&
-              // hover:text-background pins the glyph against the default
-              // branch's hover:text-foreground (twMerge: last one wins).
-              'bg-status-success text-background hover:text-background hover:opacity-90 border border-status-success',
-            isAlone || isNotMember ? 'opacity-50 cursor-not-allowed' : '',
+            isActiveCallByOthers &&
+              'border-status-success bg-status-success text-background hover:bg-status-success hover:text-background hover:opacity-90',
+            // A disabled trigger keeps pointer events so its tooltip still shows why it is disabled.
+            'disabled:pointer-events-auto disabled:cursor-not-allowed',
             className,
           )}
         >
@@ -182,7 +181,7 @@ export const CallTrigger: React.FC<CallTriggerProps> = ({
           ) : (
             <PhoneDefault size={16} className={cn(isMobile && 'h-6! w-6!')} />
           )}
-        </button>
+        </Button>
       </Tooltip>
 
       <CallConfirmationModal

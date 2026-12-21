@@ -9,6 +9,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue';
 import { TICKET_PICKER_FILTERS, useVespaMatchIds } from '../../../hooks/useVespaMatchIds';
 import { queries } from '../../../zero/queries';
+import { Button } from '@/components/ui/Button';
 
 export interface RecordingTicketLinkProps {
   /** The single ticket this recording points at; null/undefined when unlinked. */
@@ -131,17 +132,19 @@ export function RecordingTicketLink({
           {/* Unlinking is a recording action, not a ticket one — an editor may
               detach a ticket they cannot open (PRD §11.2). */}
           {canEdit && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => onChange(null)}
               disabled={isUpdating}
-              className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='shrink-0 size-5'
               aria-label='Unlink ticket'
               data-track-category='RecordingDetailV2'
               data-track-name='unlink_ticket'
             >
               <X className='size-3' aria-hidden='true' />
-            </button>
+            </Button>
           )}
         </span>
       );
@@ -173,17 +176,19 @@ export function RecordingTicketLink({
           )}
         </Tooltip>
         {canEdit && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => onChange(null)}
             disabled={isUpdating}
-            className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+            className='shrink-0 size-5'
             aria-label={`Unlink ticket ${label}`}
             data-track-category='RecordingDetailV2'
             data-track-name='unlink_ticket'
           >
             <X className='size-3' aria-hidden='true' />
-          </button>
+          </Button>
         )}
       </span>
     );

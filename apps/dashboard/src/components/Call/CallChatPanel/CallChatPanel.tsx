@@ -7,6 +7,7 @@ import { cn } from '../../../utils/classNames';
 
 import { useCallChat } from '../hooks/useCallChat';
 import type { ChatMessage } from '../hooks/useCallChat';
+import { Button } from '@/components/ui/Button';
 
 interface CallChatPanelProps {
   room: Room | null;
@@ -183,15 +184,17 @@ export function CallChatPanel({
       {/* Header */}
       <div className='flex items-center justify-between px-4 py-3 border-b border-border min-h-[52px]'>
         <h3 className='text-sm font-semibold text-foreground'>External Chat</h3>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           aria-label='Close external chat'
           onClick={onClose}
-          className='p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors'
+          className='size-6'
           data-track-category='CALLS'
           data-track-name='CLOSE_CALL_CHAT'
         >
-          <X size={18} />
-        </button>
+          <X className='size-4.5' size={18} />
+        </Button>
       </div>
       <div className='px-4 py-2 bg-muted/50 border-b border-border'>
         <p className='text-xs text-muted-foreground'>
@@ -242,22 +245,19 @@ export function CallChatPanel({
               target.style.height = `${Math.min(target.scrollHeight, 128)}px`;
             }}
           />
-          <button
+          <Button
+            variant={input.trim() && !isSending ? 'default' : 'secondary'}
+            size='iconSm'
             aria-label='Send message'
             onClick={() => void handleSend()}
             disabled={!input.trim() || isSending}
             data-ph-capture-attribute-track-id='send_call_chat_message'
             data-track-category='CALLS'
             data-track-name='SEND_CALL_CHAT_MESSAGE'
-            className={cn(
-              'p-2 rounded-lg transition-colors shrink-0',
-              input.trim() && !isSending
-                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : 'bg-muted text-muted-foreground cursor-not-allowed',
-            )}
+            className='shrink-0'
           >
             <Send size={16} />
-          </button>
+          </Button>
         </div>
       </div>
     </div>

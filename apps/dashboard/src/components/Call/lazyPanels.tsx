@@ -13,6 +13,7 @@ import {
 import { Loader2 } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { logger, Logger } from '../../utils/logger';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The call's on-demand panels and dialogs, loaded only when first needed.
@@ -183,15 +184,15 @@ export class PanelBoundary extends Component<PanelBoundaryProps, { failed: boole
       return (
         <div className='flex h-full w-full flex-col items-center justify-center gap-3 p-4 text-center'>
           <p className='text-sm text-muted-foreground'>Could not load this panel.</p>
-          <button
+          <Button
+            variant='outline'
             type='button'
             data-track-category='CALLS'
             data-track-name='CALL_PANEL_LOAD_RETRY'
             onClick={this.retry}
-            className='rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted'
           >
             Retry
-          </button>
+          </Button>
         </div>
       );
     }

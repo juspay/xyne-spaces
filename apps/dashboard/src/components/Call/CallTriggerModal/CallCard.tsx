@@ -23,6 +23,7 @@ import {
   getCallParticipantCount,
   getPreviewParticipantUserIds,
 } from '../../../routes/CallHistoryScreen/callHistoryItem.utils';
+import { Button } from '@/components/ui/Button';
 
 export interface CallCardProps {
   call: CallData;
@@ -166,7 +167,9 @@ export const CallCard: React.FC<CallCardProps> = ({
         <div className='flex-1 min-w-0'>
           <div className={cn('flex items-center gap-2', isMobileLiveCall ? 'justify-center' : '')}>
             {conversationId ? (
-              <button
+              <Button
+                variant='link'
+                size='inline'
                 type='button'
                 onClick={e => {
                   e.stopPropagation();
@@ -176,12 +179,12 @@ export const CallCard: React.FC<CallCardProps> = ({
                 data-track-category='CALLS'
                 data-track-name='OpenThreadFromCallCard'
                 className={cn(
-                  'text-sm font-semibold text-foreground text-left bg-transparent border-0 p-0 cursor-pointer hover:underline focus-visible:underline focus:outline-hidden',
+                  'justify-start font-semibold text-foreground text-left',
                   isMobileLiveCall ? 'text-md mb-1' : '',
                 )}
               >
                 {callTitle}
-              </button>
+              </Button>
             ) : (
               <div
                 className={cn(
@@ -229,8 +232,8 @@ export const CallCard: React.FC<CallCardProps> = ({
               {!isMobileLiveCall && callDuration && (
                 <div className='text-xs text-muted-foreground'>{callDuration}</div>
               )}
-              <button
-                className='p-0 h-auto hover:bg-transparent'
+              <Button
+                variant='ghost'
                 onClick={handleLeaveCall}
                 data-track-category='CALLS'
                 data-ph-capture-attribute-track-id='leave_call'
@@ -248,7 +251,7 @@ export const CallCard: React.FC<CallCardProps> = ({
                 >
                   Leave
                 </span>
-              </button>
+              </Button>
             </>
           ) : (
             <CallJoinButton

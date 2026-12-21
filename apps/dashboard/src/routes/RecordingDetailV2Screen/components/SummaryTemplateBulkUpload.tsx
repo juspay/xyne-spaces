@@ -249,17 +249,19 @@ export function SummaryTemplateBulkUpload({
                     </span>
                   )}
                 </span>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => handleRemove(row.line)}
                   disabled={creating}
-                  className='flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+                  className='flex items-center justify-center size-6'
                   aria-label={`Remove ${row.name || `line ${row.line}`}`}
                   data-track-category='SummaryTemplates'
                   data-track-name='RemoveBulkUploadRow'
                 >
                   <MultipleCrossCancelDefault className='size-3.5' />
-                </button>
+                </Button>
               </div>
             ))}
           </div>

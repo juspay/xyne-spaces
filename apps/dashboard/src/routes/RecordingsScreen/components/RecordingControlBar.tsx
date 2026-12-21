@@ -20,6 +20,7 @@ import { cn } from '../../../utils/classNames';
 import { Waveform } from '../../../utils/recordingWaveform';
 import { ShortcutTooltip } from '../../../components/ui/ShortcutTooltip';
 import type { RecordingVideoControls } from '../../../hooks/useRecordingStore';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Returns true when the dashboard is running inside a mobile browser or
@@ -160,10 +161,12 @@ export function RecordingControlBar({
         {/* Pause/Resume, camera, screen share and Stop buttons (visible when recording) */}
         {isRecording ? (
           <>
-            <button
+            <Button
+              variant='ghost'
+              size='lg'
               onClick={isPaused ? onResume : onPause}
               disabled={isStarting}
-              className='flex items-center justify-center w-10 h-10 rounded-full border border-border bg-foreground/15 hover:bg-foreground/25 transition-colors disabled:opacity-50'
+              className='flex items-center justify-center rounded-full disabled:pointer-events-auto disabled:cursor-not-allowed w-10'
               title={isPaused ? 'Resume recording' : 'Pause recording'}
               aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
               data-track-category='RecordingControlBar'
@@ -174,11 +177,11 @@ export function RecordingControlBar({
               })}
             >
               {isPaused ? (
-                <Play className='w-5 h-5 text-foreground' />
+                <Play className='text-foreground size-5' />
               ) : (
-                <Pause className='w-5 h-5 text-foreground' />
+                <Pause className='text-foreground size-5' />
               )}
-            </button>
+            </Button>
 
             <MediaToggleButton
               isOn={isCameraEnabled}

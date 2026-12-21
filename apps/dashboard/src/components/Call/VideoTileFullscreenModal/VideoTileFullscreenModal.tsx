@@ -3,6 +3,7 @@ import { Minimize2 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { ParticipantTile } from '../ParticipantTile/ParticipantTile';
 import type { ParticipantInfo } from '../../../machines/roomMachine';
+import { Button } from '@/components/ui/Button';
 
 interface VideoTileFullscreenModalProps {
   participant: ParticipantInfo | null;
@@ -104,20 +105,21 @@ export function VideoTileFullscreenModal({
       data-track-name='Close_VideoTile_Fullscreen_Backdrop'
       tabIndex={-1}
     >
-      <button
+      <Button
+        variant='outline'
+        size='iconLg'
         ref={closeButtonRef}
         onClick={onClose}
         className={cn(
-          'absolute top-4 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full',
-          'border border-white/20 bg-black/50 text-white/90 backdrop-blur-xs transition-all duration-200',
-          'hover:bg-black/70 hover:text-white focus:outline-hidden focus:ring-2 focus:ring-white/30',
+          'absolute top-4 right-4 z-10 rounded-full',
+          'border-white/20 bg-black/50 text-white/90 backdrop-blur-xs hover:bg-black/70 hover:text-white dark:border-white/20 dark:bg-black/50 dark:hover:bg-black/70',
         )}
         aria-label='Close expanded view'
         data-track-category='CALLS'
         data-track-name='Close_VideoTile_Fullscreen'
       >
-        <Minimize2 className='h-5 w-5' />
-      </button>
+        <Minimize2 className='size-5' />
+      </Button>
 
       <div className='h-full w-full'>
         <ParticipantTile

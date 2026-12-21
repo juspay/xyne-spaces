@@ -10,6 +10,7 @@ import { useProfilePictureUrl } from '../../../hooks/useProfilePicture';
 import { XyneTelepresenceIcon } from '../../../assets/icons/XyneTelepresenceIcon';
 import { isTelepresenceToggleEnable } from '../telepresenceCacConfig';
 import { logger, Event } from '../../../utils/logger';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The presenter, drawn as bare video.
@@ -200,35 +201,39 @@ export function PresentationModeOverlay({
           )}
 
           {isTelepresenceToggleEnable && (
-            <button
+            <Button
+              variant='outline'
+              size='iconLg'
               onClick={e => {
                 e.stopPropagation();
               }}
-              className='absolute top-4 left-1/2 -translate-x-1/2 z-50 w-10 h-10 rounded-full bg-black/50 hover:bg-black/70 border border-white/20 flex items-center justify-center text-white/90 hover:text-white transition-all duration-200 focus:outline-hidden focus:ring-2 focus:ring-white/30'
+              className='duration-200 absolute top-4 left-1/2 z-50 rounded-full flex items-center justify-center bg-black/50 hover:bg-black/70 border-white/20 text-white/90 hover:text-white dark:bg-black/50 dark:hover:bg-black/70 dark:border-white/20 focus-visible:border-white/20 focus-visible:ring-white/30'
               title='Enable Xyne Telepresence'
               aria-label='Enable Xyne Telepresence'
               data-track-category='CALLS'
               data-track-name='TOGGLE_XYNE_TELEPRESENCE'
             >
-              <XyneTelepresenceIcon className='w-5 h-5' />
-            </button>
+              <XyneTelepresenceIcon className='size-5' />
+            </Button>
           )}
 
           {/* Fallback exit button — only shown when the Fullscreen API is unavailable
               (e.g. iframe context, denied permissions). Matches ScreenShareFullscreenModal. */}
           {fullscreenFailed && (
-            <button
+            <Button
+              variant='outline'
+              size='iconLg'
               onClick={e => {
                 e.stopPropagation();
                 onExit();
               }}
-              className='absolute top-4 right-4 z-50 w-10 h-10 rounded-full bg-black/50 hover:bg-black/70 border border-white/20 flex items-center justify-center text-white/90 hover:text-white transition-all duration-200 focus:outline-hidden focus:ring-2 focus:ring-white/30'
+              className='duration-200 absolute top-4 right-4 z-50 rounded-full flex items-center justify-center bg-black/50 hover:bg-black/70 border-white/20 text-white/90 hover:text-white dark:bg-black/50 dark:hover:bg-black/70 dark:border-white/20 focus-visible:border-white/20 focus-visible:ring-white/30'
               aria-label='Exit presentation mode'
               data-track-category='CALLS'
               data-track-name='EXIT_PRESENTATION_MODE_FALLBACK'
             >
-              <X className='w-5 h-5' />
-            </button>
+              <X className='size-5' />
+            </Button>
           )}
         </motion.div>
       )}

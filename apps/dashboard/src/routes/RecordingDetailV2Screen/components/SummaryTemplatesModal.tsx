@@ -320,7 +320,7 @@ const SortableTemplateSection = ({
           variant='ghost'
           size='iconSm'
           onClick={() => onRemove(section.id)}
-          className='absolute right-2 top-2 size-6 rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100'
+          className='absolute right-2 top-2 size-6 rounded-lg opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100'
           title='Remove section'
           aria-label='Remove section'
           data-track-category='SummaryTemplates'
@@ -1009,6 +1009,7 @@ export function SummaryTemplatesModal({
                       Decline
                     </Button>
                     <Button
+                      variant='secondary'
                       type='button'
                       disabled={publicationAction !== null}
                       loading={publicationAction === 'approve'}

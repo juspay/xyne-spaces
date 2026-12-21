@@ -40,6 +40,7 @@ import { xyneAIActor } from '../../machines/xyneAIMachine';
 import { removeRecordingsFromCache } from '../../hooks/usePaginatedRecordings';
 import { useMarkRecordingSummaryReadOnOpen } from '../../hooks/useHasUnreadRecordingSummaries';
 import { RecordingShareModal } from '../RecordingDetailV2Screen/components/RecordingShareModal';
+import { Button } from '@/components/ui/Button';
 
 interface RecordingNavState {
   recordingIds?: string[];
@@ -337,14 +338,15 @@ export default function RecordingDetailScreen(): ReactElement {
           <AlertCircle className='w-12 h-12 text-destructive' />
           <h3 className='text-lg font-semibold text-foreground'>Error</h3>
           <p className='text-sm text-muted-foreground'>{error || 'Recording not found'}</p>
-          <button
+          <Button
+            variant='default'
             onClick={() => void navigate('/recordings')}
-            className='mt-4 px-4 py-2 bg-action-primary text-action-primary-foreground rounded-md hover:opacity-90 transition-opacity'
+            className='mt-4 transition-opacity'
             data-track-category='RecordingDetail'
             data-track-name='back_to_recordings_error'
           >
             Back to Recordings
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -364,15 +366,17 @@ export default function RecordingDetailScreen(): ReactElement {
       <div className='max-w-4xl mx-auto p-6'>
         {/* Header */}
         <div className='mb-6'>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             onClick={() => void navigate('/recordings')}
-            className='flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-4'
+            className='mb-4 flex items-center gap-2 border-0 text-sm text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
             data-track-category='RecordingDetail'
             data-track-name='back_to_recordings'
           >
-            <ArrowLeft className='w-4 h-4' />
+            <ArrowLeft className='size-4 w-4 h-4' />
             Back to Recordings
-          </button>
+          </Button>
 
           {/* Title */}
           <div className='flex items-center gap-3 mb-3'>
@@ -394,40 +398,44 @@ export default function RecordingDetailScreen(): ReactElement {
                   data-track-category='RecordingDetail'
                   data-track-name='edit_title_input'
                 />
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   aria-label='Save title'
                   onClick={() => void handleSaveTitle()}
-                  className='p-2 text-status-success hover:bg-muted rounded-md'
                   data-track-category='RecordingDetail'
                   data-track-name='save_title'
                 >
-                  <Check className='w-5 h-5' />
-                </button>
-                <button
+                  <Check className='size-5' />
+                </Button>
+                <Button
+                  variant='destructive'
+                  size='iconSm'
                   aria-label='Cancel editing title'
                   onClick={() => {
                     setEditedTitle(recording.title);
                     setIsEditingTitle(false);
                   }}
-                  className='p-2 text-destructive hover:bg-muted rounded-md'
                   data-track-category='RecordingDetail'
                   data-track-name='cancel_edit_title'
                 >
-                  <X className='w-5 h-5' />
-                </button>
+                  <X className='size-5' />
+                </Button>
               </div>
             ) : (
               <>
                 <h1 className='flex-1 text-2xl font-bold text-foreground'>{recording.title}</h1>
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='text-muted-foreground hover:text-muted-foreground'
                   aria-label='Edit title'
                   onClick={() => setIsEditingTitle(true)}
-                  className='p-2 text-muted-foreground hover:bg-muted rounded-md'
                   data-track-category='RecordingDetail'
                   data-track-name='edit_title'
                 >
-                  <Edit2 className='w-5 h-5' />
-                </button>
+                  <Edit2 className='size-5' />
+                </Button>
               </>
             )}
           </div>
@@ -447,9 +455,11 @@ export default function RecordingDetailScreen(): ReactElement {
 
           {/* Action Buttons */}
           <div className='flex items-center gap-3 mt-4'>
-            <button
+            <Button
+              size='sm'
+              variant='ghost'
               onClick={handleAskAI}
-              className='flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+              className='flex items-center gap-1.5'
               data-track-category='RecordingDetail'
               data-track-name='ask_ai_recording'
             >
@@ -461,54 +471,62 @@ export default function RecordingDetailScreen(): ReactElement {
                 aria-hidden='true'
               />
               Ask AI
-            </button>
+            </Button>
             {recording?.channelId && recording?.conversationId && (
-              <button
+              <Button
+                size='sm'
+                variant='ghost'
                 onClick={() =>
                   void navigate(`/chat/dir/${recording.channelId}/${recording.conversationId}`)
                 }
-                className='flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-action-primary hover:bg-muted rounded-md transition-colors'
+                className='flex items-center gap-1.5'
                 data-track-category='RecordingDetail'
                 data-track-name='view_thread'
               >
-                <MessageSquare className='w-4 h-4' />
+                <MessageSquare className='size-4 w-4 h-4' />
                 View Thread
-              </button>
+              </Button>
             )}
-            <button
+            <Button
+              size='sm'
+              variant='ghost'
               onClick={() => setIsShareOpen(true)}
-              className='flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors'
+              className='flex items-center gap-1.5'
               data-track-category='RecordingDetail'
               data-track-name='share_recording'
             >
-              <Share2 className='w-4 h-4' />
+              <Share2 className='size-4 w-4 h-4' />
               Share Recording
-            </button>
+            </Button>
             {recording.hasRecording && (
-              <button
+              <Button
+                size='sm'
+                variant='ghost'
                 onClick={() => void handleDownloadRecording()}
                 disabled={isDownloading}
-                className='flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-muted-foreground dark:text-muted-foreground hover:text-foreground dark:hover:text-gray-100 hover:bg-muted dark:hover:bg-gray-800 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+                className='flex items-center gap-1.5'
                 data-track-category='RecordingDetail'
                 data-track-name='download_recording'
               >
                 {isDownloading ? (
-                  <Loader2 className='w-4 h-4 animate-spin' />
+                  <Loader2 className='size-4 w-4 h-4 animate-spin' />
                 ) : (
-                  <Download className='w-4 h-4' />
+                  <Download className='size-4 w-4 h-4' />
                 )}
                 Download Recording
-              </button>
+              </Button>
             )}
-            <button
+            <Button
+              size='sm'
+              variant='destructive'
               onClick={() => setIsDeleteOpen(true)}
-              className='flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-destructive hover:bg-muted rounded-md transition-colors'
+              className='flex items-center gap-1.5'
               data-track-category='RecordingDetail'
               data-track-name='delete_recording'
             >
-              <Trash2 className='w-4 h-4' />
+              <Trash2 className='size-4 w-4 h-4' />
               Delete Recording
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -600,25 +618,26 @@ export default function RecordingDetailScreen(): ReactElement {
             undone.
           </p>
           <div className='flex items-center justify-end gap-3'>
-            <button
+            <Button
+              variant='ghost'
               onClick={() => setIsDeleteOpen(false)}
               disabled={isDeleting}
-              className='px-4 py-2 text-sm font-medium text-foreground hover:bg-muted rounded-md transition-colors disabled:opacity-50'
               data-track-category='RecordingDetail'
               data-track-name='cancel_delete_recording'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='destructive'
               onClick={() => void handleDelete()}
               disabled={isDeleting}
-              className='px-4 py-2 text-sm font-medium text-destructive-foreground bg-destructive hover:opacity-90 rounded-md transition-opacity disabled:opacity-50 flex items-center gap-2'
+              className='transition-opacity flex items-center gap-2'
               data-track-category='RecordingDetail'
               data-track-name='confirm_delete_recording'
             >
-              {isDeleting && <Loader2 className='w-4 h-4 animate-spin' />}
+              {isDeleting && <Loader2 className='size-4 w-4 h-4 animate-spin' />}
               Delete
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>

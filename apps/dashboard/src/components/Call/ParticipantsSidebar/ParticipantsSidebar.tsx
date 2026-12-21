@@ -43,6 +43,7 @@ import { getUserDisplayName, isUserDeactivated } from '../../../utils/userDispla
 import { cn } from '../../../utils/classNames';
 import { logger, Event } from '../../../utils/logger';
 import { getRingStatusLabel, useIsBroadcastChannelCall } from '../ringStatus.utils';
+import { Button } from '@/components/ui/Button';
 
 function matchesSearch(name: string, query: string): boolean {
   const q = query.trim().toLowerCase();
@@ -724,14 +725,11 @@ export function ParticipantsSidebar({
                 collisionPadding={12}
                 className='z-80 w-80 overflow-hidden rounded-2xl border border-border bg-background p-0 text-foreground shadow-2xl'
                 trigger={
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconLg'
                     type='button'
-                    className={cn(
-                      'relative flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-muted data-[state=open]:bg-muted',
-                      activeRestrictionCount > 0
-                        ? 'text-[#0b57d0] dark:text-[#a8c7fa]'
-                        : 'text-muted-foreground',
-                    )}
+                    className='relative rounded-full'
                     title='Host controls'
                     aria-label={
                       activeRestrictionCount > 0
@@ -743,11 +741,11 @@ export function ParticipantsSidebar({
                     data-track-category='CALLS'
                     data-track-name='TOGGLE_HOST_CONTROLS'
                   >
-                    <ShieldCheck size={20} />
+                    <ShieldCheck className='size-5' size={20} />
                     {activeRestrictionCount > 0 && (
-                      <span className='absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#0b57d0] ring-2 ring-background dark:bg-[#a8c7fa]' />
+                      <span className='size-2 absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#0b57d0] ring-2 ring-background dark:bg-[#a8c7fa]' />
                     )}
-                  </button>
+                  </Button>
                 }
               >
                 <div data-testid='host-controls-section'>
@@ -758,17 +756,19 @@ export function ParticipantsSidebar({
                 </div>
               </Popover>
             )}
-            <button
+            <Button
+              variant='ghost'
+              size='iconLg'
               type='button'
               onClick={onClose}
-              className='flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-muted'
+              className='flex items-center justify-center rounded-full'
               title='Close'
               aria-label='Close people panel'
               data-track-category='CALLS'
               data-track-name='Close_Participants_Sidebar'
             >
-              <X size={20} className='text-muted-foreground' />
-            </button>
+              <X size={20} className='text-muted-foreground size-5' />
+            </Button>
           </div>
         </div>
 
@@ -777,10 +777,11 @@ export function ParticipantsSidebar({
           {(!hideInvite || canMuteAll) && (
             <div className='flex items-center gap-2'>
               {!hideInvite && (
-                <button
+                <Button
+                  variant='secondary'
                   type='button'
                   onClick={() => setShowInviteModal(true)}
-                  className='flex h-9 items-center gap-2 rounded-full bg-[#0b57d0] pl-3 pr-4 text-sm font-medium text-white transition-colors hover:bg-[#0a4ebb] dark:bg-[#a8c7fa] dark:text-[#062e6f] dark:hover:bg-[#bcd4fb]'
+                  className='flex items-center gap-2 rounded-full bg-[#0b57d0] text-sm text-white hover:bg-[#0a4ebb] dark:bg-[#a8c7fa] dark:text-[#062e6f] dark:hover:bg-[#bcd4fb]'
                   title='Add people'
                   data-testid='add-people-button'
                   data-track-category='CALLS'
@@ -789,14 +790,15 @@ export function ParticipantsSidebar({
                 >
                   <UserPlus size={16} />
                   Add people
-                </button>
+                </Button>
               )}
               {canMuteAll && (
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={() => void handleMuteAll()}
                   disabled={isMuting}
-                  className='flex h-9 items-center gap-2 rounded-full border border-border pl-3 pr-4 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
+                  className='flex items-center gap-2 rounded-full'
                   title='Mute everyone except you'
                   data-testid='mute-all-button'
                   data-ph-capture-attribute-track-id='mute_all_participants'
@@ -806,7 +808,7 @@ export function ParticipantsSidebar({
                 >
                   <MicOff size={16} />
                   {isMuting ? 'Muting…' : 'Mute all'}
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -824,16 +826,17 @@ export function ParticipantsSidebar({
               className='min-w-0 flex-1 bg-transparent text-sm text-foreground outline-hidden placeholder:text-muted-foreground'
             />
             {searchQuery && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setSearchQuery('')}
-                className='text-muted-foreground hover:text-foreground'
                 aria-label='Clear search'
                 data-track-category='CALLS'
                 data-track-name='CLEAR_CALL_PARTICIPANT_SEARCH'
               >
                 <X size={16} />
-              </button>
+              </Button>
             )}
           </label>
         </div>

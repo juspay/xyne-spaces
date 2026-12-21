@@ -41,6 +41,7 @@ import {
 } from '../lazyPanels';
 import { useCallWhiteboardStore } from '../../../stores/callWhiteboardStore';
 import Tooltip from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 const LINE_VIEW_HEIGHT = 40;
 
@@ -118,23 +119,25 @@ function HeaderActionButton({
 }): React.ReactElement {
   return (
     <Tooltip content={label} side='bottom'>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         aria-label={label}
         onClick={onClick}
         onPointerDown={(e): void => e.stopPropagation()}
         className={cn(
-          'inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors',
+          'rounded-full',
           danger
-            ? 'bg-[#dc362e] text-white hover:bg-[#e3554e]'
-            : 'bg-[#333537] text-[#e3e3e3] hover:bg-[#404245]',
+            ? 'bg-[#dc362e] text-white hover:bg-[#e3554e] hover:text-white dark:hover:bg-[#e3554e]'
+            : 'bg-[#333537] text-[#e3e3e3] hover:bg-[#404245] hover:text-[#e3e3e3] dark:hover:bg-[#404245]',
         )}
         data-track-category='CALLS'
         data-track-name={trackName}
         data-track-metadata={JSON.stringify({ callId })}
       >
         {children}
-      </button>
+      </Button>
     </Tooltip>
   );
 }

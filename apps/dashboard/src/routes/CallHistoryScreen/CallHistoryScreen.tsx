@@ -73,6 +73,7 @@ import { ChipType, TabType } from '../../components/Chat/ChatDirectory/ChannelCo
 import { type InitialQueryData } from '../../components/Chat/ChatDirectory/LexicalSearchInput';
 import { CallHistorySearchPanel } from './CallHistorySearchPanel';
 import { useCalendarSync } from '../../hooks/useCalendarSync';
+import { Button } from '@/components/ui/Button';
 
 /** A chip the call search filters on: a `with:` user or an `in:` channel. */
 type CallSearchMention = { id: string; type: ChipType; prefix?: string; name?: string };
@@ -931,7 +932,9 @@ const CallHistoryScreen = (): ReactElement => {
                     const isPrevDisabled = isSameDay(upcomingDay, todayMidnight);
                     return (
                       <>
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           onClick={() =>
                             setUpcomingDay(d => {
                               const prev = new Date(d);
@@ -942,17 +945,14 @@ const CallHistoryScreen = (): ReactElement => {
                           disabled={isPrevDisabled}
                           data-track-category='CALLS'
                           data-track-name='upcoming-prev-day'
-                          className={cn(
-                            'p-1.5 rounded transition-colors',
-                            isPrevDisabled
-                              ? 'text-muted-foreground/30 cursor-not-allowed'
-                              : 'hover:bg-muted text-muted-foreground',
-                          )}
+                          className='size-7'
                           aria-label='Previous day'
                         >
                           <ChevronDown className='size-4 rotate-90' />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           onClick={() =>
                             setUpcomingDay(d => {
                               const next = new Date(d);
@@ -962,11 +962,11 @@ const CallHistoryScreen = (): ReactElement => {
                           }
                           data-track-category='CALLS'
                           data-track-name='upcoming-next-day'
-                          className='p-1.5 rounded hover:bg-muted transition-colors text-muted-foreground'
+                          className='size-7'
                           aria-label='Next day'
                         >
                           <ChevronDown className='size-4 -rotate-90' />
-                        </button>
+                        </Button>
                       </>
                     );
                   })()}
@@ -977,30 +977,29 @@ const CallHistoryScreen = (): ReactElement => {
                       {calendarTitle()}
                     </span>
                     <div className='flex items-center'>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleCalendarPrev}
                         data-track-category='CALLS'
                         data-track-name='calendar-prev'
-                        className='p-1.5 rounded hover:bg-muted transition-colors text-muted-foreground'
+                        className='size-7'
                         aria-label='Previous'
                       >
                         <ChevronDown className='size-4 rotate-90' />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleCalendarNext}
                         disabled={isNextDisabled}
                         data-track-category='CALLS'
                         data-track-name='calendar-next'
-                        className={cn(
-                          'p-1.5 rounded transition-colors',
-                          isNextDisabled
-                            ? 'text-muted-foreground/30 cursor-not-allowed'
-                            : 'hover:bg-muted text-muted-foreground',
-                        )}
+                        className='size-7'
                         aria-label='Next'
                       >
                         <ChevronDown className='size-4 -rotate-90' />
-                      </button>
+                      </Button>
                     </div>
                     {/* Meet With inline — desktop only */}
                     <div className='min-w-[220px] w-64 shrink-0 hidden sm:block'>
@@ -1015,26 +1014,23 @@ const CallHistoryScreen = (): ReactElement => {
                       />
                     </div>
                     <div className='w-px h-6 bg-border shrink-0 hidden sm:block' />
-                    <button
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      className='h-[34px]'
                       onClick={handleCalendarToday}
                       disabled={isTodayDisabled}
                       data-track-category='CALLS'
                       data-track-name='calendar-today'
-                      className={cn(
-                        'px-2.5 py-1.5 text-sm font-medium border border-border rounded-lg transition-colors',
-                        isTodayDisabled
-                          ? 'text-muted-foreground/50 cursor-not-allowed'
-                          : 'hover:bg-muted text-foreground',
-                      )}
                     >
                       Today
-                    </button>
+                    </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button className='flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium border border-border rounded-lg hover:bg-muted transition-colors text-foreground'>
+                        <Button variant='outline' className='flex items-center gap-1.5'>
                           {calendarSubView.charAt(0).toUpperCase() + calendarSubView.slice(1)}
                           <ChevronDown className='size-3.5' />
-                        </button>
+                        </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align='end' sideOffset={6} className='rounded-xl w-28'>
                         {(['month', 'week', 'day'] as const).map(v => (
@@ -1183,10 +1179,10 @@ const CallHistoryScreen = (): ReactElement => {
                   />
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <button className='flex items-center gap-1 px-2.5 py-1 text-sm font-medium text-foreground border border-border rounded-lg hover:bg-accent transition-colors focus:outline-hidden'>
+                      <Button variant='outline' size='sm' className='flex items-center gap-1'>
                         {FILTER_LABELS[recentCallFilter]}
                         <ChevronDown className='size-3' />
-                      </button>
+                      </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align='end' className='rounded-xl w-44'>
                       {(Object.keys(FILTER_LABELS) as RecentCallFilter[]).map(f => (

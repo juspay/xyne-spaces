@@ -4,6 +4,7 @@ import Input from '../../components/ui/Input';
 import { Check, Search, X, ChevronUp, ChevronRight } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface ParticipantOptions extends SelectorOption {
   children?: React.ReactNode;
@@ -343,19 +344,21 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
       {option.icon && <span>{option.icon}</span>}
       <span className='truncate max-w-60 text-foreground'>{option.label}</span>
       {!lockedValues?.has(option.value) && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label={`Remove ${option.label}`}
           onClick={e => {
             e.stopPropagation();
             toggleValue(option.value);
           }}
-          className='ml-0.5 hover:bg-muted rounded p-0.5 text-foreground'
+          className='ml-0.5 size-5'
           data-track-category='CALLS'
           data-track-name='remove-participant'
         >
           <X className='size-3' />
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -419,7 +422,10 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
                       }}
                     />
                   )}
-                  <button
+                  <Button
+                    size='inline'
+                    className='p-0.5'
+                    variant='ghost'
                     type='button'
                     aria-label={isOpen ? 'Collapse members' : 'Expand members'}
                     aria-expanded={isOpen}
@@ -429,43 +435,46 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
                       e.stopPropagation();
                       setIsOpen(!isOpen);
                     }}
-                    className='hover:bg-muted rounded p-0.5 text-foreground'
                   >
                     {isOpen ? (
                       <ChevronUp className='size-3' />
                     ) : (
                       <ChevronRight className='size-3' />
                     )}
-                  </button>
+                  </Button>
                 </div>
               )}
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label={`Remove ${selectedGroupOrChannel.label}`}
               onClick={e => {
                 e.stopPropagation();
                 toggleValue(selectedGroupOrChannel.value);
               }}
-              className='ml-0.5 hover:bg-muted rounded p-0.5 text-foreground shrink-0'
+              className='ml-0.5 shrink-0 size-5'
               data-track-category='CALLS'
               data-track-name='remove-participant'
             >
               <X className='size-3' />
-            </button>
+            </Button>
           </div>
           {!isOpen && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={e => {
                 e.stopPropagation();
                 void onMultiSelect([]);
               }}
-              className='text-xs text-muted-foreground hover:text-foreground transition-colors shrink-0'
+              className='text-xs shrink-0'
               data-track-category='CALLS'
               data-track-name='change-selection'
             >
               Change
-            </button>
+            </Button>
           )}
         </div>
       );
@@ -691,17 +700,19 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
                 {addedByEditorOptions.length > 0 && ` (${addedByEditorOptions.length})`}
               </p>
               {addedByEditorOptions.length > 0 && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={() =>
                     void onMultiSelect(selectedValues.filter(v => lockedValues.has(v)))
                   }
-                  className='shrink-0 text-xs text-muted-foreground hover:text-foreground transition-colors'
+                  className='text-xs shrink-0'
                   data-track-category='CALLS'
                   data-track-name='clear-all-participants'
                 >
                   Clear all
-                </button>
+                </Button>
               )}
             </div>
             {addedByEditorOptions.length > 0 ? (
@@ -723,15 +734,17 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
           <div className='flex flex-wrap gap-1.5 max-h-32 overflow-y-auto flex-1'>
             {selectedOptions.map(renderSelectedPill)}
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => void onMultiSelect([])}
-            className='ml-2 shrink-0 text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-0.5'
+            className='text-xs ml-2 shrink-0 flex items-center gap-0.5'
             data-track-category='CALLS'
             data-track-name='clear-all-participants'
           >
             Clear all
-          </button>
+          </Button>
         </div>
       )}
 

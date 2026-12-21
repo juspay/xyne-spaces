@@ -11,6 +11,11 @@ import type { DrawingCanvasHandle } from '../DrawingCanvas';
 import { useDrawStore } from '../../../hooks/useDrawStore';
 import { isScreenShareActive } from '../../../utils/livekitScreenShare';
 import type { ParticipantInfo } from '../../../machines/roomMachine';
+import { Button } from '@/components/ui/Button';
+
+// Colours of a button over the video: a translucent dark disc, kept in dark mode too.
+const OVERLAY_BUTTON =
+  'border-white/20 bg-black/50 text-white/90 backdrop-blur-xs hover:bg-black/70 hover:text-white dark:border-white/20 dark:bg-black/50 dark:hover:bg-black/70';
 
 export type SpotlightMode = 'camera' | 'screen';
 
@@ -191,30 +196,28 @@ export function SpotlightView({
               a pair, so they read as a single set of view-size controls. */}
           <div className='absolute top-2 right-2 sm:top-4 sm:right-4 z-20 flex items-center gap-2'>
             {onExit && (
-              <button
+              <Button
+                variant='outline'
+                size='icon'
                 onClick={onExit}
-                className={cn(
-                  'flex items-center justify-center w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-xs',
-                  'border border-white/20 text-white/90 hover:text-white transition-all duration-200',
-                  'focus:outline-hidden focus:ring-2 focus:ring-white/30',
-                )}
+                className={cn(OVERLAY_BUTTON, 'rounded-full')}
                 aria-label='Back to grid view'
                 data-track-category='CALLS'
                 data-track-name='Exit_Spotlight_View'
               >
-                <Minimize2 className='w-4 h-4' />
-              </button>
+                <Minimize2 className='size-4 w-4 h-4' />
+              </Button>
             )}
 
             {/* Back-to-screen-share — shown when the main participant is
                 sharing but their CAMERA is on stage instead. */}
             {mainMode === 'camera' && mainIsSharing && (
-              <button
+              <Button
+                variant='outline'
+                size='sm'
                 onClick={() => onSelect(mainParticipant.identity, 'screen')}
                 className={cn(
-                  'flex items-center gap-1.5 rounded-lg border border-white/10',
-                  'bg-black/70 backdrop-blur-xs text-white font-medium hover:bg-black/80 transition-all duration-200',
-                  'focus:outline-hidden focus:ring-2 focus:ring-white/30',
+                  'h-auto gap-1.5 border-white/10 bg-black/70 text-white backdrop-blur-xs hover:bg-black/80 hover:text-white dark:border-white/10 dark:bg-black/70 dark:hover:bg-black/80',
                   compact
                     ? 'px-2 py-1 text-[10px]'
                     : 'px-2 py-1 sm:px-4 sm:py-2 text-xs sm:text-sm',
@@ -223,22 +226,20 @@ export function SpotlightView({
                 data-track-category='CALLS'
                 data-track-name='Restore_ScreenShare_Main'
               >
-                <MonitorPlay className={cn(compact ? 'w-3 h-3' : 'w-3.5 h-3.5 sm:w-4 sm:h-4')} />
+                <MonitorPlay
+                  className={cn(compact ? 'size-3 w-3 h-3' : 'w-3.5 h-3.5 sm:w-4 sm:h-4')}
+                />
                 {!compact && <span>Back to screen share</span>}
-              </button>
+              </Button>
             )}
 
             {/* Fullscreen expand */}
             {allowFullScreen && (
-              <button
+              <Button
+                variant='outline'
+                size={compact ? 'iconSm' : 'icon'}
                 onClick={handleExpandClick}
-                className={cn(
-                  'flex items-center justify-center',
-                  'bg-black/50 hover:bg-black/70 backdrop-blur-xs border border-white/20 rounded-full',
-                  'text-white/90 hover:text-white transition-all duration-200',
-                  'focus:outline-hidden focus:ring-2 focus:ring-white/30',
-                  compact ? 'w-8 h-8' : 'w-9 h-9',
-                )}
+                className={cn(OVERLAY_BUTTON, 'rounded-full')}
                 aria-label={
                   mainMode === 'screen'
                     ? `View ${mainParticipant.name}'s screen in fullscreen`
@@ -250,8 +251,8 @@ export function SpotlightView({
                   participantIdentity: mainParticipant.identity,
                 })}
               >
-                <Maximize2 className={cn(compact ? 'w-4 h-4' : 'w-4 h-4')} />
-              </button>
+                <Maximize2 className='size-4 w-4 h-4' />
+              </Button>
             )}
           </div>
         </div>

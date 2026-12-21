@@ -32,6 +32,7 @@ import {
   isRecordingTicketLinkShare,
   logRecordingError,
 } from '../../../utils/recordingUtils';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Whether the viewer could have opened this channel anyway — public, or one they
@@ -258,17 +259,19 @@ export const RecordingShareModal: React.FC<RecordingShareModalProps> = ({
           access, so the owner needs the URL to send them. Link access only
           controls WHO the URL works for, not whether a URL exists. */}
       <div className='flex justify-end'>
-        <button
+        <Button
+          size='sm'
+          variant='ghost'
           type='button'
           onClick={() => void handleCopyLink()}
-          className='inline-flex items-center gap-2 text-sm font-medium text-foreground rounded-md px-2.5 py-1.5 -mr-2.5 transition-colors hover:bg-accent hover:text-primary'
+          className='inline-flex items-center gap-2 -mr-2.5'
           data-testid='recording-copy-link-button'
           data-track-category='RecordingDetailV2'
           data-track-name='copy_recording_link'
         >
-          <Link2 className='w-4 h-4' />
+          <Link2 className='size-4 w-4 h-4' />
           Copy link
-        </button>
+        </Button>
       </div>
     </div>
   );

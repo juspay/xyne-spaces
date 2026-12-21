@@ -71,6 +71,7 @@ import {
 } from './ControlButton';
 
 import { XyneTelepresenceIcon } from '../../../assets/icons/XyneTelepresenceIcon';
+import { Button } from '@/components/ui/Button';
 
 type ActiveCallForControls = Pick<
   Call,
@@ -423,13 +424,15 @@ export function CallControls({
   // ── Individual controls ────────────────────────────────────────────────────
 
   const deviceChevronClass =
-    'flex h-11 w-8 shrink-0 items-center justify-center rounded-l-full pl-1 text-[#e3e3e3] transition-colors hover:bg-white/10';
+    'h-11 w-8 rounded-l-full rounded-r-none pl-1 text-[#e3e3e3] hover:bg-white/10 hover:text-[#e3e3e3] dark:hover:bg-white/10';
 
   const micControl = (
     <div className='relative' ref={micMenuRef}>
       <div className={cn('flex items-center rounded-full', isFullView && 'bg-[#333537]')}>
         {isFullView && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setShowMicMenu(!showMicMenu)}
             className={deviceChevronClass}
@@ -441,9 +444,9 @@ export function CallControls({
             data-track-metadata={JSON.stringify({ showMicMenu: !showMicMenu, callId })}
           >
             <ChevronUp
-              className={cn('h-4 w-4 transition-transform', showMicMenu && 'rotate-180')}
+              className={cn('size-4 h-4 w-4 transition-transform', showMicMenu && 'rotate-180')}
             />
-          </button>
+          </Button>
         )}
         <ControlButton
           sizing={sizing}
@@ -505,7 +508,9 @@ export function CallControls({
     <div className='relative' ref={cameraMenuRef}>
       <div className={cn('flex items-center rounded-full', isFullView && 'bg-[#333537]')}>
         {isFullView && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => {
               setShowCameraMenu(!showCameraMenu);
@@ -520,9 +525,9 @@ export function CallControls({
             data-track-metadata={JSON.stringify({ showCameraMenu: !showCameraMenu, callId })}
           >
             <ChevronUp
-              className={cn('h-4 w-4 transition-transform', showCameraMenu && 'rotate-180')}
+              className={cn('size-4 h-4 w-4 transition-transform', showCameraMenu && 'rotate-180')}
             />
-          </button>
+          </Button>
         )}
         <ControlButton
           sizing={sizing}
@@ -569,7 +574,9 @@ export function CallControls({
             />
             {isMobile && <div className='h-px w-full bg-white/10' />}
             {!isNativeMode && (
-              <button
+              <Button
+                variant='ghost'
+                size='lg'
                 type='button'
                 onClick={() => {
                   setShowCameraMenu(false);
@@ -580,16 +587,17 @@ export function CallControls({
                 data-track-name='OPEN_BACKGROUND_PICKER'
                 data-track-metadata={JSON.stringify({ callId })}
                 className={cn(
-                  'flex items-center gap-2 whitespace-nowrap px-4 py-3 text-sm transition-colors',
+                  'justify-start',
+                  'h-11 gap-2 px-4',
                   isMobile ? 'w-full rounded-lg' : 'rounded-full',
                   hasBackgroundEffect
-                    ? 'bg-[#a8c7fa] text-[#062e6f] hover:bg-[#bcd4fb]'
-                    : 'bg-[#333537] text-[#e3e3e3] hover:bg-[#404245]',
+                    ? 'bg-[#a8c7fa] text-[#062e6f] hover:bg-[#bcd4fb] hover:text-[#062e6f] dark:hover:bg-[#bcd4fb]'
+                    : 'bg-[#333537] text-[#e3e3e3] hover:bg-[#404245] hover:text-[#e3e3e3] dark:hover:bg-[#404245]',
                 )}
               >
                 <ImagePlus size={16} />
                 <span>Backgrounds</span>
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -689,14 +697,15 @@ export function CallControls({
           )}
         >
           {REACTION_EMOJIS.map(emoji => (
-            <button
+            <Button
+              variant='ghost'
               type='button'
               key={emoji}
               onClick={() => {
                 onSendReaction(emoji);
                 setShowReactionPicker(false);
               }}
-              className='transform rounded-full p-2 text-2xl leading-none transition duration-150 hover:scale-125 hover:bg-white/10'
+              className='duration-150 size-10 rounded-full text-2xl leading-none text-inherit hover:scale-125 hover:bg-white/10 hover:text-inherit dark:hover:bg-white/10'
               title={emoji}
               data-ph-capture-attribute-track-id='send_reaction'
               data-track-category='CALLS'
@@ -704,7 +713,7 @@ export function CallControls({
               data-track-metadata={JSON.stringify({ emoji, callId })}
             >
               {emoji}
-            </button>
+            </Button>
           ))}
         </div>
       )}

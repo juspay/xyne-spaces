@@ -1,6 +1,7 @@
 import { ReactElement } from 'react';
 import { Trash2, X, Loader2 } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 interface RecordingsBulkActionBarProps {
   selectedCount: number;
@@ -26,15 +27,17 @@ export function RecordingsBulkActionBar({
   onDelete,
 }: RecordingsBulkActionBarProps): ReactElement {
   const askAIButton = (
-    <button
+    <Button
+      size='sm'
+      variant='ghost'
       onClick={onAskAI}
       disabled={isPreparingAskAI || !!askAIDisabledReason}
-      className='flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+      className='flex items-center gap-1.5'
       data-track-category='RecordingsScreen'
       data-track-name='ask_ai_selected'
     >
       {isPreparingAskAI ? (
-        <Loader2 className='w-4 h-4 animate-spin' />
+        <Loader2 className='size-4 w-4 h-4 animate-spin' />
       ) : (
         <img
           src='/svgs/icons/ai-bot-gradient-star.svg'
@@ -45,21 +48,23 @@ export function RecordingsBulkActionBar({
         />
       )}
       Ask AI
-    </button>
+    </Button>
   );
 
   return (
     <div className='sticky top-0 z-30 mb-4 flex items-center justify-between gap-3 rounded-lg border border-border dark:border-gray-700 bg-background dark:bg-gray-800 px-4 py-2.5 shadow-xs'>
       <div className='flex items-center gap-2'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           onClick={onClear}
-          className='p-1 text-muted-foreground hover:text-foreground rounded-md hover:bg-muted'
+          className='size-6'
           aria-label='Clear selection'
           data-track-category='RecordingsScreen'
           data-track-name='clear_selection'
         >
-          <X className='w-4 h-4' />
-        </button>
+          <X className='size-4 w-4 h-4' />
+        </Button>
         <span className='text-sm font-medium text-foreground dark:text-gray-100'>
           {selectedCount} selected
         </span>
@@ -75,15 +80,17 @@ export function RecordingsBulkActionBar({
         ) : (
           askAIButton
         )}
-        <button
+        <Button
+          size='sm'
+          variant='destructive'
           onClick={onDelete}
-          className='flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-destructive hover:text-foreground hover:bg-muted rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+          className='flex items-center gap-1.5'
           data-track-category='RecordingsScreen'
           data-track-name='delete_selected'
         >
-          <Trash2 className='w-4 h-4' />
+          <Trash2 className='size-4 w-4 h-4' />
           Delete
-        </button>
+        </Button>
       </div>
     </div>
   );

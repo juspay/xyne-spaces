@@ -242,15 +242,16 @@ const RecordingAskAIModal = ({
                 : `${selectedCount} of ${recordings.length} selected`}
             </motion.span>
             {selectedCount > 0 && (
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => setSelectedIds(new Set())}
-                className='font-medium text-foreground underline-offset-2 hover:underline'
                 data-track-category='RecordingsV2'
                 data-track-name='clear_ask_ai_context_selection'
               >
                 Clear
-              </button>
+              </Button>
             )}
           </span>
         </div>
@@ -323,6 +324,7 @@ const RecordingAskAIModal = ({
             Cancel
           </Button>
           <Button
+            variant='secondary'
             type='button'
             onClick={handleConfirm}
             disabled={selectedCount === 0}

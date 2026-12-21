@@ -26,6 +26,7 @@ import {
   type CallWhiteboardWireMessage,
   type CallWhiteboardDeletedPageNotice,
 } from '../../../stores/callWhiteboardStore';
+import { Button } from '@/components/ui/Button';
 
 interface CallWhiteboardProps {
   room: Room | null;
@@ -644,31 +645,35 @@ export function CallWhiteboard({
                 data-track-name='Whiteboard_Set_Stroke_Width'
               />
 
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={handleClose}
-                className='flex h-8 w-8 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900'
+                className='flex items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-100'
                 title='Close whiteboard'
                 data-track-category='CALLS'
                 data-track-name='Whiteboard_Close'
               >
-                <X className='h-4 w-4' aria-hidden />
-              </button>
+                <X className='size-4 h-4 w-4' aria-hidden />
+              </Button>
             </div>
           )}
 
           {!displayOnly && (
-            <button
+            <Button
+              variant='destructive'
+              size='icon'
               type='button'
               onClick={() => setIsDeleteConfirmOpen(true)}
-              className='absolute right-3 top-3 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-red-200 bg-white/95 text-red-600 shadow-lg backdrop-blur-sm transition-colors hover:bg-red-50 hover:text-red-700'
+              className='absolute right-3 top-3 z-20 flex items-center justify-center rounded-full shadow-lg'
               title='Delete whiteboard page'
               data-track-category='CALLS'
               data-track-name='Whiteboard_Delete_Page_Open'
               data-track-metadata={JSON.stringify({ pageId: activePageId })}
             >
-              <Trash2 className='h-4 w-4' aria-hidden />
-            </button>
+              <Trash2 className='size-4 h-4 w-4' aria-hidden />
+            </Button>
           )}
 
           {!displayOnly && visibleDeleteNotice && (
@@ -684,21 +689,23 @@ export function CallWhiteboard({
                 {visibleDeleteNotice.deletedBy}{' '}
                 {visibleDeleteNotice.savedBeforeDelete ? 'saved and deleted' : 'deleted'} whiteboard
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setVisibleDeleteNotice(null)}
                 className={cn(
-                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors',
+                  'size-6 shrink-0 rounded-full',
                   visibleDeleteNotice.savedBeforeDelete
-                    ? 'text-green-700 hover:bg-green-100 hover:text-green-900'
-                    : 'text-red-700 hover:bg-red-100 hover:text-red-900',
+                    ? 'text-green-700 hover:bg-green-100 hover:text-green-900 dark:hover:bg-green-100'
+                    : 'text-red-700 hover:bg-red-100 hover:text-red-900 dark:hover:bg-red-100',
                 )}
                 aria-label='Dismiss whiteboard delete notice'
                 data-track-category='CALLS'
                 data-track-name='Whiteboard_Delete_Notice_Dismiss'
               >
-                <X className='h-3.5 w-3.5' aria-hidden />
-              </button>
+                <X className='size-3.5' aria-hidden />
+              </Button>
             </div>
           )}
 
@@ -718,40 +725,43 @@ export function CallWhiteboard({
                   if you want it attached to the call thread before deleting.
                 </p>
                 <div className='mt-4 flex flex-wrap justify-end gap-2'>
-                  <button
+                  <Button
+                    variant='outline'
                     type='button'
                     onClick={() => setIsDeleteConfirmOpen(false)}
                     disabled={isSavingBeforeDelete}
-                    className='rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50'
+                    className='h-[38px] border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:text-gray-700 dark:border-gray-200 dark:bg-white dark:hover:bg-gray-50'
                     data-track-category='CALLS'
                     data-track-name='Whiteboard_Delete_Page_Cancel'
                   >
                     Cancel
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant='outline'
                     type='button'
                     onClick={handleDeleteAndSavePage}
                     disabled={!callId || !activePageHasContent || isSavingBeforeDelete}
-                    className='rounded-lg border border-gray-900 px-3 py-2 text-sm font-medium text-gray-900 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50'
+                    className='h-[38px] border-gray-900 bg-white text-gray-900 hover:bg-gray-100 hover:text-gray-900 dark:border-gray-900 dark:bg-white dark:hover:bg-gray-100'
                     data-ph-capture-attribute-track-id='whiteboard_delete_page_save_confirm'
                     data-track-category='CALLS'
                     data-track-name='Whiteboard_Delete_Page_Save_Confirm'
                     data-track-metadata={JSON.stringify({ pageId: activePageId })}
                   >
                     {isSavingBeforeDelete ? 'Saving...' : 'Save & delete'}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    className='h-[38px]'
+                    variant='destructive'
                     type='button'
                     onClick={handleDeletePage}
                     disabled={isSavingBeforeDelete}
-                    className='rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50'
                     data-ph-capture-attribute-track-id='whiteboard_delete_page_confirm'
                     data-track-category='CALLS'
                     data-track-name='Whiteboard_Delete_Page_Confirm'
                     data-track-metadata={JSON.stringify({ pageId: activePageId })}
                   >
                     Delete
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
@@ -806,17 +816,19 @@ export function CallWhiteboard({
                 );
               })}
 
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={handleAddPage}
                 disabled={!canAddPage}
-                className='flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-300 transition-colors hover:bg-gray-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-300'
+                className='flex shrink-0 items-center justify-center rounded-full text-gray-300 hover:bg-gray-700 hover:text-white disabled:hover:bg-transparent disabled:hover:text-gray-300 dark:hover:bg-gray-700 disabled:pointer-events-auto disabled:cursor-not-allowed'
                 title={canAddPage ? 'Add whiteboard' : 'Maximum 5 whiteboards'}
                 data-track-category='CALLS'
                 data-track-name='Whiteboard_Add_Page'
               >
-                <Plus className='h-4 w-4' aria-hidden />
-              </button>
+                <Plus className='size-4 h-4 w-4' aria-hidden />
+              </Button>
             </div>
           </div>
         )}

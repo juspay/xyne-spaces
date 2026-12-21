@@ -310,7 +310,12 @@ const MarkMomentButton = ({
           animate={shouldReduceMotion || !justMarked ? { scale: 1 } : { scale: [1, 1.28, 1] }}
           transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1], times: [0, 0.4, 1] }}
         >
-          <Flag size={17} strokeWidth={2} {...(justMarked ? { variant: 'Solid' as const } : {})} />
+          <Flag
+            className=''
+            size={17}
+            strokeWidth={2}
+            {...(justMarked ? { variant: 'Solid' as const } : {})}
+          />
         </motion.span>
       </Button>
 
@@ -353,7 +358,7 @@ const MediaToggleButton = ({
       data-track-category={TRACK_CATEGORY}
       data-track-name={`${trackName}_${isOn ? 'off' : 'on'}`}
     >
-      <Icon size={17} />
+      <Icon className='' size={17} />
     </Button>
   );
 };
@@ -436,9 +441,9 @@ const RecordingControlBar = ({
           data-track-metadata={JSON.stringify({ recordingId, source: 'note_taker_overlay' })}
         >
           {isPaused ? (
-            <PlayBig size={17} variant='Solid' />
+            <PlayBig className='' size={17} variant='Solid' />
           ) : (
-            <PauseBig size={17} strokeWidth={4} variant='Solid' />
+            <PauseBig className='' size={17} strokeWidth={4} variant='Solid' />
           )}
         </Button>
         <Button
@@ -590,7 +595,9 @@ const RecordingMiniPill = ({
         {isPaused ? 'Recording paused' : 'Recording'}
       </span>
 
-      <button
+      <Button
+        variant='ghost'
+        size='sm'
         type='button'
         onClick={event => {
           event.stopPropagation();
@@ -598,7 +605,7 @@ const RecordingMiniPill = ({
         }}
         onMouseDown={stopPointerPropagation}
         onTouchStart={stopPointerPropagation}
-        className='flex h-6 shrink-0 items-center rounded-lg text-foreground transition-[background-color,transform] hover:bg-muted active:scale-[0.96]'
+        className='transition-[background-color,transform] flex shrink-0 items-center h-6'
         aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
         title={isPaused ? 'Resume recording' : 'Pause recording'}
         data-track-category={TRACK_CATEGORY}
@@ -606,9 +613,9 @@ const RecordingMiniPill = ({
       >
         <span className='flex w-7 shrink-0 items-center justify-center'>
           {isPaused ? (
-            <PlayBig size={14} variant='Solid' />
+            <PlayBig className='size-3.5' size={14} variant='Solid' />
           ) : (
-            <PauseBig size={14} strokeWidth={4} variant='Solid' />
+            <PauseBig className='size-3.5' size={14} strokeWidth={4} variant='Solid' />
           )}
         </span>
         <span
@@ -617,9 +624,11 @@ const RecordingMiniPill = ({
         >
           {isPaused ? 'Resume' : 'Pause'}
         </span>
-      </button>
+      </Button>
 
-      <button
+      <Button
+        variant={isExpanded ? 'destructive' : 'ghost'}
+        size='sm'
         type='button'
         onClick={event => {
           event.stopPropagation();
@@ -627,10 +636,7 @@ const RecordingMiniPill = ({
         }}
         onMouseDown={stopPointerPropagation}
         onTouchStart={stopPointerPropagation}
-        className={cn(
-          'flex h-7 shrink-0 items-center rounded-lg transition-[background-color,transform] active:scale-[0.96]',
-          isExpanded && 'bg-destructive',
-        )}
+        className='h-7 shrink-0 gap-0 px-0'
         aria-label='Stop recording'
         title='Stop recording'
         data-track-category={TRACK_CATEGORY}
@@ -652,7 +658,7 @@ const RecordingMiniPill = ({
         >
           Stop
         </span>
-      </button>
+      </Button>
     </div>
   );
 };

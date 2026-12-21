@@ -21,6 +21,7 @@ import { Popover } from '../../ui/Popover/Popover';
 // Import LiveKit's built-in hooks that handle track management with observables
 import { VideoTrack } from '@livekit/components-react';
 import { useIsSpeaking } from '@livekit/components-react';
+import { Button } from '@/components/ui/Button';
 
 interface ParticipantTileProps {
   participant: ParticipantInfo;
@@ -251,7 +252,9 @@ export function ParticipantTile({
           )}
         >
           {canPin && (
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={e => {
                 e.stopPropagation();
@@ -262,11 +265,11 @@ export function ParticipantTile({
               data-track-category='CALLS'
               data-track-name='Expand_Participant_Tile'
               data-track-metadata={JSON.stringify({ participantIdentity: participant.identity })}
-              className='flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium text-white outline-hidden transition-colors hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/60'
+              className='text-xs flex items-center gap-1 rounded-full h-7 text-white hover:bg-white/15 hover:text-white dark:hover:bg-white/15 focus-visible:ring-white/60'
             >
-              <Pin className='h-3.5 w-3.5' />
+              <Pin className='size-3.5' />
               <span>Pin</span>
-            </button>
+            </Button>
           )}
           {isAIAgent && !compact && (
             <CompactActionsMenu

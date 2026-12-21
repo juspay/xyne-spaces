@@ -5,6 +5,7 @@ import { RecordingType } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
 import { roomActor } from '../../../machines/roomMachine';
 import { deriveTranscriptionDisplayStatus } from '../../../utils/livekitAgent';
+import { Button } from '@/components/ui/Button';
 
 interface CallPrivacyIndicatorProps {
   isTranscriptionEnabled?: boolean | undefined;
@@ -120,7 +121,9 @@ export function CallPrivacyIndicator({
     // app is in a light theme (the in-call UI is always dark).
     <div ref={containerRef} data-theme='midnight' className='relative visual-regression-hide'>
       {/* Status chip — same height and surface as the other top-bar pills */}
-      <button
+      <Button
+        variant='ghost'
+        size='lg'
         type='button'
         onClick={() => setOpen(!isOpen)}
         aria-expanded={isOpen}
@@ -136,18 +139,19 @@ export function CallPrivacyIndicator({
         data-track-name='OPEN_CALL_PRIVACY_INDICATOR'
         data-track-metadata={JSON.stringify(trackMetadata ?? {})}
         className={cn(
-          'flex h-10 items-center gap-2 rounded-full pl-3.5 pr-2.5 text-sm font-medium transition-colors',
-          'outline-hidden focus-visible:ring-2 focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#131314]',
-          isOpen ? 'bg-[#a8c7fa] text-[#062e6f]' : 'bg-[#333537] text-[#e3e3e3] hover:bg-[#404245]',
+          'gap-2 rounded-full pl-3.5 pr-2.5 focus-visible:border-transparent focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#131314]',
+          isOpen
+            ? 'bg-[#a8c7fa] text-[#062e6f] hover:bg-[#a8c7fa] hover:text-[#062e6f] dark:hover:bg-[#a8c7fa]'
+            : 'bg-[#333537] text-[#e3e3e3] hover:bg-[#404245] hover:text-[#e3e3e3] dark:hover:bg-[#404245]',
         )}
       >
-        <span className='relative flex h-2.5 w-2.5 shrink-0'>
+        <span className='size-2.5 relative flex h-2.5 w-2.5 shrink-0'>
           {status === 'transcribing' && (
             <span className='absolute inset-0 animate-ping rounded-full bg-[#f28b82] opacity-60' />
           )}
           <span
             className={cn(
-              'relative h-2.5 w-2.5 rounded-full',
+              'size-2.5 relative h-2.5 w-2.5 rounded-full',
               status === 'transcribing'
                 ? 'bg-[#ea4335]'
                 : isConnecting
@@ -160,9 +164,9 @@ export function CallPrivacyIndicator({
           {isPaused ? 'Transcription off' : isConnecting ? 'Connecting…' : 'Transcribing'}
         </span>
         <ChevronDown
-          className={cn('h-4 w-4 opacity-70 transition-transform', isOpen && 'rotate-180')}
+          className={cn('size-4 h-4 w-4 opacity-70 transition-transform', isOpen && 'rotate-180')}
         />
-      </button>
+      </Button>
 
       {isOpen && (
         <div
@@ -230,7 +234,9 @@ export function CallPrivacyIndicator({
           {/* Host: one-click stop/resume (awaits the agent). Non-host: who can stop it. */}
           <div className='p-4'>
             {isHost && onToggleTranscription ? (
-              <button
+              <Button
+                variant='ghost'
+                size='lg'
                 type='button'
                 onClick={onToggleTranscription}
                 disabled={isPending}
@@ -245,13 +251,17 @@ export function CallPrivacyIndicator({
                 data-track-name='TRANSCRIPTION_TOGGLE'
                 data-track-metadata={JSON.stringify({ enabled: isTranscriptionEnabled })}
                 className={cn(
-                  'flex h-10 w-full items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                  'w-full gap-2 rounded-full',
                   isPaused
-                    ? 'bg-[#a8c7fa] text-[#062e6f] hover:bg-[#bcd4fb]'
-                    : 'bg-[#dc362e]/15 text-[#f2b8b5] hover:bg-[#dc362e]/25',
+                    ? 'bg-[#a8c7fa] text-[#062e6f] hover:bg-[#bcd4fb] hover:text-[#062e6f] dark:hover:bg-[#bcd4fb]'
+                    : 'bg-[#dc362e]/15 text-[#f2b8b5] hover:bg-[#dc362e]/25 hover:text-[#f2b8b5] dark:bg-[#dc362e]/15 dark:hover:bg-[#dc362e]/25',
                 )}
               >
-                {isPaused ? <Bot className='h-4 w-4' /> : <SlashedBot className='h-4 w-4' />}
+                {isPaused ? (
+                  <Bot className='size-4 h-4 w-4' />
+                ) : (
+                  <SlashedBot className='size-4 h-4 w-4' />
+                )}
                 {isPending
                   ? isPaused
                     ? 'Starting…'
@@ -259,7 +269,7 @@ export function CallPrivacyIndicator({
                   : isPaused
                     ? 'Resume transcribing'
                     : 'Stop transcribing'}
-              </button>
+              </Button>
             ) : (
               <p className='flex items-start gap-2 text-xs leading-relaxed text-[#9aa0a6]'>
                 <Info className='mt-0.5 h-3.5 w-3.5 shrink-0' />

@@ -5,6 +5,7 @@ import { isSameDay } from '../../../utils/dateUtils';
 import { isCallActive, type Call } from '../../CallHistoryScreen/callHistoryItem.utils';
 import { useUsers } from '../../../hooks/useUsers';
 import { UpcomingCallRowV2 } from './UpcomingCallRowV2';
+import { Button } from '@/components/ui/Button';
 
 /** Rows always visible before the "View N more" toggle appears. */
 const COLLAPSED_COUNT = 3;
@@ -136,12 +137,14 @@ export function UpcomingCallsListV2({
             )}
           </AnimatePresence>
           {extraCalls.length > 0 && (
-            <button
+            <Button
+              variant='secondary'
+              size='sm'
               type='button'
               onClick={() => setIsExpanded(prev => !prev)}
               data-track-category='CALLS'
               data-track-name='upcoming-toggle-expand'
-              className='flex w-full items-center justify-center gap-1 border-t border-border bg-muted/40 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted'
+              className='text-xs flex w-full items-center justify-center gap-1'
             >
               {isExpanded ? 'View less' : `View ${extraCalls.length} more`}
               <motion.span
@@ -151,7 +154,7 @@ export function UpcomingCallsListV2({
               >
                 <ChevronDown className='size-3.5' />
               </motion.span>
-            </button>
+            </Button>
           )}
         </motion.div>
       )}

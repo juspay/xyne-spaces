@@ -67,6 +67,7 @@ import {
 import { getRecordingDefaultLayout } from '../../hooks/useRecordingDefaultLayout';
 import { DEFAULT_NOTES_TITLE } from '../../stores/recordingStore';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 const AUTO_START_TTL_MS = 60_000;
 
@@ -110,22 +111,22 @@ const CanvasCreationFallback = ({
         <p className='text-sm text-muted-foreground'>Unable to create notes canvas</p>
       </div>
       <div className='flex items-center gap-2'>
-        <button
+        <Button
+          variant='default'
           onClick={onRetry}
-          className='px-4 py-2 text-sm font-medium rounded-lg bg-action-primary text-action-primary-foreground transition-colors'
           data-track-category='RecordingsScreen'
           data-track-name='retry_create_canvas'
         >
           Try Again
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='outline'
           onClick={onSwitchToTranscript}
-          className='px-4 py-2 text-sm font-medium rounded-lg border border-border bg-background text-foreground hover:bg-muted transition-colors'
           data-track-category='RecordingsScreen'
           data-track-name='switch_to_transcript_only'
         >
           Use Transcript Only
-        </button>
+        </Button>
       </div>
     </div>
   </div>
@@ -510,14 +511,15 @@ export default function RecordingsScreen(): ReactElement {
           <AlertCircle className='w-12 h-12 text-red-500' />
           <h3 className='text-lg font-semibold text-foreground '>Error</h3>
           <p className='text-sm text-muted-foreground '>{error}</p>
-          <button
+          <Button
+            variant='default'
             onClick={() => setError(null)}
-            className='mt-4 px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 transition-colors'
+            className='mt-4'
             data-track-category='RecordingsScreen'
             data-track-name='try_again'
           >
             Try Again
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -552,17 +554,18 @@ export default function RecordingsScreen(): ReactElement {
 
                 {/* STT Model Picker */}
                 <div className='relative'>
-                  <button
+                  <Button
+                    variant='outline'
                     onClick={() => !isActive && setShowSttPicker(!showSttPicker)}
                     disabled={isActive}
-                    className='flex items-center gap-2 px-3 py-1.5 text-sm bg-background border border-border rounded-lg hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+                    className='flex items-center gap-2'
                     data-track-category='RecordingsScreen'
                     data-track-name='open_stt_picker'
                   >
                     <span className='text-muted-foreground'>STT:</span>
                     <span className='font-medium text-foreground'>{sttModelLabels[sttModel]}</span>
-                    <ChevronDown className='w-4 h-4 text-muted-foreground' />
-                  </button>
+                    <ChevronDown className='size-4 w-4 h-4 text-muted-foreground' />
+                  </Button>
 
                   {/* Dropdown */}
                   {showSttPicker && (

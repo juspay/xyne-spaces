@@ -11,6 +11,7 @@ import { useQuery as useZeroQuery } from '../../../hooks/useQuery';
 import { queries } from '../../../zero/queries';
 import type { MessageMetadata, ScheduledCallPillSnapshot } from './MessageBubble.utils';
 import './ScheduledCallPill.css';
+import { Button } from '@/components/ui/Button';
 
 const ICON_SIZE = 19;
 
@@ -177,18 +178,12 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
           </span>
         </div>
 
-        <button
+        <Button
+          variant={isActive ? 'default' : 'outline'}
+          size='sm'
           type='button'
           onClick={isReschedule ? openInCalls : isOpenSummary ? openSummary : handleJoin}
-          className={cn(
-            'shrink-0 inline-flex items-center justify-center gap-2 h-[30px] px-[13px]',
-            'border rounded-md text-[13px] font-semibold tracking-[-0.1px] cursor-pointer whitespace-nowrap',
-            'transition-[background,border-color,opacity] duration-120',
-            'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--cc-call)',
-            isActive
-              ? 'bg-(--cc-call) text-white border-transparent hover:bg-(--cc-call-hover)'
-              : 'bg-(--cc-bg) text-(--cc-t1) border-(--cc-bd) hover:border-(--cc-t1) hover:bg-(--cc-bg2)',
-          )}
+          className='h-[30px] font-semibold text-[13px] shrink-0'
           data-track-category='CALLS'
           data-track-name={
             isReschedule
@@ -200,7 +195,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
           data-track-metadata={JSON.stringify({ callId, callStatus: call.status })}
         >
           {isReschedule ? 'Reschedule' : isOpenSummary ? 'Open summary' : 'Join'}
-        </button>
+        </Button>
       </div>
     </div>
   );

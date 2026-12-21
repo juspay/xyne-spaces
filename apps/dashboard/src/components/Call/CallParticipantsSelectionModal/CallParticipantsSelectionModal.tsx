@@ -282,7 +282,9 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                     <span className='text-sm font-medium text-foreground whitespace-nowrap'>
                       {getUserDisplayName(user)}
                     </span>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       aria-label={`Remove ${getUserDisplayName(user)}`}
                       onClick={() => {
@@ -292,7 +294,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                           selectedParticipants.filter(p => p !== valueToRemove),
                         );
                       }}
-                      className='text-muted-foreground hover:text-muted-foreground shrink-0'
+                      className='shrink-0'
                       data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
                       data-track-name='RemoveCallParticipant'
                       data-track-metadata={JSON.stringify({
@@ -302,7 +304,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                       })}
                     >
                       <X className='size-4' strokeWidth={2.5} />
-                    </button>
+                    </Button>
                   </div>
                 ))}
               </div>

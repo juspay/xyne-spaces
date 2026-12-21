@@ -21,6 +21,7 @@ import { usePlatform } from '../../hooks/usePlatform';
 import type { OtherUserCalls, OtherUserBusySlot } from '../../hooks/useOtherUserCalls';
 import { HandoffPopoverContent, Popover } from '../../components/ui/Popover/Popover';
 import { OtherUserCallDetails } from './OtherUserCallDetails';
+import { Button } from '@/components/ui/Button';
 
 /** Start – end for a month row, in the calendar's usual h:mm format; start alone without an end. */
 function formatMonthTimeRange(
@@ -477,14 +478,16 @@ const CalendarMonthView = ({
                             }}
                           >
                             <PopoverPrimitive.Trigger asChild>
-                              <button
+                              <Button
+                                variant='link'
+                                size='sm'
                                 onClick={e => e.stopPropagation()}
                                 data-track-category='CALLS'
                                 data-track-name='calendar-month-overflow'
-                                className='text-[11px] max-sm:text-[10px] font-medium max-sm:font-normal px-1 cursor-pointer hover:underline text-left text-primary focus:outline-hidden'
+                                className='justify-start text-[11px] max-sm:text-[10px] max-sm:font-normal text-left'
                               >
                                 +{overflow} more
-                              </button>
+                              </Button>
                             </PopoverPrimitive.Trigger>
                             <PopoverPrimitive.Portal>
                               <HandoffPopoverContent
@@ -504,7 +507,9 @@ const CalendarMonthView = ({
                                       · {dayEvents.length} Events
                                     </span>
                                   </div>
-                                  <button
+                                  <Button
+                                    variant='ghost'
+                                    size='iconSm'
                                     aria-label='Close'
                                     onClick={() => {
                                       setOpenOverflowDay(null);
@@ -512,10 +517,10 @@ const CalendarMonthView = ({
                                     }}
                                     data-track-category='CALLS'
                                     data-track-name='calendar-overflow-close'
-                                    className='text-muted-foreground hover:text-foreground transition-colors p-0.5 cursor-pointer'
+                                    className='size-5'
                                   >
                                     <X className='size-4' />
-                                  </button>
+                                  </Button>
                                 </div>
 
                                 {/* Event list */}

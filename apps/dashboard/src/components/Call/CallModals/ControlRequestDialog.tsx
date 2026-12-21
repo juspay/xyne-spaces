@@ -1,5 +1,6 @@
 import { Bot, Check, XCircle } from 'lucide-react';
 import { Dialog } from '../../ui/Dialog/Dialog';
+import { Button } from '@/components/ui/Button';
 
 interface ControlRequestDialogProps {
   isOpen: boolean;
@@ -37,29 +38,33 @@ export function ControlRequestDialog({
         </p>
 
         <div className='flex gap-3'>
-          <button
+          <Button
+            size='inline'
+            variant='default'
             onClick={onApprove}
-            className='flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-green-600 hover:bg-green-700 text-white font-medium transition-all duration-200 shadow-lg hover:shadow-xl'
+            className='duration-200 px-4 py-3 flex-1 flex items-center justify-center gap-2 shadow-lg'
             data-ph-capture-attribute-track-id='approve_control_request'
             data-track-category='CALLS'
             data-track-name='APPROVE_CONTROL_REQUEST'
             data-track-metadata={JSON.stringify({ requesterName })}
           >
-            <Check className='w-5 h-5' />
+            <Check className='size-5' />
             Approve
-          </button>
-          <button
+          </Button>
+          <Button
+            size='inline'
+            variant='secondary'
             onClick={onDeny}
-            className='flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gray-600 hover:bg-gray-700 dark:bg-gray-700 dark:hover:bg-gray-600 text-white font-medium transition-all duration-200 shadow-lg hover:shadow-xl'
+            className='duration-200 px-4 py-3 flex-1 flex items-center justify-center gap-2 shadow-lg'
             data-ph-capture-attribute-track-id='deny_control_request'
             data-track-event='BUTTON_CLICK'
             data-track-category='CALLS'
             data-track-name='DENY_CONTROL_REQUEST'
             data-track-metadata={JSON.stringify({ requesterName })}
           >
-            <XCircle className='w-5 h-5' />
+            <XCircle className='size-5' />
             Deny
-          </button>
+          </Button>
         </div>
       </div>
     </Dialog>

@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface PaginationControlsProps {
   currentPage: number;
@@ -26,13 +27,13 @@ export function PaginationControls({
   return (
     <>
       {currentPage > 0 && (
-        <button
+        <Button
+          variant='outline'
+          size={compact ? 'iconSm' : 'icon'}
           onClick={onPrevPage}
           className={cn(
-            'absolute z-10',
-            'bg-background hover:bg-muted text-foreground rounded-full',
-            'transition-all backdrop-blur-xs',
-            compact ? 'p-1' : 'p-2',
+            'absolute z-10 rounded-full backdrop-blur-xs',
+            compact && 'size-6',
             vertical ? 'left-1/2 -translate-x-1/2 top-2' : 'left-2 top-1/2 -translate-y-1/2',
           )}
           aria-label={vertical ? 'Previous page (up)' : 'Previous page (left)'}
@@ -40,17 +41,17 @@ export function PaginationControls({
           data-track-name='Pagination_Prev'
           data-track-metadata={JSON.stringify({ currentPage, totalPages: totalPageCount })}
         >
-          <PrevIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
-        </button>
+          <PrevIcon className={compact ? 'size-4 w-4 h-4' : 'w-5 h-5'} />
+        </Button>
       )}
       {currentPage < totalPageCount - 1 && (
-        <button
+        <Button
+          variant='outline'
+          size={compact ? 'iconSm' : 'icon'}
           onClick={onNextPage}
           className={cn(
-            'absolute z-10',
-            'bg-background hover:bg-muted text-foreground rounded-full',
-            'transition-all backdrop-blur-xs',
-            compact ? 'p-1' : 'p-2',
+            'absolute z-10 rounded-full backdrop-blur-xs',
+            compact && 'size-6',
             vertical ? 'left-1/2 -translate-x-1/2 bottom-2' : 'right-2 top-1/2 -translate-y-1/2',
           )}
           aria-label={vertical ? 'Next page (down)' : 'Next page (right)'}
@@ -58,8 +59,8 @@ export function PaginationControls({
           data-track-name='Pagination_Next'
           data-track-metadata={JSON.stringify({ currentPage, totalPages: totalPageCount })}
         >
-          <NextIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
-        </button>
+          <NextIcon className={compact ? 'size-4 w-4 h-4' : 'w-5 h-5'} />
+        </Button>
       )}
     </>
   );

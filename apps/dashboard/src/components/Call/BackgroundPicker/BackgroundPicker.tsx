@@ -18,6 +18,7 @@ import {
   loadCustomBackgrounds,
   saveCustomBackgrounds,
 } from '../../../utils/callBackground';
+import { Button } from '@/components/ui/Button';
 
 interface BackgroundPickerProps {
   callId?: string | undefined;
@@ -186,18 +187,20 @@ export function BackgroundPicker({ callId, className }: BackgroundPickerProps): 
         {customBackgrounds.map(custom => (
           <div key={custom.id} className='group relative'>
             {imageTile(custom.id, 'Your background', custom.url, custom.url)}
-            <button
+            <Button
+              variant='outline'
+              size='iconSm'
               type='button'
               onClick={() => removeCustom(custom.id)}
-              className='absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white opacity-0 transition-opacity hover:bg-black/80 focus-visible:opacity-100 group-hover:opacity-100'
+              className='absolute right-1 top-1 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 border-transparent bg-black/60 text-white hover:bg-black/80 hover:text-white dark:border-transparent dark:bg-black/60 dark:hover:bg-black/80 size-5'
               title='Remove background'
               aria-label='Remove background'
               data-track-category='CALLS'
               data-track-name='REMOVE_BACKGROUND_IMAGE'
               data-track-metadata={JSON.stringify({ callId })}
             >
-              <X className='h-3 w-3' />
-            </button>
+              <X className='size-3' />
+            </Button>
           </div>
         ))}
         {presets.map(p => (

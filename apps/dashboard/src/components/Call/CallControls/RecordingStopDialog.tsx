@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { Button } from '@/components/ui/Button';
 
 export interface RecordingStopDialogProps {
   /** Prefilled name, e.g. "Recording 1". */
@@ -73,24 +74,27 @@ export function RecordingStopDialog({
           data-track-name='RECORDING_RENAME_INPUT'
         />
         <div className='mt-4 flex justify-end gap-2'>
-          <button
+          <Button
+            size='sm'
+            variant='ghost'
             onClick={onDismiss}
             disabled={saving}
-            className='rounded-lg px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50'
+            className='text-gray-300 hover:bg-gray-700 hover:text-gray-300 dark:hover:bg-gray-700'
             data-track-category='CALLS'
             data-track-name='RECORDING_RENAME_SKIP'
           >
             Skip
-          </button>
-          <button
+          </Button>
+          <Button
+            size='sm'
+            variant='default'
             onClick={() => void handleConfirm()}
             disabled={saving}
-            className='rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50'
             data-track-category='CALLS'
             data-track-name='RECORDING_RENAME_SAVE'
           >
             {saving ? 'Saving…' : 'Save'}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

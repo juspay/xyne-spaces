@@ -22,6 +22,7 @@ import { useAskAIAvailable } from '../../../contexts/AskAIAvailabilityContext';
 // Disabled (LLM)
 // import { ENABLE_SUMMARY_ACTION_BUTTON } from '../../../config';
 import { useSpeakerIdentificationEnabled } from '../../SpeakerIdentification/useSpeakerIdentificationEnabled';
+import { Button } from '@/components/ui/Button';
 
 type AttachmentType = QueryResultType<
   typeof queries.conversationMessagesV2
@@ -63,22 +64,22 @@ export const GeneratePRDButton: React.FC<{
 
   return (
     <>
-      <button
+      <Button
+        variant='ghost'
         type='button'
         onClick={() => setIsModalOpen(true)}
         data-track-category='MESSAGE'
         data-track-name='OPEN_CALL_DETAILS'
         disabled={isLoading}
-        className='p-2 hover:bg-accent rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-muted-foreground hover:text-foreground'
         title={isCanvasCreated ? 'Generate Another PRD' : 'Generate PRD'}
         aria-label={isCanvasCreated ? 'Generate Another PRD' : 'Generate PRD'}
       >
         {isLoading ? (
-          <Loader2 className='h-4 w-4 animate-spin' />
+          <Loader2 className='size-4 h-4 w-4 animate-spin' />
         ) : (
-          <ClipboardList className='h-4 w-4' />
+          <ClipboardList className='size-4 h-4 w-4' />
         )}
-      </button>
+      </Button>
 
       <CreateDocumentModal
         isOpen={isModalOpen}
@@ -185,16 +186,16 @@ const ChatWithAskAIButton: React.FC<{
   };
 
   return (
-    <button
+    <Button
+      variant='ghost'
       type='button'
       onClick={handleClick}
       data-track-category='MESSAGE'
       data-track-name='CHAT_WITH_CALL_TRANSCRIPT'
-      className='p-2 hover:bg-accent rounded-lg transition-colors text-muted-foreground hover:text-foreground'
       title='Chat with Transcript'
     >
       <img alt='Ask AI' width='16' height='16' src='/svgs/icons/ai-bot-gradient-star.svg' />
-    </button>
+    </Button>
   );
 };
 

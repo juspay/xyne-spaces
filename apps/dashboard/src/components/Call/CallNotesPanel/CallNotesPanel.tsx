@@ -5,6 +5,7 @@ import { canvasService } from '../../../services/Canvas/canvasService';
 import { callService } from '../../../services/Call/callService';
 import { getApiErrorMessage } from '../../../utils/apiError';
 import { logger, Event } from '../../../utils/logger';
+import { Button } from '@/components/ui/Button';
 
 interface CallNotesPanelProps {
   callId: string;
@@ -71,16 +72,18 @@ export function CallNotesPanel({
             )}
           </div>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           onClick={onClose}
-          className='p-1 hover:bg-muted rounded-full transition-colors'
+          className='rounded-full size-6'
           title='Close'
           aria-label='Close'
           data-track-category='CALLS'
           data-track-name='CLOSE_CALL_NOTES'
         >
-          <X size={20} className='text-muted-foreground' />
-        </button>
+          <X size={20} className='text-muted-foreground size-5' />
+        </Button>
       </div>
 
       <div className='flex-1 min-h-0 overflow-hidden'>
@@ -92,14 +95,15 @@ export function CallNotesPanel({
         {state.status === 'error' && (
           <div className='flex h-full flex-col items-center justify-center gap-3 px-6 text-center'>
             <p className='text-sm text-muted-foreground'>{state.message}</p>
-            <button
+            <Button
+              variant='link'
+              size='inline'
               onClick={() => setAttempt(n => n + 1)}
-              className='text-sm font-medium text-primary hover:underline'
               data-track-category='CALLS'
               data-track-name='RETRY_CALL_NOTES'
             >
               Try again
-            </button>
+            </Button>
           </div>
         )}
         {state.status === 'ready' && (

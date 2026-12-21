@@ -7,6 +7,7 @@ import {
 } from 'react-zoom-pan-pinch';
 import { VideoTrack, type TrackReference } from '@livekit/components-react';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 import { DrawingCanvas, DrawingToolbar } from '../DrawingCanvas';
 import type { DrawingCanvasHandle } from '../DrawingCanvas';
 import { useDrawStore } from '../../../hooks/useDrawStore';
@@ -161,25 +162,23 @@ export function ScreenShareFullscreenModal({
       tabIndex={-1}
     >
       {/* Close Button */}
-      <button
+      <Button
         ref={closeButtonRef}
+        variant='outline'
+        size='iconLg'
         onClick={onClose}
         className={cn(
-          'absolute top-4 right-4 z-10',
-          'w-10 h-10 rounded-full',
-          'bg-black/50 hover:bg-black/70',
-          'border border-white/20',
-          'flex items-center justify-center',
-          'text-white/90 hover:text-white',
-          'transition-all duration-200',
-          'focus:outline-hidden focus:ring-2 focus:ring-white/30',
+          'absolute top-4 right-4 z-10 rounded-full',
+          'bg-black/50 hover:bg-black/70 dark:bg-black/50 dark:hover:bg-black/70',
+          'border-white/20 text-white/90 hover:text-white dark:border-white/20',
+          'focus-visible:border-white/20 focus-visible:ring-white/30',
         )}
         aria-label='Close fullscreen view'
         data-track-category='CALLS'
         data-track-name='Close_ScreenShare_Fullscreen'
       >
-        <Minimize2 className='w-5 h-5' />
-      </button>
+        <Minimize2 className='size-5' />
+      </Button>
 
       {/* Participant Name Label */}
       <div

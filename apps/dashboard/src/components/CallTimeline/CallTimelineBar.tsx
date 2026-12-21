@@ -36,6 +36,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
+import { Button } from '@/components/ui/Button';
 
 /** Stable identity, so a caller passing none doesn't hand this a new array each render. */
 const NO_PARTICIPANT_EVENTS: readonly ParticipantEvent[] = [];
@@ -152,7 +153,10 @@ export function CallTimelineBar({
       <div className='flex min-h-11 items-center gap-4'>
         {playback.canPlay && (
           <div className='flex shrink-0 items-center gap-0.5'>
-            <button
+            <Button
+              className='disabled:pointer-events-auto disabled:cursor-not-allowed'
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={playback.toggle}
               disabled={playback.state === 'loading'}
@@ -160,7 +164,6 @@ export function CallTimelineBar({
               data-track-name={playback.state === 'playing' ? 'pause_timeline' : 'play_timeline'}
               title={playback.state === 'playing' ? 'Pause' : PLAY_LABEL[mode]}
               aria-label={playback.state === 'playing' ? 'Pause' : PLAY_LABEL[mode]}
-              className='text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
             >
               {playback.state === 'loading' ? (
                 <Loader2 className='size-4 animate-spin' />
@@ -169,21 +172,22 @@ export function CallTimelineBar({
               ) : (
                 <Play className='size-4 translate-x-[0.5px]' />
               )}
-            </button>
+            </Button>
 
             {hasVideo && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     title='Choose what to play'
                     aria-label='Choose what to play'
                     data-track-category='CallTimeline'
                     data-track-name='timeline_playback_mode'
-                    className='rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
                   >
                     <ChevronDown className='size-3.5' />
-                  </button>
+                  </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align='start'>
                   <DropdownMenuItem onSelect={(): void => setPickedMode('audio')}>

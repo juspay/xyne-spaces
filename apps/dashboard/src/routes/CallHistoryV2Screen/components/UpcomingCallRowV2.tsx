@@ -169,25 +169,22 @@ export function UpcomingCallRowV2({
         </p>
       </div>
       <div className='flex shrink-0 items-center gap-1'>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
           onClick={handleCopyLink}
           data-track-category='CALLS'
           data-track-name='COPY_UPCOMING_CALL_LINK'
           aria-label='Copy call link'
-          className={cn(
-            'flex size-8 items-center justify-center rounded-lg border transition-colors',
-            isCopied
-              ? 'text-status-success'
-              : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
-          )}
+          className={cn(isCopied && 'text-status-success hover:text-status-success')}
         >
           {isCopied ? (
             <CheckTickDouble className='size-4' />
           ) : (
             <LinkChainSlant className='size-4' />
           )}
-        </button>
+        </Button>
         {!isEnded && isUserInvited && (
           <Button
             onClick={e => {
@@ -197,12 +194,8 @@ export function UpcomingCallRowV2({
             disabled={isUserInThisDevice}
             data-track-category='CALLS'
             data-track-name='JOIN_UPCOMING_CALL'
-            className={cn(
-              'h-8 shrink-0 rounded-lg px-3.5 py-0 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60',
-              isActive
-                ? 'bg-status-success text-background '
-                : 'border border-border bg-background text-foreground hover:bg-accent',
-            )}
+            variant={isActive ? 'default' : 'outline'}
+            className='h-8 shrink-0 rounded-lg px-3.5 py-0 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60'
           >
             {isUserInThisDevice ? 'Joined' : hasCurrentUserJoined ? 'Switch' : 'Join'}
           </Button>

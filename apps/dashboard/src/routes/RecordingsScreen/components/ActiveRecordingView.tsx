@@ -12,6 +12,7 @@ import { usePageCoverage } from '../../../hooks/usePageCoverage';
 import type { TranscriptEntry } from '../../../stores/recordingStore';
 import { formatElapsedTime } from '../../../utils/recordingUtils';
 import { HighlightedText } from './HighlightedText';
+import { Button } from '@/components/ui/Button';
 
 // Layout constants
 const SKELETON_ROW_HEIGHT = 48;
@@ -100,39 +101,45 @@ function TranscriptSearchBar({
             </span>
           )}
           <div className='flex items-center gap-1'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onPrevious}
               disabled={matchCount === 0}
-              className='p-1 text-muted-foreground/70 hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors'
+              className='size-6'
               aria-label='Previous match'
               data-track-category='RecordingsScreen'
               data-track-name='transcript_search_previous'
             >
               <ChevronUp className='size-4' strokeWidth={1.5} />
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onNext}
               disabled={matchCount === 0}
-              className='p-1 text-muted-foreground/70 hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors'
+              className='size-6'
               aria-label='Next match'
               data-track-category='RecordingsScreen'
               data-track-name='transcript_search_next'
             >
               <ChevronDown className='size-4' strokeWidth={1.5} />
-            </button>
+            </Button>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onClose}
-            className='p-1 text-muted-foreground/70 hover:text-foreground transition-colors'
+            className='size-6'
             aria-label='Close search'
             data-track-category='RecordingsScreen'
             data-track-name='transcript_search_close'
           >
             <X className='size-4' strokeWidth={1.5} />
-          </button>
+          </Button>
         </motion.div>
       ) : (
         <motion.button

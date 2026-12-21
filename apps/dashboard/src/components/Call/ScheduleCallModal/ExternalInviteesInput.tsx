@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect, useImperativeHandle, useRef } 
 import { Mail, X } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { extractEmail, splitGuestEntries } from '../../../utils/participantUtils';
+import { Button } from '@/components/ui/Button';
 
 export interface ExternalInviteesInputHandle {
   focus: () => void;
@@ -119,20 +120,22 @@ export const ExternalInviteesInput: React.FC<ExternalInviteesInputProps> = ({
             className='inline-flex items-center gap-1.5 bg-background border border-border rounded-md pl-2 pr-1 py-0.5 text-sm'
           >
             <span className='select-none'>{email}</span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onMouseDown={e => {
                 e.preventDefault();
                 e.stopPropagation();
                 remove(email);
               }}
-              className='inline-flex items-center justify-center size-4 rounded hover:bg-accent text-foreground transition-colors'
+              className='inline-flex items-center justify-center size-4'
               aria-label={`Remove ${email}`}
               data-track-category='CALLS'
               data-track-name='remove-external-invitee'
             >
-              <X size={12} />
-            </button>
+              <X className='size-3' size={12} />
+            </Button>
           </span>
         ))}
         {invalidEntries.map(entry => (
@@ -155,20 +158,22 @@ export const ExternalInviteesInput: React.FC<ExternalInviteesInputProps> = ({
             >
               {entry}
             </button>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onMouseDown={e => {
                 e.preventDefault();
                 e.stopPropagation();
                 removeInvalid(entry);
               }}
-              className='inline-flex items-center justify-center size-4 rounded hover:bg-red-500/15 transition-colors'
+              className='inline-flex items-center justify-center size-4'
               aria-label={`Remove ${entry}`}
               data-track-category='CALLS'
               data-track-name='remove-invalid-external-invitee'
             >
-              <X size={12} />
-            </button>
+              <X className='size-3' size={12} />
+            </Button>
           </span>
         ))}
         <input

@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
 import Tooltip from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 /** What the local user needs to talk to / take control of the agent. */
 export interface AgentControls {
@@ -195,14 +196,16 @@ export function AgentCard({
         {isHost ? (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
-                className='flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted'
+                className='flex items-center justify-center rounded-full'
                 aria-label='Xyne Automatic options'
                 title='More options'
               >
-                <MoreVertical className='h-4 w-4' />
-              </button>
+                <MoreVertical className='size-4 h-4 w-4' />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end' className='w-56'>
               <DropdownMenuItem

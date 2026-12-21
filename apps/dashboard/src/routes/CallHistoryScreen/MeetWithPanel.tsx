@@ -4,6 +4,7 @@ import type { User } from '../../machines/authMachine';
 import type { OtherUserCalls } from '../../hooks/useOtherUserCalls';
 import Avatar from '../../components/ui/Avatar/Avatar';
 import { getUserDisplayName } from '../../utils/userDisplayName';
+import { Button } from '@/components/ui/Button';
 
 // Wider type for the search list — zero-generated users have picture: string | null
 // which conflicts with authMachine User's index signature.
@@ -102,8 +103,10 @@ const MeetWithPanel = ({
                   <span className='text-foreground whitespace-nowrap'>
                     {getUserDisplayName(user) ?? user.email}
                   </span>
-                  <button
-                    className='text-muted-foreground hover:text-foreground transition-colors ml-0.5'
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
+                    className='ml-0.5'
                     onMouseDown={e => {
                       e.preventDefault();
                       onRemoveUser(user.id);
@@ -111,7 +114,7 @@ const MeetWithPanel = ({
                     aria-label={`Remove ${user.name}`}
                   >
                     <X className='size-3' />
-                  </button>
+                  </Button>
                 </div>
               );
             })}

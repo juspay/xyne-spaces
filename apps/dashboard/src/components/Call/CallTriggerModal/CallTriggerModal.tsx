@@ -17,6 +17,7 @@ import { useCallJoinOrInitiate } from '../../../hooks/useCallJoinOrInitiate';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { CallCard } from './CallCard';
 import { CallOrigin, InvitationResponse } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 interface CallParticipant {
   userId: string;
@@ -133,20 +134,19 @@ export const CallTriggerModal: React.FC<CallTriggerModalProps> = ({
   };
 
   const triggerButton = (
-    <button
+    <Button
+      variant={usesCustomTriggerStyle ? 'ghost' : 'default'}
+      size='sm'
       disabled={disabled}
       className={cn(
-        'h-full transition-colors rounded-lg p-2!',
+        'h-full gap-2 p-2! disabled:pointer-events-auto disabled:cursor-not-allowed',
         usesCustomTriggerStyle && 'w-full',
-        !usesCustomTriggerStyle && 'bg-primary',
-        'flex items-center justify-center gap-2',
-        disabled ? 'opacity-50 cursor-not-allowed' : '',
         className,
       )}
     >
       <PhoneDefault
         className={cn(
-          'h-4 w-4',
+          'size-4 h-4 w-4',
           isMobile && 'w-6!',
           !usesCustomTriggerStyle && (isMobile ? 'text-foreground' : 'text-background'),
         )}
@@ -156,9 +156,11 @@ export const CallTriggerModal: React.FC<CallTriggerModalProps> = ({
       )}
       {!isMobile && <div className='h-4 w-px bg-muted-foreground/50' />}
       {!isMobile && (
-        <ChevronDown className={cn('w-4 h-4', !usesCustomTriggerStyle && 'text-background')} />
+        <ChevronDown
+          className={cn('size-4 w-4 h-4', !usesCustomTriggerStyle && 'text-background')}
+        />
       )}
-    </button>
+    </Button>
   );
 
   if (!hasActiveCalls || (validActiveCalls.length === 1 && hasChannelCall && !isMobile)) {

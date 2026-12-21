@@ -7,6 +7,7 @@ import { type CallParticipantRow } from '../../hooks/useCallParticipantRoster';
 import { usePlatform } from '../../hooks/usePlatform';
 import { cn } from '../../utils/classNames';
 import { getCallParticipantCount, type Call } from '../CallHistoryScreen/callHistoryItem.utils';
+import { Button } from '@/components/ui/Button';
 
 /** Faces shown on the pill before it falls back to the bare count. */
 const MAX_PARTICIPANT_FACES = 4;
@@ -50,19 +51,17 @@ export function CallParticipantsPopover({
   if (participantCount === 0) return null;
 
   const trigger = (
-    <button
+    <Button
+      variant='outline'
+      size='sm'
       aria-label={`${participantCount} participants`}
       data-track-category='CallDetail'
       data-track-name='open-participants-modal'
-      className={cn(
-        'inline-flex h-7 items-center gap-1.5 rounded-full border pl-[3px] pr-2.5 transition-colors',
-        isOpen ? 'border-foreground/30 bg-accent' : 'border-border',
-        !isMobile && 'hover:bg-accent',
-      )}
+      className='h-7 gap-1.5 rounded-full pl-[3px] pr-2.5'
     >
       {faceUserIds.length > 0 && <AvatarGroup userIds={faceUserIds} size='sm' />}
       <span className='text-[12.5px] font-medium text-muted-foreground'>{participantCount}</span>
-    </button>
+    </Button>
   );
 
   return (

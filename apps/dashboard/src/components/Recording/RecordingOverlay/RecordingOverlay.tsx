@@ -265,32 +265,35 @@ export function RecordingOverlay(): React.ReactElement | null {
             </div>
 
             <div className='flex items-center gap-2 shrink-0'>
-              <button
+              <Button
+                variant='ghost'
                 aria-label={isPaused ? 'Resume recording' : 'Pause recording'}
                 onClick={handlePauseResume}
                 disabled={isStarting}
-                className='flex items-center justify-center w-9 h-9 rounded-full border border-border bg-foreground/15 hover:bg-foreground/25 transition-colors'
+                className='flex items-center justify-center rounded-full w-9'
                 data-track-category='RecordingOverlay'
                 data-track-name={isPaused ? 'resume_recording' : 'pause_recording'}
               >
                 {isPaused ? (
-                  <Play className='w-4 h-4 text-foreground' />
+                  <Play className='size-4 w-4 h-4 text-foreground' />
                 ) : (
-                  <Pause className='w-4 h-4 text-foreground' />
+                  <Pause className='size-4 w-4 h-4 text-foreground' />
                 )}
-              </button>
+              </Button>
 
-              <button
+              <Button
+                variant='destructive'
+                size='iconLg'
                 aria-label='Stop recording'
                 onClick={handleStop}
                 disabled={isStarting}
-                className='flex items-center justify-center w-10 h-10 rounded-full bg-destructive hover:bg-destructive/85 transition-colors'
+                className='flex items-center justify-center rounded-full'
                 data-track-category='RecordingOverlay'
                 data-track-name='stop_recording'
                 data-ph-capture-attribute-track-id='stop_recording'
               >
-                <Square className='w-4 h-4 text-destructive-foreground fill-current' />
-              </button>
+                <Square className='size-4 w-4 h-4 text-destructive-foreground fill-current' />
+              </Button>
             </div>
           </div>
 
@@ -332,8 +335,8 @@ export function RecordingOverlay(): React.ReactElement | null {
             </Button>
             <Button
               aria-label='Go to recordings'
-              className='w-8 bg-action-primary text-primary-foreground hover:text-primary-foreground transition-colors rounded-lg'
-              variant='outline'
+              className='w-8 text-primary-foreground hover:text-primary-foreground transition-colors rounded-lg'
+              variant='default'
               size='sm'
               onClick={() => void navigate('/recordings')}
               data-track-category='RecordingOverlay'

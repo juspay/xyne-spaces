@@ -1944,13 +1944,15 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                       sideOffset={6}
                       className='max-w-60'
                     >
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='inline'
                         type='button'
                         aria-label='About call updates'
-                        className='text-muted-foreground hover:text-foreground transition-colors'
+                        className='border-0 rounded-none text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
                       >
                         <Info className='size-3.5' strokeWidth={2} />
-                      </button>
+                      </Button>
                     </Tooltip>
                   </div>
                   {postCallUpdates && (
@@ -1962,7 +1964,9 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                             <span className='flex-1 truncate text-foreground'>
                               {selectedChannelItem.label}
                             </span>
-                            <button
+                            <Button
+                              variant='ghost'
+                              size='iconSm'
                               type='button'
                               onClick={() => {
                                 setUpdateChannelId(null);
@@ -1970,13 +1974,13 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                                 setChannelPickerOpen(true);
                                 requestAnimationFrame(() => channelInputRef.current?.focus());
                               }}
-                              className='ml-0.5 shrink-0 rounded p-0.5 text-foreground hover:bg-muted'
+                              className='ml-0.5 shrink-0 size-5'
                               aria-label={`Remove ${selectedChannelItem.label}`}
                               data-track-category='CALLS'
                               data-track-name='remove-post-call-channel'
                             >
                               <X className='size-3' />
-                            </button>
+                            </Button>
                           </div>
                         )}
                         <div className='min-w-0 flex-1'>
@@ -2028,13 +2032,15 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                 sideOffset={6}
                 className='max-w-60'
               >
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   aria-label='About ringing participants when the call starts'
-                  className='text-muted-foreground hover:text-foreground transition-colors'
+                  className='border-0 rounded-none text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
                 >
                   <Info className='size-3.5' strokeWidth={2} />
-                </button>
+                </Button>
               </Tooltip>
             </div>
           )}
@@ -2054,13 +2060,15 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                 sideOffset={6}
                 className='max-w-60'
               >
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   aria-label='About emailing call details to participants'
-                  className='text-muted-foreground hover:text-foreground transition-colors'
+                  className='border-0 rounded-none text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
                 >
                   <Info className='size-3.5' strokeWidth={2} />
-                </button>
+                </Button>
               </Tooltip>
             </div>
           )}

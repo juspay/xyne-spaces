@@ -10,6 +10,7 @@
 import type { ReactElement } from 'react';
 import { ConnectionQuality } from 'livekit-client';
 import { WifiOff } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 // ─── Reconnecting overlay ──────────────────────────────────────────────────────
 
@@ -86,15 +87,15 @@ export function RecordingConnectionWarningModal({
         </div>
 
         <div className='mt-5 flex justify-end'>
-          <button
+          <Button
+            variant='secondary'
             type='button'
             onClick={onDismiss}
-            className='px-4 py-2 text-sm font-medium bg-amber-500 hover:bg-amber-600 text-white rounded-lg transition-colors'
             data-track-category='RecordingsScreen'
             data-track-name='dismiss_connection_warning'
           >
             Dismiss
-          </button>
+          </Button>
         </div>
       </div>
     </div>

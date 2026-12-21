@@ -1,6 +1,7 @@
 import { Captions, X } from 'lucide-react';
 import { useCallMarkedMoments, useCallTranscripts } from '../../../stores/callTranscriptStore';
 import { LiveTranscriptList } from '../../Notetaker/LiveTranscriptList';
+import { Button } from '@/components/ui/Button';
 
 interface CallTranscriptPanelProps {
   callId: string;
@@ -55,17 +56,19 @@ export function CallTranscriptPanel({
           <Captions size={20} className='text-muted-foreground shrink-0' />
           <h2 className='text-lg font-semibold'>Transcript</h2>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           onClick={onClose}
-          className='p-1 hover:bg-muted rounded-full transition-colors'
+          className='rounded-full size-6'
           title='Close'
           aria-label='Close transcript'
           data-track-category='CALLS'
           data-track-name='CLOSE_CALL_TRANSCRIPT'
           data-track-metadata={JSON.stringify({ callId })}
         >
-          <X size={20} className='text-muted-foreground' />
-        </button>
+          <X size={20} className='text-muted-foreground size-5' />
+        </Button>
       </div>
 
       <div className='flex-1 min-h-0 overflow-hidden'>{body}</div>

@@ -30,16 +30,18 @@ export function RecordingLoadError({
             <nav aria-label='Breadcrumb' className='mb-3'>
               <ol className='flex items-center gap-1.5 text-sm'>
                 <li>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     onClick={onBack}
-                    className='flex items-center gap-1.5 text-muted-foreground transition-colors duration-300 hover:text-foreground'
+                    className='duration-300 flex items-center gap-1.5'
                     data-track-category='RecordingDetailV2'
                     data-track-name='breadcrumb_recordings_from_error'
                   >
                     <UturnLeft className='size-3.5' variant='Stroke' aria-hidden='true' />
                     Recordings
-                  </button>
+                  </Button>
                 </li>
                 <li aria-hidden='true' className='text-muted-foreground'>
                   /
@@ -100,6 +102,7 @@ export function RecordingLoadError({
                 </p>
 
                 <Button
+                  variant='secondary'
                   type='button'
                   size={null}
                   onClick={onBack}

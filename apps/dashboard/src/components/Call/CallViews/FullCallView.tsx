@@ -51,6 +51,7 @@ import {
 import { formatElapsedTime } from '../../../utils/recordingUtils';
 import { logger, Event } from '../../../utils/logger';
 import { usePlatform } from '../../../hooks/usePlatform';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Reports whether the call is a one-on-one DM. The channel lookup goes through
@@ -747,19 +748,21 @@ export function FullCallView({
             onClick={handleToggleParticipantsSidebar}
           />
           {!hideMinimize && (
-            <button
+            <Button
+              variant='ghost'
+              size='lg'
               type='button'
               onClick={onMinimize}
-              className='flex h-10 items-center gap-2 rounded-full bg-[#333537] px-3 text-sm font-medium text-[#e3e3e3] outline-hidden transition-colors hover:bg-[#404245] focus-visible:ring-2 focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#131314] sm:pl-3 sm:pr-4'
+              className='flex items-center gap-2 rounded-full bg-[#333537] text-[#e3e3e3] hover:bg-[#404245] hover:text-[#e3e3e3] focus-visible:border-transparent focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#131314] dark:hover:bg-[#404245]'
               title='Minimize to a floating window'
               aria-label='Minimize call'
               data-track-category='CALLS'
               data-track-name='TOGGLE_VIEW_MODE'
               data-track-metadata={JSON.stringify({ callId, viewMode: 'full', source: 'top_bar' })}
             >
-              <Minimize2 className='h-4 w-4' />
+              <Minimize2 className='size-4 h-4 w-4' />
               <span className='hidden sm:inline'>Minimize</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
