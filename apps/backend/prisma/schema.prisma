@@ -69,7 +69,7 @@ model Model {
 
   @@index([workspaceId])
   @@map("models")
-  @@schema("public")
+  @@schema("non_zero")
 }
 
 model Tool {
