@@ -7,7 +7,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const KMS_SECRET_NAMES = ['TRANSFORMER_S2S_KEY'] as const;
-export type KmsSecretName = (typeof KMS_SECRET_NAMES)[number];
+/**
+ * Secrets a deployment may leave out. DLP_S2S_KEY_TRANSFORMER: the key the DLP service accepts
+ * from the transformer, needed only where DLP_SERVICE_URL is set.
+ */
+export const OPTIONAL_KMS_SECRET_NAMES = ['DLP_S2S_KEY_TRANSFORMER'] as const;
+export type KmsSecretName = (typeof KMS_SECRET_NAMES)[number] | (typeof OPTIONAL_KMS_SECRET_NAMES)[number];
 export type KmsSecrets = Partial<Record<KmsSecretName, string>>;
 
 export const KMS_CIPHERTEXT_DIR = '/etc/secrets/kms';
@@ -24,7 +29,7 @@ export function readCiphertexts(env: NodeJS.ProcessEnv, dir: string): Array<[Kms
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     files = null;
   }
-  return KMS_SECRET_NAMES.flatMap((name): Array<[KmsSecretName, string]> => {
+  return [...KMS_SECRET_NAMES, ...OPTIONAL_KMS_SECRET_NAMES].flatMap((name): Array<[KmsSecretName, string]> => {
     const ciphertext = files ? (files.includes(name) ? readFileSync(join(dir, name), 'utf8') : '') : (env[name] ?? '');
     return ciphertext.trim() ? [[name, ciphertext.trim()]] : [];
   });
