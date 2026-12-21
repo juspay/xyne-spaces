@@ -1,0 +1,177 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"cloud.google.com/go/storage"
+	"github.com/gorilla/websocket"
+	"github.com/livekit/protocol/auth"
+	"github.com/livekit/protocol/livekit"
+	"google.golang.org/protobuf/proto"
+)
+
+// worker is a LiveKit agent worker (the protocol livekit-agents speaks): LiveKit offers it the
+// jobs the backend dispatches to its agent name, so the backend's dispatch, claim checks and
+// redispatch work for it as for the Python agent. Each accepted job is one call.
+type worker struct {
+	cfg        config
+	services   *services
+	bucket     *storage.BucketHandle
+	registered atomic.Bool
+	mu         sync.Mutex
+	conn       *websocket.Conn
+	calls      map[string]func() // by job id: ends the call
+	running    sync.WaitGroup
+}
+
+// run works until ctx ends, then waits for its calls to store what they have in hand.
+func (w *worker) run(ctx context.Context) {
+	defer w.running.Wait()
+	for backoff := time.Second; ctx.Err() == nil; backoff = min(backoff*2, 30*time.Second) {
+		if err := w.session(ctx); err != nil {
+			slog.Warn("worker_disconnected", "error", err, "retry_in", backoff)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(backoff):
+		}
+	}
+}
+
+// session registers once and serves the server's messages until the connection drops.
+func (w *worker) session(ctx context.Context) error {
+	at := auth.NewAccessToken(w.cfg.apiKey, w.cfg.apiSecret).SetVideoGrant(&auth.VideoGrant{Agent: true})
+	token, err := at.ToJWT()
+	if err != nil {
+		return err
+	}
+	url := strings.Replace(strings.TrimRight(w.cfg.livekitURL, "/"), "http", "ws", 1) + "/agent"
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, url, http.Header{"Authorization": {"Bearer " + token}})
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	defer w.registered.Store(false)
+	w.mu.Lock()
+	w.conn = conn
+	w.mu.Unlock()
+	go func() { <-ctx.Done(); conn.Close() }()
+
+	err = w.send(&livekit.WorkerMessage{Message: &livekit.WorkerMessage_Register{Register: &livekit.RegisterWorkerRequest{
+		Type:      livekit.JobType_JT_ROOM,
+		AgentName: w.cfg.agentName,
+		Version:   "call-agent-backend/1",
+		// Subscribe and publish data (captions); never publish media.
+		AllowedPermissions: &livekit.ParticipantPermission{CanSubscribe: true, CanPublishData: true, Agent: true},
+	}}})
+	if err != nil {
+		return err
+	}
+
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { // load reports double as the keepalive
+		for t := time.NewTicker(5 * time.Second); ; {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				w.reportStatus()
+			}
+		}
+	}()
+
+	for {
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			return err
+		}
+		var msg livekit.ServerMessage
+		if err := proto.Unmarshal(data, &msg); err != nil {
+			return err
+		}
+		switch m := msg.Message.(type) {
+		case *livekit.ServerMessage_Register:
+			w.registered.Store(true)
+			slog.Info("worker_registered", "worker_id", m.Register.WorkerId, "agent_name", w.cfg.agentName)
+			w.reportStatus()
+		case *livekit.ServerMessage_Availability:
+			job := m.Availability.Job
+			available := w.active() < w.cfg.maxCalls
+			slog.Info("job_offered", "job_id", job.Id, "room", job.Room.GetName(), "available", available)
+			_ = w.send(&livekit.WorkerMessage{Message: &livekit.WorkerMessage_Availability{Availability: &livekit.AvailabilityResponse{
+				JobId: job.Id, Available: available, ParticipantIdentity: "agent-" + job.Id,
+			}}})
+		case *livekit.ServerMessage_Assignment:
+			w.start(ctx, m.Assignment)
+		case *livekit.ServerMessage_Termination:
+			w.mu.Lock()
+			if end := w.calls[m.Termination.JobId]; end != nil {
+				end()
+			}
+			w.mu.Unlock()
+		}
+	}
+}
+
+func (w *worker) start(ctx context.Context, a *livekit.JobAssignment) {
+	job := a.Job
+	url := w.cfg.livekitURL
+	if a.Url != nil && *a.Url != "" {
+		url = *a.Url
+	}
+	ended := make(chan struct{})
+	w.mu.Lock()
+	w.calls[job.Id] = sync.OnceFunc(func() { close(ended) })
+	w.mu.Unlock()
+	w.reportStatus()
+	w.running.Go(func() {
+		status, reason := livekit.JobStatus_JS_SUCCESS, ""
+		if err := runCall(ctx, w.cfg, w.services, w.bucket, url, a.Token, job, ended); err != nil {
+			status, reason = livekit.JobStatus_JS_FAILED, err.Error()
+			slog.Error("call_failed", "room", job.Room.GetName(), "job_id", job.Id, "error", err)
+		}
+		w.mu.Lock()
+		delete(w.calls, job.Id)
+		w.mu.Unlock()
+		_ = w.send(&livekit.WorkerMessage{Message: &livekit.WorkerMessage_UpdateJob{UpdateJob: &livekit.UpdateJobStatus{JobId: job.Id, Status: status, Error: reason}}})
+		w.reportStatus()
+	})
+}
+
+func (w *worker) active() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.calls)
+}
+
+func (w *worker) reportStatus() {
+	n := w.active()
+	status := livekit.WorkerStatus_WS_AVAILABLE
+	if n >= w.cfg.maxCalls {
+		status = livekit.WorkerStatus_WS_FULL
+	}
+	_ = w.send(&livekit.WorkerMessage{Message: &livekit.WorkerMessage_UpdateWorker{UpdateWorker: &livekit.UpdateWorkerStatus{
+		Status: &status, Load: float32(n) / float32(w.cfg.maxCalls), JobCount: uint32(n),
+	}}})
+}
+
+func (w *worker) send(msg *livekit.WorkerMessage) error {
+	data, err := proto.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.conn == nil {
+		return fmt.Errorf("not connected")
+	}
+	return w.conn.WriteMessage(websocket.BinaryMessage, data)
+}

@@ -428,7 +428,7 @@ async def entrypoint(ctx: JobContext):
                     asyncio.create_task(ai_manager.request_control(participant_id, participant_name))
             
             elif payload.get("type") == "ai_control_transfer":
-                logger.info(f"Received ai_control_transfer from {participant_name} ({participant_id})")
+                logger.info(f"Received ai_control_transfer from {participant_id}")
                 logger.info(f"Payload: {payload}")
                 
                 # SECURITY: Validate that current controller is approving the transfer

@@ -249,6 +249,43 @@ services:
       - "host.containers.internal:host-gateway"
     restart: unless-stopped
 
+  # --- xyne-transcriber (TRANSCRIPTION_AGENT_NAME=xyne-transcriber) ---
+  # Started by the private repo's scripts/xyne-transcriber.mjs, which fills in the empty values and
+  # runs the encryption service and the gateway these two need.
+  call-agent-backend:
+    profiles: [xyne-transcriber]
+    build:
+      context: .
+      dockerfile: apps/call-agent-backend/Dockerfile
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-call-agent-backend
+    environment:
+      - AGENT_NAME=xyne-transcriber
+      - LIVEKIT_URL=ws://livekit:7880
+      - LIVEKIT_API_KEY=localdevkey
+      - LIVEKIT_API_SECRET=localdevsecret
+      - BACKEND_URL=http://host.containers.internal:3001
+      - MEDIA_SERVICE_URL=http://media-service:8090
+      - STORAGE_EMULATOR_HOST=http://fake-gcs:4443
+      - GATEWAY_URL=${GATEWAY_URL:-}
+      - ENCRYPTION_SERVICE_URL=${TRANSCRIBER_ENCRYPTION_URL:-}
+      - MEDIA_SERVICE_TOKEN=${MEDIA_SERVICE_TOKEN:-}
+      - TRANSCRIPTION_AGENT_API_KEY=${TRANSCRIPTION_AGENT_API_KEY:-}
+      - TRANSCRIPTION_BUCKET_NAME=${TRANSCRIPTION_BUCKET_NAME:-}
+    extra_hosts:
+      - "host.containers.internal:host-gateway"
+
+  media-service:
+    profiles: [xyne-transcriber]
+    build:
+      context: .
+      dockerfile: apps/media-service/Dockerfile
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-media-service
+    environment:
+      - GATEWAY_PUBLIC_KEY=${GATEWAY_PUBLIC_KEY:-}
+      - MEDIA_SERVICE_TOKEN=${MEDIA_SERVICE_TOKEN:-}
+      - MEDIA_TRANSIT_CLIENT_KEY=${MEDIA_TRANSIT_CLIENT_KEY:-}
+      - MEDIA_TRANSIT_SERVER_KEYS=${MEDIA_TRANSIT_SERVER_KEYS:-}
+
   # --- OpenTelemetry Collector ---
   otel-collector:
     image: mirror.gcr.io/otel/opentelemetry-collector-contrib:latest

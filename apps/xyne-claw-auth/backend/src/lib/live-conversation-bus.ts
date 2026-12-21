@@ -22,6 +22,7 @@
 import { EventEmitter } from "node:events";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
+import { boundToCaller, inRootContext } from "./root-context.js";
 
 const log = createLogger("live-bus");
 
@@ -57,8 +58,13 @@ const local = new EventEmitter();
 local.setMaxListeners(0);
 
 let _subReady = false;
+// Created in the root context (lib/root-context.ts): the connection serves every request on the pod.
 function ensureSubscriber(): void {
   if (_subReady) return;
+  inRootContext(openSubscriber);
+}
+
+function openSubscriber(): void {
   _subReady = true;
   // Subscribe mode needs a dedicated connection (can't issue commands on it).
   const sub = redisService.getConnection().duplicate();
@@ -99,6 +105,8 @@ export function publishLiveEvent(conversationId: string, event: LiveEvent): void
  */
 export function subscribeLive(conversationId: string, handler: (evt: LiveEvent) => void): () => void {
   ensureSubscriber();
-  local.on(conversationId, handler);
-  return () => local.off(conversationId, handler);
+  // Runs as the request that subscribes (its principal), not as the subscriber.
+  const listener = boundToCaller(handler);
+  local.on(conversationId, listener);
+  return () => local.off(conversationId, listener);
 }

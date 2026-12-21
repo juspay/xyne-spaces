@@ -97,7 +97,7 @@ export interface RecoverySessionContext {
    *  sessionId (e.g. when the dispatch id is not a valid internal id), so
    *  callbacks like /webhook/progress resolve ctx from THIS recovery context
    *  rather than the Redis session. Without agentId, per-agent config reads
-   *  (e.g. `hideLivePreview`) silently fall back to defaults. */
+   *  silently fall back to defaults. */
   agentId?: string;
   agentOrgId?: string | null;
   agentSlug?: string | undefined;

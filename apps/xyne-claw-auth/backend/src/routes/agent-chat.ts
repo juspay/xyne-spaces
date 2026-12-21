@@ -4643,9 +4643,6 @@ async function runAgentChatViaSse(
               // arrives. Mirrors the run-stream.ts wiring.
               pendingStreams.get(callbackId)?.sendEvent("cancelled", { reason: reason ?? "cancelled" });
             },
-            // No onSandboxPreview — the legacy /progress handler silently
-            // drops unknown shapes, so mirror that to keep behavior identical
-            // until a consumer needs it.
           },
         });
 

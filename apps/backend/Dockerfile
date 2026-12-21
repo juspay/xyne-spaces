@@ -111,9 +111,17 @@ FROM mwader/static-ffmpeg:7.1.1@sha256:11a44711684c0b9f754c047dcd64235b8b52deab2
 # Includes by default: Node 22 runtime, glibc, libssl3t64 (Prisma targets
 # debian-openssl-3.0.x, ABI-compatible with openssl 3.5), CA certs, /tmp, and a
 # built-in `nonroot` user (UID 65532). Entrypoint is `node`.
-# Debian 13 distroless: ships openssl 3.5.7 and glibc 2.41 with Debian's current
-# security fixes, so no hand-patched libssl overlay is needed. Pinned by digest.
-FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:10747a1323be68f206aed893599d43e6697ad67257e7c42703553f99fbce3d33 AS runner
+# Debian 13 distroless: ships openssl 3.5.10 and glibc 2.41-12+deb13u6, so no
+# hand-patched libssl overlay is needed. Pinned by digest.
+#
+# Pinning by digest freezes the OS package set, so this pin goes STALE as Debian
+# publishes security updates — the previous digest (10747a13) sat on openssl
+# 3.5.7-1~deb13u3 / glibc +deb13u4 and carried 5 HIGH OS CVEs (CVE-2026-107494,
+# -124709 libssl3t64; -136270 libc6; -85091 zlib1g; -124851 libzstd1), all of
+# which already had Debian fixes. Re-resolve this digest against
+# `gcr.io/distroless/nodejs22-debian13:nonroot` whenever a scan flags OS
+# packages; it is a one-line change and only the final stage rebuilds.
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS runner
 WORKDIR /app
 
 # The prod-slim `pnpm deploy` tree from the builder: a flat, prod-only

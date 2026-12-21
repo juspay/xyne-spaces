@@ -80,6 +80,12 @@ export async function readState(page: Page): Promise<MeetState> {
   return (await page.evaluate("window.__xyneMeetBot.state()")) as MeetState;
 }
 
+/** Which of the known things (MEET.SCREEN) Meet's page shows: labels of ours, never its text. */
+export async function readScreen(page: Page): Promise<{ screen: string[] }> {
+  const screen = await page.evaluate("window.__xyneMeetBot.screen()").catch(() => ["unreadable"]);
+  return { screen: screen as string[] };
+}
+
 /**
  * Meet's "Do you want people to see and hear you?" dialog (and other one-off
  * notices) can show up before or after the join click; it sits on top of the
