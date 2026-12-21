@@ -119,7 +119,6 @@
     "packages/spec/src/contract/internal-api/**",
     "packages/storage/**",
     "packages/cache/**",
-    "packages/secrets-vault/**",
     "packages/framework/**",
 
     "apps/backend/package.json",
@@ -608,7 +607,6 @@
       "apps/dashboard/src/routes/ReleaseDetailScreen/**",
       "apps/dashboard/src/routes/SdkSsoAuthorizeScreen/**",
       "apps/dashboard/src/routes/SdlcScreen/**",
-      "apps/dashboard/src/routes/SecretsScreen/**",
       "apps/dashboard/src/routes/SystemPalette/**",
       "apps/dashboard/src/routes/TeamIntelligenceScreen/**",
       "apps/dashboard/src/routes/TermsOfServiceScreen/**",

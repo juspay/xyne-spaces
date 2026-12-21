@@ -98,7 +98,6 @@
     "@xyne/litellm-client": "workspace:*",
     "@xyne/file-extract": "workspace:*",
     "@xyne/orchestrator": "workspace:*",
-    "@xyne/secrets-vault": "workspace:*",
     "@xyne/shared": "workspace:*",
     "@xyne/spec": "workspace:*",
     "@xyne/storage": "workspace:*",
