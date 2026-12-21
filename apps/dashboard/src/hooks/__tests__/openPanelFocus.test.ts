@@ -99,6 +99,39 @@ describe('openPanelFocus', () => {
   });
 });
 
+describe('openPanelFocus after a reload', () => {
+  beforeEach(() => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => saved.set(key, value),
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('does not run an applied command again once the page reloads', async () => {
+    expect(openPanelFocus('thread-r', { browser: true }, sent('k1', 10))).toBe(true);
+    vi.resetModules();
+    const reloaded = await import('../useThreadArtifacts');
+    expect(reloaded.openPanelFocus('thread-r', { browser: true }, sent('k1', 10))).toBe(false);
+    expect(reloaded.openPanelFocus('thread-r', { home: true }, sent('k0', 8))).toBe(false);
+    expect(reloaded.openPanelFocus('thread-r', { home: true }, sent('k2', 12))).toBe(true);
+    expect(reloaded.openPanelFocus('thread-s', { home: true }, sent('k1', 10))).toBe(true);
+  });
+
+  it('keeps working when storage holds junk', async () => {
+    window.localStorage.setItem('xyne:panel-commands-applied-at', 'not json');
+    vi.resetModules();
+    const reloaded = await import('../useThreadArtifacts');
+    expect(reloaded.openPanelFocus('thread-t', { home: true }, sent('k1', 10))).toBe(true);
+  });
+});
+
 describe('takeThreadPreference', () => {
   beforeEach(() => {
     const saved = new Map<string, string>();

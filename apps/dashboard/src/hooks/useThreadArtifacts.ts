@@ -23,17 +23,64 @@ import {
 
 const NO_ARTIFACTS: readonly ConversationArtifact[] = [];
 const MAX_REMEMBERED_COMMANDS = 50;
+const APPLIED_COMMANDS_KEY = 'xyne:panel-commands-applied-at';
+const MAX_SAVED_CONVERSATIONS = 100;
 
 interface AppliedCommands {
   ids: Set<string>;
   latestAt: number;
+  savedAt: number;
 }
 
 const appliedCommands = new Map<string, AppliedCommands>();
 
+function readSavedCommandTimes(): Record<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(APPLIED_COMMANDS_KEY) ?? '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const times: Record<string, number> = {};
+    for (const [conversationId, at] of Object.entries(parsed)) {
+      if (typeof at === 'number' && Number.isFinite(at)) {
+        times[conversationId] = at;
+      }
+    }
+    return times;
+  } catch {
+    return {};
+  }
+}
+
+function saveCommandTime(conversationId: string, at: number): void {
+  try {
+    const times = readSavedCommandTimes();
+    times[conversationId] = at;
+    const kept = Object.entries(times)
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, MAX_SAVED_CONVERSATIONS);
+    window.localStorage.setItem(APPLIED_COMMANDS_KEY, JSON.stringify(Object.fromEntries(kept)));
+  } catch {
+    return;
+  }
+}
+
+function appliedFor(conversationId: string): AppliedCommands {
+  const known = appliedCommands.get(conversationId);
+  if (known) {
+    return known;
+  }
+  const savedAt = readSavedCommandTimes()[conversationId] ?? 0;
+  return { ids: new Set<string>(), latestAt: savedAt, savedAt };
+}
+
 function takeCommand(conversationId: string, command: { id: string; at: number }): boolean {
-  const applied = appliedCommands.get(conversationId) ?? { ids: new Set<string>(), latestAt: 0 };
-  if (applied.ids.has(command.id) || command.at < applied.latestAt) {
+  const applied = appliedFor(conversationId);
+  if (
+    applied.ids.has(command.id) ||
+    command.at < applied.latestAt ||
+    command.at <= applied.savedAt
+  ) {
     return false;
   }
   applied.ids.add(command.id);
@@ -43,6 +90,7 @@ function takeCommand(conversationId: string, command: { id: string; at: number }
   }
   applied.latestAt = command.at;
   appliedCommands.set(conversationId, applied);
+  saveCommandTime(conversationId, command.at);
   return true;
 }
 
