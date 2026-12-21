@@ -3,11 +3,8 @@ import { DatabaseClient } from '@/database/client';
 import type { GoogleCalendarPushState } from '@/database/repositories/callRepository';
 import { db } from '@/database/client';
 import { MessageType } from '@xyne/shared';
-import { pushCallToCalendar, type CalendarPushCall } from '@/services/callCalendarPushService';
 import type { CallTranscriptionJobData } from '@/queues/callTranscriptionQueue';
 import type { CallTranscriptionService } from '@/services/ozonetel/callTranscriptionService';
-import { config } from '@/config/env';
-import { getStorageService } from '@/services/storage';
 import { asService, rawQuery } from './base';
 import { resolveWorkspaceIdFromModel } from './tenantUtils';
 
@@ -20,23 +17,6 @@ export async function findCallInItsWorkspace(externalId: string, actor: string, 
   if (!workspaceId) return null;
   return asService(['Call'], reason, actor, workspaceId, async () =>
     await DatabaseClient.getInstance().call.findUnique({ where: { externalId } }),
-  );
-}
-
-/**
- * Relocated from callCalendarPushService.ts's syncCallToGoogleCalendar. Background push job →
- * no request context, actor is the call's creator since the calendar event is pushed on their
- * behalf.
- */
-export function syncCallToGoogleCalendarAsCreator(
-  call: CalendarPushCall,
-): Promise<void> {
-  return asService(
-    ['Call'],
-    'calendar push job: background job has no request context, pushed on behalf of the call\'s creator',
-    call.createdByUserId,
-    call.workspaceId,
-    () => pushCallToCalendar(call),
   );
 }
 
@@ -208,31 +188,5 @@ export function runCallTranscriptionJob(
       const { callTranscriptionService } = await import('@/services/ozonetel/callTranscriptionService');
       return callTranscriptionService.process(job, attempt, maxAttempts);
     },
-  );
-}
-
-/**
- * Relocated from services/callRecordingService.ts's stitch. Background job → no request context;
- * acts as the user who started the recording, in the call's workspace, so the stitched MP4 is
- * stored under the workspace storage key (with storage encryption on, a write with no workspace
- * is refused).
- */
-export async function uploadStitchedRecording(params: {
-  startedBy: string;
-  workspaceId: string;
-  path: string;
-  buffer: Buffer;
-  contentType: string;
-}): Promise<void> {
-  await asService(
-    [],
-    'recording stitch job: background job has no request context, the MP4 is written under the call workspace storage key',
-    params.startedBy,
-    params.workspaceId,
-    () =>
-      getStorageService(config.gcs.transcriptionBucketName).uploadFileV2(params.buffer, {
-        path: params.path,
-        contentType: params.contentType,
-      }),
   );
 }

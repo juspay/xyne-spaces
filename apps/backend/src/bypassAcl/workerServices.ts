@@ -23,13 +23,15 @@ import {
 } from '@xyne/shared';
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, inWorkspace } from '@/bypassAcl/base';
-import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
+import { catchUpEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
 import { createEtaBreachSystemMessage, commitStageEtaDecision, dispatchStageEtaNotifications } from '@/bypassAcl/ticketEtaServices';
 import { markTicketsStageOverdue } from '@/bypassAcl/ticketServices';
 import { config, config as appConfig } from '@/config/env';
 import { DatabaseClient, db, readReplicaDb } from '@/database/client';
+import { runInRequestContext } from '@/database/tenant/context';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
 import { PENDING_CALL_TTL_MS } from '@/database/repositories/callRepository';
@@ -1437,21 +1439,38 @@ export async function reenqueuePendingDelayedMessagesInEachWorkspace(): Promise<
   );
 }
 
-/** Moved from workers/delayedMessageWorker.ts. Sends one delayed message as the service actor in its own workspace. */
-export function processDelayedMessageJobInWorkspace(
+/**
+ * Moved from workers/delayedMessageWorker.ts. Sends one delayed message as its sender, under the
+ * table ACLs, as the send-now path (a Zero side effect of the sender's own request) does. A sender
+ * who can no longer act in the workspace (deactivated, left) runs in workspace scope instead, so
+ * the preflight still marks the message FAILED rather than leaving it pending.
+ */
+export async function processDelayedMessageJobInWorkspace(
   workspaceId: string,
   data: DelayedMessageJobData,
   jobId: Bull.JobId,
   attemptsMade: number,
   attempts: number | undefined,
 ): Promise<void> {
-  return asService(
+  const run = async () => await processDelayedMessageJob(data, jobId, attemptsMade, attempts);
+  const asWorkspace = () => asService(
     ['DelayedMessage', 'Message', 'Activity'],
-    'delayed message: send one delayed message, in its workspace',
+    'delayed message: the sender is gone or cannot act, so the job runs in its workspace to record the failure',
     'delayed-message-worker',
     workspaceId,
-    async () => await processDelayedMessageJob(data, jobId, attemptsMade, attempts),
+    run,
   );
+  const row = await asService(
+    ['DelayedMessage'],
+    'delayed message: who scheduled it, to send it as them',
+    'delayed-message-worker',
+    workspaceId,
+    async () => await DatabaseClient.getInstance().delayedMessage.findUnique({ where: { id: data.delayedMessageId }, select: { senderId: true } }),
+  );
+  if (!row) return asWorkspace();
+  const identity = await getUserIdentityData(row.senderId, workspaceId);
+  if (!identity) return asWorkspace();
+  await runInRequestContext(identityRequest(identity), run);
 }
 
 
@@ -1614,9 +1633,8 @@ async function processEmailFetchJob(job: Bull.Job<EmailFetchJobData>): Promise<v
       : undefined;
   let result: Awaited<ReturnType<NonNullable<typeof adapter.refetch>>>;
   try {
-    // Background job → open a tenant scope from the source's workspaceId so ingested
-    // emails/drafts/assignments get workspaceId stamped instead of leaking NULL.
-    const fetch = () => refetchEmailSource(source.workspaceId, adapter, source, options);
+    // Already inside inJobWorkspace's scope (the job's workspace, checked equal to the source's above).
+    const fetch = () => adapter.refetch!(source, options);
     if (config.google.pubsubDeliveryMode === 'poll' && isPollableSource(source)) {
       // A poll in the middle could open a second ticket for a thread this is importing.
       const run = await runExclusiveMailboxSync(source.id, fetch, { waitMs: FETCH_LOCK_WAIT_MS });
@@ -1646,7 +1664,7 @@ async function processEmailFetchJob(job: Bull.Job<EmailFetchJobData>): Promise<v
 async function processSocialMediaJob(
   job: Bull.Job<SocialMediaFetchJobData>,
 ): Promise<void> {
-  const { sourceIds, channelId, workspaceId, startDate, endDate } = job.data;
+  const { sourceIds, channelId, startDate, endDate } = job.data;
   const backfill =
     startDate && endDate
       ? { startDate: new Date(startDate), endDate: new Date(endDate) }
@@ -1655,7 +1673,7 @@ async function processSocialMediaJob(
     `[EMAIL-FETCH-WORKER] Processing review sync job ${job.id} — channel ${channelId}`,
   );
 
-  const { synced, busy } = await syncSocialMediaSources(workspaceId, sourceIds, backfill);
+  const { synced, busy } = await syncSocialMediaSources(sourceIds, backfill);
 
   logger.info(
     `[EMAIL-FETCH-WORKER] Review sync job ${job.id} done — new=${synced} busy=${busy.length}`,

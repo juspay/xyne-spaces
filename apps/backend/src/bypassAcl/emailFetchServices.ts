@@ -8,8 +8,6 @@ import { db } from '@/database/client';
 import { catchUpFromCursor } from '@/integrations/adapters/google/refetch';
 import { socialMediaService } from '@/integrations/social-media/socialMediaService';
 import { emailService } from '@/services/emailService';
-import type { ExternalSource } from '@prisma/client';
-import type { ExternalSourceAdapter, RefetchOptions } from '@/integrations/core/types';
 import type { EmailClassificationWorker } from '@/workers/emailClassificationWorker';
 
 const EMAIL_FETCH_TABLES = ['Conversation', 'Email', 'ExternalMessage', 'ExternalSource', 'Ticket', 'TicketActivity'] as const;
@@ -71,61 +69,32 @@ export function updateSourceSyncCursorLocked(
 }
 
 /**
- * Relocated from workers/emailFetchWorker.ts's processFetchJob. Same reasoning as
- * catchUpEmailSource — an explicit refetch of a window is also a background job with no request
- * context.
- */
-export function refetchEmailSource(
-  workspaceId: string,
-  adapter: ExternalSourceAdapter,
-  source: ExternalSource,
-  options: RefetchOptions | undefined,
-) {
-  return asService(
-    [...EMAIL_FETCH_TABLES],
-    'email fetch worker: background job has no request context, ingested rows need workspaceId stamped',
-    'email-fetch-worker',
-    workspaceId,
-    () => adapter.refetch!(source, options),
-  );
-}
-
-/**
- * Relocated from workers/emailFetchWorker.ts's processReviewSyncJob. Social-media review sync is
- * also a background job with no request context, so ingested rows need workspaceId stamped.
+ * Relocated from workers/emailFetchWorker.ts's processReviewSyncJob. Runs inside the email fetch
+ * worker's job scope (workerServices.ts inJobWorkspace), so ingested rows get workspaceId stamped.
  * Returns how many new interactions were synced across the sources.
  */
-export function syncSocialMediaSources(
-  workspaceId: string,
+export async function syncSocialMediaSources(
   sourceIds: string[],
   backfill: { startDate: Date; endDate: Date } | undefined,
 ): Promise<{ synced: number; busy: string[] }> {
-  return asService(
-    ['ExternalSource', 'Ticket', 'Email'],
-    'social-media fetch worker: background job has no request context, ingested rows need workspaceId stamped',
-    'social-media-fetch-worker',
-    workspaceId,
-    async () => {
-      let synced = 0;
-      const busy: string[] = [];
-      for (const sourceId of sourceIds) {
-        try {
-          const result = await socialMediaService.syncSource(sourceId, {
-            ignoreSyncCursor: true,
-            ...(backfill && { backfill }),
-          });
-          synced += result.synced;
-        } catch (error) {
-          // A busy source must not stop the desk's other sources. When all are, the fetch did
-          // nothing: let it fail, so the requester sees why.
-          if (!(error instanceof SourceBusyError)) throw error;
-          busy.push(error.message);
-          if (busy.length === sourceIds.length) throw error;
-        }
-      }
-      return { synced, busy };
-    },
-  );
+  let synced = 0;
+  const busy: string[] = [];
+  for (const sourceId of sourceIds) {
+    try {
+      const result = await socialMediaService.syncSource(sourceId, {
+        ignoreSyncCursor: true,
+        ...(backfill && { backfill }),
+      });
+      synced += result.synced;
+    } catch (error) {
+      // A busy source must not stop the desk's other sources. When all are, the fetch did
+      // nothing: let it fail, so the requester sees why.
+      if (!(error instanceof SourceBusyError)) throw error;
+      busy.push(error.message);
+      if (busy.length === sourceIds.length) throw error;
+    }
+  }
+  return { synced, busy };
 }
 
 /**

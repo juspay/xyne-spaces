@@ -2,6 +2,9 @@ import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptServic
 import { type TranscriptEntry, transcriptService } from '@/services/transcriptService';
 import type { ComposedTranscript } from '@/services/encryption/unreadableBuilder';
 import { asService } from './base';
+import { getUserIdentityData, identityRequest } from './userServices';
+import { runInRequestContext } from '@/database/tenant/context';
+import { logger } from '@/utils/logger';
 import type { DbCall } from '@/database/db';
 
 /**
@@ -17,17 +20,24 @@ function asMeetTranscriptOwner<T>(call: OwnedCall, reason: string, fn: () => Pro
   return asService(['Call'], reason, call.createdByUserId, call.workspaceId, fn);
 }
 
-/** Saves a fetched Meet transcript on the organiser's call, as the organiser. */
-export function storeMeetTranscriptAsOwner(
+/**
+ * Saves a fetched Meet transcript on the organiser's call, as the organiser under the table ACLs
+ * (the same as their own request would be). Skipped when the organiser can no longer act in the
+ * call's workspace (missing, deactivated, left).
+ */
+export async function storeMeetTranscriptAsOwner(
   call: OwnedCall & Pick<DbCall, 'externalId'>,
   /** Plaintext entries (the Meet bot's), or a transcript compose built (Meet's own, read through the gateway). */
   transcript: TranscriptEntry[] | ComposedTranscript,
 ): Promise<void> {
-  return asMeetTranscriptOwner(
-    call,
-    "meet transcript worker has no HTTP tenant context; saves the organiser's own meeting transcript on their call",
-    () => transcriptService.storeRawTranscript(call.externalId, transcript),
-  );
+  if (!call.workspaceId) throw new Error(`Call ${call.id} has no workspace`);
+  const identity = await getUserIdentityData(call.createdByUserId, call.workspaceId);
+  if (!identity) {
+    logger.warn('[MEET-TRANSCRIPT] Organiser can no longer act in the workspace; transcript not stored', { callId: call.externalId });
+    return;
+  }
+  await runInRequestContext(identityRequest(identity), async () =>
+    await transcriptService.storeRawTranscript(call.externalId, transcript));
 }
 
 /** Runs the transcript pipeline (attach, AI outputs, indexing) for a saved Meet transcript, as the organiser. */

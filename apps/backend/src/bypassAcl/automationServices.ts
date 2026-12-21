@@ -6,8 +6,10 @@ import { AutomationRunStatus } from '@/automations/types/status';
 import { AUTOMATION_WORKFLOW_TYPE } from '@/automations/types/workflow-adapter';
 import { runDeskLabelBackfill } from '@/automations/services/desk-label-backfill.service';
 import type { AutomationExecutor } from '@/automations/engine/automation-executor';
-import type { AutomationWorker } from '@/automations/queue/automation.worker';
 import { asService } from './base';
+import { getUserIdentityData, identityRequest } from './userServices';
+import { runInRequestContext } from '@/database/tenant/context';
+import { logger } from '@/utils/logger';
 
 /**
  * Relocated from automations/queue/automation-schedule.worker.ts's runJob. Background job → no
@@ -25,24 +27,6 @@ export function runScheduledAutomation(
     'automation',
     workspaceId,
     () => executor.runExecution(executionId),
-  );
-}
-
-/**
- * Relocated from automations/queue/automation.worker.ts's processJob. Same reasoning as
- * runScheduledAutomation: a queue job has no caller, the executor's writes need an open scope.
- */
-export function runAutomationQueueJob(
-  worker: AutomationWorker,
-  workspaceId: string,
-  ...args: Parameters<AutomationWorker['runJob']>
-): Promise<void> {
-  return asService(
-    ['WorkflowExecution'],
-    'automation queue job: background job has no request context, executor writes read the ambient workspace',
-    'automation',
-    workspaceId,
-    () => worker.runJob(...args),
   );
 }
 
@@ -151,36 +135,36 @@ export function createAutomationExecutionForWebhook(input: {
 
 /**
  * Relocated from automations/services/approval-notifications.ts's sendApprovalDm. Sends a DM as
- * the approval requester — actor is the real user, not a fixed service marker, since the message
- * must display as sent by them.
+ * the approval requester, under the table ACLs, the same as their own request (a user opening a DM
+ * from a request, e.g. scheduleCallController, runs findOrCreateDMChannel the same way). Not sent
+ * when the requester can no longer act in the workspace (deactivated, left).
  */
-export function sendApprovalNotificationAsUser(
+export async function sendApprovalNotificationAsUser(
   fromUserId: string,
   toUserId: string,
   workspaceId: string,
   content: string,
 ): Promise<void> {
-  return asService(
-    ['Channel', 'ChannelParticipant', 'Conversation', 'Message'],
-    'approval DM notification: sent as the requesting user, background job has no request context',
-    fromUserId,
-    workspaceId,
-    async () => {
-      const channelId = await repositories.channels.findOrCreateDMChannel(
-        fromUserId,
-        [toUserId],
-        repositories.channelParticipants,
-        workspaceId,
-      );
-      await conversationService.createConversationWithMessage({
-        channelId,
-        userId: fromUserId,
-        content,
-        msgType: MessageType.BOT,
-        isBot: true,
-      });
-    },
-  );
+  const identity = await getUserIdentityData(fromUserId, workspaceId);
+  if (!identity) {
+    logger.warn('[AUTOMATION] Approval requester can no longer act in the workspace; DM not sent', { fromUserId, toUserId });
+    return;
+  }
+  await runInRequestContext(identityRequest(identity), async () => {
+    const channelId = await repositories.channels.findOrCreateDMChannel(
+      fromUserId,
+      [toUserId],
+      repositories.channelParticipants,
+      workspaceId,
+    );
+    await conversationService.createConversationWithMessage({
+      channelId,
+      userId: fromUserId,
+      content,
+      msgType: MessageType.BOT,
+      isBot: true,
+    });
+  });
 }
 
 /**
