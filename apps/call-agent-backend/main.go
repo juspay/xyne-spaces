@@ -1,8 +1,5 @@
-// call-agent-backend is the LiveKit agent that transcribes calls. It joins each call it is
-// dispatched to and decides what happens when, but can neither hear nor read the call: the media
-// service finds the speech and cuts it out, the egress gateway has it transcribed, the encryption
-// service makes the captions and the transcript, and all that passes through here is encrypted.
-// See README.md.
+// call-agent-backend runs a LiveKit agent: it registers with LiveKit, accepts the calls the agent is
+// dispatched to and hands each to the agent's own package, transcriber. See README.md.
 package main
 
 import (
@@ -18,6 +15,8 @@ import (
 	"cloud.google.com/go/storage"
 	"github.com/livekit/protocol/logger"
 	lksdk "github.com/livekit/server-sdk-go/v2"
+
+	"github.com/juspay/xyne-spaces/apps/call-agent-backend/transcriber"
 )
 
 type config struct {
@@ -43,6 +42,15 @@ func main() {
 		slog.Error("storage_client_failed", "error", err)
 		os.Exit(1)
 	}
+	agent := transcriber.New(transcriber.Config{
+		BackendURL:    needURL("BACKEND_URL"),
+		BackendKey:    need("TRANSCRIPTION_AGENT_API_KEY"),
+		MediaURL:      needURL("MEDIA_SERVICE_URL"),
+		MediaToken:    need("MEDIA_SERVICE_TOKEN"),
+		GatewayURL:    needURL("GATEWAY_URL"),
+		EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
+		Bucket:        gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
+	})
 	w := &worker{
 		cfg: config{
 			livekitURL: need("LIVEKIT_URL"),
@@ -51,14 +59,8 @@ func main() {
 			agentName:  need("AGENT_NAME"),
 			maxCalls:   200,
 		},
-		services: newServices(
-			service{url: needURL("BACKEND_URL") + "/internal/transcription-agent", header: "x-api-key", secret: need("TRANSCRIPTION_AGENT_API_KEY")},
-			service{url: needURL("MEDIA_SERVICE_URL"), header: "Authorization", secret: "Bearer " + need("MEDIA_SERVICE_TOKEN")},
-			service{url: needURL("GATEWAY_URL")},
-			service{url: needURL("ENCRYPTION_SERVICE_URL") + "/internal/encryption/transcription"},
-		),
-		bucket: gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
-		calls:  map[string]func(){},
+		runCall: agent.Run,
+		calls:   map[string]func(){},
 	}
 	if n, err := strconv.Atoi(os.Getenv("MAX_CALLS")); err == nil && n > 0 {
 		w.cfg.maxCalls = n

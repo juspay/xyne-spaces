@@ -1,4 +1,4 @@
-package main
+package transcriber
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"cloud.google.com/go/storage"
 	"github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/pion/webrtc/v4"
@@ -42,18 +41,18 @@ type call struct {
 	closed bool              // no more tracks
 }
 
-// runCall transcribes the job's call until the room is gone, the server ends the job (`ended`) or
+// Run transcribes the job's call until the room is gone, the server ends the job (`ended`) or
 // the worker shuts down (`shutdown`): then the backend's redispatch brings another agent, which
 // continues from what this one stored.
-func runCall(shutdown context.Context, s *services, bucket *storage.BucketHandle, url, token string, job *livekit.Job, ended <-chan struct{}) error {
+func (t *Transcriber) Run(shutdown context.Context, url, token string, job *livekit.Job, ended <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &call{id: job.Room.GetName(), services: s, ctx: ctx, tracks: map[string]func(){}}
+	c := &call{id: job.Room.GetName(), services: t.services, ctx: ctx, tracks: map[string]func(){}}
 	var err error
-	if c.session, err = s.session(ctx, c.id, job.DispatchId); err != nil {
+	if c.session, err = t.services.session(ctx, c.id, job.DispatchId); err != nil {
 		return err
 	}
-	c.transcript = newTranscript(s, bucket, c.id, c.session.Grant)
+	c.transcript = newTranscript(t.services, t.bucket, c.id, c.session.Grant)
 	if err := c.transcript.load(ctx); err != nil {
 		return err
 	}
