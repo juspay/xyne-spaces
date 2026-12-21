@@ -25,7 +25,8 @@ import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.typ
 import { useMessageEdit, withEditSurface } from '../../../providers/EditProvider';
 import { useShortcutById } from '../../../shortcuts';
 import { findLastEditableMessage, isEventFromEmptyInput } from '../../../utils/chatUtils';
-import { ArrowDown, ArrowUp, ChevronUp } from 'lucide-react';
+import { ChevronUp } from 'lucide-react';
+import { ScrollJumpButtons } from '../ScrollJumpButtons/ScrollJumpButtons';
 import { AttachmentRef } from '../../../machines/attachmentViewerMachine';
 import { useThreadReadTracking } from '../../../hooks/useThreadReadTracking';
 
@@ -722,28 +723,13 @@ const ThreadList = ({
             })}
           </div>
         </div>
-        {showFab && (
-          <button
-            onClick={handleJumpToLatest}
-            className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
-            aria-label='Scroll to bottom'
-            data-track-category='THREAD_PANEL'
-            data-track-name='THREAD_SCROLL_TO_BOTTOM'
-          >
-            <ArrowDown className='w-5 h-5 text-foreground' />
-          </button>
-        )}
-        {showScrollToTopFab && (
-          <button
-            onClick={handleScrollToTop}
-            className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50`}
-            aria-label='Scroll to top'
-            data-track-category='THREAD_PANEL'
-            data-track-name='THREAD_SCROLL_TO_TOP'
-          >
-            <ArrowUp className='w-5 h-5 text-foreground' />
-          </button>
-        )}
+        <ScrollJumpButtons
+          onScrollToTop={showScrollToTopFab ? handleScrollToTop : undefined}
+          onScrollToBottom={showFab ? handleJumpToLatest : undefined}
+          trackCategory='THREAD_PANEL'
+          topTrackName='THREAD_SCROLL_TO_TOP'
+          bottomTrackName='THREAD_SCROLL_TO_BOTTOM'
+        />
       </div>
     );
   }
@@ -872,28 +858,13 @@ const ThreadList = ({
           )}
         </div>
       </div>
-      {showFab && (
-        <button
-          onClick={handleJumpToLatest}
-          className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
-          aria-label='Scroll to bottom'
-          data-track-category='THREAD_PANEL'
-          data-track-name='THREAD_SCROLL_TO_BOTTOM'
-        >
-          <ArrowDown className='w-5 h-5 text-foreground' />
-        </button>
-      )}
-      {showScrollToTopFab && (
-        <button
-          onClick={handleScrollToTop}
-          className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50`}
-          aria-label='Scroll to top'
-          data-track-category='THREAD_PANEL'
-          data-track-name='THREAD_SCROLL_TO_TOP'
-        >
-          <ArrowUp className='w-5 h-5 text-foreground' />
-        </button>
-      )}
+      <ScrollJumpButtons
+        onScrollToTop={showScrollToTopFab ? handleScrollToTop : undefined}
+        onScrollToBottom={showFab ? handleJumpToLatest : undefined}
+        trackCategory='THREAD_PANEL'
+        topTrackName='THREAD_SCROLL_TO_TOP'
+        bottomTrackName='THREAD_SCROLL_TO_BOTTOM'
+      />
     </div>
   );
 };

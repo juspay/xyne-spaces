@@ -30,6 +30,7 @@ import { standaloneNavigate } from '../../../utils/electronApp';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 import { ArrowDown, MessagesSquare } from 'lucide-react';
+import { ScrollJumpButtons } from '../ScrollJumpButtons/ScrollJumpButtons';
 import {
   DiscussionListContext,
   type DiscussionScope,
@@ -2199,18 +2200,11 @@ const ChatListV4: React.FC<ChatListProps> = ({
         </button>
       )}
 
-      {/* Scroll to bottom button */}
-      {showScrollButton && (
-        <button
-          onClick={scrollToBottom}
-          className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
-          aria-label='Scroll to bottom'
-          data-track-category='CHAT_LIST'
-          data-track-name='SCROLL_TO_BOTTOM'
-        >
-          <ArrowDown className='w-5 h-5 text-foreground' />
-        </button>
-      )}
+      <ScrollJumpButtons
+        onScrollToBottom={showScrollButton ? scrollToBottom : undefined}
+        trackCategory='CHAT_LIST'
+        bottomTrackName='SCROLL_TO_BOTTOM'
+      />
     </div>
   );
 };
