@@ -55,7 +55,7 @@ export function resolveProactivityConfig(agentConfig: unknown): ProactivityConfi
   return { description: trimmed(raw["description"]) || readGeneratedCard(agentConfig)?.text || "" };
 }
 
-/** Write-time check, next to validateAwakeningConfig. */
+/** Write-time check. */
 export function validateProactivityConfig(
   config: Record<string, unknown> | undefined,
 ): { ok: true } | { ok: false; error: string } {

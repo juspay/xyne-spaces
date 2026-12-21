@@ -2,7 +2,7 @@
  * Routes for agent proactivity: a draft for a channel question nobody tagged the agent in.
  *
  * The Spaces backend decides whether and which agent answers; it asks here for a draft.
- * The run is dispatched like awakening's: the agent's own bot, read-only, kept to the
+ * The run is dispatched as the agent's own bot, read-only, kept to the
  * room (agent-proactivity/tool-policy.ts). Its result goes through the standard
  * /webhook/result with a resultForwardUrl, as Spaces auto-draft's does: saved, cited and
  * finalized there, then forwarded to the backend instead of posted, because the backend
@@ -20,12 +20,10 @@ import { setSession } from "../lib/session-context.js";
 import { fetchConversationHistory, threadAwarenessContext } from "./webhook.js";
 import { ensureUserExists } from "../lib/users-jit.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
-import { resolveAgentIdentity, AwakeningIdentityError } from "../awakening/dispatch.js";
-import { buildWritePermissions } from "../awakening/write-policy.js";
-import { resolveAwakeningConfig } from "../awakening/config.js";
+import { resolveAgentIdentity, AgentIdentityError } from "../agent-proactivity/identity.js";
 import { isInternalCallbackOrigin } from "../surfaces/external-api/delivery.js";
 import { PROACTIVE_SKILL } from "../agent-proactivity/skill.js";
-import { PROACTIVITY_TRIGGER } from "../agent-proactivity/tool-policy.js";
+import { PROACTIVITY_TRIGGER, denySpacesWrites } from "../agent-proactivity/tool-policy.js";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 
@@ -91,10 +89,10 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (r
 
   let identity;
   try {
-    // Fail-closed, as for awakening: an unprompted run acts as the agent's own bot or not at all.
+    // Fail-closed: an unprompted run acts as the agent's own bot or not at all.
     identity = await resolveAgentIdentity(agent, workspaceId);
   } catch (err) {
-    res.status(409).json({ success: false, error: err instanceof AwakeningIdentityError ? err.message : "agent identity unavailable" });
+    res.status(409).json({ success: false, error: err instanceof AgentIdentityError ? err.message : "agent identity unavailable" });
     return;
   }
   if (!(await ensureUserExists(identity.spacesAppUserId, "proactivity", agent.orgId))) {
@@ -129,12 +127,9 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (r
     // Code is read in the one shared read-only sandbox, never a writable one of its own,
     // whatever the agent allows its automations.
     allowWriteInReadOnlyJob: false,
-    // Belt and braces with the call-boundary guard: the same denials an observe-only
-    // awakening gets, so claw never even offers the write tools.
-    toolPermissions: buildWritePermissions(
-      { ...resolveAwakeningConfig(baseConfig), writePolicy: "observe", shadow: true },
-      existingPermissions,
-    ),
+    // Belt and braces with the call-boundary guard: every Spaces write denied, so claw
+    // never even offers the write tools.
+    toolPermissions: denySpacesWrites(existingPermissions),
   };
   const { providerConfigs, providerOrder, parent: providerParent } = await resolveAgentProviderConfigs(
     agent as Parameters<typeof resolveAgentProviderConfigs>[0],

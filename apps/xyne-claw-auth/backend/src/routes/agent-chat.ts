@@ -3808,7 +3808,7 @@ router.get("/:slug/chat/:convId/debug", async (req: Request<{ slug: string; conv
         aclRuns.filter((r) => r.usedUserToken && !requesterAliasSet.has(r.userId)).map((r) => r.sessionId),
       );
       const ownerBySession = new Map(aclRuns.map((r) => [r.sessionId, r.userId]));
-      // Awakened runs have no human owner, so "readable" for them means the
+      // Agent-owned runs have no human owner, so "readable" for them means the
       // contributor can read them — that IS the audit trail for an agent acting
       // unattended. See lib/agent-owned-runs.ts.
       const agentOwnedSessions = new Set(

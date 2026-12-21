@@ -40,7 +40,6 @@ Symbols are in §2. "Cold" is the first request for a fresh cache key (range ove
 | `GET /global` (legacy) | apps/dashboard workspace shape | composed from the blocks above | composed | sum of the blocks | O(D + A + 20), 22.6 KB | 0.16 to 0.27 s / 3 ms |
 | `GET /agent/:slug` (legacy) | apps/dashboard agent shape | composed blocks | composed | sentiment dominates | 21.7 KB | 30d xyne 0.36 to 0.57 s / 4 to 7 ms |
 | `GET /agent/:slug/improvements`; `POST /improvements/:id/apply\|dismiss`; `POST /improvements/backfill` | FailureCurator candidates | `agents`, `user_roles`, `agent_shares`, `agent_improvement_candidates` | unique `(slug, orgId)`; `(agentSlug, status, updatedAt)` | O(log N + I_a log I_a); backfill is LLM-bound | ≤ 100 rows | 10 to 30 ms (empty tables) / 2 ms |
-| `GET /awakening`, `GET /awakening/:agentId/runs` | awakened-agent activity | `agent_awakening_runs`, `agent_awakening_state`, `agents`, `agent_runs` | `(orgId, startedAt)`; `(agentId, windowStartMs)`; `sessionId_key` | 4 × Θ(W); O(W_a + offset) | ≤ 15 KB; O(P) | 29 to 40 ms / 7 ms (empty tables) |
 | `POST /tools/backfill` | write stats rows for runs that lack them (admin button loops it in slices of `maxRows` 5000) | `agent_runs` (`toolInvocations`, `result`, `toolsUsed`, `metadata`); writes both stats tables | `agent_runs_pkey` walk with an anti-join on `agent_run_stats_pkey` | O(N) per full pass + O(B) per summarised run | O(1), about 150 B | 969 local runs (force) in 1.1 s; one missed run 0.16 s; nothing to do 15 ms |
 
 ## 2. Notation and method
@@ -66,9 +65,8 @@ Symbols are in §2. "Cold" is the first request for a fresh cache key (range ove
 | P | page size | sessions 25 (max 50); tool rows 50 (max 200) |
 | M_w | tool rows of one tool in the window | 1 to 9,608 (`search-tools`) |
 | B | stored `toolInvocations` bytes per run | 13.0 KB |
-| W | awakening rows in the window | 0 (tables empty on the bench) |
 | ρ | share of window runs matching a drill-down filter | per request |
-| Local to one section | E_t errored rows of one tool; r_g rows in one group; R_a runs of one agent in the window; H memory-recall hits; I_a improvement candidates; W_a awakening rows of an agent; G grants per agent; U_g unused grants; R_c runs in conversations that cite anything | |
+| Local to one section | E_t errored rows of one tool; r_g rows in one group; R_a runs of one agent in the window; H memory-recall hits; I_a improvement candidates; G grants per agent; U_g unused grants; R_c runs in conversations that cite anything | |
 
 ### 2.2 Bench
 
@@ -242,16 +240,7 @@ All routes live under `/claw/api/v1/metrics`, mounted as `requireAuth`, `metrics
 - **Time**: O(log) lookups + O(I_a log I_a). **Space**: O(100) rows. **Bench**: tables empty, cold 10 to 30 ms, warm 2 to 3 ms, 36 B.
 - **Notes**: not cached and not routed through `runAnalytics` (no statement timeout, JIT at server default). Needs `x-org-id` (400 without it).
 
-### 3.16 GET /awakening, GET /awakening/:agentId/runs
-
-- **Purpose**: activity of agents that wake on their own: totals, per day, per agent and kind, skip reasons, current state; the second endpoint pages one agent's wake history. Called by Overview "Awakened agents" and row expansion.
-- **SQL**: `/awakening` = 5 plain raw SQL statements in parallel (totals; per day; per agent `LEFT JOIN agents LIMIT 50`; skip reasons `LIMIT 20`; states `LEFT JOIN agents LIMIT 100`). Runs = a page `LEFT JOIN agent_runs ON sessionId` with `ORDER BY startedAt DESC LIMIT/OFFSET` and a `COUNT(*)`. No timeout, no cache.
-- **Tables / indexes**: `agent_awakening_runs` (`agent_awakening_runs_orgId_startedAt_idx`, `agent_awakening_runs_agentId_windowStartMs_idx` prefix only), `agent_awakening_state` (`_orgId_idx`), `agents`, `agent_runs` (`agent_runs_sessionId_key`).
-- **Time**: /awakening 4 × Θ(W) + O(W log W); runs O(W_a + offset + P log N) + Θ(W_a) count. **Space**: /awakening ≤ 15 KB; runs O(P), about 0.4 KB per row.
-- **Bench**: tables empty, so scale cost not measured: /awakening cold 29 to 40 ms, warm 7 ms, 153 B; runs 5 to 8 ms. Estimate: 50 agents waking every 15 minutes for 30 days is 144k rows, about 30 ms per index range scan.
-- **Notes**: window end is `new Date()` (not floored) and these endpoints keep offset paging.
-
-### 3.17 POST /tools/backfill (CLAW_ADMIN)
+### 3.16 POST /tools/backfill (CLAW_ADMIN)
 
 - **Purpose**: write `agent_run_stats` and `agent_run_tool_stats` rows for finished runs that lack them (every run that finished before the tables existed). `force: true` rewrites every row in range, which a change to the summary shape needs. Parameters include `maxRows` and optionally `sinceDays`; the response reports `remaining` and `failed`.
 - **How it is driven**:
@@ -289,7 +278,7 @@ While a run streams, claw-auth rewrites `agent_runs.toolInvocations` up to every
 
 ### 4.3 Backfill
 
-See §3.17 for the endpoint and the UI loop. It shares `persistRunStats` with finalize, so backfilled and fresh rows cannot diverge: on the local database, `force` over all 969 runs from their raw invocations reproduced every tool row (2,059) and run row (967) of the converted bench data, field for field. After a backfill, `invalidateMetricsCache` and the client `invalidateMetrics` refresh what is on screen.
+See §3.16 for the endpoint and the UI loop. It shares `persistRunStats` with finalize, so backfilled and fresh rows cannot diverge: on the local database, `force` over all 969 runs from their raw invocations reproduced every tool row (2,059) and run row (967) of the converted bench data, field for field. After a backfill, `invalidateMetricsCache` and the client `invalidateMetrics` refresh what is on screen.
 
 ### 4.4 LLM call series
 
@@ -310,7 +299,7 @@ Claw reports the per-call series (TTFT, decode ms, token buckets, model, compact
 | Invalidation | `invalidateMetricsCache(orgId?)` bumps generations locally and with Redis `INCR`; old keys expire by TTL, no SCAN. Called by the backfill. |
 | Failure policy | Redis errors are logged and ignored. A failed `compute` (timeout, server error) is remembered in-process for 15 s and re-thrown to every caller of that key. 4xx (e.g. the exact-citation gate) is never remembered; failures are never written to Redis. |
 | HTTP | Cached GETs send `Cache-Control: private, max-age=30`; `window.cached` says whether this call computed. |
-| Not cached | `/sessions` (cursor pages), `/awakening*`, `/agent/:slug/improvements`, POSTs. Legacy slow sessions are cached per viewer alias set. |
+| Not cached | `/sessions` (cursor pages), `/agent/:slug/improvements`, POSTs. Legacy slow sessions are cached per viewer alias set. |
 | Memory | Rollup about 40 KB, most blocks under 15 KB; worst case 500 × 40 KB ≈ 20 MB per process. |
 | Staleness | Up to about 60 s behind, plus compute time. |
 
@@ -334,7 +323,7 @@ P0 paints first, then P1 (the tab's first cards), then P2 (`LazyCard`, mounted w
 | Tab | P0 | P1 | P2 (lazy) | P3 (on interaction) |
 |---|---|---|---|---|
 | every tab | `/summary` (headline); the `/agents?scope=all` roster (not a metrics endpoint); `/agents/active` only once the picker is opened | | | |
-| Overview | | `/runs/daily`, shared by 4 cards | workspace: `/agents/top?limit=20`. One agent: `/sentiment`, `/agent/:slug/improvements`, `/tools?limit=5`. Both: `/routes`, `/sessions?kind=slow&limit=10`, `/awakening` | session drawers: `/sessions?kind=failed\|slow\|model…` |
+| Overview | | `/runs/daily`, shared by 4 cards | workspace: `/agents/top?limit=20`. One agent: `/sentiment`, `/agent/:slug/improvements`, `/tools?limit=5`. Both: `/routes`, `/sessions?kind=slow&limit=10` | session drawers: `/sessions?kind=failed\|slow\|model…` |
 | Tools | | `/tools?sort=errors&dir=desc&limit=25`, `/tools/error-classes?limit=6&perTool=2` | drawer failure modes: `/tools/error-classes?tool=&limit=10` | drawer: `/sessions?kind=tool&tool=&signal=&count=1` (next page prefetched on intent); `/tools?search=<tool>` only when the tool is off the loaded page |
 | LLM | | `/llm-calls` (`&includeSubagents=1` behind the toggle) | | model rows: `/sessions?kind=model…` |
 | Quality | | `/tools?sort=duplicates&dir=desc&limit=25`, `/tools/citations` | | `exact=1` behind the toggle, only with an agent filter or `days <= 7` |
@@ -424,7 +413,7 @@ What the migration then does on deploy (tested on a fresh copy of `main`'s schem
 
 `prisma migrate diff` from `main`'s schema plus this migration to the branch `schema.prisma` is empty.
 
-After deploy, a CLAW_ADMIN clicks **Run backfill** on the Tools, Quality or Coverage tab. It calls `POST /claw/api/v1/metrics/tools/backfill` with `maxRows` 5000 until `remaining` is 0 (showing "N left", or "Stopped with N left" if a slice makes no progress; §3.17). The API can also be called directly in slices. Until the backfill finishes, tool, LLM and coverage figures cover only runs finished after the deploy, and the coverage banners say so.
+After deploy, a CLAW_ADMIN clicks **Run backfill** on the Tools, Quality or Coverage tab. It calls `POST /claw/api/v1/metrics/tools/backfill` with `maxRows` 5000 until `remaining` is 0 (showing "N left", or "Stopped with N left" if a slice makes no progress; §3.16). The API can also be called directly in slices. Until the backfill finishes, tool, LLM and coverage figures cover only runs finished after the deploy, and the coverage banners say so.
 
 Sizes at 200k runs: `agent_runs_metrics_window_idx` 41 MB (about 205 B per row); `agent_run_stats` 81 MB heap + 29 MB indexes (about 550 B per run); `agent_run_tool_stats` 300 MB heap + 169 MB indexes (about 2.3 KB per run, 5.9 rows per run).
 
@@ -446,7 +435,7 @@ The partial covering index `agent_runs_metrics_window_idx` (`INCLUDE` plus `WHER
 | `/llm-calls` (calls and runs statements) | 8 s | off | 64 MB (capped at 128) |
 | exact citations | 15 s | off | default |
 | `/sessions` | 3 s, `force_custom_plan` | off | default |
-| `/awakening*`, `/agent/:slug/improvements`, `grantServers`, the backfill | none (plain Prisma) | server default | default |
+| `/agent/:slug/improvements`, `grantServers`, the backfill | none (plain Prisma) | server default | default |
 
 A timeout surfaces as HTTP 500 with Postgres 57014 and is remembered for 15 s per cache key. `work_mem` is per sort or hash node per process; one cold `/llm-calls` can reserve on the order of 2 × 3 × 64 MB in the worst case.
 

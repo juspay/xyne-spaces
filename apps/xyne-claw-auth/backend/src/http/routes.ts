@@ -327,10 +327,6 @@ function mountRunAndWebhooks(app: Express): void {
   app.use(`${BASE}/run/stream`, runStreamRouter);
   app.use(`${BASE}/internal/run-stream`, requireRuntime, runStreamInternalRouter);
   app.use(BASE, runRouter);
-  // Awakening: the result callback self-protects with requireRuntime and the
-  // status route carries its own admin gate, so no mount-level auth here.
-  // Off: Spaces thread mentions only (2026-11-12).
-  // app.use(BASE, awakeningRouter);
   app.use(BASE, agentProactivityRouter);
   // No mount-level auth on /webhook by design: it mixes auth schemes per route.
   // /result and /progress are runtime callbacks (service assertion + run token);
