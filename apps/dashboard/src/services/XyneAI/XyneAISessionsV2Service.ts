@@ -183,7 +183,8 @@ export async function fetchV2Conversations(
       sessionId: conv.conversationId,
       // A title still holding a sealed task's reference reads as an untitled chat.
       title: (!isSealedText(conv.title) && conv.title) || 'New Chat',
-      titleGenerated: conv.titleGenerated === true && Boolean(conv.title) && !isSealedText(conv.title),
+      titleGenerated:
+        conv.titleGenerated === true && Boolean(conv.title) && !isSealedText(conv.title),
       channelId: '',
       isStarred: conv.pinned === true,
       lastUpdated: new Date(conv.lastMessageAt),

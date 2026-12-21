@@ -656,7 +656,9 @@ export function AgentActivityTabV2({
                 <div className='flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden'>
                   <span className='flex min-w-0 items-center gap-1.5'>
                     <span className='truncate text-sm font-medium leading-[22px] text-foreground'>
-                      {run.task === null ? RUN_TEXT_HIDDEN : runTaskText(run.task) || 'Untitled run'}
+                      {run.task === null
+                        ? RUN_TEXT_HIDDEN
+                        : runTaskText(run.task) || 'Untitled run'}
                     </span>
                     <Pill tone={RUN_TONE[run.status] ?? 'neutral'}>{run.status}</Pill>
                   </span>

@@ -115,7 +115,9 @@ export const MetricsDrillDrawer = ({
                           </span>
                         </span>
                         <span className='line-clamp-2 text-sm text-foreground'>
-                          {row.restricted ? 'Private run' : (runTaskText(row.task) ?? 'No task recorded')}
+                          {row.restricted
+                            ? 'Private run'
+                            : (runTaskText(row.task) ?? 'No task recorded')}
                         </span>
                         {kind === 'failed' && row.error && !row.restricted && (
                           <span className='line-clamp-2 text-xs text-destructive'>{row.error}</span>
