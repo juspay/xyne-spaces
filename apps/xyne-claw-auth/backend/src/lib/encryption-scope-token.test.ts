@@ -18,7 +18,7 @@ vi.mock("../config.js", () => ({
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 
-const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken } = await import("./encryption-scope-token.js");
+const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken, runScopeOwner } = await import("./encryption-scope-token.js");
 
 function decode(token: string) {
   const [h, p, s] = token.split(".");
@@ -95,5 +95,27 @@ describe("encryptionTransferToken", () => {
     } finally {
       cfg.clawEncryptionUrl = "http://xyne-claw-encryption:3010";
     }
+  });
+});
+
+describe("runScopeOwner", () => {
+  // GET /agent-chat/:slug/task-intake answers { org, user, agent } from this owner, and a browser
+  // binds a sealed task to them with the conversation: they are the run token's own claims.
+  it("names the owner a run's token carries: the agent's org, the user, the agent's id, the conversation", () => {
+    const owner = runScopeOwner({ id: "agent-uuid", orgId: "agent-org" }, "claw-user", "chat-1");
+    expect(owner).toEqual({ orgId: "agent-org", userId: "claw-user", agentId: "agent-uuid", conversationId: "chat-1" });
+    const { payload } = decode(runEncryptionScopeToken({ sessionId: "run-1", ...owner })!);
+    expect({ org: payload["org"], user: payload["sub"], agent: payload["agt"], conversation: payload["conv"] }).toEqual({
+      org: owner.orgId,
+      user: owner.userId,
+      agent: owner.agentId,
+      conversation: "chat-1",
+    });
+  });
+
+  it("names no conversation when the run has none", () => {
+    const owner = runScopeOwner({ id: "agent-uuid", orgId: "agent-org" }, "claw-user");
+    expect(owner).toEqual({ orgId: "agent-org", userId: "claw-user", agentId: "agent-uuid" });
+    expect(decode(runEncryptionScopeToken({ sessionId: "run-1", ...owner })!).payload).not.toHaveProperty("conv");
   });
 });

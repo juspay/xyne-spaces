@@ -35,9 +35,11 @@ export interface RunFor {
   goalTurn?: StartRunInput["goalTurn"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
   taskCommand?: string | undefined;
+  /** Stores a sealed task's marker and a title's before the run is dispatched (StartRunInput.onTaskSealed). */
+  onTaskSealed?: StartRunInput["onTaskSealed"];
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, onTaskSealed }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -49,6 +51,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(browser ? { browser } : {}),
     ...(goalTurn ? { goalTurn } : {}),
     ...(taskCommand ? { taskCommand } : {}),
+    ...(onTaskSealed ? { onTaskSealed } : {}),
   };
 }
 
@@ -166,14 +169,25 @@ export async function openRunStream(body: Record<string, unknown>, who: RunFor =
   return { ok: true, sessionId, stream };
 }
 
-/** Start a run and read its stream to the end with `opts.handlers`; throws if the start is refused. */
+/** A run whose start was refused: start-run's status and error, for a caller that answers one by name. */
+export class RunRefusedError extends Error {
+  constructor(
+    readonly status: number,
+    readonly error: string,
+  ) {
+    super(`Claw SSE upstream returned ${status}: ${error.slice(0, 500)}`);
+    this.name = "RunRefusedError";
+  }
+}
+
+/** Start a run and read its stream to the end with `opts.handlers`; throws RunRefusedError if the start is refused. */
 export async function consumeRunStream(
   body: Record<string, unknown>,
   who: RunFor,
   opts: Omit<ConsumeClawStreamOptions, "url" | "body" | "extraHeaders">,
 ): Promise<ConsumeClawStreamResult> {
   const opened = await openRunStream(body, { ...who, ...(opts.signal ? { signal: opts.signal } : {}) });
-  if (!opened.ok) throw new Error(`Claw SSE upstream returned ${opened.status}: ${opened.error.slice(0, 500)}`);
+  if (!opened.ok) throw new RunRefusedError(opened.status, opened.error);
   return consumeAlreadyOpenStream(opened.stream, opts.handlers, opts.onSeqGap, opts.artifactContext);
 }
 

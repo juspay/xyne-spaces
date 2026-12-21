@@ -26,7 +26,7 @@ vi.mock("./run-bridge.js", () => ({
   postBrokenSseTerminalCallback: m.postBrokenSseTerminalCallback,
 }));
 
-const { runFor, openRunStream, cancelRun, cloneSession } = await import("./run-control.js");
+const { runFor, openRunStream, consumeRunStream, cancelRun, cloneSession, RunRefusedError } = await import("./run-control.js");
 
 const sse = (...frames: string[]) =>
   new ReadableStream<Uint8Array>({
@@ -59,6 +59,23 @@ describe("run-control", () => {
     const browser = { transitKey: { id: "k", publicKey: "p" }, deviceSignature: "d.p.s" };
     await runFor({ task: "hi" }, { userId: "u1", browser });
     expect(m.startRun.mock.calls[0]![0]).toMatchObject({ body: { task: "hi", userId: "u1" }, browser });
+  });
+
+  it("runFor passes the sealed-task hook and a named command beside the body", async () => {
+    m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
+    const onTaskSealed = vi.fn(async () => undefined);
+    await runFor({ task: "" }, { userId: "u1", onTaskSealed, taskCommand: "/design" });
+    const input = m.startRun.mock.calls[0]![0] as Record<string, unknown>;
+    expect(input["onTaskSealed"]).toBe(onTaskSealed);
+    expect(input["taskCommand"]).toBe("/design");
+    expect(input["body"]).toEqual({ task: "", userId: "u1" });
+  });
+
+  it("a refused start throws the status and error it was refused with", async () => {
+    m.prepareRun.mockResolvedValue({ ok: false, status: 409, error: "intake-key-changed" });
+    const refusal = await consumeRunStream({ task: "" }, { userId: "u1" }, { handlers: {} }).catch((err: unknown) => err);
+    expect(refusal).toBeInstanceOf(RunRefusedError);
+    expect(refusal).toMatchObject({ status: 409, error: "intake-key-changed", message: "Claw SSE upstream returned 409: intake-key-changed" });
   });
 
   it("runFor with no user leaves the body as it is and names no authenticated user", async () => {

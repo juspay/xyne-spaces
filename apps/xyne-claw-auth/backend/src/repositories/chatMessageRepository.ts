@@ -61,6 +61,12 @@ export const chatMessageRepository = {
     });
   },
 
+  /** Give a user message its content when it has none yet: the row of a turn whose task the
+   *  browser sealed is written empty and filled with the task's marker once the data plane has
+   *  it. A row that already holds content is left as it is. Returns the rows updated. */
+  fillEmptyUserContent: async (id: string, content: string): Promise<number> =>
+    (await prisma.chatMessage.updateMany({ where: { id, role: "user", content: "" }, data: { content } })).count,
+
   /** Appends finished user/assistant pairs in one transaction, chained from
    *  `parentId` so the tree stays linear. `createdAt` is set a millisecond
    *  apart: rows of one transaction would otherwise share a timestamp and the

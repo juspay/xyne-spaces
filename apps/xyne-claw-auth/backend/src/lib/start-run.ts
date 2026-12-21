@@ -39,11 +39,11 @@ import {
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
-import { runEncryptionScopeToken } from "./encryption-scope-token.js";
-import type { BrowserRun, RunSigned } from "./transit.js";
+import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
+import { INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, type BrowserRun, type RunSigned, type SealedTaskRecord } from "./transit.js";
 import { runFiles } from "./run-files.js";
-import { approvedRunIn, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
-import { resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
+import { approvedRunIn, cancelDataPlaneRun, DataPlaneError, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
+import { resolveCanonicalUserIdOrSelf, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
   resolveSubagentProviderMode,
@@ -73,6 +73,22 @@ export const RUN_APPROVAL_REQUIRED = "approval-required";
 /** A scheduled job's fire refused: its approval ended (or there is none). Its owner approves it
  *  again from the job ("Approve to run"); retrying the fire can't help. */
 export const JOB_APPROVAL_ENDED = "This scheduled job's approval has ended. Approve it again from the job to keep it running.";
+
+/** The data plane's reasons for refusing a sealed task's signature (devices.rs). */
+const TASK_SEAL_REASONS: ReadonlySet<string> = new Set(["signature-wrong-intake-key", "signature-wrong-task", "signature-wrong-title"]);
+
+/**
+ * start-run's answer when the data plane refused a task the browser sealed (lib/transit.ts): the
+ * intake key is no longer the one it was sealed to, or the device signature doesn't name this
+ * box, this intake key or this title. The browser sends the turn again. Undefined for any other
+ * refusal, which keeps its own answer.
+ */
+export function sealedTaskRefusal(err: unknown): { status: number; error: string } | undefined {
+  if (!(err instanceof DataPlaneError) || !err.reason) return undefined;
+  if (err.status === 409 && err.reason === INTAKE_KEY_CHANGED) return { status: 409, error: INTAKE_KEY_CHANGED };
+  if (err.status === 403 && TASK_SEAL_REASONS.has(err.reason)) return { status: 403, error: TASK_SEAL_REFUSED };
+  return undefined;
+}
 
 export const RECORDING_MAX_BYTES = 1024 * 1024 * 1024;
 const RECORDING_REF_TTL_SECONDS = 6 * 60 * 60;
@@ -264,8 +280,8 @@ async function resolveUserId(
     // upstream and a lookup hiccup must not block runs), while the
     // body-vs-header userId pin check above is FAIL-CLOSED (403) because a
     // mismatch there is a conflicting identity claim, not an infra error.
-    const clawUserId =
-      (await resolveClawUserIdForSpacesIdentity(userId.trim()).catch(() => undefined)) ?? userId.trim();
+    // The same resolution names the user a browser seals a task for (routes/agent-chat.ts task-intake).
+    const clawUserId = await resolveCanonicalUserIdOrSelf(userId.trim());
     const user = await prisma.user.findUnique({
       where: { id: clawUserId },
       select: { name: true, email: true, orgId: true },
@@ -426,6 +442,12 @@ export interface StartRunInput {
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
+  /**
+   * Called once the data plane has started a run whose task the browser sealed, or which makes
+   * the chat's title, and before the run is dispatched: the caller stores the task's marker where
+   * it would have stored the text, and the title's marker. A throw stops the run.
+   */
+  onTaskSealed?: ((sealed: SealedTaskRecord) => Promise<void>) | undefined;
 }
 
 export type StartRunResult =
@@ -566,7 +588,7 @@ async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
   const body = input.body;
   {
-    const { task, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, channelDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
+    const { task: bodyTask, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, channelDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
       task?: string;
       context?: string;
       conversationId?: string;
@@ -645,9 +667,13 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       );
     }
 
-    if (!task || typeof task !== "string" || task.trim().length === 0) {
+    // A task the browser sealed (lib/transit.ts) comes as a box in place of the text.
+    const browserSigned = input.browser?.signed;
+    const sealedTask = browserSigned && "sealedTask" in browserSigned ? browserSigned.sealedTask : undefined;
+    if (!sealedTask && (!bodyTask || typeof bodyTask !== "string" || bodyTask.trim().length === 0)) {
       return { ok: false, status: 400, error: "task is required and must be a non-empty string" };
     }
+    const task = !sealedTask && typeof bodyTask === "string" ? bodyTask : "";
     if (callbackUrl !== undefined && typeof callbackUrl !== "string") {
       return { ok: false, status: 400, error: "callbackUrl must be a string" };
     }
@@ -1221,6 +1247,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       !deviceSignature && input.goalTurn && conversationId ? await approvedRunIn(resolved.userId, conversationId) : undefined;
     const continues = approvedRun && input.goalTurn ? { continues: approvedRun.runId, ...input.goalTurn } : undefined;
     const transitKey = approvedRun ? approvedRun.transitKey : input.browser?.transitKey;
+    // The browser asked for a chat title (and signed for it): sent on exactly as it came.
+    const titleAsked = !!browserSigned && !("message" in browserSigned) && browserSigned.title === true;
     // A scheduled job's fire runs under the delegation its owner signed for it (the worker names it).
     const scheduledJobId =
       eventType === "scheduled_job" && typeof (body as { scheduledJobId?: unknown }).scheduledJobId === "string"
@@ -1235,10 +1263,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const callableConfigs = callableAgentsWithSession.map((spec) => (spec as { providerConfigs?: Record<string, ProviderConfig> }).providerConfigs);
     const tokenScope: RunTokenScope = {
       sessionId,
-      orgId: agent.orgId,
-      userId: resolved.userId,
-      agentId: agent.id,
-      ...(conversationId ? { conversationId } : {}),
+      ...runScopeOwner(agent, resolved.userId, conversationId),
       ttlSeconds: 6 * 60 * 60,
       creds: runCredentials(effectiveProviderConfigs, callableConfigs),
       automation: defaultTriggerSource === "automation" || defaultTriggerSource === "scheduled",
@@ -1259,6 +1284,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         tokenScope,
         task: task.trim(),
         ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
+        ...(sealedTask ? { sealedTask } : {}),
+        ...(titleAsked ? { title: true as const } : {}),
         ...(input.taskCommand ? { command: input.taskCommand } : {}),
         ...(input.replyToMessage ? { message: input.replyToMessage } : {}),
         context: mergedContext,
@@ -1279,6 +1306,10 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       });
     } catch (err) {
       log.error(`[run] data plane: could not start session=${sessionId}: ${errMsg(err)}`);
+      // A sealed task the data plane didn't take: the browser seals it again (to the current
+      // intake key) or signs it again, and sends the turn once more.
+      const sealedRefusal = sealedTask ? sealedTaskRefusal(err) : undefined;
+      if (sealedRefusal) return { ok: false, ...sealedRefusal };
       // No (valid) approval from the user's browser: say so, so the surface can ask for their passkey.
       if (/\/v1\/runs\/start 403: (device|signature|continues)/.test(errMsg(err))) {
         return { ok: false, status: 403, error: RUN_APPROVAL_REQUIRED };
@@ -1287,6 +1318,22 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         return { ok: false, status: 403, error: JOB_APPROVAL_ENDED };
       }
       return { ok: false, status: 503, error: "Could not start the run" };
+    }
+    // What the caller keeps in place of a sealed task's text is the marker.
+    const recordedTask = sealedTask ? dataPlaneRun.task.marker : task.trim();
+    if (input.onTaskSealed && (sealedTask || dataPlaneRun.title)) {
+      try {
+        await input.onTaskSealed({
+          marker: dataPlaneRun.task.marker,
+          ...(dataPlaneRun.taskMeta.command ? { command: dataPlaneRun.taskMeta.command } : {}),
+          ...(dataPlaneRun.title ? { title: dataPlaneRun.title } : {}),
+        });
+      } catch (err) {
+        // The caller's rows don't hold the task: a run nothing records must not run.
+        log.error(`[run] sealed task not recorded session=${sessionId}: ${errMsg(err)}`);
+        await cancelDataPlaneRun(sessionId);
+        return { ok: false, status: 500, error: "Could not start the run" };
+      }
     }
 
     const acceptHeader = input.wantsSse ? "text/event-stream" : "";
@@ -1347,7 +1394,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           channelId: effectiveChannelId ?? "",
           channelName: effectiveChannelId ?? "",
           conversationId: conversationId ?? "",
-          task: task.trim(),
+          task: recordedTask,
           agentId: agent.id,
           agentOrgId: agent.orgId,
           agentSlug: agentSlug || "assistant",
@@ -1555,7 +1602,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         conversationId,
         agentSlug,
         eventType,
-        task: task.trim(),
+        task: recordedTask,
         userId: resolved.userId,
         orgId: agent.orgId,
         effectiveFastMode,

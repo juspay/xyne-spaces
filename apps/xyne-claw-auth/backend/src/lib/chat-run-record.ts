@@ -75,6 +75,22 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
 }
 
 /**
+ * Fill in the rows of a turn whose task the browser sealed (lib/transit.ts), once the data plane
+ * has started its run. The user's message and the run were written before dispatch with no task
+ * text; they get the marker the data plane keeps it under, and the run its command. A user
+ * message that already has content (a regenerate of an earlier turn) keeps it.
+ *
+ * Throws when a write fails: start-run then stops the run (StartRunInput.onTaskSealed).
+ */
+export async function recordSealedTask(
+  rows: { sessionId: string; userMessageId?: string | undefined },
+  sealed: { marker: string; command?: string | undefined },
+): Promise<void> {
+  if (rows.userMessageId) await chatMessageRepository.fillEmptyUserContent(rows.userMessageId, sealed.marker);
+  await agentRunRepository.setSealedTask(rows.sessionId, sealed.marker, sealed.command);
+}
+
+/**
  * Mark a pre-created run failed because the turn never reached (or never
  * returned from) the agent. Safe to call on a session that was never inserted —
  * finalize is an updateMany under the hood, so a missing row is a no-op.

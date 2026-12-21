@@ -14,6 +14,15 @@ const state = vi.hoisted(() => ({
   runStarts: [] as Array<Record<string, unknown>>,
   /** Ordered trace of the two events whose ORDER is the whole bug. */
   order: [] as string[],
+  /** What the server path's run was started for (run-control's `who`), and how the start answers. */
+  runWho: [] as Array<Record<string, unknown>>,
+  runResult: { ok: true, sessionId: "server-session" } as Record<string, unknown>,
+  /** Every user and assistant row created, and the writes a sealed turn's rows get afterwards. */
+  messageCreates: [] as Array<Record<string, unknown>>,
+  existingMessages: [] as Array<Record<string, unknown>>,
+  filledUserMessages: [] as Array<[string, string]>,
+  deletedMessages: [] as string[],
+  sealedRuns: [] as Array<[string, string, string | undefined]>,
   config: {
     internalUrl: "http://auth.local",
     xyneClawS2sKey: "s2s-secret",
@@ -72,12 +81,23 @@ vi.mock("../db.js", () => ({
 
 vi.mock("../repositories/index.js", () => ({
   chatMessageRepository: {
-    create: vi.fn(async () => ({ id: "msg-1" })),
+    create: vi.fn(async (data: Record<string, unknown>) => {
+      state.messageCreates.push(data);
+      return { id: "msg-1" };
+    }),
+    fillEmptyUserContent: vi.fn(async (id: string, content: string) => {
+      state.filledUserMessages.push([id, content]);
+      return 1;
+    }),
+    deleteById: vi.fn(async (id: string) => {
+      state.deletedMessages.push(id);
+      return { count: 1 };
+    }),
     update: vi.fn(async (_id: string, data: Record<string, unknown>) => {
       state.messageUpdates.push(data);
       return { id: "assistant-1" };
     }),
-    findByConversation: vi.fn(async () => []),
+    findByConversation: vi.fn(async () => state.existingMessages),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
     partialParts: vi.fn(async () => null),
@@ -89,6 +109,11 @@ vi.mock("../repositories/index.js", () => ({
       return {};
     }),
     finalize: vi.fn(async () => ({})),
+    failIfRunning: vi.fn(async () => 1),
+    setSealedTask: vi.fn(async (sessionId: string, marker: string, command: string | undefined) => {
+      state.sealedRuns.push([sessionId, marker, command]);
+      return 1;
+    }),
     findBySessionId: vi.fn(async () => null),
     appendToolInvocation: vi.fn(async () => ({})),
     updateProgress: vi.fn(async () => ({})),
@@ -123,10 +148,12 @@ vi.mock("../lib/consume-claw-stream.js", () => ({ consumeAlreadyOpenStream: vi.f
 
 // The server path starts the run in-process; record the body it would have sent.
 vi.mock("../lib/run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>) => {
+  runFor: vi.fn(async (body: Record<string, unknown>, who: Record<string, unknown>) => {
     state.fetchBodies.push(JSON.parse(JSON.stringify(body)) as Record<string, unknown>);
-    return { ok: true, sessionId: "server-session" };
+    state.runWho.push(who);
+    return state.runResult;
   }),
+  RunRefusedError: class RunRefusedError extends Error {},
   openRunStream: vi.fn(),
   cancelRun: vi.fn(async () => ({ status: 200, body: { success: true } })),
 }));
@@ -136,6 +163,11 @@ vi.mock("./lib/branching.js", () => ({
   piSessionStoreKey: vi.fn(() => "pi-key"),
   resolvePiConversationIdForPath: vi.fn(() => "conv-1"),
   cloneBranchSession: vi.fn(async () => ({ ok: true })),
+  unrunTurnReplay: vi.fn((messages: Array<{ id: string; parentId: string | null; role: string }>, userMessageId: string) => ({
+    staleReplyIds: messages.filter((m) => m.parentId === userMessageId && m.role === "assistant").map((m) => m.id),
+    piConversationId: "conv-1",
+    cloneFrom: null,
+  })),
 }));
 
 vi.mock("../redis.js", () => ({
@@ -254,6 +286,13 @@ describe("run/stream local harness", () => {
     state.handoffResult = { handedOff: false, reason: "no_active_run" };
     state.runStarts = [];
     state.order = [];
+    state.runWho = [];
+    state.runResult = { ok: true, sessionId: "server-session" };
+    state.messageCreates = [];
+    state.existingMessages = [];
+    state.filledUserMessages = [];
+    state.deletedMessages = [];
+    state.sealedRuns = [];
     vi.stubGlobal("fetch", vi.fn(async (_input: unknown, init?: RequestInit) => {
       if (typeof init?.body === "string") state.fetchBodies.push(JSON.parse(init.body) as Record<string, unknown>);
       return new Response(JSON.stringify({ success: true, sessionId: "server-session" }), {
@@ -566,5 +605,153 @@ describe("run/stream local harness", () => {
     expect(done.data["status"]).toBe("completed");
     expect(done.data["clawRunOrigin"]).toMatchObject({ kind: "local-harness", label: "Ann's Codex CLI" });
     expect(chatMessageRepository.update).toHaveBeenCalled();
+  });
+  // ── A turn whose task the browser sealed ────────────────────────────────
+
+  const box = { keyId: "intake-1.0a1b2c3d", epk: "B" + "A".repeat(86), sealed: "c2VhbGVk" };
+  const MARKER = "⟦ref:r_0a00000000000000000000aa⟧";
+  const { task: _plain, ...sealedBody } = { ...runBody, sealedTask: box };
+  type SealedHook = (sealed: { marker: string; command?: string; title?: { ref: string; marker: string } }) => Promise<void>;
+
+  it("runs a sealed turn on the server even with a harness online, with empty rows and the box beside the body", async () => {
+    state.target = { provider: "codex-cli", device: { id: "device-1" } };
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res } = makeResponse();
+    handle(runStreamRouter, makeRequest({ ...sealedBody, taskHint: { command: "/design" }, sandboxMode: "local" }), res);
+    await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
+
+    expect(state.dispatchArgs).toHaveLength(0);
+    const body = state.fetchBodies[0]!;
+    expect(body["task"]).toBe("");
+    expect(body).not.toHaveProperty("sealedTask");
+    expect(body).not.toHaveProperty("taskHint");
+    expect(body).not.toHaveProperty("title");
+    expect((state.runWho[0]!["browser"] as { signed: unknown }).signed).toEqual({ sealedTask: box });
+    expect(state.messageCreates.find((m) => m["role"] === "user")?.["content"]).toBe("");
+    expect(state.runStarts[0]!["task"]).toBe("");
+  });
+
+  it("fills the turn's rows with the marker, and keeps the run's command, before the run is dispatched", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res } = makeResponse();
+    handle(runStreamRouter, makeRequest({ ...sealedBody, taskHint: { command: "/spec" } }), res);
+    await vi.waitFor(() => expect(state.runWho).toHaveLength(1));
+
+    await (state.runWho[0]!["onTaskSealed"] as SealedHook)({ marker: MARKER, command: "/spec" });
+    expect(state.filledUserMessages).toEqual([["msg-1", MARKER]]);
+    expect(state.sealedRuns).toEqual([[state.runStarts[0]!["sessionId"], MARKER, "/spec"]]);
+  });
+
+  it("names /design itself for a sealed turn in studio mode", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res } = makeResponse();
+    handle(runStreamRouter, makeRequest({ ...sealedBody, studioMode: "design" }), res);
+    await vi.waitFor(() => expect(state.runWho).toHaveLength(1));
+
+    expect(state.runWho[0]!["taskCommand"]).toBe("/design");
+    expect(state.runStarts[0]!["task"]).toBe("/design");
+  });
+
+  it("takes turn control and /compact from the hint", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const first = makeResponse();
+    handle(runStreamRouter, makeRequest({ ...sealedBody, taskHint: { control: true } }), first.res);
+    await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
+    expect(state.handoffs).toHaveLength(0);
+    expect(state.fetchBodies[0]).not.toHaveProperty("compactBeforeRun");
+
+    const second = makeResponse();
+    handle(runStreamRouter, makeRequest({ ...sealedBody, taskHint: { command: "/compact", compact: true } }), second.res);
+    await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(2));
+    expect(state.handoffs).toHaveLength(1);
+    expect(state.fetchBodies[1]!["compactBeforeRun"]).toBe(true);
+  });
+
+  it("fails a sealed turn in a local folder's conversation with plain-task-required, naming the user message", async () => {
+    state.target = { provider: "codex-cli", device: { id: "device-1" } };
+    state.stickyFolder = localFolder;
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest(sealedBody), res);
+    await capture.ended;
+
+    expect(state.dispatchArgs).toHaveLength(0);
+    expect(state.fetchBodies).toHaveLength(0);
+    expect(capture.frames.find((f) => f.event === "done")?.data).toMatchObject({
+      status: "failed",
+      errorCode: "plain-task-required",
+      userMessageId: "msg-1",
+      conversationId: "conv-1",
+    });
+  });
+
+  it("names a sealed task's refusal exactly on the failed done frame", async () => {
+    state.runResult = { ok: false, status: 409, error: "intake-key-changed" };
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest(sealedBody), res);
+    await capture.ended;
+
+    expect(capture.frames.find((f) => f.event === "done")?.data).toMatchObject({ status: "failed", errorCode: "intake-key-changed", userMessageId: "msg-1" });
+    expect(capture.frames.some((f) => f.event === "error")).toBe(false);
+  });
+
+  it("answers any other refused start as it always did", async () => {
+    state.runResult = { ok: false, status: 403, error: "approval-required" };
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest(runBody), res);
+    await capture.ended;
+
+    expect(capture.frames.find((f) => f.event === "error")?.data).toMatchObject({ errorCode: "approval-required", userMessageId: "msg-1" });
+    expect(capture.frames.some((f) => f.event === "done")).toBe(false);
+  });
+
+  it("refuses a body with both the text and the box, and a hint without a box", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    for (const body of [{ ...runBody, sealedTask: box }, { ...runBody, taskHint: { compact: true } }, { ...sealedBody, taskHint: { text: "x" } }]) {
+      const { res, capture } = makeResponse();
+      handle(runStreamRouter, makeRequest(body), res);
+      await capture.ended;
+      expect(res.status).toHaveBeenCalledWith(400);
+    }
+    expect(state.messageCreates).toHaveLength(0);
+    expect(state.runStarts).toHaveLength(0);
+  });
+
+  it("sends title on only when the browser sent it, for a typed task too", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const signedOf = (i: number) => (state.runWho[i]!["browser"] as { signed?: unknown }).signed;
+    handle(runStreamRouter, makeRequest({ ...sealedBody, title: true }), makeResponse().res);
+    await vi.waitFor(() => expect(state.runWho).toHaveLength(1));
+    expect(signedOf(0)).toEqual({ sealedTask: box, title: true });
+
+    handle(runStreamRouter, makeRequest({ ...runBody, title: true }), makeResponse().res);
+    await vi.waitFor(() => expect(state.runWho).toHaveLength(2));
+    expect(signedOf(1)).toEqual({ task: "do a thing", title: true });
+
+    handle(runStreamRouter, makeRequest(runBody), makeResponse().res);
+    await vi.waitFor(() => expect(state.runWho).toHaveLength(3));
+    expect(signedOf(2)).toBeUndefined();
+  });
+
+  it("a turn that never ran is sent again in place: its row filled, its failed reply dropped, no regenerate clone", async () => {
+    state.existingMessages = [
+      { id: "a-0", role: "assistant", parentId: null, userId: "user-1", agentSlug: "assistant", content: "earlier answer", status: "completed", createdAt: new Date(1) },
+      { id: "u-1", role: "user", parentId: "a-0", userId: "user-1", agentSlug: "assistant", content: "", status: null, createdAt: new Date(2) },
+      { id: "a-1", role: "assistant", parentId: "u-1", userId: "user-1", agentSlug: "assistant", content: "plain-task-required", status: "failed", createdAt: new Date(3) },
+    ];
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { cloneBranchSession } = await import("./lib/branching.js");
+    vi.mocked(cloneBranchSession).mockClear();
+    handle(runStreamRouter, makeRequest({ ...runBody, isRegenerate: true, parentUserMessageId: "u-1" }), makeResponse().res);
+    await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
+
+    expect(state.filledUserMessages).toEqual([["u-1", "do a thing"]]);
+    expect(state.deletedMessages).toEqual(["a-1"]);
+    expect(cloneBranchSession).not.toHaveBeenCalled();
+    expect(state.fetchBodies[0]).not.toHaveProperty("isRegenerate");
+    expect(state.messageCreates.filter((m) => m["role"] === "user")).toHaveLength(0);
+    expect(state.messageCreates.find((m) => m["role"] === "assistant")?.["parentId"]).toBe("u-1");
   });
 });

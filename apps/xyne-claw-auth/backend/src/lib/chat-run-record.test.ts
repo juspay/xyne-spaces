@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn() } }));
 const partialParts = vi.fn();
+const fillEmptyUserContent = vi.fn(async (_id: string, _content: string) => 1);
+const setSealedTask = vi.fn(async (_sessionId: string, _marker: string, _command: string | undefined) => 1);
 vi.mock("../repositories/index.js", () => ({
-  agentRunRepository: {},
-  chatMessageRepository: { partialParts: (id: string) => partialParts(id) },
+  agentRunRepository: { setSealedTask: (...a: Parameters<typeof setSealedTask>) => setSealedTask(...a) },
+  chatMessageRepository: {
+    partialParts: (id: string) => partialParts(id),
+    fillEmptyUserContent: (...a: Parameters<typeof fillEmptyUserContent>) => fillEmptyUserContent(...a),
+  },
 }));
 
 const {
@@ -14,6 +19,7 @@ const {
   finalTurnFields,
   normalizeAssistantParts,
   reasoningText,
+  recordSealedTask,
 } = await import("./chat-run-record.js");
 type AssistantPart = import("./chat-run-record.js").AssistantPart;
 
@@ -105,5 +111,34 @@ describe("finalTurnFields", () => {
     partialParts.mockResolvedValueOnce(parts);
     expect(await finalTurnFields({ status: "cancelled", modelAnswer: "", storedAnswer: "", callbackParts: null, callbackReasoning: null, assistantMessageId: "m1" })).toEqual({ parts: null, reasoning: "Think." });
     expect(partialParts).toHaveBeenCalledWith("m1");
+  });
+});
+
+describe("recordSealedTask", () => {
+  const MARKER = "⟦ref:r_0a00000000000000000000aa⟧";
+
+  it("gives the user's message and the run the task's marker, and the run its command", async () => {
+    fillEmptyUserContent.mockClear();
+    setSealedTask.mockClear();
+    await recordSealedTask({ sessionId: "s1", userMessageId: "u1" }, { marker: MARKER, command: "/design" });
+    expect(fillEmptyUserContent).toHaveBeenCalledWith("u1", MARKER);
+    expect(setSealedTask).toHaveBeenCalledWith("s1", MARKER, "/design");
+  });
+
+  it("writes only the run when the turn made no user message", async () => {
+    fillEmptyUserContent.mockClear();
+    setSealedTask.mockClear();
+    await recordSealedTask({ sessionId: "s1" }, { marker: MARKER });
+    expect(fillEmptyUserContent).not.toHaveBeenCalled();
+    expect(setSealedTask).toHaveBeenCalledWith("s1", MARKER, undefined);
+  });
+
+  it("throws when a write fails, so the run is not started on rows that lack the task", async () => {
+    setSealedTask.mockRejectedValueOnce(new Error("db down"));
+    await expect(recordSealedTask({ sessionId: "s1", userMessageId: "u1" }, { marker: MARKER })).rejects.toThrow("db down");
+    fillEmptyUserContent.mockRejectedValueOnce(new Error("db down"));
+    setSealedTask.mockClear();
+    await expect(recordSealedTask({ sessionId: "s1", userMessageId: "u1" }, { marker: MARKER })).rejects.toThrow("db down");
+    expect(setSealedTask).not.toHaveBeenCalled();
   });
 });

@@ -25,7 +25,8 @@ import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
-import { CardClick, TransitKey, type RunClient } from "./transit.js";
+import { leadingTaskCommand } from "xyne-claw-shared";
+import { CardClick, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
@@ -131,7 +132,7 @@ type StoredRun = z.infer<typeof StoredRun>;
 
 /** The `/name` a task starts with (followed by whitespace or the end), lowercased. */
 export function taskCommandName(task: string): string | undefined {
-  return /^(\/[a-z0-9][a-z0-9_-]*)(?:\s|$)/.exec(task.trimStart().toLowerCase())?.[1];
+  return leadingTaskCommand(task);
 }
 
 /**
@@ -139,7 +140,9 @@ export function taskCommandName(task: string): string | undefined {
  * names the SHA-256 of the user's text (`signedTask`): the run starts with it unchanged, byte for
  * byte, and claw-auth's own wording (`task`, e.g. studio mode's `/design <text>`) is never sent;
  * only its leading command is, as the run's command, unless claw-auth names one (`command`, an
- * agent's autoGoal). The runtime expands the command (xyne-claw task-commands.ts).
+ * agent's autoGoal). The runtime expands the command (xyne-claw task-commands.ts). A task the
+ * browser sealed has no text here: its command is the one claw-auth names, else the one the data
+ * plane read from it (prepareDataPlaneRun).
  */
 export function runStartText(input: { task: string; signedTask?: string | undefined; command?: string | undefined }): {
   task: string;
@@ -240,9 +243,14 @@ const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
 /** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
 const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.unknown()) });
 
+/** The `/name` the data plane read at the start of a task (its `leading_command`); dropped when it isn't one. */
+const FactsCommand = z.string().regex(/^\/[a-z0-9][a-z0-9_-]{0,31}$/).optional().catch(undefined);
+
 const StartReply = z.object({
   runId: z.string().min(1),
-  task: SealedText,
+  task: SealedText.extend({ facts: RefFacts.extend({ command: FactsCommand }) }),
+  /** The reference the chat's title will be sealed at, when the run was asked to make one. */
+  title: z.object({ ref: z.string().min(1), marker: z.string().min(1) }).optional(),
   context: SealedText.optional(),
   /** The names the run's files were saved under (a taken name gets a suffix). */
   files: z.array(z.string()).optional(),
@@ -450,6 +458,10 @@ interface DataPlaneRunInput {
   approval?: RunApproval | undefined;
   /** The task text the device signature names (runStartText), sent instead of `task`. */
   signedTask?: string | undefined;
+  /** The task as the browser sealed it (lib/transit.ts), sent in place of any text. */
+  sealedTask?: SealedTask | undefined;
+  /** The browser asked for a chat title made from the task; sent on only as it came. */
+  title?: true | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
   /** The thread message a mention run replies to (TaskMeta `message`). */
@@ -482,6 +494,8 @@ export interface DataPlaneRun {
   classifierCredentialRef: string;
   /** The names the run's files are saved under at the data plane. */
   files?: string[];
+  /** The reference the chat's title will be sealed at, when the run makes one. */
+  title?: { ref: string; marker: string };
 }
 
 /**
@@ -499,10 +513,12 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const start = runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
-  const { runId, streamKeys, task, context: sealedContext, files } = await call(
+  const { sealedTask } = input;
+  const { runId, streamKeys, task: startedTask, context: sealedContext, files, title } = await call(
     "/v1/runs/start",
     {
-      ...(continuation || cardClick ? {} : { task: start.task }),
+      ...(continuation || cardClick ? {} : sealedTask ? { sealedTask } : { task: start.task }),
+      ...(input.title ? { title: true } : {}),
       ...(context ? { context } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
@@ -531,7 +547,11 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
       .catch((err: unknown) => log.warn(`approved run not kept run=${runId}: ${errMsg(err)}`));
   }
   const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
-  const command = continuation || cardClick ? undefined : start.command;
+  // The runtime gets the facts it always did; the command the data plane read goes beside them.
+  const { command: readCommand, ...facts } = startedTask.facts;
+  const task: SealedText = { ref: startedTask.ref, marker: startedTask.marker, facts };
+  // A sealed task has no text here: its command is the caller's, else the one the data plane read.
+  const command = continuation || cardClick ? undefined : sealedTask ? (input.command ?? readCommand) : start.command;
   const message = continuation || cardClick ? undefined : input.message;
   const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}), ...(message ? { message } : {}) };
   await storeRun(input.sessionId, {
@@ -546,6 +566,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     taskMeta,
     ...(sealedContext ? { context: sealedContext } : {}),
     ...(files?.length ? { files } : {}),
+    ...(title ? { title } : {}),
     ...(providerConfigs ? { providerConfigs } : {}),
     platformCredentialRef: PLATFORM_CREDENTIAL,
     classifierCredentialRef: CLASSIFIER_CREDENTIAL,

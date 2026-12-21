@@ -21,7 +21,7 @@ import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCom
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
 import { buildAgentHandoff, conversationPath, handoffMessagesFrom } from "../lib/multi-agent-chat.js";
 import { isDirectChatConversation } from "../lib/conversation-kind.js";
-import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
+import { applyAiScreenCommand, applyAiScreenHint } from "../lib/ai-screen-commands.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { localHarnessSessionRepository } from "../repositories/localHarnessSessionRepository.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
@@ -32,7 +32,7 @@ import {
   type LocalFolderContextItem,
 } from "../lib/local-folder-context.js";
 import { gcsService } from "../services/storageService.js";
-import { maybeGenerateConversationTitle } from "../services/chatTitleClient.js";
+import { maybeGenerateConversationTitle, storeChatTitleMarker } from "../services/chatTitleClient.js";
 import { appendCitations, hydrateInvocationIcons } from "../lib/citations.js";
 import { resolveAgentProviderConfigs, agentDefaultSpeed, parseFastModeProfile } from "../lib/agent-provider-config.js";
 import { personalProviderDispatch, resolveProvidersForDispatch } from "../lib/provider-resolution.js";
@@ -46,10 +46,10 @@ import {
   isInternalFollowUpInvocation,
   parseLateFollowUpCallback,
 } from "../lib/follow-up-suggestions.js";
-import { mintChatSessionId, beginChatRun, failChatRun } from "../lib/chat-run-record.js";
+import { mintChatSessionId, beginChatRun, failChatRun, recordSealedTask } from "../lib/chat-run-record.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
-import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
+import { deliveredTaskOf, recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { publishLiveEvent } from "../lib/live-conversation-bus.js";
 import {
   withAiScreenPresentationTools,
@@ -63,6 +63,7 @@ import {
   piSessionStoreKey,
   resolvePiConversationIdForPath,
   cloneBranchSession,
+  unrunTurnReplay,
   type ChatTreeMessage,
 } from "./lib/branching.js";
 import { buildCallbackBodyFromDone } from "./lib/sse-done-callback.js";
@@ -70,12 +71,12 @@ import { buildCallbackBodyFromDone } from "./lib/sse-done-callback.js";
 import { createLogger } from "../logger.js";
 import { runStreamCallback, type CallbackOutcome } from "../lib/run-callbacks.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
-import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { cancelRun, consumeRunStream, runFor, RunRefusedError, type RunFor } from "../lib/run-control.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
-import { browserRunFromRequest, type BrowserRun } from "../lib/transit.js";
+import { browserRunFromRequest, PLAIN_TASK_REQUIRED, sealedTaskError, turnTaskFromBody, type BrowserRun, type SealedTaskRecord } from "../lib/transit.js";
 import { transitCitationTokens } from "../lib/data-plane.js";
 const log = createLogger("run-stream");
 const SESSION_LOCKED_MESSAGE = "Still finishing your previous answer - try again in a few seconds.";
@@ -123,6 +124,7 @@ interface StreamMeta {
   agentSlug: string;
   orgId: string;
   conversationId: string;
+  /** The run's task; only its command (`/design`) when the task is stored as a marker. */
   task: string;
   /** Branching: pre-created assistant placeholder id. The callback UPDATEs
    *  this row instead of creating a new one (so the assistant id is stable
@@ -560,7 +562,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const {
       userName,
       userEmail,
-      task,
+      task: plainTask,
       agentSlug,
       provider,
       /** Per-run provider/model pin from the Ask AI composer's model picker.
@@ -611,10 +613,21 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       sandboxMode,
     } = req.body as Record<string, unknown> & { sandboxMode?: "local" | "remote" | "container" };
 
-    if (!task || typeof task !== "string") {
+    // The turn's task: `task` as typed, or `sealedTask`, the box the browser sealed it in
+    // (lib/transit.ts), with `taskHint` for the decisions made here before the run starts.
+    const turn = turnTaskFromBody(req.body as Record<string, unknown>, plainTask, "task");
+    if (!turn.ok) {
+      res.status(400).json({ success: false, error: turn.error });
+      return;
+    }
+    const sealedTurn = turn.sealed;
+    if (!sealedTurn && (!plainTask || typeof plainTask !== "string")) {
       res.status(400).json({ success: false, error: "task is required" });
       return;
     }
+    // A sealed turn has no text here: its rows are written empty and filled with the task's
+    // marker once the data plane has it (onTaskSealed below).
+    const task = !sealedTurn && typeof plainTask === "string" ? plainTask : "";
 
     // Declared separately (typed `string`) so the canonicalization below can
     // reassign it: a destructured `unknown` binding would lose its narrowing.
@@ -752,10 +765,20 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       ].join("\n");
     })();
 
-    const compactRequested = parseSlashCommand(task)?.kind === "compact";
-    const effectiveTask = studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
-      ? `/design ${task.trim()}`
-      : applyAiScreenCommand(task).task;
+    const compactRequested = sealedTurn
+      ? applyAiScreenHint(sealedTurn.hint).compactBeforeRun === true
+      : parseSlashCommand(task)?.kind === "compact";
+    // A sealed turn in studio mode: the run's command is named here, as the `/design` prefix
+    // names it for a typed one.
+    const sealedTaskCommand = sealedTurn && studioMode === "design" ? "/design" : undefined;
+    const effectiveTask = sealedTurn
+      ? (sealedTaskCommand ?? "")
+      : studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
+        ? `/design ${task.trim()}`
+        : applyAiScreenCommand(task).task;
+    // The command the routing below reads: a typed task's own, or for a sealed one the name the
+    // browser gave beside it.
+    const commandText = sealedTurn ? (sealedTaskCommand ?? sealedTurn.hint.command ?? "") : effectiveTask;
 
     const sessionUserId = req.headers["x-user-id"];
     // Spaces sends its workspace membership ID in the body while requireAuth
@@ -963,6 +986,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     let cloneBranchMode: "lastUser" | "beforeLastUser" = "lastUser";
     let followUpHistoryLeafId: string | null = null;
     let userMsg: Awaited<ReturnType<typeof chatMessageRepository.create>> | undefined;
+    let emptyReplayedUserMessageId: string | undefined;
+    let replaysUnrunTurn = false;
 
     let resolvedParentUserMessageId: string | null = null;
     if (isRegenerateFlag && parentUserMessageIdStr) {
@@ -983,7 +1008,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         if (latestUser) {
           resolvedParentUserMessageId = latestUser.id;
           log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} not persisted (likely an optimistic id from an errored turn); falling back to latest user message ${latestUser.id} conv=${convId} agent=${slug}`);
-        } else if (task.trim()) {
+        } else if (sealedTurn || task.trim()) {
           // Nothing to regenerate here: the failed turn never reached this
           // conversation (Spaces only learns the claw conversation id from a
           // clean `done`). The request still carries the question, so answer
@@ -999,6 +1024,17 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     }
 
     if (resolvedParentUserMessageId) {
+      // The turn's own user message, when it is the requester's: a sealed turn that did not start
+      // left it empty, and this send fills it (here in plain; a sealed one in onTaskSealed).
+      const replayedRow = existingMessageRows.find((m) => m.id === resolvedParentUserMessageId);
+      if (replayedRow?.role === "user" && replayedRow.userId === userId && replayedRow.content === "") {
+        emptyReplayedUserMessageId = replayedRow.id;
+        if (!sealedTurn) {
+          await chatMessageRepository
+            .fillEmptyUserContent(replayedRow.id, task.trim())
+            .catch((msgErr: unknown) => log.warn("[run-stream] Failed to fill the regenerated user message:", errMsg(msgErr)));
+        }
+      }
       assistantParentId = resolvedParentUserMessageId;
       followUpHistoryLeafId = existingMessages.find(
         (message) => message.id === resolvedParentUserMessageId,
@@ -1018,6 +1054,22 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       cloneBranchMode = "beforeLastUser";
       handoffLeafId = followUpHistoryLeafId;
       cloneOwnerSlug = existingMessageRows.find((m) => m.id === (existingAssistantId ?? resolvedParentUserMessageId))?.agentSlug ?? null;
+      if (emptyReplayedUserMessageId) {
+        // That turn never ran (routes/lib/branching.ts unrunTurnReplay): its failed reply is
+        // dropped and this send runs where the first one would have.
+        const replay = unrunTurnReplay(
+          existingMessageRows.map((m) => ({ id: m.id, role: m.role, parentId: m.parentId ?? null, createdAt: m.createdAt, content: m.content, status: m.status })),
+          emptyReplayedUserMessageId,
+          convId,
+        );
+        for (const id of replay.staleReplyIds) {
+          await chatMessageRepository.deleteById(id).catch((msgErr: unknown) => log.warn("[run-stream] Failed to drop a reply that never ran:", errMsg(msgErr)));
+        }
+        replaysUnrunTurn = true;
+        piConversationId = replay.piConversationId;
+        cloneSourcePiConversationId = replay.cloneFrom?.piConversationId ?? null;
+        cloneOwnerSlug = replay.cloneFrom ? (existingMessageRows.find((m) => m.id === replay.cloneFrom?.messageId)?.agentSlug ?? null) : null;
+      }
     } else if (isEditUserMessageFlag && editedUserMessageIdStr) {
       const requestedParent = parentAssistantMessageIdStr
         ? existingMessages.find((m) => m.id === parentAssistantMessageIdStr && m.role === "assistant")
@@ -1096,7 +1148,9 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       }
     }
 
-    if (convId && userId && createdUserMessageId) {
+    // A sealed turn, or one whose browser asked for a title, gets its title from the data plane
+    // (onTaskSealed below).
+    if (convId && userId && createdUserMessageId && !sealedTurn && !turn.title) {
       void maybeGenerateConversationTitle({
         conversationId: convId,
         agentSlug: slug,
@@ -1455,7 +1509,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // The agent's slug lets a transit browser open this conversation's history (lib/transit.ts).
     res.write(`event: meta\ndata: ${JSON.stringify({ streamId, conversationId: convId, agentSlug: slug })}\n\n`);
 
-    if (convId && userId && !isRegenerateFlag && !isEditUserMessageFlag && !isTurnControlCommand(effectiveTask)) {
+    const turnControl = sealedTurn ? sealedTurn.hint.control === true : isTurnControlCommand(effectiveTask);
+    if (convId && userId && !isRegenerateFlag && !isEditUserMessageFlag && !turnControl) {
       const handoff = await awaitTurnHandoff({
         conversationId: convId,
         agentSlug: slug,
@@ -1587,8 +1642,65 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // The signature names the SHA-256 of the text the browser sent (`task`, through Spaces
     // unchanged): the run starts with exactly that text, and effectiveTask's additions (a
     // `/design` command, a /compact prompt) go with it as the command and context.
+    // A sealed turn's signature names the box instead, which goes to the data plane as it came.
+    // `title` is sent on only when the browser sent it.
     const requestBrowser = browserRunFromRequest(req);
-    const browser: BrowserRun = requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
+    const titleAsked = turn.title ? { title: true as const } : {};
+    const browser: BrowserRun = sealedTurn
+      ? { ...requestBrowser, signed: { sealedTask: sealedTurn.box, ...titleAsked } }
+      : requestBrowser.deviceSignature || turn.title
+        ? { ...requestBrowser, signed: { task, ...titleAsked } }
+        : requestBrowser;
+    // Before the run is dispatched: the turn's rows get the task's marker in place of its text,
+    // this stream's record the run's command, and the conversation the title's marker.
+    const sealedUserMessageId = createdUserMessageId ?? emptyReplayedUserMessageId;
+    const onTaskSealed = async (sealed: SealedTaskRecord): Promise<void> => {
+      if (sealedTurn) {
+        if (!sealedTaskCommand && (sealed.command ?? "") !== (sealedTurn.hint.command ?? "")) {
+          log.warn(
+            `[run-stream] task command differs from the browser's hint conv=${convId} hint=${sealedTurn.hint.command ?? "none"} dataPlane=${sealed.command ?? "none"}; using the data plane's`,
+          );
+        }
+        await recordSealedTask({ sessionId: runSessionId, userMessageId: sealedUserMessageId }, sealed);
+        const meta = streamMeta.get(streamId);
+        if (meta) meta.task = sealed.command ?? "";
+      }
+      if (sealed.title && convId && userId && orgId) {
+        await storeChatTitleMarker({ conversationId: convId, agentSlug: slug, userId, orgId, marker: sealed.title.marker })
+          .catch((err: unknown) => log.warn("[run-stream] chat title reference not stored:", errMsg(err)));
+      }
+    };
+    const sealedRun = { onTaskSealed, ...(sealedTaskCommand ? { taskCommand: sealedTaskCommand } : {}) };
+    // A sealed turn that can't start as sent: the placeholder and the run fail under the error's
+    // name, and the `done` frame carries it with the turn's ids, so the browser sends the turn
+    // again as a regenerate of the same user message.
+    const endSealedRefusal = async (code: string): Promise<void> => {
+      pendingStreams.delete(streamId);
+      streamMeta.delete(streamId);
+      try {
+        if (assistantMsg) {
+          await chatMessageRepository.update(assistantMsg.id, { content: code, status: "failed" });
+        } else {
+          await chatMessageRepository.create({ conversationId: convId, agentSlug: slug, userId, role: "assistant", content: code, status: "failed", orgId });
+        }
+      } catch (msgErr) {
+        log.warn("[run-stream] Failed to persist error assistant message:", errMsg(msgErr));
+      }
+      await failChatRun(runSessionId, code);
+      pendingRunSessionId = undefined;
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(`event: done\ndata: ${JSON.stringify({
+          content: code,
+          status: "failed",
+          conversationId: convId,
+          errorCode: code,
+          ...(assistantMsg ? { id: assistantMsg.id } : {}),
+          ...(sealedUserMessageId ? { userMessageId: sealedUserMessageId } : {}),
+          ...(assistantParentId ? { parentId: assistantParentId } : {}),
+        })}\n\n`);
+        res.end();
+      }
+    };
     const runRequestBody: Record<string, unknown> = {
       // Pre-minted and already persisted as an AgentRun row above. prepareRun
       // honours a caller-supplied sessionId on internal runs, so the row, the
@@ -1604,7 +1716,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       ...(forwardedProviderOverride ? { providerOverride: forwardedProviderOverride } : {}),
       conversationId: convId,
       ...(piConversationId !== convId ? { piSessionConversationId: piConversationId } : {}),
-      ...(isRegenerateFlag ? { isRegenerate: true } : {}),
+      ...(isRegenerateFlag && !replaysUnrunTurn ? { isRegenerate: true } : {}),
       callbackUrl: internalCallbackUrl,
       progressUrl: internalProgressUrl,
       channelId,
@@ -1701,8 +1813,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       }, UPSTREAM_ABORT_GRACE_MS);
     });
 
-    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(effectiveTask);
-    const sandboxCommand = parseLocalSandboxCommand(effectiveTask);
+    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(commandText);
+    const sandboxCommand = parseLocalSandboxCommand(commandText);
     const containerSandboxMode = sandboxMode === "container";
     const deviceSandboxMode = sandboxMode === "local" || containerSandboxMode;
     const localSandboxRequested = deviceSandboxMode && Boolean(sandboxCommand);
@@ -1767,13 +1879,18 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const contextResolved =
       !(Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) ||
       Boolean(attachedContextPrefix);
+    // A local harness needs the task's text on the user's device, so a sealed turn never goes to
+    // one: it runs on the server, or (a local folder's run) is sent again in plain.
     const harnessEligible =
-      workspaceRun ||
-      ((!isTaskCommandRun || localSandboxRequested) &&
-        contextResolved &&
-        !(Array.isArray(contextFiles) && contextFiles.length > 0) &&
-        (attachmentsClear || harnessAttachments.length > 0));
-    if (CONFIG.localHarnessEnabled && isTaskCommandRun && !localSandboxRequested) {
+      !sealedTurn &&
+      (workspaceRun ||
+        ((!isTaskCommandRun || localSandboxRequested) &&
+          contextResolved &&
+          !(Array.isArray(contextFiles) && contextFiles.length > 0) &&
+          (attachmentsClear || harnessAttachments.length > 0)));
+    if (CONFIG.localHarnessEnabled && sealedTurn) {
+      log.info(`[run-stream] local-harness skipped for conv=${convId}: sealed task`);
+    } else if (CONFIG.localHarnessEnabled && isTaskCommandRun && !localSandboxRequested) {
       log.info(
         `[run-stream] local-harness skipped for conv=${convId}: task command (sandboxMode=${sandboxMode ?? "remote"})`,
       );
@@ -1817,6 +1934,11 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       : resolvedLocalSandbox;
     if (localTarget && localSandboxRequested && !localSandbox) {
       log.info(`[run-stream] local sandbox spec unavailable for /${sandboxCommand} conv=${convId} — using the server run`);
+    }
+
+    if (sealedTurn && workspaceRun) {
+      await endSealedRefusal(PLAIN_TASK_REQUIRED);
+      return;
     }
 
     // A conversation attached to a local folder can only run on the desktop
@@ -1922,20 +2044,28 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // appending, attachment persistence, AgentRun finalize, and stream.resolve
     // wiring stays in one place (the existing /callback handler).
     if (CONFIG.clawSseTransport) {
-      await runViaSseTransport({
-        streamId,
-        convId,
-        slug,
-        userId,
-        orgId,
-        task: effectiveTask,
-        runRequestBody,
-        resolveSpacesAuth,
-        browser,
-        res,
-        upstreamSignal: upstreamAbort.signal,
-        ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}),
-      });
+      try {
+        await runViaSseTransport({
+          streamId,
+          convId,
+          slug,
+          userId,
+          orgId,
+          task: effectiveTask,
+          runRequestBody,
+          resolveSpacesAuth,
+          browser,
+          sealedRun,
+          res,
+          upstreamSignal: upstreamAbort.signal,
+          ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}),
+        });
+      } catch (err) {
+        const sealedRefusal = err instanceof RunRefusedError ? sealedTaskError(err.error) : undefined;
+        if (!sealedRefusal) throw err;
+        await endSealedRefusal(sealedRefusal);
+        return;
+      }
       const result = await resultPromise;
       // A transit run's answer reaches the browser as markers; it checks the citations itself.
       const citationTokens = await transitCitationTokens(runSessionId).catch(() => undefined);
@@ -1968,10 +2098,16 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       return;
     }
 
-    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser });
+    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser, ...sealedRun });
     const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
       ? { success: true, sessionId: run.sessionId }
       : { success: false, error: run.error };
+
+    const sealedRefusal = runBody.success ? undefined : sealedTaskError(runBody.error);
+    if (sealedRefusal) {
+      await endSealedRefusal(sealedRefusal);
+      return;
+    }
 
     if (!runBody.success) {
       pendingStreams.delete(streamId);
@@ -1998,6 +2134,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       res.write(`event: error\ndata: ${JSON.stringify({
         error: errContent,
         ...(runBody.error ? { errorCode: runBody.error } : {}),
+        // The user message this turn made, so a browser that sends the turn again regenerates it.
+        ...(createdUserMessageId ? { userMessageId: createdUserMessageId } : {}),
       })}\n\n`);
       res.end();
       return;
@@ -2287,7 +2425,7 @@ export async function handleRunStreamCallback(sessionId: string, streamId: strin
       return { status: 403, body: { success: false, error: "not this stream's run" } };
     }
     // The task isn't kept with the binding (the runtime shares that Redis); its row has it.
-    meta = run ? { ...run, task: (await agentRunRepository.findBySessionId(sessionId).catch(() => null))?.task ?? "" } : undefined;
+    meta = run ? { ...run, task: deliveredTaskOf(await agentRunRepository.findBySessionId(sessionId).catch(() => null)) ?? "" } : undefined;
   }
   if (!meta) return { status: 503, body: { success: false, error: "try again" } };
   // Ack before the slow part — claw's sendCallback retries on 5xx/429/408 so we
@@ -2824,6 +2962,8 @@ interface RunViaSseOpts {
   /** The user's own Spaces credentials from this request, for the run's calls to Spaces. */
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
+  /** What a sealed turn's run starts with (run-control.ts RunFor). */
+  sealedRun: Pick<RunFor, "onTaskSealed" | "taskCommand">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-
@@ -2833,7 +2973,7 @@ interface RunViaSseOpts {
 
 
 async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
-  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, res, upstreamSignal, assistantMessageId } = opts;
+  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, sealedRun, res, upstreamSignal, assistantMessageId } = opts;
   const stream = pendingStreams.get(streamId);
   if (!stream) {
     throw new Error(`pendingStream ${streamId} missing before SSE consume started`);
@@ -2853,7 +2993,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     ? (runRequestBody["sessionId"] as string)
     : undefined;
 
-  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser }, {
+  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser, ...sealedRun }, {
     ...(upstreamSignal ? { signal: upstreamSignal } : {}),
     artifactContext: {
       conversationId: convId,

@@ -9,6 +9,7 @@ import {
 import { usageHeaders, type UsageScope } from "../lib/http.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { MARKER_START } from "../lib/transit.js";
 
 const logger = createLogger("chat-title-client", createTraceId());
 
@@ -51,6 +52,35 @@ export async function generateChatTitleViaClaw(req: ChatTitleRequest, usage: Usa
   }
 }
 
+/** A private reference's marker: the only kind a chat title is kept as. */
+const PRIVATE_MARKER = /^⟦ref:r_[89a-f][0-9a-f]{23}⟧$/;
+
+/**
+ * Keep the reference the data plane seals a chat's title at (runs/start `title`), as the
+ * conversation's title, unless it already has one: a rename or an earlier title stays. The
+ * browser opens the marker; nothing here reads the title. Returns whether it was stored.
+ */
+export async function storeChatTitleMarker(args: {
+  conversationId: string;
+  agentSlug: string;
+  userId: string;
+  orgId: string;
+  marker: string;
+}): Promise<boolean> {
+  if (!isChatConversation(args.conversationId)) return false;
+  if (!PRIVATE_MARKER.test(args.marker)) {
+    logger.warn("[chat-title-client] title reference is not a private one; not stored", { conversationId: args.conversationId });
+    return false;
+  }
+  return chatConversationMetaRepository.fillTitleIfEmpty({
+    conversationId: args.conversationId,
+    userId: args.userId,
+    agentSlug: await chatConversationMetaRepository.metaAgentSlug(args.conversationId, args.agentSlug),
+    orgId: args.orgId,
+    title: args.marker,
+  });
+}
+
 export async function maybeGenerateConversationTitle(args: {
   conversationId: string;
   agentSlug: string;
@@ -74,10 +104,12 @@ export async function maybeGenerateConversationTitle(args: {
   const messages = await chatMessageRepository.findByConversation(args.conversationId);
   const firstUserMessage =
     messages.find((m) => m.role === "user" && m.userId === args.userId)?.content ?? "";
-  if (!firstUserMessage.trim()) return;
+  // Nothing to name it from here: the message isn't written yet, or its text is kept at the
+  // data plane (a marker), which makes that chat's title itself (storeChatTitleMarker).
+  if (!firstUserMessage.trim() || firstUserMessage.includes(MARKER_START)) return;
 
   // A transit run's reply is stored as markers (lib/transit.ts): name it from the question alone.
-  const reply = args.assistantReply?.includes("⟦ref:") ? undefined : args.assistantReply;
+  const reply = args.assistantReply?.includes(MARKER_START) ? undefined : args.assistantReply;
   const title = await generateChatTitleViaClaw({
     firstUserMessage,
     ...(reply?.trim() ? { assistantReply: reply } : {}),

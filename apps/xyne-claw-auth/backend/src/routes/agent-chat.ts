@@ -1,24 +1,25 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
-import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
+import { cancelRun, consumeRunStream, runFor, RunRefusedError, type RunFor } from "../lib/run-control.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftSpecFromPendingActions } from "../lib/agent-draft-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
-import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
+import { applyAiScreenCommand, applyAiScreenHint } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { isAgentInvocableBy, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
-import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
+import { deliveredTaskOf, recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import {
   mintChatSessionId,
   beginChatRun,
   failChatRun,
   discardChatRun,
+  recordSealedTask,
   finalTurnFields,
   normalizeAssistantParts,
   reasoningText,
@@ -82,6 +83,7 @@ import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { uploadChatAttachments } from "../services/chatAttachmentService.js";
 import {
   maybeGenerateConversationTitle,
+  storeChatTitleMarker,
   MANUAL_CHAT_TITLE_MAX_CHARS,
 } from "../services/chatTitleClient.js";
 import { gcsService } from "../services/storageService.js";
@@ -352,12 +354,13 @@ import {
   piSessionStoreKey,
   resolvePiConversationIdForPath,
   cloneBranchSession,
+  unrunTurnReplay,
 } from "./lib/branching.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 import { z } from "zod";
-import { browserRunFromRequest, DeviceSignature, TransitKey, type BrowserRun } from "../lib/transit.js";
-import { citationTokensOf, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
-import { encryptionTransferToken, runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
+import { browserRunFromRequest, DeviceSignature, isMarker, PLAIN_TASK_REQUIRED, sealedTaskError, TransitKey, turnTaskFromBody, type BrowserRun, type SealedTaskRecord } from "../lib/transit.js";
+import { citationTokensOf, credentialIntakeKey, DataPlaneError, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
+import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
 
 interface PersistedAttachment {
   id: string;
@@ -1183,7 +1186,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
   try {
     const { slug } = req.params;
     const {
-      message,
+      message: plainMessage,
       conversationId: existingConvId,
       attachmentIds,
       attachedContext,
@@ -1253,10 +1256,21 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       return;
     }
 
-    if (!message || typeof message !== "string" || !message.trim()) {
+    // The turn's task: `message` as typed, or `sealedTask`, the box the browser sealed it in
+    // (lib/transit.ts), with `taskHint` for the decisions made here before the run starts.
+    const turn = turnTaskFromBody(req.body as Record<string, unknown>, plainMessage, "message");
+    if (!turn.ok) {
+      res.status(400).json({ success: false, error: turn.error });
+      return;
+    }
+    const sealedTurn = turn.sealed;
+    if (!sealedTurn && (!plainMessage || typeof plainMessage !== "string" || !plainMessage.trim())) {
       res.status(400).json({ success: false, error: "message is required" });
       return;
     }
+    // A sealed turn has no text here: its rows are written empty and filled with the task's
+    // marker once the data plane has it (onTaskSealed below).
+    const message = !sealedTurn && typeof plainMessage === "string" ? plainMessage : "";
     if (!userId) {
       res.status(400).json({ success: false, error: "x-user-id header required" });
       return;
@@ -1418,6 +1432,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
 
     let assistantParentId: string | null = null;
     let createdUserMessageId: string | undefined;
+    let emptyReplayedUserMessageId: string | undefined;
+    let replaysUnrunTurn = false;
     let piConversationId: string = conversationId;
     let cloneSourcePiConversationId: string | null = null;
     let cloneBranchMode: "lastUser" | "beforeLastUser" = "lastUser";
@@ -1449,6 +1465,13 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         res.status(400).json({ success: false, error: "Invalid parentUserMessageId for regenerate" });
         return;
       }
+      // The turn's own user message, when it is the requester's: a sealed turn that did not start
+      // left it empty, and this send fills it (here in plain; a sealed one in onTaskSealed).
+      const replayedRow = existingMessageRows.find((m) => m.id === parentUserMessageId);
+      if (replayedRow?.userId === userId && replayedRow.content === "") {
+        emptyReplayedUserMessageId = parentUserMessageId;
+        if (!sealedTurn) await chatMessageRepository.fillEmptyUserContent(parentUserMessageId, message.trim());
+      }
       assistantParentId = parentUserMessageId;
       // Resolve the source PI session from the ASSISTANT being regenerated
       // (when the caller provided it), not the parent user. Reason: a path
@@ -1479,6 +1502,20 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       // distinct piConversationId, so the original user msg is preserved
       // on its own branch — we just don't carry it into the new one.
       cloneBranchMode = "beforeLastUser";
+      if (emptyReplayedUserMessageId) {
+        // That turn never ran (routes/lib/branching.ts unrunTurnReplay): its failed reply is
+        // dropped and this send runs where the first one would have.
+        const replay = unrunTurnReplay(
+          existingMessageRows.map((m) => ({ id: m.id, role: m.role, parentId: m.parentId ?? null, createdAt: m.createdAt, content: m.content, status: m.status })),
+          emptyReplayedUserMessageId,
+          conversationId,
+        );
+        for (const id of replay.staleReplyIds) await chatMessageRepository.deleteById(id);
+        replaysUnrunTurn = true;
+        piConversationId = replay.piConversationId;
+        cloneSourcePiConversationId = replay.cloneFrom?.piConversationId ?? null;
+        cloneOwnerSlug = replay.cloneFrom ? (existingMessages.find((m) => m.id === replay.cloneFrom?.messageId)?.agentSlug ?? null) : null;
+      }
     } else if (isEditUserMessage && editedUserMessageId) {
       const requestedParent = parentAssistantMessageId
         ? existingMessages.find((m) => m.id === parentAssistantMessageId && m.role === "assistant")
@@ -1579,7 +1616,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
         userId,
         agentSlug: slug,
         orgId: agent.orgId,
-        task: message.trim(),
+        task: sealedTurn ? (studioMode === "design" ? "/design" : "") : message.trim(),
         conversationId,
       });
       pendingRunSessionId = runSessionId;
@@ -1708,7 +1745,8 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       }, 30 * 60 * 1000); // 30 minutes
     });
 
-    if (!isRegenerate && !isEditUserMessage && !isTurnControlCommand(message)) {
+    const turnControl = sealedTurn ? sealedTurn.hint.control === true : isTurnControlCommand(message);
+    if (!isRegenerate && !isEditUserMessage && !turnControl) {
       const handoff = await awaitTurnHandoff({
         conversationId,
         agentSlug: slug,
@@ -1884,12 +1922,40 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       : runAgentConfig;
     const fastModeEnabled = await resolveFastMode(conversationId, slug, effectiveAgentConfig);
 
-    const aiScreenCommand = applyAiScreenCommand(message);
+    const aiScreenCommand = sealedTurn ? applyAiScreenHint(sealedTurn.hint) : applyAiScreenCommand(message);
     // The browser's transit key and device signature for this run (lib/transit.ts). The signature
     // names the SHA-256 of `message` as sent: the run starts with exactly that text, and the task
-    // below adds only its command (`/design`) or context (a /compact prompt).
+    // below adds only its command (`/design`) or context (a /compact prompt). A sealed turn's
+    // signature names the box instead, which goes to the data plane as it came. `title` is sent
+    // on only when the browser sent it.
     const requestBrowser = browserRunFromRequest(req);
-    const browser: BrowserRun = requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task: message } } : requestBrowser;
+    const titleAsked = turn.title ? { title: true as const } : {};
+    const browser: BrowserRun = sealedTurn
+      ? { ...requestBrowser, signed: { sealedTask: sealedTurn.box, ...titleAsked } }
+      : requestBrowser.deviceSignature || turn.title
+        ? { ...requestBrowser, signed: { task: message, ...titleAsked } }
+        : requestBrowser;
+    // A sealed turn in studio mode: the run's command is named here, as the `/design` prefix
+    // names it for a typed one.
+    const sealedTaskCommand = sealedTurn && studioMode === "design" ? "/design" : undefined;
+    // Before the run is dispatched: the turn's rows get the task's marker in place of its text,
+    // and the conversation the title's.
+    const sealedUserMessageId = createdUserMessageId ?? emptyReplayedUserMessageId;
+    const onTaskSealed = async (sealed: SealedTaskRecord): Promise<void> => {
+      if (sealedTurn) {
+        if (!sealedTaskCommand && (sealed.command ?? "") !== (sealedTurn.hint.command ?? "")) {
+          log.warn(
+            `[agent-chat] task command differs from the browser's hint conv=${conversationId} hint=${sealedTurn.hint.command ?? "none"} dataPlane=${sealed.command ?? "none"}; using the data plane's`,
+          );
+        }
+        await recordSealedTask({ sessionId: runSessionId, userMessageId: sealedUserMessageId }, sealed);
+      }
+      if (sealed.title) {
+        await storeChatTitleMarker({ conversationId, agentSlug: slug, userId, orgId: agent.orgId, marker: sealed.title.marker })
+          .catch((err: unknown) => log.warn("[agent-chat] chat title reference not stored:", errMsg(err)));
+      }
+    };
+    const runWho: RunFor = { userId, browser, onTaskSealed, ...(sealedTaskCommand ? { taskCommand: sealedTaskCommand } : {}) };
     const forwardBody: Record<string, unknown> = {
       // Pre-minted above and already persisted as an AgentRun row. prepareRun
       // honours it because this is an internal run, so the row, the dispatch and
@@ -1898,11 +1964,11 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       userId,
       userName: user?.name,
       userEmail: user?.email,
-      task: studioMode === "design" ? `/design ${message.trim()}` : aiScreenCommand.task,
+      task: sealedTurn ? "" : studioMode === "design" ? `/design ${message.trim()}` : aiScreenCommand.task,
       conversationId,
       orgId: agent.orgId,
       ...(piConversationId !== conversationId ? { piSessionConversationId: piConversationId } : {}),
-      ...(isRegenerate ? { isRegenerate: true } : {}),
+      ...(isRegenerate && !replaysUnrunTurn ? { isRegenerate: true } : {}),
       agentSlug: slug,
       __persistedByCaller: true,
       ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
@@ -1937,8 +2003,11 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     };
 
     const forwardedTask = typeof forwardBody["task"] === "string" ? forwardBody["task"] as string : "";
-    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(forwardedTask);
-    const sandboxCommand = parseLocalSandboxCommand(forwardedTask);
+    // The command the routing below reads: a typed task's own, or for a sealed one the name the
+    // browser gave beside it (studio mode names `/design` itself).
+    const commandText = sealedTurn ? (sealedTaskCommand ?? sealedTurn.hint.command ?? "") : forwardedTask;
+    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(commandText);
+    const sandboxCommand = parseLocalSandboxCommand(commandText);
     const containerSandboxMode = sandboxMode === "container";
     const deviceSandboxMode = sandboxMode === "local" || containerSandboxMode;
     const localSandboxRequested = deviceSandboxMode && Boolean(sandboxCommand) && hydratedAttachments.length === 0;
@@ -1953,8 +2022,12 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const localFolderWorkspace = localFolderItem ? toLocalFolderWorkspace(localFolderItem) : null;
     const workspaceRun = Boolean(localFolderWorkspace) && (!isTaskCommandRun || deviceSandboxMode);
 
-    const harnessBlockedByCommand = isTaskCommandRun && !localSandboxRequested && !workspaceRun;
-    if (harnessBlockedByCommand) {
+    // A local harness needs the task's text on the user's device, so a sealed turn never goes to
+    // one: it runs on the server, or (a local folder's run) is sent again in plain.
+    const harnessBlockedByCommand = Boolean(sealedTurn) || (isTaskCommandRun && !localSandboxRequested && !workspaceRun);
+    if (sealedTurn) {
+      log.info(`[agent-chat] local-harness skipped for conv=${conversationId}: sealed task`);
+    } else if (harnessBlockedByCommand) {
       log.info(`[agent-chat] local-harness skipped for conv=${conversationId}: task command (sandboxMode=${sandboxMode ?? "remote"})`);
     } else if (localSandboxRequested) {
       log.info(`[agent-chat] local sandbox requested for conv=${conversationId}: command=/${sandboxCommand}`);
@@ -2030,7 +2103,9 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
 
     let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
-    if (workspaceRun && localFolderWorkspace && !localTarget) {
+    if (sealedTurn && workspaceRun) {
+      runBody = { success: false, error: PLAIN_TASK_REQUIRED };
+    } else if (workspaceRun && localFolderWorkspace && !localTarget) {
       runBody = { success: false, error: localFolderUnavailableMessage(localFolderWorkspace.name) };
     } else if (localTarget && (!localSandboxRequested || localSandbox || workspaceRun)) {
       if (parseSlashCommand(message)?.kind === "compact") {
@@ -2080,14 +2155,14 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     } else if (CONFIG.clawSseTransport) {
       runBody = await runAgentChatViaSse({
         forwardBody,
-        browser,
+        who: runWho,
         callbackId,
         slug,
         conversationId,
         assistantMessageId: assistantMsg.id,
       });
     } else {
-      const run = await runFor(forwardBody, { userId, browser });
+      const run = await runFor(forwardBody, runWho);
       runBody = run.ok ? { success: true, sessionId: run.sessionId } : { success: false, error: run.error };
     }
 
@@ -2717,7 +2792,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
           userId,
           orgId: agent.orgId,
           messageId: persisted.messageId,
-          task: runRow?.task ?? null,
+          task: deliveredTaskOf(runRow),
           attachments: persisted.persistedAttachments.map((att) => ({
             id: att.id,
             originalFilename: att.originalFilename,
@@ -2991,6 +3066,38 @@ router.get("/:slug/chat/stream-keys/:runId", async (req: Request<{ slug: string;
   res.json({ success: true, data: { runId: req.params.runId, streamKeys } });
 });
 
+// GET /agents/:slug/task-intake — what a browser needs to seal a chat turn's task for a run of
+// this agent (lib/transit.ts): the data plane's intake key, and the org, user and agent that
+// run's scope token names (start-run.ts runScopeOwner), which the browser binds the box to
+// with the conversation. 503 when there is no intake key to seal to; the browser then sends
+// the task as typed.
+router.get("/:slug/task-intake", async (req: Request<{ slug: string }>, res: Response) => {
+  try {
+    const userId = getRequesterId(req);
+    if (!userId) {
+      res.status(401).json({ success: false, error: "Authentication required" });
+      return;
+    }
+    const agent = await agentRepository.findBySlugVisibleTo(req.params.slug, getOrgId(req), userId);
+    if (!agent?.orgId) {
+      res.status(404).json({ success: false, error: "Agent not found" });
+      return;
+    }
+    if (!CONFIG.clawEncryptionUrl) {
+      res.status(503).json({ success: false, error: "Encryption is not configured" });
+      return;
+    }
+    // The user as start-run resolves them (resolveUserId), so the box opens for the run's token.
+    const owner = runScopeOwner(agent, await resolveCanonicalUserIdOrSelf(userId));
+    const { keyId, publicKey } = await credentialIntakeKey();
+    res.json({ success: true, data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId } });
+  } catch (err) {
+    log.warn(`[agent-chat/task-intake] ${req.params.slug}: ${errMsg(err)}`);
+    const unavailable = err instanceof DataPlaneError && err.status === 503;
+    res.status(unavailable ? 503 : 502).json({ success: false, error: "No intake key to seal a task to" });
+  }
+});
+
 // Anything that isn't a reference id is dropped; a bad device signature is ignored (the data plane decides).
 const RefId = z.string().regex(/^r_[0-9a-f]{24}$/);
 const OpenBody = z.object({
@@ -3029,10 +3136,7 @@ router.post("/:slug/chat/:convId/open", async (req: Request<{ slug: string; conv
     const clawUserId = await resolveCanonicalUserIdOrSelf(userId);
     const scopeToken = runEncryptionScopeToken({
       sessionId: `open-${randomUUID()}`,
-      orgId: agent.orgId,
-      userId: clawUserId,
-      agentId: agent.id,
-      conversationId: convId,
+      ...runScopeOwner(agent, clawUserId, convId),
       ttlSeconds: 120,
     });
     if (!scopeToken) {
@@ -4250,7 +4354,11 @@ async function sendConversationList(
     if (query) {
       // Matching a title needs every title, so search resolves the whole
       // (filtered) history first — still one meta and one fallback query.
-      const matches = (await resolve(entries)).filter((row) => row.title.toLowerCase().includes(query));
+      // A title or first message kept as a marker has no text here: such a row matches on
+      // whichever of the two is plain, and the browser matches the rest once it has opened them.
+      const matches = (await resolve(entries)).filter((row) =>
+        [row.title, row.titleFallback ?? ""].some((text) => !isMarker(text) && text.toLowerCase().includes(query)),
+      );
       page = selectPage(matches, { isPinned: (row) => row.pinned, limit, cursor });
     } else {
       const pinned = await chatConversationMetaRepository.pinnedKeys(userIds).catch((err) => {
@@ -4512,7 +4620,8 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 // the background and resolves the pendingStream via the /callback POST.
 interface RunAgentChatViaSseOpts {
   forwardBody: Record<string, unknown>;
-  browser: BrowserRun;
+  /** The run's user, what their browser sent with the turn, and its start hooks (run-control.ts). */
+  who: RunFor;
   callbackId: string;
   slug: string;
   conversationId: string;
@@ -4525,7 +4634,7 @@ interface RunAgentChatViaSseOpts {
 async function runAgentChatViaSse(
   opts: RunAgentChatViaSseOpts,
 ): Promise<{ success: boolean; sessionId?: string; error?: string; deferred?: boolean }> {
-  const { forwardBody, browser, callbackId, slug, conversationId, assistantMessageId } = opts;
+  const { forwardBody, who, callbackId, slug, conversationId, assistantMessageId } = opts;
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
   const liveUserId = typeof forwardBody["userId"] === "string" ? (forwardBody["userId"] as string) : "";
@@ -4545,7 +4654,8 @@ async function runAgentChatViaSse(
       let capturedSessionId: string | undefined;
       const sid = () => forwardedSessionId || capturedSessionId || "";
       try {
-        const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser }, {
+        const { userId: _runUserId, ...run } = who;
+        const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), ...run }, {
           ...(liveUserId
             ? {
                 artifactContext: {
@@ -4695,7 +4805,9 @@ async function runAgentChatViaSse(
         // If we never handed off, surface the failure synchronously so the
         // outer handler can short-circuit with the proper error message.
         if (!handed) {
-          handoff({ success: false, error: err instanceof Error ? err.message : "Failed to reach agent service" });
+          // A sealed task's refusal is answered by name: the browser sends the turn again.
+          const sealedRefusal = err instanceof RunRefusedError ? sealedTaskError(err.error) : undefined;
+          handoff({ success: false, error: sealedRefusal ?? (err instanceof Error ? err.message : "Failed to reach agent service") });
           return;
         }
         // We already returned success to the outer handler — push a synthetic

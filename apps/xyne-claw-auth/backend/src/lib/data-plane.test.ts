@@ -65,6 +65,8 @@ describe("taskCommandName", () => {
 type Call = { path: string; headers: Record<string, string>; body: Record<string, unknown> };
 let calls: Call[] = [];
 let nextRef = 0;
+/** The command the fake data plane reads from a task it was sent sealed. */
+let readCommand: unknown;
 
 /** A data plane that mints ids and remembers what it was sent. */
 function fakePlane(status = 200) {
@@ -84,12 +86,18 @@ function fakePlane(status = 200) {
           return { ref, marker: `⟦ref:${ref}⟧`, facts: { chars: text.length, tokens: 1, empty: false } };
         };
         const files = body["files"] as Array<{ name: string }> | undefined;
+        // A task sent sealed is opened there; its facts name the command it starts with.
+        const opened = sealed("the opened task");
+        const sealedTask = { ...opened, facts: { ...opened.facts, ...(readCommand !== undefined ? { command: readCommand } : {}) } };
         return json({
           runId: "run_1",
           claimTicket: "discarded",
           expiresAt: 1,
           // A /goal continuation and a card click have no task: the data plane writes it.
-          task: sealed((body["task"] as string | undefined) ?? (body["card"] ? "card click" : `goal turn ${String(body["turn"])}`)),
+          task: body["sealedTask"]
+            ? sealedTask
+            : sealed((body["task"] as string | undefined) ?? (body["card"] ? "card click" : `goal turn ${String(body["turn"])}`)),
+          ...(body["title"] === true ? { title: { ref: "r_8a00000000000000000000aa", marker: "⟦ref:r_8a00000000000000000000aa⟧" } } : {}),
           ...(typeof body["context"] === "string" ? { context: sealed(body["context"]) } : {}),
           ...(files ? { files: files.map((f) => f.name) } : {}),
           ...(keys ? { streamKeys: keys.map((k) => ({ keyId: k.id, epk: "e", box: "b" })) } : {}),
@@ -116,10 +124,90 @@ const scope = (creds: Array<ReturnType<typeof cred>> = [], automation = false) =
 beforeEach(() => {
   calls = [];
   nextRef = 0;
+  readCommand = undefined;
   store.clear();
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("a run whose task the browser sealed", () => {
+  const box = { keyId: "intake-1.0a1b2c3d", epk: "epk", sealed: "c2VhbGVk" };
+  const sealedRun = (extra: Record<string, unknown> = {}) =>
+    prepareDataPlaneRun({
+      sessionId: "sess-sealed",
+      scopeToken: "scope-jwt",
+      tokenScope: scope(),
+      task: "",
+      context: undefined,
+      providerConfigs: undefined,
+      sealedTask: box,
+      approval: { deviceSignature: "d.p.s" },
+      ...extra,
+    });
+  const startBody = () => calls.find((c) => c.path === "/v1/runs/start")!.body;
+
+  it("sends the box in place of the task, and nothing else new", async () => {
+    fakePlane();
+    await sealedRun();
+    expect(startBody()).toEqual({ sealedTask: box, deviceSignature: "d.p.s" });
+  });
+
+  it("a plain run's start body is unchanged", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "s", scopeToken: "scope-jwt", tokenScope: scope(), task: "fix it", context: undefined, providerConfigs: undefined, approval: { deviceSignature: "d.p.s" } });
+    expect(startBody()).toEqual({ task: "fix it", deviceSignature: "d.p.s" });
+  });
+
+  it("asks for a title only when told to, and returns its reference", async () => {
+    fakePlane();
+    expect((await sealedRun()).title).toBeUndefined();
+    expect(startBody()["title"]).toBeUndefined();
+    calls = [];
+    const run = await sealedRun({ title: true });
+    expect(startBody()["title"]).toBe(true);
+    expect(run.title).toEqual({ ref: "r_8a00000000000000000000aa", marker: "⟦ref:r_8a00000000000000000000aa⟧" });
+    calls = [];
+    const plain = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "scope-jwt", tokenScope: scope(), task: "fix it", context: undefined, providerConfigs: undefined, approval: { deviceSignature: "d.p.s" }, title: true });
+    expect(startBody()).toEqual({ task: "fix it", title: true, deviceSignature: "d.p.s" });
+    expect(plain.title?.marker).toBe("⟦ref:r_8a00000000000000000000aa⟧");
+  });
+
+  it("the run's command is the one the data plane read", async () => {
+    fakePlane();
+    readCommand = "/spec";
+    const run = await sealedRun();
+    expect(run.taskMeta.command).toBe("/spec");
+    expect((await claimTicketFor("sess-sealed")).task?.command).toBe("/spec");
+  });
+
+  it("the caller's named command wins over the one read", async () => {
+    fakePlane();
+    readCommand = "/spec";
+    expect((await sealedRun({ command: "/design" })).taskMeta.command).toBe("/design");
+  });
+
+  it("has no command when the data plane read none, or sent something that isn't a name", async () => {
+    fakePlane();
+    expect((await sealedRun()).taskMeta.command).toBeUndefined();
+    readCommand = "not a command";
+    expect((await sealedRun()).taskMeta.command).toBeUndefined();
+  });
+
+  it("the runtime's facts stay the three it always got", async () => {
+    fakePlane();
+    readCommand = "/spec";
+    const run = await sealedRun();
+    expect(run.task.facts).toEqual({ chars: 15, tokens: 1, empty: false });
+    expect(run.taskMeta.facts).toEqual({ chars: 15, tokens: 1, empty: false });
+  });
+
+  it("a plain task's command is still read from its own text", async () => {
+    fakePlane();
+    readCommand = "/spec";
+    const run = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "scope-jwt", tokenScope: scope(), task: "/design a page", signedTask: "a page", context: undefined, providerConfigs: undefined, approval: { deviceSignature: "d.p.s" } });
+    expect(run.taskMeta.command).toBe("/design");
+  });
+});
 
 describe("prepareDataPlaneRun", () => {
   it("starts the run under the scope token, seals task and context, and hands out credential handles", async () => {

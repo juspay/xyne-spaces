@@ -85,6 +85,38 @@ export function resolvePiConversationIdForPath(
 }
 
 /**
+ * How a turn that never ran is sent again. A sealed turn the data plane did not take (or that
+ * needs its text in plain) leaves a user message with no content and a failed reply under it; the
+ * browser sends it again as a regenerate of that message. No session holds the turn, so the
+ * regenerate's own clone (everything before the session's last user entry) would cut the turn
+ * BEFORE it instead. The failed replies are dropped (`staleReplyIds`), so the new reply takes
+ * their place in the tree and the turn runs where its first send would have:
+ *   - a normal send: on the session of the path to its parent, with no clone;
+ *   - an edit (the message has an earlier sibling that ran): on a branch cloned from that
+ *     sibling's session before its last user entry, as the edit itself asked for.
+ */
+export function unrunTurnReplay(
+  messages: Array<ChatTreeMessage & { content: string; status?: string | null }>,
+  userMessageId: string,
+  conversationId: string,
+): { staleReplyIds: string[]; piConversationId: string; cloneFrom: { piConversationId: string; messageId: string } | null } {
+  const row = messages.find((m) => m.id === userMessageId);
+  const staleReplyIds = messages.filter((m) => m.parentId === userMessageId && m.role === "assistant" && m.status === "failed").map((m) => m.id);
+  const stale = new Set(staleReplyIds);
+  const tree = messages.filter((m) => !stale.has(m.id));
+  const edited = row
+    ? tree
+        .filter((m) => m.role === "user" && m.id !== row.id && m.parentId === row.parentId && m.content !== "" && m.createdAt.getTime() <= row.createdAt.getTime())
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]
+    : undefined;
+  return {
+    staleReplyIds,
+    piConversationId: resolvePiConversationIdForPath(tree, row?.parentId ?? null, conversationId),
+    cloneFrom: edited ? { piConversationId: resolvePiConversationIdForPath(tree, edited.id, conversationId), messageId: edited.id } : null,
+  };
+}
+
+/**
  * Copy the runtime session for a new branch. Returns success; callers are
  * expected to mark the pre-created assistant placeholder as "failed" and
  * short-circuit the run dispatch on failure.

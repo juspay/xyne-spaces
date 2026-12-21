@@ -196,6 +196,42 @@ describe("conversation list", () => {
     expect(ids.sort()).toEqual(["chat-2", "thread-1"]);
   });
 
+  const TITLE_MARKER = "⟦ref:r_8a00000000000000000000aa⟧";
+  const TASK_MARKER = "⟦ref:r_0b00000000000000000000bb⟧";
+
+  it("names the agent whose meta row holds each row's title", () => {
+    const byRow = new Map(rows().map((r) => [r.rowId, r.titleAgentSlug]));
+    expect(byRow.get("chat-1")).toBe("alpha"); // the home agent, not the latest
+    expect(byRow.get("thread-1:digital-twin")).toBe("digital-twin");
+  });
+
+  it("a plain title carries no fallback", () => {
+    const row = rows([{ conversationId: "chat-1", agentSlug: "alpha", title: "Pets", pinned: false }], [
+      { conversationId: "chat-1", agentSlug: "alpha", content: "first ever" },
+    ]).find((r) => r.rowId === "chat-1");
+    expect(row).not.toHaveProperty("titleFallback");
+  });
+
+  it("a title kept as a marker is returned as it is, with the first user message beside it", () => {
+    const row = rows([{ conversationId: "chat-1", agentSlug: "alpha", title: TITLE_MARKER, pinned: false }], [
+      { conversationId: "chat-1", agentSlug: "alpha", content: "first ever" },
+    ]).find((r) => r.rowId === "chat-1");
+    expect(row).toMatchObject({ title: TITLE_MARKER, titleGenerated: true, titleFallback: "first ever", titleAgentSlug: "alpha" });
+  });
+
+  it("an untitled chat whose first message is a marker returns that marker as title and fallback", () => {
+    const row = rows([], [{ conversationId: "chat-1", agentSlug: "alpha", content: TASK_MARKER }]).find((r) => r.rowId === "chat-1");
+    expect(row).toMatchObject({ title: TASK_MARKER, titleGenerated: false, titleFallback: TASK_MARKER });
+  });
+
+  it("asks for the first user message where the title is a marker too", () => {
+    const ids = entriesNeedingFallbackTitle(entries, [
+      { conversationId: "chat-1", agentSlug: "alpha", title: TITLE_MARKER, pinned: false },
+      { conversationId: "chat-2", agentSlug: entries.find((e) => e.conversationId === "chat-2")!.metaAgentSlug, title: "Named", pinned: false },
+    ]);
+    expect(ids.sort()).toEqual(["chat-1", "thread-1"]);
+  });
+
   it("offers every agent in the history, most recently active first, with counts", () => {
     expect(agentFacets(entries)).toEqual([
       { slug: "beta", count: 2 },

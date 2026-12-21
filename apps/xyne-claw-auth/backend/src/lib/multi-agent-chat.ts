@@ -1,4 +1,5 @@
 import { isChatConversation, isDirectChatConversation } from "./conversation-kind.js";
+import { isMarker } from "./transit.js";
 
 /**
  * Multi-agent direct chats.
@@ -261,6 +262,12 @@ export interface ConversationListRow {
    *  unfiled. Membership is per user, so two people in one conversation can
    *  file it differently. */
   projectId: string | null;
+  /** The agent whose meta row holds the title: the one a browser opens a
+   *  title kept as a marker with (lib/transit.ts). */
+  titleAgentSlug: string;
+  /** Only when `title` is a marker: the first user message (itself possibly a
+   *  marker), shown when the title can't be opened. */
+  titleFallback?: string;
 }
 
 export const CONVERSATION_PAGE_SIZE = 50;
@@ -329,10 +336,10 @@ export function agentFacets(entries: ConversationEntry[]): Array<{ slug: string;
   return [...byAgent.entries()].map(([slug, count]) => ({ slug, count }));
 }
 
-/** Conversations whose entries' meta rows lack a title, so their first user
- *  message is needed. */
+/** Conversations whose entries' meta rows lack a title, or hold one kept as a
+ *  marker, so their first user message is needed. */
 export function entriesNeedingFallbackTitle(entries: ConversationEntry[], meta: ConversationMetaRow[]): string[] {
-  const titled = new Set<string>(meta.filter((m) => m.title).map((m) => `${m.conversationId}:${m.agentSlug}`));
+  const titled = new Set<string>(meta.filter((m) => m.title && !isMarker(m.title)).map((m) => `${m.conversationId}:${m.agentSlug}`));
   return [...new Set(entries.filter((e) => !titled.has(entryMetaKey(e))).map((e) => e.conversationId))];
 }
 
@@ -359,10 +366,11 @@ export function buildConversationList(args: {
     const fallback = entry.fallbackAgentSlug
       ? firstByAgent.get(`${entry.conversationId}:${entry.fallbackAgentSlug}`)
       : firstAny.get(entry.conversationId);
+    const title = meta?.title ?? (fallback ?? "").slice(0, TITLE_FALLBACK_CHARS);
     return {
       rowId: entry.rowId,
       conversationId: entry.conversationId,
-      title: meta?.title ?? (fallback ?? "").slice(0, TITLE_FALLBACK_CHARS),
+      title,
       titleGenerated: Boolean(meta?.title),
       pinned: meta?.pinned ?? false,
       messageCount: entry.messageCount,
@@ -370,6 +378,8 @@ export function buildConversationList(args: {
       agentSlug: entry.latestAgentSlug,
       agentSlugs: entry.agentSlugs,
       projectId: args.projectIds?.get(entry.conversationId) ?? null,
+      titleAgentSlug: entry.metaAgentSlug,
+      ...(isMarker(title) ? { titleFallback: fallback ?? "" } : {}),
     };
   });
 }

@@ -63,6 +63,9 @@ function sanitizeMetricValue(v: string | number | boolean): string {
  */
 const LOCK_NAMESPACE = "agent_run";
 
+/** Where a reference marker starts (`⟦ref:r_…⟧`): a task the browser sealed is stored as one (lib/transit.ts). */
+const MARKER_START = "⟦ref:";
+
 async function withSessionWriteLock<T>(
   sessionId: string,
   fn: (tx: AppTransactionClient) => Promise<T>,
@@ -581,6 +584,23 @@ export const agentRunRepository = {
     });
     return res.count;
   },
+
+  /** Give a run the stored form of a task the browser sealed: `task` becomes the marker the data
+   *  plane keeps it under, and the run's command (the only part of the task claw-auth knows)
+   *  goes in `metadata.taskCommand`, merged with what is there. Returns the rows updated. */
+  setSealedTask: (sessionId: string, marker: string, command: string | undefined): Promise<number> =>
+    withSessionWriteLock(sessionId, async (tx) => {
+      const existing = (await tx.agentRun.findUnique({ where: { sessionId }, select: { metadata: true } }))?.metadata;
+      const metadata = {
+        ...(existing && typeof existing === "object" && !Array.isArray(existing) ? (existing as Record<string, unknown>) : {}),
+        ...(command ? { taskCommand: command } : {}),
+      };
+      const updated = await tx.agentRun.updateMany({
+        where: { sessionId },
+        data: { task: marker, ...(command ? { metadata: metadata as Prisma.InputJsonValue } : {}) },
+      });
+      return updated.count;
+    }),
 
   /** Hard-delete one run row. Used only when a chat turn pre-created its run and
    *  the dispatch was then DEFERRED — another worker already owned the
@@ -1273,6 +1293,8 @@ export const agentRunRepository = {
         ...userIdFilter(userIds),
         ...(opts?.agentSlug ? { agentSlug: opts.agentSlug } : {}),
         task: { contains: query, mode: "insensitive" },
+        // A task stored as a marker has no text here to match.
+        NOT: { task: { startsWith: MARKER_START } },
       },
       select: {
         sessionId: true,

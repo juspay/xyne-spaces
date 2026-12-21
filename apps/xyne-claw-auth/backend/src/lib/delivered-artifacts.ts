@@ -18,6 +18,7 @@ export interface RecordDeliveredArtifactsArgs {
   userId: string;
   orgId: string | null;
   messageId: string | null;
+  /** The run's task, or only its command (`/design`) when the task is stored as a marker. */
   task: string | null;
   attachments: DeliveredAttachment[];
   allowDesignShare?: boolean;
@@ -32,6 +33,21 @@ const NO_DESIGN_SHARE: DeliveredDesignShare = { designShareUrl: null, designShar
 
 export function deliveredDesignCommand(task: string | null | undefined): string | null {
   return task?.trimStart().toLowerCase().match(/^\/(design|dashboard)(?:\s|$)/)?.[1] ?? null;
+}
+
+/** `agent_runs.metadata.taskCommand`: the command of a run whose task is stored as a marker. */
+export function runTaskCommand(metadata: unknown): string | undefined {
+  const command = metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>)["taskCommand"] : undefined;
+  return typeof command === "string" && command ? command : undefined;
+}
+
+/**
+ * What a run's delivered files are recorded by: its command when the run row names one
+ * (`metadata.taskCommand`, a task the browser sealed), else the task's own text. Every check
+ * here reads the leading `/name` only, so either works.
+ */
+export function deliveredTaskOf(run: { task?: string | null; metadata?: unknown } | null | undefined): string | null {
+  return runTaskCommand(run?.metadata) ?? run?.task ?? null;
 }
 
 function findDeliveredHtml(attachments: DeliveredAttachment[]): DeliveredAttachment | undefined {

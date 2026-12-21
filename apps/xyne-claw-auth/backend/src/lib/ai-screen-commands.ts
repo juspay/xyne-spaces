@@ -1,4 +1,5 @@
 import { parseSlashCommand } from "./parseSlashCommand.js";
+import type { TaskHint } from "./transit.js";
 
 export interface AiScreenCommandResult {
   task: string;
@@ -14,4 +15,12 @@ export interface AiScreenCommandResult {
 export function applyAiScreenCommand(message: string): AiScreenCommandResult {
   const task = message.trim();
   return parseSlashCommand(message)?.kind === "compact" ? { task, compactBeforeRun: true } : { task };
+}
+
+/**
+ * The same for a turn whose task the browser sealed (lib/transit.ts): there is no text here, so
+ * the task is empty and `/compact` is read from the hint the browser sent beside the box.
+ */
+export function applyAiScreenHint(hint: TaskHint): AiScreenCommandResult {
+  return hint.compact === true ? { task: "", compactBeforeRun: true } : { task: "" };
 }

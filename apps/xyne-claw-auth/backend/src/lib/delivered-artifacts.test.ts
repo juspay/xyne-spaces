@@ -28,7 +28,7 @@ vi.mock("../routes/design-shares.js", () => ({
   designShareUrl: vi.fn((path: string) => `https://claw.local/${path}`),
 }));
 
-const { recordDeliveredArtifacts } = await import("./delivered-artifacts.js");
+const { recordDeliveredArtifacts, deliveredTaskOf, deliveredDesignCommand } = await import("./delivered-artifacts.js");
 
 const BASE = {
   conversationId: "conv-1",
@@ -119,5 +119,39 @@ describe("recordDeliveredArtifacts", () => {
 
     expect(result.designShareUrl).toBeNull();
     expect(state.warns.length).toBeGreaterThan(0);
+  });
+});
+
+describe("a run whose task is stored as a marker", () => {
+  const MARKER = "⟦ref:r_0a00000000000000000000aa⟧";
+
+  beforeEach(() => {
+    state.ingested = [];
+    state.warns = [];
+    state.shareFails = false;
+  });
+
+  it("is recorded by the command its row names, else by its task", () => {
+    expect(deliveredTaskOf({ task: MARKER, metadata: { taskCommand: "/design" } })).toBe("/design");
+    expect(deliveredTaskOf({ task: "/spec the billing flow", metadata: null })).toBe("/spec the billing flow");
+    expect(deliveredTaskOf({ task: "/spec the billing flow", metadata: { citationTokens: [] } })).toBe("/spec the billing flow");
+    expect(deliveredTaskOf({ task: MARKER, metadata: {} })).toBe(MARKER);
+    expect(deliveredTaskOf(null)).toBeNull();
+  });
+
+  it("a bare command records what the full task would", async () => {
+    expect(deliveredDesignCommand("/design")).toBe("design");
+    expect(deliveredDesignCommand(MARKER)).toBeNull();
+
+    const result = await recordDeliveredArtifacts({ ...BASE, task: deliveredTaskOf({ task: MARKER, metadata: { taskCommand: "/design" } }), attachments: [HTML] });
+    expect(result.designShareUrl).toBe("https://claw.local/s/tok");
+
+    state.ingested = [];
+    await recordDeliveredArtifacts({ ...BASE, task: deliveredTaskOf({ task: MARKER, metadata: { taskCommand: "/spec" } }), attachments: [PDF] });
+    expect(state.ingested[0]!.artifact["kind"]).toBe("SPEC");
+
+    state.ingested = [];
+    await recordDeliveredArtifacts({ ...BASE, task: deliveredTaskOf({ task: MARKER, metadata: null }), attachments: [PDF] });
+    expect(state.ingested[0]!.artifact["kind"]).toBe("FILE");
   });
 });

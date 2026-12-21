@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { taskHint } from "xyne-claw-shared";
-import { applyAiScreenCommand } from "./ai-screen-commands.js";
+import { applyAiScreenCommand, applyAiScreenHint } from "./ai-screen-commands.js";
 import { parseSlashCommand } from "./parseSlashCommand.js";
 
 describe("applyAiScreenCommand", () => {
@@ -62,6 +62,20 @@ describe("applyAiScreenCommand", () => {
         expect(parseSlashCommand(message)?.kind === "compact", JSON.stringify(message)).toBe(expected);
         expect(taskHint(message).compact === true, JSON.stringify(message)).toBe(expected);
       }
+    }
+  });
+});
+
+describe("applyAiScreenHint", () => {
+  it("a sealed turn has no task text here, and compacts first only when its hint says /compact", () => {
+    expect(applyAiScreenHint({})).toEqual({ task: "" });
+    expect(applyAiScreenHint({ command: "/design" })).toEqual({ task: "" });
+    expect(applyAiScreenHint({ command: "/compact", compact: true })).toEqual({ task: "", compactBeforeRun: true });
+  });
+
+  it("decides as applyAiScreenCommand does for the text the hint was made from", () => {
+    for (const message of ["/compact", "@Agent /compact keep the plan", "/design a page", "hello", "/compacted"]) {
+      expect(applyAiScreenHint(taskHint(message)).compactBeforeRun, JSON.stringify(message)).toBe(applyAiScreenCommand(message).compactBeforeRun);
     }
   });
 });
