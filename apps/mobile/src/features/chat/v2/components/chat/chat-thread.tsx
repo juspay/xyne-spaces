@@ -1761,14 +1761,14 @@ function ChatThreadInner({
     }
   }, [dismissKeyboard]);
 
-  const formatThreadDate = renderers?.formatThreadDate ?? formatDateLabel;
-  const showThreadRootDate = renderers?.showThreadRootDate ?? true;
+  const threadRootPost = renderers?.threadRootPost === true;
 
   const updateDatePillLabel = useCallback(() => {
     const state = listRef.current?.getState?.();
     if (!state) return;
 
-    if (data.length === 0) {
+    // Every message of a post thread carries its own day, so none floats.
+    if (threadRootPost || data.length === 0) {
       setDatePillLabel(null);
       setDatePillCreatedAt(null);
       return;
@@ -1790,7 +1790,7 @@ function ChatThreadInner({
       if (!current) continue;
       const prev = i > 0 ? data[i - 1] : undefined;
       if (!prev || !isSameDay(prev.createdAt, current.createdAt)) {
-        label = formatThreadDate(current.createdAt);
+        label = formatDateLabel(current.createdAt);
         labelCreatedAt = current.createdAt;
         break;
       }
@@ -1798,7 +1798,7 @@ function ChatThreadInner({
 
     setDatePillLabel(prev => (prev === label ? prev : label));
     setDatePillCreatedAt(prev => (prev === labelCreatedAt ? prev : labelCreatedAt));
-  }, [data, formatThreadDate]);
+  }, [data, threadRootPost]);
 
   const checkScrollPosition = useCallback(() => {
     const state = listRef.current?.getState?.();
@@ -2075,10 +2075,13 @@ function ChatThreadInner({
       const parentTicketPress =
         isParentTicketRow && onParentTicketPress ? handleParentTicketPress : undefined;
       const previousMessage = index > 0 ? data[index - 1] : undefined;
-      const showDateDivider = previousMessage
-        ? !isSameDay(previousMessage.createdAt, item.createdAt)
-        : showThreadRootDate;
-      const dateText = showDateDivider ? formatThreadDate(item.createdAt) : null;
+      // In a post thread the days live in the messages' times instead.
+      const showDateDivider = threadRootPost
+        ? false
+        : previousMessage
+          ? !isSameDay(previousMessage.createdAt, item.createdAt)
+          : true;
+      const dateText = showDateDivider ? formatDateLabel(item.createdAt) : null;
       const previousPaintItem =
         index > 0 ? getPaintItemForMessage(data[index - 1] as MessageItem, index - 1) : undefined;
       const nextPaintItem =
@@ -2126,6 +2129,7 @@ function ChatThreadInner({
         onPress: handleThreadMessagePress,
         ...(!shouldShowJoinChannel ? { onLongPress: handleLongPress } : {}),
         ...(parentTicketPress ? { onTicketPress: parentTicketPress } : {}),
+        ...(threadRootPost && index === 0 ? { threadRoot: { replyCount } } : {}),
       };
       const ThreadMessageRowComponent = renderers?.ThreadMessageRow;
       const content = ThreadMessageRowComponent ? (
@@ -2183,34 +2187,30 @@ function ChatThreadInner({
         <View>{animateEntrance ? <ChatRowEntrance>{content}</ChatRowEntrance> : content}</View>
       );
       const replyDivider =
-        index === 0 && replyCount > 0 ? (
-          renderers?.ReplyDivider ? (
-            <renderers.ReplyDivider replyCount={replyCount} />
-          ) : (
-            <View
-              className='flex-row items-center pr-1'
+        index === 0 && replyCount > 0 && !threadRootPost ? (
+          <View
+            className='flex-row items-center pr-1'
+            style={{
+              minHeight: THREAD_REPLY_DIVIDER_HEIGHT,
+              marginLeft: THREAD_REPLY_DIVIDER_GUTTER,
+              marginTop: THREAD_REPLY_DIVIDER_TOP_GAP,
+              paddingTop: 8,
+              paddingBottom: 10,
+            }}
+          >
+            <Text
+              className='text-xs text-secondary-foreground'
+              numberOfLines={1}
               style={{
-                minHeight: THREAD_REPLY_DIVIDER_HEIGHT,
-                marginLeft: THREAD_REPLY_DIVIDER_GUTTER,
-                marginTop: THREAD_REPLY_DIVIDER_TOP_GAP,
-                paddingTop: 8,
-                paddingBottom: 10,
+                flexShrink: 0,
+                lineHeight: 18,
+                minWidth: THREAD_REPLY_DIVIDER_LABEL_MIN_WIDTH,
               }}
             >
-              <Text
-                className='text-xs text-secondary-foreground'
-                numberOfLines={1}
-                style={{
-                  flexShrink: 0,
-                  lineHeight: 18,
-                  minWidth: THREAD_REPLY_DIVIDER_LABEL_MIN_WIDTH,
-                }}
-              >
-                {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
-              </Text>
-              <View className='h-px flex-1 bg-border opacity-70' style={{ marginLeft: 8 }} />
-            </View>
-          )
+              {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+            </Text>
+            <View className='h-px flex-1 bg-border opacity-70' style={{ marginLeft: 8 }} />
+          </View>
         ) : null;
 
       // A list's own highlight (the conversation's lit row) fills the message
@@ -2251,7 +2251,6 @@ function ChatThreadInner({
       data,
       editingMessageId,
       expandedConversationIds,
-      formatThreadDate,
       getPaintItemForMessage,
       handleLongPress,
       handleParentTicketPress,
@@ -2271,7 +2270,6 @@ function ChatThreadInner({
       rowEntranceController,
       rowEntranceTick,
       shouldShowJoinChannel,
-      showThreadRootDate,
       threadId,
       threadOpenIdentityKey,
     ],
@@ -2448,7 +2446,8 @@ function ChatThreadInner({
           position: 'absolute',
           right: 0,
           top: 0,
-          justifyContent: 'flex-end',
+          // Where the rows will land, so they replace it in place.
+          justifyContent: threadRootPost ? 'flex-start' : 'flex-end',
           overflow: 'hidden',
         },
         threadComposerSlotOverlayStyle,
@@ -2540,7 +2539,9 @@ function ChatThreadInner({
                     {/* The keyboard wrapper owns keyboard movement and the composer inset. */}
                     <KeyboardAwareLegendList
                       ref={listRef}
-                      alignItemsAtEnd={!startsAtTop}
+                      // A post thread reads down from its parent, so one shorter than the
+                      // screen sits at the top; a taller one fills it either way.
+                      alignItemsAtEnd={!startsAtTop && !threadRootPost}
                       applyWorkaroundForContentInsetHitTestBug
                       automaticallyAdjustContentInsets={false}
                       data={listData}

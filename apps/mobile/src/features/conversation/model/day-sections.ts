@@ -13,6 +13,23 @@ export const dayLabel = (at: number, now: number): string => {
   return `${format(at, 'EEE')} ${dayMonthYearOf(new Date(at), new Date(now))}`;
 };
 
+/**
+ * The day every thread message shows before its time, as Slack's does, so the
+ * thread needs no date rows: nothing today, then "Yesterday", the weekday
+ * within the week ("Wednesday"), the date ("Dec 16"), and the year once it is
+ * not this year's. Days are the viewer's local ones.
+ */
+export const threadDayWords = (at: number, now: number): string | undefined => {
+  const days = differenceInCalendarDays(now, at);
+  if (days <= 0) return undefined;
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return format(at, 'EEEE');
+  return format(
+    at,
+    new Date(at).getFullYear() === new Date(now).getFullYear() ? 'MMM d' : 'MMM d, yyyy',
+  );
+};
+
 /** Items (already sorted, newest first) by the day of `at`. */
 export const groupByDay = <T>(
   items: readonly T[],

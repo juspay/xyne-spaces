@@ -24,6 +24,12 @@ export const MESSAGE_HEADER_GAP = 6;
 export const MESSAGE_BODY_LINE_HEIGHT = TEXT_STEPS.body.lineHeight;
 /** The chat's 7.3 average glyph width is for 15px text; this is it scaled to the 16px body. */
 export const MESSAGE_BODY_CHAR_WIDTH = 7.8;
+/** The header time's average glyph width, `body-xs` (12px) Inter, a little over. */
+export const MESSAGE_META_CHAR_WIDTH = 6.4;
+/** What each tag after a header's name takes, its gap included: AGENT, and a mark. */
+export const MESSAGE_AGENT_TAG_SPAN = 56;
+export const MESSAGE_HEADER_MARK_SPAN = 20;
+export const MESSAGE_EDITED_MARK_SPAN = 54;
 /** Space between the words and each extra under them (reactions, files, thread). */
 export const MESSAGE_EXTRAS_GAP = 8;
 /** What the body gives up to the sides: both paddings, the avatar and the gap beside it. */
@@ -47,9 +53,10 @@ export const BODY_GUARD_LINE_HEIGHT = MESSAGE_BODY_LINE_HEIGHT;
 /**
  * A second message from the same sender, close in time, joins the block above
  * it: no avatar, no header, and its words sit this far under the last element
- * of the message before.
+ * of the message before, well under the gap between two people, so a run reads
+ * as one block. The conversation and the thread share it.
  */
-const CONTINUATION_GAP = 12;
+export const CONTINUATION_GAP = 6;
 /**
  * The row above keeps its bottom padding, so a continuation pulls up by the
  * difference instead of adding its own top padding (negative: it overlaps that
@@ -384,11 +391,6 @@ export const SWIPE_ASK_AI_ICON_SIZE = ICON_SIZE.sm;
 /** Figma's accent-container-low (#fef1f0) is the accent at 10% over the row. */
 export const SWIPE_ASK_AI_TINT_OPACITY = 0.1;
 
-/** The rule under the thread's root message: 1 thick, inset 16, 12 above and below. */
-export const REPLY_RULE_THICKNESS = 1;
-export const REPLY_RULE_INSET_X = 16;
-export const REPLY_RULE_MARGIN_Y = 12;
-
 /**
  * Agent plan card (Figma "Room / Plan card", 27 Oct): the message card frame's
  * 4 rim of surface (radius 16) round a panel (radius 12). The panel's top pads 11 / 12 / 2,
@@ -443,6 +445,24 @@ export const getMessageRowStyle = ({
 }: PressableStateCallbackType): typeof MESSAGE_ROW_STYLE =>
   pressed ? MESSAGE_ROW_PRESSED_STYLE : MESSAGE_ROW_STYLE;
 
+/**
+ * The thread's rhythm, as Slack's: 8 above and below a message, so 16 between
+ * two people (a person's next message keeps `CONTINUATION_GAP`); 10 beside the face.
+ */
+export const DENSE_ROW_PADDING_Y = 8;
+export const DENSE_ROW_GAP = 10;
+const DENSE_ROW_STYLE = {
+  paddingHorizontal: MESSAGE_PADDING_X,
+  paddingVertical: DENSE_ROW_PADDING_Y,
+  columnGap: DENSE_ROW_GAP,
+} as const;
+const DENSE_ROW_PRESSED_STYLE = { ...DENSE_ROW_STYLE, opacity: PRESSED_OPACITY } as const;
+
+export const getDenseRowStyle = ({
+  pressed,
+}: PressableStateCallbackType): typeof DENSE_ROW_STYLE =>
+  pressed ? DENSE_ROW_PRESSED_STYLE : DENSE_ROW_STYLE;
+
 /** The column the face sits in, as wide as the face. */
 export const MESSAGE_AVATAR_COLUMN_STYLE = { width: MESSAGE_AVATAR_SIZE } as const;
 
@@ -451,15 +471,21 @@ export const CARD_UNDER_HEADER_STYLE = { marginTop: CARD_UNDER_HEADER_OFFSET } a
 
 /** The header line: the name, any tag, the time and marks, 6 apart. */
 export const MESSAGE_HEADER_STYLE = { columnGap: MESSAGE_HEADER_GAP } as const;
-export const MESSAGE_HEADER_CLASS = 'mb-0.5 flex-row items-center';
+/** Between a message's name line and its words, so the name reads apart from them. */
+export const MESSAGE_NAME_TO_WORDS = 4;
+/** The call card's and a find result's header line, as far above what follows (`mb-1` = 4). */
+export const MESSAGE_HEADER_CLASS = 'mb-1 flex-row items-center';
 
-/** The sender's name, the `h4` step, shrinking before anything after it does. */
+/** The sender's name, the `h4` step in semibold, shrinking before anything after it does. */
 export const MESSAGE_NAME_TEXT_CLASS =
-  'min-w-0 shrink text-h4 font-spaces-medium text-spaces-foreground';
+  'min-w-0 shrink text-h4 font-spaces-semibold text-spaces-foreground';
 
 /** Your own name, "You", in accent/mention (Figma "Room / Message"). */
 export const MESSAGE_SELF_NAME_TEXT_CLASS =
-  'min-w-0 shrink text-h4 font-spaces-medium text-spaces-info-soft-foreground';
+  'min-w-0 shrink text-h4 font-spaces-semibold text-spaces-info-soft-foreground';
 
-/** The header's quiet text: the time, and "(edited)" after it. */
-export const MESSAGE_META_TEXT_CLASS = 'text-body-sm font-spaces-normal text-spaces-subtle';
+/**
+ * The header's quiet text, the time: the `body-xs` step, a size under the
+ * name's, so the two read apart at a glance.
+ */
+export const MESSAGE_META_TEXT_CLASS = 'text-body-xs font-spaces-normal text-spaces-subtle';

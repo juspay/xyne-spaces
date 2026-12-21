@@ -5,10 +5,12 @@ import { ChannelScopeType } from '@xyne/shared';
 
 import {
   alsoSendLabel,
+  clipToWidth,
   composerPlaceholder,
   conversationKindOf,
   conversationTitle,
-  threadPlaceLabel,
+  nameTextWidth,
+  splitHeaderName,
 } from '@/src/features/conversation/model/conversation-title';
 
 describe('conversationTitle', () => {
@@ -52,23 +54,6 @@ describe('composerPlaceholder', () => {
   });
 });
 
-describe('threadPlaceLabel', () => {
-  it('puts a channel thread in its channel', () => {
-    assert.equal(threadPlaceLabel('payments-core', 'channel'), 'in #payments-core');
-    assert.equal(threadPlaceLabel('leads', 'channel', { isPrivate: true }), 'in leads');
-  });
-  it('puts a DM or group thread with its people, not in them', () => {
-    assert.equal(threadPlaceLabel('Lucas Moreau', 'dm'), 'with Lucas Moreau');
-    assert.equal(
-      threadPlaceLabel('Mei Tanaka, Priya Nair', 'group'),
-      'with Mei Tanaka, Priya Nair',
-    );
-  });
-  it('puts your own DM thread in your notes', () => {
-    assert.equal(threadPlaceLabel('Arjun Rao', 'dm', { isSelfDm: true }), 'in your notes');
-  });
-});
-
 describe('alsoSendLabel', () => {
   it('names the channel', () => {
     assert.equal(alsoSendLabel('design', 'channel'), 'Also send to #design');
@@ -82,5 +67,73 @@ describe('alsoSendLabel', () => {
   it('calls a person or group chat the conversation', () => {
     assert.equal(alsoSendLabel('Priya Rao', 'dm'), 'Also send to conversation');
     assert.equal(alsoSendLabel('Launch crew', 'group'), 'Also send to conversation');
+  });
+});
+
+describe('clipToWidth', () => {
+  it('keeps text that fits', () => {
+    assert.equal(clipToWidth('Priya Nair', 200), 'Priya Nair');
+  });
+  it('cuts with an ellipsis, never leaving a space before it', () => {
+    const clipped = clipToWidth('Ananya Venkataraman', nameTextWidth('Ananya V'));
+    assert.match(clipped, /^Ananya…$|^Ananya V?…$/);
+    assert.ok(!clipped.includes(' …'));
+  });
+  it('keeps an emoji whole', () => {
+    assert.equal(clipToWidth('🦊🦊🦊🦊', nameTextWidth('🦊🦊🦊')), '🦊🦊…');
+  });
+});
+
+describe('splitHeaderName', () => {
+  const room = { firstRoom: 200, restRoom: 300, tagsWidth: 0 };
+
+  it('keeps a short name and its tags on the first line', () => {
+    assert.deepEqual(splitHeaderName({ ...room, name: 'Priya Nair', tagsWidth: 56 }), {
+      first: 'Priya Nair',
+      rest: '',
+      tagsOnSecondLine: false,
+    });
+  });
+  it('moves the tags under a name that only just fits', () => {
+    const name = 'Maria Gonzalez-Silva';
+    const lines = splitHeaderName({
+      ...room,
+      name,
+      firstRoom: nameTextWidth(name) + 4,
+      tagsWidth: 56,
+    });
+    assert.deepEqual(lines, { first: name, rest: '', tagsOnSecondLine: true });
+  });
+  it('splits a long name at a word, the rest under it', () => {
+    const lines = splitHeaderName({ ...room, name: 'Ananya Venkataraman Krishnamurthy' });
+    assert.equal(lines.first, 'Ananya Venkataraman');
+    assert.equal(lines.rest, 'Krishnamurthy');
+    assert.ok(nameTextWidth(lines.first) <= room.firstRoom);
+  });
+  it('cuts what runs past the second line, leaving room for the tags', () => {
+    const name = 'Ananya Venkataraman Krishnamurthy Iyer Ramachandran Balasubramanian Natarajan';
+    const lines = splitHeaderName({ ...room, name, tagsWidth: 56 });
+    assert.ok(lines.rest.endsWith('…'));
+    assert.ok(nameTextWidth(lines.rest) <= room.restRoom - 56);
+  });
+  it('breaks after a hyphen, as wrapping does', () => {
+    const name = 'Ananya Venkataraman-Subramaniam Krishnamurthy';
+    const lines = splitHeaderName({
+      ...room,
+      name,
+      firstRoom: nameTextWidth('Ananya Venkataraman-') + 2,
+    });
+    assert.equal(lines.first, 'Ananya Venkataraman-');
+    assert.equal(lines.rest, 'Subramaniam Krishnamurthy');
+  });
+  it('breaks a single word too long for the first line', () => {
+    const lines = splitHeaderName({ ...room, name: 'Venkataramanasubramaniamkrishnamurthy' });
+    assert.ok(lines.first.length > 0 && lines.rest.length > 0);
+    assert.ok(nameTextWidth(lines.first) <= room.firstRoom);
+  });
+  it('fits fewer letters at a larger font scale', () => {
+    const name = 'Ananya Venkataraman Krishnamurthy';
+    const scaled = splitHeaderName({ ...room, name, fontScale: 1.4 });
+    assert.ok(scaled.first.length < splitHeaderName({ ...room, name }).first.length);
   });
 });

@@ -131,6 +131,15 @@ const DIVIDER_LINE_HEIGHT = TEXT_STEPS['body-sm'].lineHeight;
 export const DIVIDER_PADDING_TOP = 21;
 export const DIVIDER_PADDING_BOTTOM = 21;
 export const DIVIDER_HEIGHT = DIVIDER_PADDING_TOP + DIVIDER_LINE_HEIGHT + DIVIDER_PADDING_BOTTOM;
+/** The date's hairlines, as in Discord: 12 clear of the words, ending at the messages' 16 edge. */
+export const DATE_RULE_GAP = 12;
+export const DATE_RULE_THICKNESS = 1;
+/** Space above and below the thread's "N replies" rule, drawn with the date's hairlines. */
+export const REPLIES_RULE_PADDING_Y = 6;
+/** The "NEW" tag that ends the unread line: accent fill, 4 corners, 6 / 1 padding. */
+export const NEW_TAG_RADIUS = 4;
+export const NEW_TAG_PADDING_X = 6;
+export const NEW_TAG_PADDING_Y = 1;
 /**
  * The date that floats over the list while it scrolls: the
  * divider's words on a raised chip, outlined and shadowed like the thread
@@ -141,10 +150,10 @@ export const FLOATING_DATE_PADDING_X = 12;
 export const FLOATING_DATE_PADDING_Y = 6;
 export const FLOATING_DATE_INSET_TOP = 8;
 
-/** Thread screen header: the repliers' faces (20, each starting 14 past the last) before the count. */
-export const THREAD_HEADER_AVATAR_SIZE = 20;
-export const THREAD_HEADER_AVATAR_OVERLAP = 6;
-export const THREAD_HEADER_MAX_AVATARS = 3;
+/** Thread screen header: the mark ("#", lock, person, people) before the conversation's name. */
+export const THREAD_HEADER_PLACE_ICON_SIZE = 13;
+/** Between a header subtitle's lead (that mark) and its words. */
+export const CONVERSATION_HEADER_SUBTITLE_GAP = 4;
 /** Keeps the header above the thread list that scrolls under it. */
 export const THREAD_HEADER_Z_INDEX = 40;
 

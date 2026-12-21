@@ -64,3 +64,13 @@ function getSnapshot(): number {
 export function useNow(): number {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
+
+/**
+ * What `words` makes of the clock, refreshed like `useNow` but rendering only
+ * when the words change (a thread row's "Today" turning into "Yesterday"), so
+ * a row on screen does not render every minute. `words` should be stable.
+ */
+export function useNowWords(words: (nowMs: number) => string | undefined): string | undefined {
+  const read = (): string | undefined => words(getSnapshot());
+  return useSyncExternalStore(subscribe, read, read);
+}

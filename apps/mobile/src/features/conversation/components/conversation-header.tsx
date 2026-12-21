@@ -25,6 +25,7 @@ import {
   CONVERSATION_HEADER_GLASS_FILL,
   CONVERSATION_HEADER_GLYPH_SIZE,
   CONVERSATION_HEADER_MORPH_MS,
+  CONVERSATION_HEADER_SUBTITLE_GAP,
   CONVERSATION_HEADER_TITLE_INSET,
 } from '../constants/conversation';
 
@@ -200,6 +201,8 @@ export function ChromeFade({ edge }: { edge: 'top' | 'bottom' }): ReactElement {
 type ConversationHeaderTitleProps = {
   title: string;
   subtitle?: string | null | undefined;
+  /** Before the subtitle, on its line: a mark such as the conversation's kind. */
+  subtitleLeading?: ReactNode;
   /** A face filling the capsule's start, round inside its round end (`CONVERSATION_HEADER_AVATAR_SIZE`). */
   avatar?: ReactNode;
   /** Before the words instead of a face: faces or an icon, set further in. */
@@ -217,6 +220,7 @@ type ConversationHeaderTitleProps = {
 function ConversationHeaderTitle({
   title,
   subtitle,
+  subtitleLeading,
   avatar,
   leading,
   accessibilityLabel,
@@ -247,13 +251,16 @@ function ConversationHeaderTitle({
                       {title}
                     </Text>
                     {subtitle ? (
-                      <Text
-                        className='text-body-sm font-spaces-normal text-spaces-subtle'
-                        numberOfLines={1}
-                        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
-                      >
-                        {subtitle}
-                      </Text>
+                      <View style={styles.subtitleRow}>
+                        {subtitleLeading}
+                        <Text
+                          className='shrink text-body-sm font-spaces-normal text-spaces-subtle'
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+                        >
+                          {subtitle}
+                        </Text>
+                      </View>
                     ) : null}
                   </View>
                 </>
@@ -349,5 +356,10 @@ const styles = StyleSheet.create({
   middle: { flex: 1, minWidth: 0, marginLeft: CONVERSATION_HEADER_GAP },
   end: { marginLeft: CONVERSATION_HEADER_GAP },
   titleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    columnGap: CONVERSATION_HEADER_SUBTITLE_GAP,
+  },
   pressed: { opacity: OPACITY.pressed },
 });
