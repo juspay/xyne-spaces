@@ -1,4 +1,5 @@
 import tseslint from "typescript-eslint";
+import acl from "./eslint-rules/acl.mjs";
 
 const slackFiles = ["src/surfaces/slack/**/*.ts"];
 
@@ -93,6 +94,79 @@ export default [
     rules: {
       "no-restricted-syntax": ["error", ...NO_MCP_OPEN],
     },
+  },
+  {
+    // Ways around the ACL (src/acl, eslint-rules/acl.mjs). The lists below turn a rule off for the
+    // files that need it, each under its reason; they may only shrink.
+    files: ["src/**/*.ts"],
+    plugins: { acl },
+    rules: {
+      "acl/no-prisma-client": "error",
+      "acl/no-raw-sql": "error",
+      "acl/no-identity-header-write": "error",
+      "acl/no-service-principal": "error",
+    },
+  },
+  {
+    files: [
+      // The one client, with the backstop on.
+      "src/db.ts",
+      // Hindsight's own database (HINDSIGHT_DATABASE_URL), not claw-auth's.
+      "src/services/memoryHygieneService.ts",
+    ],
+    rules: { "acl/no-prisma-client": "off" },
+  },
+  {
+    files: [
+      // Scoped with rawScope().
+      "src/repositories/agentRunRepository.ts",
+      "src/services/failure-curator-detection.ts",
+      "src/services/failure-curator-worker.ts",
+      "src/mcp/adapters/agent-introspect.ts",
+      // Filter by the caller's org in the SQL itself.
+      "src/acl/policies/conversation-artifact.ts",
+      "src/lib/conversation-artifacts.ts",
+      "src/routes/metrics.ts",
+      "src/lib/metrics-sql.ts", // runs the queries routes/metrics.ts builds
+      "src/repositories/sandboxRepoConfigRepository.ts", // also: whether any org has a key (yes/no)
+      // Only models with no rule (acl/unruled.ts), a lock, or another database.
+      "src/proactive/sweep.ts",
+      "src/queue/awakening-tick-worker.ts",
+      "src/repositories/agentRepository.ts",
+      "src/repositories/experimentRepository.ts",
+      "src/surfaces/slack/config-tokens.ts",
+      "src/services/memoryHygieneService.ts",
+    ],
+    rules: { "acl/no-raw-sql": "off" },
+  },
+  {
+    files: [
+      // The auth gate, and the entry strip before it (http/routes.ts).
+      "src/middleware/require-auth.ts",
+      "src/http/routes.ts",
+    ],
+    rules: { "acl/no-identity-header-write": "off" },
+  },
+  {
+    files: [
+      // Where a verified service caller becomes a principal.
+      "src/acl/identity.ts",
+      "src/lib/service-assertion.ts",
+      "src/middleware/require-auth.ts",
+      "src/routes/canvas-internal.ts",
+      // Workers that sweep rows across people, with the rights acl/models/* lists for "scheduler".
+      "src/lib/agent-run-queue.ts",
+      "src/queue/fast-drift-sweeper.ts",
+      "src/queue/scheduled-jobs-worker.ts",
+      "src/services/digitalTwinDailyCron.ts",
+      "src/services/failure-curator-worker.ts",
+      "src/services/memoryCronService.ts",
+      "src/services/usagePatternCron.ts",
+      // Slack events and commands, after their Slack signature is checked.
+      "src/surfaces/slack/routes/commands.ts",
+      "src/surfaces/slack/routes/events.ts",
+    ],
+    rules: { "acl/no-service-principal": "off" },
   },
   {
     files: ["src/lib/safe-fetch.ts"],

@@ -59,6 +59,10 @@ RUN pnpm --filter @xyne/transform run build
 RUN pnpm --filter @xyne/shared run build
 RUN pnpm --filter @xyne/icons run build
 RUN npx tsc --noEmit
+# The ACL lint (eslint-rules/acl.mjs): CI doesn't run claw-auth's lint, so the image build does.
+COPY apps/xyne-claw-auth/backend/eslint.config.mjs apps/xyne-claw-auth/backend/eslint-suppressions.json ./
+COPY apps/xyne-claw-auth/backend/eslint-rules ./eslint-rules
+RUN npx eslint .
 
 # Production image
 FROM base AS runner

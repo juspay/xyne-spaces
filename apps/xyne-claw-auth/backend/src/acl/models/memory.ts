@@ -1,7 +1,7 @@
-import type { ModelRule } from "../models.js";
+import type { ModelRules } from "../models.js";
 
 /** Memory banks, reviews, batches, recall hits, digital twins. */
-export const MEMORY_MODELS: Record<string, ModelRule> = {
+export const MEMORY_MODELS = {
   // A file with no userId is the agent's, shared in its org; per-user files are keyed on the user
   // by agentMemoryFiles, so the rule is the org. An agent-owned run (the usage-pattern worker runs
   // as one) has only its own agent's files. No service writes them.
@@ -18,4 +18,4 @@ export const MEMORY_MODELS: Record<string, ModelRule> = {
   DigitalTwinPipelineEvent: { owner: "userId", services: { scheduler: "write" } },
   TwinBehaviorSignal: { owner: "userId" },
   TwinResponseFeedback: { owner: "userId" },
-};
+} satisfies ModelRules;

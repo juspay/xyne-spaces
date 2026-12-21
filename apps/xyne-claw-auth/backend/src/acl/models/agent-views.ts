@@ -1,7 +1,7 @@
-import type { ModelRule } from "../models.js";
+import type { ModelRules } from "../models.js";
 
 /** Agent pages, metrics, scheduled jobs, run views. */
-export const AGENT_VIEW_MODELS: Record<string, ModelRule> = {
+export const AGENT_VIEW_MODELS = {
   // A job runs as its owner (acl/policies/scheduled-job.ts). The scheduler worker reads a due job
   // only to learn whose it is, then runs it as that person (queue/scheduled-jobs-worker.ts).
   // An agent-owned run's jobs are its own agent's (acl/models.ts `agent`).
@@ -17,4 +17,4 @@ export const AGENT_VIEW_MODELS: Record<string, ModelRule> = {
   // telemetry batch names many runs; ingest reads each run's org, person and agent to attribute
   // its calls (lib/llm-usage.ts ingestLlmCalls).
   AgentRun: { owner: "userId", org: "orgId", agent: "agentSlug", services: { scheduler: "read", "xyne-spaces": "read", "xyne-claw": "read" } },
-};
+} satisfies ModelRules;

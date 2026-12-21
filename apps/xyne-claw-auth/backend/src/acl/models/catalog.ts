@@ -1,7 +1,7 @@
-import type { ModelRule } from "../models.js";
+import type { ModelRules } from "../models.js";
 
 /** Admin, org, users, connections, tools, skills, subagents, apps, search evals. */
-export const CATALOG_MODELS: Record<string, ModelRule> = {
+export const CATALOG_MODELS = {
   // An org's search-eval sheets and runs (acl/policies/search-eval.ts). The run worker acts as the
   // person who started the run.
   SearchEvalSheet: { org: "orgId" },
@@ -17,4 +17,4 @@ export const CATALOG_MODELS: Record<string, ModelRule> = {
   // Fast-subagent drift alerts of an org. The drift sweeper (queue/fast-drift-sweeper.ts) checks
   // every org's subagents on a timer and writes each org's alerts: it holds the scheduler.
   FastSubagentAlert: { org: "orgId", services: { scheduler: "write" } },
-};
+} satisfies ModelRules;
