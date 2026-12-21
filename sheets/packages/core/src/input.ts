@@ -43,9 +43,9 @@ export function parseInput(text: string): ParsedInput {
     scale = 0.01
     numFmt = body.includes('.') ? '0.00%' : '0%'
   } else {
-    const m = /^([+-]?)([$€£₹])\s*(.*)$/.exec(body)
+    const m = /^([+-]?)([$€£₹])/.exec(body)
     if (m) {
-      body = m[1]! + m[3]!
+      body = m[1]! + body.slice(m[0].length).trimStart()
       numFmt = `${m[2] === '$' ? '$' : `"${m[2]}"`}#,##0.00`
     }
   }
