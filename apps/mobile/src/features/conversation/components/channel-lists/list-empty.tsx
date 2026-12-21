@@ -13,15 +13,30 @@ type ListEmptyProps = {
   body: string;
   /** An action under the text, such as Try again. */
   children?: ReactNode;
+  /**
+   * `center`: in the middle of the room the list gives it (its content must
+   * grow to fill it). `top`: just under what is above it, for a search whose
+   * keyboard covers the lower half.
+   */
+  placement?: 'center' | 'top';
 };
 
-/**
- * What a list shows with nothing in it: the illustration, a title and a line,
- * centred in the room the list gives it (its content must grow to fill it).
- */
-export function ListEmpty({ illustration, title, body, children }: ListEmptyProps): ReactElement {
+/** What a list shows with nothing in it: the illustration, a title and a line. */
+export function ListEmpty({
+  illustration,
+  title,
+  body,
+  children,
+  placement = 'center',
+}: ListEmptyProps): ReactElement {
   return (
-    <View className='flex-1 items-center justify-center px-8 py-6'>
+    <View
+      className={
+        placement === 'center'
+          ? 'flex-1 items-center justify-center px-8 py-6'
+          : 'items-center px-8 pb-6 pt-10'
+      }
+    >
       <EmptyStateIllustration name={illustration} />
       <Text className='mt-5 text-center text-h3 font-spaces-semibold text-spaces-foreground'>
         {title}
