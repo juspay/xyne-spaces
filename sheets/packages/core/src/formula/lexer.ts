@@ -61,7 +61,8 @@ export class FormulaSyntaxError extends Error {
 
 const NUMBER_RE = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y
 const WS_RE = /\s+/y
-const SHEET_RE = /(?:'((?:[^']|'')+)'|([A-Za-z0-9_. -￿]+))!/y
+// Bounded at the 31-character sheet name limit: unbounded, a long run with no `!` is quadratic.
+const SHEET_RE = /(?:'((?:[^']|''){1,31})'|([A-Za-z0-9_. -￿]{1,31}))!/y
 const CELL_RE = /(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/y
 const COL_RANGE_RE = /(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})/y
 const ROW_RANGE_RE = /(\$?)(\d{1,7}):(\$?)(\d{1,7})/y
