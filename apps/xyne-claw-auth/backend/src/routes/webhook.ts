@@ -619,7 +619,8 @@ import {
   type OutgoingAttachment,
   prepareAgentResultForPosting,
 } from "../surfaces/spaces/attachments.js";
-import { internalServiceHeaders, runCallbackHeaders } from "../lib/internal-service-auth.js";
+import { internalServiceHeaders, isOwnUrl } from "../lib/internal-service-auth.js";
+import { postOwnCallback } from "../lib/run-callbacks.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { BrowserRun } from "../lib/transit.js";
@@ -2913,7 +2914,7 @@ async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
-  /** The run's user: an internal target (a claw run-result callback) takes the run's token. */
+  /** The run's user: a claw-auth target (a desk canvas's callback) is called as the run. */
   runUserId?: string,
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
@@ -2958,6 +2959,30 @@ async function forwardResult(
     forwardFailure("refused_origin", "target origin is neither internal nor an allowed external callback — result DROPPED");
     return;
   }
+  const forwardBody = {
+    sessionId: payload.sessionId,
+    status: payload.status,
+    result: resultField,
+    ...(payload.error ? { error: payload.error } : {}),
+    ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+    // What the run looked things up with, for an internal caller judging the result
+    // (agent proactivity's check before posting).
+    ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
+  };
+  // A claw-auth target (a desk canvas's callback): the function its route calls, as the run.
+  if (isOwnUrl(url)) {
+    if (!payload.sessionId || !runUserId) {
+      forwardFailure("no_run", "a claw-auth target takes the run, and this result names none — result DROPPED");
+      return;
+    }
+    try {
+      const res = await postOwnCallback({ sessionId: payload.sessionId, userId: runUserId }, url, forwardBody, { timeoutMs: 60_000 });
+      if (!res.ok) forwardFailure(`http_${res.status}`, "delivery rejected by claw-auth's own callback");
+    } catch (err) {
+      forwardFailure("in_process_error", errMsg(err));
+    }
+    return;
+  }
   let deliveryUrl = url;
   if (forwardToInternal && CONFIG.spacesInternalUrl) {
     const publicSelfOrigins = [CONFIG.spacesBackendUrl, CONFIG.selfUrl]
@@ -2967,8 +2992,8 @@ async function forwardResult(
     if (publicSelfOrigins.includes(targetOrigin)) {
       try {
         const target = new URL(url);
-        // a shared public host serves claw-auth under /claw: those paths stay on claw-auth, not the backend.
-        const internal = new URL(target.pathname.startsWith("/claw/") ? CONFIG.internalUrl : CONFIG.spacesInternalUrl);
+        // A shared public host's /claw paths are claw-auth's, called as functions above.
+        const internal = new URL(CONFIG.spacesInternalUrl);
         target.protocol = internal.protocol;
         target.host = internal.host;
         deliveryUrl = target.toString();
@@ -2984,20 +3009,9 @@ async function forwardResult(
       headers: {
         "Content-Type": "application/json",
         // Our own services get a service assertion; external callback targets never do.
-        ...(forwardToInternal
-          ? payload.sessionId && runUserId ? runCallbackHeaders({ sessionId: payload.sessionId, userId: runUserId }, deliveryUrl) : internalServiceHeaders("POST", deliveryUrl)
-          : {}),
+        ...(forwardToInternal ? internalServiceHeaders("POST", deliveryUrl) : {}),
       },
-      body: JSON.stringify({
-        sessionId: payload.sessionId,
-        status: payload.status,
-        result: resultField,
-        ...(payload.error ? { error: payload.error } : {}),
-        ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
-        // What the run looked things up with, for an internal caller judging the result
-        // (agent proactivity's check before posting).
-        ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
-      }),
+      body: JSON.stringify(forwardBody),
     }, { timeoutMs: 60_000 });
     if (!res.ok) {
       // 401/403 on an internal-classified target is the L-18 misconfiguration
@@ -3081,107 +3095,112 @@ async function publishThreadArtifactShare(
 }
 
 router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), revealAnswerBody, async (req: Request, res: Response) => {
-  const payload = req.body as {
-    sessionId?: string;
-    userId?: string;
-    status?: string;
-    result?: string;
-    reasoning?: string;
-    error?: string;
-    toolsUsed?: string[];
-    toolInvocations?: unknown;
-    tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-    latency?: {
-      totalMs?: number;
-      llmTotalMs?: number;
-      llmDecodeMs?: number;
-      llmWaitMs?: number;
-      llmTurns?: number;
-      llmRetries?: number;
-      firstTurnTtftMs?: number;
-      tokensPerSec?: number;
-      toolMs?: number;
-      lastRetryReason?: string;
-    };
-    /** Run-level outcome of the citation-reflection pass. */
-    citationReflection?: {
-      outcome?: string;
-      initialCited?: boolean;
-      sourcesWereCiteable?: boolean;
-      finalCited?: boolean;
-      rounds?: number;
-    };
-    /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
-    llmCalls?: unknown;
-    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
-    pendingResponses?: Array<{ responseId: string; message: string }>;
-    // Set when the worker called the suggest-goal tool. claw-auth renders a
-    // one-click button below the agent's reply so the user can promote the
-    // remaining work to a /goal autonomous loop. See start-goal handling in
-    // flow-action.ts. Only present when the agent's config has
-    // suggestGoal=true AND the tool was actually called this turn.
-    pendingGoalSuggestion?: { condition: string; rationale: string };
-    provider?: string;
-    model?: string;
-    localHarness?: {
-      provider: string;
-      harnessName: string;
-      label: string;
-      ownerName: string;
-      deviceName?: string;
-    };
-    localHarnessUnreachable?: boolean;
-    localHarnessProvider?: string;
-    fastMode?: boolean;
-    // Conversation identity claw ships on every callback (see
-    // xyne-claw/src/routes/run.ts:1040-1046). Used by the conv-keyed
-    // fallback below — needed because /goal refires (and other code paths
-    // that re-dispatch /run) mint a fresh sessionId that claw-auth never
-    // registered, so the per-sessionId lookup misses.
-    conversationId?: string | null;
-    agentSlug?: string | null;
-    // Set by claw when a run delivered nothing user-visible AFTER a provider
-    // fallback (429 / quota / empty completion). Lets the empty-result notice
-    // below tell the user it was a provider capacity issue — with the safe
-    // underlying detail (e.g. "HTTP 429 quota_exceeded") — instead of the
-    // generic "I wasn't able to produce a response". See xyne-claw run.ts.
-    // "no_output" is the other shape: the run reached the success path having
-    // produced nothing at all — usually a turn that ended mid-thought without
-    // writing. Reported so a blank answer is diagnosable instead of a mystery.
-    emptyReason?: "provider_capacity" | "no_output";
-    emptyReasonDetail?: string;
-    // Digital Twin mention flow: the structured delivery produced by the
-    // mandatory twin_deliver tool (react and/or reply, and where). Absent when
-    // the model never delivered — claw-auth then stays silent (fail-closed).
-    twinDelivery?: TwinDelivery;
-    // Plan mode: set by claw's propose-plan terminal tool when a plan-mode
-    // Turn 1 finishes. Renders the plan card in the thread (proposed → Approve
-    // gate, or trivial → auto-execute Turn 2). Wire contract, never for twin.
-    pendingPlan?: { title: string; desc?: string; document?: string; todos: Array<{ id: string; title: string }>; trivial: boolean };
-    // Agent authoring: set by claw's propose-agent terminal tool. Renders the
-    // `agent` artifact card (variant "draft", phase "pending") and awaits the
-    // user's approval — nothing is created until they approve. A union because
-    // the same card serves other agent surfaces (a read-only profile next).
-    pendingAgentCard?:
-      | { variant: "draft"; agent: DraftAgentSpec }
-      | { variant: "profile"; slug?: string }
-      // "which agents can do X?" — a stack of read-only cards, capped server-side.
-      | { variant: "profile-list"; slugs: string[] }
-      // "list all my agents" — counts only, with a link into the library.
-      | { variant: "summary" };
-    // Connector cards to post alongside the reply, so the user can connect
-    // without leaving the conversation.
-    pendingConnectorSuggestions?: PendingConnectorSuggestions;
-    // AI provider cards the agent's suggest-providers call queued.
-    pendingProviderSuggestions?: PendingProviderSuggestions;
-    blockedConnectors?: string[];
-  };
-
-  const sessionId = payload.sessionId ?? "";
-
   // Acknowledge immediately (per-run token already verified by
   // requireResultToken middleware).
   res.json({ success: true });
+  await handleRunResult(req.body as RunResultPayload);
+});
+
+/** A run's result, as /result takes it (its token checked against its session). */
+export interface RunResultPayload {
+  sessionId?: string;
+  userId?: string;
+  status?: string;
+  result?: string;
+  reasoning?: string;
+  error?: string;
+  toolsUsed?: string[];
+  toolInvocations?: unknown;
+  tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  latency?: {
+    totalMs?: number;
+    llmTotalMs?: number;
+    llmDecodeMs?: number;
+    llmWaitMs?: number;
+    llmTurns?: number;
+    llmRetries?: number;
+    firstTurnTtftMs?: number;
+    tokensPerSec?: number;
+    toolMs?: number;
+    lastRetryReason?: string;
+  };
+  /** Run-level outcome of the citation-reflection pass. */
+  citationReflection?: {
+    outcome?: string;
+    initialCited?: boolean;
+    sourcesWereCiteable?: boolean;
+    finalCited?: boolean;
+    rounds?: number;
+  };
+  /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
+  llmCalls?: unknown;
+  attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  pendingResponses?: Array<{ responseId: string; message: string }>;
+  // Set when the worker called the suggest-goal tool. claw-auth renders a
+  // one-click button below the agent's reply so the user can promote the
+  // remaining work to a /goal autonomous loop. See start-goal handling in
+  // flow-action.ts. Only present when the agent's config has
+  // suggestGoal=true AND the tool was actually called this turn.
+  pendingGoalSuggestion?: { condition: string; rationale: string };
+  provider?: string;
+  model?: string;
+  localHarness?: {
+    provider: string;
+    harnessName: string;
+    label: string;
+    ownerName: string;
+    deviceName?: string;
+  };
+  localHarnessUnreachable?: boolean;
+  localHarnessProvider?: string;
+  fastMode?: boolean;
+  // Conversation identity claw ships on every callback (see
+  // xyne-claw/src/routes/run.ts:1040-1046). Used by the conv-keyed
+  // fallback below — needed because /goal refires (and other code paths
+  // that re-dispatch /run) mint a fresh sessionId that claw-auth never
+  // registered, so the per-sessionId lookup misses.
+  conversationId?: string | null;
+  agentSlug?: string | null;
+  // Set by claw when a run delivered nothing user-visible AFTER a provider
+  // fallback (429 / quota / empty completion). Lets the empty-result notice
+  // below tell the user it was a provider capacity issue — with the safe
+  // underlying detail (e.g. "HTTP 429 quota_exceeded") — instead of the
+  // generic "I wasn't able to produce a response". See xyne-claw run.ts.
+  // "no_output" is the other shape: the run reached the success path having
+  // produced nothing at all — usually a turn that ended mid-thought without
+  // writing. Reported so a blank answer is diagnosable instead of a mystery.
+  emptyReason?: "provider_capacity" | "no_output";
+  emptyReasonDetail?: string;
+  // Digital Twin mention flow: the structured delivery produced by the
+  // mandatory twin_deliver tool (react and/or reply, and where). Absent when
+  // the model never delivered — claw-auth then stays silent (fail-closed).
+  twinDelivery?: TwinDelivery;
+  // Plan mode: set by claw's propose-plan terminal tool when a plan-mode
+  // Turn 1 finishes. Renders the plan card in the thread (proposed → Approve
+  // gate, or trivial → auto-execute Turn 2). Wire contract, never for twin.
+  pendingPlan?: { title: string; desc?: string; document?: string; todos: Array<{ id: string; title: string }>; trivial: boolean };
+  // Agent authoring: set by claw's propose-agent terminal tool. Renders the
+  // `agent` artifact card (variant "draft", phase "pending") and awaits the
+  // user's approval — nothing is created until they approve. A union because
+  // the same card serves other agent surfaces (a read-only profile next).
+  pendingAgentCard?:
+    | { variant: "draft"; agent: DraftAgentSpec }
+    | { variant: "profile"; slug?: string }
+    // "which agents can do X?" — a stack of read-only cards, capped server-side.
+    | { variant: "profile-list"; slugs: string[] }
+    // "list all my agents" — counts only, with a link into the library.
+    | { variant: "summary" };
+  // Connector cards to post alongside the reply, so the user can connect
+  // without leaving the conversation.
+  pendingConnectorSuggestions?: PendingConnectorSuggestions;
+  // AI provider cards the agent's suggest-providers call queued.
+  pendingProviderSuggestions?: PendingProviderSuggestions;
+  blockedConnectors?: string[];
+}
+
+/** A run's result (/result, after its ack): finalize, deliver, drain the conversation's queue. */
+export async function handleRunResult(payload: RunResultPayload): Promise<void> {
+  const sessionId = payload.sessionId ?? "";
 
   // Free the twin concurrency slot on ANY terminal callback (completed /
   // failed). Cheap no-op ZREM for non-twin sessions; the limiter's
@@ -5517,7 +5536,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     }
     scheduleAgentRunQueueDrain();
   }
-});
+}
 
 // ── Plan card render (todo-write → ui-widget progress event) ────────────────
 // Post the live todo checklist once, then updateMessage it IN PLACE on every

@@ -338,9 +338,8 @@ function mountRunAndWebhooks(app: Express): void {
   // Spaces and self-protects with its signed event token. Any new route added to
   // webhookRouter MUST carry its own auth middleware explicitly.
   app.use(`${BASE}/webhook`, webhookRouter);
-  // Flow UI action webhook. Reached only through claw-auth's own signed proxy hop;
-  // requireRuntime keeps it unreachable by external/browser callers, and the
-  // route re-verifies the forwarded Spaces signature (see flow-action.ts) so the
+  // Flow UI action webhook. requireRuntime keeps it unreachable by external/browser
+  // callers, and the route re-verifies the forwarded Spaces signature (see flow-action.ts) so the
   // body-supplied userId is bound to a payload Spaces signed.
   // Clicks on cards a Claw agent posted: Spaces calls this directly with a
   // signed, single-use event token (flow-action.ts verifyAgentFlowClick).

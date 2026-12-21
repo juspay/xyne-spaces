@@ -71,9 +71,9 @@ function hasValidServiceAssertion(req: Request, allow: readonly ServiceName[]): 
   return typeof verifyServiceAssertion(raw, { allow, method: req.method, path }) !== "string";
 }
 
-/** The runtime and claw-auth itself are never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
+/** The runtime is never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
 function isInternalCaller(req: Request, _res: Response): boolean {
-  return hasValidServiceAssertion(req, ["xyne-claw", "xyne-claw-auth"]);
+  return hasValidServiceAssertion(req, ["xyne-claw"]);
 }
 
 /**

@@ -18,6 +18,9 @@ vi.mock("./service-assertion.js", () => ({
   serviceAuthHeaders: (aud: string, method: string, path: string) => ({ "x-service-assertion": `${aud} ${method} ${path}` }),
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
+// claw-auth's own progress callbacks are function calls (lib/run-callbacks.ts).
+const own = vi.hoisted(() => ({ postOwnCallback: vi.fn() }));
+vi.mock("./run-callbacks.js", () => own);
 vi.mock("./session-tokens.js", async (orig) => ({
   ...(await orig<typeof import("./session-tokens.js")>()),
   mintSessionToken: (c: { sessionId: string; userId: string }) => `tok-${c.sessionId}-${c.userId}`,
@@ -340,15 +343,20 @@ describe("reply streaming", () => {
     expect(progressTargetOf({ conversationId: "conv-1", agentSlug: "a" })).toBeUndefined();
   });
 
-  it("posts each delta in order, in the runtime's old progress shape", async () => {
+  it("posts each delta in order, in the runtime's old progress shape, to claw-auth's own callback as the run", async () => {
     const posted: Array<Record<string, unknown>> = [];
-    const tokens: unknown[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string; headers: Record<string, string> }) => {
+    const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
       posted.push(JSON.parse(init.body) as Record<string, unknown>);
-      tokens.push(init.headers["x-session-token"]);
-      return new Response("{}", { status: posted.length === 2 ? 500 : 200 });
-    }));
-    const delivered = await forwardReplyDeltas({ url: "http://claw-auth/progress", conversationId: "conv-1", userId: "u1" }, "sess-1", [
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    own.postOwnCallback.mockReset();
+    own.postOwnCallback.mockImplementation(async (_run: unknown, _u: string, body: Record<string, unknown>) => {
+      posted.push(body);
+      return { ok: posted.length !== 2, status: posted.length === 2 ? 500 : 200, text: async () => "" };
+    });
+    const url = "http://claw-auth/claw/api/v1/internal/run-stream/st-1/progress";
+    const delivered = await forwardReplyDeltas({ url, conversationId: "conv-1", userId: "u1", agentSlug: "agent-a" }, "sess-1", [
       { kind: "reasoning", partId: "1:0", text: "thinking" },
       { kind: "text", partId: "1:1", text: "Hello" },
     ]);
@@ -356,11 +364,12 @@ describe("reply streaming", () => {
       { sessionId: "sess-1", reasoningDelta: "thinking", partId: "1:0" },
       { sessionId: "sess-1", textDelta: "Hello", partId: "1:1" },
     ]);
-    expect(tokens).toEqual(["tok-sess-1-u1", "tok-sess-1-u1"]);
+    expect(own.postOwnCallback).toHaveBeenCalledWith({ sessionId: "sess-1", userId: "u1", agentSlug: "agent-a" }, url, posted[0], { timeoutMs: 15_000 });
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(delivered).toBe(false);
-    // With no user stored for the run, nothing is posted: the progress routes take its token.
+    // With no user stored for the run, nothing is posted: the progress routes act as the run.
     posted.length = 0;
-    expect(await forwardReplyDeltas({ url: "http://claw-auth/progress" }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
+    expect(await forwardReplyDeltas({ url }, "sess-1", [{ kind: "text", partId: "1:1", text: "Hello" }])).toBe(false);
     expect(posted).toEqual([]);
     // Only to configured internal origins: a run's progressUrl can't send it anywhere else.
     posted.length = 0;

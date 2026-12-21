@@ -341,9 +341,9 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
  * 1. Spaces backend auth middleware via /api/auth/me (cookie-based)
  * 2. A Spaces delegation token (`x-spaces-delegation`, Spaces-signed, per user
  *    and action). The user comes from the token only.
- * 3. A service assertion (lib/service-assertion.ts) from the runtime, Spaces or
- *    claw-auth itself, with no user token: authenticates the service and names
- *    no user (every caller-supplied identity header is dropped).
+ * 3. A service assertion (lib/service-assertion.ts) from the runtime or Spaces,
+ *    with no user token: authenticates the service and names no user (every
+ *    caller-supplied identity header is dropped).
  *
  * On success, ensures `req.headers["x-user-id"]` is set so downstream code works unchanged.
  */
@@ -388,7 +388,7 @@ export async function requireAuth(
   }
 
   // 3. A service with no user: proves which service is calling, names no user.
-  const service = await authenticateCaller(req, ["xyne-claw", "xyne-spaces", "xyne-claw-auth"]);
+  const service = await authenticateCaller(req, ["xyne-claw", "xyne-spaces"]);
   if (service === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
     return;
@@ -406,13 +406,13 @@ export async function requireAuth(
 
 /**
  * For routes a running agent calls on behalf of its user: the caller must be
- * the runtime (or claw-auth) by service assertion, and the user comes only from
+ * the runtime by service assertion, and the user comes only from
  * the run's session token (`x-session-token`), which claw-auth issued. Sets
  * x-user-id and req.session from the token. Use after (or instead of)
  * requireRuntime; it verifies the assertion itself if not already done.
  */
 export async function requireAgentRun(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const caller = await authenticateCaller(req, ["xyne-claw", "xyne-claw-auth"]);
+  const caller = await authenticateCaller(req, ["xyne-claw"]);
   if (caller === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
     return;

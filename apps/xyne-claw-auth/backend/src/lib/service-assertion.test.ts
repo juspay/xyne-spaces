@@ -77,9 +77,14 @@ describe("service assertions", () => {
     expect(verifyServiceAssertion(forge(runtime.privateKey, { iat: now, exp: now + 3600 }), opts)).toBe("lifetime-too-long");
   });
 
-  it("claw-auth's own assertion verifies for self-calls; the path ignores the query", () => {
-    const h = serviceAuthHeaders("xyne-claw-auth", "post", "http://claw-auth.internal:3003/claw/api/v1/flow/action?x=1");
-    expect(verifyServiceAssertion(h["x-service-assertion"], { allow: ["xyne-claw-auth"], method: "POST", path: "/claw/api/v1/flow/action" })).toMatchObject({ iss: "xyne-claw-auth" });
+  it("claw-auth still signs as itself, but never accepts its own assertion: it calls its own routes in-process", () => {
+    const h = serviceAuthHeaders("xyne-spaces", "post", "http://spaces.internal/api/x?y=1");
+    const self = h["x-service-assertion"]!;
+    expect(JSON.parse(Buffer.from(self.split(".")[1]!, "base64url").toString())).toMatchObject({ iss: "xyne-claw-auth", aud: "xyne-spaces" });
+    // Its own key, as if it called itself: no allow list may name it, and its key verifies nothing.
+    const toSelf = forge(claw.privateKey, { iss: "xyne-claw-auth" }, { kid: "claw-1" });
+    expect(verifyServiceAssertion(toSelf, opts)).toBe("issuer-not-allowed");
+    expect(verifyServiceAssertion(toSelf, { ...opts, allow: ["xyne-claw-auth"] as never })).toBe("unknown-key");
     expect(signServiceAssertion("xyne-spaces", "GET", "/x").split(".")).toHaveLength(3);
   });
 
@@ -96,7 +101,7 @@ describe("service assertions", () => {
   it("a request is verified once even when two gates check it", async () => {
     const r = { method: "POST", originalUrl: opts.path, headers: { "x-service-assertion": forge(runtime.privateKey, {}) } } as never;
     expect(await authenticateCaller(r, ["xyne-claw"])).toBe("xyne-claw");
-    expect(await authenticateCaller(r, ["xyne-claw", "xyne-claw-auth"])).toBe("xyne-claw");
+    expect(await authenticateCaller(r, ["xyne-claw", "xyne-spaces"])).toBe("xyne-claw");
     expect(await authenticateCaller(r, ["xyne-spaces"])).toBe("rejected");
   });
 
