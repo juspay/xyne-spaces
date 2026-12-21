@@ -5,6 +5,9 @@ import { prisma } from "../db.js";
 import { requireOrgAdmin, getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
+import * as org from "../acl/policies/org.js";
+import * as twin from "../acl/policies/digital-twin.js";
 import {
   AdminDigitalTwinControlError,
   adminDisableDigitalTwin,
@@ -62,7 +65,7 @@ function parseBackfill(raw: unknown, required: boolean): AdminBackfillWindowInpu
   return { from: value["from"], ...(typeof value["to"] === "string" ? { to: value["to"] } : {}) };
 }
 
-router.get("/users", async (req: Request, res: Response) => {
+router.get("/users", guard({ who: ["user"], check: org.admin }), async (req: Request, res: Response) => {
   try {
     const limit = parseLimit(req.query["limit"]);
     const offset = Math.min(1_000_000, Math.max(0, Math.floor(Number(req.query["offset"] ?? 0) || 0)));
@@ -157,7 +160,7 @@ router.get("/users", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/users/:userId/enable", async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/enable", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), async (req: Request<{ userId: string }>, res: Response) => {
   try {
     // The URL parameter may be a canonical Claw id OR a Spaces alias —
     // normalize when resolvable; the service layer rejects unknown ids.
@@ -178,7 +181,7 @@ router.post("/users/:userId/enable", async (req: Request<{ userId: string }>, re
   }
 });
 
-router.post("/users/:userId/disable", async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/disable", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const userId = await userInOrg(req);
     const result = await adminDisableDigitalTwin(userId);
@@ -193,7 +196,7 @@ router.post("/users/:userId/disable", async (req: Request<{ userId: string }>, r
   }
 });
 
-router.post("/users/:userId/backfill", async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/backfill", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const userId = await userInOrg(req);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, true)!;

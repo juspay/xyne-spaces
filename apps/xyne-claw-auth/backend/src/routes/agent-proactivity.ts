@@ -26,6 +26,7 @@ import { PROACTIVE_SKILL } from "../agent-proactivity/skill.js";
 import { PROACTIVITY_TRIGGER, denySpacesWrites } from "../agent-proactivity/tool-policy.js";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("agent-proactivity");
 
@@ -54,7 +55,7 @@ const str = (value: unknown) => (typeof value === "string" && value.trim() ? val
 /**
  * POST /proactivity/draft — the Spaces backend asks an agent for a draft.
  */
-agentProactivityRouter.post("/proactivity/draft", requireSpacesService, async (req: Request, res: Response) => {
+agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as DraftBody;
   const agentSlug = str(body.agentSlug);
   const workspaceId = str(body.workspaceId);
@@ -255,6 +256,7 @@ function toolCallsOf(invocations: unknown) {
 agentProactivityRouter.get(
   "/proactivity/episodes/:episodeId/drafts",
   requireSpacesService,
+  guard({ who: ["service:xyne-spaces"] }),
   async (req: Request<{ episodeId: string }>, res: Response) => {
     const episodeId = str(req.params.episodeId);
     const channelId = str(req.query["channelId"]);

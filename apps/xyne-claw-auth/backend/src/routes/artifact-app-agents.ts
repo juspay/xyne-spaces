@@ -44,6 +44,9 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { agentRunRepository, chatMessageRepository, chatAttachmentRepository } from "../repositories/index.js";
 import { bindRun } from "../lib/callback-binding.js";
 import { mintChatSessionId } from "../lib/chat-run-record.js";
+import { guard } from "../acl/guard.js";
+import * as org from "../acl/policies/org.js";
+import * as artifactApp from "../acl/policies/artifact-app.js";
 import { createLogger } from "../logger.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 
@@ -248,7 +251,7 @@ async function listReachableAgents(
 }
 
 /** GET /agents?appId=|attachmentId= — the agent picker's source of truth. */
-artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/agents", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId || !orgId) {
@@ -274,7 +277,7 @@ artifactAppAgentsRouter.get("/agents", async (req: Request, res: Response): Prom
 });
 
 /** POST /runs — dispatch a detached run and return its ids immediately. */
-artifactAppAgentsRouter.post("/runs", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.post("/runs", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!requesterId || !orgId) {
@@ -593,7 +596,7 @@ function stripCreateApp(config: unknown): unknown {
 }
 
 /** GET /runs?appId=|attachmentId=&key= — the resync read on app open. */
-artifactAppAgentsRouter.get("/runs", async (req: Request, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/runs", guard({ who: ["user"], check: org.member }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -635,7 +638,7 @@ artifactAppAgentsRouter.get("/runs", async (req: Request, res: Response): Promis
 });
 
 /** GET /runs/:id — one run, joined to its durable result. */
-artifactAppAgentsRouter.get("/runs/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppAgentsRouter.get("/runs/:id", guard({ who: ["user"], params: { id: artifactApp.ownRun } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -711,7 +714,7 @@ async function hydrate(
 }
 
 /** POST /runs/:id/cancel — stop a run the caller started. */
-artifactAppAgentsRouter.post("/runs/:id/cancel", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppAgentsRouter.post("/runs/:id/cancel", guard({ who: ["user"], params: { id: artifactApp.ownRun } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });

@@ -84,6 +84,11 @@ import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { guard } from "../acl/guard.js";
+import { member } from "../acl/policies/org.js";
+import { enterAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
+import { unregisteredUserTemplate } from "../constants.js";
 const log = createLogger("flow-action");
 
 function sanitizeForLog(value: unknown): string {
@@ -1615,7 +1620,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
 
       try {
-        const { getQuestion, consumeQuestion } = await import("./pending-questions.js");
+        const { getQuestion, consumeQuestion } = await import("../lib/pending-questions.js");
         const { setSession } = await import("./webhook.js");
 
         const questionSet = await getQuestion(questionId);
@@ -2895,7 +2900,32 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, handleFlowAction);
+/**
+ * A click runs as the person who clicked: the user Spaces signed into the click's context (the
+ * caller's check, verifySpacesSignature or verifyAgentFlowClick, bound it). Each card's handler
+ * then checks that person against the row or token the card names.
+ */
+async function actAsClicker(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const raw = (req.body as Partial<ActionRequest> | undefined)?.context?.userId;
+    if (typeof raw !== "string" || !raw) {
+      res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
+      return;
+    }
+    const userId = (await resolveClawUserIdForSpacesIdentity(raw).catch(() => undefined)) ?? raw;
+    const principal = await userPrincipal(userId, undefined, [raw]);
+    // Someone who hasn't set Claw up yet gets the same notice as when they message an agent.
+    if (principal.kind !== "user" || !principal.orgId) {
+      res.status(403).json({ type: "error", message: unregisteredUserTemplate(CONFIG.spacesAppUrl) } satisfies AppActionResponse);
+      return;
+    }
+    enterAs(req, principal, next);
+  } catch (err) {
+    next(err);
+  }
+}
+
+router.post("/action", pinAgentSlugFromHeader, verifySpacesSignature, actAsClicker, guard({ who: ["user"], check: member }), handleFlowAction);
 
 // ── Claw agents: clicks on cards an agent posted ────────────────────────────
 // Spaces sends these straight here (not via the app webhook proxy) with an
@@ -2934,7 +2964,7 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
 }
 
 const agentRouter = Router();
-agentRouter.post("/:appId/action", verifyAgentFlowClick, (req: Request, res: Response) =>
+agentRouter.post("/:appId/action", verifyAgentFlowClick, actAsClicker, guard({ who: ["user"], check: member }), (req: Request, res: Response) =>
   // Posting during this click (and its follow-up work) uses the token's workspace.
   flowWorkspace.run((res.locals["spacesEvent"] as { workspaceId: string }).workspaceId, () => handleFlowAction(req, res)),
 );

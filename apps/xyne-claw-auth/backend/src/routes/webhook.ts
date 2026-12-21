@@ -107,6 +107,10 @@ import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-d
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { guard } from "../acl/guard.js";
+import { enterAs } from "../acl/principal.js";
+import { appEventSender, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
+import { own as ownSession } from "../acl/policies/session.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
 import {
@@ -899,7 +903,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   const event = req.body as WebhookEvent;
   const { eventType, payload } = event;
 
-  if (!["USER_MENTIONED", "APP_MENTIONED", "DIRECT_MESSAGE"].includes(eventType)) {
+  if (!RUN_EVENT_TYPES.includes(eventType)) {
     res.json({ success: true });
     return;
   }
@@ -3048,7 +3052,7 @@ async function publishThreadArtifactShare(
   }
 }
 
-router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), revealAnswerBody, async (req: Request, res: Response) => {
+router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard({ who: ["run"], body: { sessionId: ownSession }, required: ["sessionId"] }), revealAnswerBody, async (req: Request, res: Response) => {
   // Acknowledge immediately (per-run token already verified by
   // requireResultToken middleware).
   res.json({ success: true });
@@ -3192,14 +3196,12 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       }
     }
 
-    let ctx = await resolveSessionContext(
-      sessionId,
-      payload.conversationId,
-      payload.agentSlug,
-      // Twin runs are per-user: disambiguate the conv-index fallback by the
-      // mentioned user claw echoes back, else two twins in one thread collide.
-      payload.userId,
-    );
+    let ctx = await resolveResultContext(sessionId, payload.conversationId, payload.agentSlug, payload.userId);
+    if (!ctx) {
+      // Nothing of this run's to settle: never drain or release a queue the body named.
+      resultConversationId = "";
+      resultAgentSlug = "";
+    }
     ctx = await ensureSessionContextOrg(ctx, sessionId);
     resultConversationId = ctx?.conversationId ?? resultConversationId;
     resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
@@ -6034,7 +6036,7 @@ const prEventQueue = new Map<string, Promise<unknown>>();
  * one with an active principal there.
  *   { agentSlug, workspaceId, sessionId, task, context?, callbackUrl, conversationId?, channelId? }
  */
-router.post("/automation", requireSpacesService, async (req: Request, res: Response) => {
+router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const agentSlug = typeof body["agentSlug"] === "string" ? body["agentSlug"].trim() : "";
   const workspaceId = typeof body["workspaceId"] === "string" ? body["workspaceId"] : "";
@@ -6062,11 +6064,11 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
 });
 
 // The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
-router.post("/agent-conversation", requireSpacesService, handleAgentConversationTurn);
-router.post("/agent-conversation/cancel", requireSpacesService, handleAgentConversationCancel);
-router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), handleAgentConversationProgress);
+router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationTurn);
+router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationCancel);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: ownSession } }), handleAgentConversationProgress);
 
-router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
+router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
 
@@ -6399,7 +6401,7 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request, res: Response) => {
+router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: ownSession } }), revealProgressBody, async (req: Request, res: Response) => {
   // Acknowledge immediately — we never block xyne-claw
   res.json({ success: true });
   await handleRunProgress({ ...req.body, sessionId: resultRun(res).sid });
@@ -6652,7 +6654,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
 // token (x-spaces-event) it signed: names the sender (sub), the agent's app
 // (app), and binds the exact body (bh). No app secret, and the user comes from
 // the token, never from the body alone.
-router.post("/app/:appId", async (req: Request, res: Response): Promise<void> => {
+async function verifyAppEvent(req: Request, res: Response, next: () => void): Promise<void> {
   const appId = req.params["appId"];
   if (typeof appId !== "string" || !appId) {
     res.status(400).json({ success: false, error: "appId is required" });
@@ -6698,7 +6700,17 @@ router.post("/app/:appId", async (req: Request, res: Response): Promise<void> =>
 
   res.locals["clawAgentRow"] = agentRow;
   res.locals["spacesEvent"] = ev;
-  return handleWebhook(req, res, clawUserToken);
-});
+  res.locals["clawUserToken"] = clawUserToken;
+  // The rest of the event acts as its sender, the person the token names. A sender with no
+  // Claw account yet only gets the setup notice (handleWebhook), which reads no one's rows.
+  const sender = await appEventSender(ev, agentRow);
+  if (!sender) return handleWebhook(req, res, clawUserToken);
+  enterAs(req, sender, next);
+}
+
+// The event's conversation is the one Spaces delivered it in (the token binds the body); its sender
+// writes to it like any other writer (webhook-acl.ts senderWritesConversation).
+router.post("/app/:appId", verifyAppEvent, guard({ who: ["user"] }), senderWritesConversation, async (req: Request, res: Response): Promise<void> =>
+  handleWebhook(req, res, res.locals["clawUserToken"] as string | undefined));
 
 export { router as webhookRouter };

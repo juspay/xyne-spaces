@@ -6,6 +6,7 @@ import { asyncHandler, badRequest, conflict, ok } from "../lib/http.js";
 import { resolveSurfacePerson } from "../lib/identity-resolution.js";
 import { provisionDefaultAgents } from "../lib/provision-org-agents.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("spaces-sync");
 const router = Router();
@@ -329,7 +330,8 @@ async function linkSpacesUserIdentity(
   });
 }
 
-router.post("/org", asyncHandler(async (req: Request, res: Response) => {
+// Spaces provisions orgs, workspaces and people: a service acting across people by design.
+router.post("/org", guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   const spacesOrgId = stringField(body, "spacesOrgId");
   const name = stringField(body, "name");
@@ -349,7 +351,7 @@ router.post("/org", asyncHandler(async (req: Request, res: Response) => {
   ok(res, result);
 }));
 
-router.post("/workspace", asyncHandler(async (req: Request, res: Response) => {
+router.post("/workspace", guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   const spacesWorkspaceId = stringField(body, "spacesWorkspaceId");
   const spacesOrgId = stringField(body, "spacesOrgId");
@@ -371,7 +373,7 @@ router.post("/workspace", asyncHandler(async (req: Request, res: Response) => {
   ok(res, result);
 }));
 
-router.post("/user", asyncHandler(async (req: Request, res: Response) => {
+router.post("/user", guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as Record<string, unknown>;
   const spacesUserId = stringField(body, "spacesUserId");
   const spacesWorkspaceId = stringField(body, "spacesWorkspaceId");

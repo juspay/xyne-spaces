@@ -24,7 +24,6 @@ import { z } from "zod";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 
 import { createLogger } from "../logger.js";
-import { getRequesterId } from "../middleware/agent-acl.js";
 import { isSpacesWebhookProgressUrl } from "../lib/run-bridge.js";
 import {
   RECORDING_REF_PREFIX,
@@ -34,7 +33,11 @@ import {
 import { requireRuntime, requireService } from "../lib/service-assertion.js";
 import { openSealedBody, revealAnswerBody } from "../lib/reveal-answer.js";
 import { cancelRun } from "../lib/run-control.js";
-import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
+import { guard } from "../acl/guard.js";
+import { currentPrincipal, isPerson, type Principal } from "../acl/principal.js";
+import * as conversation from "../acl/policies/conversation.js";
+import * as session from "../acl/policies/session.js";
+import { own as ownRun } from "../acl/policies/agent-run.js";
 const log = createLogger("run");
 
 /** Mounted at BASE: the data plane's stream and the runtime's result callback. */
@@ -57,7 +60,7 @@ const firstIssue = (error: z.ZodError): string => {
 // The query's `caller` is accepted only when it names that agent.
 const CallableAgentSpecQuery = z.object({ caller: Id, callee: Id });
 
-internalRouter.get("/callable-agent-spec", requireAgentRun, async (req: Request, res: Response) => {
+internalRouter.get("/callable-agent-spec", requireAgentRun, guard({ who: ["run"] }), async (req: Request, res: Response) => {
   try {
     const query = CallableAgentSpecQuery.safeParse(req.query);
     const userId = req.session?.userId;
@@ -109,7 +112,7 @@ internalRouter.get("/callable-agent-spec", requireAgentRun, async (req: Request,
  * A claim ticket for the pod that picked this run up (lib/data-plane.ts). The run comes from
  * the session token; the pod then claims it at the data plane with its own key.
  */
-internalRouter.post("/data-plane/ticket", requireAgentRun, async (req: Request, res: Response) => {
+internalRouter.post("/data-plane/ticket", requireAgentRun, guard({ who: ["run"] }), async (req: Request, res: Response) => {
   const sessionId = req.session?.sessionId;
   if (!sessionId) {
     res.status(401).json({ success: false, error: "Run token required" });
@@ -138,7 +141,8 @@ const StreamBody = z
  * claw-auth stored at run start, so the runtime can't point the stream anywhere.
  * Answers after the deltas were forwarded, so the data plane's next batch lands after them.
  */
-router.post("/data-plane/stream", requireService("xyne-claw-data-plane"), async (req: Request, res: Response) => {
+// Touches no person's rows: the stored progress target (Redis) and the reply stream.
+router.post("/data-plane/stream", requireService("xyne-claw-data-plane"), guard({ who: ["service:xyne-claw-data-plane"] }), async (req: Request, res: Response) => {
   const parsed = StreamBody.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ success: false, error: `sessionId, runId and 1 to ${MAX_REPLY_DELTAS} deltas (or an end) are required` });
@@ -181,7 +185,20 @@ const DelegatedRunStartBody = z.object({
   parentToolCallId: Id.optional(),
 });
 
-internalRouter.post("/delegated-run/start", requireAgentRun, async (req: Request, res: Response) => {
+/** A delegation's callee: the agent this run token is for, or one the running agent may call
+ *  for the run's person (the same resolution callable-agent-spec makes). */
+async function calleeOfRun(p: Principal, slug: string): Promise<boolean> {
+  if (p.kind !== "run" || !p.agentSlug) return false;
+  if (p.agentSlug === slug) return true;
+  const resolved = await resolveCallableAgentSpecForOrchestratorCall(prisma, { callerSlug: p.agentSlug, calleeSlug: slug, userId: p.userId });
+  return !("error" in resolved);
+}
+
+internalRouter.post(
+  "/delegated-run/start",
+  requireAgentRun,
+  guard({ who: ["run"], body: { agentSlug: calleeOfRun, conversationId: conversation.write }, required: ["agentSlug", "conversationId"] }),
+  async (req: Request, res: Response) => {
   try {
     const parsed = DelegatedRunStartBody.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -201,13 +218,6 @@ internalRouter.post("/delegated-run/start", requireAgentRun, async (req: Request
       res.status(403).json({ success: false, error: "not a delegation of this run" });
       return;
     }
-    // A follow-up resumes the callee's thread; a thread holding another user's messages is not this one.
-    const thread = await chatMessageRepository.findByConversationAndAgent(conversationId, agentSlug);
-    if (thread.some((m) => m.userId !== userId)) {
-      res.status(404).json({ success: false, error: "conversation not found" });
-      return;
-    }
-
     // The org is the running user's, never the caller's claim — a delegated run
     // must land in the same tenant as the human it is ultimately answering.
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
@@ -261,7 +271,7 @@ const DelegatedRunFinishBody = z.looseObject({
   toolsUsed: z.array(Id).max(1000).optional(),
 });
 
-internalRouter.post("/delegated-run/finish", requireAgentRun, openSealedBody, async (req: Request, res: Response) => {
+internalRouter.post("/delegated-run/finish", requireAgentRun, guard({ who: ["run"] }), openSealedBody, async (req: Request, res: Response) => {
   try {
     const parsed = DelegatedRunFinishBody.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -330,6 +340,7 @@ internalRouter.get(
   "/run/:sessionId/recordings/:attachmentId",
   requireRuntime,
   requireResultToken((req) => req.params["sessionId"]),
+  guard({ who: ["run"], params: { sessionId: session.own } }),
   async (req: Request<{ sessionId: string; attachmentId: string }>, res: Response): Promise<void> => {
     const params = RecordingParams.safeParse(req.params);
     if (!params.success) {
@@ -440,13 +451,15 @@ internalRouter.get(
 
 const CancelParams = z.object({ sessionId: Id });
 
-internalRouter.post("/run/:sessionId/cancel", requireAuth, async (req: Request<{ sessionId: string }>, res: Response) => {
+internalRouter.post("/run/:sessionId/cancel", requireAuth, guard({ who: ["user"], params: { sessionId: ownRun } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   const params = CancelParams.safeParse(req.params);
-  if (!params.success) {
-    res.status(400).json({ success: false, error: firstIssue(params.error) });
+  const p = currentPrincipal();
+  if (!params.success || !isPerson(p)) {
+    res.status(400).json({ success: false, error: params.success ? "a person is required" : firstIssue(params.error) });
     return;
   }
-  const result = await cancelRun(params.data.sessionId, getRequesterId(req) ?? "", getRequesterAliases(req));
+  // The guard found the run as this person's; the runtime and the data plane are told only then.
+  const result = await cancelRun(params.data.sessionId, p.userId, [...p.ids]);
   res.status(result.status).json(result.body);
 });
 
@@ -473,6 +486,7 @@ router.post(
   "/sessions/:id/result",
   requireRuntime,
   requireResultToken((req) => req.params["id"]),
+  guard({ who: ["run"], params: { id: session.own } }),
   revealAnswerBody,
   async (req: Request<{ id: string }>, res: Response) => {
     const { id } = req.params;

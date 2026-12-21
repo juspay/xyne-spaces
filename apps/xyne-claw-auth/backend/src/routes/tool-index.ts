@@ -1,5 +1,8 @@
 import { Router, type Response } from "express";
-import { getOrgId } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, principalOf } from "../acl/principal.js";
+import * as org from "../acl/policies/org.js";
+import { hiddenToolSources } from "./tools.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
@@ -32,11 +35,19 @@ function fail(res: Response, err: unknown, what: string): void {
 }
 
 /** Catalog size against what the bank holds, plus the bank's resolved config. */
-toolIndexRouter.get("/overview", async (_req, res) => {
+// An org admin's view: the counts are of the tools their org can see (another org's custom
+// connector tools are left out, as in /tools and /search).
+toolIndexRouter.get("/overview", guard({ who: ["user"], check: org.admin }), async (req, res) => {
   try {
+    const p = principalOf(req);
+    if (!isPerson(p) || !p.orgId) {
+      res.status(400).json({ success: false, error: "orgId is required" });
+      return;
+    }
+    const visible = { source: { notIn: [...(await hiddenToolSources(p.orgId))] } };
     const [tools, enabled, bankConfig] = await Promise.all([
-      prisma.tool.count(),
-      prisma.tool.count({ where: { enabled: true } }),
+      prisma.tool.count({ where: visible }),
+      prisma.tool.count({ where: { ...visible, enabled: true } }),
       toolIndexBankConfig().catch(() => ({})),
     ]);
     res.json({ success: true, data: { tools, enabled, bankId: toolIndexBankId(), bankConfig } });
@@ -57,12 +68,18 @@ toolIndexRouter.get("/overview", async (_req, res) => {
 // });
 
 /** Recall tester — the debug loop for "why was my tool not found?". */
-toolIndexRouter.post("/search", async (req, res) => {
+// Always within the caller's org: another org's private connector tools are left out.
+toolIndexRouter.post("/search", guard({ who: ["user"], check: org.member }), async (req, res) => {
   try {
+    const p = principalOf(req);
+    if (!isPerson(p) || !p.orgId) {
+      res.status(400).json({ success: false, error: "orgId is required" });
+      return;
+    }
     const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
-    const orgId = getOrgId(req);
-    const opts = { limit: Number(req.body?.limit) || 10, ...(orgId ? { orgId } : {}) };
-    const matches = query ? await searchTools(query, opts) : await listTools(opts);
+    const opts = { limit: Number(req.body?.limit) || 10, orgId: p.orgId };
+    const hidden = await hiddenToolSources(p.orgId);
+    const matches = (query ? await searchTools(query, opts) : await listTools(opts)).filter((m) => !hidden.has(m.source));
     res.json({ success: true, data: { mode: query ? "search" : "list", matches } });
   } catch (err) {
     fail(res, err, "search");

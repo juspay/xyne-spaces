@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ calls: [] as Array<{ fn: string; args: unknown[] }> }));
+const m = vi.hoisted(() => ({ calls: [] as Array<{ fn: string; args: unknown[] }>, seenAs: [] as unknown[] }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -22,6 +22,25 @@ vi.mock("../services/canvasContent.js", () => ({
   reportDeskCanvasStatus: vi.fn(async () => undefined),
 }));
 
+// The desk canvas run: sess-a generates canvas cv-a. Each lookup records who it ran as.
+vi.mock("../db.js", async () => {
+  const { currentPrincipal } = await import("../acl/principal.js");
+  return {
+    prisma: {
+      agentRun: {
+        findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => {
+          m.seenAs.push(currentPrincipal());
+          return where.sessionId === "sess-a" ? { conversationId: "desk-canvas-cv-a" } : null;
+        }),
+      },
+    },
+  };
+});
+// A run's principal, as its route's gate builds it.
+vi.mock("../acl/identity.js", () => ({
+  runPrincipal: async (run: { sid: string; uid: string; aslug?: string }) =>
+    ({ kind: "run", userId: run.uid, ids: [run.uid], orgId: "org-1", sessionId: run.sid, agentSlug: run.aslug }),
+}));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: (aud: string, method: string) => ({ "x-service-assertion": `test:${aud}:${method}` }) }));
 
 /** A route module's function, recording what it was called with. */
@@ -165,5 +184,13 @@ describe("a desk canvas result (webhook.ts forwardResult)", () => {
     expect(res.status).toBe(200);
     expect(fillDeskCanvas).toHaveBeenCalledWith("cv-a", "# done");
     expect(fetchMock).not.toHaveBeenCalled();
+    // As the run, as the route's gate enters it.
+    expect(m.seenAs.at(-1)).toMatchObject({ kind: "run", userId: "user-a", sessionId: "sess-a" });
+  });
+
+  it("refuses a run that isn't generating that canvas, as its route does", async () => {
+    const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-b"), { sessionId: "sess-a", status: "completed", result: "# done" });
+    expect(res.status).toBe(404);
+    expect(fillDeskCanvas).not.toHaveBeenCalled();
   });
 });

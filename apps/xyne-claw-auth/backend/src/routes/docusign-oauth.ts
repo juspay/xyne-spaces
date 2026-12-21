@@ -33,6 +33,8 @@ import { asyncHandler, ok } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
 import { safeFetch } from "../lib/safe-fetch.js";
+import { guard } from "../acl/guard.js";
+import { self } from "../acl/policies/runtime.js";
 const log = createLogger("docusign-oauth");
 
 const DOCUSIGN_SCOPES = [
@@ -86,7 +88,7 @@ export const docusignOAuthProvider: OAuthTokenProvider = {
 // ── Authorize endpoint ─────────────────────────────────────────────────────
 
 /** POST /:userId/oauth/docusign/authorize: the DocuSign consent URL. */
-router.post("/:userId/oauth/docusign/authorize", oauthLimiter, asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/:userId/oauth/docusign/authorize", oauthLimiter, guard({ who: ["user"], params: { userId: self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const { returnTo, app } = req.body as { returnTo?: string; app?: unknown };
   ok(res, { authUrl: await authorizeDocuSign(req.params.userId, { returnTo, app }) });
 }));
@@ -106,7 +108,8 @@ async function authorizeDocuSign(userId: string, opts: OAuthAuthorizeOptions = {
 
 /** GET /docusign/callback: DocuSign's redirect back. */
 export const docusignCallbackRouter = Router();
-docusignCallbackRouter.get("/docusign/callback", oauthCallback("docusign"));
+// The provider redirects here; the state the sign-in was started with names its person.
+docusignCallbackRouter.get("/docusign/callback", guard({ who: ["public"] }), oauthCallback("docusign"));
 
 onOAuthFinish("docusign", async (userId, code) => {
   const result = await exchangeAndStore(userId, code, defaultCallbackUri());

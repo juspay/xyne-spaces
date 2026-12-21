@@ -862,7 +862,8 @@ export class EmailController {
       if (!channelId) throw new ContractError(400, { error: 'channelId required' });
 
       const userId = input.user?.id;
-      if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
+      const workspaceId = input.user?.workspaceId;
+      if (!userId || !workspaceId) throw new ContractError(401, { error: 'Unauthenticated' });
       const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
       if (!isMember) {
         throw new ContractError(403, { error: 'Not a member of this channel' });
@@ -875,7 +876,8 @@ export class EmailController {
         return { agents: [] };
       }
 
-      const allAgents = await listS2SClawAgents();
+      // The member's workspace: Spaces user ids are per workspace, so the channel's.
+      const allAgents = await listS2SClawAgents(workspaceId);
       const agents = allAgents
         .filter(a => a.spacesAppUserId && participantUserIds.has(a.spacesAppUserId))
         .map(a => ({ slug: a.slug, name: a.name, color: a.color }));

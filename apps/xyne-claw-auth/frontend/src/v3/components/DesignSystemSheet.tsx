@@ -95,7 +95,8 @@ export function DesignSystemSheet({
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 403) setReadOnly(true);
+        // claw-auth answers 404 for an agent the person may not open (deny = not found).
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setReadOnly(true);
         setError(errorMessage(err, "Unable to load this agent's design system."));
       })
       .finally(() => {
@@ -133,7 +134,8 @@ export function DesignSystemSheet({
       setValue(designSystemFromAgent(updated));
       setSaved(true);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
+      // The agent loaded, so a 404 here is claw-auth refusing the edit (deny = not found).
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
         setReadOnly(true);
         setError("You can view this design system, but only the agent owner, a contributor, or an admin can edit it.");
       } else {

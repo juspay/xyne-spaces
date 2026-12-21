@@ -1,9 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
-import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin, isRequestAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
 import { prisma } from "../db.js";
@@ -15,6 +16,12 @@ import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.j
 
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
+import { guard } from "../acl/guard.js";
+import { principalOf, type Principal } from "../acl/principal.js";
+import { edit, see } from "../acl/policies/agent.js";
+import { agentView, orgView, own } from "../acl/policies/agent-run.js";
+import { read } from "../acl/policies/conversation.js";
+import { channel } from "../acl/policies/spaces-target.js";
 const log = createLogger("runs");
 
 const router = Router();
@@ -29,13 +36,26 @@ function quoteMarkdown(value: string): string {
   return value.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
 }
 
-/** Run text is the run's own person's: other users' rows in a listing keep metadata only. */
-function ownTextOnly<T extends { userId: string }>(rows: T[], aliases: readonly string[]): T[] {
-  return rows.map((r) => (aliases.includes(r.userId) ? r : withoutRunText(r)));
+/**
+ * Run text is the run's own person's: other users' rows in a listing keep metadata only. An
+ * agent-owned run's person is "agent", shared by every agent, so its text is also only its own agent's.
+ */
+export function ownTextOnly<T extends { userId: string; agentSlug?: string }>(rows: T[], aliases: readonly string[], ownAgent?: string): T[] {
+  return rows.map((r) => (aliases.includes(r.userId) && (ownAgent === undefined || r.agentSlug === ownAgent) ? r : withoutRunText(r)));
+}
+
+/** The agent an agent-owned run acts for ("" when its token names none); undefined for a person's run. */
+export function agentOwnedRunAgent(p: Principal | undefined): string | undefined {
+  return p?.kind === "run" && p.userId === AGENT_RUN_USER ? (p.agentSlug ?? "") : undefined;
+}
+
+/** A session export: the agent's own config (prompt, skills) goes only to those who may edit it. */
+async function exportAgent(p: Principal, slug: string, req: { query: Record<string, unknown> }): Promise<boolean> {
+  return req.query["format"] === "claude-project" ? edit(p, slug) : see(p, slug);
 }
 
 // GET /runs — list runs for the requesting user
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
+router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
   const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
   const conversationId = typeof req.query["conversationId"] === "string" ? req.query["conversationId"] : undefined;
@@ -53,18 +73,13 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
       log.warn(`[runs/all] orgId is required userId=${userId} agentSlug=${agentSlug}`);
       throw badRequest("orgId is required");
     }
-    const access = await getAgentEditAccess(userId, agentSlug, orgId);
-    if (!access) {
-      log.warn(`[runs/all] agent org-scoped miss userId=${userId} agentSlug=${agentSlug} orgId=${orgId}`);
+    // The owner, a contributor or an agent admin: the agent's runs in the org open for the request.
+    if (!(await agentView(principalOf(req)!, agentSlug))) {
+      log.warn(`[runs/all] denied userId=${userId} agentSlug=${agentSlug} orgId=${orgId}`);
       throw notFound("Agent not found");
     }
-    const admin = await isAgentAdmin(userId, access.agent.orgId);
-    if (!admin && !access.canEdit) {
-      log.warn(`[runs/all] denied userId=${userId} agentSlug=${agentSlug} orgId=${orgId}`);
-      throw forbidden("Only admins, the owner, or contributors can view all runs for this agent");
-    }
     const aliases = getRequesterAliases(req);
-    const allRuns = await agentRunRepository.listAllForAgent(agentSlug, access.agent.orgId, aliases, {
+    const allRuns = await agentRunRepository.listAllForAgent(agentSlug, orgId, aliases, {
       ...(status ? { status } : {}),
       ...(conversationId ? { conversationId } : {}),
       limit,
@@ -98,7 +113,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
 //   - status / agentSlug — optional pass-through filters
 //
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/light", asyncHandler(async (req: Request, res: Response) => {
+router.get("/light", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
   requireRequester(req);
   const sinceDaysRaw = typeof req.query["sinceDays"] === "string" ? parseInt(req.query["sinceDays"], 10) : NaN;
   const sinceDays = Number.isFinite(sinceDaysRaw) ? Math.min(Math.max(sinceDaysRaw, 1), 90) : 7;
@@ -136,7 +151,7 @@ router.get("/light", asyncHandler(async (req: Request, res: Response) => {
 // shipping multi-KB task bodies.
 //
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/search", asyncHandler(async (req: Request, res: Response) => {
+router.get("/search", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
   requireRequester(req);
   const q = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
   if (q.length < 2) throw badRequest("q (min 2 chars) is required");
@@ -213,7 +228,7 @@ function parseRunWindowParam(raw: unknown, fallbackMs: number, name: string): Da
 //
 // Must be declared BEFORE /:sessionId, or Express matches "paged" as a
 // sessionId and this route becomes unreachable.
-router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
+router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = requireRequester(req);
 
   const scopeRaw = singleStringParam(req.query["scope"], "scope") ?? "own";
@@ -300,7 +315,7 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
     // R3 — cross-agent, all-user listing: agent admin of the session org only (and
     // only that org's runs, below). There is no agent to derive contributor
     // access from, so admin is the only door.
-    if (!(await isRequestAgentAdmin(req))) throw forbidden("Agent admin required for cross-agent all-user runs");
+    if (!(await orgView(principalOf(req)!))) throw forbidden("Agent admin required for cross-agent all-user runs");
     admin = true;
     // getOrgId reads x-org-id, which requireAuth strips from the client and
     // re-stamps from user.orgId — trustworthy, but best-effort, and it can
@@ -351,7 +366,7 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
 //   - sinceDays: 1-365, defaults 30
 //   - limit: 1-200, defaults 50
 //   - status: optional filter (running / completed / failed / cancelled)
-internalRouter.get("/by-agent/:slug", requireAgentRun, async (req: Request<{ slug: string }>, res: Response) => {
+internalRouter.get("/by-agent/:slug", requireAgentRun, guard({ who: ["run"], params: { slug: see } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const slug = req.params.slug;
     if (!slug || typeof slug !== "string") {
@@ -403,7 +418,7 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, async (req: Request<{ slu
         ...(status ? { statusFilter: status } : {}),
         totalReturned: runs.length,
         // The run's user sees their own task snippets; everyone else's runs are metadata.
-        runs: ownTextOnly(runs, requesterId ? await userIdAliasesFor(requesterId) : []),
+        runs: ownTextOnly(runs, requesterId ? await userIdAliasesFor(requesterId) : [], agentOwnedRunAgent(principalOf(req))),
       },
     });
   } catch (err) {
@@ -414,7 +429,7 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, async (req: Request<{ slu
 
 // GET /runs/session/export — download a full session (thread + agent) as Claude Code .jsonl or markdown.
 // Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/session/export", async (req: Request, res: Response) => {
+router.get("/session/export", guard({ who: ["user"], query: { conversationId: read, agentSlug: exportAgent }, required: ["conversationId", "agentSlug"] }), async (req: Request, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -522,7 +537,7 @@ router.get("/session/export", async (req: Request, res: Response) => {
 });
 
 // GET /runs/:sessionId — single run detail
-router.get("/:sessionId", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.get("/:sessionId", guard({ who: ["user"], params: { sessionId: own } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {
@@ -547,7 +562,7 @@ router.get("/:sessionId", async (req: Request<{ sessionId: string }>, res: Respo
 });
 
 // POST /runs/:sessionId/share — promote an offline CLI session into Spaces.
-router.post("/:sessionId/share", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/share", guard({ who: ["user"], params: { sessionId: own }, body: { channelId: channel } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   const { sessionId } = req.params;
   try {
     const requesterId = getRequesterId(req);
@@ -687,6 +702,7 @@ router.post("/:sessionId/share", async (req: Request<{ sessionId: string }>, res
 // turn completes, unlike the run sessionId which lags behind a /messages fetch).
 router.post(
   "/by-message/:chatMessageId/rate",
+  guard({ who: ["user"] }),
   async (req: Request<{ chatMessageId: string }>, res: Response) => {
     try {
       const userId = getRequesterId(req);
@@ -718,7 +734,7 @@ router.post(
 );
 
 // POST /runs/:sessionId/rate — thumbs up/down + optional comment
-router.post("/:sessionId/rate", async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/rate", guard({ who: ["user"], params: { sessionId: own } }), async (req: Request<{ sessionId: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {

@@ -2,11 +2,13 @@
  * A run's callbacks to claw-auth itself, as function calls. A run's result or progress, a relayed
  * reply or a forwarded result can target one of claw-auth's own URLs (one it handed the runtime);
  * claw-auth never sends itself a request for it. Each call here makes the checks its route makes
- * (the run's token against the session the request names, requireResultToken), opens the body as
- * its route does, then calls the function the route calls. Route modules load on first use: they
- * import this one.
+ * (the run's token against the session the request names, requireResultToken), acts as that run
+ * as its route's gate does, opens the body as its route does, then calls the function the route
+ * calls. Route modules load on first use: they import this one.
  */
 import { createLogger } from "../logger.js";
+import { runAs } from "../acl/principal.js";
+import { runPrincipal } from "../acl/identity.js";
 import { checkResultCallbackToken, type SessionTokenPayload } from "./session-tokens.js";
 import { finishAnswer, revealProgressPost } from "./reveal-answer.js";
 import { isOwnUrl, type CallbackReply } from "./internal-service-auth.js";
@@ -32,8 +34,8 @@ export interface CallbackOutcome {
   after?: () => Promise<void>;
 }
 
-/** The run a call acts as: its session, user and agent. */
-type RunClaims = Pick<SessionTokenPayload, "sid" | "uid" | "aslug">;
+/** The run a call acts as: its session, user and agent (and its token's app, when it came with one). */
+type RunClaims = Pick<SessionTokenPayload, "sid" | "uid" | "aslug" | "appid">;
 
 type Body = Record<string, unknown>;
 
@@ -78,7 +80,15 @@ async function asRun(
     log.warn(`[result-token] rejecting result (session=${sessionId || "?"}): ${claims}`);
     return { status: 401, body: { success: false, error: `session token ${claims}` } };
   }
-  return settle(claims.sid, () => fn(claims, parsed));
+  // As the run, as requireResultToken enters it (acl/identity.ts runPrincipal).
+  const now = Math.floor(Date.now() / 1000);
+  let principal;
+  try {
+    principal = await runPrincipal({ v: 1, iat: now, exp: now, ...claims });
+  } catch (err) {
+    return { status: 503, body: { success: false, error: errMsg(err) } };
+  }
+  return runAs(principal, () => settle(claims.sid, () => fn(claims, parsed)));
 }
 
 async function settle(label: string, fn: () => Promise<CallbackOutcome>): Promise<CallbackOutcome> {
@@ -178,11 +188,14 @@ export function runStreamCallback(run: CallbackRun, streamId: string, body: unkn
   });
 }
 
-/** POST /internal/desk-canvas/callback/:canvasId: its route checks no run (the runtime's assertion only). */
-export function deskCanvasCallback(canvasId: string, body: unknown): Promise<CallbackOutcome> {
-  return settle(`canvas=${canvasId}`, async () => {
+/** POST /internal/desk-canvas/callback/:canvasId: only the run generating the canvas (acl/policies/runtime.ts canvasRun). */
+export function deskCanvasCallback(run: CallbackRun, canvasId: string, body: unknown): Promise<CallbackOutcome> {
+  return asRun(run, body, namedSession, async (claims, b) => {
+    const { prisma } = await import("../db.js");
+    const own = await prisma.agentRun.findUnique({ where: { sessionId: claims.sid }, select: { conversationId: true } });
+    if (own?.conversationId !== `desk-canvas-${canvasId}`) return { status: 404, body: { success: false, error: "Not found" } };
     const { handleDeskCanvasCallback } = await import("./desk-canvas-callback.js");
-    return { status: 200, body: await handleDeskCanvasCallback(canvasId, asJson(body)) };
+    return { status: 200, body: await handleDeskCanvasCallback(canvasId, b) };
   });
 }
 
@@ -214,7 +227,7 @@ const OWN_CALLBACKS: ReadonlyArray<[string, (run: CallbackRun, params: Params, q
   ["/internal/agent-chat/:slug/chat/:convId/callback", (run, p, q, body) => agentChatCallback(run, chatAt(p, q), body)],
   ["/internal/run-stream/:streamId/progress", (run, p, _q, body) => runStreamProgress(run, p["streamId"]!, body)],
   ["/internal/run-stream/:streamId/callback", (run, p, q, body) => runStreamCallback(run, p["streamId"]!, body, q.get("assistantMessageId") ?? undefined)],
-  ["/internal/desk-canvas/callback/:canvasId", (_run, p, _q, body) => deskCanvasCallback(p["canvasId"]!, body)],
+  ["/internal/desk-canvas/callback/:canvasId", (run, p, _q, body) => deskCanvasCallback(run, p["canvasId"]!, body)],
 ];
 
 const BASE = "/claw/api/v1";

@@ -20,7 +20,7 @@ vi.mock("../repositories/designSystemRepository.js", () => ({ DESIGN_SYSTEM_MAX_
 vi.mock("../repositories/index.js", () => ({
   DESIGN_SYSTEM_SOURCES: ["manual", "url", "screenshot", "repo", "file", "library"],
   chatMessageRepository: {
-    findByConversation: vi.fn(async (conversationId: string) =>
+    forConversation: vi.fn(async (conversationId: string) =>
       state.messages.filter((m) => m.conversationId === conversationId),
     ),
   },
@@ -83,6 +83,14 @@ vi.mock("../middleware/pin-user-id-param.js", () => ({
   getRequesterAliases: (req: Request) => [req.headers["x-user-id"]].filter(Boolean),
 }));
 
+// Conversation ownership is the conversation area's policy; here "has a turn in it".
+vi.mock("../acl/policies/conversation.js", () => ({
+  write: vi.fn(async (p: { ids: readonly string[] }, id: string) =>
+    state.messages.some((m) => m.conversationId === id && p.ids.includes(m.userId)),
+  ),
+  read: vi.fn(() => true),
+}));
+
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -101,6 +109,11 @@ async function requestJson(
 ): Promise<{ status: number; body: Record<string, any> }> {
   const { designSystemsRouter } = await import("./design-systems.js");
   const { HttpError } = await import("../lib/http.js");
+  const { runAs } = await import("../acl/principal.js");
+  // The auth gate's principal: the signed-in person in their session org (none when signed out).
+  const userId = options.userId === null ? null : options.userId ?? "user-a";
+  const orgId = options.orgId === null ? undefined : options.orgId ?? "org-1";
+  const principal = userId ? { kind: "user" as const, userId, ids: [userId], orgId } : null;
 
   return await new Promise((resolve, reject) => {
     let statusCode = 200;
@@ -123,7 +136,7 @@ async function requestJson(
       json(payload: Record<string, any>) { resolve({ status: statusCode, body: payload }); return this; },
     } as unknown as Response;
 
-    (designSystemsRouter as unknown as {
+    const handle = () => (designSystemsRouter as unknown as {
       handle: (req: Request, res: Response, next: (err?: unknown) => void) => void;
     }).handle(req, res, (err?: unknown) => {
       // The bare router has no errorMiddleware mounted; mirror what it would do.
@@ -134,6 +147,8 @@ async function requestJson(
       if (err) reject(err);
       else resolve({ status: 404, body: {} });
     });
+    if (principal) runAs(principal, handle);
+    else handle();
   });
 }
 
@@ -153,11 +168,11 @@ describe("design system route authorization", () => {
   });
 
   it("requires an authenticated user", async () => {
-    expect((await requestJson("GET", "/", { userId: null })).status).toBe(401);
+    expect((await requestJson("GET", "/", { userId: null })).status).toBe(403);
   });
 
-  it("requires org context", async () => {
-    expect((await requestJson("GET", "/", { orgId: null })).status).toBe(400);
+  it("refuses a person with no org", async () => {
+    expect((await requestJson("GET", "/", { orgId: null })).status).toBe(404);
   });
 
   it("lists only the caller's org", async () => {
@@ -196,7 +211,7 @@ describe("design system route authorization", () => {
 
   it("refuses an edit from another member of the same org", async () => {
     const got = await requestJson("PATCH", "/ds-1", { userId: "user-b", body: { name: "hijacked" } });
-    expect(got.status).toBe(403);
+    expect(got.status).toBe(404);
     expect(state.systems[0]?.["name"]).toBe("Acme");
   });
 
@@ -208,8 +223,9 @@ describe("design system route authorization", () => {
 
   it("refuses an admin of another org editing this org's system", async () => {
     state.orgAdmins.add("user-c|org-2");
-    const got = await requestJson("PATCH", "/ds-1", { userId: "user-c", body: { name: "Acme v4" } });
-    expect(got.status).toBe(403);
+    const got = await requestJson("PATCH", "/ds-1", { userId: "user-c", orgId: "org-2", body: { name: "Acme v4" } });
+    expect(got.status).toBe(404);
+    expect(state.systems[0]?.["name"]).toBe("Acme");
   });
 
   it("does not let an org admin reach into another org", async () => {
@@ -221,7 +237,7 @@ describe("design system route authorization", () => {
 
   it("refuses a delete from a non-creator and keeps the row", async () => {
     const got = await requestJson("DELETE", "/ds-1", { userId: "user-b" });
-    expect(got.status).toBe(403);
+    expect(got.status).toBe(404);
     expect(state.systems).toHaveLength(2);
   });
 
@@ -256,6 +272,13 @@ describe("design system route authorization", () => {
     });
     expect(got.status).toBe(404);
     expect(state.pins).toHaveLength(0);
+  });
+
+  it("hides one org's system from a person in another org", async () => {
+    for (const [method, url] of [["GET", "/ds-1"], ["PATCH", "/ds-1"], ["DELETE", "/ds-1"]] as const) {
+      expect((await requestJson(method, url, { userId: "user-c", orgId: "org-2", body: { name: "x" } })).status).toBe(404);
+    }
+    expect(state.systems.map((s) => s["name"])).toEqual(["Acme", "Rival"]);
   });
 
   it("unpins only for a participant", async () => {
