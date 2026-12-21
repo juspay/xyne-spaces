@@ -4769,11 +4769,16 @@ export const conversationParticipantTableRelationships = relationships(conversat
   })
 }));
 
-export const emailTableRelationships = relationships(emailTable, ({ one }) => ({
+export const emailTableRelationships = relationships(emailTable, ({ one, many }) => ({
   channel: one({
     sourceField: ["channelId"],
     destField: ["id"],
     destSchema: channelTable,
+  }),
+  tags: many({
+    sourceField: ["id"],
+    destField: ["sourceId"],
+    destSchema: tagTable,
   })
 }));
 
@@ -5241,6 +5246,11 @@ export const collectionItemTableRelationships = relationships(collectionItemTabl
     sourceField: ["collectionId"],
     destField: ["id"],
     destSchema: collectionTable,
+  }),
+  doclingFile: one({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: doclingAsyncFileTable,
   })
 }));
 
@@ -5560,11 +5570,24 @@ export const installedAppPermissionTableRelationships = relationships(installedA
   })
 }));
 
+export const tagTableRelationships = relationships(tagTable, ({ one }) => ({
+  email: one({
+    sourceField: ["sourceId"],
+    destField: ["id"],
+    destSchema: emailTable,
+  })
+}));
+
 export const doclingAsyncFileTableRelationships = relationships(doclingAsyncFileTable, ({ many }) => ({
   parts: many({
     sourceField: ["fileId"],
     destField: ["fileId"],
     destSchema: doclingAsyncPartTable,
+  }),
+  collectionItems: many({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: collectionItemTable,
   })
 }));
 
@@ -5920,6 +5943,7 @@ export const schema = createSchema(
       availableAppPermissionTableRelationships,
       appPermissionTableRelationships,
       installedAppPermissionTableRelationships,
+      tagTableRelationships,
       doclingAsyncFileTableRelationships,
       doclingAsyncPartTableRelationships,
       entityTableRelationships,

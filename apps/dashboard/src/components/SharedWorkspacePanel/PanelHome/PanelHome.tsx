@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { ArrowLeft, Folder, GitCompare, Globe, Link2, Monitor, Search, Shapes } from 'lucide-react';
 import { formatRelativeTime } from '../../../utils/dateUtils';
+import { hostOf } from '../../../utils/browserAddress';
 import { cn } from '../../../utils/classNames';
 import { Button } from '../../ui/Button';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
@@ -178,6 +179,55 @@ function ArtifactCard({
   );
 }
 
+function LinkFavicon({ src }: { src: string | null }): ReactElement {
+  const [broken, setBroken] = useState(false);
+  if (!src || broken) {
+    return <Globe className={MENU_ICON} aria-hidden='true' />;
+  }
+  return (
+    <img
+      src={src}
+      alt=''
+      draggable={false}
+      loading='lazy'
+      referrerPolicy='no-referrer'
+      onError={() => setBroken(true)}
+      className='size-4 shrink-0 rounded-[3px]'
+    />
+  );
+}
+
+function LinkRow({
+  artifact,
+  onOpen,
+}: {
+  artifact: ConversationArtifact;
+  onOpen: (artifactId: string) => void;
+}): ReactElement {
+  const host = hostOf(artifact.url ?? undefined);
+  return (
+    <li>
+      <button
+        type='button'
+        onClick={() => onOpen(artifact.id)}
+        title={artifact.url ?? artifact.title}
+        className={MENU_ROW}
+        data-track-category={TRACK}
+        data-track-name='HOME_OPEN_LINK'
+      >
+        <LinkFavicon src={artifact.favicon ?? null} />
+        <span className='min-w-0 flex-1 truncate text-sm text-foreground'>{artifact.title}</span>
+        <span className='max-w-[40%] shrink-0 truncate text-xs text-muted-foreground'>
+          {host || artifactKindLabel(artifact.kind)}
+        </span>
+        <span className='shrink-0 text-xs tabular-nums text-muted-foreground'>
+          {formatRelativeTime(new Date(artifact.createdAt))}
+        </span>
+      </button>
+    </li>
+  );
+}
+
 function EntryEmpty({ entry, scope }: { entry: HomeEntry; scope: PanelHomeScope }): ReactElement {
   const Icon = entryIcon(entry.id, scope);
   return (
@@ -282,6 +332,12 @@ function EntryView({
           </p>
         ) : entry.id === 'changes' ? (
           <ChangesList items={items} onOpenArtifact={onOpenArtifact} />
+        ) : entry.id === 'links' ? (
+          <ul aria-label={label} className='-mx-2 flex flex-col'>
+            {items.map(artifact => (
+              <LinkRow key={artifact.id} artifact={artifact} onOpen={onOpenArtifact} />
+            ))}
+          </ul>
         ) : (
           <div className={CARD_GRID}>
             {items.map(artifact => (

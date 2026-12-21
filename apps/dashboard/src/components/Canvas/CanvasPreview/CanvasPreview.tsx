@@ -41,7 +41,7 @@ const updatedLabel = (canvas: Canvas): string | null => {
 
 const CanvasCardHeader: React.FC<{ title: string; detail: string }> = ({ title, detail }) => (
   <div className='flex min-w-0 items-center gap-2.5 py-2.5 pl-3 pr-16'>
-    <div className='flex size-9 shrink-0 items-center justify-center rounded-lg bg-blue-600'>
+    <div className='flex size-9 shrink-0 items-center justify-center rounded-lg bg-status-success'>
       <FileText size={18} className='text-white' />
     </div>
     <div className='min-w-0'>
