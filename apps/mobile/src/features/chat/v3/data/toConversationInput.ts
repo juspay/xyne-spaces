@@ -56,7 +56,8 @@ const num = (record: Record<string, unknown>, key: string): number => {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 };
 
-const asName = (msgType: unknown): MessageTypeName => {
+/** A message's type as the rows read it: a user's, a bot's, a system line, or forwarded. */
+export const messageTypeNameOf = (msgType: unknown): MessageTypeName => {
   if (msgType === MessageType.BOT || msgType === 'BOT') {
     return 'BOT';
   }
@@ -213,7 +214,7 @@ export const toConversationInput = (
     senderId: summary.senderId || str(record, 'createdBy') || '',
     senderDisplayName: '',
     senderAvatarUri: null,
-    messageType: asName(summary.msgType),
+    messageType: messageTypeNameOf(summary.msgType),
     html,
     storedHtml: rawHtml,
     markdown: '',

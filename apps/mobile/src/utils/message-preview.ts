@@ -1,6 +1,5 @@
 import {
   MessageType,
-  parseInitialMessageMd,
   isForwardedMessageXml,
   parseForwardedMessageXml,
   type InitialMessageSummary,
@@ -9,6 +8,7 @@ import type { Conversation } from '@xyne/shared/machines';
 import type { DmConversation } from '@/src/hooks/useDmsPaginatedMessagesV2';
 import type { LastMessagePreview } from '@/src/types/dm-list-item';
 import { stripHtmlTags } from '@/src/utils/htmlText';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 type ConversationWithAttachments = DmConversation & {
   initialMessageAttachments?: Conversation['initialMessageAttachments'];
@@ -24,7 +24,7 @@ function getInitialMessageFromConversation(
   conversation: { initial_message_md?: string | null },
   userId?: string,
 ) {
-  const summary = parseInitialMessageMd(conversation.initial_message_md);
+  const summary = parseInitialMessageMdCached(conversation.initial_message_md);
   if (!summary) return null;
   if (userId && summary.visibleTo && summary.visibleTo !== userId) return null;
   return summary;
@@ -62,8 +62,10 @@ export function buildLastMessagePreviewFromSummary(
     return { variant: 'text', text };
   }
 
-  const raw = summary.content?.trim() || 'Message';
-  const plain = stripHtml(raw);
+  // Attachment-only messages can contain empty rich-text markup, such as <p></p>.
+  // Choose the fallback after stripping HTML so the sender prefix is never left alone.
+  const plain = stripHtml(summary.content ?? '');
+  const text = plain || (summary.hasAttachment ? 'Sent an attachment' : 'Message');
 
   const prefix =
     summary.senderId === currentUserId
@@ -74,7 +76,7 @@ export function buildLastMessagePreviewFromSummary(
 
   return {
     variant: 'text',
-    text: `${prefix}${plain}`,
+    text: `${prefix}${text}`,
   };
 }
 

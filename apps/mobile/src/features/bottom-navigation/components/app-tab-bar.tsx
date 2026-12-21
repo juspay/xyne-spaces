@@ -10,13 +10,12 @@ import {
 import { StyleSheet, View } from 'react-native';
 import { Tabs, useRouter, type Href } from 'expo-router';
 import { ChevronsIcon } from '../icons';
-import { searchField$, writeSearchQuery } from '@/src/features/global-search/search-field-bridge';
 
 import { SPACES_INITIAL_TAB } from '@/src/navigation/routes';
 
-import { entryHref, tabEntries, tabEntryForRoute } from '../model/catalog';
+import { entryHref, tabEntries, tabEntryForRoute, tabRouteOf } from '../model/catalog';
+import { useFlagSnapshot } from '@/src/flags';
 import { shouldLeaveHiddenTab } from '../model/hidden-tab-redirect';
-import type { SearchFieldBinding } from './search-field';
 import { tabLayout$ } from '../state/layout-store';
 import { MIN_VISIBLE_TABS } from '../model/layout';
 import { useTabBadgeCounts } from '../hooks/use-badge-counts';
@@ -36,11 +35,11 @@ export enum TabScreens {
   Dms = 'dms',
   Calls = 'calls',
   Activity = 'activity',
-  Search = 'search',
   Threads = 'threads',
   MorningBrief = 'morning-brief',
   Bookmarks = 'bookmarks',
   DraftsSent = 'drafts-sent',
+  Recordings = 'recordings',
   XyneDesks = 'xyne-desks',
 }
 
@@ -64,22 +63,12 @@ export function AppTabBar({
   const router = useRouter();
   const currentRoute = state.routes[state.index];
   const routeName = currentRoute?.name ?? '';
-  const isSearchRoute = routeName === TabScreens.Search;
 
   // The pill's gestures are memoised against their callbacks. Reading the route
   // through a ref keeps this identity stable, so a re-render mid-touch cannot
   // rebuild them and drop the `onFinalize` that releases the press state.
   const routeNameRef = useRef(routeName);
   routeNameRef.current = routeName;
-
-  // Where closing search returns to, and which category it opens on. Search is
-  // a destination like any other tab, so without this the close button would
-  // have to guess, and `backBehavior: 'firstRoute'` would land on DMs whatever
-  // the user was actually looking at.
-  const lastNonSearchRouteRef = useRef<string>(TabScreens.Dms);
-  if (routeName !== '' && !isSearchRoute) {
-    lastNonSearchRouteRef.current = routeName;
-  }
 
   /**
    * Everything the bar shows comes from here: the pills are the first three
@@ -99,6 +88,12 @@ export function AppTabBar({
   const visible = useValue(tabLayout$.visible);
   const menuItems = useMemo(() => tabEntries(visible), [visible]);
   const pillEntries = useMemo(() => menuItems.slice(0, MIN_VISIBLE_TABS), [menuItems]);
+  // A destination can be a tab screen only while its flag is on.
+  const flags = useFlagSnapshot();
+  const pillRoutes = useMemo(
+    () => pillEntries.map(entry => tabRouteOf(entry, flags)),
+    [flags, pillEntries],
+  );
 
   const icons = useMemo(
     () => [...pillEntries.map(entry => entry.icon), MENU_TRIGGER_ICON],
@@ -109,10 +104,7 @@ export function AppTabBar({
    * Memoised because it reaches a worklet: a new array each render would
    * rebuild `commitTab`, and with it the pill's gestures, mid-touch.
    */
-  const pillSwitchesTab = useMemo(
-    () => pillEntries.map(entry => entry.routeName !== undefined),
-    [pillEntries],
-  );
+  const pillSwitchesTab = useMemo(() => pillRoutes.map(route => route !== undefined), [pillRoutes]);
 
   const labels = useMemo(
     () => [...pillEntries.map(entry => entry.label), 'More destinations'],
@@ -121,17 +113,12 @@ export function AppTabBar({
 
   /**
    * Mounted ahead of the first tap so a switch costs a visibility flip rather
-   * than a mount. Search joins the pills because the field that drives it lives
-   * in the bar, and a mount between a keystroke and its results would be the
-   * one stall the user cannot miss. The menu destinations stay lazy — they are
-   * reached rarely and would cost startup memory for nothing.
+   * than a mount. The menu destinations stay lazy — they are reached rarely and
+   * would cost startup memory for nothing.
    */
   const preloadedRoutes = useMemo(
-    () => [
-      ...pillEntries.flatMap(entry => (entry.routeName ? [entry.routeName as string] : [])),
-      TabScreens.Search as string,
-    ],
-    [pillEntries],
+    () => pillRoutes.flatMap(route => (route ? [route as string] : [])),
+    [pillRoutes],
   );
   usePreloadTabs(navigation, preloadedRoutes);
 
@@ -155,7 +142,7 @@ export function AppTabBar({
     return labels;
   }, [counts, menuItems]);
 
-  const activeEntry = tabEntryForRoute(routeName);
+  const activeEntry = tabEntryForRoute(routeName, flags);
   const pillIndex = activeEntry ? pillEntries.findIndex(entry => entry.id === activeEntry.id) : -1;
 
   const handleMenuSelect = useCallback(
@@ -169,23 +156,24 @@ export function AppTabBar({
     (index: number) => {
       const entry = pillEntries[index];
       if (!entry) return;
+      const route = pillRoutes[index];
 
       // Not every destination is a tab screen — Canvas, Recordings and Report
       // issue live in the stack — and any of them can be dragged into a pill.
       // Those get pushed; only a real tab route can be switched to.
-      if (!entry.routeName) {
+      if (!route) {
         const href = entryHref(entry);
         if (href !== null) router.push(href);
         return;
       }
 
-      if (routeNameRef.current === entry.routeName) return;
+      if (routeNameRef.current === route) return;
       // T0 of the switch. `useReportTabReady` on the destination closes it, and
       // without this the pair never opens and nothing is logged.
-      beginTabTransition(routeNameRef.current, entry.routeName);
-      navigation.navigate(entry.routeName);
+      beginTabTransition(routeNameRef.current, route);
+      navigation.navigate(route);
     },
-    [navigation, pillEntries, router],
+    [navigation, pillEntries, pillRoutes, router],
   );
 
   /**
@@ -212,8 +200,6 @@ export function AppTabBar({
     const previousVisible = previousVisibleRef.current;
     previousVisibleRef.current = visible;
 
-    if (isSearchRoute) return;
-
     const shouldLeave = shouldLeaveHiddenTab({
       activeId: activeEntry?.id ?? '',
       routeName,
@@ -223,41 +209,14 @@ export function AppTabBar({
     });
     if (!shouldLeave) return;
 
-    const fallback = pillEntries[0]?.routeName;
+    const fallback = pillRoutes[0];
     if (fallback) navigation.navigate(fallback);
-  }, [activeEntry?.id, isSearchRoute, navigation, pillEntries, routeName, visible]);
+  }, [activeEntry?.id, navigation, pillRoutes, routeName, visible]);
 
-  const handleSearchOpen = useCallback(() => {
-    // Part 1b seeds `globalSearchStore` here with the category the current tab
-    // implies, and begins the search critical window, before navigating.
-    navigation.navigate(TabScreens.Search);
-  }, [navigation]);
-
-  /**
-   * Binds the bar's field to the search screen's query.
-   *
-   * Only while that screen is actually hosting — otherwise the pill would morph
-   * into a field with nothing behind it, which is what made it look like an
-   * input and behave like a button.
-   */
-  const searchHosted = useValue(searchField$.hosted);
-  const searchQuery = useValue(searchField$.query);
-  const searchPlaceholder = useValue(searchField$.placeholder);
-  const searchBinding = useMemo<SearchFieldBinding | undefined>(
-    () =>
-      searchHosted
-        ? {
-            value: searchQuery,
-            placeholder: searchPlaceholder,
-            onChangeText: writeSearchQuery,
-          }
-        : undefined,
-    [searchHosted, searchPlaceholder, searchQuery],
-  );
-
-  const handleSearchClose = useCallback(() => {
-    navigation.navigate(lastNonSearchRouteRef.current);
-  }, [navigation]);
+  /** Xyne AI is a pushed screen, as from the classic header's Ask AI button. */
+  const handleAskAi = useCallback(() => {
+    router.push('/xyne-ai');
+  }, [router]);
 
   return (
     <View pointerEvents='box-none' style={StyleSheet.absoluteFill}>
@@ -271,12 +230,9 @@ export function AppTabBar({
         menuBadgeLabels={menuBadgeLabels}
         menuDestinationIcon={pillIndex === -1 ? (activeEntry?.icon ?? null) : null}
         activeMenuId={activeEntry?.id ?? null}
-        isSearchRoute={isSearchRoute}
-        searchBinding={searchBinding}
         onTabChange={handleTabChange}
         onMenuSelect={handleMenuSelect}
-        onSearchOpen={handleSearchOpen}
-        onSearchClose={handleSearchClose}
+        onAskAi={handleAskAi}
         onCustomize={onCustomize}
       />
     </View>

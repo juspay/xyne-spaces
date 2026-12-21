@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { InteractionManager } from 'react-native';
-import type { EnrichedTextInputInstance } from 'react-native-enriched';
+import type { EnrichedTextInputInstance } from 'react-native-enriched-html';
 
 import type { EmojiPickerSelection } from '@/src/components/emoji-picker';
 import { getMtlsEmojiUri } from '@/src/hooks/useMtlsEmoji';

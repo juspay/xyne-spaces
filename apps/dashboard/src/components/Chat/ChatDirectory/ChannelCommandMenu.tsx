@@ -10,6 +10,7 @@ import {
   X,
   ChevronDown,
   Maximize2,
+  Loader2,
   AudioLines,
 } from 'lucide-react';
 import {
@@ -102,10 +103,11 @@ import { useUserGroups } from '../../../hooks/useUserGroup';
 import { makeMentionHighlightsBuilder } from '../../../search/mentionHighlights';
 import {
   expectFullPageReady,
-  fadeOutFullPage,
-  growToFullPage,
+  holdForFullPage,
+  openFullPage,
   focusFullPageSearch,
   isFullPageSearchPath,
+  isPaletteHeldUnseen,
   prefersReducedMotion,
   playPendingCollapse,
   revealCollapseOrigin,
@@ -648,10 +650,13 @@ interface ShortcutRequest {
 
 // The longest a palette opening on a carried search keeps its list hidden waiting for it.
 const CARRIED_SEARCH_HOLD_MS = 400;
-// How long a grown palette waits for the results route before closing anyway.
+// How long the palette waits for the results route before closing anyway.
 const HAND_OFF_TIMEOUT_MS = 3000;
-// How long, once the route is there, it waits for the page's search to settle.
-const FULL_PAGE_READY_TIMEOUT_MS = 3000;
+// How long, once the route is there, it waits for the page's search to settle: past this the page
+// opens on its own loading state, so the click never feels lost.
+const FULL_PAGE_READY_TIMEOUT_MS = 500;
+// How long an expand waits before its icon turns into a spinner: most are ready before it.
+const EXPAND_SPINNER_DELAY_MS = 200;
 
 const ChannelCommandMenuContent = ({
   channels,
@@ -764,9 +769,12 @@ const ChannelCommandMenuContent = ({
     if (open) navigatingToResultsRef.current = false;
   }, [open]);
 
-  // True while the palette grows into full page, before it hands off to the results route.
-  // The palette is inert for those 380ms: no keys, no dismiss, no clicks.
+  // True from an expand's click until full page has opened out of the palette and it closes. The
+  // palette is inert meanwhile: no keys, no dismiss, no clicks.
   const [growingToFullPage, setGrowingToFullPage] = useState(false);
+  // An expand still waiting for the results page after EXPAND_SPINNER_DELAY_MS.
+  const [expandIsSlow, setExpandIsSlow] = useState(false);
+  const ExpandIcon = expandIsSlow ? Loader2 : Maximize2;
   const policyOptions = useCmdkPolicyOptions();
 
   // The return banner offered for this open: dismissing hides it until the palette closes, and a
@@ -817,23 +825,23 @@ const ChannelCommandMenuContent = ({
     else if (!deferHistory) revealCollapseOrigin();
   }, [fullPageSearch, deferHistory, open]);
 
-  // Closes the grown palette once the results page is on screen beneath it.
+  // Opens full page out of the palette, then closes the palette, once the page is ready behind it.
   const pendingHandOffRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     const leave = pendingHandOffRef.current;
     if (!leave || !isFullPageSearchPath(location.pathname)) return;
     pendingHandOffRef.current = null;
     const root = commandRef.current;
-    // With reduced motion nothing grew to cover the page: the palette goes as soon as it is there.
+    // With reduced motion nothing is held back: the palette goes as soon as the page is there.
     if (prefersReducedMotion()) {
       leave();
       return;
     }
-    // Lift only once the results page's search has settled — its first paint is a placeholder
-    // list — then let that paint land and fade the palette off it.
+    // Only once the results page's search has settled — its first paint is a placeholder list —
+    // and that paint has landed.
     void whenFullPageReady(FULL_PAGE_READY_TIMEOUT_MS).then(() =>
       requestAnimationFrame(() => {
-        if (root) void fadeOutFullPage(root).then(leave);
+        if (root) void openFullPage(root).then(leave);
         else leave();
       }),
     );
@@ -1035,10 +1043,10 @@ const ChannelCommandMenuContent = ({
     ticketView,
   });
 
-  // A collapse from full page keeps this palette under its landing card until it shows the search
-  // it carries — the query seeded into the editor and its searches settled — so it is never seen
-  // empty, or with the unfiltered lists it shows while matching, and filled in after. The card
-  // waits at most a moment for that (see markCollapseContentReady).
+  // A collapse from full page keeps this palette unseen, full page still up, until it shows the
+  // search it carries — the query seeded into the editor and its searches settled — so it is never
+  // seen empty, or with the unfiltered lists it shows while matching, and filled in after. It waits
+  // at most a moment for that (see markCollapseContentReady).
   const carriedText = effectiveInitialQuery?.text.trim() ?? '';
   const carriedSearchShown =
     (!effectiveInitialQuery ||
@@ -1047,10 +1055,6 @@ const ChannelCommandMenuContent = ({
     !isSearchPending &&
     !isLoading &&
     !isLocalSearchPending;
-  useEffect(() => {
-    if (open && fullPageSearch && carriedSearchShown) markCollapseContentReady();
-  }, [open, fullPageSearch, carriedSearchShown]);
-
   // Any open on a carried search (a quick return, a Back onto the palette) keeps its list out of
   // sight the same way until it shows that search, so the resting lists and the unfiltered matches
   // never flash first. Released once per open, so typing afterwards never hides it.
@@ -1069,6 +1073,11 @@ const ChannelCommandMenuContent = ({
     return (): void => clearTimeout(timer);
   }, [open]);
   const holdingCarriedList = open && carriesSearch && !carriedListReleased;
+  useEffect(() => {
+    if (open && fullPageSearch && carriedSearchShown && !holdingCarriedList) {
+      markCollapseContentReady();
+    }
+  }, [open, fullPageSearch, carriedSearchShown, holdingCarriedList]);
 
   // Bots, apps and agents post BOT-type messages, which search hides unless the Bot toggle is
   // on — so a `from:` one of them would find nothing. Adding one turns the toggle on; it stays
@@ -1538,6 +1547,8 @@ const ChannelCommandMenuContent = ({
       // Opened by collapsing full page: start at full page and shrink into place. Played here,
       // when the root attaches, because Radix mounts the dialog content a render after `open`.
       if (fullPageSearch && !inline && !contextSelectionMode) {
+        // The palette waits for this page when it expands: have its code in by then.
+        import('../SearchResults/SearchResults').catch(() => undefined);
         playPendingCollapse(node, deferHistoryRef.current);
       }
       syncEnterIntent();
@@ -1751,6 +1762,7 @@ const ChannelCommandMenuContent = ({
     const leave = (): void => {
       growingToFullPageRef.current = false;
       setGrowingToFullPage(false);
+      setExpandIsSlow(false);
       onOpenChange(false);
       announceFullPageOpened();
       // The page's box takes focus once the palette has gone, but stops waiting after a while: a
@@ -1771,20 +1783,23 @@ const ChannelCommandMenuContent = ({
       void navigate(resultsUrl);
       return;
     }
-    // Grow, navigate, lift only once the results route has rendered (the effect on the location).
+    // The palette holds still while the page gets ready behind it, then full page opens out of it
+    // (the effect on the location).
     growingToFullPageRef.current = true;
     setGrowingToFullPage(true);
-    void growToFullPage(root).then(() => {
-      pendingHandOffRef.current = leave;
-      expectFullPageReady();
-      void navigate(resultsUrl);
-      // A navigation that never lands must not strand the user under a blank palette.
-      setTimeout(() => {
-        if (pendingHandOffRef.current !== leave) return;
-        pendingHandOffRef.current = null;
-        leave();
-      }, HAND_OFF_TIMEOUT_MS);
-    });
+    setTimeout(() => {
+      if (growingToFullPageRef.current) setExpandIsSlow(true);
+    }, EXPAND_SPINNER_DELAY_MS);
+    holdForFullPage(root);
+    pendingHandOffRef.current = leave;
+    expectFullPageReady();
+    void navigate(resultsUrl);
+    // A navigation that never lands must not strand the user in a palette that no longer responds.
+    setTimeout(() => {
+      if (pendingHandOffRef.current !== leave) return;
+      pendingHandOffRef.current = null;
+      leave();
+    }, HAND_OFF_TIMEOUT_MS);
   };
 
   // A section's "See N more": full page on that section's tab, grown into like the expand row.
@@ -4269,6 +4284,13 @@ const ChannelCommandMenuContent = ({
       return;
     }
 
+    // Collapsing from full page, not on screen yet: Enter would open a row nobody can see.
+    if (e.key === 'Enter' && isPaletteHeldUnseen()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
     // A picked target renders its own UI (composer or confirm modal) — let it own all
     // keys (typing, Enter to send/confirm, its own @/# mention pickers).
     if (commandTarget) return;
@@ -4676,7 +4698,10 @@ const ChannelCommandMenuContent = ({
           data-track-category='SEARCH'
           data-track-name='SHOW_RESULTS_FOR'
         >
-          <Maximize2 size={14} className='text-muted-foreground shrink-0' />
+          <ExpandIcon
+            size={14}
+            className={cn('text-muted-foreground shrink-0', expandIsSlow && 'animate-spin')}
+          />
           <span className='flex items-center flex-wrap gap-1'>
             <span className='text-sm'>Expand to full-page search:</span>
             <QueryFilterChips
@@ -4909,7 +4934,7 @@ const ChannelCommandMenuContent = ({
                   data-track-category='SEARCH'
                   data-track-name='EXPAND_TO_FULL_PAGE'
                 >
-                  <Maximize2 size={16} />
+                  <ExpandIcon size={16} className={cn(expandIsSlow && 'animate-spin')} />
                 </button>
                 <div className='pointer-events-none absolute top-full right-0 mt-1.5 px-2 py-1 rounded text-xs bg-foreground text-background whitespace-nowrap opacity-0 group-hover/expandtip:opacity-100 transition-opacity z-10001'>
                   Expand to full page
@@ -5165,8 +5190,9 @@ const ChannelCommandMenuContent = ({
               // rests when the palette opens, and its first click must land even before
               // any mousemove clears suppressHover. Result rows keep the guard.
               suppressHover && '[&_[cmdk-item]:not([data-show-results-item])]:pointer-events-none',
-              // Opening on a carried search: hidden until it shows it, then faded in.
-              'transition-opacity duration-150',
+              // Opening on a carried search: hidden until it shows it, then faded in. Not for a
+              // collapse, which keeps the whole palette unseen until then.
+              !deferHistory && 'transition-opacity duration-150',
               holdingCarriedList && 'opacity-0',
             )}
             ref={el => {
@@ -6203,8 +6229,9 @@ const ChannelCommandMenuContent = ({
             // whole palette. It's a container, never a navigation position.
             className='focus:outline-hidden focus-visible:outline-hidden'
             onInteractOutside={event => {
-              // Growing into full page: the hand-off closes the palette itself.
-              if (growingToFullPageRef.current) {
+              // Growing into full page: the hand-off closes the palette itself. Collapsing from it,
+              // not on screen yet: a click is still for full page (a double click on collapse).
+              if (growingToFullPageRef.current || isPaletteHeldUnseen()) {
                 event.preventDefault();
                 return;
               }
@@ -6280,8 +6307,8 @@ const ChannelCommandMenuContent = ({
                 // changes the list height, never the total. Mobile keeps h-[100dvh]/h-screen.
                 //
                 // The feedback view is shorter, so the height shrinks to fit it while open.
-                // The full-page collapse lands on the 549px box and this shadow before the palette
-                // exists to measure (cmdkFullPage's modalBox and MODAL_SHADOW): restyle them
+                // Full page opens out of the 549px box and this shadow, with no palette to measure when
+                // it is the default (cmdkFullPage's modalBox and MODAL_SHADOW): restyle them
                 // together.
                 feedbackOpen ? 'md:h-auto' : 'md:h-[549px]',
                 'md:w-full md:overflow-hidden bg-card md:rounded-2xl shadow-[0px_7px_15px_0px_#0000000D,0px_28px_28px_0px_#00000017,0px_62px_37px_0px_#0000000D,0px_111px_44px_0px_#00000003,0px_173px_48px_0px_#00000000] border border-border',

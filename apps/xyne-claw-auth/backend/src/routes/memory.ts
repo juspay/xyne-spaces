@@ -96,10 +96,9 @@ async function assertMemoryUserAccess(
   targetUserId: string,
 ): Promise<boolean> {
   const requesterId = getRequesterId(req);
-  // The runtime (or claw-auth) with no user on the request (no run token) reads
-  // a user's memory to build a run; with a run token it is held to that user.
-  const service = callerService(req);
-  if (service && !requesterId && (service === "xyne-claw" || service === "xyne-claw-auth")) return true;
+  // The runtime with no user on the request (no run token) reads a user's
+  // memory to build a run; with a run token it is held to that user.
+  if (!requesterId && callerService(req) === "xyne-claw") return true;
   // targetUserId arrives as the raw Spaces id from the browser; match it against
   // the caller's alias set (canonical x-user-id OR raw x-spaces-user-id).
   // No admin reads another person's memory files.
@@ -2766,6 +2765,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (re
           const subsystem = await classifySessionSubsystemForBank(memory, bankId, {
             sessionId,
             agentSlug,
+            uploadedBy: userId,
             agentName: agent.name,
             task: parsed.meta.task ?? `Uploaded session: ${filename}`,
             transcript: parsed.transcript,

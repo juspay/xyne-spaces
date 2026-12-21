@@ -237,7 +237,7 @@ import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
-import { clawAuthHeaders, withRunSessionToken } from "../run-credentials.js";
+import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
 
 const clog = createLogger("run");
@@ -525,36 +525,6 @@ CRITICAL — mention the RIGHT person, never a guessed one:
 - Do NOT append a raw user ID or random token to a name (e.g. \`@Tushar n9mvl...\`) — appending an ID you don't actually know produces a broken, wrong-person tag.
 - Tag a thread participant by their display name: \`@Display Name\` (as it appears in the conversation). To tag someone who is NOT in this thread (e.g. to notify them for FYI, or to ask them to raise/own a ticket), use their FULL EMAIL: \`@john.doe@gmail.com\` — an email resolves to exactly one person, so it is safe even for a non-participant and the system turns it into a real, notifying mention. "They are not a participant" is NOT a reason to refuse if you know their email.
 - Only refer to someone by plain name with NO @ when you have NEITHER a participant display name NOR a known email — i.e. you genuinely cannot identify the exact person. Never invent or guess an email; if you're unsure of the exact address, ask the user for it rather than guessing.`;
-
-/**
- * Best-effort decode of the claw-auth session token payload (`payloadB64.sig`).
- * We do NOT hold the signing key, so this is a consistency check only — the
- * cryptographic verification happens on claw-auth for every call that presents
- * the token (MCP, OAuth token retrieval). Rejecting uid/sid mismatches here
- * gives callers a fast 400 instead of a half-run that fails on the first
- * authenticated outbound call.
- */
-function decodeSessionTokenPayload(
-  raw: string,
-): { sid?: string; uid?: string; aslug?: string } | null {
-  const dot = raw.indexOf(".");
-  if (dot <= 0) return null;
-  const payloadB64 = raw.slice(0, dot).replace(/-/g, "+").replace(/_/g, "/");
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(payloadB64, "base64").toString("utf8"),
-    ) as Record<string, unknown>;
-    return {
-      ...(typeof parsed["sid"] === "string" ? { sid: parsed["sid"] } : {}),
-      ...(typeof parsed["uid"] === "string" ? { uid: parsed["uid"] } : {}),
-      ...(typeof parsed["aslug"] === "string"
-        ? { aslug: parsed["aslug"] }
-        : {}),
-    };
-  } catch {
-    return null;
-  }
-}
 
 function toWorkspaceContextPath(input: string): string {
   const rawSegments = input.split(/[/\\]+/);
@@ -1356,8 +1326,8 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
   return true;
 });
 
-// POST /clone-session — branch a persistent session to a new conversationId
-// using PI's native createBranchedSession. Used by claw-auth to set up a
+// POST /clone-session — branch a persistent session's sealed transcript to a new
+// conversationId (session-store.ts branchSession). Used by claw-auth to set up a
 // branched session BEFORE /run dispatches so the regenerate / edit-user turn
 // runs on a sibling subtree rather than appending to the original history.
 //
@@ -2399,8 +2369,11 @@ async function processBoundTask(
       });
     };
 
-    const buildNestedRunner = (): NestedAgentRunner => async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
-      const calleeSessionToken = spec.sessionToken ?? sessionToken;
+    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's.
+    const buildNestedRunner = (): NestedAgentRunner => (args) =>
+      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => runNested(args));
+    const runNested: NestedAgentRunner = async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
+      const calleeSessionToken = currentRunSessionToken() ?? sessionToken;
       const label = spec.progressLabels?.[0] ?? `Delegating to ${spec.name}...`;
       onProgress?.(label);
       const calleeConfig = spec.agentConfig ?? {};

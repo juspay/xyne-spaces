@@ -58,10 +58,9 @@ async function assertSkillReadable(
 ): Promise<void> {
   if (skill.scope === "global") return;
   const requesterId = getRequesterId(req);
-  // The runtime (or claw-auth) with no user on the request loads skills for a
-  // run; with a run token it is held to that user like anyone else.
-  const service = callerService(req);
-  if (service && !requesterId && (service === "xyne-claw" || service === "xyne-claw-auth")) return;
+  // The runtime with no user on the request loads skills for a run; with a
+  // run token it is held to that user like anyone else.
+  if (!requesterId && callerService(req) === "xyne-claw") return;
   if (requesterId && skill.ownerUserId === requesterId) return;
   if (requesterId && (await isAgentAdmin(requesterId, skill.orgId))) return;
   log.warn(`[skills] private-skill read blocked slug=${skill.slug} owner=${skill.ownerUserId ?? "none"} viewer=${requesterId ?? "none"}`);

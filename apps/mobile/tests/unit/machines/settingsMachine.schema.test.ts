@@ -11,7 +11,7 @@ import {
 describe('SettingsSchema defaults', () => {
   it('fills every section with its documented default', () => {
     assert.deepEqual(DEFAULTS, {
-      appearance: { reduceMotion: false, haptics: true },
+      appearance: { reduceMotion: false, haptics: true, blur: true, liquidGlass: false },
       chatTheme: { bubbleColorVar: '--color-chat-message-bubble-1' },
       notifications: { sound: true, soundId: 'string', preview: 'always' },
       developers: {

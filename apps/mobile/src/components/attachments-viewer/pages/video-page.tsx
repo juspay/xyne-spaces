@@ -8,6 +8,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { useMtlsVideoStream } from '@/src/hooks/useMtlsVideoStream';
+import { useVideoPlaybackTelemetry } from '@/src/hooks/useVideoPlaybackTelemetry';
+import { stripVideoErrorCodeTags } from '@/src/observability/logging/media/videoPlayback';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
 import { safePlay } from '@/src/utils/safeVideoPlayer';
 
@@ -28,6 +30,17 @@ const VideoPage = ({ attachment, isActive = true }: VideoPageProps): ReactElemen
     isLoading: isStreamLoading,
     error: streamError,
   } = useMtlsVideoStream(attachment.id, { enabled: isActive });
+  const { reportSourceLoad, reportReady, reportFailure } = useVideoPlaybackTelemetry({
+    surface: 'attachments_viewer',
+    subject: {
+      attachmentId: attachment.id,
+      mimetype: attachment.mimetype,
+      originalFilename: attachment.originalFilename,
+      sizeBytes: attachment.size,
+    },
+    sourceKey: attachment.id,
+    active: isActive,
+  });
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
@@ -72,15 +85,27 @@ const VideoPage = ({ attachment, isActive = true }: VideoPageProps): ReactElemen
     setLoadError(null);
   }, [streamUrl, attachment.id]);
 
+  useEffect(() => {
+    if (streamError) {
+      reportFailure('stream_url', streamError);
+    }
+  }, [reportFailure, streamError]);
+
+  useEventListener(player, 'sourceLoad', payload => {
+    reportSourceLoad(payload.availableVideoTracks);
+  });
+
   useEventListener(player, 'statusChange', payload => {
     if (payload.status === 'readyToPlay') {
       setHasLoaded(true);
+      reportReady(Math.round(playerRef.current.duration * 1000));
       if (isActiveRef.current) {
         safePlay(playerRef.current);
       }
     }
     if (payload.status === 'error') {
       setLoadError(payload.error?.message ?? 'Failed to load video');
+      reportFailure('player_status', payload.error ?? 'Failed to load video');
     }
   });
 
@@ -199,7 +224,8 @@ const VideoPage = ({ attachment, isActive = true }: VideoPageProps): ReactElemen
     isStreamLoading || (Boolean(streamUrl) && !hasLoaded && playerStatus !== 'error');
   const showThumbnailOverlay = isActive && isInitialLoading && !streamError && !playerErrorMessage;
   const showSpinner = isActive && isInitialLoading && !streamError;
-  const errorMessage = streamError?.message ?? loadError ?? playerErrorMessage ?? null;
+  const rawErrorMessage = streamError?.message ?? loadError ?? playerErrorMessage ?? null;
+  const errorMessage = rawErrorMessage ? stripVideoErrorCodeTags(rawErrorMessage) : null;
 
   if (!isActive) {
     return (

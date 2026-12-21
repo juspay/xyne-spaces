@@ -1,4 +1,5 @@
 import { EgressClient, EgressStatus, SegmentedFileOutput, SegmentedFileProtocol, GCPUpload, S3Upload, EgressInfo } from 'livekit-server-sdk';
+import { createLiveKitClient } from '@/services/livekitGateway';
 import { type CallRecording } from '@prisma/client';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -103,11 +104,7 @@ class CallRecordingService {
   }
 
   constructor() {
-    this.egressClient = new EgressClient(
-      config.livekit.url,
-      config.livekit.apiKey,
-      config.livekit.apiSecret,
-    );
+    this.egressClient = createLiveKitClient(EgressClient);
   }
 
   getRetentionDays(): number {

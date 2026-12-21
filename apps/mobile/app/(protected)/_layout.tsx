@@ -1,5 +1,4 @@
 import React, { ReactElement, Suspense, useEffect, useMemo } from 'react';
-import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, usePathname, useSegments } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
@@ -30,11 +29,19 @@ import { ProtectedStartupScreen } from '@/src/components/startup/ProtectedStartu
 import { isWorkspaceSwitchInProgress } from '@/src/services/workspaceSessionReset';
 import { useIncomingShareTarget } from '@/src/features/share-target';
 import { UpdatePromptGate } from '@/src/features/app-update';
-import { RevokedBetaFlagsGate } from '@/src/features/beta-flags';
+import { BetaFeaturesBanner } from '@/src/features/beta-flags';
 import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 import { ensureQueryCacheStorageReady } from '@/src/machines/queryCacheMachine';
 import { GuideReturnBar } from '@/src/features/user-guide/components/guide-return-bar';
 import { isFlagOn, useFlagGeneration } from '@/src/flags';
+// Direct paths rather than the conversation barrel, so the shell imports only
+// what it uses.
+import { ThreadShellBoundary } from '@/src/features/conversation/components/thread-shell-boundary';
+import {
+  RecordingBanner,
+  useRecordingBarVisible,
+} from '@/src/features/recordings/components/recording-banner';
+import { useConversationUi } from '@/src/features/conversation/flag';
 
 const DASHBOARD_WEBVIEW_ROUTE_SEGMENTS = new Set(['canvas', 'rca', 'call', 'channel-canvas']);
 
@@ -43,6 +50,13 @@ const CREATE_WORKSPACE_TRANSITION_MS = 100;
 
 const LazyDashboardWebViewShell = React.lazy(
   () => import('@/src/components/dashboard-webview/DashboardWebViewShell'),
+);
+
+// The redesign's parked-thread bubbles, loaded only when it is on.
+const LazyBubbleHost = React.lazy(() =>
+  import('@/src/features/conversation/components/bubbles/bubble-host').then(m => ({
+    default: m.BubbleHost,
+  })),
 );
 
 // A cold deep link into the protected chat stack must still have the conversation
@@ -74,16 +88,19 @@ function NativeShell(): ReactElement {
   useIncomingShareTarget();
 
   const stackContentBackground = useCSSVariable('--color-background') as string;
+  // The redesigned thread's parked bubbles live at this level, over every
+  // screen. Read once per shell: a change to either flag it reads remounts the
+  // shell, see ProtectedShell.
+  const hasThreadBubbles = useConversationUi();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const callBarVisibility = useIsCallBarVisible();
+  const hasRecordingBar = useRecordingBarVisible(callBarVisibility.isCallActive);
+  const hasTopBar = callBarVisibility.isCallActive || hasRecordingBar;
 
   const contentInsets = useMemo(
-    () =>
-      callBarVisibility.isCallActive
-        ? { ...insets, top: insets.top + CALL_BAR_HEIGHT + CALL_BAR_GAP }
-        : insets,
-    [insets, callBarVisibility.isCallActive],
+    () => (hasTopBar ? { ...insets, top: insets.top + CALL_BAR_HEIGHT + CALL_BAR_GAP } : insets),
+    [insets, hasTopBar],
   );
   const { channelId, threadId, conversationId, messageId, createdAt } = useLocalSearchParams<{
     channelId?: string;
@@ -116,7 +133,8 @@ function NativeShell(): ReactElement {
                 <Stack
                   screenOptions={{
                     headerShown: false,
-                    freezeOnBlur: Platform.OS === 'android',
+                    // Not frozen on blur: Android loses the scroll position of a frozen
+                    // screen's list, so going back from a chat dropped the DMs list near the top.
                     contentStyle: { backgroundColor: stackContentBackground },
                   }}
                 >
@@ -149,6 +167,10 @@ function NativeShell(): ReactElement {
                     }}
                   />
                   <Stack.Screen name='settings' />
+                  <Stack.Screen name='create-channel' />
+                  <Stack.Screen name='new-message' />
+                  <Stack.Screen name='new-call' />
+                  <Stack.Screen name='schedule-call' />
                   <Stack.Screen name='profile' />
                   <Stack.Screen name='share-target' />
                   <Stack.Screen name='morning-brief' />
@@ -156,12 +178,18 @@ function NativeShell(): ReactElement {
                   <Stack.Screen name='community-join' />
                 </Stack>
               </SafeAreaInsetsProvider>
+              {hasThreadBubbles ? (
+                <Suspense fallback={null}>
+                  <LazyBubbleHost />
+                </Suspense>
+              ) : null}
               <OngoingCallBanner />
+              {hasRecordingBar ? <RecordingBanner /> : null}
             </CallBarVisibilityContext.Provider>
             <GuideReturnBar />
             <IncomingCallSync />
             <UpdatePromptGate />
-            <RevokedBetaFlagsGate />
+            <BetaFeaturesBanner />
           </InitialStateLoader>
         </ZeroProvider>
       </EncryptionBootstrapProvider>
@@ -187,9 +215,15 @@ function ProtectedShell(): ReactElement {
     return <ProtectedStartupScreen label='Switching workspace' progress={0.2} />;
   }
 
+  const nativeShell = <NativeShell key={`${workspaceSessionKey}:${flagGeneration}`} />;
+
   return (
     <>
-      <NativeShell key={`${workspaceSessionKey}:${flagGeneration}`} />
+      {isFlagOn('ui.conversation') ? (
+        <ThreadShellBoundary>{nativeShell}</ThreadShellBoundary>
+      ) : (
+        nativeShell
+      )}
 
       {shouldLoadDashboardWebView && (
         <Suspense fallback={<DashboardWebViewRouteLoader />}>

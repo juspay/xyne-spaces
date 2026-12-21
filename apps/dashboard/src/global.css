@@ -1442,19 +1442,18 @@
   }
   /* Its windows fixed to the viewport (a Desk compose strip) are not drawn at all while covered:
      they would sit on top of full page, where they can't be used or closed. */
-  [data-cmdk-kept-page][inert] .fixed {
+  [data-cmdk-full-page]:not([data-cmdk-opening]) > [data-cmdk-kept-page][inert] .fixed {
     visibility: hidden;
+  }
+  /* Full page getting ready behind the palette it is about to open out of. */
+  [data-cmdk-opening] > [data-cmdk-results-page] {
+    opacity: 0;
   }
   /* Nor is anything else of it drawn over full page: its own layers (a sticky header, a floating
      control) stack inside the page while covered, under full page's layer whatever their z-index. */
   [data-cmdk-kept-page][inert] > * {
     isolation: isolate;
     z-index: 0;
-  }
-  /* A palette growing into full page: just the surface, no content, including any rows that
-     render meanwhile. */
-  [cmdk-root][data-cmdk-surface-only] > *:not([data-cmdk-skeleton]) {
-    opacity: 0; /* not visibility: descendants that set visibility themselves would show through */
   }
 
   /* Paragraph Adjacent Sibling */

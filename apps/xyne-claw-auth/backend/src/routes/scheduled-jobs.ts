@@ -22,6 +22,8 @@ import { assertCanControlScheduledJob } from "./scheduled-jobs-auth.js";
 import { normalizeError } from "../mcp/adapters/fleet-stats.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { requireAgentRun, requireResultToken, resultRun } from "../middleware/require-auth.js";
+import type { SessionTokenPayload } from "../lib/session-tokens.js";
+import type { CallbackOutcome } from "../lib/run-callbacks.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
@@ -1199,36 +1201,45 @@ router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Res
 // management, so without this an ordinary logged-in user could POST a forged
 // result that posts a message as the agent into the job owner's channel.
 router.post("/:id/result", requireRuntime, requireResultToken((req) => req.body?.sessionId), revealAnswerBody, async (req: Request<{ id: string }>, res: Response) => {
-  const { id } = req.params;
+  const out = await handleScheduledJobResult(resultRun(res), req.params.id, req.body as ScheduledJobResultPayload);
+  res.status(out.status).json(out.body);
+  await out.after?.();
+});
+
+/** A scheduled job run's result, as /:id/result takes it. */
+export interface ScheduledJobResultPayload {
+  sessionId?: string;
+  userId?: string;
+  status?: string;
+  result?: string;
+  error?: string;
+  toolsUsed?: string[];
+  toolInvocations?: unknown;
+  tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  provider?: string;
+  model?: string;
+  lastTurn?: number;
+}
+
+/**
+ * A scheduled job run's result (/:id/result), for the run `run` names: refused unless the run is
+ * the job owner's, else acked, then the result finalized and delivered.
+ */
+export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "sid" | "uid">, id: string, payload: ScheduledJobResultPayload): Promise<CallbackOutcome> {
   // Only a run of the job's owner, by its token's user: no result lands in someone else's job.
   // Checked before the ack: a database error is a 503, which claw retries.
   const job = await prisma.scheduledJob.findUnique({ where: { id }, select: { userId: true } }).catch(() => undefined);
-  if (job === undefined) {
-    res.status(503).json({ success: false, error: "try again" });
-    return;
+  if (job === undefined) return { status: 503, body: { success: false, error: "try again" } };
+  if (!job || !(await userIdAliasesFor(job.userId)).includes(run.uid)) {
+    log.warn(`[scheduled-jobs/result] session ${run.sid} is not a run of job ${id}'s owner; result refused`);
+    return { status: 403, body: { success: false, error: "not this job's run" } };
   }
-  if (!job || !(await userIdAliasesFor(job.userId)).includes(resultRun(res).uid)) {
-    log.warn(`[scheduled-jobs/result] session ${resultRun(res).sid} is not a run of job ${id}'s owner; result refused`);
-    res.status(403).json({ success: false, error: "not this job's run" });
-    return;
-  }
-  const payload = req.body as {
-    sessionId?: string;
-    userId?: string;
-    status?: string;
-    result?: string;
-    error?: string;
-    toolsUsed?: string[];
-    toolInvocations?: unknown;
-    tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
-    provider?: string;
-    model?: string;
-    lastTurn?: number;
-  };
-
   log.info(`[scheduled-jobs/result] Job ${id}: status=${payload.status}`);
-  res.json({ success: true });
+  return { status: 200, body: { success: true }, after: () => deliverScheduledJobResult(id, payload) };
+}
+
+async function deliverScheduledJobResult(id: string, payload: ScheduledJobResultPayload): Promise<void> {
   let resultChatMessageId: string | null = null;
 
   // Finalize AgentRun + save assistant ChatMessage (fire-and-forget)
@@ -1525,6 +1536,6 @@ router.post("/:id/result", requireRuntime, requireResultToken((req) => req.body?
   } catch (err) {
     log.error(`[scheduled-jobs/result] Failed to deliver result for job ${id}:`, err);
   }
-});
+}
 
 export { router as scheduledJobsRouter };

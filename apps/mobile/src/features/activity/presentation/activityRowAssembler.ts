@@ -5,6 +5,11 @@ import { parseTicketMd, type Channel } from '@xyne/shared';
 
 import { navigateToMessage } from '@/src/components/activity/activity-v2-nav';
 import { shouldOpenActivityThread } from '@/src/components/activity/activity-v2-navigation-logic';
+import {
+  deskActivityNavigation,
+  type DeskActivityNavigation,
+} from '@/src/features/xyne-desks/navigation/deskActivityTarget';
+import { openDeskRoute } from '@/src/features/xyne-desks/navigation/openDeskRoute';
 import { getChannelDisplayName } from '@/src/hooks/useChannels';
 import type { ActivityWithRelated } from '@/src/types/activity';
 
@@ -27,6 +32,8 @@ export type ActivityRowVM = {
 };
 
 export type ActivityNavigationTarget =
+  | { kind: 'recording'; recordingId: string }
+  | { kind: 'call-detail'; callId: string }
   | {
       kind: 'ticket';
       ticketId: string;
@@ -47,12 +54,31 @@ export type ActivityNavigationTarget =
       kind: 'channel';
       channelId: string;
     }
+  | DeskActivityNavigation
   | {
       kind: 'none';
     };
 
 export const navigateToActivityTarget = (target: ActivityNavigationTarget): void => {
+  if (target.kind === 'recording') {
+    router.push({
+      pathname: '/recording/[recordingId]',
+      params: { recordingId: target.recordingId },
+    });
+    return;
+  }
+
+  if (target.kind === 'call-detail') {
+    router.push({ pathname: '/call-detail/[callId]', params: { callId: target.callId } });
+    return;
+  }
+
   if (target.kind === 'none') {
+    return;
+  }
+
+  if (target.kind === 'desk') {
+    openDeskRoute(target);
     return;
   }
 
@@ -123,7 +149,7 @@ const getTimeLabel = (activity: ActivityWithRelated): string => {
   return formatDistanceToNowStrict(date, { addSuffix: false });
 };
 
-const getNavigationTarget = (activity: ActivityWithRelated): ActivityNavigationTarget => {
+export const getNavigationTarget = (activity: ActivityWithRelated): ActivityNavigationTarget => {
   const message = activity.message;
   const conversation = activity.message?.conversation;
   const shouldOpenThread = shouldOpenActivityThread({
@@ -220,7 +246,10 @@ export const assembleActivityRowVm = ({
     channelLabel: resolvedChannelLabel,
     description: description ?? DEFAULT_DESCRIPTION_BY_ACTION[action] ?? 'updated activity in',
     timeLabel: getTimeLabel(activity),
-    navigationTarget: navigationTarget ?? getNavigationTarget(activity),
+    navigationTarget:
+      deskActivityNavigation(activity, channel) ??
+      navigationTarget ??
+      getNavigationTarget(activity),
     messagePreviewKind:
       activity.message?.conversation &&
       activity.message.messageId === activity.message.conversation.initialMessageId

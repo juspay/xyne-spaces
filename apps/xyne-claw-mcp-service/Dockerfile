@@ -1,7 +1,7 @@
 # xyne-claw-mcp-service image. Build context: repo root.
 #   docker build -f apps/xyne-claw-mcp-service/Dockerfile .
 
-# bubblewrap for MCP_CHILD_SANDBOX=bwrap (src/child-sandbox.ts), in its own stage so a source
+# bubblewrap, which every stdio MCP server runs in (src/child-sandbox.ts), in its own stage so a source
 # change doesn't rerun it. The distroless runtime has no apt: the binary and the shared libraries
 # it links that the runtime lacks are copied under /usr/lib/<triplet> by soname (the runtime's /lib
 # is a link to usr/lib and must stay one), with each package's dpkg record (dpkg may list a library

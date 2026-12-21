@@ -6,6 +6,7 @@ import {
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
+import { createLiveKitClient } from './livekitGateway';
 import { isHumanParticipant, isTranscriptionAgentParticipant, isVoiceAgentIdentity } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -196,18 +197,10 @@ export class LiveKitService {
     this.clientUrl = config.livekit.clientUrl;
 
     // Initialize room service client
-    this.roomService = new RoomServiceClient(
-      this.livekitUrl,
-      this.apiKey,
-      this.apiSecret,
-    );
+    this.roomService = createLiveKitClient(RoomServiceClient);
 
     // Explicit agent dispatch client (routes the transcription agent into rooms)
-    this.agentDispatch = new AgentDispatchClient(
-      this.livekitUrl,
-      this.apiKey,
-      this.apiSecret,
-    );
+    this.agentDispatch = createLiveKitClient(AgentDispatchClient);
 
     logger.info('LiveKit Service initialized', {
       serverUrl: this.serverUrl,

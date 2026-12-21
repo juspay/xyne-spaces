@@ -1,10 +1,9 @@
 import { Fragment, type ReactElement } from 'react';
-import { Stack, useRouter } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
-import { SafeAreaView } from '@/src/components/ui/safe-area-view';
 import { Check } from 'lucide-react-native';
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { useCSSVariable } from 'uniwind';
+
+import { SettingsScreen } from '@/src/features/settings/settings-screen';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import { haptics } from '@/src/utils/haptics';
@@ -26,10 +25,8 @@ const OPTIONS = [
 ] as const;
 
 export default function OnlineStatusScreen(): ReactElement {
-  const router = useRouter();
   const { user } = useAuth();
   const { isOnline, setStatus } = useUserPresence(user?.user_id ?? '');
-  const bg = useCSSVariable('--color-settings-bg') as string;
   const sectionBg = useCSSVariable('--color-settings-section-bg') as string;
   const divider = useCSSVariable('--color-settings-row-divider') as string;
   const labelColor = useCSSVariable('--color-settings-label') as string;
@@ -37,19 +34,8 @@ export default function OnlineStatusScreen(): ReactElement {
   const blue = useCSSVariable('--color-settings-icon-blue') as string;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: bg }} edges={['top', 'bottom']}>
-      <Stack.Screen options={{ headerShown: false, contentStyle: { backgroundColor: bg } }} />
-      <View
-        className='min-h-14 flex-row items-center gap-2 border-b px-2'
-        style={{ borderColor: divider }}
-      >
-        <HeaderBackButton liquidGlass onPress={() => router.back()} iconColor={labelColor} />
-        <Text className='flex-1 text-[20px] font-semibold' style={{ color: labelColor }}>
-          Online status
-        </Text>
-      </View>
-
-      <View className='px-4 pt-6'>
+    <SettingsScreen title='Online status'>
+      <View className='pt-4'>
         <View className='overflow-hidden rounded-2xl' style={{ backgroundColor: sectionBg }}>
           {OPTIONS.map((option, index) => {
             const selected = option.value === (isOnline ? 'ONLINE' : 'AWAY');
@@ -90,6 +76,6 @@ export default function OnlineStatusScreen(): ReactElement {
           })}
         </View>
       </View>
-    </SafeAreaView>
+    </SettingsScreen>
   );
 }

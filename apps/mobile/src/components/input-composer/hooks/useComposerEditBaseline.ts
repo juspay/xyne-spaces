@@ -57,12 +57,8 @@ export function useComposerEditBaseline({
     text: editInitialContent?.text ?? '',
   });
   const isInitialMentionGuardActiveRef = useRef(editBaselineRef.current.mentionCount > 0);
-  // Which edit target has already populated the composer. The populate effect
-  // below must run exactly ONCE per target, but its deps (setTextState) change
-  // identity on every render -- setText depends on scheduleDraftPersist, which
-  // depends on the userDrafts Zero query that emits a fresh array on every
-  // update. This ref makes the effect idempotent regardless of how often it
-  // re-fires.
+  // Which edit target has already populated the composer, so the populate
+  // effect below runs once per target however often its deps change.
   const populatedEditKeyRef = useRef<string | null>(null);
 
   const clearEditBaseline = useCallback((): void => {

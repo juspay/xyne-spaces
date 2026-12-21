@@ -19,6 +19,8 @@ import { useFallbackQuery } from './useFallbackQuery.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
 import { decryptionCache } from '../crypto/decryption-cache.js';
 import { isTransitCiphertextValue } from '../crypto/field-decrypt.js';
+import { mapUnreadable, nestedPathsOf } from '../crypto/sync-decrypt.js';
+import type { EncryptedTableConfig } from '../zero/query-validation.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { wasInterrupted } from './metricValidity.js';
 import type { MetricsRecorder } from '../logger/index.js';
@@ -31,6 +33,7 @@ import type { MetricsRecorder } from '../logger/index.js';
 function decryptResultData<TData>(
   data: TData,
   keyring: TransitKeyring | null,
+  encryptedFields: Readonly<Record<string, EncryptedTableConfig>>,
   metrics?: MetricsRecorder,
   queryName?: string,
 ): [TData, boolean] {
@@ -65,7 +68,29 @@ function decryptResultData<TData>(
     let modified = false;
     const copy: Record<string, unknown> = {};
 
+    const paths = nestedPathsOf(encryptedFields, tableName);
     for (const [field, value] of Object.entries(record)) {
+      if (!isTransitCiphertextValue(value)) {
+        // The text at the configured paths inside a json column.
+        if (!paths.has(field)) continue;
+        const opened = mapUnreadable(paths, field, value, (ciphertext) => {
+          fieldsProcessed++;
+          const cached = decryptionCache.get(ciphertext);
+          if (cached !== undefined) {
+            cacheHits++;
+            return cached;
+          }
+          if (keyring) void decryptionCache.prefetch(ciphertext, keyring);
+          recordPending = true;
+          cacheMisses++;
+          return undefined;
+        });
+        if (opened !== value) {
+          copy[field] = opened;
+          modified = true;
+        }
+        continue;
+      }
       if (isTransitCiphertextValue(value)) {
         fieldsProcessed++;
         const encryptedValue = value as string;
@@ -351,9 +376,9 @@ export function useQuery<
   const lastSourceDataRef = useRef<typeof data | null>(null);
 
   const [decryptedData, hasPending] = useMemo(
-    () => (shouldDecrypt ? decryptResultData(data, keyring, metrics, queryName) : [data, false]),
+    () => (shouldDecrypt ? decryptResultData(data, keyring, encConfig?.encryptedFields ?? {}, metrics, queryName) : [data, false]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, keyring, decryptionTick, shouldDecrypt],
+    [data, keyring, encConfig, decryptionTick, shouldDecrypt],
   );
 
   // Update stable ref only when we have complete decrypted data
@@ -443,9 +468,9 @@ export function useRawQuery<
   const lastSourceDataRef = useRef<typeof data | null>(null);
 
   const [decryptedData, hasPending] = useMemo(
-    () => (shouldDecrypt ? decryptResultData(data, keyring, metrics, queryName) : [data, false]),
+    () => (shouldDecrypt ? decryptResultData(data, keyring, encConfig?.encryptedFields ?? {}, metrics, queryName) : [data, false]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, keyring, decryptionTick, shouldDecrypt],
+    [data, keyring, encConfig, decryptionTick, shouldDecrypt],
   );
 
   // Update stable ref only when we have complete decrypted data

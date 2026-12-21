@@ -970,8 +970,8 @@ function buildTriggerInitialMessage(triggerPayload: Record<string, unknown> | un
   return `Automation event triggered: ${type ?? "unknown"}`;
 }
 
-// The body names the user, so only Spaces (automations) or claw-auth itself may trigger.
-router.post("/:id/trigger", requireService("xyne-spaces", "xyne-claw-auth"), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// The body names the user, so only Spaces (automations) may trigger.
+router.post("/:id/trigger", requireService("xyne-spaces"), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { userId, triggerPayload, conversationId: bodyConversationId, targetChannelId } = req.body as {
     userId?: string;
     triggerPayload?: Record<string, unknown>;

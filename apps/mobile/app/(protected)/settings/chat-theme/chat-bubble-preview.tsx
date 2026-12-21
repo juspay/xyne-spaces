@@ -29,10 +29,11 @@ import {
   type BottomSheetBackdropProps,
 } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, Moon, Sun } from 'lucide-react-native';
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
-import { SafeAreaView } from '@/src/components/ui/safe-area-view';
+import { SettingsScreen } from '@/src/features/settings/settings-screen';
+import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
+import { useGlassHeaderHeight } from '@/src/ui/glass-header';
 import { ChannelScopeType, MessageType, type User } from '@xyne/shared';
 import { ScopedTheme, useCSSVariable, useUniwind } from 'uniwind';
 
@@ -54,7 +55,6 @@ import {
   type ChatBubbleOption,
 } from '@/src/theme/chatBubbleTheme';
 
-const HEADER_HEIGHT = 56;
 const PAGE_GAP = 10;
 const PREVIEW_SWATCH_SIZE = 54;
 const SHEET_SWATCH_SIZE = 62;
@@ -594,9 +594,11 @@ export default function ChatBubblePreviewScreen(): ReactElement {
     theme === 'light' ? 'light' : 'dark',
   );
 
-  // `SafeAreaView` uses top+bottom edges, so deriving the page height from insets rather than
-  // waiting on `onLayout` avoids building every page twice on open.
-  const pageHeight = Math.max(1, height - insets.top - insets.bottom - HEADER_HEIGHT);
+  // The pages sit between the header and the bottom inset. Deriving their height from those
+  // rather than waiting on `onLayout` avoids building every page twice on open.
+  const headerHeight = useGlassHeaderHeight();
+  const glass = useGlassColors();
+  const pageHeight = Math.max(1, height - headerHeight - insets.bottom);
 
   // The preview opens in the app's own theme, so the app-level tokens are a correct seed. The
   // probe then keeps them in sync as `previewTheme` is toggled.
@@ -615,39 +617,31 @@ export default function ChatBubblePreviewScreen(): ReactElement {
   };
 
   return (
-    <SafeAreaView className='bg-settings-bg' style={{ flex: 1 }} edges={['top', 'bottom']}>
-      <Stack.Screen
-        options={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}
-      />
-      <View className='min-h-14 flex-row items-center gap-2 border-b border-settings-row-divider bg-settings-section-bg px-2'>
-        <HeaderBackButton liquidGlass onPress={() => router.back()} iconColor={colors.label} />
-        <Text className='flex-1 text-[20px] font-medium leading-8 text-settings-label'>
-          Preview
-        </Text>
-        <Pressable
-          accessibilityRole='button'
-          accessibilityLabel='Select chat bubble color'
-          onPress={handleSelect}
-          className='h-[38px] w-[38px] items-center justify-center rounded-full bg-action-primary active:opacity-75'
-        >
-          <Check size={24} color='#ffffff' strokeWidth={3} />
-        </Pressable>
+    <SettingsScreen
+      title='Preview'
+      layout='list'
+      trailing={
+        <GlassIconButton accessibilityLabel='Select chat bubble color' onPress={handleSelect}>
+          <Check size={24} color={glass.foreground} strokeWidth={2.4} />
+        </GlassIconButton>
+      }
+    >
+      <View style={{ flex: 1, paddingTop: headerHeight, paddingBottom: insets.bottom }}>
+        <ScopedTheme theme={previewTheme}>
+          <ChatRenderTokensProbe key={previewTheme} onResolve={setBaseTokens} width={width} />
+          <ChatBubblePreviewBody
+            baseTokens={baseTokens}
+            colors={colors}
+            initialIndex={initialIndex}
+            onTogglePreviewTheme={handleTogglePreviewTheme}
+            pageHeight={pageHeight}
+            previewTheme={previewTheme}
+            selectedIndex={selectedIndex}
+            setSelectedIndex={setSelectedIndex}
+            width={width}
+          />
+        </ScopedTheme>
       </View>
-
-      <ScopedTheme theme={previewTheme}>
-        <ChatRenderTokensProbe key={previewTheme} onResolve={setBaseTokens} width={width} />
-        <ChatBubblePreviewBody
-          baseTokens={baseTokens}
-          colors={colors}
-          initialIndex={initialIndex}
-          onTogglePreviewTheme={handleTogglePreviewTheme}
-          pageHeight={pageHeight}
-          previewTheme={previewTheme}
-          selectedIndex={selectedIndex}
-          setSelectedIndex={setSelectedIndex}
-          width={width}
-        />
-      </ScopedTheme>
-    </SafeAreaView>
+    </SettingsScreen>
   );
 }

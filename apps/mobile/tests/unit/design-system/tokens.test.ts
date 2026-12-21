@@ -4,8 +4,10 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 import { GENERATED_CSS_PATH, generateCss } from '../../../src/design-system/generate';
-import { allThemes, resolveTheme } from '../../../src/design-system/tokens/palettes';
+import { allThemes, extendDefault, resolveTheme } from '../../../src/design-system/tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from '../../../src/design-system/tokens/roles';
+import { boxShadow, shadowVar } from '../../../src/design-system/tokens/shape';
+import { FONTS, TEXT_STEPS, fontVar } from '../../../src/design-system/tokens/typography';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..', '..');
 
@@ -64,4 +66,50 @@ test('an unknown stored theme id falls back instead of throwing', () => {
 
   assert.equal(theme.variant, 'dark');
   assert.equal(theme.mode, 'dark');
+});
+
+test('a theme built on the default inherits everything it does not name', () => {
+  const palette = extendDefault(
+    { light: 'light', dark: 'dark' },
+    { light: { roles: { accent: '#2f7cf6' } }, dark: {} },
+  );
+  const { roles } = palette.light;
+  const base = resolveTheme('default', 'light').roles;
+
+  assert.equal(roles.accent, '#2f7cf6');
+  assert.equal(roles.background, base.background);
+  assert.equal(roles['info-soft'], base['info-soft']);
+});
+
+test('no font key takes over a Tailwind weight class', () => {
+  // `--font-medium` would turn `font-medium` into Inter on every classic screen.
+  const css = generateCss();
+
+  for (const weight of ['thin', 'light', 'normal', 'medium', 'semibold', 'bold', 'black']) {
+    assert.ok(!css.includes(`--font-${weight}:`), `--font-${weight} overrides font-${weight}`);
+  }
+});
+
+test('every text step, radius and font is in the generated theme', () => {
+  const css = generateCss();
+
+  for (const [name, step] of Object.entries(TEXT_STEPS)) {
+    assert.ok(css.includes(`--text-${name}: ${step.size}px;`), `text-${name} missing`);
+  }
+  for (const [weight, family] of Object.entries(FONTS)) {
+    assert.ok(css.includes(`${fontVar(weight)}: '${family}';`), `font-spaces-${weight} missing`);
+  }
+  assert.ok(css.includes('--radius-field:'));
+  assert.ok(css.includes(shadowVar('overlay')));
+});
+
+test('a shadow read back from CSS gets its units again, its colours untouched', () => {
+  // useCSSVariable strips the px, and React Native drops a boxShadow without them.
+  assert.equal(boxShadow('0 0.25 3 0 #00000026'), '0px 0.25px 3px 0px #00000026');
+  assert.equal(
+    boxShadow('0 0.33 1.5 0 rgba(255, 255, 255, 0.016)'),
+    '0px 0.33px 1.5px 0px rgba(255, 255, 255, 0.016)',
+  );
+  assert.equal(boxShadow('0px -1px 2px 0px #000'), '0px -1px 2px 0px #000');
+  assert.equal(boxShadow(undefined), '');
 });

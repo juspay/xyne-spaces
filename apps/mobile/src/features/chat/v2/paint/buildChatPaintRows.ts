@@ -1,10 +1,10 @@
+import { recordingPreviewFromMetadata } from '@/src/utils/recordingMessage';
 import { format } from 'date-fns';
 import {
   ChannelScopeType,
   MessageType,
   type ParentMessageSummary,
   parseForwardedMessageXml,
-  parseInitialMessageMd,
   parseLinkPreviewMd,
   parseParentMessageMd,
   parseRepliesMd,
@@ -82,6 +82,7 @@ import {
   estimateChatPaintRowHeight,
 } from './chatPaintSizing';
 import { decodeBasicEntities, replaceUntilStable } from '@/src/utils/htmlText';
+import { parseInitialMessageMdCached } from './initialMessageCache';
 
 type BuildChatPaintRowsArgs = {
   channelId: string;
@@ -137,7 +138,7 @@ type PaintIdentity = {
   picture?: string | null | undefined;
 };
 
-type InitialMessageSummary = ReturnType<typeof parseInitialMessageMd>;
+type InitialMessageSummary = ReturnType<typeof parseInitialMessageMdCached>;
 type TextLikePreviewSegment = Extract<PaintPreviewSegment, { kind: 'text' | 'link' | 'mention' }>;
 type KnownMentionSplitter = (segments: PaintPreviewSegment[]) => PaintPreviewSegment[];
 
@@ -198,7 +199,7 @@ export const computeConversationPaintSignature = (
   // Include link_preview_md hash so that when stored OG metadata arrives
   // (via the backend writing link_preview_md), the paint signature changes
   // and the row is rebuilt with the updated link preview model.
-  const summary = parseInitialMessageMd(conversation.initial_message_md);
+  const summary = parseInitialMessageMdCached(conversation.initial_message_md);
   const linkPreviewMdHash = hashString(summary?.link_preview_md ?? null);
 
   return [
@@ -810,24 +811,6 @@ const isTicketActivityMessage = (metadataJson: string | null | undefined): boole
   }
 };
 
-const getRecordingMeta = (
-  metadataJson: string | null | undefined,
-): Omit<RecordingPreview, 'title'> | null => {
-  if (!metadataJson) return null;
-  try {
-    const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
-    if (metadata['isRecordingMessage'] !== true || typeof metadata['callId'] !== 'string') {
-      return null;
-    }
-    return {
-      callId: metadata['callId'],
-      durationMs: typeof metadata['durationMs'] === 'number' ? metadata['durationMs'] : 0,
-    };
-  } catch {
-    return null;
-  }
-};
-
 const shouldShowIdentity = (
   row: Pick<ChatPaintRow, 'createdAt' | 'rowKind' | 'senderPaintModel'>,
   channelType: ChannelScopeType | undefined,
@@ -1029,7 +1012,7 @@ const buildChatPaintRow = ({
   splitKnownMentions: KnownMentionSplitter;
   previousMessageRow: ChatPaintRow | null;
 }): ChatPaintRow => {
-  const summary = parseInitialMessageMd(conversation.initial_message_md);
+  const summary = parseInitialMessageMdCached(conversation.initial_message_md);
   const isDeleted = !!summary?.isDeleted;
   const kind = getConversationKind(summary, currentUser?.id) as ChatPaintRowKind;
   const senderId = summary?.senderId ?? '';
@@ -1037,7 +1020,7 @@ const buildChatPaintRow = ({
   const ticketPreview = isDeleted
     ? null
     : getTicketPreview(conversation.ticket_md ?? null, currentUser, identities);
-  const recordingMeta = isDeleted ? null : getRecordingMeta(summary?.metadata);
+  const recordingMeta = isDeleted ? null : recordingPreviewFromMetadata(summary?.metadata);
   const allAttachmentsDeleted =
     !isDeleted && hasSoftDeletedAttachmentsOnly(conversation.initialMessageAttachments);
   const mediaPlaceholder = isDeleted ? null : getMediaPlaceholder(conversation);

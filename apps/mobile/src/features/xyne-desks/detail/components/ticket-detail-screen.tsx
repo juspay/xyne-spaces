@@ -12,6 +12,7 @@ import { haptics } from '@/src/utils/haptics';
 import { showMessageToast } from '@/src/utils/toast';
 import { mutators } from '@/src/zero/mutators';
 import { useChannelById } from '@/src/hooks/useChannels';
+import { channelScopeParams } from '@/src/features/xyne-ai/model/askAIParams';
 
 import { removeTicketsFromPaintCache } from '../../tickets/utils';
 import { TICKET_DETAIL_TABS_HEIGHT } from '../constants';
@@ -52,6 +53,8 @@ export default function TicketDetailScreen() {
     channelId: string;
     ticketId: string;
     id?: string;
+    tab?: string;
+    messageId?: string;
   }>();
 
   const channelId = paramString(params.channelId);
@@ -78,7 +81,13 @@ export default function TicketDetailScreen() {
     detail?.deskSource,
   );
 
-  const tabs = useTicketDetailTabs('email');
+  const requestedTab = paramString(params.tab);
+  const initialTab =
+    requestedTab === 'messages' || requestedTab === 'details' || requestedTab === 'email'
+      ? requestedTab
+      : 'email';
+  const tabs = useTicketDetailTabs(initialTab);
+  const focusMessageId = paramString(params.messageId) || undefined;
   const { starred, toggleStar } = useTicketMailboxStar({
     ticketId: detail?.id,
     channelId,
@@ -206,10 +215,25 @@ export default function TicketDetailScreen() {
     [detail?.xyneId, xyneId],
   );
 
+  const conversationId = detail?.conversationId;
+  // Same scope as the dashboard's ticket Ask AI: the ticket's channel and conversation.
+  const handleAskAI = useCallback((): void => {
+    if (!conversationId) return;
+    router.push({
+      pathname: '/xyne-ai',
+      params: {
+        ...channelScopeParams(deskChannel),
+        conversationId,
+        previewText: detail?.title || 'Ticket conversation',
+      },
+    });
+  }, [conversationId, deskChannel, detail?.title, router]);
+
   return (
     <View className='flex-1 bg-neutral-100 dark:bg-tabs-screen'>
       <TicketDetailHeader
         onBack={handleHeaderBack}
+        onAskAI={conversationId ? handleAskAI : undefined}
         canSummarize={emailSummary.canSummarize}
         isSummarizeLoading={emailSummary.state === 'loading'}
         onSummarize={emailSummary.openSummary}
@@ -275,6 +299,7 @@ export default function TicketDetailScreen() {
           isMember={isMember}
           contentPaddingTop={contentPaddingTop}
           onParentTicketPress={handleParentTicketPress}
+          {...(focusMessageId ? { messageId: focusMessageId } : {})}
         />
       ) : null}
 

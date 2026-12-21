@@ -53,6 +53,14 @@ export interface SearchContext {
   ticketId?: string;
   xyneId?: string;
   ticketStatus?: string;
+  /** A ticket's priority (LOW … CRITICAL), who it is assigned to, and their name and its board's when the server has them. */
+  priority?: string;
+  assignedTo?: string;
+  assigneeName?: string;
+  /** Who raised a ticket, and their name when the server has it. */
+  createdBy?: string;
+  creatorName?: string;
+  boardName?: string;
   /** Postgres email id for desk mail results (scroll-to target). */
   mailId?: string;
   /** Total to+cc+bcc recipients for desk mail results. */
@@ -166,6 +174,8 @@ export interface VespaSearchFilters {
   limit?: number;
   apps?: string;
   rankProfile?: string;
+  /** Server-side result order: relevance | newest | oldest. */
+  orderBy?: 'relevance' | 'newest' | 'oldest';
   includeDebugInfo?: boolean;
   projectId?: string;
   status?: string;
@@ -187,6 +197,21 @@ export interface VespaSearchFilters {
   presentationSummary?: string;
   /** When false with `in:`, don't further constrain to membership-only channels. */
   onlyMyChannels?: boolean;
+  /**
+   * When true, include BOT messageType hits. Default / omitted / false → backend
+   * excludes bot messages. Meaningful for message search.
+   */
+  includeBotMessages?: boolean;
+  mentions?: string;
+  channelMentions?: string;
+  groupMentions?: string;
+  fromEmail?: string;
+  toEmail?: string;
+  entity?: string;
+  /**
+   * Desk/Tickets: omit or true = exclude archived. `showArchived` ON → false.
+   */
+  excludeArchived?: boolean;
 }
 
 export interface VespaSearchGroup {

@@ -15,12 +15,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { entryHref, type TabEntry } from '../model/catalog';
+import { DURATION, FONTS, ICON_SIZE, RADIUS, TEXT_STYLE } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
+import { entryHref, type TabEntry } from '../model/catalog';
+
 import {
-  BADGE_BACKGROUND,
-  BADGE_TEXT,
   HOVER_FADE,
   MENU_HEADER_HEIGHT,
   NAV_ICON_STROKE_WIDTH,
@@ -34,8 +34,8 @@ import {
 
 const STAGGER_IN_MS = 40;
 const STAGGER_OUT_MS = 10;
-const ITEM_IN_DURATION = 250;
-const ITEM_OUT_DURATION = 80;
+const ITEM_IN_DURATION = DURATION.normal;
+const ITEM_OUT_DURATION = DURATION.instant;
 
 /** How much the highlight squashes along its direction of travel. */
 const MAX_STRETCH = 0.14;
@@ -113,14 +113,18 @@ const MenuItem = memo(function MenuItem({
         style={[styles.menuItem, isActive ? { backgroundColor: palette.menuHighlight } : null]}
       >
         <Icon
-          size={20}
+          size={ICON_SIZE.md}
           color={isActive ? palette.iconActive : palette.icon}
           strokeWidth={NAV_ICON_STROKE_WIDTH}
         />
         <Text style={[styles.menuItemLabel, { color: palette.textPrimary }]}>{item.label}</Text>
         {badgeLabel === null ? null : (
-          <View style={styles.badge}>
-            <Text allowFontScaling={false} style={styles.badgeLabel}>
+          <View style={styles.badge} className='bg-spaces-accent'>
+            <Text
+              allowFontScaling={false}
+              style={styles.badgeLabel}
+              className='text-spaces-accent-foreground'
+            >
               {badgeLabel}
             </Text>
           </View>
@@ -324,7 +328,7 @@ export function MenuPanel({
           onPress={onCustomize}
           style={[styles.configButton, { backgroundColor: palette.activeIndicator }]}
         >
-          <SlidersHorizontal size={17} color={palette.iconActive} />
+          <SlidersHorizontal size={ICON_SIZE.md} color={palette.iconActive} />
         </Pressable>
       </View>
     </Animated.View>
@@ -358,9 +362,8 @@ const styles = StyleSheet.create({
     paddingRight: 4,
   },
   headerLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: 0.3,
+    ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.semibold,
   },
   configButton: {
     width: 32,
@@ -379,20 +382,20 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: MENU_ITEM_HEIGHT,
-    borderRadius: 12,
+    borderRadius: RADIUS.xl,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
     height: MENU_ITEM_HEIGHT,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: RADIUS.xl,
     gap: 14,
   },
   menuItemLabel: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: '500',
+    ...TEXT_STYLE.h4,
+    fontFamily: FONTS.medium,
   },
   badge: {
     minWidth: 20,
@@ -401,12 +404,9 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: BADGE_BACKGROUND,
   },
   badgeLabel: {
-    color: BADGE_TEXT,
-    fontSize: 11,
-    fontWeight: '700',
-    lineHeight: 13,
+    ...TEXT_STYLE['body-2xs'],
+    fontFamily: FONTS.bold,
   },
 });
