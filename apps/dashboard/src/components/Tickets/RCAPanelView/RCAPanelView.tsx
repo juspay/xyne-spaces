@@ -238,9 +238,9 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
             Create a Root Cause Analysis to track the incident.
           </p>
         </div>
-        <button
+        <Button
+          variant='default'
           type='button'
-          className='px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50'
           onClick={() => void handleCreateRCA()}
           disabled={isCreatingRCA}
           data-ph-capture-attribute-track-id='rca_start_from_panel'
@@ -248,7 +248,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
           data-track-name='StartRCAFromPanel'
         >
           {isCreatingRCA ? 'Creating...' : 'Start RCA'}
-        </button>
+        </Button>
       </div>
     );
   } else if (isReadOnlyView) {
@@ -404,9 +404,10 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
       {isExpanded && (
         <div className='flex items-center justify-between px-10 py-4 border-b border-border bg-muted'>
           <span className='text-lg font-bold text-foreground'>Root Cause Analysis</span>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
-            className='p-2 rounded-md hover:bg-muted transition-colors'
             onClick={() => setIsExpanded(prev => !prev)}
             aria-label='Collapse RCA panel'
             title='Collapse'
@@ -414,7 +415,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
             data-track-name='CollapseRCAPanel'
           >
             <Minimize2 size={16} />
-          </button>
+          </Button>
         </div>
       )}
       {!isExpanded && (
@@ -422,9 +423,10 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
           <span className='text-base font-semibold text-foreground truncate'>
             Root Cause Analysis
           </span>
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
-            className='rounded-md bg-background/90 p-2 shadow-xs ring-1 ring-border hover:bg-background transition-colors'
             onClick={() => setIsExpanded(true)}
             aria-label='Expand RCA panel'
             title='Expand'
@@ -432,7 +434,7 @@ export const RCAPanelView = ({ ticketId }: RCAPanelViewProps): React.ReactElemen
             data-track-name='ExpandRCAPanel'
           >
             <Maximize2 size={16} />
-          </button>
+          </Button>
         </div>
       )}
       <div className={isExpanded ? 'flex-1 overflow-hidden px-6 pb-6' : 'flex-1 overflow-hidden'}>

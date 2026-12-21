@@ -13,6 +13,7 @@ import { useTicketNoun } from '../../../contexts/TicketNounContext';
 import { SubTicketsToggle } from '../SubTickets/SubTickets';
 import type { SubTicketProgress } from '../SubTickets/SubTickets.types';
 import { useSubTicketsShown } from '../SubTickets/useSubTickets';
+import { Button } from '@/components/ui/Button';
 
 type TicketListRowProps = {
   ticket: Ticket;
@@ -108,10 +109,12 @@ const TicketListRowBase: React.FC<TicketListRowProps> = ({
         }`}
       >
         {isSelected ? (
-          <button
+          <Button
+            variant='default'
+            size='iconSm'
             aria-label={`Deselect ${ticket.title}`}
             // The app's checkbox colours (see ui/Checkbox): primary fill, primary-foreground tick.
-            className='flex h-4 w-4 cursor-pointer items-center justify-center rounded border border-primary bg-primary'
+            className='flex items-center justify-center size-4'
             onClick={e => {
               e.stopPropagation();
               onToggleSelect(ticket);
@@ -119,12 +122,14 @@ const TicketListRowBase: React.FC<TicketListRowProps> = ({
             data-track-category='Tickets'
             data-track-name='DeselectRow'
           >
-            <Check className='h-3 w-3 text-primary-foreground' strokeWidth={3} />
-          </button>
+            <Check className='text-primary-foreground size-3' strokeWidth={3} />
+          </Button>
         ) : (
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             aria-label={`Select ${noun.singular}`}
-            className='h-4 w-4 cursor-pointer rounded border border-border bg-card transition-colors hover:border-muted-foreground'
+            className='h-5 w-4'
             onClick={e => {
               e.stopPropagation();
               onToggleSelect(ticket);

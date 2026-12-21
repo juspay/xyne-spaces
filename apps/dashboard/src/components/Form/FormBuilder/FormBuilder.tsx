@@ -607,7 +607,7 @@ export const FormBuilder = ({
             disabled={inputsDisabled}
             variant='ghost'
             size='sm'
-            className='text-[#6276be] font-medium hover:bg-blue-50 w-fit'
+            className='font-medium w-fit'
             data-track-category={trackingCategory}
             data-track-name='add_question'
           >
@@ -630,15 +630,16 @@ export const FormBuilder = ({
               {canJumpToIssue && (
                 <>
                   {' · '}
-                  <button
+                  <Button
+                    variant='link'
+                    size='inline'
                     type='button'
                     onClick={focusFirstIssue}
-                    className='text-[#6276be] font-medium hover:underline'
                     data-track-category={trackingCategory}
                     data-track-name='show_form_issue'
                   >
                     Show
-                  </button>
+                  </Button>
                 </>
               )}
             </p>
@@ -658,13 +659,14 @@ export const FormBuilder = ({
               </Button>
             )}
             <Button
+              variant='default'
               type='button'
               trackId={mode === 'edit' ? 'update_form' : 'save_form'}
               trackAction={handleSubmit}
               data-track-category={trackingCategory}
               data-track-name='SAVE_FORM'
               disabled={!validation.valid || inputsDisabled || Boolean(disabledReason)}
-              className='flex-1 bg-[#6276be] hover:bg-[#5060a0] disabled:bg-[#c9cccf] disabled:cursor-not-allowed text-white rounded-[8px] py-[6px] text-[13px] font-medium'
+              className='flex-1 disabled:cursor-not-allowed rounded-[8px] py-[6px] text-[13px] font-medium'
             >
               {submitting ? `${resolvedSubmitLabel}…` : resolvedSubmitLabel}
             </Button>

@@ -6,6 +6,7 @@ import {
   PlusDefault as Plus,
 } from '@xyne/icons';
 import Input from '../../ui/Input/Input';
+import { Button } from '@/components/ui/Button';
 
 export interface TagsListContentProps {
   selectedTags: string[];
@@ -232,17 +233,18 @@ export const TagsListContent = ({
 
         {canCreate && (
           <div className='border-t border-border mt-1 pt-1'>
-            <button
+            <Button
+              variant='ghost'
               type='button'
               onClick={handleCreateTag}
-              className='flex items-center gap-2 w-full px-3 py-2 text-sm rounded font-medium text-blue-600 hover:bg-blue-50'
+              className='justify-start flex items-center gap-2 w-full'
               data-track-category='Tickets'
               data-track-name='CreateTag'
               data-track-metadata={JSON.stringify({ tagName: searchQuery.trim() })}
             >
               <Plus className='size-4' />
               Create {searchQuery.trim()}
-            </button>
+            </Button>
           </div>
         )}
       </div>

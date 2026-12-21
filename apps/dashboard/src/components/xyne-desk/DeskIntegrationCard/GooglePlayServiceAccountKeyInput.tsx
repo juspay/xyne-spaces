@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type React from 'react';
 import { CheckCircle2, FileJson, Upload, X } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export function getServiceAccountEmail(value: string): string | null {
   try {
@@ -87,16 +88,18 @@ export const GooglePlayServiceAccountKeyInput: React.FC<GooglePlayServiceAccount
               </p>
             )}
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={clear}
             aria-label='Remove key'
-            className='shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+            className='shrink-0 size-6'
             data-track-category={trackCategory}
             data-track-name='REMOVE_GOOGLE_PLAY_SERVICE_ACCOUNT_KEY'
           >
             <X size={16} />
-          </button>
+          </Button>
         </div>
       ) : (
         <button

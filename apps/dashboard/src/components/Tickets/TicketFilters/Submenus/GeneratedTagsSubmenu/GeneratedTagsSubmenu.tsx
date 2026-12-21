@@ -8,6 +8,7 @@ import {
 import { tagsConfigApi } from '../../../../../api/tagsConfigApi';
 import { usePlatform } from '../../../../../hooks/usePlatform';
 import Input from '../../../../ui/Input/Input';
+import { Button } from '@/components/ui/Button';
 
 interface GeneratedTagsSubmenuProps {
   selectedTags: string[];
@@ -148,16 +149,18 @@ export const GeneratedTagsSubmenu = ({
     return (
       <div className='w-80 border border-border flex flex-col rounded-lg shadow-lg bg-background overflow-hidden'>
         <div className='flex items-center gap-2 px-3 py-2.5 border-b bg-background'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={handleBack}
-            className='flex items-center justify-center rounded-md p-1 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors'
+            className='flex items-center justify-center size-6'
             aria-label='Back to categories'
             data-track-category='Tickets'
             data-track-name='BackToGeneratedTagCategories'
           >
-            <ArrowLeft className='w-4 h-4' />
-          </button>
+            <ArrowLeft className='size-4 w-4 h-4' />
+          </Button>
           <span className='text-sm font-medium text-foreground truncate'>{activeCategory}</span>
         </div>
 

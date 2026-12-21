@@ -20,6 +20,7 @@ import {
 import { parseSoftphoneMessage, type SoftphoneCall } from './softphones';
 import Tooltip from '../../ui/Tooltip';
 import { PhoneDefault } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Embeds a call provider's hosted softphone (Ozonetel's CloudAgent toolbar) in a floating panel.
@@ -255,16 +256,18 @@ function persistFloatingPosition(position: { x: number; y: number }): void {
 function ToolbarButton({ onClick }: { onClick: () => void }): ReactElement {
   return (
     <Tooltip side='bottom' delayDuration={300} content='Open call toolbar'>
-      <button
+      <Button
+        variant='outline'
+        size='iconSm'
         type='button'
-        className='flex h-8 w-8 items-center justify-center rounded-full border border-emerald-200 bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-500 text-white shadow-md shadow-emerald-500/20 transition-all hover:-translate-y-0.5 hover:shadow-lg hover:shadow-emerald-500/30 focus:outline-hidden focus:ring-2 focus:ring-emerald-400/50'
+        className='flex items-center justify-center rounded-full shadow-md'
         aria-label='Open call toolbar'
         data-track-category='Support'
         data-track-name='OpenOzonetelToolbar'
         onClick={onClick}
       >
         <PhoneDefault size={16} className='shrink-0' />
-      </button>
+      </Button>
     </Tooltip>
   );
 }
@@ -420,9 +423,11 @@ function FloatingCloudAgentPanel({
               ))}
             </select>
           ) : null}
-          <button
+          <Button
+            size='inline'
+            className='p-1'
+            variant='ghost'
             type='button'
-            className='rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
             aria-label='Close call toolbar'
             title='Close'
             data-track-category='Support'
@@ -431,7 +436,7 @@ function FloatingCloudAgentPanel({
             onClick={close}
           >
             ×
-          </button>
+          </Button>
         </div>
         {opened.map(connection => (
           <iframe

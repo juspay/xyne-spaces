@@ -51,6 +51,7 @@ import {
   type TopicNode,
   type TopicsTicket,
 } from './TopicsExplorer.utils';
+import { Button } from '@/components/ui/Button';
 
 const TopicsTrendPanel = lazyComponent(async () => ({
   default: (await import('./TopicsTrendPanel')).TopicsTrendPanel,
@@ -62,8 +63,6 @@ const TopicsTrendPanel = lazyComponent(async () => ({
  * rollup runs client-side — hence one channel and a bounded created-at window.
  */
 
-const PAGER_BUTTON =
-  'flex h-6 w-6 items-center justify-center rounded border border-border transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent';
 const PANEL = 'flex min-h-[320px] flex-col overflow-hidden rounded-xl border border-border bg-card';
 const PANEL_HEADER = 'flex items-baseline justify-between border-b border-border px-4 py-2';
 const PANEL_TITLE = 'text-xs font-medium uppercase tracking-wide text-muted-foreground';
@@ -607,16 +606,18 @@ export const TopicsExplorer = ({
       )}
     >
       <div className='relative h-full w-full'>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
           onClick={onClose}
-          className='absolute right-6 top-4 z-20 flex h-8 w-8 items-center justify-center rounded-[10px] border border-desk-border bg-background text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground dark:border-border'
+          className='absolute right-6 top-4 z-20 flex items-center justify-center'
           aria-label='Close topics explorer'
           data-track-category='TOPICS_EXPLORER'
           data-track-name='CloseButton'
         >
           <MultipleCrossCancelDefault size={16} />
-        </button>
+        </Button>
 
         <div className='isolate flex h-full w-full flex-col overflow-hidden rounded-l-[16px] border border-desk-border bg-popover shadow-2xl dark:border-border'>
           {/* pr-12 clears the absolutely-positioned close button — same
@@ -700,7 +701,9 @@ export const TopicsExplorer = ({
                     ))}
                   </select>
                   {activeDims.length > 1 && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       onClick={() =>
                         regroup(
@@ -709,31 +712,32 @@ export const TopicsExplorer = ({
                         )
                       }
                       // 24x24 hit area: the bare glyph was under the WCAG 2.5.8 minimum.
-                      className='flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground'
+                      className='flex items-center justify-center size-6'
                       aria-label={`Remove level ${level + 1}`}
                       data-track-category='TOPICS_EXPLORER'
                       data-track-name='REMOVE_LEVEL'
                     >
-                      <MultipleCrossCancelDefault size={12} aria-hidden />
-                    </button>
+                      <MultipleCrossCancelDefault className='size-3' size={12} aria-hidden />
+                    </Button>
                   )}
                 </span>
               ))}
 
               {activeDims.length < MAX_DEPTH && available.some(k => !activeDims.includes(k)) && (
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   type='button'
                   onClick={() => {
                     const unused = available.find(k => !activeDims.includes(k));
                     // Appending leaves existing levels untouched, so the path survives.
                     if (unused) regroup([...activeDims, unused], validPath.length);
                   }}
-                  className='rounded-md border border-dashed border-border px-2 py-1 text-sm text-muted-foreground hover:text-foreground'
                   data-track-category='TOPICS_EXPLORER'
                   data-track-name='ADD_LEVEL'
                 >
                   + Level
-                </button>
+                </Button>
               )}
 
               {activeDims.length >= MAX_DEPTH && (
@@ -759,20 +763,17 @@ export const TopicsExplorer = ({
                         ›
                       </span>
                     )}
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => showPath(crumb.to)}
-                      className={
-                        i === 0
-                          ? 'text-muted-foreground hover:text-foreground'
-                          : 'font-medium hover:underline'
-                      }
                       aria-current={i === crumbs.length - 1 ? 'page' : undefined}
                       data-track-category='TOPICS_EXPLORER'
                       data-track-name={i === 0 ? 'BREADCRUMB_ROOT' : 'BREADCRUMB_LEVEL'}
                     >
                       {crumb.label}
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ol>
@@ -816,33 +817,37 @@ export const TopicsExplorer = ({
                   </span>
                   {pageCount > 1 && (
                     <span className='flex items-center gap-1'>
-                      <button
+                      <Button
+                        variant='outline'
+                        size='iconSm'
                         ref={prevPageRef}
                         type='button'
                         onClick={() => goToPage(safePage - 1)}
                         disabled={safePage === 0}
-                        className={PAGER_BUTTON}
+                        className='size-6'
                         aria-label='Previous page'
                         data-track-category='TOPICS_EXPLORER'
                         data-track-name='PREV_PAGE'
                       >
-                        <ChevronLeft size={13} />
-                      </button>
+                        <ChevronLeft className='size-[13px]' size={13} />
+                      </Button>
                       <span className='tabular-nums'>
                         {safePage + 1}/{pageCount}
                       </span>
-                      <button
+                      <Button
+                        variant='outline'
+                        size='iconSm'
                         ref={nextPageRef}
                         type='button'
                         onClick={() => goToPage(safePage + 1)}
                         disabled={safePage >= pageCount - 1}
-                        className={PAGER_BUTTON}
+                        className='size-6'
                         aria-label='Next page'
                         data-track-category='TOPICS_EXPLORER'
                         data-track-name='NEXT_PAGE'
                       >
-                        <ChevronRight size={13} />
-                      </button>
+                        <ChevronRight className='size-[13px]' size={13} />
+                      </Button>
                     </span>
                   )}
                 </nav>

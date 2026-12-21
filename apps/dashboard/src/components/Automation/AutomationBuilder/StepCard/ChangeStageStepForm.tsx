@@ -195,16 +195,18 @@ function StageFormValuesField({
                   {hint && <span className='text-[11px] text-muted-foreground'>{hint}</span>}
                   {valueError && <FieldError message={valueError} />}
                 </div>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => onChange(rows.filter((_, i) => i !== index))}
                   aria-label='Remove form value'
                   data-track-category='automation-builder'
                   data-track-name='change-stage-form-value-remove'
-                  className='mt-0.5 flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-red-500/10 hover:text-red-600'
+                  className='mt-0.5 flex items-center justify-center'
                 >
                   <Trash2 className='size-4' />
-                </button>
+                </Button>
               </div>
             );
           })}

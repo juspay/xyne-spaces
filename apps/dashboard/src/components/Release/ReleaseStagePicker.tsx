@@ -8,6 +8,7 @@ import { getStageColor } from '../../routes/KanbanBoardScreen/KanbanBoardScreen.
 import { surfaceMutationError } from '../../utils/zeroMutationToast';
 import { cn } from '../../utils/classNames';
 import { StagePicker } from '../Tickets/TicketListView/StagePicker';
+import { Button } from '@/components/ui/Button';
 
 export interface ReleaseStageOption {
   name: string;
@@ -99,7 +100,9 @@ export function ReleaseStagePicker({
   const dotColor = getStageColor(currentStage);
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => {
         e.stopPropagation();
@@ -107,6 +110,7 @@ export function ReleaseStagePicker({
       }}
       onKeyDown={e => e.stopPropagation()}
       className={cn(
+        'border-0 dark:hover:bg-muted hover:text-muted-foreground',
         'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted transition-colors whitespace-nowrap',
         triggerClassName,
       )}
@@ -115,12 +119,12 @@ export function ReleaseStagePicker({
       data-track-name='ToggleRowStage'
     >
       <span
-        className='inline-block w-1.5 h-1.5 rounded-full'
+        className='size-1.5 inline-block w-1.5 h-1.5 rounded-full'
         style={{ backgroundColor: dotColor }}
       />
       <span>{currentStage || '—'}</span>
-      <ChevronDown className='w-3 h-3 opacity-60' />
-    </button>
+      <ChevronDown className='opacity-60 size-3' />
+    </Button>
   );
 
   return (

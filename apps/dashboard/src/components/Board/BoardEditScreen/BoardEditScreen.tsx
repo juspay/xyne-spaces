@@ -1538,7 +1538,8 @@ const BoardEditScreen = ({
               Cancel
             </Button>
             <Button
-              className='bg-[#6276BE] hover:bg-[#5060A0] text-white disabled:opacity-50'
+              variant='default'
+              className='disabled:opacity-50'
               onClick={() => void handleSave()}
               data-track-category='form'
               data-track-name='SAVE_BOARD_EDIT'
@@ -2021,7 +2022,7 @@ const BoardEditScreen = ({
                                       }}
                                       variant='ghost'
                                       size='iconSm'
-                                      className='w-6 h-6 text-muted-foreground hover:text-red-500'
+                                      className='w-6 h-6'
                                       data-track-category='form'
                                       data-track-name='delete-field-hover'
                                     >
@@ -2071,7 +2072,7 @@ const BoardEditScreen = ({
                         onClick={() => setIsAddingField(true)}
                         variant='ghost'
                         size='sm'
-                        className='flex items-center gap-2 text-xyne-primary-600 hover:text-xyne-primary-700 font-medium'
+                        className='flex items-center gap-2 font-medium'
                         data-track-category='form'
                         data-track-name='add-custom-field'
                       >

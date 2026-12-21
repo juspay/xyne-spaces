@@ -20,6 +20,7 @@ import { MentionExtension, mentionPluginKey } from '../../ui/TipTapExtensions';
 import { MentionSelector } from '../../ui/Selectors';
 import { useComposerDragDrop } from '../EmailComposer/useComposerDragDrop';
 import { uploadComposerAttachments } from '../EmailComposer/composerAttachmentUpload';
+import { Button } from '@/components/ui/Button';
 
 const lowlight = createLowlight(all);
 
@@ -262,32 +263,36 @@ const SlackComposer = ({
             <>
               <span className='inline-block size-1.5 rounded-full bg-green-500' />
               <span>Replying as you</span>
-              <button
+              <Button
+                className='text-xs'
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={handleDisconnect}
                 disabled={disconnectMutation.isPending}
-                className='text-xs text-muted-foreground underline hover:text-foreground cursor-pointer'
                 data-track-category='slack-composer'
                 data-track-name='disconnect-slack-user'
                 data-ph-capture-attribute-track-id='disconnect_slack_user'
               >
                 Disconnect
-              </button>
+              </Button>
             </>
           ) : (
             <>
               <span className='inline-block size-1.5 rounded-full bg-muted-foreground' />
               <span>Replying as Xyne Bot</span>
-              <button
+              <Button
+                className='text-xs'
+                variant='link'
+                size='inline'
                 type='button'
                 onClick={handleConnect}
-                className='text-xs text-primary underline hover:text-primary/80 cursor-pointer'
                 data-track-category='slack-composer'
                 data-track-name='connect-slack-user'
                 data-ph-capture-attribute-track-id='connect_slack_user'
               >
                 Connect your Slack
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -359,16 +364,18 @@ const SlackComposer = ({
               >
                 <Paperclip size={12} className='shrink-0 text-muted-foreground' />
                 <span className='truncate'>{a.name}</span>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => removeAttachment(a.id)}
-                  className='shrink-0 text-muted-foreground hover:text-foreground'
+                  className='shrink-0'
                   aria-label={`Remove ${a.name}`}
                   data-track-category='slack-composer'
                   data-track-name='remove-attachment'
                 >
-                  <X size={12} />
-                </button>
+                  <X className='size-3' size={12} />
+                </Button>
               </span>
             ))}
           </div>
@@ -384,38 +391,35 @@ const SlackComposer = ({
               className='hidden'
               onChange={e => void handleFilesSelected(e)}
             />
-            <button
+            <Button
+              variant='ghost'
               type='button'
               onClick={() => fileInputRef.current?.click()}
               disabled={sending || uploading}
-              className='p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
               data-track-category='slack-composer'
               data-track-name='attach-file'
               aria-label='Attach files'
             >
               {uploading ? <Loader2 size={16} className='animate-spin' /> : <Paperclip size={16} />}
-            </button>
+            </Button>
             <EmojiPickerButton onEmojiSelect={handleEmojiSelect} disabled={sending} />
           </div>
           {(() => {
             const canSend = (!!content || attachments.length > 0) && !sending && !uploading;
             return (
-              <button
+              <Button
+                variant='default'
+                size='iconSm'
                 type='button'
                 onClick={() => void handleSend()}
                 disabled={!canSend}
-                className={`p-2 rounded-md transition-all ${
-                  canSend
-                    ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                    : 'bg-muted text-muted-foreground cursor-not-allowed opacity-50'
-                }`}
                 data-track-category='slack-composer'
                 data-track-name='send-reply'
                 aria-label='Send reply'
                 data-ph-capture-attribute-track-id='send_slack_reply'
               >
                 {sending ? <Loader2 size={16} className='animate-spin' /> : <ArrowUp size={16} />}
-              </button>
+              </Button>
             );
           })()}
         </div>

@@ -2,6 +2,7 @@ import { ReactElement, useEffect, useRef } from 'react';
 import { SearchDefault as Search } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
 import { Tooltip } from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 const TURN_ON_EXACT_SEARCH = 'Match the exact phrase';
 const TURN_OFF_EXACT_SEARCH = 'Match every word, any order';
@@ -51,16 +52,18 @@ export const TicketSearchInput = ({
         data-track-name='SearchTickets'
       />
       {value && (
-        <button
+        <Button
+          className='text-[13px]'
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={() => onChange('')}
           aria-label='Clear search'
           data-track-category='Tickets'
           data-track-name='ClearTicketSearch'
-          className='text-[13px] leading-none text-muted-foreground/60 hover:text-foreground'
         >
           ×
-        </button>
+        </Button>
       )}
       <Tooltip content={isExactSearch ? TURN_OFF_EXACT_SEARCH : TURN_ON_EXACT_SEARCH}>
         <button

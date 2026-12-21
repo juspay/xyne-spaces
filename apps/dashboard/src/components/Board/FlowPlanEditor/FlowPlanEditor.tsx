@@ -80,6 +80,7 @@ import {
   type FormBuilderData,
   type FormGate,
 } from './FlowStepConfigPanel';
+import { Button } from '@/components/ui/Button';
 
 export { gateOf } from './FlowPlanNodes';
 
@@ -1418,17 +1419,19 @@ export const FlowPlanEditor: React.FC<FlowPlanEditorProps> = ({
             />
             <Panel position='top-left'>
               <div className='flex flex-col items-start gap-2'>
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   type='button'
                   onClick={handleRearrange}
                   data-track-category='flow_plan_editor'
                   data-track-name='rearrange_steps'
-                  className='flex items-center gap-1.5 bg-background border border-border rounded-lg px-2.5 py-1.5 shadow-sm text-[12px] text-muted-foreground hover:text-[#6276be] hover:border-[#6276be] transition-colors'
+                  className='text-[12px] flex items-center gap-1.5 shadow-sm'
                   title='Auto-arrange steps'
                 >
-                  <LayoutGrid size={13} />
+                  <LayoutGrid className='size-[13px]' size={13} />
                   <span className='font-medium'>Rearrange</span>
-                </button>
+                </Button>
                 {!readOnly && (
                   <>
                     <button

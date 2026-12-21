@@ -57,6 +57,7 @@ import {
   type GraphPosition,
   type TransitionGraphLayout,
 } from './transitionGraphLayout';
+import { Button } from '@/components/ui/Button';
 
 export type { GraphPosition, TransitionGraphLayout } from './transitionGraphLayout';
 
@@ -554,16 +555,18 @@ const StageActionsPanel: React.FC<StageActionsPanelProps> = ({
             {stage.name || 'Stage'}
           </span>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Close stage actions'
           onClick={onClose}
           data-track-category='board_stage_config'
           data-track-name='close_stage_actions'
-          className='p-1.5 rounded-md hover:bg-muted text-muted-foreground transition-colors shrink-0'
+          className='shrink-0 size-7'
         >
-          <X size={13} />
-        </button>
+          <X className='size-[13px]' size={13} />
+        </Button>
       </div>
 
       <div className='flex flex-col gap-4 px-4 py-4'>
@@ -683,16 +686,18 @@ const StageActionsPanel: React.FC<StageActionsPanelProps> = ({
       </div>
 
       <div className='px-4 py-3 border-t border-border'>
-        <button
+        <Button
+          variant='destructive'
+          size='sm'
           type='button'
           onClick={onDelete}
           data-track-category='board_stage_config'
           data-track-name='delete_stage'
-          className='w-full flex items-center justify-center gap-[6px] text-[12px] font-medium text-red-500 hover:bg-red-50 rounded-lg py-1.5 transition-colors'
+          className='text-[12px] w-full flex items-center justify-center gap-[6px]'
         >
-          <Trash2 size={13} />
+          <Trash2 className='size-[13px]' size={13} />
           <span>Delete stage</span>
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -772,27 +777,31 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
       <div className='flex items-center justify-between px-4 py-3 border-b border-border bg-muted/30'>
         <div className='flex items-center gap-1.5 min-w-0'>{headerLabel}</div>
         <div className='flex items-center gap-1 shrink-0'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => (props.isAllEdge ? setShowDeleteChecklist(true) : props.onRemoveEdge())}
             data-track-category='board_stage_config'
             data-track-name='remove_transition'
-            className='p-1.5 rounded-md hover:bg-red-50 text-muted-foreground hover:text-red-500 transition-colors'
+            className='size-7'
             title='Remove'
             aria-label='Remove'
           >
-            <Trash2 size={13} />
-          </button>
-          <button
+            <Trash2 className='size-[13px]' size={13} />
+          </Button>
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Save and close'
             onClick={onClose}
             data-track-category='board_stage_config'
             data-track-name='close_transition_config'
-            className='p-1.5 rounded-md hover:bg-muted text-muted-foreground transition-colors'
+            className='size-7'
           >
-            <Save size={13} />
-          </button>
+            <Save className='size-[13px]' size={13} />
+          </Button>
         </div>
       </div>
 
@@ -824,16 +833,20 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
             ))}
           </div>
           <div className='flex items-center gap-2'>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={() => setShowDeleteChecklist(false)}
               data-track-category='board_stage_config'
               data-track-name='cancel_all_edge_delete'
-              className='flex-1 py-1.5 rounded-lg border border-border text-[12px] text-muted-foreground hover:bg-muted transition-colors'
+              className='text-[12px] flex-1'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='destructive'
+              size='sm'
               type='button'
               onClick={() => {
                 if (props.isAllEdge) props.onRemoveSources(Array.from(checkedSources));
@@ -841,10 +854,10 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
               disabled={checkedSources.size === 0}
               data-track-category='board_stage_config'
               data-track-name='confirm_all_edge_delete'
-              className='flex-1 py-1.5 rounded-lg bg-red-500 text-white text-[12px] font-medium hover:bg-red-600 disabled:opacity-50 transition-colors'
+              className='text-[12px] flex-1'
             >
               Remove selected
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
@@ -860,26 +873,30 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
                   {formMap.get(meta.formId) || 'Form'}
                 </span>
                 <div className='flex items-center gap-1'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     aria-label='Edit transition form'
                     onClick={onOpenEdgeForm}
                     data-track-category='board_stage_config'
                     data-track-name='edit_transition_form'
-                    className='p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors'
+                    className='size-6'
                   >
-                    <Pencil size={11} />
-                  </button>
-                  <button
+                    <Pencil className='size-[11px]' size={11} />
+                  </Button>
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     aria-label='Remove transition form'
                     onClick={() => onUpdateMeta({ formId: null })}
                     data-track-category='board_stage_config'
                     data-track-name='remove_transition_form'
-                    className='p-1 rounded hover:bg-red-50 text-muted-foreground hover:text-red-500 transition-colors'
+                    className='size-6'
                   >
-                    <X size={11} />
-                  </button>
+                    <X className='size-[11px]' size={11} />
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -1007,16 +1024,18 @@ const EdgeSettingsPanel: React.FC<EdgeSettingsPanelProps> = props => {
                   <span className='text-[14px] font-medium text-foreground'>PR Status - {ps}</span>
                 </button>
               ))}
-              <button
+              <Button
+                variant='link'
+                size='inline'
                 type='button'
                 onClick={() => props.onAddCondition()}
                 data-track-category='board_stage_config'
                 data-track-name='add_condition_for_edge'
-                className='flex items-center gap-[6px] text-[13px] font-medium text-[#6276be] hover:text-[#5060a0] p-[4px] rounded-[6px] w-full'
+                className='justify-start text-[13px] flex items-center gap-[6px] w-full'
               >
-                <GitBranch size={13} className='text-[#6276be]' />
+                <GitBranch size={13} className='text-[#6276be] size-[13px]' />
                 <span>Add Condition</span>
-              </button>
+              </Button>
 
               {/* SLA */}
               <div>
@@ -1781,7 +1800,9 @@ export const NonLinearTransitionEditor: React.FC<NonLinearTransitionEditorProps>
         {/* Toolbar: Rearrange + Condense/Expand */}
         <Panel position='top-left'>
           <div className='flex items-center gap-2'>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={() => {
                 const layout = layoutFor(stages);
@@ -1794,27 +1815,33 @@ export const NonLinearTransitionEditor: React.FC<NonLinearTransitionEditorProps>
               }}
               data-track-category='board_stage_config'
               data-track-name='rearrange_stages'
-              className='flex items-center gap-1.5 bg-background border border-border rounded-lg px-2.5 py-1.5 shadow-sm text-[12px] text-muted-foreground hover:text-[#6276be] hover:border-[#6276be] transition-colors'
+              className='text-[12px] flex items-center gap-1.5 shadow-sm'
               title='Auto-arrange stages'
             >
-              <LayoutGrid size={13} />
+              <LayoutGrid className='size-[13px]' size={13} />
               <span className='font-medium'>Rearrange</span>
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={selectedEdge?.isAllEdge ? handleExpandSelected : handleCondenseEdges}
               data-track-category='board_stage_config'
               data-track-name={selectedEdge?.isAllEdge ? 'expand_all_edge' : 'condense_edges'}
-              className='flex items-center gap-1.5 bg-background border border-border rounded-lg px-2.5 py-1.5 shadow-sm text-[12px] text-muted-foreground hover:text-[#6276be] hover:border-[#6276be] transition-colors'
+              className='text-[12px] flex items-center gap-1.5 shadow-sm'
               title={
                 selectedEdge?.isAllEdge
                   ? 'Show individual transitions for this "All" group'
                   : 'Re-merge any manually expanded "All" groups'
               }
             >
-              {selectedEdge?.isAllEdge ? <Expand size={13} /> : <Merge size={13} />}
+              {selectedEdge?.isAllEdge ? (
+                <Expand className='size-[13px]' size={13} />
+              ) : (
+                <Merge className='size-[13px]' size={13} />
+              )}
               <span className='font-medium'>{selectedEdge?.isAllEdge ? 'Expand' : 'Condense'}</span>
-            </button>
+            </Button>
           </div>
         </Panel>
 
@@ -1828,16 +1855,18 @@ export const NonLinearTransitionEditor: React.FC<NonLinearTransitionEditorProps>
               <span className='opacity-40'>·</span>
               <span>Dashed = moves back</span>
             </div>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={onAddStage}
               data-track-category='board_stage_config'
               data-track-name='add_stage'
-              className='flex items-center gap-1.5 bg-background border border-dashed border-[#6276be]/50 hover:border-[#6276be] rounded-lg px-3 py-1.5 shadow-sm text-[12px] text-[#6276be] hover:text-[#4f61a8] transition-colors font-medium'
+              className='text-[12px] flex items-center gap-1.5 shadow-sm'
             >
-              <Plus size={13} />
+              <Plus className='size-[13px]' size={13} />
               Add Stage
-            </button>
+            </Button>
           </div>
         </Panel>
 

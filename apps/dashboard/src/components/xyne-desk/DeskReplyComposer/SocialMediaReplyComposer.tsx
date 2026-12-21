@@ -4,6 +4,7 @@ import { toast } from '@/utils/toast';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { getApiErrorMessage } from '../../../utils/apiError';
 import { useEmailDraftOperations, type EmailDraftRecord } from '../../../hooks/useEmailDraft';
+import { Button } from '@/components/ui/Button';
 
 interface SocialMediaReplyComposerProps {
   conversationId: string;
@@ -103,22 +104,19 @@ export const SocialMediaReplyComposer = ({
               {content.length}/{maxLength}
             </span>
           )}
-          <button
+          <Button
+            variant='default'
+            size='iconSm'
             type='button'
             onClick={() => void handleSend()}
             disabled={!canSend}
-            className={`rounded-md p-2 transition-all ${
-              canSend
-                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : 'cursor-not-allowed bg-muted text-muted-foreground opacity-50'
-            }`}
             data-track-category={trackingCategory}
             data-track-name='send-reply'
             aria-label='Send reply'
             data-ph-capture-attribute-track-id='desk_send_social_reply'
           >
             {sending ? <Loader2 size={16} className='animate-spin' /> : <ArrowUp size={16} />}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -10,6 +10,7 @@ import {
 } from '../../ui/dropdown-menu';
 import { cn } from '../../../utils/classNames';
 import type { HiddenColumnsPanelProps } from './HiddenColumnsPanel.types';
+import { Button } from '@/components/ui/Button';
 
 const PANEL_OPEN_KEY = 'xyne:kanban-hidden-columns-open';
 const PANEL_OPEN_CHANGE_EVENT = 'xyne:kanban-hidden-columns-open-change';
@@ -42,16 +43,18 @@ const HiddenColumnRow: React.FC<{
     <span className='text-[13px] tabular-nums text-muted-foreground'>{count}</span>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label={`${stage.name} hidden column options`}
-          className='flex size-[26px] shrink-0 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:bg-background hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-7'
           data-track-category='Tickets'
           data-track-name='OpenHiddenKanbanColumnMenu'
           data-track-metadata={JSON.stringify({ stageId: stage.id, stageName: stage.name })}
         >
           <ThreeDotsMenuHorizontal className='size-4' />
-        </button>
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' className='w-[206px] rounded-xl p-[5px]'>
         <DropdownMenuItem

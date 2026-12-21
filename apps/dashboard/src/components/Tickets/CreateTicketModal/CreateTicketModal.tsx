@@ -2457,7 +2457,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
               size='icon'
               onClick={handleShareCreateTicketLink}
               disabled={form.state.isSubmitting || !hasShareableContent}
-              className='size-6'
+              className='size-6 disabled:pointer-events-auto disabled:cursor-not-allowed'
               aria-label='Copy shareable link'
               title={
                 hasShareableContent
@@ -2733,10 +2733,12 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                   className='h-auto border-none p-0 text-[14px] font-medium leading-[18px] text-foreground focus-visible:ring-0'
                                 />
                               </div>
-                              <button
+                              <Button
+                                className='text-[14px]'
+                                variant='ghost'
+                                size='inline'
                                 type='button'
                                 onClick={saveEditedSubTicket}
-                                className='text-[14px] leading-[18px] text-muted-foreground hover:text-muted-foreground'
                                 data-track-category='Tickets'
                                 data-track-name='SaveEditedSubTicket'
                                 data-track-metadata={JSON.stringify({
@@ -2744,7 +2746,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                 })}
                               >
                                 Done
-                              </button>
+                              </Button>
                             </div>
                             <Textarea
                               value={editingSubTicketDescription}
@@ -2772,10 +2774,12 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                               )}
                             </div>
                             <div className='flex shrink-0 items-center gap-4'>
-                              <button
+                              <Button
+                                className='text-[14px]'
+                                variant='ghost'
+                                size='inline'
                                 type='button'
                                 onClick={() => beginEditSubTicket(index)}
-                                className='text-[14px] leading-[18px] text-muted-foreground hover:text-muted-foreground'
                                 data-track-category='Tickets'
                                 data-track-name='EditSubTicket'
                                 data-track-metadata={JSON.stringify({
@@ -2783,12 +2787,13 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                 })}
                               >
                                 Edit
-                              </button>
-                              <button
+                              </Button>
+                              <Button
+                                variant='ghost'
+                                size='iconSm'
                                 type='button'
                                 onClick={() => deleteSubTicket(index)}
                                 aria-label={`Delete subticket ${index + 1}`}
-                                className='text-muted-foreground hover:text-muted-foreground'
                                 data-track-category='Tickets'
                                 data-track-name='DeleteSubTicket'
                                 data-track-metadata={JSON.stringify({
@@ -2796,7 +2801,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                 })}
                               >
                                 <Trash2 className='size-[14px]' />
-                              </button>
+                              </Button>
                             </div>
                           </div>
                         )}

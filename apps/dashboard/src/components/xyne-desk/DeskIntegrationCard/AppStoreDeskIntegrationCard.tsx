@@ -240,32 +240,36 @@ export const AppStoreDeskIntegrationCard = ({
                 autoComplete='off'
               />
               {bundleIdRows.length > 1 && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() =>
                     setBundleIdRows(rows => rows.filter((_, rowIndex) => rowIndex !== index))
                   }
-                  className='mt-2 text-muted-foreground hover:text-destructive'
+                  className='mt-2'
                   aria-label={`Remove bundle ID ${index + 1}`}
                   data-track-category='app-store-desk-integration'
                   data-track-name='remove-app-store-bundle-id'
                 >
-                  <Trash2 size={14} />
-                </button>
+                  <Trash2 className='size-3.5' size={14} />
+                </Button>
               )}
             </div>
           ))}
-          <button
+          <Button
+            variant='link'
+            size='inline'
             type='button'
             onClick={() => setBundleIdRows(rows => [...rows, createBundleIdRow()])}
             data-track-category='app-store-desk-integration'
             data-track-name='add-app-store-bundle-id'
             disabled={bundleIdRows.length >= 20}
-            className='inline-flex items-center gap-1 self-start text-sm text-primary hover:text-primary/80 disabled:cursor-not-allowed disabled:opacity-50'
+            className='inline-flex items-center gap-1 self-start'
           >
-            <Plus size={14} />
+            <Plus className='size-3.5' size={14} />
             Add another
-          </button>
+          </Button>
           <div className='flex justify-end gap-2'>
             <Button type='button' variant='outline' onClick={() => setShowAddApps(false)}>
               Cancel

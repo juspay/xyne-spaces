@@ -39,6 +39,7 @@ import {
 } from '../constants';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../ui/Select';
 import SignatureIcon from '../../../icons/SignatureIcon';
+import { Button } from '@/components/ui/Button';
 
 type DeskSettingsForm = ReturnType<typeof useDeskSettingsForm>;
 
@@ -422,17 +423,18 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                 <span className='text-[13px] font-medium leading-[18px] tracking-[-0.2px] text-desk-accent-foreground'>
                   {alias}
                 </span>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => setDlAliases(prev => prev.filter((_, i) => i !== idx))}
                   disabled={!canManage}
-                  className='text-desk-accent-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
                   data-track-category='DeskSettings'
                   data-track-name='RemoveDlAlias'
                   aria-label={`Remove ${alias}`}
                 >
-                  <X size={14} />
-                </button>
+                  <X className='size-3.5' size={14} />
+                </Button>
               </div>
             ))}
             <input
@@ -479,17 +481,18 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                   <span className='text-[13px] font-medium leading-[18px] tracking-[-0.2px] text-desk-accent-foreground font-medium'>
                     {email}
                   </span>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={() => setCcEmails(prev => prev.filter((_, i) => i !== idx))}
                     disabled={!canManage}
-                    className='text-desk-accent-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
                     data-track-category='DeskSettings'
                     data-track-name='RemoveCcEmail'
                     aria-label={`Remove ${email}`}
                   >
-                    <X size={14} />
-                  </button>
+                    <X className='size-3.5' size={14} />
+                  </Button>
                 </div>
               ))}
               <input
@@ -753,7 +756,9 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                       >
                         {label}
                       </span>
-                      <button
+                      <Button
+                        variant={isMissing ? 'destructive' : 'ghost'}
+                        size='iconSm'
                         type='button'
                         onClick={() =>
                           setDuplicateScopeFieldIds(
@@ -761,15 +766,13 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                           )
                         }
                         disabled={!canManage || !duplicateDetectionEnabled}
-                        className={`hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 ${
-                          isMissing ? 'text-destructive' : 'text-desk-accent-foreground'
-                        }`}
+                        className='size-4'
                         data-track-category='DeskSettings'
                         data-track-name='RemoveDuplicateScopeField'
                         aria-label={`Remove ${label}`}
                       >
-                        <X size={14} />
-                      </button>
+                        <X className='size-3.5' size={14} />
+                      </Button>
                     </div>
                   );
                 })}
@@ -809,18 +812,20 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                     trackCategory='DeskSettings'
                     trackName='DuplicateScopeFieldOption'
                     trigger={
-                      <button
+                      <Button
+                        variant='outline'
+                        size='sm'
                         type='button'
-                        className='inline-flex h-[28px] items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-desk-label text-foreground shadow-xs transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50'
+                        className='inline-flex items-center gap-1.5 h-7'
                         disabled={
                           !canManage || !duplicateDetectionEnabled || duplicateScopeFieldCapReached
                         }
                         data-track-category='DeskSettings'
                         data-track-name='AddDuplicateScopeField'
                       >
-                        <Plus size={14} />
+                        <Plus className='size-3.5' size={14} />
                         <span>Add field</span>
-                      </button>
+                      </Button>
                     }
                   />
                 )}
@@ -936,9 +941,11 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                 />
               </svg>
 
-              <button
+              <Button
+                variant='outline'
+                size='sm'
                 type='button'
-                className='inline-flex h-[32px] items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-desk-label text-foreground shadow-xs transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50'
+                className='inline-flex items-center gap-1.5'
                 disabled={!signatureAutoAppendEnabled}
                 onClick={() => {
                   setEditingSignature(undefined);
@@ -947,9 +954,9 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                 data-track-category='DeskSettings'
                 data-track-name='AddSignature'
               >
-                <Plus size={14} />
+                <Plus className='size-3.5' size={14} />
                 <span>Add Signature</span>
-              </button>
+              </Button>
             </div>
           ) : signatures && signatures.length > 0 && !signatureModalOpen ? (
             <div
@@ -972,7 +979,9 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                     </div>
                     <div className='flex items-center gap-3 opacity-0 group-hover:opacity-100 transition-opacity shrink-0'>
                       {!sig.isDefault && (
-                        <button
+                        <Button
+                          className='text-[13px]'
+                          variant='ghost'
                           type='button'
                           data-ph-capture-attribute-track-id='set_default_signature'
                           onClick={() =>
@@ -983,7 +992,6 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                               }),
                             )
                           }
-                          className='h-auto p-0 text-[13px] font-medium leading-[120%] tracking-[-0.1px] text-foreground hover:bg-transparent'
                           data-track-category='DeskSettings'
                           data-track-name='SetDefaultSignature'
                           data-track-metadata={JSON.stringify({
@@ -992,42 +1000,47 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                           })}
                         >
                           Set as default
-                        </button>
+                        </Button>
                       )}
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         onClick={() => {
                           setEditingSignature(sig);
                           setSignatureModalOpen(true);
                         }}
-                        className='text-desk-muted transition-colors hover:text-foreground'
                         title='Edit signature'
                         aria-label='Edit signature'
                         data-track-category='DeskSettings'
                         data-track-name='EditSignature'
                       >
                         <Pencil size={16} />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         data-ph-capture-attribute-track-id='delete_signature'
                         onClick={() => zero.mutate(mutators.emailSignature.delete({ id: sig.id }))}
-                        className='size-auto p-0 text-desk-muted transition-colors hover:bg-transparent hover:text-red-500'
+                        className='size-4'
                         title='Delete signature'
                         aria-label='Delete signature'
                         data-track-category='DeskSettings'
                         data-track-name='DeleteSignature'
                       >
                         <Trash2 size={16} />
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 ))}
               </div>
               <div className='flex justify-end'>
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   type='button'
-                  className='inline-flex h-[32px] items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-desk-label text-foreground shadow-xs transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50'
+                  className='inline-flex items-center gap-1.5'
                   disabled={!signatureAutoAppendEnabled}
                   onClick={() => {
                     setEditingSignature(undefined);
@@ -1036,9 +1049,9 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
                   data-track-category='DeskSettings'
                   data-track-name='AddSignature'
                 >
-                  <Plus size={14} />
+                  <Plus className='size-3.5' size={14} />
                   <span>Add Signature</span>
-                </button>
+                </Button>
               </div>
             </div>
           ) : null}

@@ -24,6 +24,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useFormEditLock } from '../../../hooks/useFormEditLock';
 import { fromZeroRows } from '../../../utils/form/formBuilderMapper';
 import { FormBuilder, restFormAdapter, type FormBuilderRequestContext } from '../FormBuilder';
+import { Button } from '@/components/ui/Button';
 
 interface CreateFormModalProps {
   open: boolean;
@@ -212,13 +213,15 @@ export const CreateFormModal = ({
               }
               side='top'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 aria-label='About the project for new fields'
-                className='text-muted-foreground hover:text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-full'
+                className='rounded-full border-0 text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
               >
                 <CircleHelp className='size-3.5' />
-              </button>
+              </Button>
             </Tooltip>
           </span>
           <Combobox
@@ -343,29 +346,33 @@ export const CreateFormModal = ({
           </p>
           <div className='flex shrink-0 items-center gap-1.5'>
             {form && isReadOnly && !locked && (
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 type='button'
                 onClick={() => setIsEditing(true)}
                 disabled={!areFieldsLoaded}
-                className='flex h-7 items-center justify-center gap-2 rounded-[10px] p-2 text-base leading-[1.2] tracking-[-0.16px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50'
+                className='text-base flex items-center justify-center gap-2 h-7'
                 data-track-category='Forms'
                 data-track-name='EditForm'
                 data-track-metadata={JSON.stringify({ formId: form.id })}
               >
                 <PencilEditBox className='size-4' />
                 Edit
-              </button>
+              </Button>
             )}
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => onOpenChange(false)}
               aria-label='Close'
-              className='flex h-7 w-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+              className='flex shrink-0 items-center justify-center size-7'
               data-track-category='Forms'
               data-track-name='CloseFormModal'
             >
               <MultipleCrossCancelDefault className='size-4' />
-            </button>
+            </Button>
           </div>
         </div>
 

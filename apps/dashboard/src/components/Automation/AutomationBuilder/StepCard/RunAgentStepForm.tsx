@@ -8,6 +8,7 @@ import { SchemaJsonEditor, type SchemaTree } from '../SchemaForm/SchemaJsonEdito
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
 import type { ValidationIssue } from '../../Automation.types';
 import { fetchClawAgents, type ClawAgent } from '../../../../api/automationsApi';
+import { Button } from '@/components/ui/Button';
 
 interface RunAgentConfigShape {
   agentSlug?: string;
@@ -125,16 +126,18 @@ export function RunAgentStepForm({
             <span className='hidden truncate text-xs text-muted-foreground sm:inline'>
               {selectedAgent.slug}
             </span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Change agent'
               data-track-category='automation-builder'
               data-track-name='run-agent-step-clear-agent'
               onClick={() => setField('agentSlug', '')}
-              className='ml-1 flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground'
+              className='ml-1 flex items-center justify-center rounded-full size-5'
             >
               <X className='size-3' />
-            </button>
+            </Button>
           </div>
         ) : agentsLoading ? (
           <div className='text-xs text-muted-foreground'>Loading agents…</div>

@@ -17,6 +17,7 @@ import {
 import { getApiErrorMessage } from '../../../utils/apiError';
 import { Dialog } from '../../ui/Dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
+import { Button } from '@/components/ui/Button';
 
 const inputClass =
   'w-full rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm text-foreground shadow-xs focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent';
@@ -207,16 +208,17 @@ export const CallConnectionDialog = ({
               Telephony.
             </p>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => onOpenChange(false)}
-            className='rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
             aria-label='Close'
             data-track-category='workspace-telephony'
             data-track-name='CloseConnectionDialog'
           >
             <X className='size-5' />
-          </button>
+          </Button>
         </div>
 
         <div className='flex-1 overflow-y-auto px-6 py-6'>
@@ -293,13 +295,15 @@ export const CallConnectionDialog = ({
                           <code className='min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-xs text-foreground'>
                             {existing?.webhookUrl ?? 'Unavailable'}
                           </code>
-                          <button
+                          <Button
+                            variant='outline'
+                            size='inline'
                             type='button'
                             onClick={() => void copyWebhookUrl()}
                             disabled={!existing?.webhookUrl}
                             data-track-category='workspace-telephony'
                             data-track-name='CopyWebhookUrl'
-                            className='inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
+                            className='px-2 py-1 text-xs inline-flex items-center gap-1'
                           >
                             {copied ? (
                               <Check className='size-3.5' />
@@ -307,7 +311,7 @@ export const CallConnectionDialog = ({
                               <Copy className='size-3.5' />
                             )}
                             {copied ? 'Copied' : 'Copy'}
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     </Field>
@@ -315,16 +319,16 @@ export const CallConnectionDialog = ({
 
                   {isEdit && provider?.supportsSubscribe ? (
                     <div>
-                      <button
+                      <Button
+                        variant='outline'
                         type='button'
                         onClick={() => subscribeMutation.mutate()}
                         disabled={subscribeMutation.isPending}
-                        className='rounded-[12px] border border-border bg-background px-3 py-2 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
                         data-track-category='workspace-telephony'
                         data-track-name='SubscribeLiveEvents'
                       >
                         {subscribeMutation.isPending ? 'Subscribing…' : 'Reconnect live events'}
-                      </button>
+                      </Button>
                     </div>
                   ) : null}
 
@@ -371,16 +375,17 @@ export const CallConnectionDialog = ({
 
         <div className='flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-4'>
           <p className='min-w-0 flex-1 text-sm text-red-500'>{saveError}</p>
-          <button
+          <Button
+            variant='default'
             type='button'
             onClick={onSave}
             disabled={!canSave}
-            className='rounded-[12px] border border-desk-accent bg-desk-accent px-4 py-2 text-sm font-medium text-white shadow-xs transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50'
+            className='transition-opacity'
             data-track-category='workspace-telephony'
             data-track-name='SaveConnection'
           >
             {mutation.isPending ? 'Saving…' : isEdit ? 'Save connection' : 'Add connection'}
-          </button>
+          </Button>
         </div>
       </div>
     </Dialog>

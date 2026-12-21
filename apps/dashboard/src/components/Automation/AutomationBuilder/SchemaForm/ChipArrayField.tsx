@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface ChipArrayFieldProps {
   value: string[];
@@ -54,7 +55,9 @@ export function ChipArrayField({
           )}
         >
           <span className='break-all'>{item}</span>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -62,15 +65,11 @@ export function ChipArrayField({
             }}
             data-track-category='automation-builder'
             data-track-name='chip-array-remove'
-            className={cn(
-              'ml-0.5 rounded-full p-0.5 text-muted-foreground',
-              'hover:bg-accent hover:text-foreground',
-              'focus:ring-2 focus:ring-ring',
-            )}
+            className='ml-0.5 size-4 rounded-full'
             aria-label={`Remove ${item}`}
           >
             <X className='size-3' />
-          </button>
+          </Button>
         </span>
       ))}
       <input

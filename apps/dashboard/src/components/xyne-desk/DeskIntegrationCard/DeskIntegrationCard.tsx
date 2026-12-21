@@ -13,7 +13,6 @@ import { clearDeskContactsCache } from '../../../hooks/useDeskContacts';
 import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
 import { Dialog } from '../../ui/Dialog';
 import Button from '../../ui/Button';
-import { cn } from '../../../utils/classNames';
 
 interface DeskIntegrationCardProps {
   channelId: string;
@@ -112,39 +111,34 @@ export const DeskIntegrationCard = ({
             visual cleanup so the panel doesn't advertise actions the
             user can't take. */}
         {canManage && isConnected && (
-          <button
+          <Button
+            variant='destructive'
+            size='sm'
             type='button'
             onClick={() => setShowDisconnectConfirm(true)}
             disabled={isDisconnecting}
-            className={cn(
-              'inline-flex h-[32px] shrink-0 items-center gap-1.5 px-[10px] py-1.5 text-desk-label',
-              'text-desk-destructive border rounded-[10px] shadow-xs',
-              'hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
-            )}
+            className='shrink-0'
             data-track-category='desk-integration'
             data-track-name='open-disconnect-confirm'
           >
-            <Unplug size={14} className='shrink-0' />
+            <Unplug size={14} className='shrink-0 size-3.5' />
             Disconnect
-          </button>
+          </Button>
         )}
         {canManage && !isConnected && (
-          <button
+          <Button
+            variant='outline'
             type='button'
             onClick={() => void handleReconnect()}
             disabled={isReconnecting || isDisconnecting}
-            className={cn(
-              'inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-sm font-medium',
-              'text-foreground border border-border rounded-[10px] bg-background shadow-xs',
-              'hover:bg-desk-accent-subtle transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
-            )}
+            className='shrink-0'
             data-track-category='desk-integration'
             data-track-name='connect'
             data-ph-capture-attribute-track-id='desk_integration_reconnect'
           >
-            <Plug size={14} className='shrink-0' />
+            <Plug size={14} className='shrink-0 size-3.5' />
             {isReconnecting ? 'Redirecting…' : 'Connect'}
-          </button>
+          </Button>
         )}
       </div>
 

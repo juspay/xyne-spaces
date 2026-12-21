@@ -3,6 +3,7 @@ import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { ChevronRight, PlusDefault as Plus, SearchDefault as Search } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
 import type { FilterFieldDef } from './filterChips';
+import { Button } from '@/components/ui/Button';
 
 interface AddFilterChipProps {
   fields: FilterFieldDef[];
@@ -34,16 +35,18 @@ export const AddFilterChip = ({
       }}
     >
       <PopoverPrimitive.Trigger asChild>
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
-          className='group inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-[9px] border border-dashed border-border bg-background px-[10px] text-[12px] font-medium text-muted-foreground transition-colors hover:border-muted-foreground/40 hover:bg-muted hover:text-foreground'
+          className='group inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-[9px] border-dashed px-[10px] text-[12px] font-medium text-muted-foreground hover:border-muted-foreground/40 hover:text-foreground'
           data-testid='more-filters-btn'
           data-track-category='Tickets'
           data-track-name='OpenAddFilter'
         >
           <Plus className='size-3' />
           Filter
-        </button>
+        </Button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content

@@ -36,6 +36,7 @@ import {
   type TicketListColumnWidths,
 } from './ticketListColumns';
 import type { TicketListColumnDefinition } from './ticketListColumns';
+import { Button } from '@/components/ui/Button';
 
 const PAGE_SIZE = 50;
 const COLUMN_WIDTHS_STORAGE_KEY = 'xyne:desk-ticket-list-column-widths:v2';
@@ -966,32 +967,36 @@ export const TicketListView = function TicketListView({
               sideOffset={4}
               className='p-1 w-32'
               trigger={
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   aria-label='Selection options'
                   data-track-category='Support'
                   data-track-name='SelectAllMenu'
-                  className='p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted'
+                  className='size-5'
                 >
-                  <ChevronDown size={14} />
-                </button>
+                  <ChevronDown className='size-3.5' size={14} />
+                </Button>
               }
             >
               <div className='flex flex-col'>
                 {selectAllOptions.map(opt => (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='sm'
                     key={opt.label}
                     type='button'
                     onClick={() => {
                       opt.run();
                       setSelectAllMenuOpen(false);
                     }}
-                    className='text-left px-3 py-1.5 text-xs text-foreground rounded hover:bg-muted'
+                    className='justify-start text-xs text-left'
                     data-track-category='Support'
                     data-track-name={`SelectAll${opt.label}`}
                   >
                     {opt.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </Popover>
@@ -1004,28 +1009,32 @@ export const TicketListView = function TicketListView({
         )}
         <div data-slot='ticket-list-pagination' className='flex items-center gap-2'>
           <span className='text-sm text-muted-foreground px-1'>{rangeLabel}</span>
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             onClick={goToPrevPage}
             disabled={pageIndex === 0}
             aria-label='Previous page'
             data-track-category='Support'
             data-track-name='PaginationPrev'
-            className='p-1.5 rounded-full border border-border hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed'
+            className='rounded-full size-7'
           >
-            <ChevronLeft size={14} />
-          </button>
-          <button
+            <ChevronLeft className='size-3.5' size={14} />
+          </Button>
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             onClick={goToNextPage}
             disabled={isLastPage}
             aria-label='Next page'
             data-track-category='Support'
             data-track-name='PaginationNext'
-            className='p-1.5 rounded-full border border-border hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed'
+            className='rounded-full size-7'
           >
-            <ChevronRight size={14} />
-          </button>
+            <ChevronRight className='size-3.5' size={14} />
+          </Button>
         </div>
       </div>
       <div ref={tableWrapperRef} className='relative flex-1 min-h-0 min-w-0'>

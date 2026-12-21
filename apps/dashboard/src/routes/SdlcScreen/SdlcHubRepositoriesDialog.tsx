@@ -215,15 +215,17 @@ export function SdlcHubRepositoriesDialog(props: {
                   matchTriggerWidth
                 />
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => setRegisteringLink(true)}
-                className='mt-2 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline'
+                className='text-xs mt-2'
                 data-track-category='SdlcHub'
                 data-track-name='HubRepositoryRegisterByLink'
               >
                 Not listed? Register by link
-              </button>
+              </Button>
             </div>
           </div>
 

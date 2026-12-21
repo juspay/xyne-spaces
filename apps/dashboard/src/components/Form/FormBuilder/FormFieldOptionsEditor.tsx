@@ -17,6 +17,7 @@ import {
 } from '../../../utils/board';
 import type { BuilderFieldOption } from './FormBuilder.types';
 import { SortableOptionRow } from './SortableOptionRow';
+import { Button } from '@/components/ui/Button';
 
 type OptionsEditMode = 'individual' | 'bulk';
 
@@ -140,18 +141,20 @@ export const FormFieldOptionsEditor = ({
         <label className='text-[12px] font-semibold' htmlFor={`options-${rowId}`}>
           Options
         </label>
-        <button
+        <Button
+          className='text-[12px]'
+          variant='link'
+          size='inline'
           type='button'
           onClick={toggleEditMode}
           disabled={disabled}
-          className='text-[12px] text-[#6276be] font-medium hover:underline disabled:cursor-not-allowed disabled:opacity-50'
           data-track-category={trackingCategory}
           data-track-name={
             editMode === 'bulk' ? 'switch_to_individual_options' : 'switch_to_bulk_options'
           }
         >
           {editMode === 'bulk' ? 'Edit one at a time' : 'Bulk add'}
-        </button>
+        </Button>
       </div>
 
       {editMode === 'bulk' ? (

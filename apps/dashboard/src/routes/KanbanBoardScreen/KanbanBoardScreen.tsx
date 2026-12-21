@@ -4691,7 +4691,9 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
           <div className='relative flex h-full flex-col overflow-hidden rounded-lg border border-border bg-muted'>
             {selectedGraphRootTicketId ? (
               <div className='flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-background px-4 py-2.5'>
-                <button
+                <Button
+                  variant='secondary'
+                  size='icon'
                   type='button'
                   onClick={() => {
                     setSelectedGraphRootTicketId(null);
@@ -4701,10 +4703,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                   title={`Back to main ${noun.plural}`}
                   data-track-category='flow_board'
                   data-track-name='back_to_main_tickets'
-                  className='flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+                  className='flex shrink-0 items-center justify-center'
                 >
                   <ArrowLeft className='h-[18px] w-[18px]' />
-                </button>
+                </Button>
                 <div className='h-6 w-px shrink-0 bg-border' aria-hidden='true' />
                 <div className='flex min-w-0 flex-auto items-center gap-2.5'>
                   <h2 className='truncate text-[15px] font-bold tracking-[-0.01em] text-foreground'>
@@ -4735,7 +4737,9 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                   />
                 </label>
                 <Tooltip content='Ask AI' side='bottom'>
-                  <button
+                  <Button
+                    variant='outline'
+                    size='icon'
                     type='button'
                     onClick={() => {
                       // Same path as the channel header: the app-level docked
@@ -4755,25 +4759,27 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                     aria-label='Ask AI'
                     data-track-category='flow_board'
                     data-track-name='ask_ai_flow_run'
-                    className='flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                    className='flex shrink-0 items-center justify-center'
                   >
                     <XyneAIStar />
-                  </button>
+                  </Button>
                 </Tooltip>
                 <DropdownMenu.Root>
                   <DropdownMenu.Trigger asChild>
-                    <button
+                    <Button
+                      variant='outline'
+                      size='icon'
                       type='button'
                       disabled={flowRunExporting !== null || selectedRunExportRows.length === 0}
                       aria-label='Download'
                       title={flowRunExporting ? 'Downloading…' : 'Download'}
                       data-track-category='flow_board'
                       data-track-name='download_flow_run'
-                      className='flex h-9 shrink-0 items-center gap-1 rounded-[10px] border border-border bg-background pl-2.5 pr-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60'
+                      className='flex shrink-0 items-center gap-1 disabled:pointer-events-auto disabled:cursor-not-allowed'
                     >
                       <Download className='h-[17px] w-[17px]' />
-                      <ChevronDownIcon className='h-3.5 w-3.5' />
-                    </button>
+                      <ChevronDownIcon className='size-3.5' />
+                    </Button>
                   </DropdownMenu.Trigger>
                   {flowExportDropdownMenu}
                 </DropdownMenu.Root>
@@ -4789,7 +4795,9 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 </div>
                 <div className='flex items-center gap-2'>
                   <Tooltip content='Ask AI' side='bottom'>
-                    <button
+                    <Button
+                      variant='outline'
+                      size='iconSm'
                       type='button'
                       onClick={() => {
                         // threadInfo cleared explicitly — the machine keeps the
@@ -4805,31 +4813,35 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                       aria-label='Ask AI'
                       data-track-category='flow_board'
                       data-track-name='ask_ai_flow_board'
-                      className='flex items-center justify-center rounded-md border border-border bg-background p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                      className='flex items-center justify-center size-7'
                     >
                       <XyneAIStar />
-                    </button>
+                    </Button>
                   </Tooltip>
                   {flowRunExportRows.length > 0 && (
                     <DropdownMenu.Root>
                       <DropdownMenu.Trigger asChild>
-                        <button
+                        <Button
+                          variant='outline'
+                          size='sm'
                           type='button'
                           disabled={flowRunExporting !== null}
                           data-track-category='flow_board'
                           data-track-name='download_flow_runs'
-                          className='flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60'
+                          className='text-xs flex items-center gap-1.5'
                         >
-                          <Download className='h-3.5 w-3.5' />
+                          <Download className='size-3.5' />
                           {flowRunExporting ? 'Downloading…' : 'Download'}
-                          <ChevronDownIcon className='h-3 w-3' />
-                        </button>
+                          <ChevronDownIcon className='size-3' />
+                        </Button>
                       </DropdownMenu.Trigger>
                       {flowExportDropdownMenu}
                     </DropdownMenu.Root>
                   )}
                   {isFlowBoard && filteredSingleBoardId && scopedProjectId && (
-                    <button
+                    <Button
+                      variant='outline'
+                      size='sm'
                       type='button'
                       onClick={() =>
                         void navigate(
@@ -4838,11 +4850,11 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                       }
                       data-track-category='flow_board'
                       data-track-name='edit_board'
-                      className='flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground'
+                      className='text-xs flex items-center gap-1.5'
                     >
-                      <Pencil className='h-3 w-3' />
+                      <Pencil className='size-3' />
                       Edit board
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -5561,15 +5573,16 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                     Hidden columns keep their {noun.plural} out of the board and out of every count.
                     Unhide one from the panel on the right.
                   </p>
-                  <button
+                  <Button
+                    variant='default'
                     type='button'
                     onClick={showAllColumns}
-                    className='flex h-[34px] items-center rounded-[9px] bg-primary px-[15px] text-[13.5px] font-medium text-primary-foreground transition-colors hover:bg-blue-700'
+                    className='h-[34px] text-[13.5px] flex items-center'
                     data-track-category='Tickets'
                     data-track-name='ShowAllKanbanColumns'
                   >
                     Show all columns
-                  </button>
+                  </Button>
                 </div>
               )}
               {kanbanGroups.map(group => {
@@ -5827,6 +5840,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 Cancel
               </Button>
               <Button
+                variant='default'
                 onClick={() => {
                   if (backwardStageChange) {
                     // Clean up stage approvals and form entity values for stages being skipped
@@ -5855,7 +5869,6 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                     setShowBackwardConfirmDialog(false);
                   }
                 }}
-                className='bg-primary text-primary-foreground hover:bg-blue-700'
                 data-track-category='Tickets'
                 data-track-name='ConfirmBackwardStageChange'
                 data-track-metadata={JSON.stringify({
@@ -5894,10 +5907,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 Cancel
               </Button>
               <Button
+                variant='default'
                 onClick={confirmRejectedApproval}
                 data-track-category='Tickets'
                 data-track-name='CONFIRM_REJECTED_APPROVAL'
-                className='bg-primary text-primary-foreground hover:bg-blue-700'
               >
                 Approve
               </Button>
@@ -5931,6 +5944,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 Cancel
               </Button>
               <Button
+                variant='destructive'
                 onClick={() => {
                   if (selectedViewId === deleteViewConfirm.configId) {
                     setSelectedViewId(null);
@@ -5965,7 +5979,6 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 }}
                 data-track-category='Tickets'
                 data-track-name='CONFIRM_DELETE_VIEW'
-                className='bg-red-500 text-white hover:bg-red-600'
               >
                 Delete
               </Button>

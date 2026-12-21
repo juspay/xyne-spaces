@@ -9,6 +9,7 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { EditorToolbar } from '../../ui/EditorToolbar/EditorToolbar';
 import SignatureIcon from '../../icons/SignatureIcon';
+import { Button } from '@/components/ui/Button';
 
 const ALLOWED_PASTE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
@@ -119,21 +120,22 @@ export const InlineSignatureEditor: React.FC<InlineSignatureEditorProps> = ({
         <EditorToolbar editor={editor} showImageUpload variant='compact' />
       </div>
       <div className='flex items-center justify-end h-[32px] gap-[8px]'>
-        <button
+        <Button
+          variant='outline'
           type='button'
           onClick={onCancel}
-          className='px-[12px] py-[6px] text-sm font-medium text-foreground bg-background border border-border rounded-[10px] hover:bg-accent transition-colors'
           data-track-category='DeskSettings'
           data-track-name='CancelSignatureEdit'
         >
           Cancel
-        </button>
-        <button
+        </Button>
+        <Button
+          size='sm'
+          variant='default'
           type='button'
           onClick={() => void handleSave()}
           data-ph-capture-attribute-track-id='save_signature'
           disabled={isSaving || name.trim() === ''}
-          className='rounded-[10px] bg-desk-accent px-[12px] py-[6px] text-sm font-medium text-white transition-colors hover:bg-desk-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
           data-track-category='DeskSettings'
           data-track-name='SaveSignature'
           data-track-metadata={JSON.stringify({
@@ -142,7 +144,7 @@ export const InlineSignatureEditor: React.FC<InlineSignatureEditorProps> = ({
           })}
         >
           {isSaving ? 'Saving…' : initial?.id ? 'Save' : 'Add Signature'}
-        </button>
+        </Button>
       </div>
     </div>
   );

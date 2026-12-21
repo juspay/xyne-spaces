@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactElement } from 'react';
 import { Loader2 } from 'lucide-react';
-import { cn } from '@/utils/classNames';
 import type { CredentialField } from '@/services/claw/clawMcpTypes';
+import { Button } from '@/components/ui/Button';
 
 interface McpConnectFormProps {
   fields: readonly CredentialField[];
@@ -70,28 +70,29 @@ export function McpConnectForm({
       )}
 
       <div className='flex w-full items-center justify-end gap-1.5'>
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           type='button'
           onClick={onCancel}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: cancel MCP connect'
-          className='flex h-7 items-center justify-center rounded-lg bg-card px-2 py-1.5 text-sm font-medium leading-5 text-foreground transition-colors hover:bg-muted'
+          className='flex items-center justify-center h-7'
         >
           Cancel
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='secondary'
+          size='sm'
           type='submit'
           disabled={missingRequired || isPending}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: submit MCP connect'
-          className={cn(
-            'flex h-7 items-center justify-center gap-1.5 rounded-lg bg-foreground/6 px-2 py-1.5 text-sm font-medium leading-5 text-foreground transition-colors hover:bg-foreground/9',
-            (missingRequired || isPending) && 'cursor-not-allowed opacity-50',
-          )}
+          className='h-7'
         >
           {isPending && <Loader2 className='size-3.5 animate-spin' aria-hidden />}
           {isPending ? 'Verifying…' : submitLabel}
-        </button>
+        </Button>
       </div>
     </form>
   );

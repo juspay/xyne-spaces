@@ -147,17 +147,19 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
           <FormFieldEditor key={child.rowId} field={child} nested ctx={ctx} />
         ))}
         {!ctx.readOnly && (
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             type='button'
             onClick={() => ctx.onAddBranchField(option.id)}
             disabled={ctx.disabled}
-            className='w-full flex items-center justify-center gap-1.5 px-3 py-2 text-[12px] text-[#6276be] hover:bg-[#6276be]/10 rounded-[6px] disabled:cursor-not-allowed disabled:opacity-50'
+            className='text-[12px] w-full flex items-center justify-center gap-1.5'
             data-track-category={track}
             data-track-name='add_branch_field'
           >
-            <Plus size={13} />
+            <Plus className='size-[13px]' size={13} />
             Add field
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -270,7 +272,6 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
               variant='ghost'
               size='iconSm'
               aria-label='Delete field'
-              className='text-muted-foreground hover:text-red-500'
               data-track-category={track}
               data-track-name='delete_field'
             >
@@ -346,21 +347,18 @@ export const FormFieldEditor = ({ field, nested, ctx }: FormFieldEditorProps): R
                   ? option => {
                       const count = ctx.getBranchFields(option.id).length;
                       return (
-                        <button
+                        <Button
+                          variant={count > 0 ? 'secondary' : 'outline'}
+                          size='sm'
                           type='button'
                           onClick={() => ctx.onToggleOptionPanel(option.id)}
                           aria-expanded={ctx.isOptionPanelOpen(option.id)}
-                          className={cn(
-                            'text-[11px] font-mono px-2 py-[3px] rounded-full whitespace-nowrap shrink-0',
-                            count > 0
-                              ? 'bg-[#6276be]/10 text-[#6276be] hover:bg-[#6276be] hover:text-white'
-                              : 'border border-dashed border-border text-muted-foreground hover:border-[#6276be] hover:text-[#6276be] hover:bg-[#6276be]/10',
-                          )}
+                          className='text-[11px] h-5 shrink-0 rounded-full font-mono'
                           data-track-category={track}
                           data-track-name='toggle_option_branch_panel'
                         >
                           {count > 0 ? `${count} field${count === 1 ? '' : 's'}` : '+ Add fields'}
-                        </button>
+                        </Button>
                       );
                     }
                   : undefined

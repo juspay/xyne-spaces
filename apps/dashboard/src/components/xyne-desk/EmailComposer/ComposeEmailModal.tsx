@@ -4,6 +4,7 @@ import type { EmailChannelPreference } from '@xyne/shared';
 import { EmailComposer } from './EmailComposer';
 import { useChannelIntegrationInfo } from '../../../hooks/useChannelConnectedEmail';
 import type { ComposeDraftRecord } from '../../../hooks/useComposeDraft';
+import { Button } from '@/components/ui/Button';
 
 interface ComposeEmailModalProps {
   open: boolean;
@@ -161,34 +162,42 @@ export const ComposeEmailModal = ({
       >
         <span className='text-sm font-medium truncate'>New message — {channelName}</span>
         <div className='flex items-center gap-1'>
-          <button
+          <Button
+            size='inline'
+            className='p-1'
+            variant='ghost'
             type='button'
             onClick={e => {
               e.stopPropagation();
               setMinimized(v => !v);
             }}
-            className='p-1 hover:bg-accent rounded'
             aria-label={minimized ? 'Expand compose' : 'Minimize compose'}
             title={minimized ? 'Expand' : 'Minimize'}
             data-track-category='Support'
             data-track-name='ToggleComposeMinimizeButton'
           >
-            {minimized ? <ChevronUp size={14} /> : <ChevronsDownUp size={14} />}
-          </button>
-          <button
+            {minimized ? (
+              <ChevronUp className='size-3.5' size={14} />
+            ) : (
+              <ChevronsDownUp className='size-3.5' size={14} />
+            )}
+          </Button>
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={e => {
               e.stopPropagation();
               onClose();
             }}
-            className='p-1 hover:bg-accent rounded'
+            className='size-6'
             aria-label='Close compose'
             title='Close'
             data-track-category='Support'
             data-track-name='CloseComposeModal'
           >
-            <X size={14} />
-          </button>
+            <X className='size-3.5' size={14} />
+          </Button>
         </div>
       </div>
       {!minimized && (

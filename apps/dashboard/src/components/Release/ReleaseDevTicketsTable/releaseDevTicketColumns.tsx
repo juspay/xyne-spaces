@@ -13,6 +13,7 @@ import { DevTicketStagePicker } from '../DevTicketStagePicker';
 import { QAOwnerPicker } from '../QAOwnerPicker';
 import { createGridSelectionRenderers } from '../../ui/DataGrid/gridSelection';
 import type { GridRow } from './types';
+import { Button } from '@/components/ui/Button';
 
 const { IndexHeaderRenderer, IndexCellRenderer } = createGridSelectionRenderers<GridRow>({
   isSelectable: node => node.data?.kind === 'ticket',
@@ -60,8 +61,10 @@ const TicketIdCell = (
   const row = params.data.row;
   if (row.internalTicketId && row.channelId && row.conversationId) {
     return (
-      <button
-        className='text-primary hover:underline cursor-pointer font-mono text-xs'
+      <Button
+        className='text-xs'
+        variant='link'
+        size='inline'
         onClick={() =>
           void navigate(
             `${params.baseRoute}/${row.channelId}/${row.conversationId}/${row.internalTicketId}?selectedTab=details`,
@@ -69,7 +72,7 @@ const TicketIdCell = (
         }
       >
         {row.ticketId}
-      </button>
+      </Button>
     );
   }
   return <span className='text-muted-foreground font-mono text-xs'>{row.ticketId}</span>;

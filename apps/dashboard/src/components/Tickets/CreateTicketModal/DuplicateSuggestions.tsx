@@ -8,6 +8,7 @@ import { cn } from '../../../utils/classNames';
 import { formatElapsedTime } from '../../../utils/dateUtils';
 import { plain } from '../../Chat/ChatInput/relatedContextDisplay';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
+import { Button } from '@/components/ui/Button';
 
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -191,24 +192,28 @@ export function DuplicateSuggestions({
                 <TicketRow suggestion={lead} checkId={checkId} rank={1} emphasis />
                 <div className='flex items-center gap-1 px-1'>
                   {sameAs ? (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='sm'
                       type='button'
                       onClick={onUndoSame}
-                      className='flex h-6 items-center rounded-md px-1.5 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                      className='duration-150 text-[12px] flex items-center h-6'
                       data-track-category='Tickets'
                       data-track-name='DUPLICATE_SUGGESTION_UNDO'
                       data-track-label={lead.tier}
                       data-track-metadata={trackMetadata(lead, checkId, 1)}
                     >
                       Undo
-                    </button>
+                    </Button>
                   ) : (
                     <>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='sm'
                         type='button'
                         disabled={checking}
                         onClick={() => onSame(lead)}
-                        className='flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]'
+                        className='duration-150 text-[12px] flex items-center gap-1 h-6'
                         data-track-category='Tickets'
                         data-track-name='DUPLICATE_SUGGESTION_SAME'
                         data-track-label={lead.tier}
@@ -216,19 +221,21 @@ export function DuplicateSuggestions({
                       >
                         <Check aria-hidden className='size-3' strokeWidth={2.5} />
                         Same issue
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='sm'
                         type='button'
                         disabled={checking}
                         onClick={() => onNotSame(lead)}
-                        className='flex h-6 items-center rounded-md px-1.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                        className='duration-150 text-[12px] flex items-center h-6'
                         data-track-category='Tickets'
                         data-track-name='DUPLICATE_SUGGESTION_NOT_SAME'
                         data-track-label={lead.tier}
                         data-track-metadata={trackMetadata(lead, checkId, 1)}
                       >
                         Not the same
-                      </button>
+                      </Button>
                     </>
                   )}
                 </div>
@@ -237,11 +244,13 @@ export function DuplicateSuggestions({
 
             {others.length > 0 && (
               <div className='pl-3'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
                   onClick={() => setSimilarOpen(value => !value)}
                   aria-expanded={similarOpen}
-                  className='flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                  className='duration-150 text-[12px] flex items-center gap-1 h-6'
                   data-track-category='Tickets'
                   data-track-name='DUPLICATE_SIMILAR_TOGGLE'
                   data-track-label={similarOpen ? 'close' : 'open'}
@@ -256,7 +265,7 @@ export function DuplicateSuggestions({
                     strokeWidth={2.25}
                   />
                   {others.length} similar {others.length === 1 ? 'ticket' : 'tickets'}
-                </button>
+                </Button>
                 <AnimatePresence initial={false}>
                   {similarOpen && (
                     <motion.div
@@ -282,18 +291,20 @@ export function DuplicateSuggestions({
                               />
                             </div>
                             {!sameAs && (
-                              <button
+                              <Button
+                                variant='ghost'
+                                size='sm'
                                 type='button'
                                 disabled={checking}
                                 onClick={() => onSame(suggestion)}
-                                className='flex h-6 shrink-0 items-center rounded-md px-1.5 text-[12px] text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover/similar:opacity-100 [@media(hover:none)]:opacity-100'
+                                className='transition-[opacity,background-color,color] duration-150 text-[12px] flex shrink-0 items-center opacity-0 h-6 focus-visible:opacity-100 group-hover/similar:opacity-100 [@media(hover:none)]:opacity-100'
                                 data-track-category='Tickets'
                                 data-track-name='DUPLICATE_SUGGESTION_SAME'
                                 data-track-label={suggestion.tier}
                                 data-track-metadata={trackMetadata(suggestion, checkId, index + 2)}
                               >
                                 Same issue
-                              </button>
+                              </Button>
                             )}
                           </div>
                         ))}

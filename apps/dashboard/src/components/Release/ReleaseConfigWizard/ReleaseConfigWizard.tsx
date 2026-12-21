@@ -170,16 +170,18 @@ const PathChipsInput = ({
           title={p}
         >
           <span className='truncate'>{p}</span>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => remove(p)}
             data-track-category='Release'
             data-track-name='REMOVE_PATH_CHIP'
-            className='text-muted-foreground hover:text-destructive shrink-0'
+            className='shrink-0'
             aria-label={`Remove ${p}`}
           >
-            <X size={10} />
-          </button>
+            <X className='size-2.5' size={10} />
+          </Button>
         </span>
       ))}
       <input
@@ -292,17 +294,19 @@ const ApplicationRow = ({
     <div className='flex items-center justify-between'>
       <h4 className='font-medium text-sm'>Service {index + 1}</h4>
       {canRemove && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => onRemove(app.id)}
           data-track-category='Release'
           data-track-name='REMOVE_WIZARD_APP'
-          className='text-muted-foreground hover:text-destructive transition-colors p-1 rounded hover:bg-destructive/10'
+          className='size-6'
           aria-label={isLocked ? 'Delete on save' : 'Remove'}
           title={isLocked ? 'This service will be deleted on Save' : 'Remove'}
         >
-          <Trash2 size={14} />
-        </button>
+          <Trash2 className='size-3.5' size={14} />
+        </Button>
       )}
     </div>
 

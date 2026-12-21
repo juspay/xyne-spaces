@@ -94,16 +94,18 @@ const RoleTag = ({ name, onRemove }: RoleTagProps) => (
   <div className='flex items-center gap-2 px-2.5 py-2 border border-border rounded-md hover:bg-muted/40 transition-colors'>
     <RoleDot name={name} />
     <span className='text-sm font-medium flex-1 text-foreground truncate'>{name}</span>
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={onRemove}
       aria-label={`Remove ${name}`}
       data-track-category='BOARD_ROLE_CONFIG'
       data-track-name='REMOVE_TICKET_CONTROL_ROLE'
-      className='w-5 h-5 flex items-center justify-center text-muted-foreground hover:bg-red-50 hover:text-red-500 rounded transition-colors'
+      className='flex items-center justify-center size-5'
     >
-      <X size={14} />
-    </button>
+      <X className='size-3.5' size={14} />
+    </Button>
   </div>
 );
 
@@ -136,16 +138,18 @@ const PrimaryRow = ({ name, isPrimary, onSetPrimary, onRemove }: PrimaryRowProps
       />
       Primary
     </label>
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={onRemove}
       aria-label={`Remove ${name}`}
       data-track-category='BOARD_ROLE_CONFIG'
       data-track-name='REMOVE_AUTO_ASSIGN_ROLE'
-      className='w-5 h-5 flex items-center justify-center text-muted-foreground hover:bg-red-50 hover:text-red-500 rounded transition-colors'
+      className='flex items-center justify-center size-5'
     >
-      <X size={14} />
-    </button>
+      <X className='size-3.5' size={14} />
+    </Button>
   </div>
 );
 
@@ -494,7 +498,7 @@ const BoardRolesConfigScreen = ({
               data-track-category='BOARD_ROLE_CONFIG'
               data-track-name='BOARD_ROLES_BACK'
             >
-              <ArrowLeft size={15} /> Back
+              <ArrowLeft className='' size={15} /> Back
             </Button>
             <span className='text-sm font-medium text-foreground truncate'>Configure roles</span>
             {boardName && <Badge variant='secondary'>{boardName}</Badge>}
@@ -509,7 +513,6 @@ const BoardRolesConfigScreen = ({
               Cancel
             </Button>
             <Button
-              className='bg-[#185FA5] hover:bg-[#0C447C] text-white'
               onClick={() => void handleSave()}
               data-track-category='BOARD_ROLE_CONFIG'
               data-track-name='SAVE_BOARD_ROLES'
@@ -578,38 +581,44 @@ const BoardRolesConfigScreen = ({
                     <span className='text-xs text-muted-foreground'>
                       {stage?.eta ? `${stage.eta}h` : 'no estimate'}
                     </span>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='sm'
                       type='button'
                       onClick={() => spMove(index, -1)}
                       disabled={index === 0}
                       aria-label={`Move ${stage?.name ?? id} up`}
-                      className='w-5 h-5 flex items-center justify-center text-muted-foreground hover:bg-muted rounded disabled:opacity-30'
+                      className='flex items-center justify-center h-5 w-5'
                       data-track-category='BOARD_ROLE_CONFIG'
                       data-track-name='MOVE_STANDARD_PATH_STAGE_UP'
                     >
                       ↑
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant='ghost'
+                      size='sm'
                       type='button'
                       onClick={() => spMove(index, 1)}
                       disabled={index === standardPathStageIds.length - 1}
                       aria-label={`Move ${stage?.name ?? id} down`}
-                      className='w-5 h-5 flex items-center justify-center text-muted-foreground hover:bg-muted rounded disabled:opacity-30'
+                      className='flex items-center justify-center h-5 w-5'
                       data-track-category='BOARD_ROLE_CONFIG'
                       data-track-name='MOVE_STANDARD_PATH_STAGE_DOWN'
                     >
                       ↓
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       onClick={() => spRemove(id)}
                       aria-label={`Remove ${stage?.name ?? id}`}
-                      className='w-5 h-5 flex items-center justify-center text-muted-foreground hover:bg-red-50 hover:text-red-500 rounded'
+                      className='flex items-center justify-center size-5'
                       data-track-category='BOARD_ROLE_CONFIG'
                       data-track-name='REMOVE_STANDARD_PATH_STAGE'
                     >
-                      <X size={14} />
-                    </button>
+                      <X className='size-3.5' size={14} />
+                    </Button>
                   </div>
                 );
               })}

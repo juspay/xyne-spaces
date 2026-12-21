@@ -11,6 +11,7 @@ import { cn } from '../../../utils/classNames';
 import { renderEmoji } from '../../../utils/customEmojiUtils';
 import type { ProjectRowProps } from './SidebarProjects.types';
 import { DEFAULT_PROJECT_ICON } from './SidebarProjects.utils';
+import { Button } from '@/components/ui/Button';
 
 export function ProjectRow({
   project,
@@ -59,22 +60,23 @@ export function ProjectRow({
         <span className='block min-w-0 flex-1 truncate'>{project.name}</span>
       </button>
 
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onNewChat}
         aria-label={`New chat in ${project.name}`}
         title={`New chat in ${project.name}`}
         className={cn(
-          'flex shrink-0 items-center justify-center rounded-md p-1.5 opacity-0 transition-opacity hover:bg-sidebar-accent focus-visible:opacity-100 group-hover:opacity-100',
-          'max-md:opacity-100',
+          'size-7 shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100',
           menuOpen && 'opacity-100',
         )}
         data-track-category='XyneAI'
         data-track-name='NEW_CHAT_IN_PROJECT'
         data-track-metadata={JSON.stringify({ surface: 'page', projectId: project.id })}
       >
-        <PencilEditBox size={14} className='shrink-0' aria-hidden />
-      </button>
+        <PencilEditBox size={14} className='shrink-0 size-3.5' aria-hidden />
+      </Button>
 
       <Popover
         open={menuOpen}
@@ -83,19 +85,20 @@ export function ProjectRow({
         align='start'
         sideOffset={4}
         trigger={
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             className={cn(
-              'flex shrink-0 items-center justify-center rounded-md p-1.5 opacity-0 transition-opacity hover:bg-sidebar-accent focus-visible:opacity-100 group-hover:opacity-100',
-              'max-md:opacity-100',
+              'size-7 shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100',
               menuOpen && 'opacity-100',
             )}
             aria-label={`Options for ${project.name}`}
             data-track-category='XyneAI'
             data-track-name='OPEN_CHAT_PROJECT_MENU'
           >
-            <ThreeDotsMenuVertical size={14} className='shrink-0' aria-hidden />
-          </button>
+            <ThreeDotsMenuVertical size={14} className='shrink-0 size-3.5' aria-hidden />
+          </Button>
         }
         className='w-48 rounded-lg border border-border bg-popover p-1.5 shadow-lg'
       >

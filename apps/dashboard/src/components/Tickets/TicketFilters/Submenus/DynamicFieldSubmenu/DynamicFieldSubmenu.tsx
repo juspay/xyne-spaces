@@ -212,17 +212,18 @@ export const DynamicFieldSubmenu = ({
           ) : filteredOptions.length > 0 || canAddTyped ? (
             <div className='space-y-0.5'>
               {canAddTyped && (
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={addTypedValue}
-                  className='w-full flex items-center px-3 py-2 rounded-md transition-all hover:bg-muted text-foreground focus-visible:ring-2 focus-visible:ring-ring border-b border-border/50'
+                  className='justify-start w-full flex items-center'
                   data-track-category='Tickets'
                   data-track-name='AddTypedDynamicFieldFilter'
                 >
                   <span className='flex-1 text-left text-sm truncate'>
                     Use &ldquo;{typedValue}&rdquo;
                   </span>
-                </button>
+                </Button>
               )}
               {isMultiSelect && (
                 <button
@@ -280,15 +281,17 @@ export const DynamicFieldSubmenu = ({
         {usesStoredValues && selectedValues.length > 0 && (
           <div className='p-3 border-t bg-muted flex items-center justify-between'>
             <div className='text-xs text-muted-foreground'>{selectedValues.length} selected</div>
-            <button
+            <Button
+              className='text-xs'
+              variant='link'
+              size='inline'
               type='button'
               onClick={() => onChange([])}
-              className='text-xs text-primary hover:underline'
               data-track-category='Tickets'
               data-track-name='ClearDynamicFieldFilter'
             >
               Clear
-            </button>
+            </Button>
           </div>
         )}
       </div>

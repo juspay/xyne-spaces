@@ -15,6 +15,7 @@ import { queries } from '../../zero/queries';
 import { getPreviewParticipantUserIds } from '../CallHistoryScreen/callHistoryItem.utils';
 import { wasInvitedToCall } from './ActivityPill';
 import { sdlcItemName, sourceItemOf } from './sdlcItems';
+import { Button } from '@/components/ui/Button';
 
 type SdlcCall = QueryResultType<ReturnType<typeof queries.getSdlcCalls>>[number];
 type CallPhase = 'LIVE' | 'UPCOMING' | 'PAST';
@@ -397,28 +398,32 @@ export function SdlcCalls(props: {
         </div>
         <div className='ml-auto flex items-center gap-2'>
           {props.onDiscussTrack && (
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={props.onDiscussTrack}
-              className='flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-muted'
+              className='h-[30px] font-semibold text-[12.5px] flex shrink-0 items-center gap-1.5 whitespace-nowrap'
               data-track-category='SdlcHub'
               data-track-name='TrackCallsChatOpened'
             >
               <MessageCircle className='size-[14px]' />
               Discussions
-            </button>
+            </Button>
           )}
           {props.onStartCall && (
-            <button
+            <Button
+              variant='default'
+              size='sm'
               type='button'
               onClick={props.onStartCall}
-              className='flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 text-[12.5px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90'
+              className='h-[30px] font-semibold text-[12.5px] flex shrink-0 items-center gap-1.5 whitespace-nowrap'
               data-track-category='SdlcHub'
               data-track-name='SdlcCallsStartCallOpened'
             >
-              <PhoneDefault size={14} />
+              <PhoneDefault className='size-3.5' size={14} />
               Start a call
-            </button>
+            </Button>
           )}
         </div>
       </div>

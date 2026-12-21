@@ -10,6 +10,7 @@ import {
   formatEmailHeaderDate,
   summarizeRecipients,
 } from './emailHeaderUtils';
+import { Button } from '@/components/ui/Button';
 
 interface EmailThreadHeaderProps {
   fromName: string;
@@ -105,20 +106,25 @@ export const EmailThreadHeader = ({
   );
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => e.stopPropagation()}
       onKeyDown={e => {
         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
       }}
-      className='inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mt-0.5'
+      className='text-xs inline-flex items-center gap-1 mt-0.5'
       aria-label={detailsOpen ? 'Hide recipient details' : 'Show recipient details'}
       data-track-category='Support'
       data-track-name={detailsOpen ? 'HideEmailDetails' : 'ShowEmailDetails'}
     >
       <span>{recipientSummary.label}</span>
-      <ChevronDown size={12} className={cn('transition-transform', detailsOpen && 'rotate-180')} />
-    </button>
+      <ChevronDown
+        size={12}
+        className={cn('size-3', 'transition-transform', detailsOpen && 'rotate-180')}
+      />
+    </Button>
   );
 
   return (

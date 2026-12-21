@@ -34,6 +34,7 @@ import { cn } from '../../../utils/classNames';
 import type { AIRefineQuickAction } from '../../../hooks/useDeskAIDraft';
 import { stripCitationBlock, stripCitationMarks } from '../../ui/TipTapExtensions/CitationMark';
 import type { ToolInvocation } from '../../Chat/XyneAISidebar/utils/XyneAITypes';
+import { Button } from '@/components/ui/Button';
 
 // rehypeRaw turns raw HTML embedded in the draft markdown into real DOM nodes, so
 // the rendered output MUST be sanitized — otherwise malicious HTML in draft content
@@ -355,45 +356,51 @@ export const DraftCard = ({
           </div>
           <div className='flex items-center gap-1'>
             {onCollapse && !isStreaming && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={onCollapse}
-                className='size-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
+                className='flex items-center justify-center size-7'
                 aria-label='Collapse AI draft'
                 title='Collapse (keeps the draft)'
                 data-track-category='AIDraft'
                 data-track-name='CollapseAIDraft'
               >
-                <ChevronUp size={14} />
-              </button>
+                <ChevronUp className='size-3.5' size={14} />
+              </Button>
             )}
             {isStreaming ? (
-              <button
+              <Button
+                variant='destructive'
+                size='sm'
                 type='button'
                 onClick={onReject}
-                className='inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs font-medium text-muted-foreground hover:text-red-600 hover:bg-red-50 transition-colors dark:hover:bg-red-950/40 dark:hover:text-red-400'
+                className='text-xs inline-flex items-center gap-1 h-7'
                 aria-label='Stop generating'
                 title='Stop generating'
                 data-track-category='AIDraft'
                 data-track-name='StopDraft'
                 data-track-metadata={draftTrackMetadata()}
               >
-                <Square size={11} className='fill-current' />
+                <Square size={11} className='fill-current size-[11px]' />
                 <span>Stop</span>
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={onReject}
-                className='size-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
+                className='flex items-center justify-center size-7'
                 aria-label='Discard draft'
                 title='Discard draft'
                 data-track-category='AIDraft'
                 data-track-name='RejectDraft'
                 data-track-metadata={draftTrackMetadata()}
               >
-                <X size={14} />
-              </button>
+                <X className='size-3.5' size={14} />
+              </Button>
             )}
           </div>
         </div>
@@ -445,17 +452,19 @@ export const DraftCard = ({
                       &ldquo;{selectedTextPreview}&rdquo;
                     </p>
                   </div>
-                  <button
+                  <Button
+                    variant='destructive'
+                    size='iconSm'
                     type='button'
                     onClick={clearSelectedText}
-                    className='mt-0.5 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-red-100 hover:text-foreground transition-colors dark:hover:bg-red-900/40'
+                    className='mt-0.5 inline-flex items-center justify-center size-7'
                     aria-label='Clear selected text'
                     title='Clear selected text'
                     data-track-category='AIDraft'
                     data-track-name='ClearSelectedText'
                   >
-                    <X size={14} />
-                  </button>
+                    <X className='size-3.5' size={14} />
+                  </Button>
                 </div>
               </div>
             )}
@@ -472,20 +481,22 @@ export const DraftCard = ({
 
         <div className='flex items-center gap-1.5 px-3 py-2.5 border-t border-border shrink-0'>
           <div className='relative' ref={refineMenuRef}>
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={() => setRefineMenuOpen(open => !open)}
               disabled={isStreaming}
-              className='inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors'
+              className='text-[13px] inline-flex items-center gap-1.5'
               aria-haspopup='menu'
               aria-expanded={refineMenuOpen}
               data-track-category='AIDraft'
               data-track-name='ToggleRefineMenu'
             >
-              <Wand2 size={14} />
+              <Wand2 className='size-3.5' size={14} />
               <span>Refine</span>
-              <ChevronDown size={13} />
-            </button>
+              <ChevronDown className='size-[13px]' size={13} />
+            </Button>
             {refineMenuOpen && (
               <div
                 role='menu'
@@ -514,25 +525,29 @@ export const DraftCard = ({
             )}
           </div>
           {onSeeSources && (
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={onSeeSources}
-              className='ml-auto inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-border text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors'
+              className='ml-auto inline-flex items-center gap-1.5 rounded-full'
               title='View sources in the AI sidebar'
               data-track-category='AIDraft'
               data-track-name='SeeSources'
             >
-              <ExternalLink size={13} />
+              <ExternalLink className='size-[13px]' size={13} />
               See sources
-            </button>
+            </Button>
           )}
           <div className={cn('relative flex items-center', !onSeeSources && 'ml-auto')}>
-            <button
+            <Button
+              variant='default'
+              size='sm'
               type='button'
               data-ph-capture-attribute-track-id='accept_ai_draft'
               onClick={onAccept}
               disabled={!draftContent || isStreaming}
-              className='inline-flex items-center justify-center h-8 px-4 rounded-full bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors'
+              className='inline-flex items-center justify-center rounded-full'
               aria-label='Insert the AI draft into your reply'
               title='Insert draft'
               data-track-category='AIDraft'
@@ -540,7 +555,7 @@ export const DraftCard = ({
               data-track-metadata={draftTrackMetadata()}
             >
               Insert
-            </button>
+            </Button>
           </div>
         </div>
       </div>

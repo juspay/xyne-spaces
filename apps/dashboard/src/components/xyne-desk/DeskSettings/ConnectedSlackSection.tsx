@@ -13,6 +13,7 @@ import {
   listDeskSlackChannels,
   updateSlackDeskTriggerMode,
 } from '../../../services/clients/slackDeskApi';
+import { Button } from '@/components/ui/Button';
 
 interface ConnectedSlackSectionProps {
   channelId: string;
@@ -127,17 +128,19 @@ export const ConnectedSlackSection: React.FC<ConnectedSlackSectionProps> = ({
                 <span className='truncate text-desk-label'>{label(slack.slackChannelId)}</span>
               </div>
               {slack.slackChannelId && (
-                <button
+                <Button
+                  variant='destructive'
+                  size='inline'
                   type='button'
                   onClick={() => setPendingDisconnect(slack.slackChannelId)}
                   disabled={disconnectMutation.isPending}
-                  className='flex shrink-0 items-center gap-1 text-[13px] font-medium leading-[120%] tracking-[-0.1px] text-desk-muted transition-colors hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50'
+                  className='text-[13px] flex shrink-0 items-center gap-1'
                   data-track-category='DeskSettings'
                   data-track-name='DisconnectDeskSlackChannel'
                 >
-                  <Unplug size={14} className='shrink-0' />
+                  <Unplug size={14} className='shrink-0 size-3.5' />
                   Disconnect
-                </button>
+                </Button>
               )}
             </div>
           ))}
@@ -187,17 +190,19 @@ export const ConnectedSlackSection: React.FC<ConnectedSlackSectionProps> = ({
               ))}
             </SelectContent>
           </Select>
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => selected && connectMutation.mutate(selected)}
             disabled={!selected || connectMutation.isPending}
-            className='inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-desk-label text-foreground shadow-xs transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50'
+            className='inline-flex shrink-0 items-center gap-1.5'
             data-track-category='DeskSettings'
             data-track-name='ConnectDeskSlackChannel'
           >
-            <Plus size={14} />
+            <Plus className='size-3.5' size={14} />
             <span>{connectMutation.isPending ? 'Connecting…' : 'Connect'}</span>
-          </button>
+          </Button>
         </div>
       )}
 

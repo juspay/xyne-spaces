@@ -28,6 +28,7 @@ import {
   SearchResultsContext,
   type SearchResultsThread,
 } from '../../components/Chat/SearchResults/SearchResultsContext';
+import { Button } from '@/components/ui/Button';
 
 /**
  * One panel for every SDLC surface. Tracks, their items and artifact canvases all
@@ -281,17 +282,19 @@ export function SdlcChatPanel({
       )}
     >
       {back && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={back.run}
           title={back.label}
           aria-label={back.label}
-          className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground'
+          className='shrink-0 size-5'
           data-track-category='SdlcHub'
           data-track-name={back.trackName}
         >
           <ChevronLeft className='size-4' />
-        </button>
+        </Button>
       )}
       {!threadOpen && (scopeHeader?.icon ?? null)}
       {threadOpen ? (
@@ -303,18 +306,20 @@ export function SdlcChatPanel({
             {threadTitle}
           </span>
           {threadSubject && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={threadSubject.onOpen}
               title={`Open ${threadSubject.name}`}
-              className='flex w-fit max-w-full items-center gap-1 rounded text-[11px] leading-4 text-muted-foreground transition-colors hover:text-foreground'
+              className='justify-start text-[11px] flex w-fit max-w-full items-center gap-1'
               data-track-category='SdlcHub'
               data-track-name='SdlcChatSubjectOpened'
             >
               {threadSubject.icon}
               <span className='truncate'>{threadSubject.name}</span>
               <SquareArrowOutUpRight className='size-3 shrink-0' aria-hidden='true' />
-            </button>
+            </Button>
           )}
         </span>
       ) : (
@@ -323,18 +328,20 @@ export function SdlcChatPanel({
             {scopeHeader?.name ?? 'Discussions'}
           </span>
           {scopeHeader?.onOpen && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={scopeHeader.onOpen}
               title={`Open ${scopeHeader.name}`}
               aria-label={`Open ${scopeHeader.name}`}
-              className='flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground'
+              className='px-1.5 py-0.5 text-[11.5px] flex shrink-0 items-center gap-1'
               data-track-category='SdlcHub'
               data-track-name='SdlcChatScopeOpened'
             >
               <SquareArrowOutUpRight className='size-3' aria-hidden='true' />
               Open
-            </button>
+            </Button>
           )}
         </span>
       )}
@@ -348,17 +355,19 @@ export function SdlcChatPanel({
         ref={setHeaderActionsEl}
         className='flex shrink-0 items-center [&>div]:animate-in [&>div]:fade-in [&>div]:duration-300 [&>div]:gap-1!'
       />
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onClose}
         title='Close'
         aria-label='Close discussions'
-        className='shrink-0 rounded-lg p-1 text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground'
+        className='shrink-0 size-6'
         data-track-category='SdlcHub'
         data-track-name='SdlcChatClosed'
       >
         <X className='size-4' />
-      </button>
+      </Button>
     </div>
   );
 

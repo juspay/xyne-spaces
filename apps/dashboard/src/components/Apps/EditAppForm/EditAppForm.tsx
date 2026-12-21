@@ -96,20 +96,20 @@ const CommandRow = ({
           title='Edit command'
           aria-label='Edit command'
         >
-          <Pencil size={13} />
+          <Pencil className='' size={13} />
         </Button>
         <Button
           type='button'
           variant='ghost'
           size='sm'
-          className='h-7 w-7 p-0 text-destructive hover:text-destructive'
+          className='h-7 w-7 p-0'
           onClick={() => onDelete(command.commandName)}
           data-track-category='app-command'
           data-track-name='DELETE_COMMAND'
           title='Delete command'
           aria-label='Delete command'
         >
-          <Trash2 size={13} />
+          <Trash2 className='' size={13} />
         </Button>
       </div>
     )}
@@ -330,20 +330,20 @@ const ShortcutRow = ({
           title='Edit shortcut'
           aria-label='Edit shortcut'
         >
-          <Pencil size={13} />
+          <Pencil className='' size={13} />
         </Button>
         <Button
           type='button'
           variant='ghost'
           size='sm'
-          className='h-7 w-7 p-0 text-destructive hover:text-destructive'
+          className='h-7 w-7 p-0'
           onClick={() => onDelete(shortcut.commandName)}
           data-track-category='app-shortcut'
           data-track-name='DELETE_SHORTCUT'
           title='Delete shortcut'
           aria-label='Delete shortcut'
         >
-          <Trash2 size={13} />
+          <Trash2 className='' size={13} />
         </Button>
       </div>
     )}
@@ -1331,16 +1331,18 @@ export const EditAppForm = ({
       {/* Header */}
       <div className='flex items-center justify-between px-4 py-3 border-b border-border shrink-0'>
         <p className='text-base font-semibold text-foreground truncate'>Edit {appName}</p>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onCancel}
-          className='p-1.5 rounded-md hover:bg-muted transition-colors'
+          className='size-7'
           aria-label='Close'
           data-track-category='Apps'
           data-track-name='CloseEditApp'
         >
           <X className='size-4 text-muted-foreground' />
-        </button>
+        </Button>
       </div>
 
       <Tabs
@@ -1806,14 +1808,14 @@ export const EditAppForm = ({
                           data-track-category='INCOMING_WEBHOOKS'
                           data-track-name='Edit_Webhook_Name'
                         >
-                          <Pencil size={11} />
+                          <Pencil className='' size={11} />
                         </Button>
                         <Button
                           type='button'
-                          variant='ghost'
+                          variant='destructive'
                           size='sm'
                           onClick={() => setRevokeTargetId(webhook.id)}
-                          className='h-7 w-7 p-0 text-muted-foreground hover:text-destructive'
+                          className='h-7 w-7 p-0'
                           title='Revoke webhook'
                           aria-label='Revoke webhook'
                           data-track-category='INCOMING_WEBHOOKS'

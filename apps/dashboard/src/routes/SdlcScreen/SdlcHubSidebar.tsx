@@ -18,6 +18,7 @@ import { setUserPreference, useUserPreference } from '../../machines/userPrefere
 import { useScrollFade } from '../../hooks/useScrollFade';
 import { AppIcon } from '../../components/AppIcon/AppIcon';
 import { ActivityPill, type SdlcLiveCalls } from './ActivityPill';
+import { Button } from '@/components/ui/Button';
 
 export interface SdlcHubOption {
   id: string;
@@ -204,26 +205,25 @@ export function SdlcSidebarGroup(props: {
           )}
         </button>
         {props.action && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={props.action.onClick}
             title={props.action.label}
             aria-label={props.action.label}
-            className='flex shrink-0 items-center justify-center rounded-md p-1 text-sidebar-foreground opacity-0 transition-opacity duration-150 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:text-sidebar-accent-foreground focus:outline-hidden focus-visible:opacity-100 group-hover:opacity-100'
+            className='duration-150 flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 size-6'
             data-track-category='SdlcHub'
             data-track-name={props.action.trackName}
           >
-            <Plus size={14} className='shrink-0' />
-          </button>
+            <Plus size={14} className='shrink-0 size-3.5' />
+          </Button>
         )}
       </div>
       {!collapsed && <FadingList>{props.children}</FadingList>}
     </section>
   );
 }
-
-const HEADER_ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-md text-sidebar-foreground transition-colors hover:bg-sidebar-accent focus-visible:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:text-sidebar-accent-foreground focus:outline-hidden';
 
 /**
  * The sidebar's title row, in the place of Chat's "Inbox": the hub's name, which opens
@@ -240,17 +240,19 @@ export function SdlcHubHeader(props: {
   onAddMembers: () => void;
 }): ReactElement {
   const toggle = (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={props.onToggleRail}
       title={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
       aria-label={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
-      className={HEADER_ICON_BUTTON}
+      className='size-7'
       data-track-category='SdlcHub'
       data-track-name='SidebarRailToggled'
     >
       <PanelLeft className='size-4' />
-    </button>
+    </Button>
   );
 
   if (!props.open) {
@@ -275,18 +277,20 @@ export function SdlcHubHeader(props: {
         </span>
         <ChevronDown className='size-3.5 shrink-0' />
       </button>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={props.onAddMembers}
         title='Add members'
         aria-label='Add members'
-        className={HEADER_ICON_BUTTON}
+        className='size-7'
         data-track-category='SdlcHub'
         data-track-name='HeaderMembersClicked'
         data-track-metadata={JSON.stringify({ place: 'hub-header' })}
       >
         <UserPlus className='size-4' />
-      </button>
+      </Button>
     </div>
   );
 }
@@ -304,17 +308,19 @@ export function SdlcExplorerHeader(props: {
   onBack: () => void;
 }): ReactElement {
   const toggle = (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={props.onToggleRail}
       title={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
       aria-label={props.collapsed ? 'Pin the sidebar open' : 'Collapse to icons'}
-      className={HEADER_ICON_BUTTON}
+      className='size-7'
       data-track-category='SdlcHub'
       data-track-name='SidebarRailToggled'
     >
       <PanelLeft className='size-4' />
-    </button>
+    </Button>
   );
 
   if (!props.open) {

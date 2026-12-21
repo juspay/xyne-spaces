@@ -31,6 +31,7 @@ import { getUserDisplayName, matchesUserQuery } from '../../../utils/userDisplay
 import { cn } from '../../../utils/classNames';
 import { FlowGroupNode, type FlowGroupNodeData } from '../FlowRun/FlowGroupNode';
 import { Popover } from '../../ui/Popover/Popover';
+import { Button } from '@/components/ui/Button';
 
 export type AddStepKind = FlowStepGate['type'] | 'group' | 'decision';
 
@@ -103,13 +104,15 @@ export const StepAssigneePicker: React.FC<{
   return (
     <Popover
       trigger={
-        <button
+        <Button
+          variant='outline'
+          size='inline'
           type='button'
           onClick={event => {
             event.stopPropagation();
             setOpen(previous => !previous);
           }}
-          className='flex w-full items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-[12px] hover:bg-muted transition-colors'
+          className='px-3 py-2 justify-start text-[12px] flex w-full items-center gap-2'
           title={assigneeId ? 'Change default assignee' : 'Set default assignee for this step'}
           data-track-category='flow_plan_editor'
           data-track-name='toggle_step_assignee'
@@ -117,8 +120,8 @@ export const StepAssigneePicker: React.FC<{
           {assigneeId ? (
             <UserAvatar userId={assigneeId} showActiveStatus={false} size={AvatarSize.SM} />
           ) : (
-            <span className='inline-flex items-center justify-center w-5 h-5 rounded-sm border border-dashed border-border text-muted-foreground hover:text-foreground hover:border-foreground'>
-              <UserPlus className='w-3 h-3' />
+            <span className='size-5 inline-flex items-center justify-center w-5 h-5 rounded-sm border border-dashed border-border text-muted-foreground hover:text-foreground hover:border-foreground'>
+              <UserPlus className='size-3' />
             </span>
           )}
           <span
@@ -129,7 +132,7 @@ export const StepAssigneePicker: React.FC<{
           >
             {assigneeId ? (assignee ? getUserDisplayName(assignee) : '…') : 'Unassigned'}
           </span>
-        </button>
+        </Button>
       }
       open={open}
       onOpenChange={setOpen}
@@ -276,17 +279,19 @@ const PlanNodeCard: React.FC<NodeProps<PlanNodeData>> = ({ data, selected }) => 
                 >
                   <Settings2 size={12} />
                 </button>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={onDelete}
                   data-track-category='flow_plan_editor'
                   data-track-name='delete_step'
-                  className='p-1 rounded-md hover:bg-red-50 text-muted-foreground hover:text-red-500 transition-colors'
+                  className='size-6'
                   title='Delete step'
                   aria-label='Delete step'
                 >
-                  <Trash2 size={12} />
-                </button>
+                  <Trash2 className='size-3' size={12} />
+                </Button>
               </>
             )}
           </div>
@@ -456,26 +461,30 @@ const DecisionNodeCard: React.FC<NodeProps<DecisionNodeData>> = ({ data, selecte
         )}
         {!data.readOnly && (
           <>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Configure decision'
               onClick={data.onConfigure}
               data-track-category='flow_plan_editor'
               data-track-name='configure_decision'
-              className='rounded p-1 hover:bg-[hsl(var(--flow-decision-hover))]'
+              className='size-6'
             >
-              <Settings2 size={12} />
-            </button>
-            <button
+              <Settings2 className='size-3' size={12} />
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Delete decision'
               onClick={data.onDelete}
               data-track-category='flow_plan_editor'
               data-track-name='delete_decision'
-              className='rounded p-1 hover:bg-red-50 hover:text-red-500'
+              className='size-6'
             >
-              <Trash2 size={12} />
-            </button>
+              <Trash2 className='size-3' size={12} />
+            </Button>
           </>
         )}
       </div>

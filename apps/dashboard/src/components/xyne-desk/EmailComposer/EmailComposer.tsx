@@ -108,6 +108,7 @@ import {
   sanitizeSignatureHtml,
   stripHtml,
 } from './helpers';
+import { Button } from '@/components/ui/Button';
 
 export const COMPOSER_RESIZE_STEP_PX = 20;
 
@@ -2253,18 +2254,20 @@ export const EmailComposer = ({
             <div className='px-3 pb-1'>
               <Popover
                 trigger={
-                  <button
+                  <Button
+                    variant='outline'
+                    size='inline'
                     type='button'
-                    className='inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 px-2 py-1 rounded-md border border-border/60 transition-colors max-w-full'
+                    className='px-2 py-1 justify-start text-xs inline-flex items-center gap-1.5 max-w-full'
                     aria-label={`Signature ${sigName}. Click to preview`}
                   >
-                    <Signature size={12} className='shrink-0' />
+                    <Signature size={12} className='shrink-0 size-3' />
                     <span className='font-medium'>Signature</span>
                     <span className='text-muted-foreground/60' aria-hidden='true'>
                       ·
                     </span>
                     <span className='truncate max-w-[160px]'>{sigName}</span>
-                  </button>
+                  </Button>
                 }
                 side='top'
                 align='start'
@@ -2327,10 +2330,12 @@ export const EmailComposer = ({
                     Make sure everything looks right before this email goes out.
                   </p>
                 </div>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => setShowSendConfirm(false)}
-                  className='-mr-1.5 flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                  className='-mr-1.5 flex shrink-0 items-center justify-center'
                   aria-label='Close review dialog'
                   data-track-category='Support'
                   data-track-name='CloseTwoStepSendReview'
@@ -2340,7 +2345,7 @@ export const EmailComposer = ({
                   })}
                 >
                   <X size={16} />
-                </button>
+                </Button>
               </div>
 
               <div className='min-h-0 flex-1 overflow-y-auto overflow-x-hidden'>
@@ -2436,10 +2441,10 @@ export const EmailComposer = ({
                   {toEmails.length} recipient{toEmails.length === 1 ? '' : 's'}
                 </span>
                 <div className='flex items-center gap-2'>
-                  <button
+                  <Button
+                    variant='ghost'
                     type='button'
                     onClick={() => setShowSendConfirm(false)}
-                    className='rounded-lg px-3.5 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted'
                     data-track-category='Support'
                     data-track-name='CancelTwoStepSend'
                     data-track-metadata={JSON.stringify({
@@ -2448,12 +2453,13 @@ export const EmailComposer = ({
                     })}
                   >
                     Back to edit
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant='default'
                     type='button'
                     onClick={runSendEmail}
                     disabled={isSending}
-                    className='inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60'
+                    className='inline-flex items-center gap-1.5'
                     data-track-category='Support'
                     data-track-name='ConfirmTwoStepSend'
                     data-ph-capture-attribute-track-id='send_email_confirm'
@@ -2463,12 +2469,12 @@ export const EmailComposer = ({
                     })}
                   >
                     {isSending ? (
-                      <Loader2 size={14} className='animate-spin' />
+                      <Loader2 size={14} className='animate-spin size-3.5' />
                     ) : (
-                      <Send size={14} />
+                      <Send className='size-3.5' size={14} />
                     )}
                     {isSending ? 'Sending…' : 'Send email'}
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
@@ -2611,10 +2617,12 @@ export const EmailComposer = ({
               )}
               <div className='flex items-start gap-2'>
                 {features.showCollapseIcon && !setReplyMode && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={() => setIsExpanded(false)}
-                    className='shrink-0 p-0.5 hover:bg-muted rounded transition-colors mt-0.5'
+                    className='shrink-0 mt-0.5 size-5'
                     title='Collapse'
                     aria-label='Collapse'
                     data-track-category='Support'
@@ -2628,7 +2636,7 @@ export const EmailComposer = ({
                     })}
                   >
                     <ReplyAll size={16} className='text-muted-foreground' />
-                  </button>
+                  </Button>
                 )}
                 <RecipientFieldRow
                   className='flex-1 min-w-0'
@@ -2671,9 +2679,11 @@ export const EmailComposer = ({
                   actions={
                     <>
                       {!showCc && (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='inline'
+                          className='px-1 text-sm text-muted-foreground hover:text-foreground'
                           onClick={() => setShowCc(true)}
-                          className='text-sm text-muted-foreground hover:text-foreground px-1 transition-colors'
                           data-track-category='Support'
                           data-track-name='ShowCcField'
                           data-track-metadata={JSON.stringify({
@@ -2684,12 +2694,14 @@ export const EmailComposer = ({
                           })}
                         >
                           Cc
-                        </button>
+                        </Button>
                       )}
                       {!showBcc && (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='inline'
+                          className='px-1 text-sm text-muted-foreground hover:text-foreground'
                           onClick={() => setShowBcc(true)}
-                          className='text-sm text-muted-foreground hover:text-foreground px-1 transition-colors'
                           data-track-category='Support'
                           data-track-name='ShowBccField'
                           data-track-metadata={JSON.stringify({
@@ -2700,10 +2712,12 @@ export const EmailComposer = ({
                           })}
                         >
                           Bcc
-                        </button>
+                        </Button>
                       )}
                       {onClose && features.showDiscardButton && (
-                        <button
+                        <Button
+                          variant='destructive'
+                          size='iconSm'
                           type='button'
                           onMouseDown={() => {
                             if (!isComposeMode) suppressNextReplyAutosaveRef.current = true;
@@ -2771,32 +2785,34 @@ export const EmailComposer = ({
                             }
                           }}
                           disabled={isSending}
-                          className='size-6 ml-0.5 flex items-center justify-center rounded-md text-muted-foreground hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400 transition-colors disabled:opacity-50'
+                          className='ml-0.5 flex items-center justify-center size-6'
                           aria-label='Discard draft'
                           title='Discard draft'
                           data-track-category='Support'
                           data-track-name='DiscardComposerDraft'
                           data-ph-capture-attribute-track-id='discard_composer_draft'
                         >
-                          <Trash2 size={14} />
-                        </button>
+                          <Trash2 className='size-3.5' size={14} />
+                        </Button>
                       )}
                       {onClose && features.showMinimizeButton && (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           type='button'
                           onClick={() => {
                             if (hasEmailBody && isDirty) saveReplyDraft(emailContent);
                             onClose();
                           }}
                           disabled={isSending}
-                          className='size-6 ml-0.5 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50'
+                          className='ml-0.5 flex items-center justify-center size-6'
                           aria-label='Minimize reply'
                           title='Minimize (keeps draft)'
                           data-track-category='Support'
                           data-track-name='MinimizeReplyComposer'
                         >
-                          <Minimize2 size={14} />
-                        </button>
+                          <Minimize2 className='size-3.5' size={14} />
+                        </Button>
                       )}
                     </>
                   }
@@ -2912,7 +2928,9 @@ export const EmailComposer = ({
                 side='bottom'
                 delayDuration={300}
               >
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
                   onClick={() => {
                     void (async (): Promise<void> => {
@@ -2924,18 +2942,18 @@ export const EmailComposer = ({
                     })();
                   }}
                   disabled={isSending || !hasEmailBody || subjectAI.isGenerating}
-                  className='size-7 shrink-0 flex items-center justify-center rounded-full text-primary hover:bg-violet-50 hover:text-violet-600 disabled:opacity-30 disabled:cursor-not-allowed transition-colors'
+                  className='shrink-0 flex items-center justify-center rounded-full h-7 size-7'
                   aria-label='Suggest subject with AI'
                   data-track-category='Support'
                   data-track-name='SuggestComposeSubject'
                   data-ph-capture-attribute-track-id='generate_compose_subject'
                 >
                   {subjectAI.isGenerating ? (
-                    <RefreshCw size={14} className='animate-spin' />
+                    <RefreshCw size={14} className='animate-spin size-3.5' />
                   ) : (
-                    <Wand2 size={14} />
+                    <Wand2 className='size-3.5' size={14} />
                   )}
-                </button>
+                </Button>
               </Tooltip>
             )}
           </div>
@@ -3001,23 +3019,25 @@ export const EmailComposer = ({
                   {aiPaneOpen ? (
                     draftCard
                   ) : (
-                    <button
+                    <Button
+                      variant='outline'
+                      size='sm'
                       type='button'
                       onClick={() => setAiPaneOpen(true)}
-                      className='flex items-center gap-2 self-start pl-1 pr-3 py-1 rounded-full border border-border bg-background hover:bg-muted transition-colors shrink-0'
+                      className='flex items-center gap-2 self-start rounded-full shrink-0'
                       aria-label='Open AI draft'
                       data-track-category='Support'
                       data-track-name='ExpandAIDraft'
                     >
                       <span
-                        className='flex items-center justify-center w-5 h-5 rounded-md'
+                        className='size-5 flex items-center justify-center w-5 h-5 rounded-md'
                         style={{ background: '#F87171' }}
                       >
-                        <Sparkles size={11} className='text-white' />
+                        <Sparkles size={11} className='text-white size-[11px]' />
                       </span>
                       <span className='text-[13px] font-medium text-foreground'>AI Draft</span>
-                      <ChevronDown size={13} className='text-muted-foreground' />
-                    </button>
+                      <ChevronDown size={13} className='text-muted-foreground size-[13px]' />
+                    </Button>
                   )}
                 </div>
               );
@@ -3114,19 +3134,23 @@ export const EmailComposer = ({
                   data-track-name='AIPromptInput'
                   aria-label={`Tell ${draftAgentName} what to write`}
                 />
-                <button
+                <Button
+                  size='sm'
+                  variant='ghost'
                   type='button'
                   onClick={() => {
                     setAiPromptOpen(false);
                     setAiPromptText('');
                   }}
-                  className='text-[14px] text-muted-foreground hover:text-foreground font-medium px-3 py-1.5 rounded-full transition-colors'
+                  className='text-[14px] rounded-full'
                   data-track-category='Support'
                   data-track-name='AIPromptCancel'
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='default'
+                  size='sm'
                   type='button'
                   onClick={() => {
                     if (aiPromptText.trim().length === 0) return;
@@ -3136,17 +3160,12 @@ export const EmailComposer = ({
                     setAiPromptText('');
                   }}
                   disabled={aiPromptText.trim().length === 0}
-                  className={cn(
-                    'h-8 px-4 rounded-full text-[14px] font-medium transition-colors',
-                    aiPromptText.trim().length === 0
-                      ? 'bg-muted text-muted-foreground cursor-not-allowed'
-                      : 'bg-primary text-primary-foreground hover:bg-primary/90',
-                  )}
+                  className='text-[14px] rounded-full'
                   data-track-category='Support'
                   data-track-name='AIPromptCreate'
                 >
                   Create
-                </button>
+                </Button>
               </div>
             </motion.div>
           </div>
@@ -3167,11 +3186,13 @@ export const EmailComposer = ({
                   disabled={isSending || isUploadingAttachments}
                 />
                 <Tooltip content='Attach files' side='top' delayDuration={300}>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isSending || isUploadingAttachments}
-                    className='size-7 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+                    className='flex items-center justify-center rounded-full size-7'
                     aria-label='Attach files'
                     data-track-category='Support'
                     data-track-name='AddEmailAttachment'
@@ -3180,8 +3201,8 @@ export const EmailComposer = ({
                       attachmentCount: attachments.length,
                     })}
                   >
-                    <Paperclip size={14} />
-                  </button>
+                    <Paperclip className='size-3.5' size={14} />
+                  </Button>
                 </Tooltip>
               </div>
 
@@ -3189,9 +3210,11 @@ export const EmailComposer = ({
               {features.showSignature && signatures.length > 0 ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
-                      className='size-7 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors'
+                      className='flex items-center justify-center rounded-full size-7'
                       title={
                         selectedSignatureId
                           ? (signatures.find(s => s.id === selectedSignatureId)?.name ??
@@ -3207,8 +3230,8 @@ export const EmailComposer = ({
                       data-track-category='email-compose'
                       data-track-name='select-signature'
                     >
-                      <Signature size={14} />
-                    </button>
+                      <Signature className='size-3.5' size={14} />
+                    </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align='start' side='top'>
                     <DropdownMenuItem
@@ -3246,33 +3269,37 @@ export const EmailComposer = ({
                 </DropdownMenu>
               ) : features.showSignature ? (
                 <Tooltip content='Add signature' side='top' delayDuration={300}>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={() => {
                       const base = channelId ? `${supportBase}/${channelId}` : supportBase;
                       void composerNavigate(`${base}?openSettings=signatures`);
                     }}
-                    className='size-7 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors'
+                    className='flex items-center justify-center rounded-full size-7'
                     aria-label='Add signature'
                     data-track-category='email-compose'
                     data-track-name='add-signature'
                   >
-                    <Signature size={14} />
-                  </button>
+                    <Signature className='size-3.5' size={14} />
+                  </Button>
                 </Tooltip>
               ) : null}
               <Tooltip content='Clear body (Ctrl+Z to undo)' side='top' delayDuration={300}>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={handleClearBody}
                   disabled={isSending || !hasEmailBody || aiDraft.isDraftActive}
-                  className='size-7 flex items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
+                  className='flex items-center justify-center rounded-full size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
                   aria-label='Clear email body'
                   data-track-category='Support'
                   data-track-name='ClearEmailBody'
                 >
-                  <Eraser size={14} />
-                </button>
+                  <Eraser className='size-3.5' size={14} />
+                </Button>
               </Tooltip>
               {features.showAI && (
                 <AIRefineDropdown
@@ -3305,21 +3332,25 @@ export const EmailComposer = ({
             <div className='flex items-center gap-1'>
               {onSeeSources && (!!aiDraft.sessionId || hasAutoDraft) && (
                 <Tooltip delayDuration={300} content='See how this draft was written'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='sm'
                     type='button'
-                    className='h-7 flex items-center gap-1.5 px-2 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors'
+                    className='flex items-center gap-1.5 rounded-full h-7'
                     onClick={() => onSeeSources(aiDraft.sessionId ?? undefined)}
                     aria-label='See sources'
                     data-track-category='Support'
                     data-track-name='SeeDraftSources'
                   >
-                    <ExternalLink size={14} />
+                    <ExternalLink className='size-3.5' size={14} />
                     <span className='text-xs font-medium'>See sources</span>
-                  </button>
+                  </Button>
                 </Tooltip>
               )}
-              <button
-                className='size-8 flex items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed transition-colors'
+              <Button
+                variant='default'
+                size='sm'
+                className='flex items-center justify-center rounded-full disabled:pointer-events-auto disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 size-8'
                 onClick={runSendEmail}
                 disabled={
                   !canSendDeskEmail ||
@@ -3352,7 +3383,7 @@ export const EmailComposer = ({
                 ) : (
                   <ArrowUp size={16} />
                 )}
-              </button>
+              </Button>
             </div>
           </div>
         )}

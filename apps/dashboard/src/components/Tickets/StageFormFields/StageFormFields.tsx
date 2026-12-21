@@ -20,6 +20,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useAuth } from '../../../hooks/useAuth';
 import { queries } from '../../../zero/queries';
 import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDisplayFormFields';
+import { Button } from '@/components/ui/Button';
 
 export type StageFormDocLocalChange = { file: File } | { removed: true };
 type FormEntityValueForRender = FormEntityValues & {
@@ -278,16 +279,17 @@ export const StageFormFields = ({
                       {showEtaHint && etaTimestamp !== null ? (
                         <p className='mt-1 text-xs text-muted-foreground'>
                           {`${etaSourceTicket?.xyneId || 'Linked ticket'} is due ${formatShortDate(etaTimestamp)}. `}
-                          <button
+                          <Button
+                            variant='destructive'
+                            size='inline'
                             type='button'
                             onClick={() => updateFieldValue(field.id, [etaDateValue])}
-                            className='font-medium text-red-600 underline-offset-2 hover:underline'
                             data-track-category='Tickets'
                             data-track-name={`${trackNamePrefix}UseLinkedTicketEta`}
                             data-track-metadata={trackMetadata}
                           >
                             Use that date
-                          </button>
+                          </Button>
                         </p>
                       ) : null}
                     </>

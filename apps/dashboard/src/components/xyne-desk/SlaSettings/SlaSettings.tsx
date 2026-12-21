@@ -6,6 +6,7 @@ import type { BoardSlaPolicy } from '../../../hooks/useChannelSlaPolicy';
 import { getPriorityIcon } from '../../Tickets/TicketCard/TicketCard.utils';
 import { TicketPriority } from '@xyne/shared';
 import * as Select from '@radix-ui/react-select';
+import { Button } from '@/components/ui/Button';
 
 const PRIORITIES = [
   TicketPriority.CRITICAL,
@@ -291,18 +292,20 @@ export const SlaSettings: React.FC<SlaSettingsProps> = ({ boardId, disabled = fa
                 </div>
 
                 {isActive && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     title='Configure'
                     aria-label='Configure'
                     onClick={() => setExpandedPriority(isExpanded ? null : priority)}
-                    className='p-1.5 text-muted-foreground hover:text-foreground rounded-md hover:bg-accent transition-colors'
+                    className='size-7'
                     data-track-category='BOARD_SLA_SETTINGS'
                     data-track-name='CONFIGURE_SLA_PRIORITY'
                     data-track-metadata={JSON.stringify({ priority })}
                   >
-                    <Settings size={15} />
-                  </button>
+                    <Settings className='size-[15px]' size={15} />
+                  </Button>
                 )}
               </div>
 
@@ -533,11 +536,12 @@ export const SlaSettings: React.FC<SlaSettingsProps> = ({ boardId, disabled = fa
 
                   {/* Save */}
                   <div className='flex justify-end'>
-                    <button
+                    <Button
+                      size='sm'
+                      variant='default'
                       type='button'
                       onClick={() => handleSave(priority)}
                       disabled={disabled || !boardId}
-                      className='px-3 py-1.5 text-sm font-medium text-white bg-[#6276be] rounded-lg hover:bg-[#4f62a8] dark:hover:bg-[#7986d0] disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
                       data-track-category='BOARD_SLA_SETTINGS'
                       data-track-name='SAVE_SLA_POLICY'
                       data-track-metadata={JSON.stringify({
@@ -554,7 +558,7 @@ export const SlaSettings: React.FC<SlaSettingsProps> = ({ boardId, disabled = fa
                       data-ph-capture-attribute-track-id='save_sla_policy'
                     >
                       Save
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}

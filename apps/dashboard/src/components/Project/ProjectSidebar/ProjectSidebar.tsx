@@ -6,6 +6,7 @@ import ViewsSidebarSection from './ViewsSidebarSection';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { cn } from '../../../utils/classNames';
 import AppNavigator from '../../AppNavigator/AppNavigator';
+import { Button } from '@/components/ui/Button';
 
 const ProjectSidebar = ({ onToggleCollapse }: ProjectSidebarProps): ReactElement => {
   const navigate = useNavigate();
@@ -26,30 +27,34 @@ const ProjectSidebar = ({ onToggleCollapse }: ProjectSidebarProps): ReactElement
           </h2>
           <div className='flex items-center gap-2'>
             {onToggleCollapse && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={onToggleCollapse}
                 aria-label='Collapse sidebar'
                 aria-controls='projects-sidebar-region'
                 title='Collapse sidebar'
-                className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                className='grid shrink-0 place-items-center size-7'
                 data-track-category='Projects'
                 data-track-name='ToggleProjectsSidebar'
               >
                 <SidebarLeftClose className='size-4' />
-              </button>
+              </Button>
             )}
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => void navigate('/projects/views/new')}
               aria-label='Create new view'
               title='Create new view'
-              className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+              className='grid shrink-0 place-items-center size-7'
               data-track-category='Projects'
               data-track-name='CreateNewView'
             >
               <Plus className='size-4' />
-            </button>
+            </Button>
           </div>
         </div>
 

@@ -247,16 +247,18 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                 <span className='font-medium text-blue-600'>{targetStage.name}</span>
               </span>
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onClose}
-              className='rounded-full p-1 transition-colors hover:bg-muted'
+              className='rounded-full size-6'
               aria-label='Close'
               data-track-category='Tickets'
               data-track-name='CloseStageFormModal'
             >
-              <X className='h-4 w-4 text-muted-foreground' />
-            </button>
+              <X className='size-4 h-4 w-4 text-muted-foreground' />
+            </Button>
           </div>
 
           {hasApprovers && (

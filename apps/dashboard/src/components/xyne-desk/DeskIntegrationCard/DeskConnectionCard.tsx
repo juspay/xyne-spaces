@@ -1,8 +1,8 @@
 import { ReactElement, useState } from 'react';
 import { Plug, Unplug } from 'lucide-react';
 import { DisconnectConfirmDialog } from '../DisconnectConfirmDialog';
-import { cn } from '../../../utils/classNames';
 import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
+import { Button } from '@/components/ui/Button';
 
 interface DeskConnectionCardProps {
   label: string;
@@ -94,39 +94,34 @@ export const DeskConnectionCard = ({
         </div>
         {isConnected
           ? !hideDisconnect && (
-              <button
+              <Button
+                variant='destructive'
+                size='sm'
                 type='button'
                 onClick={() => setShowDisconnectConfirm(true)}
                 disabled={isDisconnecting}
-                className={cn(
-                  'inline-flex h-[32px] shrink-0 items-center gap-1.5 px-[10px] py-1.5 text-desk-label',
-                  'text-desk-destructive border rounded-[10px] shadow-xs',
-                  'hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
-                )}
+                className='shrink-0'
                 data-track-category={trackCategory}
                 data-track-name='open-disconnect-confirm'
               >
-                <Unplug size={14} className='shrink-0' />
+                <Unplug size={14} className='shrink-0 size-3.5' />
                 {disconnectLabel}
-              </button>
+              </Button>
             )
           : onReconnect && (
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 data-ph-capture-attribute-track-id='desk_reconnect_integration'
                 onClick={() => void handleReconnect()}
                 disabled={isReconnecting}
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-sm font-medium',
-                  'text-foreground border border-border rounded-[10px] bg-background shadow-xs',
-                  'hover:bg-desk-accent-subtle transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
-                )}
+                className='shrink-0'
                 data-track-category={trackCategory}
                 data-track-name='reconnect'
               >
-                <Plug size={14} className='shrink-0' />
+                <Plug size={14} className='shrink-0 size-3.5' />
                 {isReconnecting ? 'Reconnecting…' : reconnectLabel}
-              </button>
+              </Button>
             )}
       </div>
 

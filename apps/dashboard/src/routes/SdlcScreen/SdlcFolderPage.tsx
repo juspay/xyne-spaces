@@ -117,6 +117,7 @@ import {
   type SdlcTargetLink,
   type SdlcTrackItem,
 } from './sdlcItems';
+import { Button } from '@/components/ui/Button';
 
 export type FolderTabKind = 'CANVAS' | 'LINK' | 'ATTACHMENT' | 'BROWSER';
 
@@ -705,16 +706,18 @@ function AddMenu(props: {
       sideOffset={6}
       className='w-[180px] p-1'
       trigger={
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           title='Add to this folder'
           aria-label='Add to this folder'
-          className='outline-hidden flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-sidebar-border focus-visible:bg-sidebar-border hover:text-sidebar-accent-foreground focus-visible:text-sidebar-accent-foreground'
+          className='flex shrink-0 items-center justify-center size-6'
           data-track-category='SdlcHub'
           data-track-name='FolderPageAddOpened'
         >
           <Plus className='size-3.5' />
-        </button>
+        </Button>
       }
     >
       {item(
@@ -1509,17 +1512,19 @@ export function SdlcFolderPage(props: {
         <div className='ml-auto flex shrink-0 items-center gap-1 pl-3'>
           <span aria-hidden='true' className='mr-1 h-5 w-px bg-border' />
           {canBrowse && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               title='New browsing tab — look things up without saving them'
               aria-label='New browsing tab'
               onClick={openBrowsingTab}
-              className='outline-hidden flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground'
+              className='flex shrink-0 items-center justify-center size-7'
               data-track-category='SdlcHub'
               data-track-name='ScratchBrowserOpened'
             >
               <Globe className='size-4' />
-            </button>
+            </Button>
           )}
           {/* Comments on the open tab: one toggle, which also puts the panel away.
               Pointing at a passage to comment on it comes beside it while they show. */}
@@ -2029,18 +2034,20 @@ export function SdlcFolderPage(props: {
             )}
           >
             {/* Leads, for the same reason the hub sidebar's does. */}
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               title={explorerCollapsed ? 'Show explorer' : 'Hide explorer'}
               aria-label={explorerCollapsed ? 'Show explorer' : 'Hide explorer'}
               aria-expanded={!explorerCollapsed}
               onClick={() => setUserPreference('sdlcExplorerCollapsed', !explorerCollapsed)}
-              className='outline-hidden -ml-1 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground'
+              className='-ml-1 flex shrink-0 items-center justify-center size-6'
               data-track-category='SdlcHub'
               data-track-name='ExplorerCollapsed'
             >
               <PanelLeft className='size-3.5' />
-            </button>
+            </Button>
             {!explorerCollapsed && (
               <span className='min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground'>
                 Explorer
@@ -2201,15 +2208,16 @@ function LinkCard({ link }: { link: SdlcLinkItem }): ReactElement {
           {link.description}
         </p>
       )}
-      <button
+      <Button
+        variant='default'
         type='button'
         onClick={event => openFromTab(link.url, event)}
-        className='outline-hidden mt-1 rounded-md bg-primary px-4 py-2 text-[12.5px] font-medium text-primary-foreground transition-opacity hover:opacity-90 focus-visible:opacity-90'
+        className='text-[12.5px] mt-1 transition-opacity'
         data-track-category='SdlcHub'
         data-track-name='FolderTabLinkOpened'
       >
         Open link
-      </button>
+      </Button>
     </div>
   );
 }
@@ -2334,18 +2342,18 @@ function HomePageSetting(props: {
           {hostOf(props.homePage) || props.homePage}
         </span>
         <span aria-hidden='true'> · </span>
-        <button
+        <Button
+          variant='ghost'
           type='button'
           onClick={() => {
             setInvalid(false);
             setEditing(props.homePage);
           }}
-          className='rounded px-0.5 text-muted-foreground underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline'
           data-track-category='SdlcHub'
           data-track-name='BrowserHomePageEditOpened'
         >
           Change
-        </button>
+        </Button>
       </p>
     );
   }
@@ -2390,23 +2398,27 @@ function HomePageSetting(props: {
           data-track-category='SdlcHub'
           data-track-name='BrowserHomePageTyped'
         />
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           type='submit'
-          className='h-8 rounded-lg bg-foreground px-3 text-[12.5px] font-medium text-background outline-hidden transition-opacity hover:opacity-90 focus-visible:opacity-90'
+          className='transition-opacity bg-foreground text-[12.5px] text-background'
           data-track-category='SdlcHub'
           data-track-name='BrowserHomePageSaved'
         >
           Save
-        </button>
-        <button
+        </Button>
+        <Button
+          className='text-[12.5px]'
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={() => setEditing(null)}
-          className='h-8 rounded-lg px-2.5 text-[12.5px] text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted'
           data-track-category='SdlcHub'
           data-track-name='BrowserHomePageEditCancelled'
         >
           Cancel
-        </button>
+        </Button>
       </div>
       <p
         role={invalid ? 'alert' : undefined}
@@ -2526,12 +2538,13 @@ function BrowserStartPage(props: {
             {props.browsing.slice(0, 5).map(tab => {
               const host = hostOf(tab.url);
               return (
-                <button
+                <Button
+                  variant='ghost'
                   key={tab.id}
                   type='button'
                   onClick={() => props.onOpen(tab)}
                   title={tab.url}
-                  className='flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-left outline-hidden transition-colors hover:bg-muted/70 focus-visible:bg-muted/70'
+                  className='justify-start flex min-w-0 items-center gap-3 text-left'
                   data-track-category='SdlcHub'
                   data-track-name='BrowserStartTabOpened'
                 >
@@ -2550,7 +2563,7 @@ function BrowserStartPage(props: {
                     {tab.title || host || tab.url}
                   </span>
                   <span className='shrink-0 text-[11.5px] text-muted-foreground'>{host}</span>
-                </button>
+                </Button>
               );
             })}
           </div>

@@ -345,21 +345,23 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
       {/* Font Family Dropdown */}
       <Popover.Root>
         <Popover.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
-            className='flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors w-[96px] shrink-0 overflow-hidden'
+            className='overflow-hidden px-1.5 py-1 justify-start text-xs flex items-center gap-1 w-[96px] shrink-0'
             title='Font Family'
             data-track-category='email-editor'
             data-track-name='open-font-family-dropdown'
           >
-            <Type className='h-3.5 w-3.5 shrink-0' />
+            <Type className='shrink-0 size-3.5' />
             <span className='flex-1 min-w-0 truncate'>
               {currentFontFamily
                 ? (FONT_FAMILIES.find(f => f.value === currentFontFamily)?.label ?? 'Font')
                 : 'Font'}
             </span>
-            <ChevronDown className='h-3 w-3 shrink-0' />
-          </button>
+            <ChevronDown className='shrink-0 size-3' />
+          </Button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
@@ -392,9 +394,11 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
       {/* Font Size Dropdown */}
       <Popover.Root>
         <Popover.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
-            className='flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors w-[56px] shrink-0 overflow-hidden'
+            className='overflow-hidden px-1.5 py-1 justify-start text-xs flex items-center gap-1 w-[56px] shrink-0'
             title='Font Size'
             data-track-category='email-editor'
             data-track-name='open-font-size-dropdown'
@@ -404,8 +408,8 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
                 ? (FONT_SIZES.find(s => s.value === currentFontSize)?.label ?? 'Size')
                 : 'Size'}
             </span>
-            <ChevronDown className='h-3 w-3 shrink-0' />
-          </button>
+            <ChevronDown className='shrink-0 size-3' />
+          </Button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
@@ -499,16 +503,18 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
       {/* Text Color Picker */}
       <Popover.Root>
         <Popover.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
-            className='p-1 rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors'
+            className='size-6'
             title='Text Color'
             aria-label='Text Color'
             data-track-category='email-editor'
             data-track-name='open-text-color-picker'
           >
-            <Palette className='h-3.5 w-3.5' />
-          </button>
+            <Palette className='size-3.5' />
+          </Button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
@@ -518,11 +524,13 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
           >
             <div className='grid grid-cols-10 gap-1'>
               {TEXT_COLORS.map(color => (
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   key={color}
                   type='button'
                   onClick={() => handleTextColor(color)}
-                  className='w-5 h-5 rounded border border-border hover:scale-110 transition-transform'
+                  className='transition-transform h-5 w-5'
                   style={{ backgroundColor: color }}
                   title={color}
                   data-track-category='email-editor'
@@ -538,16 +546,18 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
       {/* Highlight Color Picker */}
       <Popover.Root>
         <Popover.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
-            className='p-1 rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors'
+            className='size-6'
             title='Highlight Color'
             aria-label='Highlight Color'
             data-track-category='email-editor'
             data-track-name='open-highlight-color-picker'
           >
-            <Highlighter className='h-3.5 w-3.5' />
-          </button>
+            <Highlighter className='size-3.5' />
+          </Button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
@@ -557,11 +567,13 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
           >
             <div className='grid grid-cols-5 gap-1.5'>
               {HIGHLIGHT_COLORS.map(color => (
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   key={color}
                   type='button'
                   onClick={() => handleHighlightColor(color)}
-                  className='w-6 h-6 rounded border border-border hover:scale-110 transition-transform'
+                  className='transition-transform h-6 w-6'
                   style={{ backgroundColor: color }}
                   title={color}
                   data-track-category='email-editor'
@@ -570,15 +582,17 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
                 />
               ))}
             </div>
-            <button
+            <Button
+              variant='outline'
+              size='inline'
               type='button'
               onClick={() => editor.chain().focus().unsetHighlight().run()}
-              className='mt-3 w-full text-center text-xs text-muted-foreground hover:text-foreground py-1 border-t border-border'
+              className='py-1 text-xs mt-3 w-full text-center'
               data-track-category='email-editor'
               data-track-name='remove-highlight'
             >
               Remove highlight
-            </button>
+            </Button>
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
@@ -701,15 +715,17 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
             <h2 className='text-sm font-medium text-foreground'>
               {hasSelection ? 'Edit link' : 'Insert link'}
             </h2>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label='Close link dialog'
               onClick={() => setLinkDialogOpen(false)}
-              className='p-1 hover:bg-accent rounded text-muted-foreground hover:text-muted-foreground'
+              className='size-6'
               data-track-category='email-editor'
               data-track-name='close-link-dialog'
             >
-              <X className='h-4 w-4' />
-            </button>
+              <X className='size-4 h-4 w-4' />
+            </Button>
           </div>
 
           <div>
@@ -744,8 +760,8 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
                 onClick={removeLink}
                 data-track-category='email-editor'
                 data-track-name='REMOVE_LINK'
-                className='rounded px-2 py-1 text-xs text-red-500 hover:bg-red-500/10 hover:text-red-600 dark:text-red-400 dark:hover:bg-red-400/10 dark:hover:text-red-300'
-                variant='ghost'
+                className='rounded px-2 py-1 text-xs'
+                variant='destructive'
               >
                 Remove
               </Button>
@@ -761,11 +777,12 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
                 Cancel
               </Button>
               <Button
+                variant='default'
                 onClick={applyLink}
                 data-track-category='email-editor'
                 data-track-name='APPLY_LINK'
                 disabled={!linkUrl.trim()}
-                className='rounded bg-primary px-3 py-1.5 text-xs text-white disabled:opacity-50 disabled:text-white'
+                className='rounded px-3 py-1.5 text-xs disabled:opacity-50'
               >
                 {hasSelection && isActive.link ? 'Update' : 'Apply'}
               </Button>
@@ -778,16 +795,18 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
 
       {/* Clear Formatting */}
       <Tooltip content='Clear Formatting'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={clearFormatting}
-          className='p-1 rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors'
+          className='size-6'
           aria-label='Clear formatting'
           data-track-category='email-editor'
           data-track-name='clear-formatting'
         >
-          <RemoveFormatting className='h-3.5 w-3.5' />
-        </button>
+          <RemoveFormatting className='size-3.5' />
+        </Button>
       </Tooltip>
 
       {rightSlot && <div className='ml-auto flex items-center gap-1'>{rightSlot}</div>}
@@ -830,27 +849,31 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
             {editor.getAttributes('link')['href'] as string}
           </a>
           <div className='w-px h-4 bg-border mx-0.5 shrink-0' />
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onMouseDown={e => {
               e.preventDefault();
               handleLink();
             }}
-            className='text-xs text-muted-foreground hover:text-foreground whitespace-nowrap'
+            className='text-xs whitespace-nowrap'
           >
             Change
-          </button>
+          </Button>
           <div className='w-px h-4 bg-border mx-0.5 shrink-0' />
-          <button
+          <Button
+            variant='destructive'
+            size='inline'
             type='button'
             onMouseDown={e => {
               e.preventDefault();
               removeLink();
             }}
-            className='text-xs text-red-500 hover:text-red-600 whitespace-nowrap'
+            className='text-xs whitespace-nowrap'
           >
             Remove
-          </button>
+          </Button>
         </div>
       </BubbleMenu>
     </>

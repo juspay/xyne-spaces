@@ -6,7 +6,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
-import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 /** Archive/restore for a Hub Knowledge document or a Wiki page. Admins only. */
 export function SdlcArchiveMenu(props: {
@@ -26,20 +26,19 @@ export function SdlcArchiveMenu(props: {
       {...(props.onOpenChange && { onOpenChange: props.onOpenChange })}
     >
       <DropdownMenuTrigger asChild>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           // The row and the card both open the document on click.
           onClick={event => event.stopPropagation()}
           aria-label={`${props.archived ? 'Restore' : 'Archive'} ${props.title}`}
           data-track-category='SdlcHub'
           data-track-name={`${props.trackingScope}ArchiveMenuOpened`}
-          className={cn(
-            'grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-            props.className,
-          )}
+          className={props.className}
         >
           <Ellipsis size={16} />
-        </button>
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' sideOffset={6}>
         <DropdownMenuItem

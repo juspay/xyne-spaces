@@ -53,6 +53,7 @@ import { useColumnReorder } from './useColumnReorder';
 import { SubTicketCard, SubTicketsTree } from '../SubTickets/SubTickets';
 import { useSubTicketProgress } from '../SubTickets/useSubTickets';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
+import { Button } from '@/components/ui/Button';
 
 // Re-exported for the many call sites that already import it from here.
 export { KanbanIcon };
@@ -351,16 +352,18 @@ const VirtualizedStageList: React.FC<{
         })}
       </div>
       {onAddTicket && (
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           onClick={onAddTicket}
           data-track-category='Tickets'
           data-track-name='AddTicketInColumn'
-          className='hidden group-hover/kanbancol:flex items-center gap-2 w-full mb-2 px-3 py-2 rounded-lg border border-dashed border-border text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-accent/40 hover:text-foreground'
+          className='group-hover/kanbancol:flex hidden h-[34px] w-full items-center justify-start gap-2 mb-2 px-3 border-dashed border-border bg-transparent text-xs font-medium text-muted-foreground hover:border-foreground/30 hover:bg-accent/40 hover:text-foreground'
         >
-          <Plus className='h-3.5 w-3.5' />
+          <Plus className='size-3.5' />
           New {noun.singular}
-        </button>
+        </Button>
       )}
       {isLoadingMore && (
         <div className='py-3 text-center text-xs text-muted-foreground'>Loading more...</div>
@@ -857,10 +860,12 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
                   {onHideColumn && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           type='button'
                           aria-label={`${stage.name} column options`}
-                          className='flex size-[26px] shrink-0 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:bg-background hover:text-foreground'
+                          className='flex shrink-0 items-center justify-center size-7'
                           data-track-category='Tickets'
                           data-track-name='OpenKanbanColumnMenu'
                           data-track-metadata={JSON.stringify({
@@ -869,7 +874,7 @@ export const KanbanColumns: React.FC<KanbanColumnsProps> = ({
                           })}
                         >
                           <ThreeDotsMenuHorizontal className='size-4' />
-                        </button>
+                        </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align='end' className='w-[214px] rounded-xl p-[5px]'>
                         <DropdownMenuItem

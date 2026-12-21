@@ -26,6 +26,7 @@ import { StageFormModal } from '../StageFormModal/StageFormModal';
 import type { StageVisitEta } from '../StageFormFields/useStageForm';
 import type { Stage } from '../../../routes/KanbanBoardScreen/KanbanBoardScreen.types';
 import { useExclusivePicker } from '../TicketTable/ExclusivePickerScope';
+import { Button } from '@/components/ui/Button';
 
 interface StagePickerProps {
   ticketId: string;
@@ -683,7 +684,9 @@ export function StagePicker({
   };
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => {
         e.stopPropagation();
@@ -691,6 +694,8 @@ export function StagePicker({
       }}
       onKeyDown={e => e.stopPropagation()}
       className={cn(
+        "[&_svg:not([class*='size-'])]:size-auto",
+        'border-0 dark:hover:bg-muted dark:hover:bg-muted hover:text-muted-foreground',
         iconOnly
           ? 'inline-flex h-5 w-5 items-center justify-center rounded-md hover:bg-muted'
           : 'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted transition-colors whitespace-nowrap',
@@ -716,10 +721,10 @@ export function StagePicker({
             size={12}
           />
           <span>{stageLabel}</span>
-          <ChevronDown className='w-3 h-3 opacity-60' />
+          <ChevronDown className='opacity-60 size-3' />
         </>
       )}
-    </button>
+    </Button>
   );
 
   return (

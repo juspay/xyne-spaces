@@ -14,6 +14,7 @@ import {
   formatReferenceLabel,
 } from '../../hooks/useTicketReferences';
 import { Badge } from '../../components/ui/Badge/Badge';
+import { Button } from '@/components/ui/Button';
 
 interface DuplicateTicketsBannerProps {
   /** DB ticket id (not xyneId) — `ticketByIdV2` keys on the primary key. */
@@ -102,16 +103,18 @@ const DuplicateTicketsBanner = ({ ticketId }: DuplicateTicketsBannerProps): Reac
           {duplicates.length} possible duplicate{duplicates.length === 1 ? '' : 's'}
           {isExpanded ? <ChevronDown className='size-4' /> : <ChevronUp className='size-4' />}
         </button>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => setIsDismissed(true)}
           aria-label='Dismiss duplicate warning'
-          className='-mr-1 flex size-5 shrink-0 items-center justify-center rounded-md hover:bg-amber-500/20'
+          className='-mr-1 flex shrink-0 items-center justify-center size-5'
           data-track-category='Support'
           data-track-name='DismissDuplicateBanner'
         >
           <X className='size-3' />
-        </button>
+        </Button>
       </div>
 
       {isExpanded && (

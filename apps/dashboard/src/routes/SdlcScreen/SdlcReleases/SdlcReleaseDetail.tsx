@@ -273,27 +273,31 @@ export function SdlcReleaseBreadcrumb({
         </Button>
       </Tooltip>
       <div className='flex min-w-0 items-center gap-1.5 text-sm'>
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={onBack}
-          className='shrink-0 text-muted-foreground transition-colors hover:text-foreground'
+          className='shrink-0'
           data-track-category={TRACK_CATEGORY}
           data-track-name='ReleaseDetailBreadcrumb'
         >
           Releases
-        </button>
+        </Button>
         <span className='text-muted-foreground/60'>/</span>
         {canvasId ? (
           <>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={onOpenRelease}
-              className='min-w-0 truncate text-muted-foreground transition-colors hover:text-foreground'
+              className='min-w-0 truncate'
               data-track-category={TRACK_CATEGORY}
               data-track-name='ReleaseCanvasBreadcrumb'
             >
               {title}
-            </button>
+            </Button>
             <span className='text-muted-foreground/60'>/</span>
             <span className='truncate font-semibold text-foreground'>
               {canvasTitle || 'Canvas'}
@@ -476,16 +480,18 @@ function ReleaseDescription({
           >
             Save
           </Button>
-          <button
+          <Button
+            className='text-[12.5px]'
+            variant='ghost'
+            size='inline'
             type='button'
             onMouseDown={e => e.preventDefault()}
             onClick={cancel}
-            className='text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground'
             data-track-category={TRACK_CATEGORY}
             data-track-name='CancelReleaseDescription'
           >
             Cancel
-          </button>
+          </Button>
           <span className='ml-auto flex items-center gap-1.5 text-[11.5px] text-muted-foreground'>
             <span className='rounded-[5px] border border-border bg-background px-[5px] py-0.5 font-mono text-[11px] font-medium'>
               {isMac ? '⌘↵' : 'Ctrl↵'}

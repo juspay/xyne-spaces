@@ -13,6 +13,7 @@ import {
   usePageCoverage,
   watchShown,
 } from '../../../hooks/usePageCoverage';
+import { Button } from '@/components/ui/Button';
 
 export interface DeskReportPanelProps {
   open: boolean;
@@ -186,16 +187,18 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
       )}
     >
       <div className='relative h-full w-full'>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
           onClick={onClose}
-          className='absolute right-6 top-4 z-20 flex h-8 w-8 items-center justify-center rounded-[10px] border border-desk-border bg-background text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground dark:border-border'
+          className='absolute right-6 top-4 z-20 flex items-center justify-center'
           aria-label='Close desk report'
           data-track-category='DeskReport'
           data-track-name='CloseButton'
         >
           <X size={16} />
-        </button>
+        </Button>
         <div className='isolate flex h-full w-full flex-col overflow-hidden rounded-l-[16px] border border-desk-border bg-popover shadow-2xl dark:border-border'>
           <div className='flex shrink-0 items-center justify-between gap-3 border-b border-desk-border px-6 py-4 dark:border-border'>
             <div className='min-w-0'>
@@ -222,11 +225,12 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
             </div>
             <div className='flex shrink-0 items-center gap-2 pr-12'>
               {report?.status === 'completed' && report.url && (
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={() => void handleDownload()}
                   disabled={downloading}
-                  className='flex items-center gap-1.5 rounded-[8px] border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent disabled:opacity-60'
+                  className='flex items-center gap-1.5'
                   data-track-category='DeskReport'
                   data-track-name='DownloadReport'
                   data-track-metadata={JSON.stringify({
@@ -235,16 +239,18 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
                     reportStatus: report?.status ?? null,
                   })}
                 >
-                  <Download size={14} />
+                  <Download className='size-3.5' size={14} />
                   {downloading ? 'Downloading…' : 'Download'}
-                </button>
+                </Button>
               )}
               {canGenerate && (
-                <button
+                <Button
+                  size='sm'
+                  variant='default'
                   type='button'
                   onClick={() => void handleGenerateNow()}
                   disabled={submitting || report?.generating}
-                  className='flex items-center gap-1.5 rounded-[8px] bg-desk-accent px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60'
+                  className='flex items-center gap-1.5'
                   data-track-category='DeskReport'
                   data-track-name='GenerateNow'
                   data-ph-capture-attribute-track-id='desk_report_generate'
@@ -254,7 +260,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
                     className={submitting || report?.generating ? 'animate-spin' : ''}
                   />
                   {submitting || report?.generating ? 'Generating…' : 'Generate now'}
-                </button>
+                </Button>
               )}
             </div>
           </div>

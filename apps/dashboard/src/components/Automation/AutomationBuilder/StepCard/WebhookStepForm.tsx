@@ -673,20 +673,17 @@ function HeadersEditor({
                 mono
               />
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => removeAt(i)}
               aria-label={`Remove header ${i + 1}`}
               data-track-category='automation-builder'
               data-track-name='webhook-header-remove'
-              className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-                'hover:text-red-600 hover:bg-red-500/10',
-                'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-              )}
             >
               <Trash2 className='size-4' aria-hidden='true' />
-            </button>
+            </Button>
           </div>
         ))
       )}

@@ -368,16 +368,18 @@ export function SdlcWikiExplorer(props: {
       </nav>
       <div className='flex shrink-0 flex-col gap-2 border-t border-sidebar-border-muted px-1 py-3'>
         {props.canManage && (
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             type='button'
             onClick={props.onCreatePage}
-            className='flex h-8 items-center gap-2 rounded-lg px-1.5 text-left text-[13px] font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-sidebar-accent-ring'
+            className='justify-start flex items-center gap-2 text-left'
             data-track-category='SdlcHub'
             data-track-name='WikiPageCreateOpened'
           >
-            <Plus size={15} />
+            <Plus className='size-[15px]' size={15} />
             New page
-          </button>
+          </Button>
         )}
         <div className='px-1.5'>
           <Checkbox
@@ -617,7 +619,7 @@ export function SdlcWikiEmpty(props: {
               data-track-category='SdlcHub'
               data-track-name='WikiPageCreateOpened'
             >
-              <Plus size={15} />
+              <Plus className='' size={15} />
               New page
             </Button>
           </div>

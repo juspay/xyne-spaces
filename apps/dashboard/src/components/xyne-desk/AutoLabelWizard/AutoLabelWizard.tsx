@@ -454,10 +454,12 @@ export function AutoLabelWizard({
                 );
               })}
               {canCreateLabel && (
-                <button
+                <Button
+                  size='sm'
+                  variant='ghost'
                   type='button'
                   onClick={() => selectNewLabel(labelSearch.trim())}
-                  className='flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-foreground hover:bg-accent/50'
+                  className='justify-start flex items-center gap-2 text-left'
                   data-track-category='xyne-desk'
                   data-track-name='auto-label-create-new'
                 >
@@ -466,7 +468,7 @@ export function AutoLabelWizard({
                     style={{ backgroundColor: colorForName(labelSearch.trim()) }}
                   />
                   Create “{labelSearch.trim()}”
-                </button>
+                </Button>
               )}
               {filteredLabels.length === 0 && !canCreateLabel && (
                 <div className='px-2 py-3 text-xs text-muted-foreground'>

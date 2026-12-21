@@ -23,6 +23,7 @@ import {
   VariableLabelProvider,
   buildVariableLabelResolver,
 } from './VariableRefExtension';
+import { Button } from '@/components/ui/Button';
 
 interface VariableAwareInputProps {
   value: string;
@@ -159,14 +160,16 @@ function VariableInsertButton({
       sideOffset={4}
       className='rounded-xl p-0 overflow-hidden'
       trigger={
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Insert variable'
           title='Insert variable'
-          className='-mr-1 flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground'
+          className='-mr-1 flex items-center justify-center size-7'
         >
           <VariableIcon className='size-3.5' />
-        </button>
+        </Button>
       }
     >
       <VariablePicker

@@ -16,6 +16,7 @@ import type {
 } from './SubTickets.types';
 import { SUB_TICKETS_PAGE_SIZE, isSubTicketDone, subTicketsFooterLabel } from './SubTickets.utils';
 import { setSubTicketsShown, useSubTicketsPage, useSubTicketsShown } from './useSubTickets';
+import { Button } from '@/components/ui/Button';
 
 const TREE_LINE = 'border-border border-l-[1.5px]';
 
@@ -68,7 +69,6 @@ export function SubTicketsToggle({
 export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null {
   const { ticketId, total, onResize } = props;
   const noun = useTicketNoun();
-  const { isMobile } = usePlatform();
   const shown = useSubTicketsShown(ticketId);
   const { items, isComplete } = useSubTicketsPage(ticketId, shown);
   const onResizeRef = useRef(onResize);
@@ -88,32 +88,32 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
   const isLoading = !isComplete && visible.length < Math.min(shown, total);
   const hasFooter = total > SUB_TICKETS_PAGE_SIZE;
   const hasMore = shown < total;
-  const actionClass = cn(
-    'flex h-6 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors',
-    !isMobile && 'hover:bg-muted hover:text-foreground',
-  );
 
   const collapseButton = (
-    <button
+    <Button
+      variant='ghost'
+      size='sm'
       type='button'
       onClick={event => {
         event.stopPropagation();
         setSubTicketsShown(ticketId, 0);
       }}
-      className={cn(actionClass, 'font-normal')}
+      className='text-xs h-6'
       data-track-category='Tickets'
       data-track-name='SubTicketsCollapsed'
       data-track-metadata={JSON.stringify({ ticketId })}
     >
       <DoubleChevronUp className='size-3' />
       Collapse
-    </button>
+    </Button>
   );
   // Everything shown: only the way to close it. While a page loads, its progress stays.
   const footerControls =
     hasMore || isLoading ? (
       <>
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           aria-busy={isLoading}
           onClick={event => {
@@ -121,7 +121,7 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
             if (isLoading) return;
             setSubTicketsShown(ticketId, Math.min(shown + SUB_TICKETS_PAGE_SIZE, total));
           }}
-          className={actionClass}
+          className='text-xs h-6'
           data-track-category='Tickets'
           data-track-name='SubTicketsShowMore'
           data-track-metadata={JSON.stringify({ ticketId })}
@@ -135,7 +135,7 @@ export function SubTicketsTree(props: SubTicketsTreeProps): ReactElement | null 
           <span className='font-normal tabular-nums text-muted-foreground/70'>
             {Math.min(visible.length, total)} of {total}
           </span>
-        </button>
+        </Button>
         <span className='flex-1' />
         {collapseButton}
       </>

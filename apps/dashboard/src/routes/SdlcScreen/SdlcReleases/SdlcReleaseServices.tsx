@@ -354,10 +354,10 @@ function ServiceRow({
             )}
             <span className='flex-1' />
             <Button
-              variant='ghost'
+              variant='destructive'
               size='sm'
               onClick={onRemove}
-              className='font-normal text-muted-foreground hover:bg-[color-mix(in_srgb,var(--status-failure)_10%,transparent)] hover:text-status-failure'
+              className='font-normal'
               data-track-category={TRACK_CATEGORY}
               data-track-name='ServiceRemoved'
             >
@@ -414,16 +414,18 @@ function PathTagsInput({
             className='flex h-6 items-center gap-0.5 rounded-[5px] bg-muted pl-2 pr-0.5 font-code text-xs text-foreground/85'
           >
             {value}
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label={`Remove ${value}`}
               onClick={() => onChange(values.filter(item => item !== value))}
-              className='flex size-[18px] items-center justify-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
+              className='flex items-center justify-center size-5'
               data-track-category={TRACK_CATEGORY}
               data-track-name={`${trackName}Removed`}
             >
-              <X size={12} />
-            </button>
+              <X className='size-3' size={12} />
+            </Button>
           </span>
         ))}
         <input

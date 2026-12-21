@@ -11,6 +11,7 @@ import {
   removeChannelsDeskChannel,
   type ChannelsDeskChannel,
 } from '../../../services/clients/channelsDeskApi';
+import { Button } from '@/components/ui/Button';
 
 interface ConnectedChannelsDeskAppSectionProps {
   channelId: string;
@@ -123,16 +124,17 @@ const ChannelsDeskChannelsSection: React.FC<{ channelId: string }> = ({ channelI
               <span className='max-w-[220px] truncate text-[13px] font-medium leading-[18px] tracking-[-0.2px] text-desk-accent-foreground'>
                 {channel.name}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setPendingRemove(channel)}
-                className='text-desk-accent-foreground hover:text-foreground'
                 data-track-category='DeskSettings'
                 data-track-name='CHANNELS_DESK_REMOVE_CHANNEL'
                 aria-label={`Remove ${channel.name}`}
               >
-                <X size={14} />
-              </button>
+                <X className='size-3.5' size={14} />
+              </Button>
             </div>
           ))}
           {!!data?.available.length && (
@@ -154,16 +156,18 @@ const ChannelsDeskChannelsSection: React.FC<{ channelId: string }> = ({ channelI
               trackCategory='DeskSettings'
               trackName='CHANNELS_DESK_ADD_CHANNEL'
               trigger={
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   type='button'
-                  className='inline-flex h-[28px] items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-desk-label text-foreground shadow-xs transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50'
+                  className='inline-flex items-center gap-1.5 h-7'
                   disabled={addMutation.isPending}
                   data-track-category='DeskSettings'
                   data-track-name='CHANNELS_DESK_OPEN_ADD_CHANNEL'
                 >
-                  <Plus size={14} />
+                  <Plus className='size-3.5' size={14} />
                   <span>Add channel</span>
-                </button>
+                </Button>
               }
             />
           )}

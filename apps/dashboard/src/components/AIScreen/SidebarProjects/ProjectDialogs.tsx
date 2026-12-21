@@ -213,16 +213,18 @@ function DialogHeader({
   return (
     <div className='flex items-start justify-between gap-3 px-5 py-4'>
       <h2 className='pr-2 text-base font-semibold leading-tight text-foreground'>{title}</h2>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onClose}
-        className='shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+        className='shrink-0 size-6'
         aria-label='Close'
         data-track-category='XyneAI'
         data-track-name={trackName}
       >
         <X className='size-4' aria-hidden />
-      </button>
+      </Button>
     </div>
   );
 }

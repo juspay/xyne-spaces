@@ -4,6 +4,7 @@ import { SearchDefault as Search, CheckTickSingle as Check, Spinner as Loader2 }
 import Input from '../../../../ui/Input/Input';
 import { usePlatform } from '../../../../../hooks/usePlatform';
 import { getMerchants } from '../../../../../services/ticketService';
+import { Button } from '@/components/ui/Button';
 
 interface MerchantIdSubmenuProps {
   selectedMerchantIds: string[];
@@ -119,17 +120,18 @@ export const MerchantIdSubmenu = ({
         ) : (
           <div className='space-y-0.5'>
             {canAddTyped && (
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={addTypedId}
-                className='w-full flex items-center gap-3 px-3 py-2 rounded-md transition-all outline-hidden hover:bg-muted text-foreground focus-visible:ring-2 focus-visible:ring-ring border-b border-border/50'
+                className='justify-start w-full flex items-center gap-3'
                 data-track-category='Tickets'
                 data-track-name='AddCustomMerchantIdFilter'
               >
                 <span className='flex-1 text-left text-sm truncate'>
                   Use &ldquo;{typedId}&rdquo;
                 </span>
-              </button>
+              </Button>
             )}
             {visibleIds.map(merchantId => {
               const isSelected = selectedSet.has(merchantId);
@@ -169,15 +171,17 @@ export const MerchantIdSubmenu = ({
             {selectedMerchantIds.length} merchant ID{selectedMerchantIds.length !== 1 ? 's' : ''}{' '}
             selected
           </div>
-          <button
+          <Button
+            className='text-xs'
+            variant='link'
+            size='inline'
             type='button'
             onClick={() => onChange([])}
-            className='text-xs text-primary hover:underline'
             data-track-category='Tickets'
             data-track-name='ClearMerchantIdFilter'
           >
             Clear
-          </button>
+          </Button>
         </div>
       )}
     </div>

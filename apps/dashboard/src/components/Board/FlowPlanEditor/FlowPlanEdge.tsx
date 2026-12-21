@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import type { FC } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from 'reactflow';
+import { Button } from '@/components/ui/Button';
 
 export interface FlowPlanEdgeData {
   onDelete?: () => void;
@@ -38,7 +39,9 @@ export const FlowPlanEdge: FC<EdgeProps<FlowPlanEdgeData>> = ({
       />
       {data?.onDelete && (
         <EdgeLabelRenderer>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             data-track-category='flow_plan_editor'
             data-track-name='delete_edge'
@@ -48,15 +51,15 @@ export const FlowPlanEdge: FC<EdgeProps<FlowPlanEdgeData>> = ({
               event.stopPropagation();
               data.onDelete?.();
             }}
-            className='flow-plan-edge-delete nodrag nopan flex h-4 w-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-xs transition-colors hover:border-red-400 hover:text-red-500'
+            className='flex items-center justify-center rounded-full size-4'
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
               pointerEvents: 'all',
             }}
           >
-            <X size={10} />
-          </button>
+            <X className='size-2.5' size={10} />
+          </Button>
         </EdgeLabelRenderer>
       )}
     </>

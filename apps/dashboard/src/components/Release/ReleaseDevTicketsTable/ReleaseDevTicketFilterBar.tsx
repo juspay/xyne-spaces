@@ -5,6 +5,7 @@ import { cn } from '../../../utils/classNames';
 import { SearchableMultiSelect } from '../../ui/SearchableMultiSelect/SearchableMultiSelect';
 import type { ReleaseDetailDevTicketRow } from '../../../routes/ReleaseDetailScreen/releaseReport.utils';
 import type { ReleaseDevTicketFilters } from './releaseDevTicketFilters';
+import { Button } from '@/components/ui/Button';
 
 const distinct = (values: readonly string[]): string[] =>
   [...new Set(values.filter(v => v && v.trim()))].sort();
@@ -33,23 +34,15 @@ const Facet = ({
       listAriaLabel={label}
       emptyMessage='No values'
       trigger={
-        <button
-          type='button'
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-muted',
-            selected.length > 0
-              ? 'border-primary text-foreground'
-              : 'border-border text-muted-foreground',
-          )}
-        >
+        <Button variant='outline' type='button'>
           {label}
           {selected.length > 0 && (
             <span className='rounded bg-primary px-1.5 text-xs text-primary-foreground'>
               {selected.length}
             </span>
           )}
-          <ChevronDown size={14} className='opacity-60' />
-        </button>
+          <ChevronDown size={14} className='opacity-60 size-3.5' />
+        </Button>
       }
     />
   );
@@ -131,14 +124,15 @@ export const ReleaseDevTicketFilterBar = ({
         </button>
       )}
       {filtersActive && (
-        <button
+        <Button
+          variant='ghost'
           type='button'
           onClick={onClear}
-          className='inline-flex items-center gap-1 rounded px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground'
+          className='inline-flex items-center gap-1'
         >
-          <X size={14} />
+          <X className='size-3.5' size={14} />
           Clear
-        </button>
+        </Button>
       )}
     </div>
   );

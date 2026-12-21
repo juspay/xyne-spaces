@@ -89,9 +89,10 @@ const ApproverDropdown = ({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={disabled}>
-        <button
+        <Button
+          variant='outline'
           type='button'
-          className='w-[160px] h-auto min-h-[32px] px-[8px] py-[7px] bg-background border border-border rounded-[8px] text-[13px] text-left focus:outline-hidden focus:ring-0 cursor-pointer disabled:text-muted-foreground/50 disabled:cursor-not-allowed flex items-start justify-between'
+          className='text-[13px] w-[160px] text-left flex items-start justify-between'
         >
           <span
             className={
@@ -100,8 +101,8 @@ const ApproverDropdown = ({
           >
             {displayText}
           </span>
-          <ChevronDown size={14} className='text-muted-foreground shrink-0 ml-1' />
-        </button>
+          <ChevronDown size={14} className='text-muted-foreground shrink-0 ml-1 size-3.5' />
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className='w-[320px] p-0' align='start'>
         <div className='p-4'>
@@ -369,7 +370,7 @@ export const ConditionBuilder = ({
           data-track-category='board_config'
           data-track-name='close_condition_builder'
         >
-          <X size={13} />
+          <X className='' size={13} />
         </Button>
       </div>
 
@@ -540,26 +541,33 @@ export const ConditionBuilder = ({
       <div className='flex items-center justify-between px-[12px] py-[12px] border-t border-border'>
         <div>
           {condition?.id && onDelete && (
-            <button
+            <Button
+              size='sm'
+              className='text-[13px]'
+              variant='destructive'
               onClick={handleDelete}
-              className='px-3 py-1.5 text-[13px] font-medium text-red-500 hover:text-red-600 transition-colors'
               data-track-category='board_config'
               data-track-name='delete_condition'
             >
               Delete
-            </button>
+            </Button>
           )}
         </div>
         <div className='flex items-center gap-2'>
-          <button
+          <Button
+            size='sm'
+            className='text-[13px]'
+            variant='ghost'
             onClick={onClose}
-            className='px-3 py-1.5 text-[13px] font-medium text-muted-foreground hover:text-foreground transition-colors'
             data-track-category='board_config'
             data-track-name='cancel_condition'
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            size='sm'
+            className='text-[13px]'
+            variant='default'
             onClick={handleSave}
             disabled={
               !whenField ||
@@ -569,12 +577,11 @@ export const ConditionBuilder = ({
               !thenCondition ||
               (thenField === 'approver' ? selectedApprovers.length === 0 : !thenValue)
             }
-            className='px-3 py-1.5 text-[13px] font-medium text-white bg-[#6276be] hover:bg-[#5060a0] disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed rounded-[6px] transition-colors'
             data-track-category='board_config'
             data-track-name='save_condition'
           >
             Save Condition
-          </button>
+          </Button>
         </div>
       </div>
     </div>

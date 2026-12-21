@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, X } from 'lucide-react';
 import ThreadMessages from '../../Chat/ThreadPannel';
+import { Button } from '@/components/ui/Button';
 
 // ----------------------------------------------------------------- store
 
@@ -122,29 +123,33 @@ export function ThreadCitationModal(): ReactElement | null {
   const modalCard = (
     <div className='flex flex-col w-full h-full bg-background dark:bg-[#1E1E1E] rounded-xl shadow-2xl border border-border/60 overflow-hidden'>
       <div className='flex items-center justify-between px-3 py-2 border-b border-border/60 shrink-0'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={close}
-          className='inline-flex items-center justify-center h-7 w-7 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors'
+          className='inline-flex items-center justify-center rounded-full size-7'
           aria-label='Back'
           data-track-category='AIDraft'
           data-track-name='ThreadCitationBack'
         >
           <ArrowLeft size={16} />
-        </button>
+        </Button>
         <span className='text-xs font-medium text-muted-foreground uppercase tracking-wide'>
           Source preview
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={close}
-          className='inline-flex items-center justify-center h-7 w-7 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors'
+          className='inline-flex items-center justify-center rounded-full size-7'
           aria-label='Close source preview'
           data-track-category='AIDraft'
           data-track-name='ThreadCitationClose'
         >
           <X size={16} />
-        </button>
+        </Button>
       </div>
       <div className='flex-1 min-h-0 overflow-hidden'>
         <ThreadMessages

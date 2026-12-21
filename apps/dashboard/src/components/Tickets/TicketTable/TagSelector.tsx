@@ -3,6 +3,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { MultipleCrossCancelDefault as X } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
 import { TagsListContent } from '../TagsListContent';
+import { Button } from '@/components/ui/Button';
 
 interface TagSelectorProps {
   availableTags: string[];
@@ -70,20 +71,22 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
             >
               <span className='size-2 rounded-full bg-xyne-purple-400' />
               {tag}
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 aria-label={`Remove ${tag}`}
                 onClick={e => {
                   e.stopPropagation();
                   toggle(tag);
                 }}
-                className='hover:bg-border rounded-full p-0.5'
+                className='rounded-full size-5'
                 data-track-category='Tickets'
                 data-track-name='RemoveTag'
                 data-track-metadata={JSON.stringify({ tag })}
               >
                 <X className='size-2.5' />
-              </button>
+              </Button>
             </span>
           ))}
           <span className='flex-1 min-w-[60px] text-sm p-1 text-muted-foreground'>

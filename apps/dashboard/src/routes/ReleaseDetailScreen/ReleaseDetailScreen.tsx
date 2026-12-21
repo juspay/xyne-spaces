@@ -64,6 +64,7 @@ import {
   // Disabled (LLM)
   // readIsGeneratingInsights,
 } from '../../components/Release/ReleaseInsightsPanel';
+import { Button } from '@/components/ui/Button';
 
 // Shape returned by GET /commits/analyze/repos/:releaseId. Mirrors the
 // non_zero release_repositories row; structurally compatible with the
@@ -541,7 +542,9 @@ const ReleaseDetailScreen = (): ReactElement => {
     <div className='h-full bg-muted flex flex-col'>
       <div className='flex-1 overflow-auto p-8'>
         <div className='max-w-none'>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             onClick={() =>
               void navigate(`/listProjects/${projectId}?from=releaseManager`, {
                 // 'releases' = the Releases list in release-manager mode ('release' is Repositories).
@@ -550,11 +553,11 @@ const ReleaseDetailScreen = (): ReactElement => {
             }
             data-track-category='Release'
             data-track-name='BACK_TO_PROJECT_RELEASES'
-            className='flex items-center gap-2 text-muted-foreground hover:text-foreground mb-6 transition-colors'
+            className='flex items-center gap-2 mb-6'
           >
-            <ArrowLeft size={20} />
+            <ArrowLeft className='size-5' size={20} />
             <span>Back to Releases</span>
-          </button>
+          </Button>
 
           <div className='bg-background rounded-lg shadow-xs border border-border p-6 space-y-6'>
             {/* Header */}
@@ -562,21 +565,24 @@ const ReleaseDetailScreen = (): ReactElement => {
               <h1 className='text-2xl font-bold text-foreground'>{releaseLabel}</h1>
               <div className='flex items-center gap-2 shrink-0'>
                 {canGoToTicket && (
-                  <button
+                  <Button
+                    variant='outline'
                     type='button'
                     onClick={goToReleaseTicket}
                     data-track-event='BUTTON_CLICK'
                     data-track-category='Release'
                     data-track-name='GoToReleaseTicket'
                     data-testid='go-to-release-ticket'
-                    className='inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted transition-colors'
+                    className='inline-flex items-center gap-1.5'
                     title='Open the release ticket in its channel'
                   >
-                    <TicketIcon size={15} />
+                    <TicketIcon className='size-[15px]' size={15} />
                     Go to ticket
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => {
                     const w = window.open(window.location.href, '_blank');
@@ -584,12 +590,12 @@ const ReleaseDetailScreen = (): ReactElement => {
                   }}
                   data-track-category='Release'
                   data-track-name='OPEN_RELEASE_IN_NEW_WINDOW'
-                  className='p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
+                  className='size-7'
                   title='Open in new window'
                   aria-label='Open in new window'
                 >
                   <SquareArrowOutUpRight size={16} />
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -649,14 +655,15 @@ const ReleaseDetailScreen = (): ReactElement => {
                   {canManageRelease && availableColumns.length > 0 && (
                     <DropdownMenu.Root>
                       <DropdownMenu.Trigger asChild>
-                        <button
+                        <Button
+                          variant='outline'
                           type='button'
                           data-testid='release-dev-tickets-add-column'
-                          className='inline-flex items-center gap-2 rounded border border-border px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted'
+                          className='inline-flex items-center gap-2'
                         >
-                          <Plus size={15} />
+                          <Plus className='size-[15px]' size={15} />
                           Add column
-                        </button>
+                        </Button>
                       </DropdownMenu.Trigger>
                       <DropdownMenu.Portal>
                         <DropdownMenu.Content
@@ -728,7 +735,8 @@ const ReleaseDetailScreen = (): ReactElement => {
                       </DropdownMenu.Portal>
                     </DropdownMenu.Root>
                   )}
-                  <button
+                  <Button
+                    variant='outline'
                     type='button'
                     onClick={() => void exportDevTickets()}
                     disabled={isExportingArt || (artRows.length === 0 && artPageIndex === 0)}
@@ -740,11 +748,11 @@ const ReleaseDetailScreen = (): ReactElement => {
                       devTicketCount: devTicketRows.length,
                     })}
                     data-testid='export-release-dev-tickets-csv'
-                    className='inline-flex items-center gap-2 rounded border border-border px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
+                    className='inline-flex items-center gap-2'
                   >
-                    <Download size={15} />
+                    <Download className='size-[15px]' size={15} />
                     {isExportingArt ? 'Preparing…' : 'Export all'}
-                  </button>
+                  </Button>
                 </div>
                 {!artRows || artRows.length === 0 ? (
                   <div className='text-center py-8 bg-muted rounded-lg border border-dashed border-border'>
@@ -785,26 +793,30 @@ const ReleaseDetailScreen = (): ReactElement => {
                         <span className='text-xs text-muted-foreground'>
                           Page {artPageIndex + 1}
                         </span>
-                        <button
+                        <Button
+                          className='px-2 py-1 text-xs'
+                          variant='outline'
+                          size='inline'
                           type='button'
                           onClick={goPrevArtPage}
                           data-track-category='Release'
                           data-track-name='ARTIFACTS_PREV_PAGE'
                           disabled={artPageIndex === 0}
-                          className='rounded border border-border px-2 py-1 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
                         >
                           Previous
-                        </button>
-                        <button
+                        </Button>
+                        <Button
+                          className='px-2 py-1 text-xs'
+                          variant='outline'
+                          size='inline'
                           type='button'
                           onClick={goNextArtPage}
                           data-track-category='Release'
                           data-track-name='ARTIFACTS_NEXT_PAGE'
                           disabled={!artHasMore}
-                          className='rounded border border-border px-2 py-1 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
                         >
                           Next
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </>
@@ -936,18 +948,19 @@ const ReleaseDetailScreen = (): ReactElement => {
             rows={4}
           />
           <div className='flex justify-end gap-2'>
-            <button
+            <Button
+              variant='outline'
               type='button'
-              className='px-3 py-1.5 text-sm rounded border border-border hover:bg-muted transition-colors'
               onClick={failureDialog.close}
               data-track-category='Release'
               data-track-name='CLOSE_FAILURE_DIALOG'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              size='sm'
+              variant='destructive'
               type='button'
-              className='px-3 py-1.5 text-sm rounded bg-destructive text-white hover:bg-destructive/80 transition-colors disabled:opacity-50'
               disabled={
                 !failureDialog.state.failureReason.trim() || failureDialog.state.isSubmitting
               }
@@ -956,7 +969,7 @@ const ReleaseDetailScreen = (): ReactElement => {
               data-track-name='SUBMIT_FAILURE_DIALOG'
             >
               {failureDialog.state.isSubmitting ? 'Saving...' : 'Submit'}
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>

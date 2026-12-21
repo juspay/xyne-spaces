@@ -10,6 +10,7 @@ import {
   listAppDeskEligibleApps,
 } from '../../../services/clients/appDeskApi';
 import { channelAppsQueryKey, useChannelApps } from '../../../hooks/useChannelApps';
+import { Button } from '@/components/ui/Button';
 
 interface ConnectedAppsSectionProps {
   channelId: string;
@@ -136,7 +137,9 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsSectionProps> = ({
                   )}
                 </div>
                 {canManage && (
-                  <button
+                  <Button
+                    variant={app.isActive ? 'destructive' : 'ghost'}
+                    size='sm'
                     type='button'
                     onClick={() =>
                       app.isActive
@@ -147,9 +150,7 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsSectionProps> = ({
                         : connectMutation.mutate(app.installedAppId)
                     }
                     disabled={rowPending}
-                    className={`shrink-0 text-[13px] font-medium leading-[120%] tracking-[-0.1px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                      app.isActive ? 'text-desk-muted hover:text-red-500' : 'text-foreground'
-                    }`}
+                    className='shrink-0'
                     data-track-category='DeskSettings'
                     data-track-name={
                       app.isActive ? 'DisconnectConnectedApp' : 'ReconnectConnectedApp'
@@ -157,13 +158,13 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsSectionProps> = ({
                   >
                     <span className='flex items-center gap-1'>
                       {app.isActive ? (
-                        <Unplug size={14} className='shrink-0' />
+                        <Unplug size={14} className='shrink-0 size-3.5' />
                       ) : (
-                        <Plug size={14} className='shrink-0' />
+                        <Plug size={14} className='shrink-0 size-3.5' />
                       )}
                       {app.isActive ? 'Disconnect' : 'Reconnect'}
                     </span>
-                  </button>
+                  </Button>
                 )}
               </div>
             );
@@ -207,19 +208,21 @@ export const ConnectedAppsSection: React.FC<ConnectedAppsSectionProps> = ({
                 ))}
               </SelectContent>
             </Select>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={() => {
                 if (selectedInstalledAppId) connectMutation.mutate(selectedInstalledAppId);
               }}
               disabled={!selectedInstalledAppId || connectMutation.isPending}
-              className='inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-desk-label text-foreground shadow-xs transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50'
+              className='inline-flex shrink-0 items-center gap-1.5'
               data-track-category='DeskSettings'
               data-track-name='ConnectApp'
             >
-              <Plus size={14} />
+              <Plus className='size-3.5' size={14} />
               <span>{connectMutation.isPending ? 'Connecting…' : 'Connect'}</span>
-            </button>
+            </Button>
           </div>
         ))}
 

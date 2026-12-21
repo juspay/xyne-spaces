@@ -439,16 +439,18 @@ const ProjectDetailScreen = (): ReactElement => {
       <div className='flex-1 overflow-auto p-8'>
         <div className='max-w-7xl mx-auto'>
           {/* Header with Back Button */}
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => void navigate(backTo.path)}
-            className='flex items-center gap-2 text-muted-foreground hover:text-foreground mb-6 transition-colors'
+            className='flex items-center gap-2 mb-6'
             data-track-category='ProjectDetail'
             data-track-name='BackToProjects'
           >
-            <ArrowLeft size={20} />
+            <ArrowLeft className='size-5' size={20} />
             <span>{backTo.label}</span>
-          </button>
+          </Button>
 
           {/* Project Details Section */}
           <div className='bg-background rounded-lg shadow-xs border border-border p-6 mb-8'>
@@ -537,6 +539,7 @@ const ProjectDetailScreen = (): ReactElement => {
                 )}
                 {fromReleaseManager && activeTab === 'releases' && canCreateRelease && (
                   <Button
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     variant='default'
                     disabled={!releaseChannelId}
                     title={releaseChannelId ? undefined : 'Configure a repository first'}

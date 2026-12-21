@@ -87,16 +87,18 @@ const ReleaseRepoConfigModal = ({
               Repositories shipped together in this release. Each row opens its configuration.
             </p>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onClose}
             aria-label='Close'
-            className='shrink-0 rounded p-1 text-muted-foreground transition-colors hover:text-foreground'
+            className='shrink-0 size-6'
             data-track-category='ReleaseRepoConfig'
             data-track-name='CloseModal'
           >
             <X className='size-[18px]' />
-          </button>
+          </Button>
         </div>
 
         {/* Body */}
@@ -138,15 +140,17 @@ const ReleaseRepoConfigModal = ({
               </div>
             </div>
           ))}
-          <button
+          <Button
+            size='inline'
+            variant='outline'
             type='button'
             onClick={() => setFlow({ kind: 'create' })}
-            className='flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border py-3.5 text-sm font-medium text-primary transition-colors hover:bg-primary/5'
+            className='py-3.5 flex w-full items-center justify-center gap-2'
             data-track-category='ReleaseRepoConfig'
             data-track-name='AddRepository'
           >
             <Plus className='size-4' /> Add repository
-          </button>
+          </Button>
         </div>
 
         {/* Footer */}

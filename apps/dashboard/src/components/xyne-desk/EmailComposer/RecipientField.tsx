@@ -5,6 +5,7 @@ import { RecipientSuggestionsDropdown } from '../RecipientSuggestionsDropdown/Re
 import { useUsers } from '../../../hooks/useUsers';
 import type { RecipientSuggestion } from '../RecipientSuggestionsDropdown/RecipientSuggestionsDropdown';
 import type { RecipientField as FieldType } from './recipients';
+import { Button } from '@/components/ui/Button';
 
 const RECIPIENT_CHIP_COLLAPSED_COUNT = 4;
 const RECIPIENT_FIELD_EXPANDED_MAX_H_PX = 200;
@@ -183,7 +184,9 @@ export const RecipientField = ({
               data-track-metadata={trackMetadata ? JSON.stringify(trackMetadata) : undefined}
             />
             {hasMore && (
-              <button
+              <Button
+                variant='secondary'
+                size='inline'
                 type='button'
                 onClick={e => {
                   e.stopPropagation();
@@ -191,15 +194,17 @@ export const RecipientField = ({
                 }}
                 aria-label={`Expand to see ${hiddenCount} more ${label} recipients`}
                 aria-expanded={false}
-                className='inline-flex items-center gap-1 bg-muted/80 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+                className='px-1.5 py-0.5 text-xs inline-flex items-center gap-1 shrink-0'
                 data-track-category='Support'
                 data-track-name={`Expand${label}Field`}
               >
                 +{hiddenCount} more
-              </button>
+              </Button>
             )}
             {canCollapse && (
-              <button
+              <Button
+                variant='secondary'
+                size='inline'
                 type='button'
                 onClick={e => {
                   e.stopPropagation();
@@ -207,12 +212,12 @@ export const RecipientField = ({
                 }}
                 aria-label={`Collapse ${label} recipient list`}
                 aria-expanded={true}
-                className='inline-flex items-center gap-1 bg-muted/80 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+                className='px-1.5 py-0.5 text-xs inline-flex items-center gap-1 shrink-0'
                 data-track-category='Support'
                 data-track-name={`Collapse${label}Field`}
               >
                 Show less
-              </button>
+              </Button>
             )}
           </span>
         </div>

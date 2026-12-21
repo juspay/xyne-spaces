@@ -19,6 +19,7 @@ import {
   UserGroupSubmenu,
   UserSubmenu,
 } from '../../Tickets/TicketFilters/Submenus';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Filter bar for Topics Explorer. Reuses Desk's own filter submenus rather than
@@ -153,31 +154,35 @@ export const TopicsFilterBar = ({
         collisionPadding={8}
         className='z-10000 min-w-[220px] rounded-lg border border-border bg-popover p-1 shadow-xl'
         trigger={
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
-            className='flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground'
+            className='flex items-center gap-1.5'
             aria-label={`Filter${activeChips.length ? `, ${activeChips.length} active` : ''}`}
             data-track-category='TOPICS_EXPLORER'
             data-track-name='OPEN_FILTERS'
           >
-            <FilterLines size={14} />
+            <FilterLines className='size-3.5' size={14} />
             Filter
-          </button>
+          </Button>
         }
       >
         {active ? (
           <>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               ref={backRef}
               type='button'
               onClick={() => setActive(null)}
-              className='mb-1 flex w-full items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground'
+              className='px-2 py-1 justify-start text-xs mb-1 flex w-full items-center gap-1'
               data-track-category='TOPICS_EXPLORER'
               data-track-name='FILTER_BACK'
             >
-              <ChevronLeft size={13} />
+              <ChevronLeft className='size-[13px]' size={13} />
               {MENU.find(m => m.id === active)?.label}
-            </button>
+            </Button>
             {renderSubmenu()}
           </>
         ) : (
@@ -185,18 +190,20 @@ export const TopicsFilterBar = ({
             const count = selectedFor(filters, item.id).length;
             const Icon = item.icon;
             return (
-              <button
+              <Button
+                size='sm'
+                variant='ghost'
                 key={item.id}
                 type='button'
                 onClick={() => setActive(item.id)}
-                className='flex w-full items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent'
+                className='justify-start flex w-full items-center gap-2'
                 data-track-category='TOPICS_EXPLORER'
                 data-track-name='OPEN_FILTER_SUBMENU'
               >
-                <Icon size={14} className='text-muted-foreground' />
+                <Icon size={14} className='text-muted-foreground size-3.5' />
                 <span className='flex-1 text-left'>{item.label}</span>
                 {count > 0 && <span className='text-xs text-muted-foreground'>{count}</span>}
-              </button>
+              </Button>
             );
           })
         )}
@@ -216,30 +223,33 @@ export const TopicsFilterBar = ({
           >
             <span className='text-muted-foreground'>{item.label}</span>
             <span className='max-w-[160px] truncate font-medium'>{summary}</span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => clear(item.id)}
-              className='text-muted-foreground hover:text-foreground'
               aria-label={`Clear ${item.label} filter`}
               data-track-category='TOPICS_EXPLORER'
               data-track-name='CLEAR_ONE_FILTER'
             >
-              <MultipleCrossCancelDefault size={12} />
-            </button>
+              <MultipleCrossCancelDefault className='size-3' size={12} />
+            </Button>
           </span>
         );
       })}
 
       {activeChips.length > 0 && (
-        <button
+        <Button
+          className='text-xs'
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={() => onChange({})}
-          className='text-xs text-muted-foreground underline hover:text-foreground'
           data-track-category='TOPICS_EXPLORER'
           data-track-name='CLEAR_FILTERS'
         >
           Clear all
-        </button>
+        </Button>
       )}
 
       {isLoadingTags && <span className='text-xs text-muted-foreground'>Loading tags…</span>}

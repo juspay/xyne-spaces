@@ -8,6 +8,7 @@ import { useZero } from '../../../hooks/useZero';
 import Tooltip from '../../ui/Tooltip';
 import { cn } from '../../../utils/classNames';
 import { trackDeskOutcome } from '../../../services/Analytics/deskTracking';
+import { Button } from '@/components/ui/Button';
 
 export type MailboxSlot = 'star' | 'actions' | 'chip';
 
@@ -112,26 +113,25 @@ export const MailboxActions = ({
 
   // Matches the row-1 toolbar buttons so the move actions are visually
   // indistinguishable from the icons they now sit beside.
-  const btn =
-    'p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors';
-
   if (slot === 'star') {
     return (
       <Tooltip side='bottom' delayDuration={500} content={starred ? 'Unstar' : 'Star'}>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => void toggleStar()}
           aria-label={starred ? 'Unstar' : 'Star'}
-          className={cn(btn, 'shrink-0')}
+          className='size-[26px] shrink-0'
           data-track-category='Support'
           data-track-name='ToggleMailboxStar'
         >
           <Star
             size={18}
-            className={cn(starred ? 'text-yellow-500' : '')}
+            className={cn('size-4.5', starred ? 'text-yellow-500' : '')}
             fill={starred ? 'currentColor' : 'none'}
           />
-        </button>
+        </Button>
       </Tooltip>
     );
   }
@@ -142,30 +142,34 @@ export const MailboxActions = ({
         {/* When archived (no chip), allow adding back to Inbox. */}
         {state === MailboxState.ARCHIVED && (
           <Tooltip side='bottom' delayDuration={500} content='Move to Inbox'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => void setState(MailboxState.INBOX)}
               aria-label='Move to Inbox'
-              className={btn}
+              className='size-6'
               data-track-category='Support'
               data-track-name='MailboxToInbox'
             >
               <InboxIcon size={16} />
-            </button>
+            </Button>
           </Tooltip>
         )}
         {state !== MailboxState.SPAM && (
           <Tooltip side='bottom' delayDuration={500} content='Report spam'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => void setState(MailboxState.SPAM)}
               aria-label='Report spam'
-              className={btn}
+              className='size-6'
               data-track-category='Support'
               data-track-name='MailboxSpam'
             >
               <Ban size={16} />
-            </button>
+            </Button>
           </Tooltip>
         )}
       </>
@@ -178,16 +182,18 @@ export const MailboxActions = ({
       <span className='size-2 rounded-full shrink-0' style={{ backgroundColor: chip.color }} />
       <span>{chip.label}</span>
       <Tooltip side='bottom' delayDuration={500} content={removeTitle}>
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={removeChip}
           aria-label={removeTitle}
-          className='hover:bg-muted rounded-full p-0.5'
+          className='border-0 text-inherit dark:hover:bg-muted hover:text-inherit hover:bg-muted rounded-full p-0.5'
           data-track-category='Support'
           data-track-name='RemoveMailboxState'
         >
           <X className='size-2.5' />
-        </button>
+        </Button>
       </Tooltip>
     </span>
   );

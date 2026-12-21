@@ -44,6 +44,7 @@ import { useRouteContext } from '../../../hooks/useRouteContext';
 import { useAllChannels } from '../../../hooks/useChannels';
 import { useShortcut } from '../../../shortcuts';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
+import { Button } from '@/components/ui/Button';
 
 interface TicketTableProps {
   tickets: Ticket[];
@@ -659,16 +660,18 @@ export const TicketTable: React.FC<TicketTableProps> = ({
     disabled: boolean,
     trackName: string,
   ): React.ReactNode => (
-    <button
+    <Button
+      className='px-1.5 py-0.5 text-xs'
+      variant='ghost'
+      size='inline'
       key={trackName}
       disabled={disabled}
       onClick={() => setPageIndex(targetPage)}
-      className='rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors enabled:hover:bg-muted enabled:hover:text-foreground disabled:opacity-40'
       data-track-category='Tickets'
       data-track-name={trackName}
     >
       {label}
-    </button>
+    </Button>
   );
 
   const pagesBody = (

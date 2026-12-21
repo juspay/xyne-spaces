@@ -9,7 +9,7 @@ import { mutators } from '../../../zero/mutators';
 import { trackDeskOutcome } from '../../../services/Analytics/deskTracking';
 import { Popover } from '../../ui/Popover/Popover';
 
-import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export type ConversationLabelSlot = 'chips' | 'picker' | 'inline-picker';
 
@@ -216,17 +216,19 @@ export const ConversationLabels = ({
       )}
       {canCreate && (
         <div className='border-t border-border mt-1 pt-1'>
-          <button
+          <Button
+            size='sm'
+            variant='ghost'
             type='button'
             onClick={createAndApply}
             data-ph-capture-attribute-track-id='create_conversation_label'
-            className='flex items-center gap-2 w-full px-2 py-1.5 text-sm rounded font-medium text-foreground hover:bg-muted'
+            className='justify-start flex items-center gap-2 w-full'
             data-track-category='Support'
             data-track-name='CreateConversationLabel'
           >
             <Plus className='size-4' />
             Create &ldquo;{search.trim()}&rdquo;
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -249,17 +251,19 @@ export const ConversationLabels = ({
             >
               <span className='size-2 rounded-full shrink-0' style={{ backgroundColor: color }} />
               <span className='truncate max-w-[140px]'>{mapping.labelName}</span>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 aria-label={`Remove ${mapping.labelName}`}
                 onClick={() => void removeLabel(mapping.labelId)}
                 data-ph-capture-attribute-track-id='remove_conversation_label'
-                className='hover:bg-muted rounded-full p-0.5'
+                className='border-0 text-inherit dark:hover:bg-muted hover:text-inherit hover:bg-muted rounded-full p-0.5'
                 data-track-category='Support'
                 data-track-name='RemoveConversationLabel'
               >
                 <X className='size-2.5' />
-              </button>
+              </Button>
             </span>
           );
         })}
@@ -270,18 +274,18 @@ export const ConversationLabels = ({
   return (
     <Popover
       trigger={
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
-          className={cn(
-            'p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors',
-          )}
+          className='size-6'
           aria-label='Add label'
           title='Label'
           data-track-category='Support'
           data-track-name='OpenLabelPicker'
         >
           <TagIcon size={16} />
-        </button>
+        </Button>
       }
       open={pickerOpen}
       onOpenChange={setPickerOpen}

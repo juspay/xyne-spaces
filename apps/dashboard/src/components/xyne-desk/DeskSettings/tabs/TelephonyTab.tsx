@@ -22,13 +22,12 @@ import type { SelectorOption } from '../../../ui/EntitySelector/EntitySelector.t
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../ui/Select';
 import { Switch } from '../../../ui/Switch';
 import type { useDeskSettingsForm } from '../useDeskSettingsForm';
+import { Button } from '@/components/ui/Button';
 
 type DeskSettingsForm = ReturnType<typeof useDeskSettingsForm>;
 
 const inputClass =
   'w-full max-w-[400px] rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm text-foreground shadow-xs focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent';
-const secondaryButtonClass =
-  'inline-flex items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50';
 
 interface Draft {
   connectionId: string;
@@ -386,7 +385,10 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
                   data-track-category='DeskSettings'
                   data-track-name='EditPhoneFieldName'
                 />
-                <button
+                <Button
+                  className='h-[28px] w-[40px]'
+                  variant='outline'
+                  size='icon'
                   type='button'
                   onClick={() =>
                     setDraft(current => ({
@@ -397,15 +399,15 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
                     }))
                   }
                   aria-label='Remove phone field'
-                  className={secondaryButtonClass}
                   data-track-category='DeskSettings'
                   data-track-name='RemovePhoneFieldName'
                 >
-                  <Trash2 size={14} />
-                </button>
+                  <Trash2 className='size-3.5' size={14} />
+                </Button>
               </div>
             ))}
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={() =>
                 setDraft(current => ({
@@ -413,53 +415,54 @@ export const TelephonyTab: React.FC<{ form: DeskSettingsForm }> = ({ form }) => 
                   phoneFieldNames: [...current.phoneFieldNames, ''],
                 }))
               }
-              className={`${secondaryButtonClass} w-fit`}
+              className='w-fit'
               data-track-category='DeskSettings'
               data-track-name='AddPhoneFieldName'
             >
-              <Plus size={14} />
+              <Plus className='size-3.5' size={14} />
               Add phone field
-            </button>
+            </Button>
           </div>
         </Section>
       ) : null}
 
       <div className='flex items-center gap-[8px]'>
-        <button
+        <Button
+          variant='default'
           type='button'
           onClick={onSave}
           disabled={!isDirty || !draft.connectionId || saveMutation.isPending}
-          className='rounded-[10px] border border-desk-accent bg-desk-accent px-3 py-1.5 text-sm font-medium text-white shadow-xs hover:opacity-90 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
           data-track-category='DeskSettings'
           data-track-name='SaveTelephony'
         >
           {saveMutation.isPending ? 'Saving…' : 'Save telephony settings'}
-        </button>
+        </Button>
         {isDirty ? (
-          <button
+          <Button
+            variant='outline'
             type='button'
             onClick={() => {
               setDraft(saved);
               setFieldErrors({});
             }}
-            className={secondaryButtonClass}
             data-track-category='DeskSettings'
             data-track-name='CancelTelephony'
           >
             Cancel
-          </button>
+          </Button>
         ) : null}
         {settings ? (
-          <button
+          <Button
+            variant='destructive'
             type='button'
             onClick={() => void onRemove()}
             disabled={removeMutation.isPending}
-            className={`${secondaryButtonClass} ml-auto text-red-600`}
+            className='ml-auto'
             data-track-category='DeskSettings'
             data-track-name='RemoveTelephony'
           >
             Remove from desk
-          </button>
+          </Button>
         ) : null}
       </div>
       <ConfirmDialog />

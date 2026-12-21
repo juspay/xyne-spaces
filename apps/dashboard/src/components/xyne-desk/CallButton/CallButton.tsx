@@ -4,6 +4,7 @@ import { getSoftphone, TELEPHONY_QUERY_KEYS } from '../../../services/clients/te
 import { openFloatingDock } from '../CloudAgentDock/CloudAgentDock';
 import Tooltip from '../../ui/Tooltip';
 import { PhoneDefault } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 
 /** Calls from an app-desk ticket go through the desk's own call connection. */
 export const CallButton = ({ channelId }: { channelId: string }): ReactElement | null => {
@@ -19,16 +20,18 @@ export const CallButton = ({ channelId }: { channelId: string }): ReactElement |
 
   return (
     <Tooltip side='bottom' delayDuration={300} content='Call customer and log it to this ticket'>
-      <button
+      <Button
+        variant='outline'
+        size='iconSm'
         type='button'
-        className='flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-200 bg-linear-to-r from-emerald-500 via-teal-500 to-cyan-500 text-white shadow-md shadow-emerald-500/20 transition-all hover:-translate-y-0.5 hover:shadow-lg hover:shadow-emerald-500/30 focus:outline-hidden focus:ring-2 focus:ring-emerald-400/50'
+        className='flex shrink-0 items-center justify-center rounded-full shadow-md'
         aria-label='Call customer'
         data-track-category='Support'
         data-track-name='OpenOzonetelForTicket'
         onClick={() => openFloatingDock(deskConnection, data.connections)}
       >
         <PhoneDefault size={16} className='shrink-0' />
-      </button>
+      </Button>
     </Tooltip>
   );
 };

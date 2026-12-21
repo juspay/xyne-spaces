@@ -3,6 +3,7 @@ import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { format } from 'date-fns';
 import type { CalendarViewMode } from '../CalendarView/types';
 import type { CalendarToolbarProps } from './types';
+import { Button } from '@/components/ui/Button';
 
 export function CalendarToolbar({
   currentDate,
@@ -32,35 +33,41 @@ export function CalendarToolbar({
       {/* Left side - Navigation */}
       <div className='flex items-center gap-3'>
         <div className='flex items-center gap-1 bg-muted rounded-lg p-1 border border-border'>
-          <button
+          <Button
+            className='duration-200'
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => onNavigate('prev')}
-            className='p-2 hover:bg-background hover:shadow-xs rounded-md transition-all duration-200'
             aria-label='Previous period'
             data-track-category='CALENDAR'
             data-track-name='NavigatePrevious'
           >
-            <ChevronLeft className='w-4 h-4 text-muted-foreground' />
-          </button>
-          <button
+            <ChevronLeft className='size-4 w-4 h-4 text-muted-foreground' />
+          </Button>
+          <Button
+            className='duration-200'
+            size='sm'
+            variant='ghost'
             type='button'
             onClick={() => onNavigate('today')}
-            className='px-3 py-1.5 text-sm font-medium text-foreground hover:bg-background hover:shadow-xs rounded-md transition-all duration-200'
             data-track-category='CALENDAR'
             data-track-name='NavigateToday'
           >
             Today
-          </button>
-          <button
+          </Button>
+          <Button
+            className='duration-200'
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => onNavigate('next')}
-            className='p-2 hover:bg-background hover:shadow-xs rounded-md transition-all duration-200'
             aria-label='Next period'
             data-track-category='CALENDAR'
             data-track-name='NavigateNext'
           >
-            <ChevronRight className='w-4 h-4 text-muted-foreground' />
-          </button>
+            <ChevronRight className='size-4 w-4 h-4 text-muted-foreground' />
+          </Button>
         </div>
 
         <div className='flex items-center gap-2'>

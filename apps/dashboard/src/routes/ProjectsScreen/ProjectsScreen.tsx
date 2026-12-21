@@ -20,6 +20,7 @@ import { useResizablePanel } from '../../hooks/useResizablePanel';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { ExpandedTicketView } from '../../components/Tickets/ExpandedTicketView/ExpandedTicketView';
+import { Button } from '@/components/ui/Button';
 
 export type ProjectsScreenOutletContext = {
   leftHeaderSlot?: ReactElement | null;
@@ -83,17 +84,19 @@ const ProjectsScreen = (): ReactElement => {
     () => ({
       leftHeaderSlot: isSidebarCollapsed ? (
         <Tooltip content='Show ticket views' side='bottom' delayDuration={300}>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={toggleSidebar}
             aria-label='Expand sidebar'
             aria-controls='projects-sidebar-region'
-            className='-ml-1 flex size-[30px] shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring'
+            className='size-[30px] -ml-1 flex shrink-0 items-center justify-center'
             data-track-category='Projects'
             data-track-name='ToggleProjectsSidebar'
           >
             <SidebarLeftOpen className='size-4' />
-          </button>
+          </Button>
         </Tooltip>
       ) : null,
       openTicket: openTicketInPlace,

@@ -1,6 +1,7 @@
 import { type ReactElement } from 'react';
 import { MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
 import { SubagentSectionLabel } from './SectionHeading';
+import { Button } from '@/components/ui/Button';
 
 const MAX_LABELS = 8;
 
@@ -22,7 +23,9 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
             {labels.length} of {MAX_LABELS}
           </span>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => onChange([...labels, ''])}
           disabled={atMax}
@@ -30,10 +33,10 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
           title={atMax ? `Up to ${MAX_LABELS} labels` : 'Add label'}
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: add progress label'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+          className='flex shrink-0 items-center justify-center size-7'
         >
           <PlusDefault className='size-4' aria-hidden />
-        </button>
+        </Button>
       </div>
 
       <p className='text-sm font-normal leading-5 text-muted-foreground'>
@@ -54,7 +57,9 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
               data-track-name='Create subagent v2: progress label'
               className='h-11 min-w-0 flex-1 rounded-2xl border border-border bg-card px-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
             />
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => onChange(labels.filter((_, i) => i !== index))}
               // At least one label must survive — the runtime always shows one.
@@ -63,10 +68,10 @@ export function ProgressLabelsField({ labels, onChange }: ProgressLabelsFieldPro
               title={isOnly ? 'At least one label is required' : 'Remove label'}
               data-track-category='Claw Agents'
               data-track-name='Create subagent v2: remove progress label'
-              className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+              className='flex shrink-0 items-center justify-center size-7'
             >
               <MultipleCrossCancelDefault className='size-4' aria-hidden />
-            </button>
+            </Button>
           </div>
         ))}
       </div>

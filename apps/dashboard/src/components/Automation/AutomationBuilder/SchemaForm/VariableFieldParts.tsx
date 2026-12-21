@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Variable, X } from 'lucide-react';
-import { cn } from '../../../../utils/classNames';
 import { Popover } from '../../../ui/Popover/Popover';
 import { VariablePicker } from '../VariablePicker/VariablePicker';
 import {
@@ -8,6 +7,7 @@ import {
   formatReferenceLabel,
 } from '../VariablePicker/VariablePicker.utils';
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
+import { Button } from '@/components/ui/Button';
 
 export function useSeedSoleVariable(
   value: string | undefined,
@@ -54,16 +54,18 @@ export function ReferenceChip({
     <div className='inline-flex items-center gap-2 self-start rounded-md border border-border bg-accent/30 px-2 py-1 text-xs text-foreground'>
       <Variable className='size-3 text-muted-foreground' />
       <span className='font-medium'>{label}</span>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onClear}
         data-track-category='automation-builder'
         data-track-name='schema-form-detach-variable'
-        className='ml-1 rounded-sm p-0.5 text-muted-foreground hover:text-foreground hover:bg-accent/60'
+        className='ml-1 size-5'
         aria-label='Detach variable'
       >
         <X className='size-3' />
-      </button>
+      </Button>
     </div>
   );
 }
@@ -89,7 +91,9 @@ export function UseVariableButton({
   );
 
   const triggerButton = (
-    <button
+    <Button
+      variant='outline'
+      size='iconSm'
       type='button'
       aria-label='Use variable'
       data-track-category='automation-builder'
@@ -103,13 +107,10 @@ export function UseVariableButton({
             }
           : undefined
       }
-      className={cn(
-        'mt-1 flex h-8 w-8 items-center justify-center rounded-md border border-border',
-        'text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors',
-      )}
+      className='mt-1'
     >
       <Variable className='size-4' />
-    </button>
+    </Button>
   );
 
   if (soleMatch) return triggerButton;

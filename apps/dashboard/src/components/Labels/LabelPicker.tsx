@@ -54,16 +54,18 @@ export function LabelChip({
       <span className={cn('size-1.5 shrink-0 rounded-full', theme.dot)} aria-hidden='true' />
       <span>{label}</span>
       {onRemove && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
-          className='rounded-sm opacity-70 hover:opacity-100'
+          className='hover:opacity-100 opacity-70'
           aria-label={`Remove label ${label}`}
           onClick={onRemove}
           data-track-category={trackCategory}
           data-track-name='remove_recording_label'
         >
           <MultipleCrossCancelDefault className='size-3' aria-hidden='true' />
-        </button>
+        </Button>
       )}
     </span>
   );
@@ -86,9 +88,11 @@ export function SuggestedLabelChip({
     <span className={cn(SUGGESTION_CHIP_CLASS_NAME, 'text-foreground')}>
       <span className={cn('size-1.5 shrink-0 rounded-full', theme.dot)} aria-hidden='true' />
       <span>{label}</span>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
-        className='rounded-sm opacity-70 hover:opacity-100'
+        className='hover:opacity-100 opacity-70'
         aria-label={`Confirm suggested label ${label}`}
         onClick={event => {
           event.stopPropagation();
@@ -98,10 +102,12 @@ export function SuggestedLabelChip({
         data-track-name='confirm_suggested_label'
       >
         <CheckTickSingle className='size-3' aria-hidden='true' />
-      </button>
-      <button
+      </Button>
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
-        className='rounded-sm opacity-70 hover:opacity-100'
+        className='hover:opacity-100 opacity-70'
         aria-label={`Dismiss suggested label ${label}`}
         onClick={event => {
           event.stopPropagation();
@@ -111,7 +117,7 @@ export function SuggestedLabelChip({
         data-track-name='reject_suggested_label'
       >
         <MultipleCrossCancelDefault className='size-3' aria-hidden='true' />
-      </button>
+      </Button>
     </span>
   );
 }

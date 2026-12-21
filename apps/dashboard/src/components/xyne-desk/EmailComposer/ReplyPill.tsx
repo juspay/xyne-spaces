@@ -10,6 +10,7 @@ import {
 import { cn } from '../../../utils/classNames';
 import { parseFromField } from './helpers';
 import { extractEmail, computePreviewRecipients } from './recipients';
+import { Button } from '@/components/ui/Button';
 
 type ReplyMode = 'reply' | 'replyAll';
 
@@ -118,15 +119,13 @@ export const ReplyPill: React.FC<ReplyPillProps> = ({
         <div className='flex items-center min-w-0 flex-1'>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 type='button'
                 onClick={handleStopPropagation}
                 onKeyDown={handleStopPropagation}
-                className={cn(
-                  'flex items-center gap-2 p-1.5 rounded-lg shrink-0',
-                  'hover:bg-accent hover:text-accent-foreground active:bg-accent/80',
-                  'transition-colors cursor-pointer',
-                )}
+                className='h-auto shrink-0 gap-2 p-1.5'
                 aria-label={`Switch reply mode. Current: ${label}`}
                 data-track-category='Support'
                 data-track-name='ReplyPillModeDropdown'
@@ -141,8 +140,8 @@ export const ReplyPill: React.FC<ReplyPillProps> = ({
                     {label}
                   </span>
                 </div>
-                <ChevronDown size={14} className='text-foreground shrink-0' />
-              </button>
+                <ChevronDown size={14} className='text-foreground shrink-0 size-3.5' />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align='start'

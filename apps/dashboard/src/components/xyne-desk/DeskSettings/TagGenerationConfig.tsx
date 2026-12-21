@@ -21,6 +21,7 @@ import type {
 } from '../../../api/tagsConfigApi';
 import { TestClassificationForm } from './TestClassificationForm';
 import { TagChip, CategoryLabel } from '../../tags/TagsBadge';
+import { Button } from '@/components/ui/Button';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -302,16 +303,18 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
   return (
     <div className='flex flex-col gap-[16px]'>
       {onBack && (
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
-          className='text-desk-label flex items-center gap-[6px]'
+          className='flex items-center gap-[6px]'
           onClick={onBack}
           data-track-category='DeskSettings'
           data-track-name='BackFromTagGenerationConfig'
         >
           <ArrowLeft size={16} />
           Configure Tag Generation
-        </button>
+        </Button>
       )}
 
       <div className='flex flex-col gap-[2px]'>
@@ -330,16 +333,18 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
         <div className='flex items-center justify-between px-[8px]'>
           <div className='text-desk-label'>Categories</div>
           {canManage && editingName === null && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
-              className='flex items-center gap-1 text-sm text-desk-accent'
+              className='flex items-center gap-1'
               onClick={startAdd}
               data-track-category='DeskSettings'
               data-track-name='AddTagCategory'
             >
-              <Plus size={14} />
+              <Plus className='size-3.5' size={14} />
               <span>Add category</span>
-            </button>
+            </Button>
           )}
         </div>
 
@@ -373,29 +378,32 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
               </div>
               {canManage && (
                 <div className='flex items-center gap-2 shrink-0'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     aria-label={`Edit ${name}`}
-                    className='text-desk-muted hover:text-foreground'
                     onClick={() => startEdit(name)}
                     disabled={editingName !== null}
                     data-track-category='DeskSettings'
                     data-track-name='EditTagCategory'
                   >
-                    <Pencil size={14} />
-                  </button>
-                  <button
+                    <Pencil className='size-3.5' size={14} />
+                  </Button>
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     aria-label={`Delete ${name}`}
                     data-ph-capture-attribute-track-id='delete_tag_category'
-                    className='size-auto p-0 text-desk-muted hover:bg-transparent hover:text-destructive'
+                    className='size-4'
                     onClick={() => void handleDelete(name)}
                     disabled={editingName !== null || isSaving}
                     data-track-category='DeskSettings'
                     data-track-name='DeleteTagCategory'
                   >
-                    <Trash2 size={14} />
-                  </button>
+                    <Trash2 className='size-3.5' size={14} />
+                  </Button>
                 </div>
               )}
             </div>
@@ -609,10 +617,10 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
 
             {/* Save / Cancel */}
             <div className='flex items-center gap-2'>
-              <button
+              <Button
+                variant='default'
                 type='button'
                 data-ph-capture-attribute-track-id='save_tag_category'
-                className='h-auto rounded-[10px] bg-desk-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-desk-accent disabled:opacity-50'
                 onClick={() => void handleSave()}
                 disabled={fieldDisabled}
                 data-track-category='DeskSettings'
@@ -628,17 +636,17 @@ export const TagGenerationConfig: React.FC<TagGenerationConfigProps> = ({
                 })}
               >
                 Save
-              </button>
-              <button
+              </Button>
+              <Button
+                variant='outline'
                 type='button'
-                className='rounded-[10px] border border-border px-3 py-1.5 text-sm font-medium text-foreground'
                 onClick={cancelEdit}
                 disabled={isSaving}
                 data-track-category='DeskSettings'
                 data-track-name='CancelTagCategory'
               >
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
         )}

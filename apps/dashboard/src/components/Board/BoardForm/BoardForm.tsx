@@ -835,11 +835,13 @@ export const BoardForm = ({
                     </div>
                   </div>
                   {stages.length > 1 && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       aria-label={`Remove stage ${stage.name || index + 1}`}
                       onClick={() => removeStage(index)}
                       disabled={isLoading}
-                      className='shrink-0 text-red-500 hover:text-red-700 p-1'
+                      className='shrink-0 size-6'
                       type='button'
                       data-track-category='Board_Form'
                       data-track-name='Remove_Stage'
@@ -848,8 +850,8 @@ export const BoardForm = ({
                         stageIndex: index,
                       })}
                     >
-                      <X size={20} />
-                    </button>
+                      <X className='size-5' size={20} />
+                    </Button>
                   )}
                 </div>
               </div>

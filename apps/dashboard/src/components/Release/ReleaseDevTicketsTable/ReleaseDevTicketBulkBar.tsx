@@ -7,6 +7,7 @@ import {
   downloadCsvFile,
   type ReleaseDetailDevTicketRow,
 } from '../../../routes/ReleaseDetailScreen/releaseReport.utils';
+import { Button } from '@/components/ui/Button';
 
 interface ReleaseDevTicketBulkBarProps {
   selectedRows: ReleaseDetailDevTicketRow[];
@@ -36,22 +37,26 @@ export const ReleaseDevTicketBulkBar = ({
   return (
     <div className='flex items-center gap-3 rounded-lg border border-border bg-muted/40 px-4 py-2 text-sm'>
       <span className='font-medium text-foreground'>{selectedRows.length} selected</span>
-      <button
+      <Button
+        variant='outline'
+        size='sm'
         type='button'
         onClick={exportSelected}
         data-testid='release-dev-tickets-export-selected'
-        className='inline-flex items-center gap-1.5 rounded border border-border bg-background px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted'
+        className='inline-flex items-center gap-1.5'
       >
-        <Download size={13} />
+        <Download className='size-[13px]' size={13} />
         Export selected
-      </button>
-      <button
+      </Button>
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={onClear}
-        className='ml-auto text-xs text-muted-foreground transition-colors hover:text-foreground'
+        className='text-xs ml-auto'
       >
         Clear selection
-      </button>
+      </Button>
     </div>
   );
 };

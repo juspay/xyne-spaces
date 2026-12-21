@@ -15,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../ui/Select/Select';
+import { Button } from '@/components/ui/Button';
 
 interface UserGroupOption {
   id: string;
@@ -277,26 +278,30 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
                 </div>
               </div>
               <div className='flex gap-2'>
-                <button
+                <Button
+                  className='px-3 py-1 text-xs'
+                  variant='default'
+                  size='inline'
                   onClick={() => void handleSave()}
                   data-ph-capture-attribute-track-id='save_classification_override'
                   disabled={isSaving || !editCategory}
-                  className='text-xs px-3 py-1 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50'
                   data-track-category='AIClassification'
                   data-track-name='SaveClassificationOverride'
                 >
                   {isSaving ? 'Saving...' : 'Save'}
-                </button>
-                <button
+                </Button>
+                <Button
+                  className='px-3 py-1 text-xs'
+                  variant='outline'
+                  size='inline'
                   onClick={() => {
                     setIsEditing(false);
                   }}
-                  className='text-xs px-3 py-1 rounded border border-border hover:bg-muted'
                   data-track-category='AIClassification'
                   data-track-name='CancelClassificationEdit'
                 >
                   Cancel
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -329,24 +334,28 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
                         data-track-category='AIClassification'
                         data-track-name='RawFieldInput'
                       />
-                      <button
+                      <Button
+                        className='px-2 py-0.5 text-xs'
+                        variant='default'
+                        size='inline'
                         onClick={() => void handleSaveField(key)}
                         data-ph-capture-attribute-track-id='save_raw_classification_field'
                         disabled={savingField}
-                        className='text-xs px-2 py-0.5 rounded bg-primary text-primary-foreground disabled:opacity-50'
                         data-track-category='AIClassification'
                         data-track-name='SaveRawField'
                       >
                         {savingField ? '…' : '✓'}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        className='px-2 py-0.5 text-xs'
+                        variant='outline'
+                        size='inline'
                         onClick={() => setEditingField(null)}
-                        className='text-xs px-2 py-0.5 rounded border border-border hover:bg-muted'
                         data-track-category='AIClassification'
                         data-track-name='CancelRawFieldEdit'
                       >
                         ✕
-                      </button>
+                      </Button>
                     </div>
                   ) : (
                     <button
@@ -369,14 +378,16 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
           )}
 
           {!isEditing && (
-            <button
+            <Button
+              className='text-xs'
+              variant='ghost'
+              size='inline'
               onClick={handleStartEdit}
-              className='text-xs text-muted-foreground hover:text-foreground underline'
               data-track-category='AIClassification'
               data-track-name='StartClassificationEdit'
             >
               Edit classification
-            </button>
+            </Button>
           )}
         </div>
       )}

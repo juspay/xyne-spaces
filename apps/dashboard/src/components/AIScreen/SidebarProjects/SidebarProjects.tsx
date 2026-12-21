@@ -8,6 +8,7 @@ import { ProjectDialogs } from './ProjectDialogs';
 import { ProjectRow } from './ProjectRow';
 import type { ProjectDialogKind, SidebarProjectsProps } from './SidebarProjects.types';
 import { readExpandedProjectIds, writeExpandedProjectIds } from './SidebarProjects.utils';
+import { Button } from '@/components/ui/Button';
 
 export function SidebarProjects({
   agentFilter,
@@ -72,17 +73,19 @@ export function SidebarProjects({
             aria-hidden
           />
         </button>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => openDialog('create', null)}
           aria-label='New project'
           title='New project'
-          className='flex shrink-0 items-center justify-center rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+          className='flex shrink-0 items-center justify-center size-7'
           data-track-category='XyneAI'
           data-track-name='CREATE_CHAT_PROJECT'
         >
-          <FolderPlus size={14} className='shrink-0' aria-hidden />
-        </button>
+          <FolderPlus size={14} className='shrink-0 size-3.5' aria-hidden />
+        </Button>
       </div>
 
       {sectionOpen && projects.length === 0 && (

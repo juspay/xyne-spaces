@@ -71,16 +71,18 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
         <span className='flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-[hsl(var(--flow-decision-fg))]'>
           <GitFork size={13} /> Configure decision
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Close decision settings'
           onClick={onClose}
           data-track-category='flow_plan_editor'
           data-track-name='close_decision_config'
-          className='rounded-md p-1.5 text-muted-foreground hover:bg-muted'
+          className='size-7'
         >
-          <X size={13} />
-        </button>
+          <X className='size-[13px]' size={13} />
+        </Button>
       </div>
       <div className='flex flex-col gap-4 px-4 py-4'>
         <div>
@@ -211,34 +213,40 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
                     </Select>
                     {!route.targetId && (
                       <div className='mt-2 flex flex-wrap gap-1.5'>
-                        <button
+                        <Button
+                          className='text-[10px]'
+                          variant='outline'
+                          size='sm'
                           type='button'
                           onClick={() => onCreateTarget(route.key, 'confirmation')}
                           data-track-category='flow_plan_editor'
                           data-track-name='create_decision_confirmation_target'
-                          className='rounded-md border border-dashed border-amber-300 px-2 py-1 text-[10px] text-amber-700 hover:bg-amber-50'
                         >
                           + Confirmation step
-                        </button>
-                        <button
+                        </Button>
+                        <Button
+                          className='text-[10px]'
+                          variant='outline'
+                          size='sm'
                           type='button'
                           onClick={() => onCreateTarget(route.key, 'form')}
                           data-track-category='flow_plan_editor'
                           data-track-name='create_decision_form_target'
-                          className='rounded-md border border-dashed border-amber-300 px-2 py-1 text-[10px] text-amber-700 hover:bg-amber-50'
                         >
                           + Form step
-                        </button>
+                        </Button>
                         {(!sourceGroupId || !sourceGroup?.groupId) && (
-                          <button
+                          <Button
+                            className='text-[10px]'
+                            variant='outline'
+                            size='sm'
                             type='button'
                             onClick={() => onCreateTarget(route.key, 'group')}
                             data-track-category='flow_plan_editor'
                             data-track-name='create_decision_group_target'
-                            className='rounded-md border border-dashed border-amber-300 px-2 py-1 text-[10px] text-amber-700 hover:bg-amber-50'
                           >
                             + Group
-                          </button>
+                          </Button>
                         )}
                       </div>
                     )}
@@ -250,11 +258,7 @@ export const FlowDecisionConfigPanel: React.FC<FlowDecisionConfigPanelProps> = (
         )}
       </div>
       <div className='sticky bottom-0 mt-auto border-t border-border bg-background px-4 py-3'>
-        <Button
-          size='sm'
-          className='w-full bg-amber-600 text-white hover:bg-amber-700'
-          onClick={onClose}
-        >
+        <Button variant='default' size='sm' className='w-full' onClick={onClose}>
           Done
         </Button>
       </div>

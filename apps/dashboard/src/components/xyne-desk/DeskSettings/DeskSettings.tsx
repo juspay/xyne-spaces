@@ -15,6 +15,7 @@ import { AuditLogSection } from '../../UserGroup/AssignmentConfigScreen/AuditLog
 import { AuditEntityType } from '@xyne/shared';
 import { useCanViewAnalytics } from '../../../hooks/usePermissions';
 import { Inbox, Route, Zap, Bot, X, BarChart3, History, Phone } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 /** Props for the DeskSettings modal component */
 export interface DeskSettingsProps {
@@ -145,16 +146,18 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
     >
       {!channelId ? null : (
         <div className='relative h-full w-full'>
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             aria-label='Close desk settings'
             onClick={requestClose}
-            className='absolute right-4 top-4 z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-desk-border bg-popover text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground dark:border-border'
+            className='absolute right-4 top-4 z-10 flex shrink-0 items-center justify-center'
             data-track-category='DeskSettings'
             data-track-name='CloseButton'
           >
             <X size={16} />
-          </button>
+          </Button>
           <div className='isolate flex h-full w-full flex-col overflow-hidden rounded-l-[16px] border border-desk-border bg-popover shadow-2xl dark:border-border'>
             <Tabs
               orientation='vertical'
@@ -245,28 +248,28 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
             {isDirty && activeTab !== 'automation' && (
               <div className='shrink-0 border-t border-desk-border px-6 md:px-12 lg:px-[86px] py-[12px] dark:border-border'>
                 <div className='flex items-center justify-end gap-[8px]'>
-                  <button
+                  <Button
+                    variant='outline'
                     type='button'
                     onClick={cancel}
                     disabled={saving}
-                    className='rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
                     data-track-category='DeskSettings'
                     data-track-name='CancelAll'
                   >
                     Cancel
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant='default'
                     type='button'
                     onClick={() => void save(activeTab)}
                     disabled={saving || !!saveBlockedReason}
                     title={saveBlockedReason ?? undefined}
-                    className='rounded-[10px] border border-desk-accent bg-desk-accent px-3 py-1.5 text-sm font-medium text-white shadow-xs hover:opacity-90 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
                     data-track-category='DeskSettings'
                     data-track-name='SaveAll'
                     data-ph-capture-attribute-track-id='desk_settings_save'
                   >
                     {saving ? 'Saving…' : 'Save changes'}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -289,27 +292,27 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
             You have unsaved changes on this desk. If you leave now, they’ll be lost.
           </div>
           <div className='mt-[12px] flex items-center justify-end gap-[8px]'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={() => setConfirmDiscardOpen(false)}
-              className='rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent'
               data-track-category='DeskSettings'
               data-track-name='KeepEditing'
             >
               Keep editing
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='destructive'
               type='button'
               onClick={() => {
                 setConfirmDiscardOpen(false);
                 onClose();
               }}
-              className='rounded-[10px] border border-red-500 bg-red-500 px-3 py-1.5 text-sm font-medium text-white shadow-xs hover:bg-red-600 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-red-500'
               data-track-category='DeskSettings'
               data-track-name='DiscardChanges'
             >
               Discard changes
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>

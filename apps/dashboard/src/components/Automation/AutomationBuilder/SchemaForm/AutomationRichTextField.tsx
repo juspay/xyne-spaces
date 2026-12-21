@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Variable } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
-import { cn } from '../../../../utils/classNames';
 import { Popover } from '../../../ui/Popover/Popover';
 import { EmailEditor } from '../../../xyne-desk/EmailEditor/EmailEditor';
 import { VariablePicker } from '../VariablePicker/VariablePicker';
@@ -12,6 +11,7 @@ import {
   buildVariableLabelResolver,
   wrapVariableRefsForLoad,
 } from './VariableRefExtension';
+import { Button } from '@/components/ui/Button';
 
 interface AutomationRichTextFieldProps {
   value: string;
@@ -42,18 +42,17 @@ export function AutomationRichTextField({
       sideOffset={4}
       className='rounded-xl p-0 overflow-hidden'
       trigger={
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           aria-label='Insert variable'
           title='Insert variable'
-          className={cn(
-            'flex h-7 items-center gap-1 rounded px-1.5 text-xs transition-colors',
-            'text-muted-foreground hover:bg-accent hover:text-foreground',
-          )}
+          className='text-xs h-7'
         >
-          <Variable className='h-3.5 w-3.5' />
+          <Variable className='size-3.5' />
           <span>Variable</span>
-        </button>
+        </Button>
       }
     >
       <VariablePicker

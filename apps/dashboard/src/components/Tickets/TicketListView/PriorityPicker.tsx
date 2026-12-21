@@ -9,6 +9,7 @@ import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { trackTicketOutcome } from '../../../services/Analytics/ticketTracking';
 import { cn } from '../../../utils/classNames';
 import { useExclusivePicker } from '../TicketTable/ExclusivePickerScope';
+import { Button } from '@/components/ui/Button';
 
 interface PriorityPickerProps {
   ticketId: string;
@@ -61,7 +62,9 @@ export function PriorityPicker({
   };
 
   const trigger = (
-    <button
+    <Button
+      variant={compact ? 'ghost' : 'secondary'}
+      size={compact ? 'iconSm' : 'inline'}
       type='button'
       onClick={e => {
         e.stopPropagation();
@@ -69,10 +72,8 @@ export function PriorityPicker({
       }}
       onKeyDown={e => e.stopPropagation()}
       className={cn(
-        'inline-flex items-center rounded-md transition-colors whitespace-nowrap',
-        compact
-          ? 'items-center justify-center w-5 h-5 shrink-0 hover:bg-muted'
-          : 'gap-1 px-2 py-0.5 bg-muted text-xs text-foreground hover:bg-border',
+        "[&_svg:not([class*='size-'])]:size-auto",
+        compact ? 'size-5' : 'gap-1 px-2 py-0.5 text-xs',
       )}
       aria-label='Change priority'
       data-track-category='Tickets'
@@ -84,7 +85,7 @@ export function PriorityPicker({
           {!compact && <span>{label(current)}</span>}
         </span>
       </Tooltip>
-    </button>
+    </Button>
   );
 
   return (

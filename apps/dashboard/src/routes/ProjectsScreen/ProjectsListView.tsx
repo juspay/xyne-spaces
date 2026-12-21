@@ -101,20 +101,21 @@ const ProjectsListView = (): ReactElement => {
             <h2 className='text-lg font-bold text-foreground'>Projects</h2>
             <div className='flex items-center gap-2'>
               {canExportTickets && (
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={() => {
                     void navigate(
                       `${user?.workspaceId ? `/${user.workspaceId}` : ''}/ticket-reports?from=listProjects`,
                     );
                   }}
-                  className='inline-flex h-9 items-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent'
+                  className='inline-flex items-center gap-2'
                   data-track-category='TicketReports'
                   data-track-name='OpenReportsFromProjectList'
                 >
                   <Download className='size-4' />
                   Export report
-                </button>
+                </Button>
               )}
               <Button
                 size='sm'

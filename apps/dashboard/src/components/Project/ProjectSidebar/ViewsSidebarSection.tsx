@@ -448,9 +448,11 @@ const ViewsSidebarSection = ({ searchQuery = '' }: ViewsSidebarSectionProps): Re
             )}
 
             {hiddenCount > 0 && (
-              <button
+              <Button
+                size='sm'
+                variant='ghost'
                 onClick={() => setVisibleCount(c => c + PAGE_SIZE)}
-                className='w-full flex items-center gap-2 px-3 py-1.5 rounded-[10px] transition-colors hover:bg-sidebar-accent group'
+                className='justify-start w-full flex items-center gap-2 group'
                 data-track-category='Projects'
                 data-track-name='ShowMoreViews'
               >
@@ -460,7 +462,7 @@ const ViewsSidebarSection = ({ searchQuery = '' }: ViewsSidebarSectionProps): Re
                 <span className='text-[13px] tabular-nums text-muted-foreground'>
                   Show more ({hiddenCount})
                 </span>
-              </button>
+              </Button>
             )}
           </div>
         )}

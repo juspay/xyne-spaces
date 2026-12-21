@@ -2,6 +2,7 @@ import { ReactElement, ReactNode } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { MultipleCrossCancelDefault as Cross } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface FilterChipProps {
   label: string;
@@ -90,17 +91,19 @@ export const FilterChip = ({
         valueSegment
       )}
       {removable && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           title={removeTitle}
           aria-label={removeTitle}
           onClick={onRemove}
           data-track-category='Tickets'
           data-track-name='RemoveFilterChip'
-          className='flex size-6 items-center justify-center rounded-r-[8px] text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground'
+          className='flex items-center justify-center size-6'
         >
           <Cross className='size-[13px]' />
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -143,7 +143,7 @@ const TicketPreviewContent = ({
                     </span>
                   );
                 })}
-                <Button variant='ghost' size='sm' className='text-gray-600 hover:text-gray-900'>
+                <Button variant='ghost' size='sm'>
                   <Plus size={14} />
                   <span>Add</span>
                 </Button>
@@ -171,25 +171,29 @@ const TicketPreviewContent = ({
           {allFields.length > 10 && (
             <div className='flex items-center py-[8px]'>
               {!showAllFields ? (
-                <button
+                <Button
+                  size='inline'
+                  variant='outline'
                   onClick={() => setShowAllFields(true)}
-                  className='flex items-center gap-[6px] py-[4px] text-[13px] font-[450] text-muted-foreground leading-[1.2] tracking-[-0.1px] hover:text-muted-foreground transition-colors cursor-pointer bg-transparent border-0'
+                  className='py-[4px] text-[13px] flex items-center gap-[6px]'
                   data-track-category='BOARD_CREATE'
                   data-track-name='ShowMoreFields'
                 >
                   Show More ({remainingFields.length} more fields)
                   <ChevronDown size={16} />
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button
+                  size='inline'
+                  variant='outline'
                   onClick={() => setShowAllFields(false)}
-                  className='flex items-center gap-[6px] py-[4px] text-[13px] font-[450] text-muted-foreground leading-[1.2] tracking-[-0.1px] hover:text-muted-foreground transition-colors cursor-pointer bg-transparent border-0'
+                  className='py-[4px] text-[13px] flex items-center gap-[6px]'
                   data-track-category='BOARD_CREATE'
                   data-track-name='ShowLessFields'
                 >
                   Show Less
                   <ChevronUp size={16} />
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -472,13 +476,11 @@ const CreateTicketModal = ({
 
       {/* Modal Footer */}
       <div className='bg-background flex items-center justify-between pb-[16px] pt-[12px] px-[20px] border-t border-border'>
-        <button className='flex items-center gap-[8px] px-[12px] py-[8px] rounded-[8px] text-[14px] font-medium text-muted-foreground transition-colors'>
+        <Button variant='ghost' className='text-[14px] flex items-center gap-[8px]'>
           <Paperclip strokeWidth={2.33} className='size-3.5 text-muted-foreground' />
           Attach
-        </button>
-        <button className='bg-[#445bb2] text-white px-[16px] py-[8px] rounded-[8px] text-[14px] font-medium transition-colors'>
-          Create Ticket
-        </button>
+        </Button>
+        <Button variant='default'>Create Ticket</Button>
       </div>
     </div>
   );

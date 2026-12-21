@@ -22,6 +22,7 @@ import {
   useFilteredLabelUnreadCount,
   useLabelUnreadCounts,
 } from './useLabelUnreadCounts';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Gmail-style "Labels" section for the desk sidebar. The "Labels" heading is not
@@ -161,20 +162,22 @@ export const DeskLabelsSidebar = ({
       {/* Non-clickable heading + add button */}
       <div className='flex items-center justify-between h-7 px-3'>
         <span className='text-xs font-medium text-sidebar-foreground'>Labels</span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => {
             setNewName('');
             setCreateOpen(true);
           }}
-          className='p-1 rounded text-sidebar-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent transition-colors'
+          className='size-6'
           aria-label='Create new label'
           title='Create new label'
           data-track-category='Support'
           data-track-name='OpenCreateLabel'
         >
-          <Plus size={14} />
-        </button>
+          <Plus className='size-3.5' size={14} />
+        </Button>
       </div>
 
       <div>
@@ -224,10 +227,12 @@ export const DeskLabelsSidebar = ({
                     </span>
                   )}
                 </button>
-                <button
+                <Button
+                  size='inline'
+                  variant='ghost'
                   type='button'
                   onClick={e => void handleDeleteClick(label.id, e)}
-                  className='hidden group-hover:flex items-center justify-center p-1 rounded text-sidebar-foreground hover:text-destructive transition-colors shrink-0'
+                  className='group-hover:flex p-1 hidden items-center justify-center shrink-0'
                   disabled={deleteLoadingId === label.id || deleteSubmitting}
                   aria-label={`Delete label ${label.name}`}
                   title='Delete label'
@@ -235,11 +240,11 @@ export const DeskLabelsSidebar = ({
                   data-track-name='DeleteLabel'
                 >
                   {deleteLoadingId === label.id ? (
-                    <Loader2 size={12} className='animate-spin' />
+                    <Loader2 size={12} className='animate-spin size-3' />
                   ) : (
-                    <Trash2 size={12} />
+                    <Trash2 className='size-3' size={12} />
                   )}
-                </button>
+                </Button>
               </div>
             );
           })
@@ -259,16 +264,18 @@ export const DeskLabelsSidebar = ({
         <div>
           <div className='flex items-start justify-between gap-3 px-5 py-4'>
             <h2 className='text-base font-semibold text-foreground leading-tight'>New label</h2>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => setCreateOpen(false)}
-              className='rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+              className='shrink-0 size-6'
               aria-label='Close'
               data-track-category='Support'
               data-track-name='CloseCreateLabel'
             >
               <X className='size-4' />
-            </button>
+            </Button>
           </div>
           <div className='px-5 pb-2'>
             <label htmlFor='new-label-name' className='block text-sm text-muted-foreground mb-1.5'>
@@ -292,26 +299,26 @@ export const DeskLabelsSidebar = ({
             />
           </div>
           <div className='flex justify-end gap-2 px-5 py-4'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={() => setCreateOpen(false)}
-              className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
               data-track-category='Support'
               data-track-name='CancelCreateLabel'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='default'
               type='button'
               onClick={() => void handleCreate()}
               disabled={!newName.trim()}
               data-ph-capture-attribute-track-id='create_desk_label'
-              className='text-sm font-medium px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs disabled:opacity-50 disabled:pointer-events-none transition-colors'
               data-track-category='Support'
               data-track-name='ConfirmCreateLabel'
             >
               Create
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>
@@ -339,28 +346,29 @@ export const DeskLabelsSidebar = ({
               </p>
             </div>
             <div className='flex justify-end gap-2 px-5 py-4 border-t border-border'>
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={() => setDeleteImpact(null)}
                 disabled={deleteSubmitting}
-                className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
                 data-track-category='Support'
                 data-track-name='CancelDeleteLabel'
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
+                variant='destructive'
                 type='button'
                 onClick={() => void confirmDelete()}
                 disabled={deleteSubmitting}
                 data-ph-capture-attribute-track-id='delete_desk_label'
-                className='inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50 disabled:pointer-events-none transition-colors'
+                className='inline-flex items-center gap-2'
                 data-track-category='Support'
                 data-track-name='ConfirmDeleteLabel'
               >
                 {deleteSubmitting && <Loader2 className='size-4 animate-spin' />}
                 Delete
-              </button>
+              </Button>
             </div>
           </div>
         )}

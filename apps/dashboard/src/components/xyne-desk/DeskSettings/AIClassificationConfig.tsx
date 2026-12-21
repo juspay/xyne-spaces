@@ -13,6 +13,7 @@ import type {
   SaveMappingPayload,
   ClassificationPreviewResult,
 } from '../../../types/classification';
+import { Button } from '@/components/ui/Button';
 
 export interface AIClassificationConfigProps {
   canManage: boolean;
@@ -136,16 +137,18 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
 
   return (
     <div className='flex flex-col gap-[16px]'>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
-        className='text-desk-label flex items-center gap-[6px]'
+        className='flex items-center gap-[6px]'
         onClick={onBack}
         data-track-category='DeskSettings'
         data-track-name='BackFromClassificationConfig'
       >
         <ArrowLeft size={16} />
         Configure Auto-classification
-      </button>
+      </Button>
 
       {validationError && (
         <div className='rounded-[10px] bg-destructive/10 px-3 py-2 text-[13px] font-medium leading-[120%] tracking-[-0.1px] text-destructive'>
@@ -201,18 +204,20 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
           <label htmlFor='classification-prompt' className='text-desk-label'>
             Classification Prompt
           </label>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Prompt guide'
             aria-expanded={showPromptGuide}
             onClick={() => setShowPromptGuide(v => !v)}
-            className='flex shrink-0 items-center gap-1 text-xs text-desk-muted'
+            className='text-xs flex shrink-0 items-center gap-1'
             disabled={fieldDisabled}
             data-track-category='DeskSettings'
             data-track-name='TogglePromptGuide'
           >
-            <CircleHelp size={13} />
-          </button>
+            <CircleHelp className='size-[13px]' size={13} />
+          </Button>
         </div>
         {showPromptGuide && (
           <div className='rounded-[10px] border border-border bg-muted/30 dark:bg-muted/20 px-4 py-3 text-xs text-muted-foreground space-y-1.5'>
@@ -323,9 +328,11 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
         <div className='flex items-center justify-between px-[8px]'>
           <div className='text-desk-label'>Assignment Rule</div>
           {canManage && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
-              className='flex items-center gap-1 text-sm text-desk-accent'
+              className='flex items-center gap-1'
               onClick={() => {
                 cancelEditRule();
                 setShowNewRuleForm(true);
@@ -333,9 +340,9 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
               data-track-category='DeskSettings'
               data-track-name='AddClassificationRule'
             >
-              <Plus size={14} />
+              <Plus className='size-3.5' size={14} />
               <span>Add rule</span>
-            </button>
+            </Button>
           )}
         </div>
 
@@ -387,27 +394,31 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                     </SelectContent>
                   </Select>
                   <div className='flex flex-row items-center justify-center gap-2 pt-1'>
-                    <button
+                    <Button
+                      className='text-xs'
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={handleSaveEditRule}
                       disabled={!editCategory.trim() || !editUserGroup}
-                      className='text-xs font-medium text-desk-accent disabled:opacity-50 disabled:cursor-not-allowed'
                       data-track-category='DeskSettings'
                       data-track-name='SaveEditRule'
                       data-track-metadata={JSON.stringify({ ruleCount: (mappings ?? []).length })}
                       data-ph-capture-attribute-track-id='desk_classification_rule_update'
                     >
                       Save
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      className='text-xs'
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={cancelEditRule}
-                      className='text-xs font-medium text-muted-foreground hover:text-foreground'
                       data-track-category='DeskSettings'
                       data-track-name='CancelEditRule'
                     >
                       Cancel
-                    </button>
+                    </Button>
                   </div>
                 </div>
               );
@@ -428,28 +439,30 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                 </div>
                 {canManage && (
                   <div className='flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity'>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => startEditRule(mapping)}
-                      className='text-desk-label'
                       title='Edit rule'
                       data-track-category='DeskSettings'
                       data-track-name='EditClassificationRule'
                     >
                       Edit
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       onClick={() => handleDeleteRule(mapping.id)}
-                      className='text-red-500 hover:text-red-600 transition-colors'
                       title='Delete rule'
                       aria-label='Delete rule'
                       data-track-category='DeskSettings'
                       data-track-name='DeleteClassificationRule'
                       data-ph-capture-attribute-track-id='desk_classification_rule_delete'
                     >
-                      <Trash2 size={14} />
-                    </button>
+                      <Trash2 className='size-3.5' size={14} />
+                    </Button>
                   </div>
                 )}
               </div>
@@ -521,7 +534,8 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
             </div>
 
             <div className='flex items-center justify-end gap-2'>
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={() => {
                   setShowNewRuleForm(false);
@@ -529,24 +543,24 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                   setNewSubCategory('');
                   setNewUserGroup('');
                 }}
-                className='px-[12px] py-[6px] text-sm font-medium text-foreground bg-background border border-border rounded-[10px] hover:bg-accent transition-colors'
                 data-track-category='DeskSettings'
                 data-track-name='CancelNewRule'
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
+                size='sm'
+                variant='default'
                 type='button'
                 onClick={handleAddRule}
                 disabled={!newCategory.trim() || !newUserGroup}
-                className='rounded-[10px] bg-desk-accent px-[12px] py-[6px] text-sm font-medium text-white transition-colors hover:bg-desk-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
                 data-track-category='DeskSettings'
                 data-track-name='ConfirmAddRule'
                 data-track-metadata={JSON.stringify({ ruleCount: (mappings ?? []).length })}
                 data-ph-capture-attribute-track-id='desk_classification_rule_create'
               >
                 Add Rule
-              </button>
+              </Button>
             </div>
           </div>
         )}

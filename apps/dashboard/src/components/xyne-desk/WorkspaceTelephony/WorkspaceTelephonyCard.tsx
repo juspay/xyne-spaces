@@ -14,9 +14,7 @@ import { getApiErrorMessage } from '../../../utils/apiError';
 import { useAllChannels } from '../../../hooks/useChannels';
 import { useConfirmDialog } from '../../../hooks/useConfirmDialog';
 import { CallConnectionDialog } from './CallConnectionDialog';
-
-const buttonClass =
-  'inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50';
+import { Button } from '@/components/ui/Button';
 
 /** Workspace call-provider connections; desks pick theirs in Desk Settings → Telephony. */
 export const WorkspaceTelephonyCard = (): ReactElement => {
@@ -81,17 +79,19 @@ export const WorkspaceTelephonyCard = (): ReactElement => {
       <div className='rounded-xl border border-border bg-card p-3'>
         <div className='flex items-center justify-between gap-2'>
           <p className='text-sm font-medium text-foreground'>Call connections</p>
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => setDialog({ open: true, connectionId: null })}
             disabled={providers.length === 0}
-            className={buttonClass}
+            className='text-xs h-6'
             data-track-category='workspace-telephony'
             data-track-name='AddConnection'
           >
-            <Plus size={14} />
+            <Plus className='size-3.5' size={14} />
             Add connection
-          </button>
+          </Button>
         </div>
 
         {isLoading ? (
@@ -119,27 +119,31 @@ export const WorkspaceTelephonyCard = (): ReactElement => {
                     {connection.providerName}
                   </span>
                   <div className='ml-auto flex shrink-0 items-center gap-1.5'>
-                    <button
+                    <Button
+                      variant='outline'
+                      size='sm'
                       type='button'
                       onClick={() => setDialog({ open: true, connectionId: connection.id })}
-                      className={buttonClass}
+                      className='text-xs h-6'
                       data-track-category='workspace-telephony'
                       data-track-name='ManageConnection'
                     >
-                      <Settings2 size={13} />
+                      <Settings2 className='size-[13px]' size={13} />
                       Manage
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       onClick={() => void onRemove(connection)}
                       disabled={removeMutation.isPending}
                       aria-label={`Remove ${connection.name}`}
-                      className={buttonClass}
+                      className='text-xs size-6'
                       data-track-category='workspace-telephony'
                       data-track-name='RemoveConnection'
                     >
-                      <Trash2 size={13} />
-                    </button>
+                      <Trash2 className='size-[13px]' size={13} />
+                    </Button>
                   </div>
                 </div>
                 <p className='mt-1 text-xs text-muted-foreground'>{summary(connection)}</p>

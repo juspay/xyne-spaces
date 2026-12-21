@@ -25,6 +25,7 @@ import { AddToStreamMenuItem } from '../../Streams/components/AddToStreamMenu/Ad
 import { useAddToStream } from '../../Streams/hooks/useAddToStream';
 import type { ColumnSource } from '../../Streams/components/Streams/Streams.types';
 import { Kbd } from '@xyne/ui/components/kbd';
+import { Button } from '@/components/ui/Button';
 
 interface HeaderStage {
   name: string;
@@ -557,18 +558,17 @@ export const TicketMoreMenu = ({
   <DropdownMenu modal={false}>
     <Tooltip content='More actions' side='bottom' sideOffset={6} className='pointer-events-none'>
       <DropdownMenuTrigger asChild>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='More actions'
-          className={cn(
-            'flex shrink-0 items-center justify-center text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground',
-            triggerClassName,
-          )}
+          className={triggerClassName}
           data-track-category='Tickets'
           data-track-name='OpenTicketMoreMenu'
         >
           <ThreeDotsMenuHorizontal className='size-[17px]' />
-        </button>
+        </Button>
       </DropdownMenuTrigger>
     </Tooltip>
     <DropdownMenuContent

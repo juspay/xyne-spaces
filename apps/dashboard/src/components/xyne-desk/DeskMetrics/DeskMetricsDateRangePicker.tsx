@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 import { CalendarView, type DateRangeValue } from '../../ui/DateRangeFilter';
+import { Button } from '@/components/ui/Button';
 
 const MAX_CUSTOM_DAYS = 90;
 
@@ -229,15 +230,17 @@ export const DeskMetricsDateRangePicker: React.FC<DeskMetricsDateRangePickerProp
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
       <Popover.Trigger asChild>
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           data-track-category='DeskMetrics'
           data-track-name='DateRangePickerOpen'
-          className='inline-flex h-[32px] items-center gap-1.5 rounded-[8px] border border-desk-border bg-background px-3 text-sm text-foreground hover:bg-muted/50 dark:border-border'
+          className='inline-flex items-center gap-1.5'
         >
           <span>{label}</span>
           <ChevronDown className='size-3 text-muted-foreground' />
-        </button>
+        </Button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
@@ -304,7 +307,9 @@ export const DeskMetricsDateRangePicker: React.FC<DeskMetricsDateRangePickerProp
                   <span className='w-8 shrink-0 text-xs text-muted-foreground'>To</span>
                   <TimeInput value={pendingEnd} onChange={setPendingEnd} />
                 </div>
-                <button
+                <Button
+                  size='sm'
+                  variant='default'
                   type='button'
                   onClick={() => {
                     if (rangeDays(pendingRange) > maxDays) {
@@ -323,10 +328,10 @@ export const DeskMetricsDateRangePicker: React.FC<DeskMetricsDateRangePickerProp
                   }}
                   data-track-category='DeskMetrics'
                   data-track-name='DateRangeApply'
-                  className='w-full rounded-[8px] bg-desk-accent py-1.5 text-sm font-medium text-white hover:opacity-90'
+                  className='w-full'
                 >
                   Apply
-                </button>
+                </Button>
               </div>
             </>
           )}

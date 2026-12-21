@@ -22,6 +22,7 @@ import {
 } from './TicketTableHelper';
 import type { ActiveMenu, StageOptionSource } from './TicketTableTypes';
 import { TagSelector } from './TagSelector';
+import { Button } from '@/components/ui/Button';
 
 interface BulkActionToolbarProps {
   selectedCount: number;
@@ -85,28 +86,32 @@ export const BulkActionToolbar: React.FC<BulkActionToolbarProps> = ({
       <div className='flex flex-wrap items-center justify-between sm:justify-start gap-1 sm:gap-6 w-full sm:w-auto'>
         {/* Selection Info Section */}
         <div className='flex items-center gap-2 pb-2 sm:pb-0 sm:pr-4 flex-1 sm:flex-none min-w-0'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={onClearSelection}
-            className='p-1 text-foreground hover:text-muted-foreground transition-colors shrink-0'
+            className='shrink-0 size-6'
             title='Clear selection'
             aria-label='Clear selection'
             data-track-category='Tickets'
             data-track-name='ClearTicketSelection'
           >
-            <X className='w-4 h-4' />
-          </button>
+            <X className='size-4 w-4 h-4' />
+          </Button>
           <span className='text-xs sm:text-sm font-semibold text-foreground whitespace-nowrap overflow-hidden text-ellipsis'>
             {selectedCount} {selectedCount === 1 ? 'ticket' : 'tickets'} selected
           </span>
           {onSelectAll && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={onSelectAll}
-              className='text-xs sm:text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap shrink-0'
+              className='font-semibold text-xs whitespace-nowrap shrink-0'
               data-track-category='Tickets'
               data-track-name='ToggleSelectAll'
             >
               Select all
-            </button>
+            </Button>
           )}
         </div>
         <div className='flex flex-wrap items-center gap-3 sm:gap-1 justify-start w-full sm:w-auto'>

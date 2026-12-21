@@ -27,6 +27,7 @@ import {
   looksLikeXyneId,
   type PastedTicketRef,
 } from './ticketLinkUtils';
+import { Button } from '@/components/ui/Button';
 
 type TicketLinkHighlightValue = Exclude<TicketLinkHighlight, null>;
 
@@ -485,23 +486,27 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
             <Globe className='size-4 shrink-0 text-muted-foreground' />
             <ExternalLinkBits url={externalUrl} />
             {!disabled ? (
-              <button
+              <Button
+                size='inline'
+                variant='ghost'
                 type='button'
                 onClick={handleClear}
-                className='ml-auto rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                className='p-0.5 ml-auto rounded-full'
                 aria-label='Clear link'
                 data-track-category='Tickets'
                 data-track-name={`${trackName}ClearExternalLink`}
               >
                 ×
-              </button>
+              </Button>
             ) : null}
           </div>
           <p className='mt-1 flex items-start gap-1 text-xs text-muted-foreground'>
             <AlertTriangle className='mt-0.5 size-3 shrink-0 text-amber-500' />
             Kept as an external link — no status comes back.{' '}
             {parentTicket?.channelId ? (
-              <button
+              <Button
+                variant='destructive'
+                size='inline'
                 type='button'
                 onClick={() => {
                   try {
@@ -514,12 +519,11 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
                     openCreateTicket({ initialTitle: externalUrl });
                   }
                 }}
-                className='font-medium text-red-600 underline-offset-2 hover:underline'
                 data-track-category='Tickets'
                 data-track-name={`${trackName}CreateTicketFromExternalLink`}
               >
                 Create a ticket from it
-              </button>
+              </Button>
             ) : null}{' '}
             to get updates on this ticket.
           </p>
@@ -569,16 +573,18 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
               data-track-name={trackName}
             />
             {inputValue ? (
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={handleClear}
-                className='shrink-0 text-sm text-muted-foreground hover:text-foreground'
+                className='shrink-0'
                 aria-label='Clear input'
                 data-track-category='Tickets'
                 data-track-name={`${trackName}ClearInput`}
               >
                 ×
-              </button>
+              </Button>
             ) : null}
           </div>
 
@@ -589,7 +595,8 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
                 ticket.
               </p>
               <div className='flex gap-2'>
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={() => {
                     const ref = extractTicketRefFromUrl(resolveErrorUrl);
@@ -599,13 +606,13 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
                       setResolveErrorUrl(null);
                     }
                   }}
-                  className='rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-muted'
                   data-track-category='Tickets'
                   data-track-name={`${trackName}RetryResolve`}
                 >
                   Try again
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={() => {
                     handleSearchChange(resolveErrorUrl);
@@ -613,12 +620,11 @@ export const TicketLinkField: React.FC<TicketLinkFieldProps> = ({
                     setIsDropdownOpen(true);
                     inputRef.current?.focus();
                   }}
-                  className='rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-muted'
                   data-track-category='Tickets'
                   data-track-name={`${trackName}SearchInstead`}
                 >
                   Search instead
-                </button>
+                </Button>
               </div>
             </div>
           ) : null}

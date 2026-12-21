@@ -8,6 +8,7 @@ import {
 import { TicketStatusV2 } from '@xyne/shared';
 import UserAvatar, { AvatarShape, AvatarSize } from '../../UserAvatar/UserAvatar';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface TicketLinkChipProps {
   xyneId: string;
@@ -75,19 +76,21 @@ export const TicketLinkChip: React.FC<TicketLinkChipProps> = ({
         <UserAvatar userId={assignedTo} size={AvatarSize.SM} shape={AvatarShape.CIRCULAR} />
       ) : null}
       {removable && onClear ? (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={e => {
             e.stopPropagation();
             onClear();
           }}
-          className='rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='rounded-full size-5'
           aria-label='Clear linked ticket'
           data-track-category='Tickets'
           data-track-name='ClearTicketLink'
         >
           <X className='size-3.5' />
-        </button>
+        </Button>
       ) : null}
     </div>
   );

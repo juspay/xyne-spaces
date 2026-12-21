@@ -23,9 +23,6 @@ import { groupByLabel, optionKey, splitGroupByChoices } from './groupBy';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
 import type { TicketsHeaderProps } from './TicketsHeader.types';
 
-const rowPillClass =
-  'flex h-[26px] shrink-0 items-center gap-[5px] whitespace-nowrap rounded-[7px] border px-2 text-[12px] font-medium transition-colors hover:bg-muted hover:text-foreground';
-
 const menuClass =
   'z-60 p-[5px] bg-background border border-border shadow-[0_16px_44px_rgba(20,22,26,0.18)] outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1';
 
@@ -94,21 +91,18 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               content={star.isStarred ? 'Remove from starred' : 'Add to starred'}
               side='bottom'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={star.onToggle}
                 aria-label={star.isStarred ? 'Remove from starred' : 'Add to starred'}
-                className={cn(
-                  'flex size-[26px] shrink-0 items-center justify-center rounded-[7px] transition-[opacity,background-color] hover:bg-muted hover:opacity-100',
-                  star.isStarred
-                    ? 'text-status-pending opacity-100'
-                    : 'text-muted-foreground/80 opacity-60',
-                )}
+                className={cn('size-7 shrink-0', star.isStarred && 'text-status-pending')}
                 data-track-category='Projects'
                 data-track-name='StarView'
               >
                 <Star className='size-[15px]' {...(star.isStarred ? { variant: 'Solid' } : {})} />
-              </button>
+              </Button>
             </Tooltip>
           )}
           <div className='flex min-w-0 items-baseline gap-2'>
@@ -138,16 +132,18 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
             shortcut='global.findInChannel'
             side='bottom'
           >
-            <button
+            <Button
+              variant='outline'
+              size='iconSm'
               type='button'
               onClick={onOpenSearch}
               aria-label={`Search ${noun.plural}`}
-              className='flex size-[30px] shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:border-muted-foreground/40 hover:text-foreground'
+              className='size-[30px] flex shrink-0 items-center justify-center'
               data-track-category='Tickets'
               data-track-name='SearchTickets'
             >
               <SearchBig size={16} />
-            </button>
+            </Button>
           </ShortcutTooltip>
           <CustomiseViewPopover
             layoutView={props.layoutView}
@@ -169,7 +165,9 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
           <span className='mx-0.5 h-[18px] w-px shrink-0 bg-border' />
           {share && <ShareViewPopover viewId={share.viewId} viewName={share.viewName} />}
           {onLinkBoards && (
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={onLinkBoards}
               data-testid='kanban-link-boards-button'
@@ -177,15 +175,17 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               data-track-category='Channel'
               data-track-name='OPEN_LINK_BOARDS'
               data-track-metadata={linkBoardsMetadata}
-              className='ml-0.5 flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-muted'
+              className='h-[30px] font-semibold text-[12.5px] ml-0.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap'
             >
               <Layers className='size-[14px]' strokeWidth={2} />
               Link boards
-            </button>
+            </Button>
           )}
           {endSlot}
           {onCreateTicket && (
-            <button
+            <Button
+              variant='secondary'
+              size='sm'
               type='button'
               onClick={onCreateTicket}
               data-testid='kanban-create-ticket-button'
@@ -193,11 +193,11 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               data-track-category='Tickets'
               data-track-name='CREATE_TICKET_KANBAN'
               data-track-metadata={createTicketMetadata}
-              className='ml-0.5 flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-foreground px-3 text-[12.5px] font-semibold text-background transition-opacity hover:opacity-90'
+              className='h-[30px] font-semibold ml-0.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-opacity bg-foreground text-[12.5px] text-background'
             >
               <Plus className='size-[14px]' strokeWidth={2} />
               New {noun.singular}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -317,21 +317,18 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
               }}
             >
               <PopoverPrimitive.Trigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
-                  className={cn(
-                    rowPillClass,
-                    groupOpen
-                      ? 'border-muted-foreground/40 text-foreground'
-                      : 'border-transparent text-muted-foreground',
-                  )}
+                  className='text-[12px] h-[26px] shrink-0 gap-[5px] px-2 rounded-[7px] text-muted-foreground hover:text-foreground aria-expanded:border-muted-foreground/40 aria-expanded:text-foreground'
                   data-testid='group-by-dropdown'
                   data-track-category='Tickets'
                   data-track-name='OpenGroupByMenu'
                 >
                   Group: {groupLabel}
                   <ChevronDown className='size-[11px] opacity-70' />
-                </button>
+                </Button>
               </PopoverPrimitive.Trigger>
               <PopoverPrimitive.Portal>
                 <PopoverPrimitive.Content
@@ -434,21 +431,18 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
           {(onExport || onOpenTicketReport) && (
             <PopoverPrimitive.Root open={exportOpen} onOpenChange={setExportOpen}>
               <PopoverPrimitive.Trigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
-                  className={cn(
-                    rowPillClass,
-                    exportOpen
-                      ? 'border-muted-foreground/40 text-foreground'
-                      : 'border-transparent text-muted-foreground',
-                  )}
+                  className='text-[12px] h-[26px] shrink-0 gap-[5px] px-2 rounded-[7px] text-muted-foreground hover:text-foreground aria-expanded:border-muted-foreground/40 aria-expanded:text-foreground'
                   data-track-category='Tickets'
                   data-track-name='OpenTableExportMenu'
                 >
                   <Download className='size-[14px]' />
                   Export
                   <ChevronDown className='size-[11px] opacity-70' />
-                </button>
+                </Button>
               </PopoverPrimitive.Trigger>
               <PopoverPrimitive.Portal>
                 <PopoverPrimitive.Content
