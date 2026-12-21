@@ -1,7 +1,7 @@
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from "express-rate-limit";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
-import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type ServiceName } from "../lib/service-assertion.js";
+import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "../lib/service-assertion.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("rate-limiters");
@@ -64,7 +64,7 @@ function requesterKey(req: Request): string {
  * route's own requireService / requireAuth does that and rejects a replay. A
  * replayed assertion can at most skip this counter, never reach a handler.
  */
-function hasValidServiceAssertion(req: Request, allow: readonly ServiceName[]): boolean {
+function hasValidServiceAssertion(req: Request, allow: readonly CallerService[]): boolean {
   const raw = req.headers?.[SERVICE_ASSERTION_HEADER];
   if (!raw) return false;
   const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";

@@ -20,7 +20,7 @@ import { Agent } from "undici";
 import { errMsg } from "./errors.js";
 import { finishAnswer, revealProgress, sanitizeAnswer } from "./reveal-answer.js";
 import { ClawSseParser, type ClawStreamEvent, type ClawDoneStatus, type Todo, type UiWidget } from "xyne-claw-shared";
-import { ingestArtifactSignals, ingestSandboxPreviewSignals } from "./conversation-artifact-signals.js";
+import { ingestArtifactSignals } from "./conversation-artifact-signals.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
 import { internalFetch } from "./safe-fetch.js";
 
@@ -37,7 +37,6 @@ export interface ClawStreamHandlers {
   onReasoning?: (sessionId: string, delta: string, partId?: string) => void | Promise<void>;
   onTextDelta?: (sessionId: string, delta: string, partId?: string) => void | Promise<void>;
   onAttachment?: (sessionId: string, attachment: Extract<ClawStreamEvent, { event: "attachment" }>["attachment"]) => void | Promise<void>;
-  onSandboxPreview?: (sessionId: string, payload: Extract<ClawStreamEvent, { event: "sandbox-preview" }>["payload"]) => void | Promise<void>;
   onPlan?: (sessionId: string, todos: Todo[]) => void | Promise<void>;
   onPr?: (sessionId: string, pr: Extract<ClawStreamEvent, { event: "pr" }>["pr"]) => void | Promise<void>;
   onUiWidget?: (sessionId: string, widget: UiWidget) => void | Promise<void>;
@@ -203,9 +202,6 @@ async function dispatch(event: ClawStreamEvent, handlers: ClawStreamHandlers): P
       case "attachment":
         await handlers.onAttachment?.(event.sessionId, event.attachment);
         return;
-      case "sandbox-preview":
-        await handlers.onSandboxPreview?.(event.sessionId, event.payload);
-        return;
       case "plan":
         await handlers.onPlan?.(event.sessionId, event.todos);
         return;
@@ -243,7 +239,7 @@ interface IngestGate {
 }
 
 function scheduleIngest(event: ClawStreamEvent, ctx: StreamArtifactContext, gate: IngestGate): void {
-  if (event.event !== "invocation" && event.event !== "sandbox-preview") return;
+  if (event.event !== "invocation") return;
   if (gate.inFlight >= MAX_IN_FLIGHT_INGESTS) {
     if (!gate.warned) {
       gate.warned = true;
@@ -261,14 +257,11 @@ function scheduleIngest(event: ClawStreamEvent, ctx: StreamArtifactContext, gate
 
 async function ingestFrame(event: ClawStreamEvent, ctx: StreamArtifactContext): Promise<void> {
   try {
-    if (event.event === "invocation") {
-      const inv = event.toolInvocation as { toolName?: unknown; result?: unknown; isError?: unknown } | null;
-      if (!inv || typeof inv !== "object" || inv.isError === true) return;
-      if (typeof inv.toolName !== "string") return;
-      await ingestArtifactSignals({ ...ctx, toolName: inv.toolName, toolResult: inv.result });
-    } else if (event.event === "sandbox-preview") {
-      await ingestSandboxPreviewSignals(ctx, event.payload);
-    }
+    if (event.event !== "invocation") return;
+    const inv = event.toolInvocation as { toolName?: unknown; result?: unknown; isError?: unknown } | null;
+    if (!inv || typeof inv !== "object" || inv.isError === true) return;
+    if (typeof inv.toolName !== "string") return;
+    await ingestArtifactSignals({ ...ctx, toolName: inv.toolName, toolResult: inv.result });
   } catch (err) {
     logHandlerError(`${event.event}:artifact-ingest`, err);
   }

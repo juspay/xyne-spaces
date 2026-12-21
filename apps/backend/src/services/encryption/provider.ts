@@ -41,6 +41,8 @@ import type {
   CallStorageKey,
   RecordingStorageKey,
   SealCallStorageKeyInput,
+  OpenTranscriptionSessionInput,
+  TranscriptionSession,
   SealRecordingStorageKeyInput,
   OpenCanvasContentKeyResult,
   OpenCanvasContentKeyInput,
@@ -196,6 +198,10 @@ const provider: EncryptionProvider = {
 
   async sealCallStorageKey(_input: SealCallStorageKeyInput): Promise<CallStorageKey> {
     return unsupported('sealCallStorageKey');
+  },
+
+  async openTranscriptionSession(_input: OpenTranscriptionSessionInput): Promise<TranscriptionSession> {
+    return unsupported('openTranscriptionSession');
   },
 
   async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {

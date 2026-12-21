@@ -120,7 +120,6 @@ export const OrganizationsTab = (): ReactElement => {
         workspaceId,
         workspaceOrgId,
         memberId,
-        creatorEmail: self?.email ?? '',
         timestamp: Date.now(),
       }),
     );

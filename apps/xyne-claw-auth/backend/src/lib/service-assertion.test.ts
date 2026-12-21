@@ -85,6 +85,10 @@ describe("service assertions", () => {
     const toSelf = forge(claw.privateKey, { iss: "xyne-claw-auth" }, { kid: "claw-1" });
     expect(verifyServiceAssertion(toSelf, opts)).toBe("issuer-not-allowed");
     expect(verifyServiceAssertion(toSelf, { ...opts, allow: ["xyne-claw-auth"] as never })).toBe("unknown-key");
+    // The MCP service only receives from claw-auth: even a forced allow list finds no key for it.
+    const fromMcp = forge(claw.privateKey, { iss: "xyne-claw-mcp" }, { kid: "claw-1" });
+    expect(verifyServiceAssertion(fromMcp, opts)).toBe("issuer-not-allowed");
+    expect(verifyServiceAssertion(fromMcp, { ...opts, allow: ["xyne-claw-mcp"] as never })).toBe("unknown-key");
     expect(signServiceAssertion("xyne-spaces", "GET", "/x").split(".")).toHaveLength(3);
   });
 

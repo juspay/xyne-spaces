@@ -78,7 +78,7 @@ export interface SdlcResourceChangedEvent {
   kind: string;
 }
 
-export type AgentDispatchRole = 'transcription' | 'voice-agent';
+export type AgentDispatchRole = 'transcription' | 'voice-agent' | 'media';
 
 class RedisService {
   private redis: Redis | null = null;
@@ -296,18 +296,20 @@ class RedisService {
 
   /**
    * Every agent dispatch the backend creates, so /session only answers for real ones. `role` is
-   * whose key a service-issued call key is encrypted to: the transcription agent's, or the voice
-   * agent's (Xyne Colleague). Written before the dispatch itself, so it is never read without it.
+   * whose key a service-issued call key is encrypted to: the transcription agent's, the voice
+   * agent's (Xyne Colleague), or the media service's (xyne-transcriber, which gets no key of its own).
+   * Written before the dispatch itself and kept longer, so a dispatch is never read without it.
    */
   async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number, role: AgentDispatchRole = 'transcription'): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');
-    if (role !== 'transcription') await this.redis.set(`agent-dispatch-role:${dispatchId}`, role, 'EX', ttlSeconds);
+    if (role !== 'transcription') await this.redis.set(`agent-dispatch-role:${dispatchId}`, role, 'EX', ttlSeconds + 60);
     await this.redis.set(`agent-dispatch:${dispatchId}`, roomName, 'EX', ttlSeconds);
   }
 
   async agentDispatchRole(dispatchId: string): Promise<AgentDispatchRole> {
     if (!this.redis) throw new Error('Redis not initialized');
-    return (await this.redis.get(`agent-dispatch-role:${dispatchId}`)) === 'voice-agent' ? 'voice-agent' : 'transcription';
+    const role = await this.redis.get(`agent-dispatch-role:${dispatchId}`);
+    return role === 'voice-agent' || role === 'media' ? role : 'transcription';
   }
 
   /**
