@@ -23,6 +23,7 @@ import {
 import { Tooltip } from '../../ui/Tooltip';
 import Dialog from '../../ui/Dialog';
 import Button from '../../ui/Button';
+import { Toggle } from '../../ui/Toggle';
 import * as Popover from '@radix-ui/react-popover';
 
 interface EmailEditorToolbarProps {
@@ -200,14 +201,6 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
       editor.off('transaction', updateActiveStates);
     };
   }, [editor]);
-
-  const buttonClass = useCallback(
-    (active: boolean): string =>
-      `p-1 rounded transition-all duration-200 ease-in-out ${
-        active ? 'bg-muted text-primary' : 'hover:bg-accent text-muted-foreground'
-      }`,
-    [],
-  );
 
   const handleBold = useCallback(() => {
     editor?.chain().focus().toggleBold().run();
@@ -443,59 +436,51 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
 
       {/* Bold, Italic, Underline, Strikethrough */}
       <Tooltip content='Bold (⌘B)'>
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.bold}
+          size='icon-xs'
+          label='Bold'
+          track={{ category: 'email-editor', name: 'toggle-bold' }}
           onClick={handleBold}
-          className={buttonClass(isActive.bold)}
-          aria-label='Bold'
-          aria-pressed={isActive.bold}
-          data-track-category='email-editor'
-          data-track-name='toggle-bold'
         >
-          <Bold className='h-3.5 w-3.5' />
-        </button>
+          <Bold className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <Tooltip content='Italic (⌘I)'>
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.italic}
+          size='icon-xs'
+          label='Italic'
+          track={{ category: 'email-editor', name: 'toggle-italic' }}
           onClick={handleItalic}
-          className={buttonClass(isActive.italic)}
-          aria-label='Italic'
-          aria-pressed={isActive.italic}
-          data-track-category='email-editor'
-          data-track-name='toggle-italic'
         >
-          <Italic className='h-3.5 w-3.5' />
-        </button>
+          <Italic className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <Tooltip content='Underline (⌘U)'>
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.underline}
+          size='icon-xs'
+          label='Underline'
+          track={{ category: 'email-editor', name: 'toggle-underline' }}
           onClick={handleUnderline}
-          className={buttonClass(isActive.underline)}
-          aria-label='Underline'
-          aria-pressed={isActive.underline}
-          data-track-category='email-editor'
-          data-track-name='toggle-underline'
         >
-          <Underline className='h-3.5 w-3.5' />
-        </button>
+          <Underline className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <Tooltip content='Strikethrough (⌘⇧X)'>
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.strike}
+          size='icon-xs'
+          label='Strikethrough'
+          track={{ category: 'email-editor', name: 'toggle-strikethrough' }}
           onClick={handleStrikethrough}
-          className={buttonClass(isActive.strike)}
-          aria-label='Strikethrough'
-          aria-pressed={isActive.strike}
-          data-track-category='email-editor'
-          data-track-name='toggle-strikethrough'
         >
-          <Strikethrough className='h-3.5 w-3.5' />
-        </button>
+          <Strikethrough className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <div className='w-px h-4 bg-border mx-0.5' />
@@ -601,89 +586,80 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
 
       {/* Text Alignment */}
       <Tooltip content='Align Left'>
-        <button
-          type='button'
+        <Toggle
+          pressed={editor.isActive({ textAlign: 'left' })}
+          size='icon-xs'
+          label='Align left'
+          track={{ category: 'email-editor', name: 'align-left' }}
           onClick={() => handleTextAlign('left')}
-          className={buttonClass(editor.isActive({ textAlign: 'left' }))}
-          aria-label='Align left'
-          data-track-category='email-editor'
-          data-track-name='align-left'
         >
-          <AlignLeft className='h-3.5 w-3.5' />
-        </button>
+          <AlignLeft className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <Tooltip content='Align Center'>
-        <button
-          type='button'
+        <Toggle
+          pressed={editor.isActive({ textAlign: 'center' })}
+          size='icon-xs'
+          label='Align center'
+          track={{ category: 'email-editor', name: 'align-center' }}
           onClick={() => handleTextAlign('center')}
-          className={buttonClass(editor.isActive({ textAlign: 'center' }))}
-          aria-label='Align center'
-          data-track-category='email-editor'
-          data-track-name='align-center'
         >
-          <AlignCenter className='h-3.5 w-3.5' />
-        </button>
+          <AlignCenter className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <Tooltip content='Align Right'>
-        <button
-          type='button'
+        <Toggle
+          pressed={editor.isActive({ textAlign: 'right' })}
+          size='icon-xs'
+          label='Align right'
+          track={{ category: 'email-editor', name: 'align-right' }}
           onClick={() => handleTextAlign('right')}
-          className={buttonClass(editor.isActive({ textAlign: 'right' }))}
-          aria-label='Align right'
-          data-track-category='email-editor'
-          data-track-name='align-right'
         >
-          <AlignRight className='h-3.5 w-3.5' />
-        </button>
+          <AlignRight className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <div className='w-px h-4 bg-border mx-0.5' />
 
       {/* Bullet List */}
       <Tooltip content='Bullet List'>
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.bulletList}
+          size='icon-xs'
+          label='Bullet list'
+          track={{ category: 'email-editor', name: 'toggle-bullet-list' }}
           onClick={handleBulletList}
-          className={buttonClass(isActive.bulletList)}
-          aria-label='Bullet list'
-          aria-pressed={isActive.bulletList}
-          data-track-category='email-editor'
-          data-track-name='toggle-bullet-list'
         >
-          <List className='h-3.5 w-3.5' />
-        </button>
+          <List className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       {/* Numbered List */}
       <Tooltip content='Numbered List'>
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.orderedList}
+          size='icon-xs'
+          label='Numbered list'
+          track={{ category: 'email-editor', name: 'toggle-ordered-list' }}
           onClick={handleOrderedList}
-          className={buttonClass(isActive.orderedList)}
-          aria-label='Numbered list'
-          aria-pressed={isActive.orderedList}
-          data-track-category='email-editor'
-          data-track-name='toggle-ordered-list'
         >
-          <ListOrdered className='h-3.5 w-3.5' />
-        </button>
+          <ListOrdered className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       {/* Blockquote */}
       <Tooltip content='Quote'>
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.blockquote}
+          size='icon-xs'
+          label='Quote'
+          track={{ category: 'email-editor', name: 'toggle-blockquote' }}
           onClick={handleBlockquote}
-          className={buttonClass(isActive.blockquote)}
-          aria-label='Quote'
-          aria-pressed={isActive.blockquote}
-          data-track-category='email-editor'
-          data-track-name='toggle-blockquote'
         >
-          <TextQuote className='h-3.5 w-3.5' />
-        </button>
+          <TextQuote className='size-3.5' />
+        </Toggle>
       </Tooltip>
 
       <div className='w-px h-4 bg-border mx-0.5' />
@@ -694,17 +670,15 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
         onOpenChange={setLinkDialogOpen}
         trigger={
           <Tooltip content='Insert Link (⌘K)'>
-            <button
-              type='button'
+            <Toggle
+              pressed={isActive.link}
+              size='icon-xs'
+              label='Insert link'
+              track={{ category: 'email-editor', name: 'open-link-dialog' }}
               onClick={handleLink}
-              className={buttonClass(isActive.link)}
-              aria-label='Insert link'
-              aria-pressed={isActive.link}
-              data-track-category='email-editor'
-              data-track-name='open-link-dialog'
             >
-              <Link className='h-3.5 w-3.5' />
-            </button>
+              <Link className='size-3.5' />
+            </Toggle>
           </Tooltip>
         }
         title={hasSelection ? 'Edit link' : 'Insert link'}

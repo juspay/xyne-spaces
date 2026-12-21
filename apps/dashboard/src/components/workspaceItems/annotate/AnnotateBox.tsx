@@ -1,11 +1,11 @@
 import { useState, type ReactElement } from 'react';
 import { MessageSquarePlus, Send, X } from 'lucide-react';
-import { cn } from '../../../utils/classNames';
 import { commentStoreFor, notifyCommentsChanged } from '../itemComments';
 import type { WorkspaceItem } from '../itemDescriptor';
 import { selectionSinkFor } from './selectionSink';
 import type { PickedBlock } from './transport';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 const BOX_WIDTH = 340;
 const PREVIEW_CHARS = 140;
@@ -84,27 +84,25 @@ export function useAnnotation({
   // Icon only: this sits in a tab strip that is already competing for room, and
   // the label is the first thing to cost a tab its title.
   const toggle = (
-    <button
-      type='button'
+    <Toggle
+      pressed={picking}
       onClick={picking ? stop : start}
-      aria-label={picking ? 'Stop picking' : 'Annotate'}
-      aria-pressed={picking}
-      className={cn(
-        'grid size-7 shrink-0 place-items-center self-center rounded-md',
-        picking
-          ? 'bg-primary text-primary-foreground'
-          : 'text-muted-foreground hover:bg-foreground/8 hover:text-foreground',
-      )}
+      size='icon-sm'
+      label='Annotate'
+      track={{
+        category: 'AskAI',
+        name: 'workspace-page-annotate',
+        label: picking ? 'Stop picking' : 'Annotate',
+      }}
+      className='shrink-0 self-center'
       title={
         picking
           ? 'Pick a block — click a paragraph, list or card'
           : 'Annotate: point at part of this page to comment on it or ask about it'
       }
-      data-track-category='AskAI'
-      data-track-name='workspace-page-annotate'
     >
       <MessageSquarePlus className='size-4' aria-hidden='true' />
-    </button>
+    </Toggle>
   );
 
   const box = picked ? (

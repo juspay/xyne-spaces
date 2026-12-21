@@ -16,6 +16,7 @@ import { useRouteContext } from '../../../hooks/useRouteContext';
 import { canvasService } from '../../../services/Canvas/canvasService';
 import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button';
+import { Toggle } from '../../ui/Toggle';
 import { Dialog } from '../../ui/Dialog';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import Input from '../../ui/Input';
@@ -1330,17 +1331,14 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                 Back to current
               </Button>
               {hasVersionDiff && (
-                <Button
-                  variant={showVersionDiff ? 'default' : 'secondary'}
-                  size='sm'
-                  onClick={() => setShowVersionDiff(prev => !prev)}
-                  data-track-category='CANVAS'
-                  data-track-name='TOGGLE_VERSION_DIFF'
-                  aria-pressed={showVersionDiff}
+                <Toggle
+                  pressed={showVersionDiff}
+                  onPressedChange={setShowVersionDiff}
+                  track={{ category: 'CANVAS', name: 'TOGGLE_VERSION_DIFF' }}
                 >
                   <GitCompare size={14} />
                   Diff
-                </Button>
+                </Toggle>
               )}
               {canEdit && !isPreviewSameAsCurrent && (
                 <Button

@@ -11,6 +11,7 @@ import {
 } from './itemComments';
 import type { WorkspaceItem } from './itemDescriptor';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 const MAX_QUOTE_PREVIEW = 120;
 
@@ -129,19 +130,21 @@ export function CommentsPanel({
                 {comment.byAgent ? 'Xyne' : comment.author.name || 'Someone'}
               </span>
               {store.resolve ? (
-                <Button
-                  variant='ghost'
-                  size='iconSm'
-                  type='button'
+                <Toggle
+                  pressed={comment.resolved === true}
                   onClick={() => toggle(comment)}
-                  aria-label={comment.resolved ? 'Reopen' : 'Resolve'}
+                  size='icon-xs'
+                  label='Resolve'
+                  track={{
+                    category: 'Workspace',
+                    name: 'comment-resolve',
+                    label: comment.resolved ? 'Reopen' : 'Resolve',
+                  }}
                   title={comment.resolved ? 'Reopen' : 'Resolve'}
-                  className='ml-auto grid place-items-center size-5'
-                  data-track-category='Workspace'
-                  data-track-name='comment-resolve'
+                  className='ml-auto'
                 >
                   <Check className='size-3.5' />
-                </Button>
+                </Toggle>
               ) : null}
             </div>
 

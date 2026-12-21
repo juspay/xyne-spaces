@@ -30,6 +30,7 @@ import { all, createLowlight } from 'lowlight';
 import { Plus, Loader2, X, Ticket, FileText, Clock } from 'lucide-react';
 import { ArrowUp, AtMark, ChevronBigDown, FontAa, Hashtag, PaperclipSlant } from '@xyne/icons';
 import Tooltip from '../Tooltip/Tooltip';
+import { Toggle } from '../Toggle';
 import { ShortcutHint } from '../ShortcutHint';
 import Avatar from '../Avatar/Avatar';
 import {
@@ -2191,23 +2192,17 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                       delayDuration={1000}
                       skipDelayDuration={1000}
                     >
-                      <button
-                        type='button'
-                        onClick={() => setShowFormatToolbar(prev => !prev)}
-                        data-track-category='CHAT_INPUT'
-                        data-track-name='TOGGLE_FORMAT_TOOLBAR'
-                        className={`p-1.5 rounded transition-all duration-200 ease-in-out ${
-                          showFormatToolbar
-                            ? 'bg-accent text-foreground'
-                            : 'hover:bg-accent text-muted-foreground'
-                        }`}
-                        aria-label='Toggle formatting toolbar'
-                        aria-pressed={showFormatToolbar}
+                      <Toggle
+                        pressed={showFormatToolbar}
+                        onPressedChange={setShowFormatToolbar}
+                        size='icon-sm'
+                        label='Toggle formatting toolbar'
+                        track={{ category: 'CHAT_INPUT', name: 'TOGGLE_FORMAT_TOOLBAR' }}
                         data-testid='toggle-format-toolbar-btn'
                         disabled={disabled || isSending}
                       >
                         <FontAa className='h-4 w-4' />
-                      </button>
+                      </Toggle>
                     </Tooltip>
                   )}
 

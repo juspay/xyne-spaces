@@ -17,6 +17,7 @@ import {
 } from '../CanvasVersionHistory';
 import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button';
+import { Toggle } from '../../ui/Toggle';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -1730,17 +1731,14 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     Back to current
                   </Button>
                   {hasVersionDiff && (
-                    <Button
-                      variant={showVersionDiff ? 'default' : 'secondary'}
-                      size='sm'
-                      onClick={() => setShowVersionDiff(prev => !prev)}
-                      data-track-category='CANVAS'
-                      data-track-name='TOGGLE_VERSION_DIFF'
-                      aria-pressed={showVersionDiff}
+                    <Toggle
+                      pressed={showVersionDiff}
+                      onPressedChange={setShowVersionDiff}
+                      track={{ category: 'CANVAS', name: 'TOGGLE_VERSION_DIFF' }}
                     >
                       <GitCompare size={14} />
                       Diff
-                    </Button>
+                    </Toggle>
                   )}
                   {canEdit && !isPreviewSameAsCurrent && (
                     <Button

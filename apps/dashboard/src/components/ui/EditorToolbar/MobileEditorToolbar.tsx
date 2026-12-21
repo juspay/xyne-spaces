@@ -16,6 +16,7 @@ import {
 import { Highlighter } from 'lucide-react';
 import type { MobileEditorToolbarProps } from './EditorToolbar.types';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 /**
  * MobileEditorToolbar - Mobile-optimized formatting toolbar
@@ -159,11 +160,6 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
     extension => extension.name === 'highlight',
   );
 
-  const buttonClass = (active: boolean): string =>
-    `p-1.5 rounded transition duration-200 ease-in-out shrink-0 ${
-      active ? 'bg-muted text-primary' : 'hover:bg-accent text-muted-foreground'
-    }`;
-
   return (
     <div className='flex items-center gap-1 w-full overflow-hidden'>
       {/* Close Button - Fixed on left */}
@@ -184,60 +180,56 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
       {/* Scrollable toolbar icons */}
       <div className='flex items-center gap-1 overflow-x-auto scrollbar-hide flex-1'>
         {/* Bold */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.bold}
+          size='icon-sm'
+          className='shrink-0'
+          label='Bold'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_BOLD' }}
           onClick={handleBold}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_BOLD'
-          className={buttonClass(isActive.bold)}
-          aria-label='Bold'
-          aria-pressed={isActive.bold}
           onMouseDown={e => e.preventDefault()}
         >
           <Bold className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {/* Italic */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.italic}
+          size='icon-sm'
+          className='shrink-0'
+          label='Italic'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_ITALIC' }}
           onClick={handleItalic}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_ITALIC'
-          className={buttonClass(isActive.italic)}
-          aria-label='Italic'
-          aria-pressed={isActive.italic}
           onMouseDown={e => e.preventDefault()}
         >
           <Italic className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {/* Strikethrough */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.strike}
+          size='icon-sm'
+          className='shrink-0'
+          label='Strikethrough'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_STRIKETHROUGH' }}
           onClick={handleStrikethrough}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_STRIKETHROUGH'
-          className={buttonClass(isActive.strike)}
-          aria-label='Strikethrough'
-          aria-pressed={isActive.strike}
           onMouseDown={e => e.preventDefault()}
         >
           <StrikeThrough className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {supportsHighlight && (
-          <button
-            type='button'
+          <Toggle
+            pressed={isActive.highlight}
+            size='icon-sm'
+            className='shrink-0'
+            label='Highlight'
+            track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_HIGHLIGHT' }}
             onClick={handleHighlight}
-            data-track-category='MOBILE_EDITOR_TOOLBAR'
-            data-track-name='FORMAT_HIGHLIGHT'
-            className={buttonClass(isActive.highlight)}
-            aria-label='Highlight'
-            aria-pressed={isActive.highlight}
             onMouseDown={e => e.preventDefault()}
           >
             <Highlighter className='h-4 w-4' />
-          </button>
+          </Toggle>
         )}
 
         {/* Clear Formatting */}
@@ -256,94 +248,88 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
         </Button>
 
         {/* Inline Code */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.code}
+          size='icon-sm'
+          className='shrink-0'
+          label='Inline code'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_INLINE_CODE' }}
           onClick={handleCode}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_INLINE_CODE'
-          className={buttonClass(isActive.code)}
-          aria-label='Inline code'
-          aria-pressed={isActive.code}
           onMouseDown={e => e.preventDefault()}
         >
           <Code className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {/* Separator */}
         <div className='h-4 w-px bg-border mx-1 shrink-0' aria-hidden='true' />
 
         {/* Code Block */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.codeBlock}
+          size='icon-sm'
+          className='shrink-0'
+          label='Code block'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_CODE_BLOCK' }}
           onClick={handleCodeBlock}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_CODE_BLOCK'
-          className={buttonClass(isActive.codeBlock)}
-          aria-label='Code block'
-          aria-pressed={isActive.codeBlock}
           onMouseDown={e => e.preventDefault()}
         >
           <FileCode className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {/* Link */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.link}
+          size='icon-sm'
+          className='shrink-0'
+          label='Insert link'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'OPEN_LINK_PROMPT' }}
           onClick={handleLink}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='OPEN_LINK_PROMPT'
-          className={buttonClass(isActive.link)}
-          aria-label='Insert link'
-          aria-pressed={isActive.link}
           onMouseDown={e => e.preventDefault()}
         >
           <LinkSlant className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {/* Separator */}
         <div className='h-4 w-px bg-border mx-1 shrink-0' aria-hidden='true' />
 
         {/* Blockquote */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.blockquote}
+          size='icon-sm'
+          className='shrink-0'
+          label='Quote'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_BLOCKQUOTE' }}
           onClick={handleBlockquote}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_BLOCKQUOTE'
-          className={buttonClass(isActive.blockquote)}
-          aria-label='Quote'
-          aria-pressed={isActive.blockquote}
           onMouseDown={e => e.preventDefault()}
         >
           <TextQuote className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {/* Bullet List */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.bulletList}
+          size='icon-sm'
+          className='shrink-0'
+          label='Bullet list'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_BULLET_LIST' }}
           onClick={handleBulletList}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_BULLET_LIST'
-          className={buttonClass(isActive.bulletList)}
-          aria-label='Bullet list'
-          aria-pressed={isActive.bulletList}
           onMouseDown={e => e.preventDefault()}
         >
           <ListDefault className='h-4 w-4' />
-        </button>
+        </Toggle>
 
         {/* Ordered List */}
-        <button
-          type='button'
+        <Toggle
+          pressed={isActive.orderedList}
+          size='icon-sm'
+          className='shrink-0'
+          label='Numbered list'
+          track={{ category: 'MOBILE_EDITOR_TOOLBAR', name: 'FORMAT_NUMBERED_LIST' }}
           onClick={handleOrderedList}
-          data-track-category='MOBILE_EDITOR_TOOLBAR'
-          data-track-name='FORMAT_NUMBERED_LIST'
-          className={buttonClass(isActive.orderedList)}
-          aria-label='Numbered list'
-          aria-pressed={isActive.orderedList}
           onMouseDown={e => e.preventDefault()}
         >
           <ListNumber className='h-4 w-4' />
-        </button>
+        </Toggle>
       </div>
 
       {/* Send button - Always visible on right */}

@@ -19,6 +19,7 @@ import { useCanCreateTicket } from '../../../hooks/usePermissions';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import { ShortcutHint } from '../../ui/ShortcutHint';
 import Button from '../../ui/Button';
+import { Toggle } from '../../ui/Toggle';
 import { useCustomEmojis } from '../../../hooks/useCustomEmojis';
 import { FrequentEmojiRow } from '../FrequentEmojis/FrequentEmojiRow';
 import { InlineQuickReactions } from '../FrequentEmojis/InlineQuickReactions';
@@ -74,6 +75,8 @@ interface ToolbarAction {
   onSelect: (event: React.MouseEvent) => void;
   disabled?: boolean;
   pressed?: boolean;
+  /** An on/off action's one accessible name; `label` (which flips with the state) stays its tooltip and event label. */
+  toggleLabel?: string;
   testId?: string;
   trackName: string;
   trackMetadata: string;
@@ -337,6 +340,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       menuIcon: MESSAGE_BAR_ICONS.bookmark,
       onSelect: onBookmark,
       pressed: isBookmarked,
+      toggleLabel: 'Bookmark',
       testId: isBookmarked ? 'hover-action-remove-bookmark' : 'hover-action-add-bookmark',
       trackName: isBookmarked ? 'REMOVE_BOOKMARK' : 'ADD_BOOKMARK',
       trackMetadata: actionTrackMetadata,
@@ -349,6 +353,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       icon: isPinned ? <UnpinIcon className='w-4 h-4' /> : MESSAGE_BAR_ICONS.pin,
       onSelect: onPinMessage,
       pressed: isPinned,
+      toggleLabel: 'Pin message',
       testId: isPinned ? 'hover-action-unpin-message' : 'hover-action-pin-message',
       trackName: 'TOGGLE_PIN_MESSAGE',
       trackMetadata: JSON.stringify({ isPinned, messageId }),
@@ -437,24 +442,46 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
           }
           side='top'
         >
-          <Button
-            variant='ghost'
-            className={cn('size-7 text-muted-foreground', action.pressed && 'text-foreground')}
-            onClick={event => {
-              action.onSelect(event);
-              if (isDropdownOpen) handleDropdownOpenChange(false);
-            }}
-            disabled={action.disabled ?? false}
-            aria-label={action.label}
-            aria-pressed={action.pressed}
-            data-bar-glyph=''
-            data-testid={action.testId}
-            data-track-category='HOVER_ACTIONS_TOOLBAR'
-            data-track-name={action.trackName}
-            data-track-metadata={action.trackMetadata}
-          >
-            {action.icon}
-          </Button>
+          {action.pressed === undefined ? (
+            <Button
+              variant='ghost'
+              className='size-7 text-muted-foreground'
+              onClick={event => {
+                action.onSelect(event);
+                if (isDropdownOpen) handleDropdownOpenChange(false);
+              }}
+              disabled={action.disabled ?? false}
+              aria-label={action.label}
+              data-bar-glyph=''
+              data-testid={action.testId}
+              data-track-category='HOVER_ACTIONS_TOOLBAR'
+              data-track-name={action.trackName}
+              data-track-metadata={action.trackMetadata}
+            >
+              {action.icon}
+            </Button>
+          ) : (
+            <Toggle
+              pressed={action.pressed}
+              onClick={event => {
+                action.onSelect(event);
+                if (isDropdownOpen) handleDropdownOpenChange(false);
+              }}
+              disabled={action.disabled ?? false}
+              size='icon-sm'
+              label={action.toggleLabel ?? action.label}
+              track={{
+                category: 'HOVER_ACTIONS_TOOLBAR',
+                name: action.trackName,
+                label: action.label,
+                metadata: action.trackMetadata,
+              }}
+              data-bar-glyph=''
+              data-testid={action.testId}
+            >
+              {action.icon}
+            </Toggle>
+          )}
         </Tooltip>
       </span>
     );

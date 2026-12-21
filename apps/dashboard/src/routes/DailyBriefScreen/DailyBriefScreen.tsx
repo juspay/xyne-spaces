@@ -31,6 +31,7 @@ import {
 import { globalClickTracker } from '../../services/Analytics/globalClickTracker';
 import { usePageCoverage, watchShown } from '../../hooks/usePageCoverage';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 const REMARK_PLUGINS = [remarkGfm];
 const IS_DEV = import.meta.env.DEV;
@@ -591,22 +592,17 @@ const DailyBriefScreen = (): ReactElement => {
         <div className='flex items-center gap-1'>
           {progress && <span className='mr-1 text-[13px] text-muted-foreground'>{progress}</span>}
           {IS_DEV && (
-            <button
-              type='button'
-              onClick={() => setShowRaw(prev => !prev)}
-              aria-pressed={showRaw}
+            <Toggle
+              pressed={showRaw}
+              onPressedChange={setShowRaw}
+              variant='outline'
+              size='lg'
               style={APP_NO_DRAG_STYLE}
-              data-track-category='DailyBrief'
-              data-track-name='daily-brief-toggle-raw'
-              className={cn(
-                'mr-1 rounded-[8px] border px-3 py-1.5 text-[13px] transition-colors',
-                showRaw
-                  ? 'border-border bg-accent text-foreground'
-                  : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
+              track={{ category: 'DailyBrief', name: 'daily-brief-toggle-raw' }}
+              className='mr-1'
             >
               {showRaw ? 'Rendered' : 'Raw'}
-            </button>
+            </Toggle>
           )}
           <Button
             variant='outline'

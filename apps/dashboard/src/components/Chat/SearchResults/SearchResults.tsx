@@ -42,6 +42,7 @@ const utcToIst = (utcString?: string): string => {
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { Tooltip } from '../../ui/Tooltip';
+import { Toggle } from '../../ui/Toggle';
 import {
   collapseToCmdk,
   markFullPageReady,
@@ -1542,21 +1543,17 @@ const SearchResults = (): ReactElement => {
                 </SearchFeedbackPopover>
               )}
               {hasResultsRow && (
-                <button
-                  onClick={() => setCompareMode(v => !v)}
+                <Toggle
+                  pressed={compareMode}
+                  onPressedChange={setCompareMode}
+                  variant='outline'
+                  size='sm'
                   title='Compare how results ranked'
-                  data-track-category='SEARCH_RESULTS'
-                  data-track-name='TOGGLE_COMPARE'
-                  className={cn(
-                    'inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md active:scale-[0.96] transition',
-                    compareMode
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-border',
-                  )}
+                  track={{ category: 'SEARCH_RESULTS', name: 'TOGGLE_COMPARE' }}
                 >
                   <GitCompare size={13} />
                   Compare
-                </button>
+                </Toggle>
               )}
             </div>
           </div>

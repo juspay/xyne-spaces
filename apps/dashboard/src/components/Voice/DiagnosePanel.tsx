@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 import { Button } from '../ui/Button';
+import { Toggle } from '../ui/Toggle';
 import {
   formatVoiceDebug,
   useVoiceDebug,
@@ -207,18 +208,14 @@ export function DiagnosePanel({ phase }: { phase: VoicePhase }): ReactElement {
             {option}
           </button>
         ))}
-        <button
-          type='button'
-          onClick={() => setErrorsOnly(on => !on)}
-          data-track-category='XyneAI'
-          data-track-name='VOICE_DEBUG_PROBLEMS_ONLY'
-          className={cn(
-            'rounded px-1.5 py-0.5',
-            errorsOnly ? 'bg-destructive/10 text-destructive' : 'text-muted-foreground',
-          )}
+        <Toggle
+          pressed={errorsOnly}
+          onPressedChange={setErrorsOnly}
+          size='xs'
+          track={{ category: 'XyneAI', name: 'VOICE_DEBUG_PROBLEMS_ONLY' }}
         >
           problems only
-        </button>
+        </Toggle>
       </div>
 
       {turns.length === 0 ? (

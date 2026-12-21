@@ -15,6 +15,7 @@ import {
 } from '../../../shared/primitives/DetailPrimitives';
 import { Pill } from '../../../shared/primitives/Pill';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 const PROMPT_PREVIEW_HEIGHT = 220;
 const DIFF_HEIGHT = 280;
@@ -111,20 +112,15 @@ export function AgentPromptVersions({
       info='Every saved system prompt, newest first'
       trailing={
         open && versions.length >= 2 ? (
-          <button
-            type='button'
-            onClick={() => setComparing(value => !value)}
-            data-track-category='Claw Agents'
-            data-track-name='Agent detail v2: toggle prompt diff'
-            className={cn(
-              'flex h-6 shrink-0 items-center rounded-md px-1.5 text-xs font-medium transition-colors',
-              comparing
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-            )}
+          <Toggle
+            pressed={comparing}
+            onPressedChange={setComparing}
+            size='xs'
+            track={{ category: 'Claw Agents', name: 'Agent detail v2: toggle prompt diff' }}
+            className='shrink-0'
           >
             {comparing ? 'Close compare' : 'Compare'}
-          </button>
+          </Toggle>
         ) : undefined
       }
       trailingAlign='end'

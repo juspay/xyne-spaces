@@ -20,6 +20,7 @@ import type { EditorToolbarProps } from './EditorToolbar.types';
 import { LinkDialog, useLinkDialog } from './LinkDialog';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   editor,
@@ -202,14 +203,8 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
     extension => extension.name === 'highlight',
   );
 
-  const buttonClass = (active: boolean): string =>
-    variant === 'compact'
-      ? `pt-[6px] pr-[8px] pb-[7px] pl-[8px] rounded transition duration-200 ease-in-out ${
-          active ? 'bg-muted text-primary' : 'hover:bg-accent text-muted-foreground'
-        }`
-      : `p-1.5 rounded transition duration-200 ease-in-out ${
-          active ? 'bg-muted text-primary' : 'hover:bg-accent text-muted-foreground'
-        }`;
+  // Compact rows keep the 28 × 32 box their Clear formatting button has; the default row is the 28 square.
+  const compactWidth = variant === 'compact' ? 'w-8' : undefined;
 
   return (
     <>
@@ -223,76 +218,71 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
           }
         >
           <Tooltip content='Bold (⌘B)' delayDuration={1000} skipDelayDuration={1000}>
-            <button
-              type='button'
+            <Toggle
+              pressed={isActive.bold}
+              size='icon-sm'
+              className={compactWidth}
+              label='Bold'
+              track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_BOLD' }}
               onClick={handleBold}
-              data-track-category='EDITOR_TOOLBAR'
-              data-track-name='FORMAT_BOLD'
               onMouseDown={e => e.preventDefault()}
-              className={buttonClass(isActive.bold)}
-              aria-label='Bold'
-              aria-pressed={isActive.bold}
             >
               <Bold className='h-4 w-4' />
-            </button>
+            </Toggle>
           </Tooltip>
 
           <Tooltip content='Italic (⌘I)' delayDuration={1000} skipDelayDuration={1000}>
-            <button
-              type='button'
+            <Toggle
+              pressed={isActive.italic}
+              size='icon-sm'
+              className={compactWidth}
+              label='Italic'
+              track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_ITALIC' }}
               onClick={handleItalic}
-              data-track-category='EDITOR_TOOLBAR'
-              data-track-name='FORMAT_ITALIC'
-              className={buttonClass(isActive.italic)}
-              aria-label='Italic'
-              aria-pressed={isActive.italic}
             >
               <Italic className='h-4 w-4' />
-            </button>
+            </Toggle>
           </Tooltip>
 
           <Tooltip content='Underline (⌘U)' delayDuration={1000} skipDelayDuration={1000}>
-            <button
-              type='button'
+            <Toggle
+              pressed={isActive.underline}
+              size='icon-sm'
+              className={compactWidth}
+              label='Underline'
+              track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_UNDERLINE' }}
               onClick={handleUnderline}
-              data-track-category='EDITOR_TOOLBAR'
-              data-track-name='FORMAT_UNDERLINE'
-              className={buttonClass(isActive.underline)}
-              aria-label='Underline'
-              aria-pressed={isActive.underline}
             >
               <UnderlineIcon className='h-4 w-4' />
-            </button>
+            </Toggle>
           </Tooltip>
 
           <Tooltip content='Strikethrough (⌘⇧X)' delayDuration={1000} skipDelayDuration={1000}>
-            <button
-              type='button'
+            <Toggle
+              pressed={isActive.strike}
+              size='icon-sm'
+              className={compactWidth}
+              label='Strikethrough'
+              track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_STRIKETHROUGH' }}
               onClick={handleStrikethrough}
-              data-track-category='EDITOR_TOOLBAR'
-              data-track-name='FORMAT_STRIKETHROUGH'
-              className={buttonClass(isActive.strike)}
-              aria-label='Strikethrough'
-              aria-pressed={isActive.strike}
             >
               <StrikeThrough className='h-4 w-4' />
-            </button>
+            </Toggle>
           </Tooltip>
 
           {supportsHighlight && (
             <Tooltip content='Highlight (⌘⇧H)' delayDuration={1000} skipDelayDuration={1000}>
-              <button
-                type='button'
+              <Toggle
+                pressed={isActive.highlight}
+                size='icon-sm'
+                className={compactWidth}
+                label='Highlight'
+                track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_HIGHLIGHT' }}
                 onClick={handleHighlight}
-                data-track-category='EDITOR_TOOLBAR'
-                data-track-name='FORMAT_HIGHLIGHT'
                 onMouseDown={e => e.preventDefault()}
-                className={buttonClass(isActive.highlight)}
-                aria-label='Highlight'
-                aria-pressed={isActive.highlight}
               >
                 <Highlighter className='h-4 w-4' />
-              </button>
+              </Toggle>
             </Tooltip>
           )}
 
@@ -315,32 +305,30 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
           {variant === 'default' && (
             <>
               <Tooltip content='Inline Code (⌘E)' delayDuration={1000} skipDelayDuration={1000}>
-                <button
-                  type='button'
+                <Toggle
+                  pressed={isActive.code}
+                  size='icon-sm'
+                  className={compactWidth}
+                  label='Inline code'
+                  track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_INLINE_CODE' }}
                   onClick={handleCode}
-                  data-track-category='EDITOR_TOOLBAR'
-                  data-track-name='FORMAT_INLINE_CODE'
                   onMouseDown={e => e.preventDefault()}
-                  className={buttonClass(isActive.code)}
-                  aria-label='Inline code'
-                  aria-pressed={isActive.code}
                 >
                   <Code className='h-4 w-4' />
-                </button>
+                </Toggle>
               </Tooltip>
 
               <Tooltip content='Code Block (⌘⇧E)' delayDuration={1000} skipDelayDuration={1000}>
-                <button
-                  type='button'
+                <Toggle
+                  pressed={isActive.codeBlock}
+                  size='icon-sm'
+                  className={compactWidth}
+                  label='Code block'
+                  track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_CODE_BLOCK' }}
                   onClick={handleCodeBlock}
-                  data-track-category='EDITOR_TOOLBAR'
-                  data-track-name='FORMAT_CODE_BLOCK'
-                  className={buttonClass(isActive.codeBlock)}
-                  aria-label='Code block'
-                  aria-pressed={isActive.codeBlock}
                 >
                   <FileCode className='h-4 w-4' />
-                </button>
+                </Toggle>
               </Tooltip>
             </>
           )}
@@ -351,17 +339,16 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
             {...linkDialog}
             trigger={
               <Tooltip content='Insert Link (⌘K)' delayDuration={1000} skipDelayDuration={1000}>
-                <button
-                  type='button'
+                <Toggle
+                  pressed={isActive.link}
+                  size='icon-sm'
+                  className={compactWidth}
+                  label='Insert link'
+                  track={{ category: 'EDITOR_TOOLBAR', name: 'OPEN_LINK_DIALOG' }}
                   onClick={linkDialog.openDialog}
-                  data-track-category='EDITOR_TOOLBAR'
-                  data-track-name='OPEN_LINK_DIALOG'
-                  className={buttonClass(isActive.link)}
-                  aria-label='Insert link'
-                  aria-pressed={isActive.link}
                 >
                   <LinkSlant className='h-4 w-4' />
-                </button>
+                </Toggle>
               </Tooltip>
             }
           />
@@ -376,7 +363,9 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                 onChange={handleImageFileChange}
               />
               <Tooltip content='Insert Image' delayDuration={1000} skipDelayDuration={1000}>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => {
                     setImageTab('upload');
@@ -384,11 +373,13 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                   }}
                   data-track-category='EDITOR_TOOLBAR'
                   data-track-name='OPEN_IMAGE_MENU'
-                  className={buttonClass(imageOpen)}
+                  className={variant === 'compact' ? 'h-7 w-8' : 'size-7'}
                   aria-label='Insert image'
+                  aria-haspopup='dialog'
+                  aria-expanded={imageOpen}
                 >
                   <PhotoImageDefault className='h-4 w-4' />
-                </button>
+                </Button>
               </Tooltip>
 
               {imageOpen && (
@@ -471,46 +462,43 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
 
           {variant === 'default' && (
             <Tooltip content='Blockquote (⌘⇧B)' delayDuration={1000} skipDelayDuration={1000}>
-              <button
-                type='button'
+              <Toggle
+                pressed={isActive.blockquote}
+                size='icon-sm'
+                className={compactWidth}
+                label='Quote'
+                track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_BLOCKQUOTE' }}
                 onClick={handleBlockquote}
-                data-track-category='EDITOR_TOOLBAR'
-                data-track-name='FORMAT_BLOCKQUOTE'
-                className={buttonClass(isActive.blockquote)}
-                aria-label='Quote'
-                aria-pressed={isActive.blockquote}
               >
                 <TextQuote className='h-4 w-4' />
-              </button>
+              </Toggle>
             </Tooltip>
           )}
 
           <Tooltip content='Bullet List' delayDuration={1000} skipDelayDuration={1000}>
-            <button
-              type='button'
+            <Toggle
+              pressed={isActive.bulletList}
+              size='icon-sm'
+              className={compactWidth}
+              label='Bullet list'
+              track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_BULLET_LIST' }}
               onClick={handleBulletList}
-              data-track-category='EDITOR_TOOLBAR'
-              data-track-name='FORMAT_BULLET_LIST'
-              className={buttonClass(isActive.bulletList)}
-              aria-label='Bullet list'
-              aria-pressed={isActive.bulletList}
             >
               <ListDefault className='h-4 w-4' />
-            </button>
+            </Toggle>
           </Tooltip>
 
           <Tooltip content='Numbered List' delayDuration={1000} skipDelayDuration={1000}>
-            <button
-              type='button'
+            <Toggle
+              pressed={isActive.orderedList}
+              size='icon-sm'
+              className={compactWidth}
+              label='Numbered list'
+              track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_NUMBERED_LIST' }}
               onClick={handleOrderedList}
-              data-track-category='EDITOR_TOOLBAR'
-              data-track-name='FORMAT_NUMBERED_LIST'
-              className={buttonClass(isActive.orderedList)}
-              aria-label='Numbered list'
-              aria-pressed={isActive.orderedList}
             >
               <ListNumber className='h-4 w-4' />
-            </button>
+            </Toggle>
           </Tooltip>
 
           {rightSlot && (
@@ -522,33 +510,31 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
 
           {variant === 'compact' && hasTaskListExtension && (
             <Tooltip content='Task List' delayDuration={1000} skipDelayDuration={1000}>
-              <button
-                type='button'
+              <Toggle
+                pressed={isActive.taskList}
+                size='icon-sm'
+                className={compactWidth}
+                label='Task list'
+                track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_TASK_LIST' }}
                 onClick={handleTaskList}
-                data-track-category='EDITOR_TOOLBAR'
-                data-track-name='FORMAT_TASK_LIST'
-                className={buttonClass(isActive.taskList)}
-                aria-label='Task list'
-                aria-pressed={isActive.taskList}
               >
                 <CheckTickSquare className='h-4 w-4' />
-              </button>
+              </Toggle>
             </Tooltip>
           )}
 
           {variant === 'compact' && (
             <Tooltip content='Blockquote (⌘⇧B)' delayDuration={1000} skipDelayDuration={1000}>
-              <button
-                type='button'
+              <Toggle
+                pressed={isActive.blockquote}
+                size='icon-sm'
+                className={compactWidth}
+                label='Quote'
+                track={{ category: 'EDITOR_TOOLBAR', name: 'FORMAT_BLOCKQUOTE' }}
                 onClick={handleBlockquote}
-                data-track-category='EDITOR_TOOLBAR'
-                data-track-name='FORMAT_BLOCKQUOTE'
-                className={buttonClass(isActive.blockquote)}
-                aria-label='Quote'
-                aria-pressed={isActive.blockquote}
               >
                 <TextQuote className='h-4 w-4' />
-              </button>
+              </Toggle>
             </Tooltip>
           )}
         </div>

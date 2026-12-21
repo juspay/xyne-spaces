@@ -114,6 +114,8 @@ import { isElectronApp } from '../../../utils/electronApp';
 import type { RelatedItem } from '../../../types/search';
 import { Kbd } from '@xyne/ui/components/kbd';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
+import { cn } from '@/utils/classNames';
 
 const RelatedContextDialog = lazyComponent(async () => ({
   default: (await import('./RelatedContextDialog')).RelatedContextDialog,
@@ -1411,25 +1413,26 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
           delayDuration={1000}
           skipDelayDuration={1000}
         >
-          <button
-            type='button'
+          <Toggle
+            pressed={titleDraft.open}
             onMouseDown={event => event.preventDefault()}
             onClick={toggleTitle}
+            size='sm'
+            label='Discussion title'
+            track={{
+              category: 'CHAT_INPUT',
+              name: titleOffered ? 'ACCEPT_DISCUSSION_TITLE_OFFER' : 'TOGGLE_DISCUSSION_TITLE',
+              label: titleDraft.open ? 'Remove title' : 'Add title',
+            }}
             data-offered={titleOffered}
-            data-track-category='CHAT_INPUT'
-            data-track-name={
-              titleOffered ? 'ACCEPT_DISCUSSION_TITLE_OFFER' : 'TOGGLE_DISCUSSION_TITLE'
-            }
-            aria-label={titleDraft.open ? 'Remove title' : 'Add title'}
             aria-keyshortcuts={ariaKeyShortcuts('composer.discussionTitle')}
-            aria-pressed={titleDraft.open}
-            className={`xyne-title-offer flex items-center rounded p-1.5 transition-[background-color,color,box-shadow] duration-200 ease-in-out ${
-              titleOffered
-                ? 'bg-[#fff6ee] text-[#b34700] shadow-[0_0_0_1px_rgba(255,137,4,0.38),0_2px_12px_rgba(255,79,0,0.14)]'
-                : titleDraft.open
-                  ? 'bg-accent text-foreground'
-                  : 'text-muted-foreground hover:bg-accent'
-            }`}
+            className={cn(
+              // Rests as the 28 square; widens to show "Add title" while the title is offered.
+              'xyne-title-offer gap-0 px-1.5',
+              // The amber "offered" highlight stays a call-site look (ruling Q4).
+              titleOffered &&
+                'bg-[#fff6ee] text-[#b34700] shadow-[0_0_0_1px_rgba(255,137,4,0.38),0_2px_12px_rgba(255,79,0,0.14)] hover:bg-[#fff6ee] hover:text-[#b34700]',
+            )}
           >
             <Heading className='h-4 w-4 shrink-0' />
             <span
@@ -1443,7 +1446,7 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                 </span>
               </span>
             </span>
-          </button>
+          </Toggle>
         </Tooltip>
       ) : null;
 
