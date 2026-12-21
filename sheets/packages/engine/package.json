@@ -7,5 +7,5 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "dependencies": { "@xyne-sheets/core": "*" }
+  "dependencies": { "@xyne-sheets/core": "0.1.0" }
 }

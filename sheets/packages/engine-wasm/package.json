@@ -17,6 +17,6 @@
     "bench": "vite-node test/bench.mjs"
   },
   "dependencies": {
-    "@xyne-sheets/core": "*"
+    "@xyne-sheets/core": "0.1.0"
   }
 }
