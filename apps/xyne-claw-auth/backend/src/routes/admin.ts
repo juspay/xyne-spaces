@@ -247,15 +247,6 @@ router.get("/ratings/stats", requireAgentAdmin, asyncHandler(async (req: Request
   ok(res, stats);
 }));
 
-router.get("/ratings/recent-downs", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
-  const scope = getAdminOrgScope(req, "/admin/ratings/recent-downs");
-  const cutoff = cutoffFromDays(req.query["days"] ?? "30");
-  const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
-  const rows = await agentRunRepository.recentDownRuns(cutoff, limit, scope.orgId);
-  const orgNames = scope.allOrgs ? await getOrgNameMap(rows.map((r) => r.orgId)) : new Map();
-  ok(res, rows.map((r) => (scope.allOrgs ? withOrgLabel(r, orgNames) : r)));
-}));
-
 // ── Usage aggregation (per-agent token + run counts) ─────────────────
 
 router.get("/usage/stats", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {

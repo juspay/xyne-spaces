@@ -4704,17 +4704,6 @@ export interface AgentRatingStat {
   negativeRate: number;
 }
 
-export interface RecentDownRun {
-  sessionId: string;
-  agentSlug: string;
-  userId: string;
-  userEmail: string | null;
-  task: string;
-  ratingComment: string | null;
-  ratedAt: string;
-  conversationId: string | null;
-}
-
 export async function listAgentRatingStats(userId: string, days: number | "all" = 30): Promise<AgentRatingStat[]> {
   const data = await request<{ success: boolean; data: AgentRatingStat[] }>(
     `${AUTH_API_URL}/api/v1/admin/ratings/stats?days=${days}`,
@@ -4723,13 +4712,6 @@ export async function listAgentRatingStats(userId: string, days: number | "all" 
   return data.data;
 }
 
-export async function listRecentDownRuns(userId: string, days: number | "all" = 30, limit = 50): Promise<RecentDownRun[]> {
-  const data = await request<{ success: boolean; data: RecentDownRun[] }>(
-    `${AUTH_API_URL}/api/v1/admin/ratings/recent-downs?days=${days}&limit=${limit}`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data;
-}
 
 export async function listRuns(userId: string, opts?: { status?: string; limit?: number; conversationId?: string; agentSlug?: string; allUsers?: boolean }): Promise<AgentRun[]> {
   const qs = new URLSearchParams();
