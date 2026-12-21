@@ -24,6 +24,8 @@ const SEALED_DELTA = "ENC:s1";
 /** Where a reference marker starts in stored text: `⟦ref:r_…⟧`. */
 const MARKER_START = "⟦ref:";
 const MARKER = /⟦ref:(r_[0-9a-f]{24})⟧/g;
+/** A string that is one marker of a private reference: its id's first hex character is 8 to f (src/plane/refs.rs is_private). */
+const PRIVATE_MARKER = /^⟦ref:(r_[89a-f][0-9a-f]{23})⟧$/;
 /** HKDF info, and the start of the AAD, for a run key locked to this browser (src/plane/transit.rs STREAM_INFO). */
 const STREAM_INFO = "claw-stream/v1";
 /** The same for history opened for this browser (src/plane/transit.rs OPEN_INFO). */
@@ -91,6 +93,14 @@ function browserKey(): Promise<BrowserKey | null> {
 
 const publicKey = (key: BrowserKey) => `${key.id}.${b64url(key.point)}`;
 
+/**
+ * The reference id of `marker` when the whole string is one marker of a private reference
+ * (`⟦ref:r_…⟧`, nothing before or after it); none for any other text.
+ */
+export function privateRefOf(marker: string): string | undefined {
+  return PRIVATE_MARKER.exec(marker)?.[1];
+}
+
 /** The header that asks for a transit run; empty when this browser can't decrypt. */
 export async function transitHeaders(): Promise<Record<string, string>> {
   const key = await browserKey();
@@ -146,11 +156,23 @@ export class TransitReader {
     return dec.decode(await aesOpen(aes, `${runId}|${partId}|${kind}|${at}`, unb64url(body)));
   }
 
-  /** `value` with its markers opened (conversation `convId`); a marker that can't be opened stays. */
-  async openMarkers<T>(convId: string, value: T): Promise<T> {
-    const ids = [...new Set([...JSON.stringify(value ?? null).matchAll(MARKER)].map((m) => m[1]!))];
-    const key = ids.length > 0 ? await browserKey() : null;
-    if (!key) return value;
+  /**
+   * The text of the references `ids` (ids, not markers) of conversation `conversationId`, by id;
+   * one that can't be opened is left out. Empty when this browser has no transit key.
+   *
+   * A reader opens for one agent (its `baseUrl`), and a call for one conversation. The ids go
+   * `OPEN_BATCH` (500) to a request, one request after another, each with its own single-use
+   * device signature naming this conversation and exactly the ids it asks for: a failed request
+   * (no approved device, a refusal) rejects the call.
+   */
+  async openRefs(conversationId: string, ids: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(ids)];
+    const key = unique.length > 0 ? await browserKey() : null;
+    return key ? this.openWith(key, conversationId, unique) : new Map();
+  }
+
+  /** `ids` opened for `key`, a batch at a time. */
+  private async openWith(key: BrowserKey, convId: string, ids: readonly string[]): Promise<Map<string, string>> {
     const texts = new Map<string, string>();
     for (let i = 0; i < ids.length; i += OPEN_BATCH) {
       const refs = ids.slice(i, i + OPEN_BATCH);
@@ -167,6 +189,15 @@ export class TransitReader {
         texts.set(id, dec.decode(await aesOpen(aes, `${OPEN_INFO}|${id}`, unb64url(sealed))));
       }
     }
+    return texts;
+  }
+
+  /** `value` with its markers opened (conversation `convId`); a marker that can't be opened stays. */
+  async openMarkers<T>(convId: string, value: T): Promise<T> {
+    const ids = [...new Set([...JSON.stringify(value ?? null).matchAll(MARKER)].map((m) => m[1]!))];
+    const key = ids.length > 0 ? await browserKey() : null;
+    if (!key) return value;
+    const texts = await this.openWith(key, convId, ids);
     const fill = (v: unknown): unknown => {
       if (typeof v === "string") return v.includes(MARKER_START) ? v.replace(MARKER, (m, id: string) => texts.get(id) ?? m) : v;
       if (Array.isArray(v)) return v.map(fill);

@@ -181,8 +181,12 @@ export {
   LOCAL_SANDBOX_COMMANDS,
   LOCAL_SANDBOX_COMMAND_RE,
   parseLocalSandboxCommand,
+  MAX_TASK_COMMAND_NAME,
+  isTurnControlCommand,
+  leadingTaskCommand,
+  taskHint,
 } from "./task-command-names.js";
-export type { TaskCommandName, LocalSandboxCommandName } from "./task-command-names.js";
+export type { TaskCommandName, LocalSandboxCommandName, TaskHint } from "./task-command-names.js";
 export {
   BRAND_SUMMARY_FILENAME,
   BRAND_DESIGN_MD_FILENAME,

@@ -15,7 +15,8 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, messageRunSignature, runSignature, runSignatureHeaders, sha256Hex } = await import("./device");
+const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, messageRunSignature, runSignature, runSignatureHeaders, runStartSignature, sealedRunSignature, sealedRunSignatureHeaders, sha256Hex } =
+  await import("./device");
 
 let publicKey: CryptoKey;
 beforeAll(async () => {
@@ -89,6 +90,49 @@ describe("runSignature", () => {
 
   it("matches a known digest for a known task", async () => {
     expect(await sha256Hex("hello")).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+  });
+});
+
+// The data plane checks claim `sealedTask` == lowercase hex SHA-256 of the box's decoded bytes,
+// and `intakeKey` == its intake public key as text (plane/devices.rs check_run_start).
+describe("sealedRunSignature", () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(61));
+  const box = Buffer.from(bytes).toString("base64url");
+  const boxHash = async () => Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+
+  it("names the SHA-256 of the box's bytes and the intake key, and no task", async () => {
+    const payload = await opened(await sealedRunSignature("chat-1", "helper", box, "intake-public-key"));
+    expect(payload).toMatchObject({ op: "run", conversation: "chat-1", agent: "helper", sealedTask: await boxHash(), intakeKey: "intake-public-key", v: 1 });
+    expect(payload["sealedTask"]).not.toBe(await sha256Hex(box));
+    expect(payload).not.toHaveProperty("task");
+    expect(payload).not.toHaveProperty("title");
+    expect(payload).not.toHaveProperty("transitKey");
+  });
+
+  it("carries the transit key and what was attached, as a task's signature does", async () => {
+    const payload = await opened(await sealedRunSignature("chat-1", "helper", box, "intake-public-key", "key.abc", [{ type: "channel", id: "ch-1", threadId: "th-1" }]));
+    expect(payload).toMatchObject({ transitKey: "key.abc", attached: await sha256Hex("channel\tch-1\tth-1") });
+  });
+
+  it("puts the signature in x-claw-device-signature", async () => {
+    const headers = await sealedRunSignatureHeaders("chat-2", "helper", box, "intake-public-key", undefined, undefined, true);
+    expect(Object.keys(headers)).toEqual(["x-claw-device-signature"]);
+    const payload = await opened(headers["x-claw-device-signature"]!);
+    expect(payload).toMatchObject({ conversation: "chat-2", sealedTask: await boxHash(), intakeKey: "intake-public-key", title: true });
+    expect(payload).not.toHaveProperty("task");
+  });
+});
+
+// The data plane starts a run that asks for a chat title only when the claim is the boolean `true`.
+describe("a run's title claim", () => {
+  it("is true when a title is asked for, and absent otherwise", async () => {
+    expect((await opened(await runSignature("chat-1", "helper", "hi", undefined, undefined, true)))["title"]).toBe(true);
+    expect((await opened(await runSignatureHeaders("chat-1", "helper", "hi", undefined, undefined, true).then((h) => h["x-claw-device-signature"]!)))["title"]).toBe(true);
+    expect((await opened(await runStartSignature({ conversation: "chat-1", agent: "helper", sealedTask: "AAAA", intakeKey: "k", title: true })))["title"]).toBe(true);
+    for (const title of [undefined, false]) {
+      expect(await opened(await runSignature("chat-1", "helper", "hi", undefined, undefined, title))).not.toHaveProperty("title");
+      expect(await opened(await runStartSignature({ conversation: "chat-1", agent: "helper", sealedTask: "AAAA", intakeKey: "k", title }))).not.toHaveProperty("title");
+    }
   });
 });
 

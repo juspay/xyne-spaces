@@ -1,6 +1,6 @@
 /**
- * One-shot encryption to a P-256 public key: what transit (data plane → this browser) and the
- * typed-key intake (this browser → data plane) both use. The data plane's half is
+ * One-shot encryption to a P-256 public key: what transit (data plane → this browser), the
+ * typed-key intake and a chat turn's task (this browser → data plane) all use. The data plane's half is
  * src/plane/sealed_box.rs in claw-encryption; the two must agree byte for byte (test vectors in
  * device.test.ts and sealed_box.rs).
  *
@@ -8,8 +8,8 @@
  *   key        HKDF-SHA256(shared secret, salt = ephemeral point ‖ recipient point, info) → AES-256-GCM
  *   box        iv ‖ ciphertext ‖ tag, with the caller's AAD
  *
- * `info` names the use (`claw-stream/v1`, `claw-open/v1`, `claw-credential/v1`), so a box made
- * for one can never be opened as another.
+ * `info` names the use (`claw-stream/v1`, `claw-open/v1`, `claw-credential/v1`, `claw-task/v1`),
+ * so a box made for one can never be opened as another.
  */
 import { enc, type Bytes } from "./util";
 

@@ -49,6 +49,17 @@ describe("taskCommandName", () => {
     expect(taskCommandName("please /design")).toBeUndefined();
     expect(taskCommandName("/")).toBeUndefined();
   });
+
+  // The browser's hint for a task it sealed (xyne-claw-shared taskHint) names the same command,
+  // up to the 32 name characters the data plane's task facts give.
+  it("agrees with taskHint on a task's command", async () => {
+    const { taskHint } = await import("xyne-claw-shared");
+    const name32 = "a".repeat(32);
+    const tasks = ["  /Design a landing page", "/record-skill", "/spec\nwith details", "/explainers please", "please /design", "/", "", "  ", "/9lives", "/_x", "/a_b-c\tgo", "/design.md", "@Agent /compact", "\u00A0/Spec x", `/${name32} go`, `/${name32}`];
+    for (const task of tasks) expect(taskHint(task).command, JSON.stringify(task)).toBe(taskCommandName(task));
+    expect(taskCommandName(`/${name32}a go`)).toBe(`/${name32}a`);
+    expect(taskHint(`/${name32}a go`).command).toBeUndefined();
+  });
 });
 
 type Call = { path: string; headers: Record<string, string>; body: Record<string, unknown> };
