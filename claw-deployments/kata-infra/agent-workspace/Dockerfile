@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1.4
-FROM node:22.23.4-slim
+FROM node:22.24.0-slim
 
 ARG user=nixuser
 ARG group=xyne
 ARG NIX_VERSION=2.18.9
-ARG CODE_SERVER_VERSION=4.96.4
+ARG CODE_SERVER_VERSION=4.151.0
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -12,6 +12,7 @@ USER root
 WORKDIR /
 
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
