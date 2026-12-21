@@ -1957,10 +1957,7 @@ export const mutators = defineMutators({
       z.object({
         channelId: z.string(),
         name: z.string().min(2).max(80),
-        messageId: z.string(),
-        conversationId: z.string(),
         timestamp: z.number(),
-        conversationParticipantId: z.string(),
       }),
       async ({
         tx,
@@ -12035,29 +12032,15 @@ export const mutators = defineMutators({
         name: z.string(),
         content: z.string(),
         timestamp: z.number(),
-        isDefault: z.boolean().optional(),
       }),
-      async ({ tx, ctx, args: { id, name, content, timestamp, isDefault } }) => {
-        if (isDefault) {
-          const allSignatures = await tx.run(zql.email_signatures.where('userId', ctx.userID));
-          for (const sig of allSignatures) {
-            if (sig.isDefault) {
-              await tx.mutate.email_signatures.update({
-                id: sig.id,
-                isDefault: false,
-                updatedAt: timestamp,
-              });
-            }
-          }
-        }
-
+      async ({ tx, ctx, args: { id, name, content, timestamp } }) => {
         await tx.mutate.email_signatures.insert({
           workspaceId: ctx.workspaceId,
           id,
           userId: ctx.userID,
           name,
           content,
-          isDefault: isDefault ?? false,
+          isDefault: false,
           createdAt: timestamp,
           updatedAt: timestamp,
         });
@@ -12197,7 +12180,6 @@ export const mutators = defineMutators({
         workspaceId: z.string(),
         workspaceOrgId: z.string(),
         memberId: z.string(),
-        creatorEmail: z.string(),
         timestamp: z.number(),
       }),
       async ({
@@ -12210,10 +12192,12 @@ export const mutators = defineMutators({
           workspaceId,
           workspaceOrgId,
           memberId,
-          creatorEmail,
           timestamp,
         },
       }) => {
+        // The creator's email, as the server takes it (from the caller's user row).
+        const creator = await tx.run(zql.users.where('id', ctx.userID).one());
+
         // Insert organization
         await tx.mutate.organizations.insert({
           orgId,
@@ -12239,7 +12223,7 @@ export const mutators = defineMutators({
         await tx.mutate.org_members.insert({
           memberId,
           orgId,
-          email: creatorEmail,
+          email: creator?.email ?? '',
           role: OrgRole.OWNER,
           joinedAt: timestamp,
           userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
