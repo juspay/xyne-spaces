@@ -46,6 +46,8 @@ import { useChat } from "../hooks/useChat";
 import type { MessageBranchInfo } from "../hooks/useChat";
 import { useAgents } from "../hooks/useAgents";
 import { useConversationMeta } from "../hooks/useConversationMeta";
+import { useConversationTitles } from "../../hooks/useListMarkers";
+import { ENCRYPTED_MESSAGE, MESSAGE_NOT_SENT, userMessageState } from "../../lib/listMarkers";
 import {
   deleteChatConversation,
   listChatConversations,
@@ -1715,7 +1717,11 @@ function MessageThread({
   const isStreaming = lastMsg?.status === "streaming";
   // Last assistant on the visible path — the only one with a "Regenerate"
   // button. Older assistants are reachable via the branch pager instead.
-  const lastAssistantId = [...messages].reverse().find((msg) => msg.role === "assistant")?.id;
+  const lastAssistant = [...messages].reverse().find((msg) => msg.role === "assistant");
+  const lastAssistantId = lastAssistant?.id;
+  // Regenerating sends the question again, so it needs the question's text.
+  const lastQuestion = lastAssistant?.parentId ? messages.find((msg) => msg.id === lastAssistant.parentId && msg.role === "user") : undefined;
+  const canRegenerate = !lastQuestion || userMessageState(lastQuestion) === "text";
 
   // Each turn renders as the agent it was sent to. Rows from before per-message
   // identity (or an agent the user can no longer see) fall back to the slug, and
@@ -1754,6 +1760,9 @@ function MessageThread({
         if (isUser) {
           const isEditing = editingUserId === msg.id;
           const recipient = msg.agentSlug ? agentFor(msg) : null;
+          // A message with no text (its run never started) or one this browser couldn't open
+          // says so, and can't be edited.
+          const userState = userMessageState(msg);
           return (
             <Fragment key={msg.id}>
             <div data-id="user-message" className="flex flex-row-reverse items-end gap-2">
@@ -1808,8 +1817,11 @@ function MessageThread({
                     </div>
                   </div>
                 ) : (
-                  <div className="whitespace-pre-wrap rounded-[14px] rounded-tr-[4px] bg-xyne-brand px-4 py-2.5 text-[14px] leading-relaxed text-xyne-fg-inverse">
-                    {stripMalformedCitations(msg.content)}
+                  <div
+                    data-id={userState === "text" ? undefined : `user-message-${userState}`}
+                    className={`whitespace-pre-wrap rounded-[14px] rounded-tr-[4px] bg-xyne-brand px-4 py-2.5 text-[14px] leading-relaxed text-xyne-fg-inverse${userState === "text" ? "" : " italic opacity-80"}`}
+                  >
+                    {userState === "not-sent" ? MESSAGE_NOT_SENT : userState === "sealed" ? ENCRYPTED_MESSAGE : stripMalformedCitations(msg.content)}
                   </div>
                 )}
                 {msg.attachments && msg.attachments.length > 0 && (
@@ -1828,7 +1840,7 @@ function MessageThread({
                     {/* Edit affordance — visible only on the latest user, and
                         only when nothing's streaming. Older edits would re-root
                         the tree, so we don't expose them. */}
-                    {msg.id === latestUserMessageId && !sending && !isEditing && (
+                    {msg.id === latestUserMessageId && !sending && !isEditing && userState === "text" && (
                       <button
                         type="button"
                         className="ml-1 inline-flex h-5 w-5 items-center justify-center rounded border border-xyne-border-subtle text-xyne-fg-muted transition-colors hover:border-xyne-border-strong hover:text-xyne-fg-primary"
@@ -1969,9 +1981,9 @@ function MessageThread({
                     <button
                       type="button"
                       className="inline-flex h-5 w-5 items-center justify-center rounded border border-xyne-border-subtle text-xyne-fg-muted transition-colors hover:border-xyne-border-strong hover:text-xyne-fg-primary disabled:opacity-50"
-                      title="Regenerate response"
+                      title={canRegenerate ? "Regenerate response" : "The question can't be read in this browser, so it can't be sent again"}
                       onClick={() => onRegenerate(msg.id)}
-                      disabled={sending}
+                      disabled={sending || !canRegenerate}
                     >
                       <ArrowsClockwiseIcon size={12} />
                     </button>
@@ -5126,7 +5138,9 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     if (urlAgent && urlAgent !== ctxAgentSlug) setCtxAgentSlug(urlAgent);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlAgent]);
-  const [conversations, setConversations]     = useState<ConversationWithAgent[]>([]);
+  // The rows as loaded; `conversations` is the same list with marker titles opened for display.
+  const [loadedConversations, setConversations] = useState<ConversationWithAgent[]>([]);
+  const conversations = useConversationTitles(loadedConversations);
   /** Next page of the sidebar list (50 rows a page); null once all are loaded. */
   const [conversationsCursor, setConversationsCursor] = useState<string | null>(null);
   const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
@@ -5139,8 +5153,8 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   // The view a list answer belongs to; one landing after a switch is dropped.
   const conversationViewRef = useRef(activeAgentSlug);
   conversationViewRef.current = activeAgentSlug;
-  const conversationsRef = useRef(conversations);
-  conversationsRef.current = conversations;
+  const conversationsRef = useRef(loadedConversations);
+  conversationsRef.current = loadedConversations;
   /** Refresh the sidebar list for the current view (one agent's chats, or
    *  every agent's) by re-reading its first page — where new activity lands —
    *  and keeping any older pages already scrolled in. */

@@ -57,6 +57,7 @@ import {
   type MetricsScopeParams,
 } from "../../hooks/useDeepMetrics";
 import { RunRow } from "../runs/RunRow";
+import { useRunTasks } from "../../../hooks/useListMarkers";
 import { Skeleton } from "../ui/Skeleton";
 import { Switch } from "../ui/Switch";
 
@@ -2750,6 +2751,10 @@ export function SessionsList({
       />
     ) : null;
 
+  // This page's rows as RunRow shows them; a task stored as a marker is opened in this browser
+  // (the viewer's own runs).
+  const runItems = useRunTasks(useMemo(() => (data?.rows ?? []).map(toRunListItem), [data]));
+
   if (state.error && !(errorStatus === 400 && pager.page > 1)) {
     return <PanelError error={state.error} onRetry={state.refetch} />;
   }
@@ -2790,12 +2795,12 @@ export function SessionsList({
       {coverageNote}
       {header(rows.length)}
       <ul className={cn("flex flex-col gap-2 transition-opacity duration-150", switching && "opacity-60")} aria-busy={switching || undefined}>
-        {rows.map((row) => {
+        {rows.map((row, i) => {
           const href = sessionHref(row);
           return (
             <li key={row.id}>
               <RunRow
-                run={toRunListItem(row)}
+                run={runItems[i] ?? toRunListItem(row)}
                 showOwner={owner}
                 agentLabel={row.agentSlug}
                 href={href ?? undefined}

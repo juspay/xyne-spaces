@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../../hooks/useAuth";
 import { useAdminStatus } from "./useAdminStatus";
+import { useRunTasks } from "../../hooks/useListMarkers";
 import { isCurrentUser } from "../../lib/identity";
 import type {
   AgentLight,
@@ -141,7 +142,9 @@ export function useHomeData(): HomeData {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [servers, setServers] = useState<McpServer[]>([]);
   const [runs, setRuns] = useState<AgentRunLight[]>([]);
-  const [recentRuns, setRecentRuns] = useState<AgentRun[]>([]);
+  // The rows as loaded; `recentRuns` is the same list with marker tasks opened for display.
+  const [loadedRecentRuns, setRecentRuns] = useState<AgentRun[]>([]);
+  const recentRuns = useRunTasks(loadedRecentRuns);
   const [dashboard1d, setDashboard1d] = useState<UserDashboardData | null>(null);
   const [dashboard30d, setDashboard30d] = useState<UserDashboardData | null>(null);
   const [workflows, setWorkflows] = useState<ChainWorkflow[]>([]);

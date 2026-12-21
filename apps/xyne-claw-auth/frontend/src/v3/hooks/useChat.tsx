@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { cancelChatRun, sendChatMessage } from "../../lib/api";
 import { resolveEffectiveParents } from "../../lib/branching";
 import { replyOutcome, sendFailureText } from "../../lib/chatFailure";
+import { userMessageState } from "../../lib/listMarkers";
 import type { AttachedContextRef, ChatMsg, DebugEventRecord, PendingAction, PlanTodo, StreamCallbacks, ToolInvocation } from "../../lib/api";
 
 /** Optional extras a single send() call can ride with. */
@@ -413,6 +414,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ? projectBranchMessages(currentSession.messages, currentSession.branchSelection).messages
         : [];
       const parentAssistantMessageId = findVisibleParentAssistantId(visible);
+      // An empty thread: this turn is the conversation's first, whether or not it has an id yet.
+      const firstTurn = !currentSession || currentSession.messages.length === 0;
 
       const userMsg: ChatMsg = {
         id: crypto.randomUUID(),
@@ -587,6 +590,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ...(opts?.researchContext ? { researchContext: opts.researchContext } : {}),
             ...(opts?.speed ? { speed: opts.speed } : {}),
             ...(opts?.thinkingLevel ? { thinkingLevel: opts.thinkingLevel } : {}),
+            ...(firstTurn ? { firstTurn: true } : {}),
           },
         );
 
@@ -711,6 +715,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ? current.messages.find((msg) => msg.id === parentUserMessageId && msg.role === "user")
         : undefined;
       if (!assistantToRegenerate || !parentUserMessageId || !userMsg) return;
+      // The question is sent again as text: one with none, or one this browser couldn't open, can't be.
+      if (userMessageState(userMsg) !== "text") return;
       // A chat can switch agents mid-conversation: "regenerate" re-runs THIS
       // turn, so it goes to the agent that answered it, not the one now picked.
       const agentSlug = assistantToRegenerate.agentSlug ?? userMsg.agentSlug ?? requestedAgentSlug;
@@ -894,6 +900,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       // Only the latest visible user can be edited; older edits would require
       // re-rooting the tree, which is intentionally out of scope.
       if (!latestUser || latestUser.id !== userMessageId || !originalUser) return;
+      if (userMessageState(originalUser) !== "text") return;
       // Editing re-asks that turn, so it goes to the agent it was sent to.
       const agentSlug = originalUser.agentSlug ?? requestedAgentSlug;
 

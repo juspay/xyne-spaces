@@ -35,3 +35,15 @@ export function replyOutcome(reply: ChatReply, current: string): { content: stri
     status: "error",
   };
 }
+
+/** Why a sealed turn didn't start (claw-auth's `errorCode` on the failed reply), in words. */
+const START_FAILURES: Record<string, string> = {
+  "task-seal-refused": "This message couldn't be sent: its encryption wasn't accepted. Reload the page and send it again.",
+  "intake-key-changed": "This message couldn't be sent: the encryption key changed while sending. Send it again.",
+  "plain-task-required": "This message couldn't be sent to a run on your own device. Send it again.",
+};
+
+/** The message for a turn that failed to start with `errorCode`; none for a code that has its own text from the server. */
+export function startFailureText(errorCode: string): string | undefined {
+  return START_FAILURES[errorCode];
+}

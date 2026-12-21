@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { closeLostRuns, getAgentRunDetail, type AgentRunDetail, type RunSource } from "../../../lib/api";
 import { RUN_TEXT_HIDDEN } from "../../../lib/types";
+import { useRunTask } from "../../../hooks/useListMarkers";
 import { ToolInvocationList } from "../../../components/ToolInvocationList";
 import { Dialog } from "../ui/Dialog";
 import { useSnackbar } from "../ui/Snackbar";
@@ -108,6 +109,8 @@ export function RunDetailDialog({
   }, [running, load]);
 
   const run = detail?.run;
+  // A task stored as a marker is opened in this browser (the viewer's own run).
+  const shownRun = useRunTask(run);
   const invocations = run?.toolInvocations ?? [];
   const elapsed = run
     ? (run.completedAt ? new Date(run.completedAt).getTime() : Date.now()) - new Date(run.startedAt).getTime()
@@ -205,7 +208,7 @@ export function RunDetailDialog({
               {run.parentSessionId && <Field label="Called by run" value={run.parentSessionId} mono />}
             </div>
 
-            <Block title="Task">{run.task ?? RUN_TEXT_HIDDEN}</Block>
+            <Block title="Task">{shownRun?.task ?? RUN_TEXT_HIDDEN}</Block>
 
             <div className="flex flex-col gap-1.5">
               <span className="text-[13px] font-semibold text-xyne-fg-primary">Tool calls ({invocations.length})</span>

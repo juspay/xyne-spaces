@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
+import { useRunTasks } from "../../../hooks/useListMarkers";
 import { closeLostRuns, getAgentRunHealth, type AgentRunHealth, type InflightState, type RunSource } from "../../../lib/api";
 import { RUN_TEXT_HIDDEN } from "../../../lib/types";
 import { useSnackbar } from "../ui/Snackbar";
@@ -231,8 +232,10 @@ export function MonitorSection({ slug }: { slug: string }) {
     })
     .filter((m) => m.tabRuns > 0);
 
-  const recent = (data?.recentRuns ?? []).filter((r) => inTab(r.source)).slice(0, 20);
-  const listed = inflight.filter((r) => r.state === activeState).slice(0, 50);
+  // These rows name no conversation, so a task stored as a marker reads "Encrypted task" here;
+  // the run's own dialog opens it.
+  const recent = useRunTasks(useMemo(() => (data?.recentRuns ?? []).filter((r) => inTab(r.source)).slice(0, 20), [data, inTab]));
+  const listed = useRunTasks(useMemo(() => inflight.filter((r) => r.state === activeState).slice(0, 50), [inflight, activeState]));
 
   const closeLost = async () => {
     if (lostInTab.length === 0) return;

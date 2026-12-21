@@ -6,10 +6,13 @@ import {
   credentialSignature,
   deviceClient,
   HttpError,
+  sealTask,
   sealTypedKey,
+  sealedRunSignatureHeaders,
   shareSignature,
   type AgentGrant,
   type CredentialIntake,
+  type TaskIntake,
   runSignatureHeaders,
   spacesVouch,
   toolSignature,
@@ -20,6 +23,9 @@ import {
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, GatewayServiceRow, GatewayServiceRequest, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
+import { startFailureText } from "./chatFailure";
+import { hasMarker } from "./listMarkers";
+import { taskHint } from "../../../../../packages/xyne-claw-shared/src/task-command-names";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
 const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
@@ -3452,6 +3458,8 @@ export interface ChatReply {
   parentId?: string | null;
   pendingActions?: PendingAction[];
   attachments?: ChatAttachmentMeta[];
+  /** Why a failed turn failed, when claw-auth names it (`approval-required`, `task-seal-refused`, …). */
+  errorCode?: string;
 }
 
 // Models the agent's shared LiteLLM credential can access, for the in-chat model
@@ -3550,16 +3558,72 @@ const StreamDelta = z.object({ delta: z.string(), partId: z.string().optional() 
 /** A chat stream's `done` reply, its answer; a run without transit has no citation tokens. */
 const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
 
+/** Whose run a task is sealed for and the key it is sealed to, as claw-auth's task-intake endpoint answers. */
+const TaskIntakeReply = z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string(), user: z.string(), agent: z.string().optional() });
+/** How long an agent's task intake is kept before it is asked for again. */
+const TASK_INTAKE_MS = 60_000;
+const taskIntakes = new Map<string, { at: number; intake: Promise<TaskIntake | null> }>();
+
+/**
+ * The task intake of agent `slug`, kept for `TASK_INTAKE_MS`; none when the endpoint answers
+ * anything but 200 (the task then goes as plain text). A request that didn't get an answer isn't kept.
+ */
+function taskIntake(slug: string, userId: string): Promise<TaskIntake | null> {
+  const kept = taskIntakes.get(slug);
+  if (kept && Date.now() - kept.at < TASK_INTAKE_MS) return kept.intake;
+  const intake = (async (): Promise<TaskIntake | null> => {
+    try {
+      const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/task-intake`, { credentials: "include", headers: { "x-user-id": userId } });
+      if (res.status !== 200) return null;
+      const json: unknown = await res.json();
+      const body = typeof json === "object" && json !== null && "data" in json ? (json as { data: unknown }).data : json;
+      return TaskIntakeReply.safeParse(body).data ?? null;
+    } catch {
+      taskIntakes.delete(slug);
+      return null;
+    }
+  })();
+  taskIntakes.set(slug, { at: Date.now(), intake });
+  return intake;
+}
+
+/** A turn's task as it goes to claw-auth: the signature header, and the body's task fields. */
+type RunApproval = {
+  headers: Record<string, string>;
+  task: { message: string } | { sealedTask: { keyId: string; epk: string; sealed: string }; taskHint?: ReturnType<typeof taskHint>; title?: true };
+};
+
 /**
  * The user's approval for a run (lib/device.ts): this browser's device signs the conversation,
- * the agent (`agent`: the chat's slug), the message exactly as sent (claw-auth starts the run with it unchanged) and the key the reply
- * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
- * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
- * message isn't sent.
+ * the agent (`agent`: the chat's slug), the task and the key the reply is encrypted to. The first
+ * time, and every 7 days, that asks for the user's passkey (sending is the user action WebAuthn
+ * needs). Required: rejects when this browser can't be approved, and the message isn't sent.
+ *
+ * The task goes sealed when the agent has a task intake and the message isn't blank: sealed to
+ * the intake key for this conversation, with the box and the intake key named in the signature
+ * and `taskHint` beside it; `title` then also asks for a title. Otherwise (and always with
+ * `plain`) the message goes as typed, signed exactly as sent. An intake key that doesn't seal
+ * rejects, as an unapproved browser does.
  */
-async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[]): Promise<Record<string, string>> {
+async function runApproval(
+  userId: string,
+  conversationId: string,
+  agent: string,
+  message: string,
+  transitKey: string | undefined,
+  attached: AttachedContextRef[] | undefined,
+  opts: { plain?: boolean; title?: boolean } = {},
+): Promise<RunApproval> {
   await devices.ensure({ name: userId });
-  return runSignatureHeaders(conversationId, agent, message, transitKey, attached);
+  const intake = opts.plain || !message.trim() ? null : await taskIntake(agent, userId);
+  // A key that doesn't seal fails the send: it never turns into a plain one.
+  const box = intake ? await sealTask(intake, conversationId, message) : null;
+  if (!intake || !box) return { headers: await runSignatureHeaders(conversationId, agent, message, transitKey, attached), task: { message } };
+  const hint = taskHint(message);
+  return {
+    headers: await sealedRunSignatureHeaders(conversationId, agent, box.sealed, intake.publicKey, transitKey, attached, opts.title === true),
+    task: { sealedTask: box, ...(Object.keys(hint).length > 0 ? { taskHint: hint } : {}), ...(opts.title ? { title: true as const } : {}) },
+  };
 }
 
 export type { DeviceList } from "./device";
@@ -3726,6 +3790,9 @@ export async function sendChatMessage(
     /** Per-turn thinking level (composer model menu). Overrides the agent's
      *  modelSettings.thinkingLevel for this run only. */
     thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high";
+    /** The caller's thread for this conversation is empty: with a conversation id of the
+     *  caller's own making, this is still the conversation's first turn. */
+    firstTurn?: boolean;
   },
 ): Promise<{ conversationId: string; reply: ChatReply }> {
   // Backward-compat: allow passing a single onProgress function (old signature).
@@ -3750,132 +3817,160 @@ export async function sendChatMessage(
   // without transit comes back as before.
   const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, { "x-user-id": userId });
   const transitHeader = await transitHeaders();
-  // A new chat names its conversation here, so the device can sign the run for it.
+  // A new chat names its conversation here, so the device can sign the run for it; a sealed
+  // task is sealed for the same id.
   const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
-  const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "x-user-id": userId,
-      ...transitHeader,
-      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext)),
-    },
-    body: JSON.stringify({
-      message,
-      conversationId: chatId,
-      userId,
-      ...(attachmentIds?.length ? { attachmentIds } : {}),
-      ...(attachedContext?.length ? { attachedContext } : {}),
-      ...(isRegenerate ? { isRegenerate: true } : {}),
-      ...(isEditUserMessage ? { isEditUserMessage: true } : {}),
-      ...(parentUserMessageId ? { parentUserMessageId } : {}),
-      ...(parentAssistantMessageId ? { parentAssistantMessageId } : {}),
-      ...(editedUserMessageId ? { editedUserMessageId } : {}),
-      ...(requestOptions?.disableTools ? { disableTools: true } : {}),
-      ...(requestOptions?.additionalInstructions?.trim()
-        ? { additionalInstructions: requestOptions.additionalInstructions.trim() }
-        : {}),
-      ...(requestOptions?.studioMode ? { studioMode: requestOptions.studioMode } : {}),
-      ...(requestOptions?.designArtifactAttachmentId
-        ? { designArtifactAttachmentId: requestOptions.designArtifactAttachmentId }
-        : {}),
-      ...(requestOptions?.designSelection ? { designSelection: requestOptions.designSelection } : {}),
-      ...(requestOptions?.providerOverride ? { providerOverride: requestOptions.providerOverride } : {}),
-      ...(requestOptions?.researchContext ? { researchContext: requestOptions.researchContext } : {}),
-      ...(requestOptions?.speed ? { speed: requestOptions.speed } : {}),
-      ...(requestOptions?.thinkingLevel ? { thinkingLevel: requestOptions.thinkingLevel } : {}),
-    }),
-    ...(requestSignal ? { signal: requestSignal } : {}),
-  });
+  // A conversation's first turn asks for its title (only a sealed turn carries the request).
+  const title = (conversationId === undefined || requestOptions?.firstTurn === true) && !isRegenerate && !isEditUserMessage;
 
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  /**
+   * One request and its stream. `resendOf` sends the turn again as a regenerate of that user
+   * message (no second user row is made); `plain` sends the task as typed.
+   */
+  const attempt = async (turn: { plain?: boolean; resendOf?: string } = {}): Promise<{ conversationId: string; reply: ChatReply; sealed: boolean }> => {
+    const resend = turn.resendOf !== undefined;
+    const sentAttached = resend ? undefined : attachedContext;
+    const approval = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], sentAttached, { plain: turn.plain === true, title });
+    const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "x-user-id": userId,
+        ...transitHeader,
+        ...approval.headers,
+      },
+      body: JSON.stringify({
+        ...approval.task,
+        conversationId: chatId,
+        userId,
+        ...(!resend && attachmentIds?.length ? { attachmentIds } : {}),
+        ...(sentAttached?.length ? { attachedContext: sentAttached } : {}),
+        ...(isRegenerate || resend ? { isRegenerate: true } : {}),
+        ...(isEditUserMessage && !resend ? { isEditUserMessage: true } : {}),
+        ...(resend ? { parentUserMessageId: turn.resendOf } : parentUserMessageId ? { parentUserMessageId } : {}),
+        ...(parentAssistantMessageId && (!resend || isRegenerate) ? { parentAssistantMessageId } : {}),
+        ...(editedUserMessageId && !resend ? { editedUserMessageId } : {}),
+        ...(requestOptions?.disableTools ? { disableTools: true } : {}),
+        ...(requestOptions?.additionalInstructions?.trim()
+          ? { additionalInstructions: requestOptions.additionalInstructions.trim() }
+          : {}),
+        ...(requestOptions?.studioMode ? { studioMode: requestOptions.studioMode } : {}),
+        ...(requestOptions?.designArtifactAttachmentId
+          ? { designArtifactAttachmentId: requestOptions.designArtifactAttachmentId }
+          : {}),
+        ...(requestOptions?.designSelection ? { designSelection: requestOptions.designSelection } : {}),
+        ...(requestOptions?.providerOverride ? { providerOverride: requestOptions.providerOverride } : {}),
+        ...(requestOptions?.researchContext ? { researchContext: requestOptions.researchContext } : {}),
+        ...(requestOptions?.speed ? { speed: requestOptions.speed } : {}),
+        ...(requestOptions?.thinkingLevel ? { thinkingLevel: requestOptions.thinkingLevel } : {}),
+      }),
+      ...(requestSignal ? { signal: requestSignal } : {}),
+    });
 
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("No response body");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let convId = chatId;
-  let reply: ChatReply | null = null;
-  let currentEvent = "";
-  let dataLines: string[] = [];
-  // This turn's tool cards, opened: the citation check reads their results.
-  const openedInvocations: ToolInvocation[] = [];
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("No response body");
 
-  async function processEvent() {
-    if (!currentEvent || dataLines.length === 0) { currentEvent = ""; dataLines = []; return; }
-    const dataStr = dataLines.join("\n");
-    dataLines = [];
-    try {
-      const data = JSON.parse(dataStr);
-      if (currentEvent === "meta" && data.conversationId) {
-        convId = data.conversationId;
-        if (cb.onConversationId) cb.onConversationId(String(data.conversationId));
-      } else if (currentEvent === "run" && data.sessionId && cb.onRunMeta) {
-        cb.onRunMeta({ sessionId: String(data.sessionId) });
-      } else if (currentEvent === "progress" && data.toolLabel && cb.onProgress) {
-        cb.onProgress(data.toolLabel);
-      } else if (currentEvent === "tool" && data.toolInvocation && cb.onInvocation) {
-        const inv = await transit.openMarkers(convId, data.toolInvocation as ToolInvocation);
-        openedInvocations.push(inv);
-        cb.onInvocation(inv);
-      } else if (currentEvent === "reasoning" && cb.onReasoningDelta) {
-        const d = StreamDelta.safeParse(data).data;
-        if (d) cb.onReasoningDelta(await transit.text(d.delta, d.partId, "reasoning"));
-      } else if (currentEvent === "text" && cb.onTextDelta) {
-        const d = StreamDelta.safeParse(data).data;
-        if (d) cb.onTextDelta(await transit.text(d.delta, d.partId, "text"));
-      } else if (currentEvent === "attachment" && data.attachment && cb.onAttachment) {
-        cb.onAttachment(data.attachment as StreamedAttachment);
-      } else if (currentEvent === "plan" && Array.isArray(data.todos) && cb.onPlan) {
-        cb.onPlan(data.todos as PlanTodo[]);
-      } else if (currentEvent === "debug" && data.debugEvent && cb.onDebugEvent) {
-        cb.onDebugEvent(data.debugEvent as DebugEventRecord);
-      } else if (currentEvent === "debug_artifacts_ready" && cb.onDebugArtifactsReady) {
-        cb.onDebugArtifactsReady({
-          ...(data.sessionId ? { sessionId: String(data.sessionId) } : {}),
-          ...(data.conversationId ? { conversationId: String(data.conversationId) } : {}),
-        });
-      } else if (currentEvent === "done") {
-        const opened = await transit.openMarkers(convId, data as ChatReply);
-        const answer = DoneAnswer.safeParse(opened).data;
-        reply = answer ? { ...opened, content: checkCitations(answer.content, openedInvocations, answer.citationTokens) } : opened;
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let convId = chatId;
+    let reply: ChatReply | null = null;
+    let currentEvent = "";
+    let dataLines: string[] = [];
+    // This turn's tool cards, opened: the citation check reads their results.
+    const openedInvocations: ToolInvocation[] = [];
+
+    async function processEvent() {
+      if (!currentEvent || dataLines.length === 0) { currentEvent = ""; dataLines = []; return; }
+      const dataStr = dataLines.join("\n");
+      dataLines = [];
+      try {
+        const data = JSON.parse(dataStr);
+        if (currentEvent === "meta" && data.conversationId) {
+          convId = data.conversationId;
+          if (cb.onConversationId) cb.onConversationId(String(data.conversationId));
+        } else if (currentEvent === "run" && data.sessionId && cb.onRunMeta) {
+          cb.onRunMeta({ sessionId: String(data.sessionId) });
+        } else if (currentEvent === "progress" && data.toolLabel && cb.onProgress) {
+          cb.onProgress(data.toolLabel);
+        } else if (currentEvent === "tool" && data.toolInvocation && cb.onInvocation) {
+          const inv = await transit.openMarkers(convId, data.toolInvocation as ToolInvocation);
+          openedInvocations.push(inv);
+          cb.onInvocation(inv);
+        } else if (currentEvent === "reasoning" && cb.onReasoningDelta) {
+          const d = StreamDelta.safeParse(data).data;
+          if (d) cb.onReasoningDelta(await transit.text(d.delta, d.partId, "reasoning"));
+        } else if (currentEvent === "text" && cb.onTextDelta) {
+          const d = StreamDelta.safeParse(data).data;
+          if (d) cb.onTextDelta(await transit.text(d.delta, d.partId, "text"));
+        } else if (currentEvent === "attachment" && data.attachment && cb.onAttachment) {
+          cb.onAttachment(data.attachment as StreamedAttachment);
+        } else if (currentEvent === "plan" && Array.isArray(data.todos) && cb.onPlan) {
+          cb.onPlan(data.todos as PlanTodo[]);
+        } else if (currentEvent === "debug" && data.debugEvent && cb.onDebugEvent) {
+          cb.onDebugEvent(data.debugEvent as DebugEventRecord);
+        } else if (currentEvent === "debug_artifacts_ready" && cb.onDebugArtifactsReady) {
+          cb.onDebugArtifactsReady({
+            ...(data.sessionId ? { sessionId: String(data.sessionId) } : {}),
+            ...(data.conversationId ? { conversationId: String(data.conversationId) } : {}),
+          });
+        } else if (currentEvent === "done") {
+          const opened = await transit.openMarkers(convId, data as ChatReply);
+          const answer = DoneAnswer.safeParse(opened).data;
+          reply = answer ? { ...opened, content: checkCitations(answer.content, openedInvocations, answer.citationTokens) } : opened;
+        }
+      } catch (err) {
+        if (currentEvent !== "" && String(err).includes("transit")) console.warn(`[transit] ${currentEvent}: ${String(err)}`);
       }
-    } catch (err) {
-      if (currentEvent !== "" && String(err).includes("transit")) console.warn(`[transit] ${currentEvent}: ${String(err)}`);
+      currentEvent = "";
     }
-    currentEvent = "";
-  }
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
 
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
 
-    for (const line of lines) {
-      if (line === "") {
-        // Blank line = end of SSE event (awaited: a decrypted delta keeps its place)
-        await processEvent();
-      } else if (line.startsWith("event: ")) {
-        currentEvent = line.slice(7).trim();
-      } else if (line.startsWith("data: ")) {
-        dataLines.push(line.slice(6));
-      } else if (dataLines.length > 0) {
-        // Continuation of data (multi-line JSON)
-        dataLines.push(line);
+      for (const line of lines) {
+        if (line === "") {
+          // Blank line = end of SSE event (awaited: a decrypted delta keeps its place)
+          await processEvent();
+        } else if (line.startsWith("event: ")) {
+          currentEvent = line.slice(7).trim();
+        } else if (line.startsWith("data: ")) {
+          dataLines.push(line.slice(6));
+        } else if (dataLines.length > 0) {
+          // Continuation of data (multi-line JSON)
+          dataLines.push(line);
+        }
       }
     }
+    // Process any remaining event
+    await processEvent();
+
+    if (!reply) throw new Error("No reply received");
+
+    return { conversationId: convId, reply: reply as ChatReply, sealed: "sealedTask" in approval.task };
+  };
+
+  let sent = await attempt();
+  // A sealed turn the server could not start as sent is sent once more, as a regenerate of the
+  // user message it made: sealed to the current intake key, or as typed when the run needs that.
+  const code = sent.sealed ? sent.reply.errorCode : undefined;
+  const madeUserMessageId = sent.reply.userMessageId;
+  const resendOf = madeUserMessageId ?? parentUserMessageId;
+  if (resendOf && (code === "intake-key-changed" || code === "plain-task-required")) {
+    if (code === "intake-key-changed") taskIntakes.delete(slug);
+    sent = await attempt({ resendOf, plain: code === "plain-task-required" });
+    // The caller still learns the id of the user message the first request made.
+    if (madeUserMessageId && !sent.reply.userMessageId) sent = { ...sent, reply: { ...sent.reply, userMessageId: madeUserMessageId } };
   }
-  // Process any remaining event
-  await processEvent();
-
-  if (!reply) throw new Error("No reply received");
-
-  return { conversationId: convId, reply };
+  const failure = sent.reply.errorCode ? startFailureText(sent.reply.errorCode) : undefined;
+  return { conversationId: sent.conversationId, reply: failure ? { ...sent.reply, content: failure } : sent.reply };
 }
 
 export async function cancelChatRun(
@@ -3907,7 +4002,8 @@ export async function cancelChatRun(
  * Fetch the input needed to regenerate the latest assistant response on a
  * conversation: the user message it was responding to and that message's id.
  * The caller posts a follow-up to /chat with isRegenerate=true to spawn a
- * sibling assistant under the same user parent.
+ * sibling assistant under the same user parent. A message stored as a marker
+ * is opened for this browser; one that can't be opened comes back as the marker.
  */
 export async function regenerateChatMessage(
   slug: string,
@@ -3930,8 +4026,12 @@ export async function regenerateChatMessage(
   if (!res.ok || !json.success) {
     throw new Error(json.error ?? `Regenerate failed: HTTP ${res.status}`);
   }
+  const stored = json.data?.replayMessage ?? "";
+  const replayMessage = hasMarker(stored)
+    ? await new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, { "x-user-id": userId }).openMarkers(conversationId, stored)
+    : stored;
   return {
-    replayMessage: json.data?.replayMessage ?? "",
+    replayMessage,
     parentUserMessageId: json.data?.parentUserMessageId ?? "",
   };
 }
@@ -4245,6 +4345,7 @@ export interface ConversationSummary {
   /** Unique per row (a Spaces thread is listed once per agent). */
   rowId: string;
   conversationId: string;
+  /** Plain text, or one reference marker (`⟦ref:…⟧`) the list opens in the browser (hooks/useListMarkers.ts). */
   title: string;
   messageCount: number;
   lastMessageAt: string;
@@ -4252,6 +4353,10 @@ export interface ConversationSummary {
   agentSlug: string;
   /** Every agent that answered, in first-use order. */
   agentSlugs: string[];
+  /** The agent the title belongs to: its chat endpoint opens a marker title. */
+  titleAgentSlug?: string | null;
+  /** Sent with a marker title: the first user message (plain or a marker), shown until the title is written. */
+  titleFallback?: string | null;
 }
 
 export interface ConversationPage {
@@ -4603,8 +4708,12 @@ export interface AgentRun {
   triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "delegation";
   status: "running" | "completed" | "failed" | "cancelled";
   currentToolLabel: string | null;
-  /** Null (with `result`) for anyone but the run's own person: run text is theirs. */
+  /** Null (with `result`) for anyone but the run's own person: run text is theirs.
+   *  A chat turn's task can be a reference marker (`⟦ref:…⟧`): lists open it in the
+   *  browser (hooks/useListMarkers.ts useRunTasks). */
   task: string | null;
+  /** Set in the browser by `useRunTasks`: `task` is a stand-in, not the run's text. */
+  taskSealed?: boolean;
   conversationId: string | null;
   scheduledJobId: string | null;
   channelId: string | null;
@@ -4775,8 +4884,11 @@ export interface AgentRunListItem {
   triggerSource: AgentRun["triggerSource"];
   status: AgentRun["status"];
   /** Capped at 2000 chars server-side — long enough that the UI-only task
-   *  search isn't lying about what it matched. */
+   *  search isn't lying about what it matched. A chat turn's task can be a
+   *  reference marker, opened in the browser by `useRunTasks`. */
   task: string;
+  /** Set in the browser by `useRunTasks`: `task` is a stand-in, not the run's text. */
+  taskSealed?: boolean;
   conversationId: string | null;
   channelId: string | null;
   startedAt: string;

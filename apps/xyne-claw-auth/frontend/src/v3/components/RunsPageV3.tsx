@@ -26,6 +26,7 @@ import { Skeleton } from "./ui/Skeleton";
 import { Tooltip } from "./ui/Tooltip";
 import { useSnackbar } from "./ui/Snackbar";
 import { RunRow } from "./runs/RunRow";
+import { useRunTasks } from "../../hooks/useListMarkers";
 import { RunDateRangeFilter } from "./runs/RunDateRangeFilter";
 import { RunListFooter } from "./runs/RunListFooter";
 import { looksLikeSessionId, runOwnerLabel, rangeToIso, type RunRangePreset } from "../lib/runFormat";
@@ -214,16 +215,19 @@ export function RunsPageV3({ userId }: { userId: string }) {
   //   * free text   → UI-only by design, so it can only see this page. The
   //                   banner under the filter bar says so rather than letting a
   //                   match count imply the whole history was searched.
+  // This page's rows with their tasks ready to show: a task stored as a marker is opened in this
+  // browser (the viewer's own runs), so the free-text search below reads the opened text.
+  const rows = useRunTasks(page.rows);
   const visibleRuns = useMemo(() => {
-    if (idSearch) return page.rows;
+    if (idSearch) return rows;
     const q = query.trim().toLowerCase();
-    if (!q) return page.rows;
-    return page.rows.filter((run) => {
+    if (!q) return rows;
+    return rows.filter((run) => {
       if (run.sessionId.toLowerCase().includes(q)) return true;
-      if (run.task.toLowerCase().includes(q)) return true;
+      if (!run.taskSealed && run.task.toLowerCase().includes(q)) return true;
       return allUsers ? runOwnerLabel(run).toLowerCase().includes(q) : false;
     });
-  }, [page.rows, query, allUsers, idSearch]);
+  }, [rows, query, allUsers, idSearch]);
 
   const agentSelectOptions = useMemo(
     () => [

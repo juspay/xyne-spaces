@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { RUN_TEXT_HIDDEN } from "../lib/types";
 import { useNavigate } from "react-router-dom";
+import { useRunTasks } from "../hooks/useListMarkers";
+import { ENCRYPTED_MESSAGE, MESSAGE_NOT_SENT, userMessageState } from "../lib/listMarkers";
 import { listRuns, pollChatMessages, rateRun, exportSessionUrl, type AgentRun, type ChatMsg } from "../lib/api";
 
 // In dev, VITE_XYNE_BACKEND_URL may be empty; in prod the dashboard is served off the same origin as this app.
@@ -145,7 +147,9 @@ function formatDurationMs(ms: number): string {
 }
 
 export function ActivityTab({ userId }: Props) {
-  const [runs, setRuns] = useState<AgentRun[]>([]);
+  // The rows as loaded; `runs` is the same list with marker tasks opened for display and search.
+  const [loadedRuns, setRuns] = useState<AgentRun[]>([]);
+  const runs = useRunTasks(loadedRuns);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<AgentRun | null>(null);
@@ -219,7 +223,8 @@ export function ActivityTab({ userId }: Props) {
       if (filters.source && s.triggerSource !== filters.source) return false;
       if (filters.status && s.latest.status !== filters.status) return false;
       if (q) {
-        const hay = (s.latest.task + " " + s.first.task + " " + (s.latest.result ?? "") + " " + s.agentSlug).toLowerCase();
+        const text = (r: AgentRun) => (r.taskSealed ? "" : r.task);
+        const hay = (text(s.latest) + " " + text(s.first) + " " + (s.latest.result ?? "") + " " + s.agentSlug).toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -813,13 +818,15 @@ function SessionDetailDrawer({ session, userId, onClose, onSelectRun, onRated }:
           ) : (
             messages.map((m, i) => {
               const run = runMetaByIdx.get(i);
+              // A user message with no text (its run never started) or one this browser couldn't open says so.
+              const userState = m.role === "user" ? userMessageState(m) : "text";
               return (
                 <MessageBubble
                   key={m.id}
                   message={{
                     id: m.id,
                     role: m.role as "user" | "assistant",
-                    content: m.content,
+                    content: userState === "not-sent" ? MESSAGE_NOT_SENT : userState === "sealed" ? ENCRYPTED_MESSAGE : m.content,
                     status: m.status as "completed" | "failed" | undefined,
                     ...(run && m.role === "assistant"
                       ? { footer: <RunMetaFooter run={run} onOpenDetail={() => onSelectRun(run)} userId={userId} onRated={onRated} /> }

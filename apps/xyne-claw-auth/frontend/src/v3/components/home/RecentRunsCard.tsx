@@ -390,7 +390,7 @@ export function RecentRunsCard({
     return sessions.filter(
       (s) =>
         s.agentName.toLowerCase().includes(q) ||
-        (s.latest.task ?? "").toLowerCase().includes(q) ||
+        (!s.latest.taskSealed && (s.latest.task ?? "").toLowerCase().includes(q)) ||
         s.runs.some((r) => (r.result ?? "").toLowerCase().includes(q)),
     );
   }, [query, sessions]);

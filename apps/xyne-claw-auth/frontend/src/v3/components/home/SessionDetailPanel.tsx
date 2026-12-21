@@ -20,6 +20,7 @@ import {
 // full detail can open the Control Center for the same session.
 import type { AgentRunLight as AgentRun } from "../../../lib/api";
 import { exportSessionUrl } from "../../../lib/api";
+import { useRunTasks } from "../../../hooks/useListMarkers";
 import { formatTimeAgo } from "./homeUtils";
 
 const SPACES_APP_URL =
@@ -77,7 +78,9 @@ export function SessionDetailPanel({ session, onClose }: SessionDetailPanelProps
 
   const color = colorForAgent(session.agentSlug);
   const status = session.latest.status;
-  const turns = session.runs
+  // A task stored as a marker is opened in this browser (the viewer's own runs).
+  const shownRuns = useRunTasks(session.runs);
+  const turns = shownRuns
     .slice()
     .sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
 

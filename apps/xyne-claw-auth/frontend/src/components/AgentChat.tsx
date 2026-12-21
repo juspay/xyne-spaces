@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactElement } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useConversationTitles } from "../hooks/useListMarkers";
+import { ENCRYPTED_MESSAGE, hasMarker, MESSAGE_NOT_SENT, userMessageState } from "../lib/listMarkers";
 import { Bug, ChevronLeft, Send, Square, Loader2, Plus, MessageSquare, ImagePlus, X, AtSign, Hash, Ticket, FileText, Phone, RefreshCw, GitBranch } from "lucide-react";
 import {
   sendChatMessage,
@@ -122,7 +124,9 @@ export function AgentChat({ userId }: Props) {
   const providerMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  // The rows as loaded; `conversations` is the same list with marker titles opened for display.
+  const [loadedConversations, setConversations] = useState<ConversationSummary[]>([]);
+  const conversations = useConversationTitles(loadedConversations);
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Auto-resize textarea to fit content, capped at ~8 lines. Re-runs every
@@ -621,7 +625,8 @@ export function AgentChat({ userId }: Props) {
     const replayMessage = parentUserMessageId
       ? messages.find((m) => m.id === parentUserMessageId && m.role === "user")?.content
       : undefined;
-    if (!assistantToRegenerate || !parentUserMessageId || !replayMessage) return;
+    // The question is sent again as text: one this browser couldn't open can't be.
+    if (!assistantToRegenerate || !parentUserMessageId || !replayMessage || hasMarker(replayMessage)) return;
 
     setWaiting(true);
     setProgress(null);
@@ -733,6 +738,7 @@ export function AgentChat({ userId }: Props) {
     const latestUser = activePath.find((m) => m.id === userMessageId && m.role === "user");
     const originalUser = messages.find((m) => m.id === userMessageId && m.role === "user");
     if (!latestUser || latestUser.id !== latestUserMsgId || !originalUser || originalUser.content.trim() === nextText) return;
+    if (userMessageState(originalUser) !== "text") return;
 
     setWaiting(true);
     setProgress(null);
@@ -1021,9 +1027,11 @@ export function AgentChat({ userId }: Props) {
       onDebugArtifactsReady: () => {
         setDebugArtifactsReadyVersion((version) => version + 1);
       },
-    }, attachmentIds.length > 0 ? attachmentIds : undefined, contextToSend.length > 0 ? contextToSend : undefined, undefined, undefined, parentAssistantMessageId, controller.signal, undefined, undefined, repositoryContext ? {
-      researchContext: { type: "repository", id: repositoryContext.id, name: repositoryContext.title },
-    } : undefined).then(async (res) => {
+    }, attachmentIds.length > 0 ? attachmentIds : undefined, contextToSend.length > 0 ? contextToSend : undefined, undefined, undefined, parentAssistantMessageId, controller.signal, undefined, undefined, {
+      ...(repositoryContext ? { researchContext: { type: "repository" as const, id: repositoryContext.id, name: repositoryContext.title } } : {}),
+      // An empty thread: this turn is the conversation's first.
+      ...(messages.length === 0 ? { firstTurn: true } : {}),
+    }).then(async (res) => {
       setConvId(res.conversationId);
       setProgress(null);
       refreshConversations();
@@ -1125,7 +1133,7 @@ export function AgentChat({ userId }: Props) {
         { id: `err-${Date.now()}`, conversationId: convId ?? "", role: "assistant", content: "Failed to get response", status: "failed", createdAt: new Date().toISOString() },
       ]);
     });
-  }, [input, pendingFiles, selectedContext, slug, userId, convId, waiting, latestAssistantMsgId, refreshConversations, refreshRuns, isAbortError]);
+  }, [input, pendingFiles, selectedContext, slug, userId, convId, waiting, latestAssistantMsgId, messages.length, refreshConversations, refreshRuns, isAbortError]);
 
   const selectedContextKeys = useMemo(
     () => new Set(selectedContext.map((item) => `${item.type}:${item.id}`)),
@@ -1376,8 +1384,13 @@ export function AgentChat({ userId }: Props) {
                 //   - position on the active path (only the latest visible user
                 //     gets edit; only the latest assistant gets regenerate)
                 //   - sibling presence in the underlying tree (drives the pager)
-                const showRegenerate = !waiting && !streamingMsgId && m.role === "assistant" && m.id === latestAssistantMsgId && m.status === "completed";
-                const showEditUser = !waiting && !streamingMsgId && m.role === "user" && m.id === latestUserMsgId;
+                // A user message with no text (its run never started) or one this browser couldn't
+                // open says so; it can't be edited, and its answer can't be regenerated.
+                const userState = m.role === "user" ? userMessageState(m) : "text";
+                const question = m.role === "assistant" && m.parentId ? messages.find((u) => u.id === m.parentId && u.role === "user") : undefined;
+                const showRegenerate = !waiting && !streamingMsgId && m.role === "assistant" && m.id === latestAssistantMsgId && m.status === "completed"
+                  && (!question || userMessageState(question) === "text");
+                const showEditUser = !waiting && !streamingMsgId && m.role === "user" && m.id === latestUserMsgId && userState === "text";
                 const isEditingUser = editingUserId === m.id;
                 const parentId = effectiveParentById.get(m.id) ?? "root";
                 const siblings = childrenByParent.get(parentId) ?? [];
@@ -1389,7 +1402,7 @@ export function AgentChat({ userId }: Props) {
                       message={{
                         id: m.id,
                         role: m.role as "user" | "assistant",
-                        content: m.content,
+                        content: userState === "not-sent" ? MESSAGE_NOT_SENT : userState === "sealed" ? ENCRYPTED_MESSAGE : m.content,
                         status: m.status as "completed" | "failed" | "running" | "cancelled" | undefined,
                         ...(m.contextItems?.length ? { contextItems: m.contextItems } : {}),
                         ...(imageUrls?.length ? { images: imageUrls } : {}),

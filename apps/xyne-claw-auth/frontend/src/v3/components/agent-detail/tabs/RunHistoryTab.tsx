@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode } fro
 import { useNavigate } from "react-router-dom";
 import { ClockIcon } from "@phosphor-icons/react";
 import { listRunsPaged } from "../../../../lib/api";
+import { useRunTasks } from "../../../../hooks/useListMarkers";
 import type { AgentRunListPage, RunUserFacet } from "../../../../lib/api";
 import { Skeleton } from "../../ui/Skeleton";
 import { Button } from "../../ui/Button";
@@ -119,13 +120,15 @@ export function RunHistoryTab({ agentSlug, userId, canViewAllRuns }: Props) {
   }, [load]);
 
   // Free-text filter over THIS page only — never the full `page.total`.
+  // Tasks stored as markers are opened in this browser first, so the filter reads the opened text.
+  const rows = useRunTasks(page.rows);
   const visibleRuns = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return page.rows;
-    return page.rows.filter((r) =>
-      `${r.sessionId} ${r.task ?? ""} ${runOwnerLabel(r)}`.toLowerCase().includes(q),
+    if (!q) return rows;
+    return rows.filter((r) =>
+      `${r.sessionId} ${r.taskSealed ? "" : (r.task ?? "")} ${runOwnerLabel(r)}`.toLowerCase().includes(q),
     );
-  }, [page.rows, query]);
+  }, [rows, query]);
 
   const userSelectOptions = useMemo(
     () => [
