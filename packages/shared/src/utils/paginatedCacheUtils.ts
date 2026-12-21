@@ -25,21 +25,15 @@ export function isPageBreak<T>(
 
 /**
  * Extract ID from an item: its `id`, or else its primary key when the table's
- * key columns are given. A row without either cannot be merged or deduped, so
- * a table keyed on something other than `id` must pass its key columns.
+ * key column is given. A row without either cannot be merged or deduped, so
+ * a table keyed on something other than `id` must pass its key column.
  */
-export function getId(item: unknown, keyFields?: readonly string[]): string | undefined {
+export function getId(item: unknown, keyField?: string): string | undefined {
   if (!item || typeof item !== 'object') return undefined;
   if ('id' in item) return (item as { id: string }).id;
-  if (!keyFields || keyFields.length === 0) return undefined;
-  const record = item as Record<string, unknown>;
-  const parts: string[] = [];
-  for (const field of keyFields) {
-    const value = record[field];
-    if (value === undefined || value === null) return undefined;
-    parts.push(String(value));
-  }
-  return parts.join('\u0000');
+  if (!keyField) return undefined;
+  const value = (item as Record<string, unknown>)[keyField];
+  return value === undefined || value === null ? undefined : String(value);
 }
 
 /**
@@ -81,7 +75,7 @@ export function mergeById<T>(
   existing: T[] | undefined,
   incoming: T[],
   orderBy?: { field: string; direction: 'asc' | 'desc' }[],
-  keyFields?: readonly string[],
+  keyField?: string,
 ): T[] {
   if (!existing || existing.length === 0) {
     if (orderBy) {
@@ -92,11 +86,11 @@ export function mergeById<T>(
 
   const map = new Map<string, T>();
   for (const item of existing) {
-    const id = getId(item, keyFields);
+    const id = getId(item, keyField);
     if (id) map.set(id, item);
   }
   for (const item of incoming) {
-    const id = getId(item, keyFields);
+    const id = getId(item, keyField);
     if (id) map.set(id, item);
   }
 
@@ -118,7 +112,7 @@ export function insertPageWithBreaks<T>(
   limit: number,
   direction: 'forward' | 'backward' | undefined,
   orderBy?: { field: string; direction: 'asc' | 'desc' }[],
-  keyFields?: readonly string[],
+  keyField?: string,
 ): (T | typeof PAGE_BREAK_MARKER)[] {
   const fields = orderBy?.map(o => o.field) ?? [];
   // Filter out existing breaks to get real items
@@ -132,12 +126,12 @@ export function insertPageWithBreaks<T>(
   // This page is authoritative for the refreshed window, so remove stale rows
   // from that window before merging incoming rows back into the accumulated cache.
   if (cursor === null || cursor === undefined) {
-    return replaceCachedWindow(existing, incoming, cursor, limit, direction, orderBy, keyFields);
+    return replaceCachedWindow(existing, incoming, cursor, limit, direction, orderBy, keyField);
   }
 
   if (isContiguous) {
     // Contiguous: refresh this cached window, remove any existing breaks.
-    return replaceCachedWindow(existing, incoming, cursor, limit, direction, orderBy, keyFields);
+    return replaceCachedWindow(existing, incoming, cursor, limit, direction, orderBy, keyField);
   }
 
   // Non-contiguous (jump): need to insert with break
@@ -176,7 +170,7 @@ export function insertPageWithBreaks<T>(
   }
 
   // Deduplicate and clean up consecutive/trailing breaks
-  return dedupeAndCleanBreaks(result, keyFields);
+  return dedupeAndCleanBreaks(result, keyField);
 }
 
 /**
@@ -191,11 +185,11 @@ function replaceCachedWindow<T>(
   limit: number,
   direction: 'forward' | 'backward' | undefined,
   orderBy?: { field: string; direction: 'asc' | 'desc' }[],
-  keyFields?: readonly string[],
+  keyField?: string,
 ): T[] {
   const existingItems = existing?.filter((item): item is T => !isPageBreak(item)) ?? [];
   const windowItems = filterAfterCursor(existing ?? [], cursor, limit, direction, orderBy);
-  const idOf = (item: T): string | undefined => getId(item, keyFields);
+  const idOf = (item: T): string | undefined => getId(item, keyField);
   const windowIds = new Set(windowItems.map(idOf).filter((id): id is string => !!id));
   const incomingIds = new Set(incoming.map(idOf).filter((id): id is string => !!id));
   const prunedExisting = existingItems.filter(item => {
@@ -204,7 +198,7 @@ function replaceCachedWindow<T>(
     return !windowIds.has(id) || incomingIds.has(id);
   });
 
-  return mergeById(prunedExisting, incoming, orderBy, keyFields);
+  return mergeById(prunedExisting, incoming, orderBy, keyField);
 }
 
 /**
@@ -213,7 +207,7 @@ function replaceCachedWindow<T>(
  */
 function dedupeAndCleanBreaks<T>(
   items: (T | typeof PAGE_BREAK_MARKER)[],
-  keyFields?: readonly string[],
+  keyField?: string,
 ): (T | typeof PAGE_BREAK_MARKER)[] {
   const deduped: (T | typeof PAGE_BREAK_MARKER)[] = [];
   const seen = new Set<string>();
@@ -225,7 +219,7 @@ function dedupeAndCleanBreaks<T>(
         deduped.push(item);
       }
     } else {
-      const id = getId(item, keyFields);
+      const id = getId(item, keyField);
       if (id && !seen.has(id)) {
         seen.add(id);
         deduped.push(item);
