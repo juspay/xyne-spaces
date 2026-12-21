@@ -7,6 +7,15 @@ import {
   runTimeSplit,
   runTraceHref,
 } from '../runDetail';
+import {
+  ENCRYPTED_TASK,
+  TASK_OPENING,
+  hasTaskText,
+  runTaskRow,
+  runTaskView,
+  sealedTaskLabel,
+} from '../runTaskText';
+import type { ListMarkerState } from '../listMarkers';
 
 describe('runDetail', () => {
   it('formats run durations like v3', () => {
@@ -64,5 +73,52 @@ describe('runDetail', () => {
       'scheduled',
       'workflow',
     ]);
+  });
+});
+
+describe('runTaskText', () => {
+  const ID = `r_c${'0'.repeat(23)}`;
+  const MARKER = `⟦ref:${ID}⟧`;
+  const run = { task: MARKER, agentSlug: 'helper', conversationId: 'chat-1' };
+  const reader = (
+    texts: Record<string, string>,
+    state: ListMarkerState = 'pending',
+  ): { text: (id: string) => string | undefined; state: () => ListMarkerState } => ({
+    text: id => texts[id],
+    state: () => state,
+  });
+
+  it('shows a plain task, and a withheld one, as they came', () => {
+    expect(runTaskView({ ...run, task: 'summarise the week' }, reader({}))).toEqual({
+      text: 'summarise the week',
+      state: 'plain',
+    });
+    expect(runTaskView({ ...run, task: null }, reader({}))).toEqual({ text: null, state: 'plain' });
+    expect(runTaskRow({ ...run, task: 'summarise the week' })).toBeUndefined();
+  });
+
+  it('opens a marker task in its conversation, for its agent', () => {
+    expect(runTaskRow(run)).toEqual({ slug: 'helper', conversationId: 'chat-1', ids: [ID] });
+    const opened = runTaskView(run, reader({ [ID]: 'summarise the week' }));
+    expect(opened).toEqual({ text: 'summarise the week', state: 'opened' });
+    expect(hasTaskText(opened)).toBe(true);
+  });
+
+  it('shows a placeholder while opening, then the encrypted label when it cannot be opened', () => {
+    const pending = runTaskView(run, reader({}));
+    expect(pending).toEqual({ text: TASK_OPENING, state: 'pending' });
+    expect(hasTaskText(pending)).toBe(false);
+    const unavailable = runTaskView(run, reader({}, 'unavailable'));
+    expect(unavailable).toEqual({ text: ENCRYPTED_TASK, state: 'unavailable' });
+    expect(hasTaskText(unavailable)).toBe(false);
+  });
+
+  it('cannot open a task whose row names no conversation', () => {
+    const orphan = { ...run, conversationId: null };
+    expect(runTaskRow(orphan)).toBeUndefined();
+    expect(runTaskView(orphan, reader({ [ID]: 'text' })).text).toBe(ENCRYPTED_TASK);
+    expect(sealedTaskLabel(MARKER)).toBe(ENCRYPTED_TASK);
+    expect(sealedTaskLabel('plain task')).toBe('plain task');
+    expect(sealedTaskLabel(null)).toBeNull();
   });
 });

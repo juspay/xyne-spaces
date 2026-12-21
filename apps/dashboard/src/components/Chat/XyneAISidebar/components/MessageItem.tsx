@@ -93,6 +93,7 @@ import {
   requirePendingActionIndex,
   unpresentedPendingActions,
 } from '../utils/XyneAITypes';
+import { userTextPlaceholder } from '../utils/userMessageText';
 import { AgentByline } from '../../../AIScreen/ConversationAgents';
 import { FollowUpSuggestions } from '../../../AIScreen/FollowUpSuggestions';
 import { PendingActionBlock } from './PendingActionBlock';
@@ -1467,6 +1468,12 @@ export const MessageItem = React.memo(
                     ))}
                   </div>
                 )}
+                {/* A message from history without its text: a line in its place. */}
+                {userTextPlaceholder(message) && (
+                  <div className="text-sm font-['Inter'] italic opacity-80">
+                    {userTextPlaceholder(message)}
+                  </div>
+                )}
                 <div className="xyne-message-text text-sm font-['Inter'] whitespace-pre-wrap wrap-break-word font-[450] tracking-normal md:leading-relaxed">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
@@ -1738,6 +1745,7 @@ export const MessageItem = React.memo(
       return (
         prev.message.id === next.message.id &&
         prev.message.content === next.message.content &&
+        prev.message.userText === next.message.userText &&
         prev.message.agentSlug === next.message.agentSlug &&
         prev.message.errorInfo === next.message.errorInfo &&
         prev.message.durationMs === next.message.durationMs &&

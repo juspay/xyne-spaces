@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { xyneAIStreamManager, type StreamState } from '../services/XyneAI';
 import type { Message, ToolInvocation } from '../components/Chat/XyneAISidebar/utils/XyneAITypes';
 import { buildXyneAIStreamThreadId } from '../utils/xyneAIStreamThreadId';
+import { CMDK_ANSWER_AGENT_SLUG } from '../services/XyneAI/sealedTaskSend';
 
 export type CmdkAiAnswerStatus = 'idle' | 'streaming' | 'completed' | 'error';
 
@@ -17,7 +18,7 @@ export interface CmdkAiAnswer {
 }
 
 /** One-turn agent claw-auth provisions for cmd+K; its runs stay out of Ask AI history. */
-const CMDK_ANSWER_AGENT = 'cmdk-answer';
+const CMDK_ANSWER_AGENT = CMDK_ANSWER_AGENT_SLUG;
 
 const IDLE: CmdkAiAnswer = {
   status: 'idle',

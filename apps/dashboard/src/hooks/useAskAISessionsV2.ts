@@ -29,6 +29,14 @@ import {
   type V2ConversationPage,
 } from '../services/XyneAI/XyneAISessionsV2Service';
 import type { ConversationHistory } from '../components/Chat/XyneAISidebar/utils/XyneAITypes';
+import {
+  openedTitleMatches,
+  sealedTitleRow,
+  sealedTitleText,
+  UNTITLED_CHAT,
+} from '../services/XyneAI/conversationTitle';
+import { listMarkers, type ListMarkerReader } from '../services/claw/listMarkers';
+import { useListMarkers } from './useListMarkers';
 
 // ============================================================================
 // Query Keys
@@ -46,6 +54,11 @@ const v2SessionMessagesKey = (convId: string, agentSlug?: string | null): readon
 // ============================================================================
 // Hooks
 // ============================================================================
+
+/** A listed chat with its title as this browser has opened it (a plain title is unchanged). */
+function withOpenedTitle(row: ConversationHistory, opened: ListMarkerReader): ConversationHistory {
+  return row.sealedTitle ? { ...row, title: sealedTitleText(row.sealedTitle, opened) } : row;
+}
 
 const NO_AGENTS: AgentConversationCount[] = [];
 const NO_PROJECT_COUNTS: Record<string, number> = {};
@@ -90,12 +103,42 @@ export function useV2SessionsList({
     refetchOnMount,
     enabled,
   });
-  const conversations = useMemo(() => {
+  const queryClient = useQueryClient();
+  const loaded = useMemo(() => {
     const seen = new Set<string>();
     return (result.data?.pages ?? [])
       .flatMap(page => page.conversations)
       .filter(row => !seen.has(row.id) && Boolean(seen.add(row.id)));
   }, [result.data]);
+  // Marker titles of the loaded pages are opened here, a conversation at a time, and the rows
+  // re-render as they arrive; until then a row shows what the server sent in plain.
+  const sealedRows = useMemo(
+    () =>
+      loaded.flatMap(row =>
+        row.sealedTitle ? [sealedTitleRow(row.sealedTitle, row.sessionId)] : [],
+      ),
+    [loaded],
+  );
+  const opened = useListMarkers(sealedRows);
+  const conversations = useMemo(() => {
+    const rows = loaded.map(row => withOpenedTitle(row, opened));
+    if (!query.trim()) return rows;
+    // A search also keeps the chats of this list, loaded before the search, whose opened title
+    // matches: the server cannot search those.
+    const unsearched = queryClient.getQueryData<InfiniteData<V2ConversationPage>>([
+      ...V2_SESSIONS_KEY,
+      agentSlug ?? '',
+      '',
+      projectId ?? '',
+    ]);
+    const seen = new Set(rows.map(row => row.id));
+    const local = openedTitleMatches(
+      (unsearched?.pages ?? []).flatMap(page => page.conversations),
+      query,
+      opened,
+    ).filter(row => !seen.has(row.id) && Boolean(seen.add(row.id)));
+    return [...rows, ...local.map(row => withOpenedTitle(row, opened))];
+  }, [loaded, opened, query, queryClient, agentSlug, projectId]);
   return {
     conversations,
     agents: result.data?.pages[0]?.agents ?? NO_AGENTS,
@@ -132,8 +175,10 @@ export function useCachedV2ConversationTitle(sessionId: string | null | undefine
       const row = data?.pages
         .flatMap(page => page.conversations)
         .find(conversation => conversation.sessionId === sessionId);
-      // The list says 'New Chat' for a chat with no title at all.
-      if (row?.title && row.title !== 'New Chat') return row.title;
+      // The list says 'New Chat' for a chat with no title at all. A marker title reads as this
+      // browser has opened it.
+      const title = row && withOpenedTitle(row, listMarkers).title;
+      if (title && title !== UNTITLED_CHAT) return title;
     }
     return null;
   }, [queryClient, sessionId]);
@@ -184,9 +229,12 @@ export function useV2SessionPatcher() {
             ...data,
             pages: data.pages.map(page => ({
               ...page,
-              conversations: page.conversations.map(row =>
-                row.id === rowId ? { ...row, ...patch } : row,
-              ),
+              conversations: page.conversations.map(row => {
+                if (row.id !== rowId) return row;
+                // A title set here (a rename) is plain text: it replaces a marker title.
+                const { sealedTitle: _sealedTitle, ...plain } = row;
+                return 'title' in patch ? { ...plain, ...patch } : { ...row, ...patch };
+              }),
             })),
           },
       );

@@ -122,6 +122,7 @@ import { ASSISTANT_PANEL_ATTR } from '../../Assistant/buddy/constants';
 import { tryBuddy } from '../../Assistant/buddy/tryBuddy';
 import { useFlowActionComplete } from '../../../hooks/useFlowActionComplete';
 import { resendFailedTurn } from './utils/resendFailedTurn';
+import { canEditUserText, canResendUserText } from './utils/userMessageText';
 import {
   buildXyneAIStreamThreadId,
   getChannelIdFromStreamThreadId,
@@ -1858,7 +1859,8 @@ const XyneAISidebar = ({
         break;
       }
     }
-    if (!lastUserMessage) return;
+    // Regenerate sends the message's text again: not one whose text is not here.
+    if (!lastUserMessage || !canResendUserText(lastUserMessage)) return;
 
     abortCurrentRequest();
 
@@ -1900,6 +1902,7 @@ const XyneAISidebar = ({
 
       const messageToEdit = messages.find((m: Message) => m.id === messageId);
       if (!messageToEdit || messageToEdit.type !== 'user') return;
+      if (!canEditUserText(messageToEdit)) return;
 
       abortCurrentRequest();
 
@@ -1940,7 +1943,7 @@ const XyneAISidebar = ({
       if (isActiveSessionStreaming) return;
 
       const message = messages.find((m: Message) => m.id === messageId);
-      if (!message || message.type !== 'user') return;
+      if (!message || message.type !== 'user' || !canEditUserText(message)) return;
 
       setInputValue(message.content);
       setEditingMessageId(messageId);
@@ -2865,7 +2868,9 @@ const XyneAISidebar = ({
                                     onInterceptPendingAction={onInterceptPendingAction}
                                     onRatingChange={handleRatingChange}
                                     onRegenerate={
-                                      !isLegacyConversation && isLatestBotMessage
+                                      !isLegacyConversation &&
+                                      isLatestBotMessage &&
+                                      canResendUserText(displayMessages[lastUserIndex])
                                         ? () => void handleRegenerate()
                                         : undefined
                                     }
@@ -2883,13 +2888,18 @@ const XyneAISidebar = ({
                                         : undefined
                                     }
                                     onEditSubmit={
-                                      !isLegacyConversation && isLatestUserMessage
+                                      !isLegacyConversation &&
+                                      isLatestUserMessage &&
+                                      canEditUserText(message)
                                         ? (newContent: string, context?: EditedMessageContext) =>
                                             void handleEditMessage(message.id, newContent, context)
                                         : undefined
                                     }
                                     onEditMobile={
-                                      !isLegacyConversation && isLatestUserMessage && isMobile
+                                      !isLegacyConversation &&
+                                      isLatestUserMessage &&
+                                      isMobile &&
+                                      canEditUserText(message)
                                         ? () => handleEditMobile(message.id)
                                         : undefined
                                     }

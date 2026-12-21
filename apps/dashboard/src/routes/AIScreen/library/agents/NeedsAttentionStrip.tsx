@@ -6,13 +6,17 @@ import { ChevronDown, NotificationBellOn } from '@xyne/icons';
 import { logger, Event as LogEvent } from '@/utils/logger';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawUserId, useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
+import { useRunTasks } from '@/hooks/useRunTasks';
+import { hasTaskText } from '@/services/claw/runTaskText';
 import { listIncomingCloneRequests } from '@/services/claw/clawAuthAgentsService';
 import { listPendingDelegationRequestsForMe } from '@/services/claw/clawDelegationService';
 import { listOwnFailedRuns } from '@/services/claw/clawRunsService';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
+import type { AgentRun } from '@/services/claw/clawRunsTypes';
 import { listAllPendingReviews } from './detail/knowledge/agentMemoryService';
 
 const STORAGE_KEY = 'xyne-agents-needs-attention-open';
+const NO_RUNS: AgentRun[] = [];
 const STALE_MS = 60 * 1000;
 const FAILED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -89,6 +93,13 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
     staleTime: STALE_MS,
   });
 
+  // The failed runs listed while the strip is open; a task stored as a marker is opened then.
+  const recentFailed = useMemo(
+    () => (failed.data ?? []).filter(run => ownedSlugs.has(run.agentSlug)).slice(0, 3),
+    [failed.data, ownedSlugs],
+  );
+  const runTask = useRunTasks(open ? recentFailed : NO_RUNS);
+
   const rows = useMemo<AttentionRow[]>(() => {
     const agentPath = (slug: string, tab: string): string =>
       prefixWs(`/ai/library/agent/${encodeURIComponent(slug)}?tab=${tab}`);
@@ -146,7 +157,6 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
 
   if (rows.length === 0) return null;
 
-  const recentFailed = (failed.data ?? []).filter(run => ownedSlugs.has(run.agentSlug)).slice(0, 3);
   const agentName = (slug: string): string => agents.find(a => a.slug === slug)?.name ?? slug;
 
   const total = rows.reduce((sum, row) => sum + row.count, 0);
@@ -201,22 +211,32 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
                     <span className='shrink-0 font-medium text-foreground'>
                       {agentName(run.agentSlug)}
                     </span>
-                    <span className='min-w-0 flex-1 truncate'>{run.task}</span>
+                    <span className='min-w-0 flex-1 truncate'>{runTask(run).text}</span>
                     <span className='shrink-0'>
                       {formatDistanceToNow(new Date(run.startedAt), { addSuffix: true })}
                     </span>
-                    <Link
-                      to={prefixWs('/ai/chat/new')}
-                      state={{
-                        retry: { agentSlug: run.agentSlug, task: run.task },
-                        trackSource: 'needs_attention_retry',
-                      }}
-                      data-track-category='AI Library'
-                      data-track-name='Needs attention: retry run'
-                      className='font-medium hover:text-foreground'
-                    >
-                      Retry
-                    </Link>
+                    {hasTaskText(runTask(run)) ? (
+                      <Link
+                        to={prefixWs('/ai/chat/new')}
+                        state={{
+                          retry: { agentSlug: run.agentSlug, task: runTask(run).text },
+                          trackSource: 'needs_attention_retry',
+                        }}
+                        data-track-category='AI Library'
+                        data-track-name='Needs attention: retry run'
+                        className='font-medium hover:text-foreground'
+                      >
+                        Retry
+                      </Link>
+                    ) : (
+                      // Retry sends the task again: not offered while its text is not here.
+                      <span
+                        aria-disabled='true'
+                        className='cursor-not-allowed font-medium opacity-50'
+                      >
+                        Retry
+                      </span>
+                    )}
                     <Link
                       to={prefixWs(
                         `/ai/library/agent/${encodeURIComponent(run.agentSlug)}?tab=activity`,

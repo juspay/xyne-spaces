@@ -7,6 +7,7 @@ import { useClawMetricSessions } from '@/hooks/useClawMetrics';
 import { useAuth } from '@/hooks/useAuth';
 import { RunDetailDialog } from '@/routes/AIScreen/library/agents/detail/activity/RunDetailDialog';
 import { getAgentRun } from '@/services/claw/clawRunsService';
+import { sealedTaskLabel } from '@/services/claw/runTaskText';
 import type { AdminOrgScope, ClawMetricsDays, DrillKind } from '@/services/claw/clawMetricsTypes';
 import { formatMs } from './formatters';
 
@@ -114,7 +115,9 @@ export const MetricsDrillDrawer = ({
                           </span>
                         </span>
                         <span className='line-clamp-2 text-sm text-foreground'>
-                          {row.restricted ? 'Private run' : (row.task ?? 'No task recorded')}
+                          {row.restricted
+                            ? 'Private run'
+                            : (sealedTaskLabel(row.task) ?? 'No task recorded')}
                         </span>
                         {kind === 'failed' && row.error && !row.restricted && (
                           <span className='line-clamp-2 text-xs text-destructive'>{row.error}</span>

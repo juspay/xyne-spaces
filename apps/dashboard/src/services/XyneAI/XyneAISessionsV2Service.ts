@@ -28,6 +28,8 @@ import type { AttachedContextItem } from '../../components/Chat/XyneAISidebar/co
 import { registerClawIcons } from '../../components/Chat/XyneAISidebar/utils/clawCitationUrl';
 import { getPendingActionId, getStoredPendingActionResolution } from './XyneAIPendingActionStore';
 import { getAskAIErrorInfo } from '../../utils/askAIErrorMapping';
+import { sealedTitleOf, sealedTitleText } from './conversationTitle';
+import { storedUserTextState } from '../../components/Chat/XyneAISidebar/utils/userMessageText';
 
 // ============================================================================
 // Claw API response types
@@ -37,8 +39,14 @@ interface ClawConversationSummary {
   /** Unique per row: the conversation id, or `<id>:<agent>` for a per-agent row. */
   rowId: string;
   conversationId: string;
+  /** Plain text, or a reference marker of the generated title (opened in the browser). */
   title: string;
   titleGenerated?: boolean;
+  /** The agent the title's references belong to. */
+  titleAgentSlug?: string | null;
+  /** With a marker title: the chat's first message (text or a marker), shown until the title
+   *  is written. */
+  titleFallback?: string | null;
   pinned?: boolean;
   messageCount: number;
   lastMessageAt: string;
@@ -151,6 +159,8 @@ interface ClawMessagesResponse {
 // API functions
 // ============================================================================
 
+const NOTHING_OPENED = { text: (): undefined => undefined };
+
 /**
  * One page of the user's chat history across EVERY agent — the list the AI
  * screen, the sidebar and the overlay share. Newest first, 50 rows a page
@@ -176,21 +186,30 @@ export async function fetchV2Conversations(
   }
 
   return {
-    conversations: response.data.data.map(conv => ({
-      // rowId is unique even when a non-chat thread lists once per agent.
-      id: conv.rowId,
-      sessionId: conv.conversationId,
-      title: conv.title || 'New Chat',
-      titleGenerated: conv.titleGenerated === true && Boolean(conv.title),
-      channelId: '',
-      isStarred: conv.pinned === true,
-      lastUpdated: new Date(conv.lastMessageAt),
-      createdAt: new Date(conv.lastMessageAt),
-      messages: [],
-      agentSlug: conv.agentSlug,
-      agentSlugs: conv.agentSlugs,
-      projectId: conv.projectId ?? null,
-    })),
+    conversations: response.data.data.map(conv => {
+      // A marker title is opened by the list that shows it (useV2SessionsList); until then
+      // the row shows what is in plain here.
+      const sealedTitle = sealedTitleOf(conv);
+      return {
+        // rowId is unique even when a non-chat thread lists once per agent.
+        id: conv.rowId,
+        sessionId: conv.conversationId,
+        title: sealedTitle
+          ? sealedTitleText(sealedTitle, NOTHING_OPENED)
+          : conv.title || 'New Chat',
+        ...(sealedTitle ? { sealedTitle } : {}),
+        // A marker title is always a generated one: a renamed title is plain text.
+        titleGenerated: sealedTitle ? true : conv.titleGenerated === true && Boolean(conv.title),
+        channelId: '',
+        isStarred: conv.pinned === true,
+        lastUpdated: new Date(conv.lastMessageAt),
+        createdAt: new Date(conv.lastMessageAt),
+        messages: [],
+        agentSlug: conv.agentSlug,
+        agentSlugs: conv.agentSlugs,
+        projectId: conv.projectId ?? null,
+      };
+    }),
     nextCursor: response.data.nextCursor ?? null,
     agents: response.data.agents ?? [],
     projectCounts: response.data.projectCounts ?? {},
@@ -444,10 +463,25 @@ export async function fetchV2ConversationMessages(
             : MESSAGE_GONE
           : undefined;
 
+    // A user message with no text to show: still a marker after openTransitHistory, or one
+    // whose turn never started. Its replies are its children in the tree (the next row on a
+    // legacy thread).
+    const userText = isUser
+      ? storedUserTextState({
+          content: msg.content,
+          hasAttachments: (msg.attachments?.length ?? 0) > 0,
+          replyStatuses: (hasBackendParentId
+            ? arr.filter(m => m.role === 'assistant' && m.parentId === msg.id)
+            : arr.slice(index + 1, index + 2).filter(m => m.role === 'assistant')
+          ).map(m => m.status),
+        })
+      : undefined;
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: errorInfo ? '' : msg.content,
+      content: errorInfo || userText ? '' : msg.content,
+      ...(userText ? { userText } : {}),
       ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
       isStreaming: false,

@@ -5,6 +5,8 @@ import { CalendarClock, Loader2, Workflow } from 'lucide-react';
 import { PlusDefault, Refresh, SearchDefault } from '@xyne/icons';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawAgentRuns, type AgentRunStatusFilter } from '@/hooks/useClawAgentRuns';
+import { useRunTasks } from '@/hooks/useRunTasks';
+import { hasTaskText } from '@/services/claw/runTaskText';
 import { useClawScheduledJobMutations, useClawScheduledJobs } from '@/hooks/useClawScheduledJobs';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
@@ -375,15 +377,20 @@ export function AgentActivityTabV2({
     [workflows.data],
   );
 
+  // A task stored as a marker is opened in this browser; the search reads the opened text.
+  const listedRuns = useMemo(() => runs.data?.rows ?? [], [runs.data]);
+  const runTask = useRunTasks(listedRuns);
   const runItems = useMemo(() => {
     const q = runQuery.trim().toLowerCase();
-    return (runs.data?.rows ?? []).filter(
-      run =>
-        !q ||
-        (run.task ?? '').toLowerCase().includes(q) ||
-        (run.userName ?? '').toLowerCase().includes(q),
-    );
-  }, [runs.data, runQuery]);
+    return listedRuns.filter(run => {
+      if (!q) return true;
+      const task = runTask(run);
+      return (
+        (hasTaskText(task) && (task.text ?? '').toLowerCase().includes(q)) ||
+        (run.userName ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [listedRuns, runQuery, runTask]);
 
   const listedRun = openRunId
     ? runs.data?.rows.find(run => run.sessionId === openRunId)
@@ -656,7 +663,7 @@ export function AgentActivityTabV2({
                 <div className='flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden'>
                   <span className='flex min-w-0 items-center gap-1.5'>
                     <span className='truncate text-sm font-medium leading-[22px] text-foreground'>
-                      {run.task === null ? RUN_TEXT_HIDDEN : run.task || 'Untitled run'}
+                      {run.task === null ? RUN_TEXT_HIDDEN : runTask(run).text || 'Untitled run'}
                     </span>
                     <Pill tone={RUN_TONE[run.status] ?? 'neutral'}>{run.status}</Pill>
                   </span>

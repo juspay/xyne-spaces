@@ -1,10 +1,11 @@
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Bug, Loader2, X } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog/Dialog';
 import { Link } from '@/components/ui/WorkspaceLink';
 import { useAuth } from '@/hooks/useAuth';
+import { useRunTasks } from '@/hooks/useRunTasks';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { closeLostAgentRuns, getAgentRunMonitorDetail } from '@/services/claw/clawRunsService';
 import { RUN_TEXT_HIDDEN, type AgentRun } from '@/services/claw/clawRunsTypes';
@@ -61,6 +62,9 @@ export function RunDetailDialog({
   const detail = detailQuery.data;
   const run = detail?.run ?? listedRun;
   const inflight = run.status === 'running' ? (detail?.inflight ?? null) : null;
+  // A task stored as a marker is opened in this browser, for the person who ran it.
+  const shownRuns = useMemo(() => [run], [run]);
+  const task = useRunTasks(shownRuns)(run).text;
   const status = inflight?.state ?? run.status;
   const invocations = run.toolInvocations ?? [];
   const split = runTimeSplit(run);
@@ -95,7 +99,7 @@ export function RunDetailDialog({
       onOpenChange={open => {
         if (!open) onClose();
       }}
-      title={run.task === null ? RUN_TEXT_HIDDEN : run.task || 'Untitled run'}
+      title={run.task === null ? RUN_TEXT_HIDDEN : task || 'Untitled run'}
       description={run.sessionId}
       className='max-w-[720px] p-0'
       testId='run-detail-dialog'
@@ -103,7 +107,7 @@ export function RunDetailDialog({
       <div className='flex items-start gap-3 border-b border-border px-5 py-4'>
         <div className='min-w-0 flex-1'>
           <p className='truncate text-base font-semibold text-foreground'>
-            {run.task === null ? RUN_TEXT_HIDDEN : run.task || 'Untitled run'}
+            {run.task === null ? RUN_TEXT_HIDDEN : task || 'Untitled run'}
           </p>
           <p className='truncate font-mono text-xs text-muted-foreground'>{run.sessionId}</p>
         </div>
@@ -233,7 +237,7 @@ export function RunDetailDialog({
           </Link>
         )}
 
-        <Block title='Task'>{run.task ?? RUN_TEXT_HIDDEN}</Block>
+        <Block title='Task'>{run.task === null ? RUN_TEXT_HIDDEN : (task ?? '')}</Block>
 
         <div className='flex flex-col gap-1.5'>
           <span className='text-sm font-semibold text-foreground'>

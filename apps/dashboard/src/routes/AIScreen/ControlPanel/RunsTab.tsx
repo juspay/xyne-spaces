@@ -13,6 +13,7 @@ import {
 import { useAuth } from '@/hooks/useAuth';
 import { CLAW_USAGE_KEY } from '@/hooks/useClawUsage';
 import { useClawAuthAgents } from '@/hooks/useClawAuthAgents';
+import { useRunTasks } from '@/hooks/useRunTasks';
 import { getAgentRun, listAgentRuns } from '@/services/claw/clawRunsService';
 import type { AgentRun, AgentRunStatus } from '@/services/claw/clawRunsTypes';
 import { copyTextToClipboard } from '@/utils/clipboardUtils';
@@ -103,6 +104,13 @@ const SessionId = ({ id }: { id: string }): ReactElement => {
   );
 };
 
+/** A run's task; one stored as a marker is opened in this browser once its row is on screen. */
+const RunTask = ({ run }: { run: Row }): ReactElement => {
+  const shown = useMemo(() => [run], [run]);
+  const task = useRunTasks(shown)(run);
+  return <>{(task.state === 'plain' ? String(run.task) : task.text) || 'Untitled run'}</>;
+};
+
 const COLUMNS: ColumnDef<Row>[] = [
   {
     field: 'status',
@@ -119,9 +127,11 @@ const COLUMNS: ColumnDef<Row>[] = [
     field: 'task',
     header: 'Task',
     minWidth: '16rem',
-    renderCell: (v, r) => (
+    renderCell: (_v, r) => (
       <div className='max-w-[26rem]'>
-        <div className='truncate text-foreground'>{String(v) || 'Untitled run'}</div>
+        <div className='truncate text-foreground'>
+          <RunTask run={r} />
+        </div>
         {(r.userName || r.userEmail) && (
           <div className='truncate text-[11px] text-muted-foreground'>
             {r.userName || r.userEmail}

@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../XyneAITypes';
 import { resendFailedTurn } from '../resendFailedTurn';
 import { getAskAIErrorInfo } from '../../../../../utils/askAIErrorMapping';
+import {
+  MESSAGE_NOT_OPENED,
+  MESSAGE_NOT_SENT,
+  canEditUserText,
+  canResendUserText,
+  storedUserTextState,
+  userTextPlaceholder,
+} from '../userMessageText';
 
 const msg = (m: Partial<Message> & Pick<Message, 'id' | 'type'>): Message =>
   ({ content: '', timestamp: new Date(0), ...m }) as Message;
@@ -73,5 +81,54 @@ describe('the device-required error', () => {
     );
     expect(info.code).toBe('CLAW_DEVICE_REQUIRED');
     expect(info.retryable).toBe(false);
+  });
+});
+
+describe('a sealed message Claw did not accept', () => {
+  it('maps to a card that says the message was not sent', () => {
+    const info = getAskAIErrorInfo(
+      'task-seal-refused: Claw did not accept this message from this browser.',
+    );
+    expect(info.code).toBe('TASK_NOT_ACCEPTED');
+    expect(info.title).toBe('Message not sent');
+  });
+});
+
+describe('a stored user message without its text', () => {
+  const MARKER = `⟦ref:r_d${'0'.repeat(23)}⟧`;
+  const row = (content: string, replyStatuses: string[], hasAttachments = false) =>
+    storedUserTextState({ content, hasAttachments, replyStatuses });
+
+  it('has its text when history opened it', () => {
+    expect(row('what changed?', ['completed'])).toBeUndefined();
+    expect(userTextPlaceholder({})).toBeUndefined();
+    expect(canResendUserText({})).toBe(true);
+    expect(canEditUserText({})).toBe(true);
+  });
+
+  it('is unopened while it still holds a marker: no regenerate, no edit', () => {
+    expect(row(MARKER, ['completed'])).toBe('unopened');
+    expect(userTextPlaceholder({ userText: 'unopened' })).toBe(MESSAGE_NOT_OPENED);
+    expect(canResendUserText({ userText: 'unopened' })).toBe(false);
+    expect(canEditUserText({ userText: 'unopened' })).toBe(false);
+  });
+
+  it('was not sent when it is empty and every reply to it failed', () => {
+    expect(row('', ['failed'])).toBe('not-sent');
+    expect(row('  ', ['failed', 'failed'])).toBe('not-sent');
+    expect(userTextPlaceholder({ userText: 'not-sent' })).toBe(MESSAGE_NOT_SENT);
+    expect(canResendUserText({ userText: 'not-sent' })).toBe(false);
+    // Editing writes new text, so it stays possible.
+    expect(canEditUserText({ userText: 'not-sent' })).toBe(true);
+  });
+
+  it('is left as it is when empty for another reason', () => {
+    expect(row('', ['failed', 'completed'])).toBeUndefined();
+    expect(row('', [])).toBeUndefined();
+    expect(row('', ['failed'], true)).toBeUndefined();
+  });
+
+  it('is not sent again by regenerate when there is no message at all', () => {
+    expect(canResendUserText(undefined)).toBe(false);
   });
 });

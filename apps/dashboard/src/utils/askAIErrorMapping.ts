@@ -132,6 +132,16 @@ const ERROR_CLASS_MAPPINGS: ErrorClassMapping[] = [
     retryable: false,
   },
   {
+    // xyneAIStream.worker.ts: Claw did not accept the message this browser sealed for it. The
+    // message was not sent; sending it again seals it afresh.
+    keywords: ['task-seal-refused'],
+    code: 'TASK_NOT_ACCEPTED',
+    title: 'Message not sent',
+    message: 'Claw could not accept this message from this browser.',
+    helpText: 'Send it again. If it keeps happening, reload the page and try once more.',
+    retryable: true,
+  },
+  {
     keywords: ['contextexceedederror', 'contextwindowexceedederror'],
     code: 'CONTEXT_LIMIT_EXCEEDED',
     title: 'Context too large',

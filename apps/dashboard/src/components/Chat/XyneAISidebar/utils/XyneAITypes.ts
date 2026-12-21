@@ -1,6 +1,7 @@
 import type { AssistantPart, FlowDefinition } from '@xyne/shared';
 import type { ToolOutput as GeniusToolOutput } from '../../../../types/toolOutput';
 import type { AttachedContextItem } from '../components/ContextPickerPanel';
+import type { SealedTitle } from '../../../../services/XyneAI/conversationTitle';
 
 // ============================================================================
 // Input context snapshot
@@ -304,6 +305,9 @@ export interface ConversationHistory {
   threadConversationId?: string;
   title: string;
   titleGenerated?: boolean;
+  /** Set when Claw lists the title as a reference marker: what the list opens to show it.
+   *  `title` then holds what can be shown before it is opened. */
+  sealedTitle?: SealedTitle;
   messages: StoredMessage[];
   createdAt: Date;
   lastUpdated: Date;
@@ -597,6 +601,9 @@ export interface Message {
   id: string;
   type: 'user' | 'bot';
   content: string;
+  /** A user message from history with no text to show (its `content` is empty): it did not
+   *  reach Claw ('not-sent'), or this browser could not open it ('unopened'). */
+  userText?: 'not-sent' | 'unopened';
   timestamp: Date;
   isStreaming?: boolean;
   streamingContent?: string;

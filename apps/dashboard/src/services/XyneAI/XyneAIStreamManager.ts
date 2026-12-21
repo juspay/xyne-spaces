@@ -67,6 +67,7 @@ import {
   getStreamSlotKeyFromThreadId,
 } from '../../utils/xyneAIStreamThreadId';
 import { resolveMessagePendingAction } from '../../components/Claw/claw.utils';
+import { asksForTitle } from './sealedTaskSend';
 
 // Prompt-only follow-ups run concurrently with the main answer and may finish
 // after its SSE has closed. Keep reconciliation bounded but long enough to
@@ -1262,7 +1263,13 @@ class XyneAIStreamManager {
     );
 
     // Start the actual streaming request
-    void this.executeStream(streamId, threadId, request, abortController);
+    void this.executeStream(
+      streamId,
+      threadId,
+      request,
+      abortController,
+      asksForTitle(request, initialMessages),
+    );
 
     return streamId;
   }
@@ -1275,6 +1282,7 @@ class XyneAIStreamManager {
     _threadId: string,
     request: StreamRequest,
     _abortController: AbortController,
+    firstTurn = false,
   ): void {
     // Initialize stream data
     this.streamDataMap.set(streamId, {
@@ -1377,12 +1385,16 @@ class XyneAIStreamManager {
           ...(request.agentSlug && { agentSlug: request.agentSlug }),
           ...(request.model && { model: request.model }),
           ...(request.model && request.modelProvider && { modelProvider: request.modelProvider }),
+          // The conversation's first turn: when the worker seals the task, the run is asked
+          // for the chat's title.
+          ...(firstTurn && { title: true }),
         },
       },
     };
 
-    // The worker signs the run with this browser's Claw device. Sending never asks for the
-    // passkey: without an approved device the turn fails with the card that approves it.
+    // The worker signs the run with this browser's Claw device, and seals the typed task for
+    // Claw when it can. Sending never asks for the passkey: without an approved device the
+    // turn fails with the card that approves it.
     this.postStartStream(message);
 
     // Note: The worker will handle the streaming and send messages back

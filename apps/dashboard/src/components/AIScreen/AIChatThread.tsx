@@ -142,6 +142,11 @@ import {
 import { TurnTimeline } from '../Chat/XyneAISidebar/components/TurnTimeline';
 import { TurnErrorCard } from '../Chat/XyneAISidebar/components/TurnErrorCard';
 import { resendFailedTurn } from '../Chat/XyneAISidebar/utils/resendFailedTurn';
+import {
+  canEditUserText,
+  canResendUserText,
+  userTextPlaceholder,
+} from '../Chat/XyneAISidebar/utils/userMessageText';
 import { isErrorOnlyContent } from '../Chat/XyneAISidebar/components/turnAnswer';
 import { turnDurationLabel, turnFinishedAt } from '../Chat/XyneAISidebar/components/activityShared';
 import { PendingActionBlock } from '../Chat/XyneAISidebar/components/PendingActionBlock';
@@ -1071,7 +1076,10 @@ function ChatMessageBubble({
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }, []);
-  if (isUser && !hasUserContent && !hasUserAttachments) {
+  // A message from history without its text (not sent, or not opened in this browser) still
+  // shows, with a line in its place.
+  const userPlaceholder = isUser ? userTextPlaceholder(message) : undefined;
+  if (isUser && !hasUserContent && !hasUserAttachments && !userPlaceholder) {
     return null as unknown as ReactElement;
   }
 
@@ -1169,6 +1177,9 @@ function ChatMessageBubble({
                     <div className='whitespace-pre-wrap'>
                       {sentMentions.render(userStrippedContent)}
                     </div>
+                  )}
+                  {!hasUserContent && userPlaceholder && (
+                    <div className='italic text-muted-foreground'>{userPlaceholder}</div>
                   )}
                 </>
               )}
@@ -1876,7 +1887,8 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
         break;
       }
     }
-    if (!lastUserMessage) return;
+    // Regenerate sends the message's text again: not one whose text is not here.
+    if (!lastUserMessage || !canResendUserText(lastUserMessage)) return;
 
     abortCurrentRequest();
 
@@ -1911,6 +1923,7 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
 
       const messageToEdit = messages.find(m => m.id === messageId);
       if (!messageToEdit || messageToEdit.type !== 'user') return;
+      if (!canEditUserText(messageToEdit)) return;
 
       abortCurrentRequest();
 
@@ -2840,12 +2853,15 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
                             : undefined
                         }
                         onEditSubmit={
-                          branchEnabled && isLatestUserMessage
+                          branchEnabled && isLatestUserMessage && canEditUserText(message)
                             ? (newContent: string) => void handleEditMessage(message.id, newContent)
                             : undefined
                         }
                         onRegenerate={
-                          branchEnabled && isLatestBotMessage && !message.isStreaming
+                          branchEnabled &&
+                          isLatestBotMessage &&
+                          !message.isStreaming &&
+                          canResendUserText(displayMessages[lastUserIndex])
                             ? () => void handleRegenerate()
                             : undefined
                         }
