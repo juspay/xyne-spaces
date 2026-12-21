@@ -1,10 +1,15 @@
 // The transformer: runs `runExtractors` (facts) and `runComposeTemplate` (values the backend stores
 // but cannot build) from @xyne/transform on plaintext the encryption service has just decrypted
 // (its TRANSFORMER_URL), and extracts a decrypted file's text chunks for indexing (@xyne/file-extract:
-// the pure parsers only, no OCR). No DB, no outbound calls, no persistence, and request text is never logged.
+// the pure parsers only, no OCR). No DB, no persistence, and request text is never logged.
+//
+// One outbound call: for text that leaves the system (`/dlp-egress-batch`, and a compose item with
+// `dlp`), DLP tokens become placeholders, or, for a reply to the customer, their real values,
+// fetched from the DLP service (`POST /v1/detokenize`, DLP_SERVICE_URL). Tokens and values are never logged.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { forgetParsedGmailMessage, runComposeTemplate, runExtractors } from '@xyne/transform';
+import { rewriteDlpForEgress, rewriteDlpInValue, type DlpDetokenize, type DlpEgressMode } from '@xyne/transform/utils/dlpTokens';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName, type ExtractorParams } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
 import type { KmsSecrets } from './kmsSecrets.js';
@@ -13,6 +18,8 @@ export type TransformerConfig = {
   port: number;
   /** Every request but /health must send it as `x-s2s-key`: the encryption service's TRANSFORMER_S2S_KEY. */
   s2sKey: string;
+  /** The DLP service, for restoring values in customer replies. Without a URL every token goes out as a placeholder. */
+  dlp: { url: string; s2sKey: string };
 };
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
@@ -21,6 +28,8 @@ const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 /** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
 const TEXT_PROFILE = 'text';
+/** How long the DLP service may take to return values; after that the send goes out with placeholders. */
+const DLP_DETOKENIZE_TIMEOUT_MS = 3000;
 
 /** `secrets`: what loadKmsSecrets() decrypted; it wins over env (plaintext env is for local runs). */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSecrets = {}): TransformerConfig {
@@ -31,7 +40,49 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   }
   const s2sKey = secrets.TRANSFORMER_S2S_KEY ?? env.TRANSFORMER_S2S_KEY ?? '';
   if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
-  return { port, s2sKey };
+  const dlpUrl = (env.DLP_SERVICE_URL ?? '').trim().replace(/\/+$/, '');
+  // With KMS secrets on, the key comes only from its decrypted file: never from plain env.
+  const kmsOn = Boolean(env.SECRETS_KMS_KEY_NAME?.trim());
+  const dlpKey = (kmsOn ? secrets.DLP_S2S_KEY_TRANSFORMER : (secrets.DLP_S2S_KEY_TRANSFORMER ?? env.DLP_S2S_KEY_TRANSFORMER)) ?? '';
+  if (dlpUrl && !dlpKey) throw new Error('DLP_S2S_KEY_TRANSFORMER is required when DLP_SERVICE_URL is set');
+  return { port, s2sKey, dlp: { url: dlpUrl, s2sKey: dlpKey } };
+}
+
+type DlpEgress = { workspaceId: string; mode: DlpEgressMode; originChannelId?: string };
+
+/** `{ workspaceId, mode, originChannelId? }` of a request or a compose item, or the 400's message. */
+function parseDlpEgress(raw: unknown): DlpEgress | string {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'dlp must be an object';
+  const { workspaceId, mode, originChannelId } = raw as Record<string, unknown>;
+  if (typeof workspaceId !== 'string') return 'workspaceId must be a string';
+  if (mode !== 'placeholder' && mode !== 'restore') return 'mode must be "placeholder" or "restore"';
+  // Placeholders need no workspace (a request with no sealed value may not name one); a restore does.
+  if (mode === 'restore' && (!workspaceId || typeof originChannelId !== 'string' || !originChannelId)) return 'restore mode needs workspaceId and originChannelId';
+  return { workspaceId, mode, ...(typeof originChannelId === 'string' && originChannelId ? { originChannelId } : {}) };
+}
+
+/**
+ * The lookup for restore mode: the values of tokens whose origin channel is `originChannelId`.
+ * Undefined when the DLP service is not configured (the caller then sends placeholders and
+ * reports `degraded`). Any failure throws; rewriteDlpForEgress turns that into placeholders.
+ */
+function detokenizer(config: TransformerConfig, dlp: DlpEgress): DlpDetokenize | undefined {
+  if (dlp.mode !== 'restore' || !config.dlp.url) return undefined;
+  return async (tokens) => {
+    const res = await fetch(`${config.dlp.url}/v1/detokenize`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-s2s-key': config.dlp.s2sKey },
+      body: JSON.stringify({ workspaceId: dlp.workspaceId, tokens, originChannelId: dlp.originChannelId }),
+      signal: AbortSignal.timeout(DLP_DETOKENIZE_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`detokenize ${res.status}`);
+    const { results } = (await res.json()) as { results?: Array<{ token?: unknown; value?: unknown }> };
+    const values = new Map<string, string>();
+    for (const result of results ?? []) {
+      if (typeof result.token === 'string' && typeof result.value === 'string') values.set(result.token, result.value);
+    }
+    return values;
+  };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -177,12 +228,29 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
       return;
     }
     const results: string[] = [];
+    // One entry per item: the DLP counts of an item sent with `dlp`, null for the others.
+    const dlpCounts: ({ restored: number; placeholders: number; degraded: boolean } | null)[] = [];
     try {
       for (const [index, item] of body.items.entries()) {
-        const { template, inputs } = (item ?? {}) as { template?: unknown; inputs?: unknown };
+        const { template, dlp } = (item ?? {}) as { template?: unknown; dlp?: unknown };
+        let { inputs } = (item ?? {}) as { inputs?: unknown };
         if (!isComposeTemplateName(template)) {
           sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: unknown compose template`, index });
           return;
+        }
+        // A value built to leave the system (a mail): the tokens in its parts are rewritten before
+        // the template runs, while the text is still plain (a built MIME body is base64).
+        if (dlp === undefined || dlp === null) {
+          dlpCounts.push(null);
+        } else {
+          const egress = parseDlpEgress(dlp);
+          if (typeof egress === 'string') {
+            sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: ${egress}`, index });
+            return;
+          }
+          const rewritten = await rewriteDlpInValue(inputs, egress.mode, detokenizer(config, egress));
+          inputs = rewritten.value;
+          dlpCounts.push({ restored: rewritten.restored, placeholders: rewritten.placeholders, degraded: rewritten.degraded });
         }
         try {
           results.push(await runComposeTemplate(template, inputs));
@@ -196,7 +264,39 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
       // A Gmail message's parse is kept for this request (its batch) only.
       forgetParsedGmailMessage();
     }
-    sendJson(res, 200, { results });
+    sendJson(res, 200, { results, ...(dlpCounts.some(Boolean) ? { dlp: dlpCounts } : {}) });
+    return;
+  }
+
+  if (path === '/dlp-egress-batch' && req.method === 'POST') {
+    let raw: string;
+    try {
+      raw = await readBody(req);
+    } catch {
+      sendJson(res, 413, { error: 'Payload too large' });
+      res.on('finish', () => req.destroy());
+      return;
+    }
+    const body = parseJsonObject(raw);
+    if (typeof body === 'string') {
+      badRequest(res, body);
+      return;
+    }
+    const egress = parseDlpEgress(body);
+    if (typeof egress === 'string') {
+      badRequest(res, egress);
+      return;
+    }
+    if (!Array.isArray(body.items) || !body.items.every((item): item is { text: string } => typeof (item as { text?: unknown } | null)?.text === 'string')) {
+      badRequest(res, 'items must be an array of { text }');
+      return;
+    }
+    const texts = body.items.map((item) => item.text);
+    const { results, degraded } = await rewriteDlpForEgress(texts, egress.mode, detokenizer(config, egress));
+    if (degraded) {
+      console.error(JSON.stringify({ level: 'warn', message: 'dlp restore degraded to placeholders', workspaceId: egress.workspaceId, items: texts.length }));
+    }
+    sendJson(res, 200, { results, degraded });
     return;
   }
 
