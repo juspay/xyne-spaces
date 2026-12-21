@@ -200,8 +200,8 @@ The agent runs in two isolated layers:
 - **Claw pod (LLM runtime)** — only **5 path-scoped FS tools** (read/write/grep/find/ls),
   **no bash**, **no webfetch as a raw fetch**; every outbound call signed with a 6h HMAC
   session token. Its only egress is back to the claw-auth gateway.
-- **Sandbox VM (coding platform)** — a full Linux env **with bash** and a noVNC live
-  preview, driven by the agent's `sandbox-*` tools. It is a *separate, isolated VM*:
+- **Sandbox VM (coding platform)** — a full Linux env **with bash**, driven by the
+  agent's `sandbox-*` tools (users get no live view of it). It is a *separate, isolated VM*:
   **egress closed, no network, no access to gateway credentials**. So bash is available
   but safe by isolation. (Lockdown context: the May-14 exfil ran in the sandbox before
   egress was closed; the old `/users/:uid/mcp/call` route + LFI vector were removed.)

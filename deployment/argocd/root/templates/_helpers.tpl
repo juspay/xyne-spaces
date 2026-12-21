@@ -542,9 +542,7 @@ pdb:
 {{- $_ := set $env "KATA_ROUTER_URL" "http://xyne-sandbox-router:8080" }}
 {{- $_ := set $env "KATA_NAMESPACE" $root.Values.global.namespace }}
 {{- $_ := set $env "KATA_TEMPLATE" $sb.template.name }}
-{{- $_ := set $env "SANDBOX_PREVIEW_BASE_URL" (include "xyne-root.publicUrl" $root) }}
 {{- else }}
-{{- $_ := set $env "SANDBOX_PREVIEW_BASE_URL" "" }}
 {{- $_ := set $v "serviceAccount" (mergeOverwrite ($v.serviceAccount | default dict) (dict "automount" true)) }}
 {{- end }}
 {{- $_ := set $v "env" $env }}
