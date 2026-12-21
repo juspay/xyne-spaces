@@ -27,6 +27,8 @@ const log = createLogger("service-assertion");
  * functions (lib/run-callbacks.ts), so it neither signs for nor accepts itself.
  */
 export type ServiceName = "xyne-spaces" | "xyne-claw" | "xyne-claw-data-plane" | "xyne-claw-mcp";
+/** The services that may call claw-auth. The MCP service only receives from it. */
+export type CallerService = Exclude<ServiceName, "xyne-claw-mcp">;
 /** Services claw-auth may sign for. The vault only receives from it. */
 export type Audience = ServiceName | "xyne-claw-encryption";
 /** claw-auth's own name: the issuer of what it signs, the audience of what it accepts. */
@@ -133,22 +135,17 @@ function toPublicKey(pem: string): KeyObject | null {
   return key;
 }
 
-/** Public keys allowed to sign as `iss`, by kid. Each issuer has its own set. */
-function issuerKey(iss: ServiceName, kid: string): KeyObject | null {
-  if (iss === "xyne-spaces") {
-    const pem = CONFIG.spacesDelegationPublicKeys[kid];
-    return pem ? toPublicKey(pem) : null;
-  }
-  if (iss === "xyne-claw") {
-    const pem = CONFIG.clawRuntimePublicKeys[kid];
-    return pem ? toPublicKey(pem) : null;
-  }
-  if (iss === "xyne-claw-data-plane") {
-    const pem = CONFIG.clawDataPlanePublicKeys[kid];
-    return pem ? toPublicKey(pem) : null;
-  }
-  // The MCP service only receives from claw-auth.
-  return null;
+/** Public keys allowed to sign as each caller, by kid. Each caller has its own set. */
+const CALLER_KEYS: Record<CallerService, () => Record<string, string>> = {
+  "xyne-spaces": () => CONFIG.spacesDelegationPublicKeys,
+  "xyne-claw": () => CONFIG.clawRuntimePublicKeys,
+  "xyne-claw-data-plane": () => CONFIG.clawDataPlanePublicKeys,
+};
+
+/** Any other issuer (claw-auth itself, the MCP service) has no keys: its assertions verify nothing. */
+function issuerKey(iss: string, kid: string): KeyObject | null {
+  const pem = (CALLER_KEYS as Partial<Record<string, () => Record<string, string>>>)[iss]?.()[kid];
+  return pem ? toPublicKey(pem) : null;
 }
 
 function decodePart(part: string | undefined): Record<string, unknown> | null {
@@ -162,7 +159,7 @@ function decodePart(part: string | undefined): Record<string, unknown> | null {
 }
 
 export interface VerifiedService {
-  iss: ServiceName;
+  iss: CallerService;
   jti: string;
 }
 
@@ -181,7 +178,7 @@ export type ServiceAssertionError =
 /** Verify signature, type, issuer, audience, lifetime and request binding. Replay is checked separately. */
 export function verifyServiceAssertion(
   raw: unknown,
-  opts: { allow: readonly ServiceName[]; method: string; path: string; now?: number },
+  opts: { allow: readonly CallerService[]; method: string; path: string; now?: number },
 ): VerifiedService | ServiceAssertionError {
   if (typeof raw !== "string" || !raw.trim()) return "missing";
   const parts = raw.trim().split(".");
@@ -193,7 +190,7 @@ export function verifyServiceAssertion(
   const iss = payload["iss"];
   if (typeof iss !== "string" || !(opts.allow as readonly string[]).includes(iss)) return "issuer-not-allowed";
   const kid = typeof header["kid"] === "string" ? header["kid"] : "";
-  const key = kid ? issuerKey(iss as ServiceName, kid) : null;
+  const key = kid ? issuerKey(iss, kid) : null;
   if (!key) return "unknown-key";
   const ok = verify("sha256", Buffer.from(`${parts[0]}.${parts[1]}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(parts[2], "base64url"));
   if (!ok) return "bad-signature";
@@ -207,7 +204,7 @@ export function verifyServiceAssertion(
   if (payload["htm"] !== opts.method.toUpperCase() || payload["htu"] !== opts.path.split("?")[0]) return "not-bound-to-request";
   const jti = payload["jti"];
   if (typeof jti !== "string" || !jti) return "malformed";
-  return { iss: iss as ServiceName, jti };
+  return { iss: iss as CallerService, jti };
 }
 
 /** Accept each assertion once (shared across replicas). Fails closed when Redis is down. */
@@ -226,8 +223,8 @@ function requestPath(req: Request): string {
 }
 
 /** The service that signed this request, when a route was reached through requireService. */
-export function callerService(req: Request): ServiceName | undefined {
-  return (req as Request & { callerService?: ServiceName }).callerService;
+export function callerService(req: Request): CallerService | undefined {
+  return (req as Request & { callerService?: CallerService }).callerService;
 }
 
 /**
@@ -237,8 +234,8 @@ export function callerService(req: Request): ServiceName | undefined {
  */
 export async function authenticateCaller(
   req: Request,
-  allow: readonly ServiceName[],
-): Promise<ServiceName | "missing" | "rejected" | "unavailable"> {
+  allow: readonly CallerService[],
+): Promise<CallerService | "missing" | "rejected" | "unavailable"> {
   const known = callerService(req);
   if (known) return allow.includes(known) ? known : "rejected";
   const raw = req.headers[SERVICE_ASSERTION_HEADER];
@@ -254,7 +251,7 @@ export async function authenticateCaller(
     log.warn(`[service-assertion] replayed (${result.iss}) ${req.method} ${requestPath(req)}`);
     return "rejected";
   }
-  (req as Request & { callerService?: ServiceName }).callerService = result.iss;
+  (req as Request & { callerService?: CallerService }).callerService = result.iss;
   return result.iss;
 }
 
@@ -262,7 +259,7 @@ export async function authenticateCaller(
  * Only the listed services may call this route. Sets req.callerService.
  * 401 for a missing/invalid assertion, 503 when the replay check can't run.
  */
-export function requireService(...allow: ServiceName[]) {
+export function requireService(...allow: CallerService[]) {
   return async function requireServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
     const caller = await authenticateCaller(req, allow);
     if (caller === "unavailable") {

@@ -3,7 +3,12 @@
  * it and carried through every await in an AsyncLocalStorage. Routes, stores and the Prisma
  * backstop (acl/backstop.ts) read it from here; nothing reads `x-user-id` to decide access.
  *
- *   user      a person, from a Spaces session or a Spaces delegation token
+ * Why AsyncLocalStorage: the backstop runs inside a Prisma extension, which gets only the query,
+ * so the principal can't be passed down as an argument; and a module-level variable would be
+ * overwritten by an overlapping request, so one request's queries would run as another person.
+ * AsyncLocalStorage keeps one value per async chain: concurrent requests each see their own.
+ *
+ *   user     a person, from a Spaces session or a Spaces delegation token
  *   run       a person's (or an agent's own) run, from its session token
  *   service   another service, by its signed assertion, naming no person
  *
@@ -15,7 +20,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Request } from "express";
 
 export type ServicePrincipalName =
-  | "xyne-spaces" | "xyne-claw" | "xyne-claw-auth" | "xyne-claw-data-plane" | "xyne-claw-mcp"
+  | "xyne-spaces" | "xyne-claw" | "xyne-claw-data-plane"
   /** Workers that sweep rows across people (schedulers, recovery, retention). */
   | "scheduler"
   /** Slack events and commands, once their Slack signature is checked; they act as the linked person. */
