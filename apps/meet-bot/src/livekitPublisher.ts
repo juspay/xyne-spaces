@@ -9,6 +9,7 @@ import {
   TrackPublishOptions,
   TrackSource,
 } from "@livekit/rtc-node";
+import { LevelMeter } from "./audioDiagnostics.js";
 import { log } from "./log.js";
 
 /** Sample rate of the PCM the meeting page sends (see inpage/meet-capture.js). */
@@ -52,15 +53,18 @@ export class LivekitPublisher {
   private pending = new Int16Array(0);
   private queue: Promise<unknown> = Promise.resolve();
   private failed = false;
+  private framesSent = 0;
+  private readonly level = new LevelMeter();
   disconnected = false;
 
+  /** `kind` is what the logs call it: "default", or "speaker" (never the speaker's name). */
   constructor(
     private readonly sessionId: string,
-    readonly label: string,
+    private readonly kind: "default" | "speaker",
   ) {
     this.room.on(RoomEvent.Disconnected, (reason) => {
       this.disconnected = true;
-      log.warn("livekit_disconnected", { sessionId, participant: label, reason: String(reason) });
+      log.warn("livekit_disconnected", { sessionId, participant: this.kind, reason: String(reason) });
     });
   }
 
@@ -74,11 +78,11 @@ export class LivekitPublisher {
         track,
         new TrackPublishOptions({ source: TrackSource.SOURCE_MICROPHONE }),
       );
-      log.info("livekit_publishing", { sessionId: this.sessionId, participant: this.label, room: this.room.name });
+      log.info("livekit_publishing", { sessionId: this.sessionId, participant: this.kind, room: this.room.name });
     });
     this.queue = connected.catch((error: unknown) => {
       this.failed = true;
-      log.warn("livekit_connect_failed", { sessionId: this.sessionId, participant: this.label, error: String(error) });
+      log.warn("livekit_connect_failed", { sessionId: this.sessionId, participant: this.kind, error: String(error) });
     });
     return connected;
   }
@@ -97,9 +101,14 @@ export class LivekitPublisher {
     for (; offset + FRAME_SAMPLES <= all.length; offset += FRAME_SAMPLES) {
       const frame = new AudioFrame(all.slice(offset, offset + FRAME_SAMPLES), CAPTURE_SAMPLE_RATE, 1, FRAME_SAMPLES);
       this.queue = this.queue
-        .then(() => (this.usable ? this.source.captureFrame(frame) : undefined))
+        .then(async () => {
+          if (!this.usable) return;
+          await this.source.captureFrame(frame);
+          this.framesSent += 1;
+          this.level.add(frame.data);
+        })
         .catch((error: unknown) =>
-          log.warn("livekit_capture_failed", { sessionId: this.sessionId, participant: this.label, error: String(error) }),
+          log.warn("livekit_capture_failed", { sessionId: this.sessionId, participant: this.kind, error: String(error) }),
         );
     }
     this.pending = all.slice(offset);
@@ -107,6 +116,14 @@ export class LivekitPublisher {
 
   async close(): Promise<void> {
     await this.queue;
+    log.info("livekit_audio_sent", {
+      sessionId: this.sessionId,
+      participant: this.kind,
+      audioSeconds: Math.round(this.framesSent / 100),
+      ...this.level.read(),
+      failed: this.failed,
+      disconnected: this.disconnected,
+    });
     await this.room.disconnect().catch(() => undefined);
     await this.source.close().catch(() => undefined);
   }
