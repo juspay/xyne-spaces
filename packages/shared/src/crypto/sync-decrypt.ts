@@ -5,6 +5,8 @@ import { getClientManifest } from './client-manifest.js';
 import type { ClientManifestRule } from './client-manifest.js';
 import { encryptBodyWithRule, findMutatorRule } from './manifest-encrypt.js';
 import { Event as LogEvent } from '../logger/events.js';
+import type { EncryptedTableConfig } from '../zero/query-validation.js';
+import { type StoredPaths, isStoredPath, mapStoredPaths, storedPaths } from '@xyne/spec';
 
 /**
  * Decrypt-on-ingest for Zero's sync socket.
@@ -25,6 +27,9 @@ const ZERO_SYNC_PATH = /\/sync\/v\d+\/connect/;
 /** `null` while the keys are not ready yet; `'disabled'` when client encryption is off. */
 export type SyncKeyring = TransitKeyring | null | 'disabled';
 type KeyringSource = () => SyncKeyring;
+/** The encrypted-fields config by table (`/transit/config`); `{}` until it is loaded. */
+type EncryptedFields = Readonly<Record<string, EncryptedTableConfig>>;
+type EncryptedFieldsSource = () => EncryptedFields;
 
 /**
  * Set by the proxy on every row it rewrote; not a column. Dropped from rows that are fully
@@ -53,6 +58,62 @@ const decryptValue = async (ciphertext: string, keyring: TransitKeyring): Promis
   }
 };
 
+const NESTED = new WeakMap<readonly string[], StoredPaths>();
+const NO_PATHS: StoredPaths = new Map();
+
+/**
+ * The paths `encryptedFields` names inside `table`'s json columns (`actions[].label`, `tags[]`), by
+ * column; built once per config snapshot. A column listed by name needs no config: its value is
+ * transit ciphertext or not.
+ */
+export function nestedPathsOf(encryptedFields: EncryptedFields, table: string | undefined): StoredPaths {
+  const fields = table === undefined ? undefined : encryptedFields[table]?.fields;
+  if (!fields) return NO_PATHS;
+  let paths = NESTED.get(fields);
+  if (!paths) {
+    paths = storedPaths(fields.filter(isStoredPath));
+    NESTED.set(fields, paths);
+  }
+  return paths;
+}
+
+/** The transit ciphertext values of a row's column: the value itself, or those at its configured paths. */
+function unreadableIn(paths: StoredPaths, column: string, value: unknown): string[] {
+  if (isTransitCiphertextValue(value)) return [value];
+  const found: string[] = [];
+  if (value && typeof value === 'object') {
+    mapStoredPaths(paths, column, value, leaf => {
+      if (isTransitCiphertextValue(leaf)) found.push(leaf);
+      return leaf;
+    });
+  }
+  return found;
+}
+
+/**
+ * A row's column with each transit ciphertext in it (the value itself, or one at its configured
+ * paths) replaced by what `open` gives, or kept when it gives `undefined`. The value itself when
+ * nothing is replaced.
+ */
+export function mapUnreadable(
+  paths: StoredPaths,
+  column: string,
+  value: unknown,
+  open: (ciphertext: string) => string | undefined,
+): unknown {
+  if (isTransitCiphertextValue(value)) return open(value) ?? value;
+  if (!value || typeof value !== 'object' || !paths.has(column)) return value;
+  let replaced = false;
+  const out = mapStoredPaths(paths, column, value, leaf => {
+    if (!isTransitCiphertextValue(leaf)) return leaf;
+    const plaintext = open(leaf);
+    if (plaintext === undefined) return leaf;
+    replaced = true;
+    return plaintext;
+  });
+  return replaced ? out : value;
+}
+
 interface PokeDecryption {
   /** The message with its fields decrypted, or null when nothing changed. */
   message: unknown | null;
@@ -60,7 +121,11 @@ interface PokeDecryption {
   failed: number;
 }
 
-async function decryptPoke(message: unknown, keyring: TransitKeyring | null): Promise<PokeDecryption> {
+async function decryptPoke(
+  message: unknown,
+  keyring: TransitKeyring | null,
+  encryptedFields: EncryptedFields,
+): Promise<PokeDecryption> {
   if (!Array.isArray(message) || message[0] !== 'pokePart') return { message: null, failed: 0 };
   const body = message[1] as { rowsPatch?: unknown } | undefined;
   if (!body || !Array.isArray(body.rowsPatch)) return { message: null, failed: 0 };
@@ -75,26 +140,35 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null): Pr
       if (!key) return patch;
       const row = op[key] as Record<string, unknown>;
       const tagged = TABLE_NAME_KEY in row;
-      const fields = Object.entries(row).filter(([, value]) => isTransitCiphertextValue(value));
+      const paths = nestedPathsOf(encryptedFields, typeof op.tableName === 'string' ? op.tableName : undefined);
+      const fields = Object.entries(row)
+        .map(([field, value]) => [field, value, unreadableIn(paths, field, value)] as const)
+        .filter(([, , ciphertexts]) => ciphertexts.length > 0);
       if (fields.length === 0 && !tagged) return patch;
 
       const decrypted = { ...row };
-      let rowFailed = keyring ? 0 : fields.length;
+      let rowFailed = keyring ? 0 : fields.reduce((count, [, , ciphertexts]) => count + ciphertexts.length, 0);
       if (keyring) {
         await Promise.all(
-          fields.map(async ([field, value]) => {
-            try {
-              decrypted[field] = await decryptValue(value as string, keyring);
-              changed = true;
-            } catch (error) {
-              rowFailed += 1;
-              getCryptoLogger().warn(LogEvent.ENCRYPTION_WS_MESSAGE_DECRYPT, {
-                outcome: 'failed',
-                table: String(op.tableName ?? 'unknown'),
-                field,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            }
+          fields.map(async ([field, value, ciphertexts]) => {
+            const opened = new Map<string, string>();
+            await Promise.all(
+              ciphertexts.map(async ciphertext => {
+                try {
+                  opened.set(ciphertext, await decryptValue(ciphertext, keyring));
+                  changed = true;
+                } catch (error) {
+                  rowFailed += 1;
+                  getCryptoLogger().warn(LogEvent.ENCRYPTION_WS_MESSAGE_DECRYPT, {
+                    outcome: 'failed',
+                    table: String(op.tableName ?? 'unknown'),
+                    field,
+                    error: error instanceof Error ? error.message : String(error),
+                  });
+                }
+              }),
+            );
+            decrypted[field] = mapUnreadable(paths, field, value, ciphertext => opened.get(ciphertext));
           }),
         );
       }
@@ -123,8 +197,9 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null): Pr
 export async function decryptPokeMessage(
   message: unknown,
   keyring: TransitKeyring,
+  encryptedFields: EncryptedFields = {},
 ): Promise<unknown | null> {
-  return (await decryptPoke(message, keyring)).message;
+  return (await decryptPoke(message, keyring, encryptedFields)).message;
 }
 
 interface FrameDecryption {
@@ -132,7 +207,11 @@ interface FrameDecryption {
   failed: number;
 }
 
-async function decryptFrame(data: string, keyring: TransitKeyring | null): Promise<FrameDecryption> {
+async function decryptFrame(
+  data: string,
+  keyring: TransitKeyring | null,
+  encryptedFields: EncryptedFields,
+): Promise<FrameDecryption> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(data);
@@ -143,7 +222,7 @@ async function decryptFrame(data: string, keyring: TransitKeyring | null): Promi
   const timedOut = new Promise<PokeDecryption>(resolve => {
     timer = setTimeout(() => resolve({ message: null, failed: 1 }), DECRYPT_TIMEOUT_MS);
   });
-  const { message, failed } = await Promise.race([decryptPoke(parsed, keyring), timedOut]).finally(() => clearTimeout(timer));
+  const { message, failed } = await Promise.race([decryptPoke(parsed, keyring, encryptedFields), timedOut]).finally(() => clearTimeout(timer));
   return { data: message === null ? data : JSON.stringify(message), failed };
 }
 
@@ -161,6 +240,7 @@ function closeEventLike(event: CloseEvent): Event {
 export function createDecryptingWebSocket(
   Base: typeof WebSocket,
   getKeyring: KeyringSource,
+  getEncryptedFields: EncryptedFieldsSource = () => ({}),
 ): typeof WebSocket {
   const released = new WeakSet<Event>();
   // Counted across sockets: each resync is a new connection.
@@ -205,7 +285,7 @@ export function createDecryptingWebSocket(
       event.stopImmediatePropagation();
       // Decrypts start at once (frames overlap); delivery stays in arrival order.
       const ready: Promise<FrameDecryption> = rewrite
-        ? decryptFrame(data as string, keyring).catch(() => ({ data: data as string, failed: 1 }))
+        ? decryptFrame(data as string, keyring, getEncryptedFields()).catch(() => ({ data: data as string, failed: 1 }))
         : Promise.resolve({ data: data as string, failed: 0 });
       this.#deliverInOrder(async () => {
         const frame = await ready;
@@ -411,6 +491,7 @@ export function createEncryptingWebSocket(Base: typeof WebSocket, getKeyring: Ke
 let installed = false;
 let currentKeyring: KeyringSource = () => null;
 let currentMutationKeyring: KeyringSource | null = null;
+let currentEncryptedFields: EncryptedFieldsSource = () => ({});
 
 /**
  * Whether Zero's sync socket encrypts the args of outgoing mutations: the WebSocket is swapped
@@ -427,17 +508,20 @@ export function isSyncEncryptionInstalled(): boolean {
  * `'disabled'` when mutation args are not encrypted and `null` while the keys are not ready,
  * which holds the mutations that need them. Zero looks up the global WebSocket each time it
  * connects, so call this before the Zero instance is created. Each call replaces the sources;
- * the WebSocket is swapped only once.
+ * the WebSocket is swapped only once. `getEncryptedFields` gives the paths into json columns to
+ * decrypt at; a column's own value is decrypted without it.
  */
 export function installSyncDecryption(
   getKeyring: KeyringSource,
   getMutationKeyring?: KeyringSource,
+  getEncryptedFields?: EncryptedFieldsSource,
 ): void {
   currentKeyring = getKeyring;
   currentMutationKeyring = getMutationKeyring ?? null;
+  currentEncryptedFields = getEncryptedFields ?? (() => ({}));
   if (installed || typeof globalThis.WebSocket !== 'function') return;
   globalThis.WebSocket = createEncryptingWebSocket(
-    createDecryptingWebSocket(globalThis.WebSocket, () => currentKeyring()),
+    createDecryptingWebSocket(globalThis.WebSocket, () => currentKeyring(), () => currentEncryptedFields()),
     () => currentMutationKeyring?.() ?? 'disabled',
   );
   installed = true;
