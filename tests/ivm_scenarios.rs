@@ -1588,7 +1588,7 @@ fn column_index_matches_every_operator_family() {
         (1.into(), vec!["in", "lt", "lte", "neq"]),
         (Value::String("5".into()), vec!["neq", "not-in", "str"]),
         (Value::Null, vec![]),
-        (Value::Float(f64::NAN), vec!["neq", "not-in"]),
+        (Value::Float(f64::NAN), vec!["gt", "gte", "neq", "not-in"]),
     ];
     for (id, (value, expected)) in cases.into_iter().enumerate() {
         let write = insert(&tickets, id as i64 + 1, &[("points", value.clone())]);
@@ -1623,6 +1623,69 @@ fn routing_probes_columns_instead_of_evaluating_every_condition() {
     );
     assert_eq!(cost.index_hits, 1);
     assert!(cost.columns_probed >= 1);
+}
+
+/// Range routing for `Float(NaN)` agrees with predicate evaluation and
+/// PostgreSQL's `float8` total order: `NaN` enters `>`, `>=` views on
+/// insert, stays held when an existing row updates to `NaN`, and `NaN`
+/// thresholds route finite and infinite writes consistently.
+#[test]
+fn float_nan_range_routing_matches_predicate_evaluation() {
+    use ComparisonOperator::*;
+    let tickets = table("tickets");
+    let mut ivm = Local::new(SingleTableIVM::new(), Rc::new(MemoryStorage::new()));
+    let names = Names::default();
+    let filters: Vec<(&str, Where)> = vec![
+        ("gt-5", Where::condition("points", GT, 5.0)),
+        ("gte-inf", Where::condition("points", GTE, f64::INFINITY)),
+        ("lt-inf", Where::condition("points", LT, f64::INFINITY)),
+        ("gt-nan", Where::condition("points", GT, f64::NAN)),
+        ("gte-nan", Where::condition("points", GTE, f64::NAN)),
+        ("lt-nan", Where::condition("points", LT, f64::NAN)),
+        ("lte-nan", Where::condition("points", LTE, f64::NAN)),
+    ];
+    for (name, filter) in &filters {
+        names.register(&mut ivm, *name, query(&tickets, filter.clone()));
+    }
+    let values = [
+        Value::Float(f64::NEG_INFINITY),
+        Value::Int(5),
+        Value::Float(f64::INFINITY),
+        Value::Numeric(Numeric::Infinity),
+        Value::Float(f64::NAN),
+        Value::Float(-f64::NAN),
+        Value::Numeric(Numeric::NaN),
+        Value::Null,
+    ];
+    for (index, value) in values.iter().enumerate() {
+        let write = insert(&tickets, index as i64 + 1, &[("points", value.clone())]);
+        let ops = ivm.incremental_update(&write);
+        let row = write.new_row_image().expect("insert carries a row");
+        let mut expected: Vec<&str> = filters
+            .iter()
+            .filter(|(_, filter)| streamgres::ivm::evaluate(filter, &row.data, &mut 0))
+            .map(|(name, _)| *name)
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(names.impacted(&ops), expected, "points = {value:?}");
+    }
+    let seed = insert(&tickets, 100, &[("points", Value::Float(10.0))]);
+    let seeded = ivm.incremental_update(&seed);
+    assert!(names.impacted(&seeded).iter().any(|name| name == "gt-5"));
+    let to_nan = update(&tickets, 100, &[("points", Value::Float(f64::NAN))]);
+    let updated = ivm.incremental_update(&to_nan);
+    assert!(
+        updated
+            .iter()
+            .any(|delta| names.targets(delta, "gt-5") && matches!(delta.op, DataFrameOperation::Add(..))),
+        "updating a held row to NaN keeps it in `points > 5.0`"
+    );
+    assert!(
+        !updated
+            .iter()
+            .any(|delta| names.targets(delta, "gt-5") && matches!(delta.op, DataFrameOperation::Delete(..))),
+        "updating a held row to NaN must not delete it from `points > 5.0`"
+    );
 }
 
 /// Deltas are folded per row: three subscriptions holding one row
