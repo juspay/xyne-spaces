@@ -149,43 +149,46 @@ function AgentThreadItem({ row, channelId, isActive }: AgentThreadItemProps): Re
           dateTime={new Date(row.lastActivityAt).toISOString()}
           className={cn(
             'shrink-0 text-[11px] font-normal text-muted-foreground',
-            menuOpen ? 'invisible' : 'group-hover:invisible group-focus-within:invisible',
+            !row.isTicket &&
+              (menuOpen ? 'invisible' : 'group-hover:invisible group-focus-within:invisible'),
           )}
         >
           {formatRelativeTime(row.lastActivityAt)}
         </time>
       </Link>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger asChild>
-          <button
-            type='button'
-            className={cn(
-              'absolute right-2 top-1/2 -translate-y-1/2 items-center justify-center rounded-md p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-              menuOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
-            )}
-            aria-label={`Thread options for ${row.text}`}
-            data-track-category='CHAT_SIDEBAR'
-            data-track-name='AGENT_THREAD_MENU'
+      {row.isTicket ? null : (
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type='button'
+              className={cn(
+                'absolute right-2 top-1/2 -translate-y-1/2 items-center justify-center rounded-md p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                menuOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
+              )}
+              aria-label={`Thread options for ${row.text}`}
+              data-track-category='CHAT_SIDEBAR'
+              data-track-name='AGENT_THREAD_MENU'
+            >
+              <ThreeDotsMenuVertical size={14} className='shrink-0' />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align='end'
+            onCloseAutoFocus={event => event.preventDefault()}
+            className='min-w-[160px]'
           >
-            <ThreeDotsMenuVertical size={14} className='shrink-0' />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align='end'
-          onCloseAutoFocus={event => event.preventDefault()}
-          className='min-w-[160px]'
-        >
-          <DropdownMenuItem
-            className='gap-2'
-            onSelect={() => setIsRenaming(true)}
-            data-track-category='CHAT_SIDEBAR'
-            data-track-name='RENAME_AGENT_THREAD'
-          >
-            <PencilEdit size={14} className='shrink-0' />
-            <span className='flex-1'>Rename</span>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <DropdownMenuItem
+              className='gap-2'
+              onSelect={() => setIsRenaming(true)}
+              data-track-category='CHAT_SIDEBAR'
+              data-track-name='RENAME_AGENT_THREAD'
+            >
+              <PencilEdit size={14} className='shrink-0' />
+              <span className='flex-1'>Rename</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </li>
   );
 }

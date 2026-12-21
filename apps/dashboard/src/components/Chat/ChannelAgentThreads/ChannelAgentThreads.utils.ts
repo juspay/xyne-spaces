@@ -1,5 +1,10 @@
 import { marked } from 'marked';
-import { CHANNEL_AGENT_THREADS_SHOWN, parseInitialMessageMd, parseRepliesMd } from '@xyne/shared';
+import {
+  CHANNEL_AGENT_THREADS_SHOWN,
+  parseInitialMessageMd,
+  parseRepliesMd,
+  parseTicketMd,
+} from '@xyne/shared';
 import type { InitialMessageSummary } from '@xyne/shared';
 import { htmlToPlainText } from '../../../utils/sanitizer';
 import { isUndecryptableMessage } from '../../../utils/undecryptableMessage';
@@ -47,6 +52,11 @@ function rootMessageText(source: AgentThreadSource, summary: InitialMessageSumma
   return source.initialMessage?.attachments[0]?.originalFilename ?? FALLBACK_THREAD_TEXT;
 }
 
+function ticketTitleOf(ticketMd: string | null | undefined): string {
+  const title = parseTicketMd(ticketMd ?? null)?.title?.trim();
+  return title && !isUndecryptableMessage(title) ? title : '';
+}
+
 export function toAgentThreadRow(source: AgentThreadSource): AgentThreadRow | null {
   const summary = parseInitialMessageMd(source.initial_message_md);
   if (summary?.isDeleted) {
@@ -55,16 +65,19 @@ export function toAgentThreadRow(source: AgentThreadSource): AgentThreadRow | nu
   const latestReplierId = parseRepliesMd(source.replies_md).repliers.at(-1);
   const participant = source.participants[0];
   const lastReplyAt = participant?.lastReplyAt ?? null;
+  const isTicket = Boolean(source.ticketId);
+  const ticketTitle = isTicket ? ticketTitleOf(source.ticket_md) : '';
   const title = source.title?.trim();
-  const customTitle = title && !isUndecryptableMessage(title) ? title : '';
+  const customTitle = !isTicket && title && !isUndecryptableMessage(title) ? title : '';
 
   return {
     conversationId: source.conversationId,
-    text: customTitle || rootMessageText(source, summary),
+    text: ticketTitle || customTitle || rootMessageText(source, summary),
     customTitle,
     avatarUserIds: [...new Set([source.createdBy, latestReplierId].filter(isPresent))],
     lastActivityAt: source.lastActivityAt,
     isUnread: lastReplyAt !== null && lastReplyAt > (participant?.lastReadAt ?? 0),
+    isTicket,
   };
 }
 

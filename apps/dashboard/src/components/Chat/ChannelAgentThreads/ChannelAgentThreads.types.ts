@@ -8,6 +8,8 @@ export interface AgentThreadSource {
   createdBy: string;
   lastActivityAt: number;
   title?: string | null;
+  ticketId?: string | null;
+  ticket_md?: string | null;
   initial_message_md?: string | null;
   replies_md?: string | null;
   participants: ReadonlyArray<{ lastReadAt?: number | null; lastReplyAt?: number | null }>;
@@ -21,6 +23,7 @@ export interface AgentThreadRow {
   avatarUserIds: string[];
   lastActivityAt: number;
   isUnread: boolean;
+  isTicket: boolean;
 }
 
 export interface AgentThreadItemProps {

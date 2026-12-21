@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MessageType, serializeInitialMessageMd } from '@xyne/shared';
+import { MessageType, serializeInitialMessageMd, serializeTicketMd } from '@xyne/shared';
 import { toAgentThreadRow, toAgentThreadRows } from './ChannelAgentThreads.utils';
 import type { AgentThreadSource } from './ChannelAgentThreads.types';
 
@@ -61,5 +61,37 @@ describe('toAgentThreadRows', () => {
 
   it('keeps a short list whole', () => {
     expect(toAgentThreadRows([thread(0), thread(1)])).toHaveLength(2);
+  });
+});
+
+describe('ticket threads', () => {
+  const ticketMd = serializeTicketMd({
+    id: 't1',
+    title: 'Fix login',
+    description: null,
+    statusV2: 'OPEN' as never,
+    priority: 'MEDIUM' as never,
+    assignedTo: null,
+    createdBy: 'u1',
+    createdAt: 1,
+    eta: null,
+    xyneId: 'XYNE-1',
+    stageName: null,
+    ticketType: null,
+    channelId: 'ch1',
+    conversationId: 'c1',
+  });
+
+  it('shows the ticket title and cannot be renamed', () => {
+    const row = toAgentThreadRow({
+      ...source('Old custom name'),
+      ticketId: 't1',
+      ticket_md: ticketMd,
+    });
+    expect(row).toMatchObject({ text: 'Fix login', customTitle: '', isTicket: true });
+  });
+
+  it('keeps a plain thread renamable', () => {
+    expect(toAgentThreadRow(source('Launch plan'))?.isTicket).toBe(false);
   });
 });
