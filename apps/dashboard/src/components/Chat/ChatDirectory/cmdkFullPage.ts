@@ -34,20 +34,17 @@ import type {
 
 // ─── Motion ─────────────────────────────────────────────────────────────────
 
-const MORPH_MS = 380;
+const EXPAND_MS = 240;
+const COLLAPSE_MS = 180;
+// The card a Cmd+K that opens full page grows, with no palette to open out of.
+const CARD_GROW_MS = 380;
 const MORPH_EASE = 'cubic-bezier(.16,1,.3,1)';
 const CONTENT_FADE_MS = 160;
 // The palette's md:rounded-2xl.
 const MODAL_RADIUS = '16px';
-// The palette's shadow (its class in ChannelCommandMenu), for the collapse stand-in.
+// The palette's shadow (its class in ChannelCommandMenu), for the cards that stand in for it.
 const MODAL_SHADOW =
   '0px 7px 15px 0px #0000000D, 0px 28px 28px 0px #00000017, 0px 62px 37px 0px #0000000D, 0px 111px 44px 0px #00000003';
-// Hides the palette's content while it grows into full page, through a rule in global.css rather
-// than per-child animations, so rows that render meanwhile stay hidden.
-const SURFACE_ONLY_ATTR = 'data-cmdk-surface-only';
-// The results-page skeleton the grown palette shows while the page renders; the surface-only rule
-// leaves it visible.
-const SKELETON_ATTR = 'data-cmdk-skeleton';
 
 /** Results-page param carrying the result that was highlighted when the palette expanded. */
 export const SELECTED_RESULT_PARAM = 'sel';
@@ -70,6 +67,12 @@ export const KEPT_PATH_ATTR = 'data-cmdk-kept-path';
  * it while it opens (global.css).
  */
 export const KEPT_DRAWN_ATTR = 'data-cmdk-drawn';
+
+/**
+ * On the full-page target while the palette waits for the results page to be ready behind it: keeps
+ * that page unseen (global.css).
+ */
+const OPENING_ATTR = 'data-cmdk-opening';
 
 /** Inside the full-page target: the results page itself. */
 export const RESULTS_PAGE_ATTR = 'data-cmdk-results-page';
@@ -116,8 +119,9 @@ export const prefersReducedMotion = (): boolean =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Explicit geometry for one end of the morph. `transform: none` and `max-width: none` lift the
-// palette's centring translate and max-w cap for the length of the animation.
+// Explicit geometry for one end of a growing card or a shrinking palette. `translate: none`
+// (Tailwind v4 centres with it, not with `transform`) and `max-width: none` lift the palette's
+// centring and max-w cap for the length of the animation.
 const frame = (box: Box, borderRadius: string, boxShadow: string): Keyframe => ({
   top: `${box.top}px`,
   left: `${box.left}px`,
@@ -125,17 +129,9 @@ const frame = (box: Box, borderRadius: string, boxShadow: string): Keyframe => (
   height: `${box.height}px`,
   borderRadius,
   boxShadow,
-  transform: 'none',
+  translate: 'none',
   maxWidth: 'none',
 });
-
-const fadeChildren = (
-  el: HTMLElement,
-  keyframes: Keyframe[],
-  options: KeyframeAnimationOptions,
-): void => {
-  Array.from(el.children).forEach(child => child.animate(keyframes, options));
-};
 
 // A flag code can wait on: `wait` resolves once it is open, or after `timeoutMs` at the latest so
 // nothing waits on it for ever (`onTimeout` runs then).
@@ -173,41 +169,46 @@ function createLatch(initiallyOpen: boolean): {
 }
 
 /**
- * Grow the palette from where it sits to full page. Resolves once it covers the route area, so
- * the caller can hand off to the route; the element keeps its final frame until it unmounts.
+ * Expand, first half: the palette stays as it is while the route goes to full page unseen behind
+ * it, over the page it was opened on, which stays drawn. `openFullPage` is the second half.
  */
-export function growToFullPage(el: HTMLElement): Promise<void> {
+export function holdForFullPage(el: HTMLElement): void {
   window.dispatchEvent(new Event(PAGE_COVERING_EVENT));
-  if (prefersReducedMotion()) return Promise.resolve();
-  const from = el.getBoundingClientRect();
-  lastModalBox = { top: from.top, left: from.left, width: from.width, height: from.height };
-  const shadow = getComputedStyle(el).boxShadow;
-  // The content steps aside first so the layout never visibly reflows mid-resize.
-  fadeChildren(el, [{ opacity: 1 }, { opacity: 0 }], {
-    duration: CONTENT_FADE_MS,
-    easing: 'ease',
-    fill: 'forwards',
+  if (prefersReducedMotion()) return;
+  openingFullPage = true;
+  const { top, left, width, height } = el.getBoundingClientRect();
+  lastModalBox = { top, left, width, height };
+  const target = fullPageTarget();
+  target?.setAttribute(OPENING_ATTR, '');
+  pageUnderFullPage(target)?.setAttribute(KEPT_DRAWN_ATTR, '');
+}
+
+/**
+ * Expand, second half, once the results page is ready: it takes the palette's place in one frame, at
+ * the palette's size, and grows to full page from there. The two are never on screen together —
+ * their rows sit in different places, so any overlap reads as doubled text.
+ */
+export function openFullPage(el: HTMLElement): Promise<void> {
+  const target = fullPageTarget();
+  const layer = fullPageLayer();
+  // No longer held: the palette closed while it waited, and the page is already on screen.
+  if (!target?.hasAttribute(OPENING_ATTR) || !layer) return Promise.resolve();
+  target.removeAttribute(OPENING_ATTR);
+  const card = surfaceCard(fullPageBox(), modalBox());
+  target.append(card);
+  growLayer(layer, fullPageBox(), modalBox());
+  el.style.opacity = '0';
+  // A cancelled animation (the palette closed mid-way) still hands off.
+  return Promise.allSettled(morphAnimations.map(animation => animation.finished)).then(() => {
+    card.remove();
+    showLayer();
   });
-  // Faded out: keep it that way for whatever renders while the palette grows and hands off.
-  setTimeout(() => el.setAttribute(SURFACE_ONLY_ATTR, ''), CONTENT_FADE_MS);
-  // What fills the page while it renders: the results page's outline, coming in as the palette
-  // lands, so the grown palette is never a blank sheet.
-  el.append(resultsSkeleton());
-  const growth = el.animate(
-    [frame(from, MODAL_RADIUS, shadow), frame(fullPageBox(), '0px', 'none')],
-    { duration: MORPH_MS, easing: MORPH_EASE, fill: 'forwards' },
-  );
-  // A cancelled animation (the palette unmounted mid-way) still hands off.
-  return growth.finished.then(
-    () => undefined,
-    () => undefined,
-  );
 }
 
 // The results page in outline — its header, the filter row, a column of result rows, all plain
-// blocks, with no stand-in search box — drawn outside React so it is up even while the page
-// itself is still rendering. Only opacity animates (on the compositor), so it keeps moving
-// through that work too.
+// blocks, with no stand-in search box — for a Cmd+K that opens full page with no palette to grow,
+// drawn outside React so it is up even while the page itself is still rendering. Only opacity
+// animates (on the compositor), so it keeps moving through that work too.
 function resultsSkeleton(): HTMLElement {
   const block = (style: Partial<CSSStyleDeclaration>): HTMLElement => {
     const div = document.createElement('div');
@@ -222,7 +223,6 @@ function resultsSkeleton(): HTMLElement {
   };
 
   const root = document.createElement('div');
-  root.setAttribute(SKELETON_ATTR, '');
   root.setAttribute('aria-hidden', 'true');
   Object.assign(root.style, {
     position: 'absolute',
@@ -275,7 +275,7 @@ function resultsSkeleton(): HTMLElement {
 
   root.animate([{ opacity: 0 }, { opacity: 1 }], {
     duration: CONTENT_FADE_MS,
-    delay: MORPH_MS - CONTENT_FADE_MS,
+    delay: CARD_GROW_MS - CONTENT_FADE_MS,
     easing: 'ease',
     fill: 'forwards',
   });
@@ -283,7 +283,7 @@ function resultsSkeleton(): HTMLElement {
   // route and the page's search, each given up on after 3s).
   list.animate([{ opacity: 1 }, { opacity: 0.55 }, { opacity: 1 }], {
     duration: 1400,
-    delay: MORPH_MS,
+    delay: CARD_GROW_MS,
     iterations: 5,
     easing: 'ease-in-out',
   });
@@ -332,7 +332,7 @@ export function whenFullPageReady(timeoutMs: number): Promise<void> {
 }
 
 /**
- * Lift the grown palette off the results page once the route has rendered underneath it, so the
+ * Lift the grown card off the results page once the route has rendered underneath it, so the
  * page it grew from never shows through between the two.
  */
 export function fadeOutFullPage(el: HTMLElement): Promise<void> {
@@ -404,7 +404,7 @@ export function growCardToFullPage(navigate: (typed: string) => void): void {
   };
   void card
     .animate([frame(from, MODAL_RADIUS, MODAL_SHADOW), frame(fullPageBox(), '0px', 'none')], {
-      duration: MORPH_MS,
+      duration: CARD_GROW_MS,
       easing: MORPH_EASE,
       fill: 'forwards',
     })
@@ -546,8 +546,8 @@ export interface CollapseToCmdkDetail {
 // hand-off.
 let pendingCollapse = false;
 
-// Resolves once the collapsing palette is up and animating — the moment the collapse lets the page
-// it returns to render underneath.
+// Resolves once the collapsing palette has landed — the moment the collapse lets the page it returns
+// to render underneath.
 let collapseSettled: Promise<void> | null = null;
 let settleCollapse: (() => void) | null = null;
 function owedSettle(): void {
@@ -555,8 +555,7 @@ function owedSettle(): void {
     settleCollapse = resolve;
   });
 }
-// Settles once the palette's collapse animations have reached the compositor — two frames after
-// they start. From there they run on their own, so the page underneath can render alongside them.
+// Two frames later, so the palette's last frame is painted before the page underneath renders.
 function settleCollapseSoon(): void {
   const settle = settleCollapse;
   settleCollapse = null;
@@ -575,15 +574,13 @@ export function whenCollapseSettled(timeoutMs: number): Promise<void> {
 }
 
 // ─── Collapse stand-in ──────────────────────────────────────────────────────
-// A DOM card shrinks on the compositor while the returning page renders; the palette mounts under
-// it and takes over once it has landed, filled. With no page kept under full page, a cover instead.
+// The mirror of the expand: full page stays as it is while the palette gets ready over it unseen,
+// then the palette takes its place in one frame, at full-page size, and shrinks to where it sits.
+// With no page kept under full page, a cover goes behind the two.
 
 interface CollapseStandIn {
-  /** Null once the palette has taken the card over (see `landingCard`). */
-  card: HTMLElement | null;
+  origin: FullPageOrigin | null;
   cover: HTMLElement | null;
-  /** The page under full page and the full-page layer lifted off it. */
-  under: PageUnder | null;
   timer: ReturnType<typeof setTimeout>;
 }
 let standIn: CollapseStandIn | null = null;
@@ -591,7 +588,7 @@ let standIn: CollapseStandIn | null = null;
 // Never leave a stand-in up longer than this, whatever happens to the palette.
 const STAND_IN_MAX_MS = 6000;
 
-// Where the modal palette sits: measured as it grows (the shrink lands back there), or worked out
+// Where the modal palette sits: measured as it expands, or worked out
 // from its classes — centred, md:max-w-3xl wide, md:h-[549px] tall, md:top-[14vh].
 let lastModalBox: Box | null = null;
 function modalBox(): Box {
@@ -615,23 +612,17 @@ function pageBackground(target: Element | null): string {
   return 'hsl(var(--background))';
 }
 
-interface PageUnder {
-  kept: HTMLElement;
-  layer: HTMLElement;
-}
-
-// The page under full page and the layer over it, when there is a page to show.
-function pageUnderFullPage(target: Element | undefined): PageUnder | null {
+// The page under full page, when there is a page to show.
+function pageUnderFullPage(target: Element | undefined): HTMLElement | null {
   const kept = target?.querySelector<HTMLElement>(`:scope > [${KEPT_PAGE_ATTR}]`);
-  const layer = target?.querySelector<HTMLElement>(`:scope > [${RESULTS_PAGE_ATTR}]`);
-  if (!kept || !layer || kept.childElementCount === 0) return null;
-  return { kept, layer };
+  if (!kept || kept.childElementCount === 0) return null;
+  return kept;
 }
 
 // The page under full page skips rendering while full page opens, which keeps the expand light.
 // Once full page has settled it is drawn again, under the layer, so a collapse only has to lift
-// the layer off it — in the very frame it starts. Drawn after the expand's hand-off (the palette
-// lifts 160ms after the page is ready), and as the pointer reaches the collapse button, so even a
+// the layer off it — in the very frame it starts. Drawn after the expand's hand-off (full
+// page opens over 240ms once it is ready), and as the pointer reaches the collapse button, so even a
 // collapse right after landing finds it drawn.
 const DRAW_UNDER_DELAY_MS = 400;
 
@@ -644,7 +635,7 @@ const fullPageTarget = (): Element | undefined =>
 /** Draw the page under full page now, for a collapse. */
 export function drawPageUnderFullPage(): void {
   if (!isFullPageSearchPath(window.location.pathname)) return;
-  pageUnderFullPage(fullPageTarget())?.kept.setAttribute(KEPT_DRAWN_ATTR, '');
+  pageUnderFullPage(fullPageTarget())?.setAttribute(KEPT_DRAWN_ATTR, '');
 }
 
 function scheduleDrawPageUnderFullPage(): void {
@@ -657,31 +648,135 @@ function scheduleDrawPageUnderFullPage(): void {
   }, DRAW_UNDER_DELAY_MS);
 }
 
+const fullPageLayer = (): HTMLElement | null =>
+  fullPageTarget()?.querySelector<HTMLElement>(`:scope > [${RESULTS_PAGE_ATTR}]`) ?? null;
+
+// The results page's move, held at its last frame until what comes next has taken over.
+const morphAnimations: Animation[] = [];
+
+function endMorph(): void {
+  morphAnimations.splice(0).forEach(animation => animation.cancel());
+}
+
+// Steps for the content's counter-scale: enough that it strays from the layer's by under a pixel.
+const COUNTER_SCALE_STEPS = 40;
+
+const OPEN_TIMING: KeyframeAnimationOptions = {
+  duration: EXPAND_MS,
+  easing: MORPH_EASE,
+  fill: 'forwards',
+};
+
+/**
+ * Grow the results page from the palette's box to full page. The layer scales and its content scales
+ * back by as much, so the box opens over text that keeps its size. Transforms only, so it runs on
+ * the compositor while React renders; the corners follow on the main thread.
+ */
+function growLayer(layer: HTMLElement, full: Box, modal: Box): void {
+  endMorph();
+  const scaleX = modal.width / full.width;
+  const scaleY = modal.height / full.height;
+  layer.style.pointerEvents = 'none';
+  layer.style.transformOrigin = '0 0';
+  morphAnimations.push(
+    layer.animate(
+      [
+        {
+          transform: `translate(${modal.left - full.left}px, ${modal.top - full.top}px) scale(${scaleX}, ${scaleY})`,
+        },
+        { transform: 'translate(0px, 0px) scale(1, 1)' },
+      ],
+      OPEN_TIMING,
+    ),
+    layer.animate(
+      [
+        { borderRadius: `calc(${MODAL_RADIUS} / ${scaleX}) / calc(${MODAL_RADIUS} / ${scaleY})` },
+        { borderRadius: layer.style.borderRadius || '0px' },
+      ],
+      OPEN_TIMING,
+    ),
+  );
+  const content = layer.firstElementChild;
+  if (!(content instanceof HTMLElement)) return;
+  content.style.transformOrigin = '0 0';
+  morphAnimations.push(
+    content.animate(
+      Array.from({ length: COUNTER_SCALE_STEPS + 1 }, (_, step) => {
+        const progress = step / COUNTER_SCALE_STEPS;
+        return {
+          transform: `scale(${1 / (scaleX + (1 - scaleX) * progress)}, ${1 / (scaleY + (1 - scaleY) * progress)})`,
+        };
+      }),
+      OPEN_TIMING,
+    ),
+  );
+}
+
+const placeUnderLayer = (el: HTMLElement, box: Box): void => {
+  Object.assign(el.style, {
+    position: 'fixed',
+    top: `${box.top}px`,
+    left: `${box.left}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`,
+    // Over the page underneath, under full page's layer (z-40).
+    zIndex: '39',
+    pointerEvents: 'none',
+  });
+};
+
+// The palette's surface and shadow, growing under the results page as it grows.
+function surfaceCard(full: Box, modal: Box): HTMLElement {
+  const card = document.createElement('div');
+  placeUnderLayer(card, modal);
+  Object.assign(card.style, {
+    background: 'hsl(var(--card))',
+    border: '1px solid hsl(var(--border))',
+    transformOrigin: '0 0',
+  });
+  // Transform-only so it runs on the compositor; corners and shadow follow on the main thread.
+  card.animate(
+    [
+      { transform: 'translate(0px, 0px) scale(1, 1)' },
+      {
+        transform: `translate(${full.left - modal.left}px, ${full.top - modal.top}px) scale(${
+          full.width / modal.width
+        }, ${full.height / modal.height})`,
+      },
+    ],
+    OPEN_TIMING,
+  );
+  card.animate(
+    [
+      { borderRadius: MODAL_RADIUS, boxShadow: MODAL_SHADOW },
+      { borderRadius: '0px', boxShadow: 'none' },
+    ],
+    OPEN_TIMING,
+  );
+  return card;
+}
+
 // Opacity, not display, so nothing re-lays out — and not visibility, which rows that set their
 // own `visibility: visible` would show through.
-function liftLayer({ kept, layer }: PageUnder): void {
-  kept.setAttribute(KEPT_DRAWN_ATTR, '');
-  layer.style.opacity = '0';
-  layer.style.pointerEvents = 'none';
+function hideLayer(): void {
+  const layer = fullPageLayer();
+  if (layer) layer.style.opacity = '0';
+  endMorph();
 }
 
-function showLayer(under: PageUnder | null): void {
-  under?.layer.style.removeProperty('opacity');
-  under?.layer.style.removeProperty('pointer-events');
-}
-
-// The route change takes the layer away for good; a stand-in given up on while still on full page
-// puts it back.
-function restoreLayer(under: PageUnder | null): void {
-  if (isFullPageSearchPath(window.location.pathname)) showLayer(under);
+function showLayer(): void {
+  endMorph();
+  const layer = fullPageLayer();
+  layer?.style.removeProperty('opacity');
+  layer?.style.removeProperty('pointer-events');
 }
 
 function removeStandIn(): void {
   if (!standIn) return;
   clearTimeout(standIn.timer);
-  standIn.card?.remove();
   standIn.cover?.remove();
-  restoreLayer(standIn.under);
+  // The route change takes the layer away for good; a stand-in given up on before it puts it back.
+  showLayer();
   standIn = null;
 }
 
@@ -712,86 +807,34 @@ export function collapseLandsOnKeptPage(
   return new URL(origin.href, window.location.origin).pathname === keptPath;
 }
 
-/**
- * Put the stand-in up. `then` runs once the page underneath is on screen too — or straight away
- * with no stand-in — and is where the palette's own (heavy) render may start.
- */
-function startCollapseStandIn(origin: FullPageOrigin | null, then: () => void): void {
+const collapseStarted = (origin: FullPageOrigin | null): void => {
+  window.dispatchEvent(
+    new CustomEvent<FullPageOrigin | null>(COLLAPSE_STARTED_EVENT, { detail: origin }),
+  );
+};
+
+/** Get what the palette will shrink over ready behind full page, which stays as it is for now. */
+function startCollapseStandIn(origin: FullPageOrigin | null): void {
   removeStandIn();
-  const started = (): void => {
-    window.dispatchEvent(
-      new CustomEvent<FullPageOrigin | null>(COLLAPSE_STARTED_EVENT, { detail: origin }),
-    );
-  };
   if (prefersReducedMotion()) {
-    started();
-    then();
+    collapseStarted(origin);
     return;
   }
   const target = fullPageTarget();
-  const from = fullPageBox();
-  const to = modalBox();
-  const place = (el: HTMLElement, box: Box): void => {
-    Object.assign(el.style, {
-      position: 'fixed',
-      top: `${box.top}px`,
-      left: `${box.left}px`,
-      width: `${box.width}px`,
-      height: `${box.height}px`,
-      zIndex: '9998',
-      pointerEvents: 'none',
-    });
-  };
-  // The layer comes off only over the page the collapse returns to; another page stays hidden
+  // The palette shrinks straight over the page the collapse returns to; another page stays hidden
   // under a cover, as with no page kept.
-  const page = pageUnderFullPage(target);
-  const under = page && collapseLandsOnKeptPage(page.kept, origin) ? page : null;
+  const kept = pageUnderFullPage(target);
+  const under = kept && collapseLandsOnKeptPage(kept, origin) ? kept : null;
+  under?.setAttribute(KEPT_DRAWN_ATTR, '');
   let cover: HTMLElement | null = null;
   if (!under) {
     cover = document.createElement('div');
-    place(cover, from);
+    placeUnderLayer(cover, fullPageBox());
     cover.style.background = pageBackground(target ?? null);
     cover.style.borderRadius = target ? getComputedStyle(target).borderRadius : '0px';
-    document.body.append(cover);
+    (target ?? document.body).append(cover);
   }
-  const card = document.createElement('div');
-  place(card, to);
-  Object.assign(card.style, {
-    background: 'hsl(var(--card))',
-    border: '1px solid hsl(var(--border))',
-    borderRadius: MODAL_RADIUS,
-    boxShadow: MODAL_SHADOW,
-    transformOrigin: '0 0',
-    // Over the palette (z-[9999]), which mounts under it at rest and waits there to take over.
-    zIndex: '10000',
-  });
-  document.body.append(card);
-  // Transform-only so it runs on the compositor; corners and shadow follow on the main thread.
-  card.animate(
-    [
-      {
-        transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${
-          from.width / to.width
-        }, ${from.height / to.height})`,
-      },
-      { transform: 'none' },
-    ],
-    { duration: MORPH_MS, easing: MORPH_EASE, fill: 'forwards' },
-  );
-  card.animate(
-    [
-      { borderRadius: '0px', boxShadow: 'none' },
-      { borderRadius: MODAL_RADIUS, boxShadow: MODAL_SHADOW },
-    ],
-    { duration: MORPH_MS, easing: MORPH_EASE, fill: 'forwards' },
-  );
-  // The layer comes off in the card's first frame, so the card shrinks over the page underneath —
-  // uncovered in that same frame (see COLLAPSE_STARTED_EVENT).
-  if (under) liftLayer(under);
-  started();
-  standIn = { card, cover, under, timer: setTimeout(standInTimedOut, STAND_IN_MAX_MS) };
-  // Two frames to paint the stand-in before the palette's render takes the main thread.
-  requestAnimationFrame(() => requestAnimationFrame(then));
+  standIn = { origin, cover, timer: setTimeout(standInTimedOut, STAND_IN_MAX_MS) };
 }
 
 /**
@@ -805,6 +848,8 @@ export function revealCollapseOrigin(): void {
 
 /** The palette closed before a collapse finished: drop whatever of it is left. */
 export function abandonCollapse(): void {
+  fullPageTarget()?.removeAttribute(OPENING_ATTR);
+  openingFullPage = false;
   // Still on full page as the router sees it: a Back held for the collapse has moved only the URL.
   const onFullPage = heldBack || isFullPageSearchPath(window.location.pathname);
   if (heldBack) {
@@ -815,14 +860,15 @@ export function abandonCollapse(): void {
   }
   if (onFullPage) window.dispatchEvent(new Event(COLLAPSE_ABANDONED_EVENT));
   pendingCollapse = false;
-  landingCard?.remove();
-  landingCard = null;
+  landing = null;
+  holdingPalette = false;
   settleCollapseSoon();
   liftStandIn();
   // Full page comes back over the page: whatever is left of the stand-in, and also when there is
   // none left — a return still on its way when the palette took over lifted it and left the layer
   // off for the route change that never came.
-  if (onFullPage) showLayer(pageUnderFullPage(fullPageTarget()));
+  if (onFullPage) showLayer();
+  else endMorph();
 }
 
 // The layer stays off for the route change to take away; abandonCollapse puts it back.
@@ -831,7 +877,6 @@ function liftStandIn(): void {
   if (!current) return;
   standIn = null;
   clearTimeout(current.timer);
-  current.card?.remove();
   const { cover } = current;
   if (!cover) return;
   void cover
@@ -853,19 +898,22 @@ export function collapseToCmdk(
   // The session of the full page the router last rendered: a Back has already moved the URL on,
   // but not the router.
   const openedFrom = fullPageEntrySession;
-  startCollapseStandIn(origin, () => {
-    window.dispatchEvent(
-      new CustomEvent<CollapseToCmdkDetail>(COLLAPSE_TO_CMDK_EVENT, {
-        detail: { search, openedFrom, origin, returnVia },
-      }),
-    );
-  });
+  startCollapseStandIn(origin);
+  window.dispatchEvent(
+    new CustomEvent<CollapseToCmdkDetail>(COLLAPSE_TO_CMDK_EVENT, {
+      detail: { search, openedFrom, origin, returnVia },
+    }),
+  );
 }
 
 // Hold a Back onto the palette's entry until the collapse lands, then replay it to the router.
 let replayingPopState = false;
 // A Back is held: the URL has moved on, the router has not.
 let heldBack = false;
+// An expand is on its way, from the click until the palette it opens out of has closed.
+let openingFullPage = false;
+// A Back came while it was: taken once full page is open, as the collapse it would have been then.
+let owedBack = false;
 // The results page that is up, if any: hands over its search as it stands, for the palette.
 let fullPageWatcher: { currentSearch: () => string } | null = null;
 
@@ -880,10 +928,31 @@ function replayPopState(): void {
 }
 
 function onPopState(event: PopStateEvent): void {
-  if (!fullPageWatcher || replayingPopState || standIn || prefersReducedMotion()) return;
-  if (isFullPageSearchPath(window.location.pathname)) return;
+  if (replayingPopState) return;
   const usr = (event.state as { usr?: Record<string, unknown> } | null)?.usr;
-  if (usr?.[OVERLAY_STATE_KEY] !== 'command-menu') return;
+  const onPaletteEntry = usr?.[OVERLAY_STATE_KEY] === 'command-menu';
+  if (owedBack) {
+    owedBack = false;
+    if (isFullPageSearchPath(window.location.pathname)) {
+      // abandonCollapse's step forward as the palette closed, or the user's own Forward while full
+      // page was still opening. The router never saw the Back, so it is where this lands already.
+      event.stopImmediatePropagation();
+      if (openingFullPage) heldBack = false;
+      else window.history.back();
+      return;
+    }
+    // Further back than the palette's entry: a plain navigation.
+    heldBack = false;
+  }
+  if (openingFullPage && onPaletteEntry) {
+    // The palette is still up, so there is none to collapse into yet: held until full page is open.
+    event.stopImmediatePropagation();
+    heldBack = true;
+    owedBack = true;
+    return;
+  }
+  if (!fullPageWatcher || standIn || prefersReducedMotion()) return;
+  if (isFullPageSearchPath(window.location.pathname) || !onPaletteEntry) return;
   event.stopImmediatePropagation();
   heldBack = true;
   const { pathname, search, hash } = window.location;
@@ -915,66 +984,76 @@ import.meta.hot?.dispose(() =>
 );
 
 // The palette's content is ready to be seen after a collapse: it shows the search it carries over,
-// settled. Until then the card stays over it, so the palette never shows empty first and fills in
-// after.
+// settled. Until then full page stays up, so the palette never shows empty first and fills in after.
 const collapseContentReady = createLatch(true);
-// How long a collapse waits past the card's landing for the palette's search before showing it
-// anyway — the search is served from the hand-off cache, so it rarely takes any of it.
-const CONTENT_READY_TIMEOUT_MS = 300;
+// How long a collapse waits for the palette's search before starting anyway — the search is served
+// from the hand-off cache, so it rarely takes much of it. Past CARRIED_SEARCH_HOLD_MS, which shows
+// the palette's list whatever has come.
+const CONTENT_READY_TIMEOUT_MS = 450;
 
 /** The collapsing palette shows the search it carries, settled. */
 export function markCollapseContentReady(): void {
   collapseContentReady.open();
 }
 
-// The card a mounted palette is taking over from, until it lets the card go.
-let landingCard: HTMLElement | null = null;
+// The collapse a mounted palette is landing, until it has.
+let landing: CollapseStandIn | null = null;
+let holdingPalette = false;
+
+/** The palette is up over full page for a collapse, unseen until it is ready to take its place. */
+export const isPaletteHeldUnseen = (): boolean => holdingPalette;
 
 /**
- * Play the collapse this open is owed, if any. With a stand-in up, the palette has mounted at rest
- * under the card: once the card has landed and the palette's content is ready, the card goes and
- * the content fades in — one shrink, one palette. `stillReturning` says whether the page it returns
- * to is still on its way; if not, the cover lifts now.
+ * Play the collapse this open is owed, if any. With a stand-in up, the palette has mounted over full
+ * page unseen: once its content is ready it takes the place of full page in the frame it starts to
+ * shrink, so what moves, and what lands, is already the palette. `stillReturning` says whether the
+ * page it returns to is still on its way; if not, the cover lifts now.
  */
 export function playPendingCollapse(el: HTMLElement, stillReturning: boolean): void {
-  const pending = pendingCollapse;
+  const collapse = pendingCollapse && !prefersReducedMotion() ? standIn : null;
   pendingCollapse = false;
-  if (!pending || prefersReducedMotion()) {
+  if (!collapse) {
     settleCollapseSoon();
     if (!stillReturning) liftStandIn();
     return;
   }
-  const card = standIn?.card;
-  if (standIn && card) {
-    standIn.card = null;
-    landingCard = card;
-    el.setAttribute(SURFACE_ONLY_ATTR, '');
-    const landed = Promise.all(
-      card.getAnimations().map(animation =>
-        animation.finished.then(
+  landing = collapse;
+  holdingPalette = true;
+  el.style.opacity = '0';
+  el.style.pointerEvents = 'none';
+  void collapseContentReady
+    .wait(CONTENT_READY_TIMEOUT_MS)
+    .then(() => new Promise(resolve => requestAnimationFrame(resolve)))
+    .then(() => {
+      // Abandoned (the palette closed), or another collapse has begun.
+      if (landing !== collapse) return undefined;
+      holdingPalette = false;
+      const radius = fullPageLayer()?.style.borderRadius || '0px';
+      const rest = el.getBoundingClientRect();
+      collapseStarted(collapse.origin);
+      // Only a collapse that stays on full page has no route change to take the layer away.
+      if (stillReturning) hideLayer();
+      el.style.removeProperty('opacity');
+      el.style.removeProperty('pointer-events');
+      // Its own box, not a scale: its layout stays whole, its footer and dates on the edges.
+      return el
+        .animate(
+          [
+            frame(fullPageBox(), radius, 'none'),
+            frame(rest, MODAL_RADIUS, getComputedStyle(el).boxShadow),
+          ],
+          { duration: COLLAPSE_MS, easing: MORPH_EASE },
+        )
+        .finished.then(
           () => undefined,
           () => undefined,
-        ),
-      ),
-    );
-    void landed
-      .then(() => collapseContentReady.wait(CONTENT_READY_TIMEOUT_MS))
-      .then(() => {
-        // Abandoned (the palette closed), or another collapse has begun.
-        if (landingCard !== card) return;
-        landingCard = null;
-        el.removeAttribute(SURFACE_ONLY_ATTR);
-        fadeChildren(el, [{ opacity: 0 }, { opacity: 1 }], {
-          duration: CONTENT_FADE_MS,
-          easing: 'ease',
-        });
-        // The palette's surface is the card's, in the same place: dropping the card is seamless.
-        card.remove();
-        settleCollapseSoon();
-      });
-  } else {
-    settleCollapseSoon();
-  }
+        );
+    })
+    .then(() => {
+      if (landing !== collapse) return;
+      landing = null;
+      settleCollapseSoon();
+    });
   if (!stillReturning) liftStandIn();
 }
 
