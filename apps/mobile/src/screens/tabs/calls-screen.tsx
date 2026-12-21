@@ -169,7 +169,7 @@ const EmptyState = memo(({ activeTab }: { activeTab: string }) => {
         };
       default:
         return {
-          illustration: 'calls',
+          illustration: 'callsAll',
           title: 'No calls yet',
           subtitle: 'Start a conversation by making your first call.',
         };

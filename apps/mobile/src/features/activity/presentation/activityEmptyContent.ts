@@ -37,19 +37,19 @@ export function getActivityEmptyContent(activeTab: ActivityTab): ActivityEmptyCo
       };
     case 'group_mentions':
       return {
-        illustration: 'activityGroupMentions',
+        illustration: 'activityMentions',
         title: 'No group mentions',
         subtitle: 'Channel-wide and group mentions will appear here.',
       };
     case 'actionable':
       return {
-        illustration: 'activityActionable',
+        illustration: 'activityAll',
         title: 'Nothing to action',
         subtitle: 'Activities that need a response from you will appear here.',
       };
     case 'fyi':
       return {
-        illustration: 'activityFyi',
+        illustration: 'activityAll',
         title: 'Nothing for your info',
         subtitle: 'Updates worth knowing about will appear here.',
       };

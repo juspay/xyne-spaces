@@ -27,7 +27,6 @@ import { ChannelInfoGroup } from '../channel-info/channel-info-group';
 import { LIST_LINE_LEADING, LIST_LINE_TEXT_INSET, ListLine, ListLineDetail } from './list-line';
 import { ListEmpty } from './list-empty';
 import { usePageLimit, type ListPageProps } from './use-page-limit';
-import { FileGlyph } from '@/src/ui/icons';
 
 const BATCH = 30;
 
@@ -99,7 +98,7 @@ export function FilesList({ channelId, endToken }: ListPageProps): ReactElement 
   if (files.length === 0) {
     return (
       <ListEmpty
-        icon={FileGlyph}
+        illustration='files'
         title='No files yet'
         body='Pictures, videos and files shared here will appear here.'
       />
