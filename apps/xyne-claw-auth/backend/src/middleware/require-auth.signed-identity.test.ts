@@ -36,9 +36,10 @@ vi.mock("../redis.js", () => ({
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
   resolveClawUserIdForSpacesIdentity: vi.fn(async () => state.clawUserId),
+  userIdAliasesFor: vi.fn(async (id: string) => [id]),
 }));
 vi.mock("../db.js", () => ({
-  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() } },
+  prisma: { user: { findUnique: vi.fn() }, orgMember: { findUnique: vi.fn() }, agent: { findUnique: vi.fn() } },
 }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }),
@@ -342,7 +343,7 @@ describe("requireResultToken", () => {
     const { requireResultToken } = await import("./require-auth.js");
     const { req, res, next } = call(token ? { "x-session-token": token } : {});
     (req as unknown as { body: unknown }).body = { sessionId };
-    requireResultToken((r) => r.body?.sessionId)(req, res, next);
+    await requireResultToken((r) => r.body?.sessionId)(req, res, next);
     return { res, next };
   }
 
@@ -402,5 +403,57 @@ describe("refreshRunToken: a queued run's token", () => {
   it("is not a callback's own short-lived token", async () => {
     const { mintSessionToken, refreshRunToken } = await import("../lib/session-tokens.js");
     expect(refreshRunToken(mintSessionToken({ sessionId: "s1", userId: "u1", ttlSeconds: 3600 }), "s1")).toEqual({ refused: "not-a-run-token" });
+  });
+});
+
+describe("building the principal", () => {
+  it("answers 503 when the database fails, instead of leaving the callback waiting", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAgentRun, requireResultToken } = await import("./require-auth.js");
+    const jit = await import("../lib/users-jit.js");
+    vi.mocked(jit.userIdAliasesFor).mockRejectedValue(new Error("db down"));
+    try {
+      const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
+      const callback = call({ "x-session-token": token });
+      (callback.req as unknown as { body: unknown }).body = { sessionId: "sess-1" };
+      await requireResultToken((r) => r.body?.sessionId)(callback.req, callback.res, callback.next);
+      expect(callback.next).not.toHaveBeenCalled();
+      expect(callback.res.status).toHaveBeenCalledWith(503);
+
+      const tool = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion() });
+      await requireAgentRun(tool.req, tool.res, tool.next);
+      expect(tool.next).not.toHaveBeenCalled();
+      expect(tool.res.status).toHaveBeenCalledWith(503);
+
+      const user = call({ "x-spaces-delegation": await delegation() });
+      const { requireAuth } = await import("./require-auth.js");
+      await requireAuth(user.req, user.res, user.next);
+      expect(user.next).not.toHaveBeenCalled();
+      expect(user.res.status).toHaveBeenCalledWith(503);
+    } finally {
+      vi.mocked(jit.userIdAliasesFor).mockImplementation(async (id: string) => [id]);
+    }
+  });
+
+  it("reads a run's org and ids once per request, across stacked gates", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { requireAgentRun } = await import("./require-auth.js");
+    const { principalOf } = await import("../acl/principal.js");
+    const { prisma } = await import("../db.js");
+    const jit = await import("../lib/users-jit.js");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ orgId: "org-1" } as never);
+    vi.mocked(prisma.user.findUnique).mockClear();
+    vi.mocked(jit.userIdAliasesFor).mockClear();
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", agentSlug: "a", ttlSeconds: 600 });
+    const { req, res, next } = call({ "x-session-token": token, "x-service-assertion": runtimeAssertion() });
+    await requireAgentRun(req, res, next);
+    (req.headers as Record<string, string>)["x-service-assertion"] = runtimeAssertion();
+    await requireAgentRun(req, res, next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(principalOf(req)).toMatchObject({ kind: "run", userId: "claw-user-9", ids: ["claw-user-9"], orgId: "org-1", sessionId: "sess-1", agentSlug: "a" });
+    // attachOrgContext's read per gate, and no second read of the same row for the principal.
+    expect(prisma.user.findUnique).toHaveBeenCalledTimes(2);
+    expect(jit.userIdAliasesFor).toHaveBeenCalledTimes(1);
+    vi.mocked(prisma.user.findUnique).mockReset();
   });
 });
