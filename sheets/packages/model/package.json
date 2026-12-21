@@ -8,13 +8,13 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@xyne-sheets/core": "*"
+    "@xyne-sheets/core": "0.1.0"
   },
   "peerDependencies": {
     "yjs": "^13.6.0",
     "y-protocols": "^1.0.5"
   },
   "devDependencies": {
-    "@xyne-sheets/engine": "*"
+    "@xyne-sheets/engine": "0.1.0"
   }
 }

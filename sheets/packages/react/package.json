@@ -7,8 +7,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@xyne-sheets/core": "*",
-    "@xyne-sheets/model": "*"
+    "@xyne-sheets/core": "0.1.0",
+    "@xyne-sheets/model": "0.1.0"
   },
   "peerDependencies": {
     "react": "^18 || ^19",
