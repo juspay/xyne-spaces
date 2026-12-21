@@ -359,16 +359,17 @@ export const ErrorReportModal = ({
               )}
             </div>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={handleDiscard}
-            className='p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
             aria-label='Close'
             data-track-category='ERROR_REPORT'
             data-track-name='CloseModal'
           >
             <X className='size-5' />
-          </button>
+          </Button>
         </div>
 
         {isSubmitted ? (
@@ -381,19 +382,21 @@ export const ErrorReportModal = ({
               <p className='text-sm text-muted-foreground'>We&apos;ll look into this right away.</p>
             </div>
             {cacConfig.channelId && (
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => {
                   onClose();
                   void navigate(getTicketsPath(cacConfig.channelId, cacConfig.boardId, user?.id));
                 }}
-                className='inline-flex items-center gap-1.5 text-sm font-medium text-action-primary transition-colors'
+                className='inline-flex items-center gap-1.5'
                 data-track-category='ERROR_REPORT'
                 data-track-name='ViewMyTickets'
               >
                 View my tickets
                 <ExternalLink className='size-4' />
-              </button>
+              </Button>
             )}
           </div>
         ) : (
@@ -489,16 +492,17 @@ export const ErrorReportModal = ({
                           )}
                           <span>{micEnabled ? 'Mic on' : 'Mic off'}</span>
                         </button>
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           type='button'
                           onClick={() => setIsPicking(false)}
-                          className='text-muted-foreground hover:text-foreground'
                           aria-label='Cancel picker'
                           data-track-category='ERROR_REPORT'
                           data-track-name='CancelPicker'
                         >
                           <X className='size-4' />
-                        </button>
+                        </Button>
                       </div>
                     </div>
                     <div className='grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto'>
@@ -582,7 +586,9 @@ export const ErrorReportModal = ({
                           }}
                         />
                         {getFileCategory(file) === 'video' && (
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='inline'
                             type='button'
                             onClick={() =>
                               void saveFileToDisk(
@@ -592,14 +598,14 @@ export const ErrorReportModal = ({
                                   : null,
                               )
                             }
-                            className='flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors'
+                            className='text-[10px] flex items-center gap-1'
                             data-track-category='ERROR_REPORT'
                             data-track-name='SaveVideoToDisk'
                             title='Save to desktop'
                           >
                             <Download className='size-3' />
                             <span>Save</span>
-                          </button>
+                          </Button>
                         )}
                       </div>
                     ))}
@@ -624,11 +630,11 @@ export const ErrorReportModal = ({
                   Cancel
                 </Button>
                 <Button
+                  variant='default'
                   type='button'
                   onClick={() => void handleSubmit()}
                   loading={isSubmitting}
                   disabled={!title.trim() || !description.trim()}
-                  className='bg-action-primary text-action-primary-foreground'
                   data-track-category='ERROR_REPORT'
                   data-track-name='Submit'
                 >

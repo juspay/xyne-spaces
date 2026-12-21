@@ -4,6 +4,7 @@ import { cn } from '../../../utils/classNames';
 import { ShortcutTooltip } from '../../ui/ShortcutTooltip';
 import { useFileSearchContext } from './FileSearchContext';
 import { MAX_MATCHES } from './types';
+import { Button } from '@/components/ui/Button';
 
 const DEBOUNCE_MS = 150;
 
@@ -11,12 +12,6 @@ const toggleClass = (isOn: boolean): string =>
   cn(
     'inline-flex items-center justify-center h-6 w-6 rounded text-xs font-semibold transition-colors',
     isOn ? 'bg-white/20 text-white' : 'text-white/50 hover:text-white hover:bg-white/10',
-  );
-
-const navClass = (disabled: boolean): string =>
-  cn(
-    'inline-flex items-center justify-center h-6 w-6 rounded transition-colors',
-    disabled ? 'text-white/25 cursor-default' : 'text-white/70 hover:text-white hover:bg-white/10',
   );
 
 /**
@@ -153,44 +148,60 @@ export const FindBar: React.FC = () => {
       <div className='mx-0.5 h-4 w-px shrink-0 bg-white/15' />
 
       <ShortcutTooltip label='Previous match' shortcut='viewer.findPrevious' side='bottom'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={prev}
           disabled={!hasResults}
-          className={navClass(!hasResults)}
+          className={cn(
+            'size-6',
+            hasResults
+              ? 'text-white/70 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
+              : 'text-white/25',
+          )}
           aria-label='Previous match'
           data-track-category='FileViewer'
           data-track-name='FindPrevious'
         >
-          <ChevronUp className='h-4 w-4' />
-        </button>
+          <ChevronUp className='size-4 h-4 w-4' />
+        </Button>
       </ShortcutTooltip>
 
       <ShortcutTooltip label='Next match' shortcut='viewer.findNext' side='bottom'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={next}
           disabled={!hasResults}
-          className={navClass(!hasResults)}
+          className={cn(
+            'size-6',
+            hasResults
+              ? 'text-white/70 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
+              : 'text-white/25',
+          )}
           aria-label='Next match'
           data-track-category='FileViewer'
           data-track-name='FindNext'
         >
-          <ChevronDown className='h-4 w-4' />
-        </button>
+          <ChevronDown className='size-4 h-4 w-4' />
+        </Button>
       </ShortcutTooltip>
 
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={close}
-        className='inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-white/70 transition-colors hover:bg-white/10 hover:text-white'
+        className='inline-flex shrink-0 items-center justify-center size-6 text-white/70 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
         title='Close (Esc)'
         aria-label='Close find bar'
         data-track-category='FileViewer'
         data-track-name='FindClose'
       >
-        <X className='h-4 w-4' />
-      </button>
+        <X className='size-4 h-4 w-4' />
+      </Button>
     </div>
   );
 };

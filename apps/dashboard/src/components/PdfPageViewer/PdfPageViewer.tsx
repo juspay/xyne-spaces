@@ -1,6 +1,7 @@
 import { logger, Event as LogEvent } from '../../utils/logger';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { Download, Maximize2, X, FileText } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 export interface PdfPageViewerProps {
   attachmentId: string;
@@ -150,25 +151,29 @@ export const PdfPageViewer: React.FC<PdfPageViewerProps> = ({
             </span>
           </div>
           <div className='flex items-center gap-2 ml-2 shrink-0'>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={enterPresent}
-              className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors'
+              className='text-xs flex items-center gap-1'
               data-track-category='XyneAI'
               data-track-name='PDF_PREVIEW'
             >
-              <Maximize2 size={12} />
+              <Maximize2 className='size-3' size={12} />
               Preview
-            </button>
+            </Button>
             <div className='w-px h-3 bg-border' />
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={() => void handleDownload()}
-              className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors'
+              className='text-xs flex items-center gap-1'
               data-track-category='XyneAI'
               data-track-name='PDF_DOWNLOAD'
             >
-              <Download size={12} />
+              <Download className='size-3' size={12} />
               Download
-            </button>
+            </Button>
           </div>
         </div>
 

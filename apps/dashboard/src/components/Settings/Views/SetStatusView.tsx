@@ -160,13 +160,13 @@ export const StatusSuggestionsView: React.FC<StatusViewProps> = ({ setView }) =>
       <div className='relative'>
         <Popover.Root open={emojiPickerOpen} modal={true} onOpenChange={setEmojiPickerOpen}>
           <Popover.Trigger asChild>
-            <button className='absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-muted-foreground'>
+            <Button variant='ghost' size='inline' className='absolute left-3 top-1/2'>
               {selectedEmoji ? (
                 <span className='text-lg'>{renderEmoji(selectedEmoji)}</span>
               ) : (
                 <SmilePlus className='size-4' />
               )}
-            </button>
+            </Button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
@@ -441,8 +441,10 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
       <div className='relative flex items-center gap-2 px-3 py-2 rounded-lg border border-input bg-background'>
         <Popover.Root open={emojiPickerOpen} modal={true} onOpenChange={setEmojiPickerOpen}>
           <Popover.Trigger asChild>
-            <button
-              className='shrink-0 text-muted-foreground hover:text-muted-foreground'
+            <Button
+              variant='ghost'
+              size='inline'
+              className='shrink-0'
               data-track-category='STATUS'
               data-track-name='OpenEmojiPicker'
             >
@@ -451,7 +453,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
               ) : (
                 <SmilePlus className='size-5' />
               )}
-            </button>
+            </Button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
@@ -494,15 +496,17 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
         />
 
         {isEditingMode && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Clear status'
             onClick={handleClearStatus}
-            className='shrink-0 text-muted-foreground hover:text-muted-foreground'
+            className='shrink-0'
             data-track-category='STATUS'
             data-track-name='ClearStatus'
           >
             <X className='size-4' />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -579,6 +583,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
           Cancel
         </Button>
         <Button
+          variant='default'
           onClick={() => {
             void handleSave();
           }}
@@ -586,7 +591,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
           data-track-category='STATUS'
           data-track-name='SAVE_STATUS'
           disabled={!selectedEmoji && !statusText.trim()}
-          className='ml-auto px-6 text-white disabled:opacity-50 disabled:cursor-not-allowed'
+          className='ml-auto px-6 disabled:opacity-50 disabled:cursor-not-allowed'
           style={{ backgroundColor: '#6276BE' }}
         >
           Save

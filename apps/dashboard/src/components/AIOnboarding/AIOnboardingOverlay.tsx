@@ -4,6 +4,7 @@ import { useSelector } from '@xstate/react';
 import { useAIOnboarding } from '../../contexts/AIOnboardingContext';
 import { usePlatform } from '../../hooks/usePlatform';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
+import { Button } from '@/components/ui/Button';
 
 export const AIOnboardingOverlay = (): ReactElement | null => {
   const { state, completeOnboarding } = useAIOnboarding();
@@ -45,18 +46,19 @@ export const AIOnboardingOverlay = (): ReactElement | null => {
       data-track-category='AIOnboarding'
       data-track-name='OverlayClick'
     >
-      <button
+      <Button
+        variant='outline'
         onClick={e => {
           e.stopPropagation();
           completeOnboarding();
         }}
-        className='absolute top-4 left-4 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-sm font-medium transition-colors z-56 cursor-pointer'
+        className='absolute top-4 left-4 z-56 bg-white/10 hover:bg-white/20 text-white text-sm'
         aria-label='Skip AI onboarding'
         data-track-category='AIOnboarding'
         data-track-name='SkipButton'
       >
         Skip
-      </button>
+      </Button>
     </div>
   );
 };

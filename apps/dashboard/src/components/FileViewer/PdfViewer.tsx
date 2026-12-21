@@ -28,6 +28,7 @@ import { usePlatform } from '../../hooks/usePlatform';
 import { useMountedStylesheet } from '../../hooks/useMountedStylesheet';
 import { useFileSearchContext } from './search';
 import { MIN_QUERY_LENGTH } from './search';
+import { Button } from '@/components/ui/Button';
 
 // Worker is copied to /pdfjs/pdf.worker.min.js by vite-plugin-static-copy
 // (see dashboard/vite.config.ts). Assigned at module import and re-asserted
@@ -487,17 +488,19 @@ export const PdfViewer: React.FC<BaseViewerProps> = ({
         <div className='flex items-center justify-center'>
           <div className='flex items-center bg-muted dark:bg-gray-700 rounded-lg px-4 py-2 shadow-xs'>
             {/* Previous page */}
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               onClick={(): void => goToPage(currentPage - 1)}
               disabled={currentPage <= 1}
-              className='flex items-center gap-1 px-3 py-1 text-sm font-medium text-foreground dark:text-muted hover:text-foreground dark:hover:text-white disabled:text-muted-foreground dark:disabled:text-muted-foreground disabled:cursor-not-allowed transition-colors'
+              className='flex items-center gap-1'
               title='Previous page'
               data-track-category='FileViewer'
               data-track-name='PREVIOUS_PDF_PAGE'
             >
-              <ChevronUp className='h-4 w-4' />
+              <ChevronUp className='size-4 h-4 w-4' />
               {!isMobile && <span>Previous</span>}
-            </button>
+            </Button>
 
             <div className='w-px h-4 bg-muted-foreground/50 dark:bg-gray-600 mx-3'></div>
 
@@ -539,60 +542,68 @@ export const PdfViewer: React.FC<BaseViewerProps> = ({
             <div className='w-px h-4 bg-muted-foreground/50 dark:bg-gray-600 mx-3'></div>
 
             {/* Next page */}
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               onClick={(): void => goToPage(currentPage + 1)}
               disabled={numPages > 0 && currentPage >= numPages}
-              className='flex items-center gap-1 px-3 py-1 text-sm font-medium text-foreground dark:text-muted hover:text-foreground dark:hover:text-white disabled:text-muted-foreground dark:disabled:text-muted-foreground disabled:cursor-not-allowed transition-colors'
+              className='flex items-center gap-1'
               title='Next page'
               data-track-category='FileViewer'
               data-track-name='NEXT_PDF_PAGE'
             >
               {!isMobile && <span>Next</span>}
-              <ChevronDown className='h-4 w-4' />
-            </button>
+              <ChevronDown className='size-4 h-4 w-4' />
+            </Button>
 
             {!isMobile && (
               <>
                 <div className='w-px h-4 bg-muted-foreground/50 dark:bg-gray-600 mx-3'></div>
 
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={(): void => zoom(-ZOOM_STEP)}
                   disabled={scalePct / 100 <= MIN_SCALE}
-                  className='inline-flex items-center justify-center w-8 h-8 text-foreground dark:text-muted hover:text-foreground dark:hover:text-white disabled:text-muted-foreground dark:disabled:text-muted-foreground disabled:cursor-not-allowed hover:bg-background/60 dark:hover:bg-gray-600 rounded-md transition-colors'
+                  className='inline-flex items-center justify-center'
                   title='Zoom out'
                   aria-label='Zoom out PDF'
                   data-track-category='FileViewer'
                   data-track-name='ZOOM_OUT_PDF'
                 >
-                  <ZoomOut className='h-4 w-4' />
-                </button>
+                  <ZoomOut className='size-4 h-4 w-4' />
+                </Button>
 
                 <span className='w-12 text-center text-sm text-muted-foreground dark:text-muted-foreground'>
                   {scalePct}%
                 </span>
 
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={(): void => zoom(ZOOM_STEP)}
                   disabled={scalePct / 100 >= MAX_SCALE}
-                  className='inline-flex items-center justify-center w-8 h-8 text-foreground dark:text-muted hover:text-foreground dark:hover:text-white disabled:text-muted-foreground dark:disabled:text-muted-foreground disabled:cursor-not-allowed hover:bg-background/60 dark:hover:bg-gray-600 rounded-md transition-colors'
+                  className='inline-flex items-center justify-center'
                   title='Zoom in'
                   aria-label='Zoom in PDF'
                   data-track-category='FileViewer'
                   data-track-name='ZOOM_IN_PDF'
                 >
-                  <ZoomIn className='h-4 w-4' />
-                </button>
+                  <ZoomIn className='size-4 h-4 w-4' />
+                </Button>
 
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={resetZoom}
-                  className='inline-flex items-center justify-center w-8 h-8 text-foreground dark:text-muted hover:text-foreground dark:hover:text-white hover:bg-background/60 dark:hover:bg-gray-600 rounded-md transition-colors'
+                  className='inline-flex items-center justify-center'
                   title='Fit to width'
                   aria-label='Fit PDF to width'
                   data-track-category='FileViewer'
                   data-track-name='RESET_PDF_ZOOM'
                 >
-                  <Maximize2 className='h-4 w-4' />
-                </button>
+                  <Maximize2 className='size-4 h-4 w-4' />
+                </Button>
               </>
             )}
           </div>

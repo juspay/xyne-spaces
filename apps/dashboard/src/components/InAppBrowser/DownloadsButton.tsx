@@ -9,6 +9,7 @@ import {
   useBrowserDownloads,
   type BrowserDownload,
 } from './downloads';
+import { Button } from '@/components/ui/Button';
 
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -34,17 +35,19 @@ function RowButton(props: {
   children: ReactElement;
 }): ReactElement {
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       title={props.label}
       aria-label={props.label}
       onClick={props.onClick}
-      className='flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground'
+      className='flex shrink-0 items-center justify-center size-6'
       data-track-category='BROWSER'
       data-track-name={props.trackName}
     >
       {props.children}
-    </button>
+    </Button>
   );
 }
 
@@ -118,15 +121,16 @@ export function DownloadsButton(props: {
       <div className='flex items-center justify-between px-2 pb-1 pt-0.5'>
         <p className='text-[12.5px] font-medium text-foreground'>Downloads</p>
         {downloads.some(download => download.state !== 'progressing') && (
-          <button
+          <Button
+            className='text-[11.5px]'
+            variant='ghost'
             type='button'
             onClick={clearFinishedDownloads}
-            className='rounded px-1 text-[11.5px] text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground'
             data-track-category='BROWSER'
             data-track-name='DownloadsCleared'
           >
             Clear
-          </button>
+          </Button>
         )}
       </div>
       <div className='max-h-80 overflow-y-auto'>

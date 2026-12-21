@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { ResizableGroup, Panel, Separator } from './Resizable/Resizable';
 import ThreadMessages from '../Chat/ThreadPannel';
 import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 /**
  * PreviewSplitDialog — the shared full-screen "preview" shell.
@@ -199,15 +200,16 @@ export const PreviewThreadPanel: React.FC<{
     {/* Thread header with close button */}
     <div className='flex items-center justify-between p-4 border-b border-border h-14 shrink-0'>
       <h3 className='font-semibold text-foreground'>Threads</h3>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         onClick={onClose}
         data-track-category='FileViewer'
         data-track-name='CloseThreadPanel'
-        className='p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors'
         aria-label='Close'
       >
-        <X className='h-5 w-5' />
-      </button>
+        <X className='size-5' />
+      </Button>
     </div>
     {loading !== null && loading !== undefined ? (
       loading

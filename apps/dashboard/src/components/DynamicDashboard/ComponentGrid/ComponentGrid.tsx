@@ -17,6 +17,7 @@ import {
   ROW_HEIGHT_PX,
   TILE_MARGIN_PX,
 } from './constants';
+import { Button } from '@/components/ui/Button';
 
 function ResizeCornerHandle(_axis: ResizeHandleAxis, ref: React.Ref<HTMLElement>): ReactElement {
   return (
@@ -155,16 +156,17 @@ const ComponentGrid = ({
     return (
       <div className='flex flex-col items-center justify-center h-full'>
         {onAddComponent ? (
-          <button
+          <Button
+            variant='outline'
             type='button'
             onClick={onAddComponent}
-            className='inline-flex items-center gap-2 h-9 px-4 rounded-lg border border-xyne-gray-200 bg-white text-[13px] leading-[18px] font-medium text-xyne-gray-600 transition-colors hover:bg-xyne-gray-50'
+            className='text-[13px] inline-flex items-center gap-2'
             data-track-category='DYNAMIC_DASHBOARD'
             data-track-name='Open_Add_Component_Modal'
           >
             <Plus size={16} className='text-xyne-gray-500' />
             Add Component
-          </button>
+          </Button>
         ) : (
           <p className='text-sm text-xyne-gray-500'>No components on this dashboard yet.</p>
         )}

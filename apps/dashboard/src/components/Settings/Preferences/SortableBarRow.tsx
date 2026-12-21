@@ -3,6 +3,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { DragableSixDots, MultipleCrossCancelDefault } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface SortableBarRowProps {
   id: string;
@@ -69,17 +70,19 @@ export const SortableBarRow = ({
       {locked ? (
         <span className='shrink-0 text-xs text-muted-foreground'>Always shown</span>
       ) : (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onRemove}
           aria-label={`Remove ${label}`}
-          className='flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-7'
           data-track-category={trackCategory}
           data-track-name='RemoveBarItem'
           data-track-metadata={JSON.stringify({ id })}
         >
-          <MultipleCrossCancelDefault size={14} />
-        </button>
+          <MultipleCrossCancelDefault className='size-3.5' size={14} />
+        </Button>
       )}
     </div>
   );

@@ -2,6 +2,7 @@ import { Component, ReactNode, ReactElement } from 'react';
 import { isRouteErrorResponse, useRouteError } from 'react-router-dom';
 import { logger, Event } from '../../utils/logger';
 import NotFoundScreen from '../../routes/NotFoundScreen/NotFoundScreen';
+import { Button } from '@/components/ui/Button';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -82,14 +83,15 @@ const ErrorUI = ({ error, errorInfo }: ErrorFallbackProps): ReactElement => {
           </div>
         )}
 
-        <button
+        <Button
+          variant='secondary'
           onClick={handleBackToHome}
-          className='flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors shrink-0'
+          className='flex items-center gap-2 shrink-0 text-sm text-white bg-gray-900 hover:bg-gray-800'
           data-track-category='ErrorBoundary'
           data-track-name='Back_To_Home'
         >
           Back to Home
-        </button>
+        </Button>
       </div>
     </div>
   );

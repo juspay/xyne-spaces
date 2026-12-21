@@ -12,6 +12,7 @@ import { useActiveUserSearch, useSelf } from '../../../hooks/useUsers';
 import { getUserDisplayName, isUserDeactivated } from '../../../utils/userDisplayName';
 import { renderEmoji } from '../../../utils/customEmojiUtils';
 import { resolveUserStatus } from '../../../utils/statusUtils';
+import { Button } from '@/components/ui/Button';
 
 interface SearchUserProps {
   excludeUserIds?: string[];
@@ -188,16 +189,18 @@ export const SearchUser: React.FC<SearchUserProps> = ({
             <Badge key={user.id} variant='primary' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs'>{getUserDisplayName(user)}</span>
               {!disabled.value && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => handleTagRemove(user)}
                   data-track-category='ENTITY_PICKER'
                   data-track-name='REMOVE_USER_CHIP'
-                  className='rounded-full p-0.5 transition-colors'
+                  className='rounded-full size-5'
                   aria-label={`Remove ${getUserDisplayName(user)}`}
                 >
-                  <X className='h-3 w-3' />
-                </button>
+                  <X className='size-3' />
+                </Button>
               )}
             </Badge>
           ))}

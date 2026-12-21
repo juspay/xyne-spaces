@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { formatLatency } from './chartUtils';
+import { Button } from '@/components/ui/Button';
 
 interface SimpleTableProps {
   data: Record<string, string | number>[];
@@ -131,15 +132,16 @@ const SimpleTable: React.FC<SimpleTableProps> = ({ data, className, style }) => 
             {start + 1}–{Math.min(start + PAGE_SIZE, data.length)} of {data.length}
           </span>
           <div className='flex items-center gap-1'>
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={page === 1}
               data-track-category='Charts'
               data-track-name='TABLE_PAGE_PREV'
-              className='px-2 py-1 rounded disabled:opacity-40 hover:bg-muted transition-colors'
             >
               ←
-            </button>
+            </Button>
             {Array.from({ length: totalPages }, (_, i) => i + 1)
               .filter(p => Math.abs(p - page) <= 1 || p === 1 || p === totalPages)
               .reduce<(number | '...')[]>((acc, p, i, arr) => {
@@ -173,15 +175,16 @@ const SimpleTable: React.FC<SimpleTableProps> = ({ data, className, style }) => 
                   </button>
                 ),
               )}
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               onClick={() => setPage(p => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
               data-track-category='Charts'
               data-track-name='TABLE_PAGE_NEXT'
-              className='px-2 py-1 rounded disabled:opacity-40 hover:bg-muted transition-colors'
             >
               →
-            </button>
+            </Button>
           </div>
         </div>
       )}

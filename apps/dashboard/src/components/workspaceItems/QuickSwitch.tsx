@@ -4,6 +4,7 @@ import Popover from '../ui/Popover';
 import { cn } from '../../utils/classNames';
 import type { WorkspaceItem } from './itemDescriptor';
 import type { TabState } from './tabState';
+import { Button } from '@/components/ui/Button';
 
 export interface QuickSwitchSection {
   id: string;
@@ -68,16 +69,18 @@ export function QuickSwitch({
       align='start'
       className='w-72 p-1'
       trigger={
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Jump to an item'
           title='Jump to an item'
-          className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+          className='grid shrink-0 place-items-center size-7'
           data-track-category='Workspace'
           data-track-name='quick-switch-open'
         >
-          <LayoutList className='h-4 w-4' />
-        </button>
+          <LayoutList className='size-4 h-4 w-4' />
+        </Button>
       }
     >
       <div className='max-h-96 overflow-y-auto'>

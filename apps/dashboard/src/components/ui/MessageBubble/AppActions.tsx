@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { AppAction, ActionedItem } from '../../../utils/markdownAppActions';
 import { conversationService } from '../../../services/Chat/conversationService';
 import { toast } from '@/utils/toast';
+import { Button } from '@/components/ui/Button';
 
 interface AppActionsProps {
   appActions: AppAction[];
@@ -62,18 +63,20 @@ export const AppActions: React.FC<AppActionsProps> = ({
         const isLoading = loadingAction === action.actionId;
 
         return (
-          <button
+          <Button
+            variant='link'
+            size='sm'
             key={action.actionId}
             onClick={() => void handleClick(action)}
             data-track-category='MESSAGE'
             data-track-name='CLICK_APP_ACTION'
             data-track-metadata={JSON.stringify({ actionId: action.actionId })}
             disabled={isLoading || loadingAction !== null}
-            className='inline-flex items-center rounded-md px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-80 disabled:opacity-50 disabled:cursor-not-allowed'
+            className='text-xs inline-flex items-center'
             style={{ backgroundColor: action.color }}
           >
             {isLoading ? 'Processing...' : action.label}
-          </button>
+          </Button>
         );
       })}
     </div>

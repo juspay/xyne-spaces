@@ -137,16 +137,18 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor }) => {
                     {activeLink.href}
                   </a>
                 </div>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => setActiveLink(null)}
                   aria-label='Close'
                   data-track-category='EDITOR_TOOLBAR'
                   data-track-name='CLOSE_LINK_POPOVER'
-                  className='p-1 rounded text-muted-foreground hover:bg-accent'
+                  className='size-6'
                 >
-                  <MultipleCrossCancelDefault className='h-4 w-4' />
-                </button>
+                  <MultipleCrossCancelDefault className='size-4 h-4 w-4' />
+                </Button>
               </div>
               <div className='mt-3 flex justify-end gap-2'>
                 <Button

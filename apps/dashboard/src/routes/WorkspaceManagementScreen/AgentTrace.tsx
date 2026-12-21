@@ -17,6 +17,7 @@ import {
   STEP_RULES,
   STEP_TITLES,
 } from './agentActivityWords';
+import { Button } from '@/components/ui/Button';
 
 type TraceDecision = MessageTraceResponse['decisions'][number];
 type Thresholds = NonNullable<MessageTraceResponse['thresholds']>;
@@ -373,15 +374,17 @@ const Reveal = ({ label, children }: { label: string; children: ReactNode }): Re
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <button
+      <Button
+        className='text-xs'
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={() => setOpen(!open)}
-        className='text-xs text-muted-foreground hover:text-foreground'
         data-track-category='workspace-management'
         data-track-name='AGENT_TRACE_REVEAL'
       >
         {open ? 'Hide' : 'Show'} {label}
-      </button>
+      </Button>
       {open ? <div className='mt-1.5'>{children}</div> : null}
     </div>
   );
@@ -584,9 +587,6 @@ const requestOf = (call: XorCallView, model: string): string =>
     2,
   );
 
-const small =
-  'rounded-md px-2.5 py-1 text-xs text-muted-foreground ring-1 ring-border hover:bg-muted hover:text-foreground';
-
 /**
  * The request sent to XOR, in full. The pencil makes it editable: run it again to see how
  * a change in wording moves each answer, next to what XOR said the first time.
@@ -643,58 +643,66 @@ const XorRequest = ({
         ) : (
           <>
             <Mono>{original}</Mono>
-            <button
+            <Button
+              variant='outline'
+              size='iconSm'
               type='button'
               onClick={() => setEditing(true)}
-              className='absolute right-2 top-2 rounded-md bg-background/90 p-1.5 text-muted-foreground ring-1 ring-border hover:text-foreground'
+              className='absolute right-2 top-2 size-7'
               aria-label='Edit and run again'
               title='Edit and run again'
               data-track-category='workspace-management'
               data-track-name='AGENT_TRACE_XOR_EDIT_OPEN'
             >
-              <Pencil className='h-3.5 w-3.5' />
-            </button>
+              <Pencil className='size-3.5' />
+            </Button>
           </>
         )}
       </div>
       {editing ? (
         <div className='flex items-center gap-2'>
-          <button
+          <Button
+            variant='secondary'
+            size='inline'
             type='button'
             onClick={() => void run()}
             disabled={running}
-            className='inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1 text-xs font-medium text-background disabled:opacity-50'
+            className='px-3 py-1 inline-flex items-center gap-1.5 bg-foreground text-xs text-background'
             data-track-category='workspace-management'
             data-track-name='AGENT_TRACE_XOR_RUN'
           >
-            <Play className='h-3 w-3' />
+            <Play className='size-3' />
             {running ? 'Asking XOR…' : 'Run'}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => {
               setText(original);
               setResult(null);
             }}
-            className={small}
+            className='text-xs h-6'
             data-track-category='workspace-management'
             data-track-name='AGENT_TRACE_XOR_RESET'
           >
             Reset
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => {
               setEditing(false);
               setText(original);
               setResult(null);
             }}
-            className={small}
+            className='text-xs h-6'
             data-track-category='workspace-management'
             data-track-name='AGENT_TRACE_XOR_CANCEL'
           >
             Cancel
-          </button>
+          </Button>
         </div>
       ) : null}
       {result ? (
@@ -748,15 +756,17 @@ const XorTools = ({
   const [open, setOpen] = useState(false);
   return (
     <div className='space-y-2'>
-      <button
+      <Button
+        className='text-xs'
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={() => setOpen(!open)}
-        className='text-xs text-muted-foreground hover:text-foreground'
         data-track-category='workspace-management'
         data-track-name='AGENT_TRACE_XOR_REQUEST'
       >
         {open ? 'Hide' : 'Show'} XOR request
-      </button>
+      </Button>
       {open ? <XorRequest call={call} model={model} names={names} /> : null}
     </div>
   );

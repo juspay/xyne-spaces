@@ -8,18 +8,9 @@ import { cn } from '../../utils/classNames';
 import { APP_DRAG_STYLE, APP_NO_DRAG_STYLE, isElectronApp } from '../../utils/electronApp';
 import { isMac } from '../../hooks/usePlatform';
 import { roomActor } from '../../machines/roomMachine';
+import { Button } from '@/components/ui/Button';
 
 const IS_ELECTRON_MAC = isElectronApp() && isMac() === true;
-
-const buttonClass = cn(
-  'size-7 flex items-center justify-center rounded-[10px] border border-transparent transition-colors',
-  'text-sidebar-secondary-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent',
-);
-
-const disabledButtonClass = cn(
-  buttonClass,
-  'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-sidebar-secondary-foreground',
-);
 
 const getHistoryIndex = (): number => {
   const historyState = window.history.state as { idx?: unknown } | null;
@@ -77,44 +68,50 @@ const AppNavigator = (): ReactElement => {
     >
       <div className='flex items-center' style={APP_NO_DRAG_STYLE}>
         <ShortcutTooltip label='Back' shortcut='global.goBack' side='bottom'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Back'
             onClick={handleGoBack}
             disabled={!canGoBack}
-            className={canGoBack ? buttonClass : disabledButtonClass}
+            className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
             data-track-category='APP_NAVIGATOR'
             data-track-name='GO_BACK'
           >
             <ArrowLeft size={16} />
-          </button>
+          </Button>
         </ShortcutTooltip>
         <ShortcutTooltip label='Forward' shortcut='global.goForward' side='bottom'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Forward'
             onClick={handleGoForward}
             disabled={!canGoForward}
-            className={canGoForward ? buttonClass : disabledButtonClass}
+            className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
             data-track-category='APP_NAVIGATOR'
             data-track-name='GO_FORWARD'
           >
             <ArrowRight size={16} />
-          </button>
+          </Button>
         </ShortcutTooltip>
       </div>
       <div className='flex items-center' style={APP_NO_DRAG_STYLE}>
         <ShortcutTooltip label='Search' shortcut='global.search' side='bottom'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Search'
             onClick={() => invokeShortcut('mod+k')}
-            className={buttonClass}
+            className='size-7'
             data-track-category='APP_NAVIGATOR'
             data-track-name='OPEN_SEARCH'
           >
             <SearchBig size={16} />
-          </button>
+          </Button>
         </ShortcutTooltip>
       </div>
     </div>

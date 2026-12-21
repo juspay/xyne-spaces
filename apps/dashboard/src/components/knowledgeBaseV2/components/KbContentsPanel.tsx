@@ -6,6 +6,7 @@ import { HighlightedText } from '../../Canvas/CanvasRow';
 import { cn } from '../../../utils/classNames';
 import Tooltip from '../../ui/Tooltip';
 import Input from '../../ui/Input';
+import { Button } from '@/components/ui/Button';
 
 // Styled to match the Canvas sidebar's grouped list (CanvasListGroupedContent)
 // for a uniform feel across panels — same row/hover/selected treatment and
@@ -440,16 +441,18 @@ export const KbContentsPanel: React.FC<KbContentsPanelProps> = ({
     return (
       <div className='flex h-full flex-col items-center bg-background py-3'>
         <Tooltip content='Show contents panel' side='right'>
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             onClick={onToggleCollapsed}
             aria-label='Show contents panel'
             data-track-category='knowledge-base'
             data-track-name='kb-show-contents'
-            className='grid size-7 shrink-0 place-items-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+            className='grid shrink-0 place-items-center size-7'
           >
             <PanelLeftOpenIcon className='size-4' strokeWidth={2.1} />
-          </button>
+          </Button>
         </Tooltip>
       </div>
     );
@@ -466,16 +469,18 @@ export const KbContentsPanel: React.FC<KbContentsPanelProps> = ({
             Contents
           </h2>
           <Tooltip content='Hide contents panel' side='bottom' delayDuration={300}>
-            <button
+            <Button
+              variant='outline'
+              size='iconSm'
               type='button'
               onClick={onToggleCollapsed}
               aria-label='Hide contents panel'
               data-track-category='knowledge-base'
               data-track-name='kb-hide-contents'
-              className='size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+              className='flex items-center justify-center size-7'
             >
               <PanelLeftCloseIcon className='size-4' strokeWidth={2.1} />
-            </button>
+            </Button>
           </Tooltip>
         </div>
         <div className='relative mt-2'>

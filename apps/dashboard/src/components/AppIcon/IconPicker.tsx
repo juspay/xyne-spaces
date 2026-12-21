@@ -22,6 +22,7 @@ import { Dialog } from '../ui/Dialog';
 import { Input } from '../ui/Input';
 import { cn } from '../../utils/classNames';
 import { AppIcon } from './AppIcon';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Cap on rendered results. Nearly a thousand SVGs mounted at once is sluggish,
@@ -134,7 +135,9 @@ export const IconPicker = ({
       className='w-[min(92vw,48rem)] max-w-3xl'
       {...(!controlled && {
         trigger: (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             disabled={disabled}
             aria-label={
@@ -143,12 +146,7 @@ export const IconPicker = ({
                 : `Choose an icon for this ${subject}`
             }
             title={disabled ? undefined : 'Change icon'}
-            className={cn(
-              'flex shrink-0 items-center justify-center rounded-md p-1 text-muted-foreground transition-colors',
-              !disabled && 'hover:bg-accent hover:text-foreground',
-              disabled && 'cursor-default',
-              className,
-            )}
+            className={cn('size-auto p-1', className)}
             data-track-category={trackCategory}
             data-track-name={`${trackPrefix}IconPickerOpen`}
           >
@@ -157,7 +155,7 @@ export const IconPicker = ({
             ) : (
               <AppIcon name={value} size={size} aria-hidden='true' />
             )}
-          </button>
+          </Button>
         ),
       })}
     >
@@ -168,16 +166,18 @@ export const IconPicker = ({
             <h2 className='text-base font-semibold text-foreground'>Choose an icon</h2>
             <p className='text-xs text-muted-foreground'>{hint}</p>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setOpen(false)}
             aria-label='Close'
-            className='-mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+            className='-mr-1 shrink-0 size-7'
             data-track-category={trackCategory}
             data-track-name={`${trackPrefix}IconPickerClose`}
           >
-            <X className='h-4 w-4' aria-hidden='true' />
-          </button>
+            <X className='size-4 h-4 w-4' aria-hidden='true' />
+          </Button>
         </div>
 
         <div className='flex flex-col gap-3 px-6 py-4'>
@@ -191,16 +191,18 @@ export const IconPicker = ({
               className='flex-1'
             />
             {value && (
-              <button
+              <Button
+                variant='outline'
+                size='sm'
                 type='button'
                 onClick={() => pick(null)}
-                className='flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+                className='text-xs flex shrink-0 items-center gap-1.5'
                 data-track-category={trackCategory}
                 data-track-name={`${trackPrefix}IconClear`}
               >
-                <X className='h-3.5 w-3.5' aria-hidden='true' />
+                <X className='size-3.5' aria-hidden='true' />
                 Remove
-              </button>
+              </Button>
             )}
           </div>
 

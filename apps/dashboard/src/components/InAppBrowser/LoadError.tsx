@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { Globe, WifiOff } from 'lucide-react';
 import { hostOf } from '../../utils/browserAddress';
 import { openLink } from '../../utils/openLink';
+import { Button } from '@/components/ui/Button';
 
 /** Why a page didn't load: Chromium's own net error, and the address it was for. */
 export interface PageLoadError {
@@ -95,25 +96,29 @@ export function LoadError(props: {
           </p>
         )}
         <div className='mt-5 flex items-center gap-2'>
-          <button
+          <Button
+            variant='secondary'
+            size='sm'
             type='button'
             onClick={props.onRetry}
-            className='flex h-8 items-center rounded-lg bg-foreground px-3.5 text-[13px] font-medium text-background outline-hidden transition-opacity hover:opacity-90 focus-visible:opacity-90'
+            className='flex items-center transition-opacity bg-foreground text-[13px] text-background'
             data-track-category={props.trackCategory}
             data-track-name='EmbeddedPageRetried'
           >
             Try again
-          </button>
+          </Button>
           {props.error.url && (
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={() => openLink(props.error.url, null, { force: 'external' })}
-              className='flex h-8 items-center rounded-lg border border-border px-3.5 text-[13px] font-medium text-foreground outline-hidden transition-colors hover:bg-muted focus-visible:bg-muted'
+              className='text-[13px] flex items-center'
               data-track-category={props.trackCategory}
               data-track-name='EmbeddedPageOpenedExternally'
             >
               Open in your browser
-            </button>
+            </Button>
           )}
         </div>
       </div>

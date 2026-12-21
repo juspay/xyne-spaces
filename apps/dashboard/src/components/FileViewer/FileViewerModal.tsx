@@ -31,6 +31,10 @@ import {
 } from '../../machines/attachmentViewerMachine';
 import { ZoomState } from './utils';
 import { FileSearchControls, FileSearchProvider, useFileSearchContext } from './search';
+import { Button } from '@/components/ui/Button';
+
+const NAV_ARROW_CLASS =
+  'absolute top-1/2 -translate-y-1/2 z-50 size-12 rounded-full border-transparent bg-black/10 text-white hover:bg-black/20 hover:text-white dark:border-transparent dark:bg-black/10 dark:hover:bg-black/20';
 
 export interface FileItem {
   fileName: string;
@@ -226,17 +230,18 @@ export const SlideContent: React.FC<{
     return (
       <div className='flex flex-col items-center justify-center h-full gap-3'>
         <p className='text-gray-400'>Video cannot be streamed</p>
-        <button
+        <Button
+          variant='default'
           onClick={() => {
             void downloadFile(file.fileUrl, file.fileName);
           }}
           data-track-category='FileViewer'
           data-track-name='DownloadVideo'
-          className='px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center gap-2'
+          className='flex items-center gap-2'
         >
-          <Download className='h-4 w-4' />
+          <Download />
           Download Video
-        </button>
+        </Button>
       </div>
     );
   }
@@ -287,25 +292,27 @@ const ErrorState: React.FC<{
       <div className='text-red-300 text-sm mb-4'>{error}</div>
     </div>
     <div className='flex gap-2'>
-      <button
+      <Button
+        className='bg-background/10 text-white hover:bg-background/20 hover:text-white dark:hover:bg-background/20 backdrop-blur-xs'
+        variant='ghost'
         onClick={onRetry}
-        className='px-4 py-2 bg-background/10 text-white rounded hover:bg-background/20 transition-colors text-sm backdrop-blur-xs'
         data-track-category='FileViewer'
         data-track-name='RETRY_LOAD_FILE'
         data-track-metadata={JSON.stringify({ error })}
         data-ph-capture-attribute-track-id='retry_load_file'
       >
         Try Again
-      </button>
-      <button
+      </Button>
+      <Button
+        variant='ghost'
         onClick={onDownload}
-        className='px-4 py-2 bg-background/10 text-white rounded hover:bg-background/20 flex items-center gap-2 transition-colors text-sm backdrop-blur-xs'
+        className='flex items-center gap-2 bg-background/10 text-white hover:bg-background/20 hover:text-white dark:hover:bg-background/20 backdrop-blur-xs'
         data-track-category='FileViewer'
         data-track-name='DOWNLOAD_FILE'
       >
-        <Download className='h-4 w-4' />
+        <Download />
         Download
-      </button>
+      </Button>
     </div>
   </div>
 );
@@ -322,15 +329,16 @@ const UnsupportedFileState: React.FC<{
         This file type cannot be previewed in the browser
       </p>
     </div>
-    <button
+    <Button
+      variant='ghost'
       onClick={onDownload}
-      className='px-4 py-2 bg-background/10 text-white rounded hover:bg-background/20 flex items-center gap-2 transition-colors backdrop-blur-xs'
+      className='flex items-center gap-2 bg-background/10 text-white hover:bg-background/20 hover:text-white dark:hover:bg-background/20 backdrop-blur-xs'
       data-track-category='FileViewer'
       data-track-name='DOWNLOAD_UNSUPPORTED_FILE'
     >
-      <Download className='h-4 w-4' />
+      <Download />
       Download File
-    </button>
+    </Button>
   </div>
 );
 
@@ -575,15 +583,16 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
       return (
         <div className='flex flex-col items-center justify-center h-full gap-3'>
           <p className='text-muted-foreground'>Video cannot be streamed</p>
-          <button
+          <Button
+            variant='default'
             onClick={() => void handleDownload()}
-            className='px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center gap-2'
+            className='flex items-center gap-2'
             data-track-category='FileViewer'
             data-track-name='DOWNLOAD_VIDEO'
           >
-            <Download className='h-4 w-4' />
+            <Download />
             Download Video
-          </button>
+          </Button>
         </div>
       );
     }
@@ -768,37 +777,43 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
         </div>
         <div className='flex items-center gap-3'>
           {isImage && (
-            <button
+            <Button
+              variant='ghost'
+              size='icon'
               onClick={() => void handleCopyImage()}
-              className='inline-flex items-center gap-2 justify-center w-9 h-9 text-sm font-medium text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
+              className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
               data-track-category='FileViewer'
               data-track-name='COPY_IMAGE_FROM_MODAL'
               title='Copy Image'
               aria-label='Copy Image'
             >
-              {copied ? <CopyCopied className='h-4 w-4' /> : <CopyDefault className='h-4 w-4' />}
-            </button>
+              {copied ? <CopyCopied /> : <CopyDefault className='size-4 h-4 w-4' />}
+            </Button>
           )}
-          <button
+          <Button
+            variant='ghost'
+            size='icon'
             aria-label='Download file'
             onClick={() => void handleDownload()}
-            className='inline-flex items-center gap-2 justify-center w-9 h-9 text-sm font-medium text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
+            className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
             data-track-category='FileViewer'
             data-track-name='DOWNLOAD_FILE_FROM_MODAL'
           >
-            <Download className='h-4 w-4' />
-          </button>
+            <Download />
+          </Button>
           {includeCloseButton && (
-            <button
+            <Button
+              className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
+              variant='ghost'
+              size='icon'
               type='button'
               onClick={onClose}
               data-track-category='FileViewer'
               data-track-name='CloseFilePreview'
-              className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
               aria-label='Close'
             >
-              <X className='h-5 w-5' />
-            </button>
+              <X className='size-5' />
+            </Button>
           )}
         </div>
       </div>
@@ -816,10 +831,14 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
       <>
         {/* Previous Button */}
         {canGoPrevious && (
-          <button
+          <Button
+            variant='outline'
+            size='iconLg'
             onClick={handlePrevious}
             className={cn(
-              'absolute left-4 top-1/2 -translate-y-1/2 z-50 rounded-full p-3 bg-black/10 hover:bg-black/20 text-white transition-all duration-200',
+              'size-[48px]',
+              NAV_ARROW_CLASS,
+              'left-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',
             )}
             aria-label='Previous file'
@@ -828,16 +847,20 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
             data-track-category='FileViewer'
             data-track-name='PreviousFile'
           >
-            <ChevronLeft className='h-6 w-6' />
-          </button>
+            <ChevronLeft className='size-6' />
+          </Button>
         )}
 
         {/* Next Button */}
         {canGoNext && (
-          <button
+          <Button
+            variant='outline'
+            size='iconLg'
             onClick={handleNext}
             className={cn(
-              'absolute right-4 top-1/2 -translate-y-1/2 z-50 rounded-full p-3 bg-black/10 hover:bg-black/20 text-white transition-all duration-200',
+              'size-[48px]',
+              NAV_ARROW_CLASS,
+              'right-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',
             )}
             aria-label='Next file'
@@ -846,8 +869,8 @@ const FilePreviewModalInner: React.FC<FilePreviewModalProps> = ({
             data-track-category='FileViewer'
             data-track-name='NextFile'
           >
-            <ChevronRight className='h-6 w-6' />
-          </button>
+            <ChevronRight className='size-6' />
+          </Button>
         )}
       </>
     );
@@ -1284,15 +1307,16 @@ const AttachmentGalleryModalInner: React.FC = () => {
       return (
         <div className='flex flex-col items-center justify-center h-full gap-3'>
           <p className='text-gray-400'>Video cannot be streamed</p>
-          <button
+          <Button
+            variant='default'
             onClick={() => void handleDownload()}
             data-track-category='FileViewer'
             data-track-name='DownloadVideo'
-            className='px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center gap-2'
+            className='flex items-center gap-2'
           >
-            <Download className='h-4 w-4' />
+            <Download />
             Download Video
-          </button>
+          </Button>
         </div>
       );
     }
@@ -1513,41 +1537,47 @@ const AttachmentGalleryModalInner: React.FC = () => {
         </div>
         <div className='flex items-center gap-3'>
           {isImage && (
-            <button
+            <Button
+              className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
+              variant='ghost'
+              size='icon'
               onClick={() => void handleCopyImageGallery()}
               data-track-category='FileViewer'
               data-track-name='CopyImageGallery'
               title='Copy Image'
               aria-label='Copy Image'
-              className='inline-flex items-center gap-2 justify-center w-9 h-9 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors'
             >
               {copiedGallery ? (
-                <CopyCopied className='h-4 w-4' />
+                <CopyCopied className='size-4 h-4 w-4' />
               ) : (
-                <CopyDefault className='h-4 w-4' />
+                <CopyDefault className='size-4 h-4 w-4' />
               )}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            className='inline-flex items-center gap-2 justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
+            variant='ghost'
+            size='icon'
             aria-label='Download file'
             onClick={() => void handleDownload()}
             data-track-category='FileViewer'
             data-track-name='DownloadFile'
-            className='inline-flex items-center gap-2 justify-center w-9 h-9 text-sm font-medium text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors'
           >
-            <Download className='h-4 w-4' />
-          </button>
+            <Download className='size-4 h-4 w-4' />
+          </Button>
           {includeCloseButton && (
             <Dialog.Close asChild>
-              <button
+              <Button
+                className='inline-flex items-center justify-center text-white/90 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
+                variant='ghost'
+                size='icon'
                 onClick={() => attachmentViewerActor.send({ type: 'CLOSE' })}
                 data-track-category='FileViewer'
                 data-track-name='Close'
-                className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors'
                 aria-label='Close'
               >
-                <X className='h-5 w-5' />
-              </button>
+                <X className='size-5' />
+              </Button>
             </Dialog.Close>
           )}
         </div>
@@ -1564,36 +1594,44 @@ const AttachmentGalleryModalInner: React.FC = () => {
     return (
       <>
         {canGoPrevious && (
-          <button
+          <Button
+            variant='outline'
+            size='iconLg'
             onClick={handlePrevious}
             data-track-category='FileViewer'
             data-track-name='NavigatePrevious'
             className={cn(
-              'absolute left-4 top-1/2 -translate-y-1/2 z-50 rounded-full p-3 bg-black/10 hover:bg-black/20 text-white transition-all duration-200',
+              'size-[48px]',
+              NAV_ARROW_CLASS,
+              'left-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',
             )}
             aria-label='Previous file'
             title='Previous (←)'
             type='button'
           >
-            <ChevronLeft className='h-6 w-6' />
-          </button>
+            <ChevronLeft className='size-6' />
+          </Button>
         )}
         {canGoNext && (
-          <button
+          <Button
+            variant='outline'
+            size='iconLg'
             onClick={handleNext}
             data-track-category='FileViewer'
             data-track-name='NavigateNext'
             className={cn(
-              'absolute right-4 top-1/2 -translate-y-1/2 z-50 rounded-full p-3 bg-black/10 hover:bg-black/20 text-white transition-all duration-200',
+              'size-[48px]',
+              NAV_ARROW_CLASS,
+              'right-4',
               isMobile ? 'opacity-100' : isHovered ? 'opacity-100' : 'opacity-0',
             )}
             aria-label='Next file'
             title='Next (→)'
             type='button'
           >
-            <ChevronRight className='h-6 w-6' />
-          </button>
+            <ChevronRight className='size-6' />
+          </Button>
         )}
       </>
     );

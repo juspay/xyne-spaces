@@ -10,6 +10,7 @@ import { useCustomEmojis } from '../../../hooks/useCustomEmojis';
 import { useTheme } from '../../../hooks/useTheme';
 import { OverlayPortal } from '../OverlayPortal';
 import { EmojiPickerPreview } from '../../EmojiPickerPreview/EmojiPickerPreview';
+import { Button } from '@/components/ui/Button';
 
 type AddCustomEmojiModalProps = {
   open: boolean;
@@ -141,24 +142,24 @@ export const AddCustomEmojiModal: React.FC<AddCustomEmojiModalProps> = ({
 
         {/* Footer */}
         <div className='flex justify-end gap-3 px-6 py-4 border-t'>
-          <button
+          <Button
+            variant='ghost'
             onClick={onClose}
             data-track-category='EDITOR_TOOLBAR'
             data-track-name='CANCEL_ADD_CUSTOM_EMOJI'
             disabled={isLoading}
-            className='px-4 py-2 rounded hover:bg-accent disabled:opacity-40'
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='default'
             onClick={handleSave}
             data-track-category='EDITOR_TOOLBAR'
             data-track-name='SAVE_CUSTOM_EMOJI'
             disabled={!file || !name || isLoading}
-            className='px-4 py-2 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-40'
           >
             {isLoading ? 'Saving...' : 'Save'}
-          </button>
+          </Button>
         </div>
       </div>
     </OverlayPortal>
@@ -200,18 +201,20 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
   };
 
   const buttonElement = (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       disabled={disabled}
       onClick={() => setEmojiOpen(true)}
       data-track-category='EDITOR_TOOLBAR'
       data-track-name='OPEN_EMOJI_PICKER'
-      className={`p-1.5 rounded hover:bg-accent ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+      className='size-7'
       aria-label='Insert emoji'
       data-testid='insert-emoji-btn'
     >
-      <FaceSmile className='h-4 w-4 text-muted-foreground' />
-    </button>
+      <FaceSmile className='size-4 h-4 w-4 text-muted-foreground' />
+    </Button>
   );
 
   return (
@@ -257,9 +260,9 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
 
           {/* Footer: hovered emoji preview, falling back to the Add Emoji button */}
           <EmojiPickerPreview containerRef={pickerRef} customEmojis={customEmojis}>
-            <button
+            <Button
+              variant='outline'
               type='button'
-              className='rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-accent/50'
               onClick={() => {
                 setEmojiOpen(false);
                 setShowAddEmoji(true);
@@ -269,7 +272,7 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
               data-track-name='START_ADD_CUSTOM_EMOJI'
             >
               Add Emoji
-            </button>
+            </Button>
           </EmojiPickerPreview>
         </div>
       </Popover>

@@ -11,6 +11,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export interface DateTimePickerProps {
   value: Date | null;
@@ -158,51 +159,59 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
       <div className='w-[280px] border-r border-border flex flex-col bg-card'>
         <div className='px-3 py-3 flex items-center justify-between border-b border-border bg-muted/10'>
           <div className='flex gap-0.5'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label='Previous year'
               onClick={() =>
                 setViewDate(new Date(viewDate.setFullYear(viewDate.getFullYear() - 1)))
               }
               data-track-category='DATE_TIME_PICKER'
               data-track-name='PREV_YEAR'
-              className='p-1 hover:bg-secondary rounded text-muted-foreground'
+              className='size-6'
             >
-              <ChevronsLeft className='w-4 h-4' />
-            </button>
-            <button
+              <ChevronsLeft className='size-4 w-4 h-4' />
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label='Previous month'
               onClick={() => setViewDate(new Date(viewDate.setMonth(viewDate.getMonth() - 1)))}
               data-track-category='DATE_TIME_PICKER'
               data-track-name='PREV_MONTH'
-              className='p-1 hover:bg-secondary rounded text-muted-foreground'
+              className='size-6'
             >
-              <ChevronLeft className='w-4 h-4' />
-            </button>
+              <ChevronLeft className='size-4 w-4 h-4' />
+            </Button>
           </div>
           <span className='text-sm font-bold text-foreground'>
             {viewDate.toLocaleString('default', { month: 'short', year: 'numeric' })}
           </span>
           <div className='flex gap-0.5'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label='Next month'
               onClick={() => setViewDate(new Date(viewDate.setMonth(viewDate.getMonth() + 1)))}
               data-track-category='DATE_TIME_PICKER'
               data-track-name='NEXT_MONTH'
-              className='p-1 hover:bg-secondary rounded text-muted-foreground'
+              className='size-6'
             >
-              <ChevronRight className='w-4 h-4' />
-            </button>
-            <button
+              <ChevronRight className='size-4 w-4 h-4' />
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label='Next year'
               onClick={() =>
                 setViewDate(new Date(viewDate.setFullYear(viewDate.getFullYear() + 1)))
               }
               data-track-category='DATE_TIME_PICKER'
               data-track-name='NEXT_YEAR'
-              className='p-1 hover:bg-secondary rounded text-muted-foreground'
+              className='size-6'
             >
-              <ChevronsRight className='w-4 h-4' />
-            </button>
+              <ChevronsRight className='size-4 w-4 h-4' />
+            </Button>
           </div>
         </div>
 
@@ -311,20 +320,16 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
           </ToggleGroup.Root>
         </div>
 
-        <button
+        <Button
+          variant='secondary'
           onClick={handleConfirm}
           data-track-category='DATE_TIME_PICKER'
           data-track-name='CONFIRM_DATE_TIME'
           disabled={isConfirmDisabled}
-          className={cn(
-            'mt-6 w-full py-2.5 text-xs font-bold rounded-lg transition-all',
-            isConfirmDisabled
-              ? 'bg-muted text-muted-foreground cursor-not-allowed'
-              : 'bg-foreground text-background hover:bg-foreground/90 active:scale-95',
-          )}
+          className='font-bold text-xs mt-6 w-full bg-foreground text-background hover:bg-foreground/90'
         >
           Confirm
-        </button>
+        </Button>
       </div>
     </div>
   );

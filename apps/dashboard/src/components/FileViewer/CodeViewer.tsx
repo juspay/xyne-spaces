@@ -4,6 +4,7 @@ import hljs from 'highlight.js';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import ReadmeViewer from './ReadmeViewer';
 import { injectMarks, useLineSearch, useMatchScroll } from './search';
+import { Button } from '@/components/ui/Button';
 
 // Static lookup map — O(1) vs sequential if-chain
 const EXTENSION_TO_LANGUAGE: Record<string, string> = {
@@ -76,15 +77,16 @@ const ErrorDisplay: React.FC<{ error: string; canRetry?: boolean; onRetry?: () =
       <p className='text-red-800 dark:text-red-200 font-semibold mb-2'>Unable to display file</p>
       <p className='text-red-600 dark:text-red-300 text-sm mb-3'>{error}</p>
       {canRetry && onRetry && (
-        <button
+        <Button
+          variant='destructive'
+          size='sm'
           onClick={onRetry}
-          className='px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 transition-colors'
           data-track-category='FileViewer'
           data-track-name='RetryLoadCode'
           data-ph-capture-attribute-track-id='retry_load_code'
         >
           Try Again
-        </button>
+        </Button>
       )}
     </div>
   </div>
@@ -255,16 +257,18 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
     return (
       <div className={`relative h-full w-full ${showChrome ? 'mt-[65px]' : ''}`}>
         <div className='absolute right-3 top-3 z-20'>
-          <button
+          <Button
+            className='text-xs'
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => setMarkdownMode('raw')}
-            className='px-3 py-1.5 rounded-md bg-background/80 dark:bg-black/40 backdrop-blur-sm border border-border text-foreground text-xs hover:bg-accent transition-colors'
             data-track-category='FileViewer'
             data-track-name='ToggleMarkdownRaw'
             data-track-metadata={JSON.stringify({ fileName })}
           >
             {showChrome ? 'View code' : 'Raw'}
-          </button>
+          </Button>
         </div>
         <ReadmeViewer source={source} {...(fileName ? { fileName } : {})} />
       </div>
@@ -313,16 +317,18 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
           in both modes without a bar above the file. */}
       {!showChrome && isMarkdown && (
         <div className='absolute right-3 top-3 z-20'>
-          <button
+          <Button
+            className='text-xs'
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => setMarkdownMode('rendered')}
-            className='rounded-md border border-border bg-background/80 px-3 py-1.5 text-xs text-foreground backdrop-blur-sm transition-colors hover:bg-accent'
             data-track-category='FileViewer'
             data-track-name='ToggleMarkdownRendered'
             data-track-metadata={JSON.stringify({ fileName })}
           >
             Formatted
-          </button>
+          </Button>
         </div>
       )}
       {/* Header with file info */}
@@ -347,16 +353,18 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
             <span className='text-xs text-action-primary font-medium'>Virtualized</span>
           )}
           {isMarkdown && (
-            <button
+            <Button
+              variant='outline'
+              size='inline'
               type='button'
               onClick={() => setMarkdownMode('rendered')}
-              className='ml-2 px-2.5 py-1 rounded-md border border-border bg-background/70 dark:bg-black/20 text-xs text-foreground hover:bg-accent transition-colors'
+              className='px-2.5 py-1 text-xs ml-2'
               data-track-category='FileViewer'
               data-track-name='ToggleMarkdownRendered'
               data-track-metadata={JSON.stringify({ fileName })}
             >
               Preview
-            </button>
+            </Button>
           )}
         </div>
       </div>

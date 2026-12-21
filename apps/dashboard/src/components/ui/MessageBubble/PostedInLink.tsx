@@ -9,6 +9,7 @@ import { useQuery } from '../../../hooks/useQuery';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { logger, Event } from '../../../utils/logger';
+import { Button } from '@/components/ui/Button';
 
 interface PostedInLinkProps {
   originalChannelId: string;
@@ -146,30 +147,29 @@ export const PostedInLink: React.FC<PostedInLinkProps> = ({
   }
 
   const linkContent = (
-    <button
+    <Button
+      variant='link'
+      size='inline'
       type='button'
       onClick={() => void handleClick()}
       data-track-category='MESSAGE'
       data-track-name='OPEN_POSTED_IN_CHANNEL'
       disabled={!hasAccess}
-      className={`flex items-center gap-1.5 text-xs mt-2 ${
-        hasAccess
-          ? 'text-primary hover:text-primary/80 hover:underline cursor-pointer'
-          : 'text-muted-foreground cursor-not-allowed'
-      }`}
+      className='gap-1.5 text-xs mt-2'
     >
-      <CornerUpRight className='w-3 h-3' />
+      <CornerUpRight className='size-3' />
       <span>Posted in</span>
       {getIcon()}
       <span className={isDM || isGroupDM ? '' : 'font-medium'}>{getDisplayName()}</span>
-    </button>
+    </Button>
   );
 
   // Wrap with tooltip if user doesn't have access
   if (!hasAccess) {
     return (
       <Tooltip content="You don't have access to this channel" side='top' delayDuration={300}>
-        {linkContent}
+        {/* A disabled Button takes no pointer events, so the span carries the hover. */}
+        <span className='inline-flex'>{linkContent}</span>
       </Tooltip>
     );
   }

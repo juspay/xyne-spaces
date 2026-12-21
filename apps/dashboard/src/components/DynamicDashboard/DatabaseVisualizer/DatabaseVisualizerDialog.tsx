@@ -10,6 +10,7 @@ import { fetchDataSourceSchema } from '../../../services/DynamicDashboard/dataSo
 import { SchemaErdCanvas } from './SchemaErdCanvas';
 import { SchemaBrowser } from './SchemaBrowser';
 import { DataSourcePicker } from './DataSourcePicker';
+import { Button } from '@/components/ui/Button';
 
 const SCHEMA_VIEWS: { value: 'browse' | 'diagram'; label: string }[] = [
   { value: 'browse', label: 'Browse' },
@@ -114,7 +115,9 @@ export function DatabaseVisualizerDialog({
             )}
             {activeSource && (
               <>
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon'
                   type='button'
                   onClick={() => {
                     refreshMutation.reset();
@@ -125,14 +128,16 @@ export function DatabaseVisualizerDialog({
                   aria-label='Re-ingest this database'
                   data-track-category='DYNAMIC_DASHBOARD'
                   data-track-name='Db_Viz_Refresh_Source'
-                  className='shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+                  className='shrink-0 inline-flex items-center justify-center'
                 >
                   <RefreshCw
                     size={15}
                     className={refreshMutation.isPending ? 'animate-spin' : ''}
                   />
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='destructive'
+                  size='icon'
                   type='button'
                   onClick={() => {
                     deleteMutation.reset();
@@ -143,10 +148,10 @@ export function DatabaseVisualizerDialog({
                   aria-label='Delete this database'
                   data-track-category='DYNAMIC_DASHBOARD'
                   data-track-name='Db_Viz_Delete_Source'
-                  className='shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+                  className='shrink-0 inline-flex items-center justify-center'
                 >
-                  <Trash2 size={15} />
-                </button>
+                  <Trash2 className='size-[15px]' size={15} />
+                </Button>
               </>
             )}
             <div className='w-px h-6 bg-border mx-1.5' />
@@ -185,16 +190,18 @@ export function DatabaseVisualizerDialog({
                 className='h-9 w-56 pl-9 pr-3 text-[13px] bg-card border border-border rounded-lg text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:border-ring focus:ring-2 focus:ring-ring/15 transition-colors'
               />
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='icon'
               type='button'
               onClick={() => onOpenChange(false)}
               aria-label='Close'
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Db_Viz_Close'
-              className='shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground transition-colors'
+              className='shrink-0 inline-flex items-center justify-center'
             >
-              <X size={17} />
-            </button>
+              <X className='size-[17px]' size={17} />
+            </Button>
           </div>
 
           <div className='flex-1 min-h-0 relative'>
@@ -214,15 +221,17 @@ export function DatabaseVisualizerDialog({
               <CenterState>
                 <AlertCircle size={20} className='text-rose-500' />
                 <span>Couldn&apos;t load this database&apos;s schema.</span>
-                <button
+                <Button
+                  variant='link'
+                  size='inline'
                   type='button'
                   onClick={() => void schemaQuery.refetch()}
                   data-track-category='DYNAMIC_DASHBOARD'
                   data-track-name='Db_Viz_Retry'
-                  className='mt-1 text-sm text-primary hover:underline'
+                  className='mt-1'
                 >
                   Retry
-                </button>
+                </Button>
               </CenterState>
             ) : schemaQuery.data && schemaQuery.data.tables.length === 0 ? (
               <CenterState>No tables in this database.</CenterState>
@@ -261,28 +270,31 @@ export function DatabaseVisualizerDialog({
             <p className='mt-3 text-[12px] text-rose-600'>{errorText(refreshMutation.error)}</p>
           )}
           <div className='mt-5 flex justify-end gap-2'>
-            <button
+            <Button
+              variant='ghost'
               type='button'
               onClick={() => setConfirmRefresh(false)}
               disabled={refreshMutation.isPending}
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Db_Viz_Refresh_Source_Cancel'
-              className='h-9 px-3 rounded-lg text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='default'
               type='button'
               onClick={onRefreshConfirmed}
               disabled={refreshMutation.isPending}
               data-ph-capture-attribute-track-id='reingest_data_source'
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Db_Viz_Refresh_Source_Confirm'
-              className='h-9 px-3 rounded-lg text-sm font-medium text-primary-foreground bg-primary hover:bg-primary/90 transition-colors disabled:opacity-50 inline-flex items-center gap-1.5'
+              className='inline-flex items-center gap-1.5'
             >
-              {refreshMutation.isPending && <Loader2 size={13} className='animate-spin' />}
+              {refreshMutation.isPending && (
+                <Loader2 size={13} className='animate-spin size-[13px]' />
+              )}
               Re-ingest
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>
@@ -305,28 +317,31 @@ export function DatabaseVisualizerDialog({
             <p className='mt-3 text-[12px] text-rose-600'>{errorText(deleteMutation.error)}</p>
           )}
           <div className='mt-5 flex justify-end gap-2'>
-            <button
+            <Button
+              variant='ghost'
               type='button'
               onClick={() => setConfirmDelete(false)}
               disabled={deleteMutation.isPending}
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Db_Viz_Delete_Source_Cancel'
-              className='h-9 px-3 rounded-lg text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='destructive'
               type='button'
               onClick={onDeleteConfirmed}
               disabled={deleteMutation.isPending}
               data-ph-capture-attribute-track-id='delete_data_source'
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Db_Viz_Delete_Source_Confirm'
-              className='h-9 px-3 rounded-lg text-sm font-medium text-white bg-rose-600 hover:bg-rose-700 transition-colors disabled:opacity-50 inline-flex items-center gap-1.5'
+              className='inline-flex items-center gap-1.5'
             >
-              {deleteMutation.isPending && <Loader2 size={13} className='animate-spin' />}
+              {deleteMutation.isPending && (
+                <Loader2 size={13} className='animate-spin size-[13px]' />
+              )}
               Delete
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>

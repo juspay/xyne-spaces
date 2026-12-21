@@ -31,6 +31,7 @@ import { NoSourceEmptyState } from './panel/NoSourceEmptyState';
 import { useIngestionProgress } from '../../hooks/useIngestionProgress';
 import { IngestionProgressPill } from './ingestionProgress/IngestionProgressPill';
 import { IngestionProgressDialog } from './ingestionProgress/IngestionProgressDialog';
+import { Button } from '@/components/ui/Button';
 
 const DynamicDashboardPanel = (): ReactElement => {
   const { user } = useAuth();
@@ -141,16 +142,18 @@ const DynamicDashboardPanel = (): ReactElement => {
         <aside className='w-[280px] shrink-0 bg-xyne-gray-25 md:rounded-2xl overflow-hidden shadow-md flex flex-col min-h-0'>
           <div className='px-4 h-[52px] flex items-center gap-2'>
             <h2 className='text-[17px] leading-6 font-semibold text-xyne-gray-900'>Dashboard</h2>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => setCreateOpen(true)}
-              className='ml-auto inline-flex items-center justify-center w-7 h-7 rounded-lg text-xyne-gray-600 hover:bg-xyne-gray-100 transition-colors'
+              className='ml-auto inline-flex items-center justify-center size-7 text-xyne-gray-600 hover:bg-xyne-gray-100 hover:text-xyne-gray-600'
               aria-label='Create dashboard'
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Open_Create_Dashboard_Modal'
             >
-              <Plus size={18} />
-            </button>
+              <Plus className='size-4.5' size={18} />
+            </Button>
           </div>
 
           {progressList.map(p => (
@@ -269,18 +272,20 @@ const DynamicDashboardPanel = (): ReactElement => {
                       <span className={`flex-1 text-sm truncate ${active ? 'font-semibold' : ''}`}>
                         {d.name}
                       </span>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={e => {
                           e.stopPropagation();
                           setDeletingId(d.id);
                         }}
-                        className='opacity-0 group-hover:opacity-100 p-1 rounded text-xyne-gray-500 hover:bg-rose-100 hover:text-rose-600 transition-all'
+                        className='opacity-0 group-hover:opacity-100 size-[21px] text-xyne-gray-500 hover:bg-xyne-gray-50 hover:text-xyne-gray-900'
                         aria-label={`Delete ${d.name}`}
                         data-track-category='DYNAMIC_DASHBOARD'
                         data-track-name='Open_Delete_Dashboard_Modal'
                       >
-                        <Trash2 size={13} />
-                      </button>
+                        <Trash2 className='size-[13px]' size={13} />
+                      </Button>
                     </div>
                   );
                 }}

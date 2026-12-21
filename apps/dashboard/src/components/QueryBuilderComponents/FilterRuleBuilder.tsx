@@ -974,7 +974,6 @@ export const FilterRuleBuilder: React.FC<FilterRuleBuilderProps> = ({
           onClick={() => removeCondition(condition.id)}
           data-track-category='QueryBuilder'
           data-track-name='REMOVE_FILTER_CONDITION'
-          className='text-red-600 hover:bg-red-50'
         >
           <X className='w-4 h-4' />
         </Button>

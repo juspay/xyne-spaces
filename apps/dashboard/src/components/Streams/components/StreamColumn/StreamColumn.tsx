@@ -41,6 +41,7 @@ import {
   STREAM_PRESS,
 } from '../Streams/Streams.types';
 import type { Column, ColumnSeed } from '../Streams/Streams.types';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The focus ring, as a box-shadow that changes *spread* rather than opacity.
@@ -497,6 +498,12 @@ const StreamColumn = ({
     'hover:bg-accent hover:text-foreground focus-visible:opacity-100',
     controlsShown ? 'opacity-100' : 'opacity-0 group-hover/column:opacity-100',
   );
+  // The same header controls as `Button`s: the package carries the look, this only places them
+  // and shows them with the row.
+  const controlButton = cn(
+    'size-6.5 shrink-0 focus-visible:opacity-100',
+    controlsShown ? 'opacity-100' : 'opacity-0 group-hover/column:opacity-100',
+  );
 
   // Not `focusMode` alone: in focus mode every column still renders, and a
   // neighbour peeking in at the edge of the scroller would claim the posture for
@@ -816,17 +823,19 @@ const StreamColumn = ({
             className='pointer-events-none'
             sideOffset={6}
           >
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onOpenInApp}
               onPointerDown={stopDrag}
               aria-label='Go to page'
-              className={controls}
+              className={controlButton}
               data-track-category='Streams'
               data-track-name='OpenColumnInApp'
             >
               <ArrowRightUp className='size-3.5' />
-            </button>
+            </Button>
           </Tooltip>
         )}
 
@@ -856,17 +865,19 @@ const StreamColumn = ({
               className='pointer-events-none'
               sideOffset={6}
             >
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={onDetach}
                 onPointerDown={stopDrag}
                 aria-label='Add to stream'
-                className={controls}
+                className={controlButton}
                 data-track-category='Streams'
                 data-track-name='DetachColumn'
               >
                 <LayoutGridTwoVertical className='size-3.5' variant='Duo Stroke' />
-              </button>
+              </Button>
             </Tooltip>
           )}
 
@@ -920,17 +931,19 @@ const StreamColumn = ({
             className='pointer-events-none'
             sideOffset={6}
           >
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onClose}
               onPointerDown={stopDrag}
               aria-label='Remove column'
-              className={cn(controls, 'hover:bg-destructive/10 hover:text-destructive')}
+              className={controlButton}
               data-track-category='Streams'
               data-track-name='CloseColumn'
             >
               <MultipleCrossCancelDefault className='size-3.5' />
-            </button>
+            </Button>
           </Tooltip>
         </div>
       </header>

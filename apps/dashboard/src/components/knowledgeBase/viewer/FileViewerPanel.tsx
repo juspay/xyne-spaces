@@ -329,16 +329,18 @@ export const FileViewerPanel: React.FC<{
       <div className='flex shrink-0 items-center justify-end gap-2 border-b border-border bg-background px-5 py-2.5'>
         {onOpenChat && (
           <Tooltip content='Ask AI about this file' side='bottom'>
-            <button
+            <Button
+              variant='outline'
+              size='iconLg'
               type='button'
               onClick={() => onOpenChat(file.fileId, file.name)}
               aria-label='Ask AI'
               data-track-category='knowledge-base'
               data-track-name='file-viewer-open-ai-chat'
-              className='inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-background text-foreground shadow-xs transition hover:bg-muted'
+              className="[&_svg:not([class*='size-'])]:size-5.5 inline-flex items-center justify-center rounded-full"
             >
               <XyneAIStar size={22} />
-            </button>
+            </Button>
           </Tooltip>
         )}
 
@@ -361,19 +363,23 @@ export const FileViewerPanel: React.FC<{
         </Tooltip>
 
         <Tooltip content='Share' side='bottom'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setShareOpen(true)}
             aria-label='Share'
             data-track-category='knowledge-base'
             data-track-name='file-viewer-share'
-            className='grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-primary'
+            className='grid place-items-center'
           >
-            <Share2 className='h-4 w-4' strokeWidth={1.75} />
-          </button>
+            <Share2 className='size-4 h-4 w-4' strokeWidth={1.75} />
+          </Button>
         </Tooltip>
 
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => {
             void handleDownload();
@@ -381,26 +387,28 @@ export const FileViewerPanel: React.FC<{
           data-ph-capture-attribute-track-id='download_document'
           aria-label='Download'
           title='Download'
-          className='grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground'
+          className='grid place-items-center'
           data-track-category='knowledge-base'
           data-track-name='file-viewer-download'
         >
-          <Download className='h-4 w-4' strokeWidth={1.75} />
-        </button>
+          <Download className='size-4 h-4 w-4' strokeWidth={1.75} />
+        </Button>
       </div>
 
       <div className='flex min-w-0 items-center gap-2 px-5 py-2.5'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={handleBackNavigation}
           aria-label='Back'
           title='Back'
-          className='grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground'
+          className='grid shrink-0 place-items-center size-7'
           data-track-category='knowledge-base'
           data-track-name='file-viewer-back'
         >
-          <ArrowLeft className='h-3.5 w-3.5' strokeWidth={1.75} />
-        </button>
+          <ArrowLeft className='size-3.5' strokeWidth={1.75} />
+        </Button>
 
         <div className='min-w-0 flex flex-1 items-baseline gap-2'>
           <span className='truncate text-[13.5px] font-medium text-foreground' title={file.name}>
@@ -424,17 +432,19 @@ export const FileViewerPanel: React.FC<{
               <div className='min-w-0 flex-1'>
                 <p className='truncate text-[13px] font-medium text-foreground'>Vespa document</p>
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setVespaInspectorOpen(false)}
                 aria-label='Close Vespa document inspector'
                 title='Close'
                 data-track-category='knowledge-base'
                 data-track-name='file-viewer-close-vespa-document'
-                className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground'
+                className='grid place-items-center size-7'
               >
-                <X className='h-4 w-4' strokeWidth={1.75} />
-              </button>
+                <X className='size-4 h-4 w-4' strokeWidth={1.75} />
+              </Button>
             </div>
             <div className='min-h-0 flex-1'>
               <VespaDocView itemId={fileId} name={file.name} />

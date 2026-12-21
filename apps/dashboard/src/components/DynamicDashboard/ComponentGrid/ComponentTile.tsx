@@ -216,14 +216,16 @@ const ComponentTile = ({
         {isPersisted ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                className='shrink-0 p-1 rounded-md text-xyne-gray-500 opacity-0 group-hover/tile:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-xyne-gray-100 transition-opacity'
+              <Button
+                variant='ghost'
+                size='iconSm'
+                className='shrink-0 opacity-0 transition-opacity group-hover/tile:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 size-6'
                 aria-label='Component menu'
                 data-track-category='DYNAMIC_DASHBOARD'
                 data-track-name='Open_Component_Menu'
               >
                 <MoreVertical size={16} />
-              </button>
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end'>
               {onEdit && (
@@ -268,13 +270,15 @@ const ComponentTile = ({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <button
-            className='shrink-0 p-1 text-xyne-gray-500 opacity-0 cursor-not-allowed rounded-md'
+          <Button
+            variant='ghost'
+            size='iconSm'
+            className='shrink-0 opacity-0 cursor-not-allowed size-6'
             aria-label='Component menu'
             disabled
           >
             <MoreVertical size={16} />
-          </button>
+          </Button>
         )}
       </div>
       <div className='flex-1 min-h-0 px-2 pb-3 flex flex-col overflow-hidden'>
@@ -408,16 +412,18 @@ function ErrorState({ message }: { message: string }): ReactElement {
 
         {wasFormatted && (
           <div className='mx-5 mb-3'>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => setShowRaw(s => !s)}
-              className='inline-flex items-center gap-1 text-[11px] text-muted-foreground/80 hover:text-foreground transition-colors'
+              className='text-[11px] inline-flex items-center gap-1'
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Toggle_Tile_Raw_Error'
             >
-              {showRaw ? <ChevronDown className='w-3 h-3' /> : <ChevronRight className='w-3 h-3' />}
+              {showRaw ? <ChevronDown className='size-3' /> : <ChevronRight className='size-3' />}
               Technical details
-            </button>
+            </Button>
             {showRaw && (
               <pre className='mt-2 text-[10px] font-mono text-muted-foreground whitespace-pre-wrap wrap-break-word bg-muted/40 rounded-md p-2.5 max-h-40 overflow-y-auto border border-border/60'>
                 {formatted.raw}

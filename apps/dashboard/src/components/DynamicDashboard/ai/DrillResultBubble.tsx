@@ -4,6 +4,7 @@ import { Check, Plus } from 'lucide-react';
 import type { QueryVisualizationType } from '@xyne/shared';
 import { previewQueryPlan } from '../../../services/DynamicDashboard/previewService';
 import { getRendererForType } from '../ComponentGrid/renderers';
+import { Button } from '@/components/ui/Button';
 
 export interface DrillResultBubbleProps {
   title: string;
@@ -47,7 +48,9 @@ export const DrillResultBubble = ({
       {query.data && !Renderer && (
         <div className='text-xs text-muted-foreground'>No preview available for {visualType}.</div>
       )}
-      <button
+      <Button
+        variant='link'
+        size='inline'
         type='button'
         disabled={added || adding}
         data-ph-capture-attribute-track-id='add_drill_to_dashboard'
@@ -58,13 +61,13 @@ export const DrillResultBubble = ({
             .catch(() => setAdded(false))
             .finally(() => setAdding(false));
         }}
-        className='mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary/80 disabled:text-muted-foreground disabled:hover:text-muted-foreground'
+        className='text-xs mt-2 inline-flex items-center gap-1'
         data-track-category='DYNAMIC_DASHBOARD'
         data-track-name='Add_Drill_To_Dashboard'
       >
-        {added ? <Check size={12} /> : <Plus size={12} />}
+        {added ? <Check className='size-3' size={12} /> : <Plus className='size-3' size={12} />}
         {added ? 'Added to dashboard' : adding ? 'Adding…' : 'Add to dashboard'}
-      </button>
+      </Button>
     </div>
   );
 };

@@ -3,15 +3,11 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useMeasure } from 'react-use';
 import { ClockDefault } from '@xyne/icons';
 import { Popover } from '../../components/ui/Popover';
-import { cn } from '../../utils/classNames';
 import { APP_NO_DRAG_STYLE } from '../../utils/electronApp';
 import { BriefListView } from './BriefListView';
 import { CalendarView } from './CalendarView';
 import type { DailyBriefHistoryItem } from '../../api/dailyBriefApi';
-
-export const HEADER_ICON_CLASS =
-  'flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground ' +
-  'transition-colors hover:bg-accent hover:text-foreground';
+import { Button } from '@/components/ui/Button';
 
 type BriefMenuView = 'list' | 'calendar';
 
@@ -78,16 +74,17 @@ export function BriefHistoryMenu({
       collisionPadding={12}
       className='w-[276px] overflow-hidden rounded-[12px] border-border bg-popover p-1.5 shadow-lg'
       trigger={
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Brief history'
           style={APP_NO_DRAG_STYLE}
           data-track-category='DailyBrief'
           data-track-name='daily-brief-history-menu'
-          className={cn(HEADER_ICON_CLASS, open && 'bg-accent text-foreground')}
         >
-          <ClockDefault size={18} />
-        </button>
+          <ClockDefault className='size-4.5' size={18} />
+        </Button>
       }
     >
       <motion.div

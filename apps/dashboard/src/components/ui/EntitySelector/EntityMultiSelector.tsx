@@ -3,6 +3,7 @@ import { Check, Plus, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../../../utils/classNames';
 import { EntitySelectorProps } from './EntitySelector.types';
+import { Button } from '@/components/ui/Button';
 
 interface EntityMultiSelectorProps extends EntitySelectorProps {
   selectedValues: string[]; // Controlled selected tags
@@ -196,7 +197,9 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
             <span className='max-w-32 text-xs font-medium text-foreground truncate'>
               {opt.label}
             </span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label={`Remove ${opt.label}`}
               onClick={e => {
@@ -205,10 +208,9 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
               }}
               data-track-category='ENTITY_PICKER'
               data-track-name='REMOVE_SELECTED_VALUE'
-              className='text-muted-foreground hover:text-muted-foreground'
             >
               <X className='size-2.5' strokeWidth={2.5} />
-            </button>
+            </Button>
           </span>
         ))}
       <Popover.Root open={isOpen} onOpenChange={handleOpenChange} modal={false}>
@@ -227,7 +229,9 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
                   ? `${selectedOptions.length} ${collapsedLabel} selected`
                   : `${selectedOptions.length} ${collapsedLabel}${selectedOptions.length === 1 ? '' : 's'}`}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 aria-label='Clear all selected'
                 onClick={e => {
@@ -236,10 +240,9 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
                 }}
                 data-track-category='ENTITY_PICKER'
                 data-track-name='CLEAR_ALL_SELECTED'
-                className='text-muted-foreground hover:text-muted-foreground'
               >
                 <X className='size-2.5' strokeWidth={2.5} />
-              </button>
+              </Button>
             </span>
           </Popover.Trigger>
         ) : (
@@ -366,9 +369,11 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
                     opt => opt.label.toLowerCase() === searchValue.toLowerCase(),
                   ) && (
                     <div className='p-1 border-t border-border'>
-                      <button
+                      <Button
+                        size='sm'
+                        variant='ghost'
                         type='button'
-                        className='flex w-full items-center gap-1.5 px-2 py-1.5 rounded hover:bg-accent text-muted-foreground'
+                        className='justify-start flex w-full items-center gap-1.5'
                         onClick={() => {
                           onCreateOption?.(searchValue.trim());
                           setSearchValue('');
@@ -380,7 +385,7 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
                         <span className='truncate text-xs'>
                           Create &quot;{searchValue.trim()}&quot;
                         </span>
-                      </button>
+                      </Button>
                     </div>
                   )}
 

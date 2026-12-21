@@ -3,6 +3,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { TimePicker } from '../TimePicker/TimePicker';
+import { Button } from '@/components/ui/Button';
 
 export interface DateRangeValue {
   startDate: Date;
@@ -223,27 +224,31 @@ export const CalendarView: React.FC<{
   return (
     <div data-id='date-range-calendar' className='w-[252px] p-3'>
       <div className='flex items-center justify-between mb-2'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Previous month'
           onClick={prevMonth}
           data-track-category='DATE_RANGE_FILTER'
           data-track-name='PREV_MONTH'
-          className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+          className='size-6'
         >
           <ChevronLeft className='size-4' />
-        </button>
+        </Button>
         <span className='text-sm font-medium text-foreground'>{monthLabel}</span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Next month'
           onClick={nextMonth}
           data-track-category='DATE_RANGE_FILTER'
           data-track-name='NEXT_MONTH'
-          className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+          className='size-6'
         >
           <ChevronRight className='size-4' />
-        </button>
+        </Button>
       </div>
       <div className='grid grid-cols-7 gap-0'>
         {WEEKDAYS.map(d => (
@@ -382,14 +387,16 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
       {/* Left — Preset dropdown */}
       <Popover.Root open={presetOpen} onOpenChange={setPresetOpen}>
         <Popover.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='lg'
             type='button'
             data-id='date-range-preset-trigger'
-            className='flex items-center gap-1 h-full px-2.5 rounded-l-full text-foreground hover:bg-muted/50 whitespace-nowrap'
+            className='flex items-center gap-1 whitespace-nowrap h-full'
           >
             <span className={cn(activePreset && 'text-foreground font-medium')}>{presetLabel}</span>
             <ChevronDown className='size-3 text-muted-foreground' />
-          </button>
+          </Button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content
@@ -424,29 +431,33 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
       {/* Right — Calendar range */}
       <Popover.Root open={calendarOpen} onOpenChange={setCalendarOpen}>
         <Popover.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='lg'
             type='button'
             data-id='date-range-calendar-trigger'
-            className='flex items-center gap-1.5 h-full px-2.5 rounded-r-full hover:bg-muted/50 whitespace-nowrap'
+            className='flex items-center gap-1.5 whitespace-nowrap h-full'
           >
             <CalendarDays className='size-3.5 text-muted-foreground' />
             <span className={cn(dateRange ? 'text-foreground' : 'text-muted-foreground')}>
               {rangeLabel}
             </span>
             {dateRange && clearable && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 aria-label='Clear date range'
                 data-id='date-range-clear'
                 onClick={handleClear}
                 data-track-category='DATE_RANGE_FILTER'
                 data-track-name='CLEAR_RANGE'
-                className='p-0.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted'
+                className='rounded-full size-5'
               >
                 <X className='size-3' />
-              </button>
+              </Button>
             )}
-          </button>
+          </Button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content

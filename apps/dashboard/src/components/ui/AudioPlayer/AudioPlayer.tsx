@@ -1,6 +1,7 @@
 import { Play, Pause, Loader2 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { useAudioPlayback } from './useAudioPlayback';
+import { Button } from '@/components/ui/Button';
 
 function formatSecs(s: number): string {
   const m = Math.floor(s / 60);
@@ -67,23 +68,25 @@ export function AudioPlayer({
   return (
     <div className={cn('flex items-center gap-2 w-full', className)}>
       {/* Play / Pause / Loading button */}
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         aria-label={state === 'playing' ? 'Pause audio' : 'Play audio'}
         onClick={e => void handleToggle(e)}
         disabled={state === 'loading'}
         data-track-category={trackCategory}
         data-track-name={state === 'playing' ? 'pause_recording' : 'play_recording'}
-        className='shrink-0 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+        className='shrink-0'
       >
         {state === 'loading' ? (
-          <Loader2 className='w-4 h-4 animate-spin' />
+          <Loader2 className='size-4 w-4 h-4 animate-spin' />
         ) : state === 'playing' ? (
-          <Pause className='w-4 h-4' />
+          <Pause className='size-4 w-4 h-4' />
         ) : (
-          <Play className='w-4 h-4 translate-x-[0.5px]' />
+          <Play className='size-4 w-4 h-4 translate-x-[0.5px]' />
         )}
-      </button>
+      </Button>
 
       {/* Current time */}
       <span className='font-foreground text-xs text-muted-foreground shrink-0 tabular-nums w-11'>

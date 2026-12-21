@@ -493,15 +493,17 @@ export const QueryDashboardScreen: React.FC = () => {
       <div className='shrink-0 border-b border-border/40 bg-linear-to-r from-background via-background to-muted/20 backdrop-blur-xs shadow-xs'>
         <div className='px-6 py-4 flex items-center justify-between'>
           <div className='flex items-center gap-3'>
-            <button
+            <Button
+              size='sm'
+              variant='ghost'
               onClick={() => void navigate('/analytics-dashboard')}
-              className='flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 px-3 py-1.5 rounded-md transition-all duration-200 group'
+              className='duration-200 flex items-center gap-1.5 group'
               data-track-category='ANALYTICS'
               data-track-name='Navigate_Back_To_Dashboards'
             >
-              <ArrowLeft className='w-4 h-4 group-hover:-translate-x-0.5 transition-transform' />
+              <ArrowLeft className='size-4 w-4 h-4 group-hover:-translate-x-0.5 transition-transform' />
               <span>Dashboards</span>
-            </button>
+            </Button>
             <span className='text-muted-foreground/30'>/</span>
             <div className='flex items-center gap-2'>
               <div className='flex items-center justify-center w-8 h-8 rounded-lg bg-linear-to-br from-primary/20 to-primary/10 border border-primary/20 shadow-xs'>
@@ -513,12 +515,13 @@ export const QueryDashboardScreen: React.FC = () => {
             </div>
           </div>
           <Button
+            variant='default'
             size='sm'
             onClick={() => {
               resetForm();
               setShowCreateModal(true);
             }}
-            className='bg-linear-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white gap-1.5 shadow-lg hover:shadow-xl transition-all duration-200 font-medium'
+            className='duration-200 gap-1.5 font-medium'
             data-track-category='ANALYTICS'
             data-track-name='Open_Create_Query_Modal'
           >
@@ -571,7 +574,8 @@ export const QueryDashboardScreen: React.FC = () => {
                   Cancel
                 </Button>
                 <Button
-                  className='bg-linear-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white shadow-lg hover:shadow-xl transition-all duration-200 font-medium'
+                  variant='default'
+                  className='duration-200 font-medium'
                   onClick={() => void handleSaveQuery()}
                   data-track-category='ANALYTICS'
                   data-track-name='Save_Query'

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { Check, ChevronsUpDown, Database, Search } from 'lucide-react';
 import { Popover } from '../../ui/Popover/Popover';
 import type { DataSourceListItem } from '../../../services/DynamicDashboard/dataSourcesService';
+import { Button } from '@/components/ui/Button';
 
 interface DataSourcePickerProps {
   sources: DataSourceListItem[];
@@ -46,14 +47,15 @@ export function DataSourcePicker({
       sideOffset={6}
       className='p-0'
       trigger={
-        <button
+        <Button
+          variant='outline'
           type='button'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Db_Viz_Open_Source_Picker'
-          className='group inline-flex items-center gap-2 h-9 pl-2.5 pr-2 max-w-[260px] rounded-lg border border-border bg-card hover:bg-accent data-[state=open]:bg-accent transition-colors'
+          className='justify-start group inline-flex items-center gap-2 max-w-[260px]'
         >
-          <span className='shrink-0 flex items-center justify-center w-6 h-6 rounded-md bg-muted'>
-            <Database size={13} className='text-muted-foreground' />
+          <span className='size-6 shrink-0 flex items-center justify-center w-6 h-6 rounded-md bg-muted'>
+            <Database size={13} className='text-muted-foreground size-[13px]' />
           </span>
           <span className='min-w-0 flex flex-col items-start leading-tight'>
             <span className='truncate max-w-[170px] text-[13px] font-semibold text-foreground'>
@@ -66,8 +68,8 @@ export function DataSourcePicker({
               </span>
             )}
           </span>
-          <ChevronsUpDown size={14} className='shrink-0 text-muted-foreground' />
-        </button>
+          <ChevronsUpDown size={14} className='shrink-0 text-muted-foreground size-3.5' />
+        </Button>
       }
     >
       <div className='w-[280px] max-h-[60vh] flex flex-col overflow-hidden'>

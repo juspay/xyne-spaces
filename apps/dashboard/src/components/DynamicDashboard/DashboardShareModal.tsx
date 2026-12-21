@@ -344,16 +344,18 @@ export const DashboardShareModal = ({
                   )}
 
                   {canEditThisRole && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       onClick={() => handleRemoveParticipant(participant.userId)}
-                      className='p-1 hover:bg-red-100 rounded text-red-600'
+                      className='size-6'
                       title='Remove participant'
                       aria-label='Remove participant'
                       data-track-category='DYNAMIC_DASHBOARD'
                       data-track-name='Remove_Participant'
                     >
-                      <X className='w-4 h-4' />
-                    </button>
+                      <X className='size-4 w-4 h-4' />
+                    </Button>
                   )}
                 </div>
               </div>

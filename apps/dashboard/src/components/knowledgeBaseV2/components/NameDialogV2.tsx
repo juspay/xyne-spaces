@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Button } from '@/components/ui/Button';
 
 interface NameDialogV2Props {
   open: boolean;
@@ -92,26 +93,26 @@ export const NameDialogV2: React.FC<NameDialogV2Props> = ({
           {helper ? <p className='mt-1 text-xs text-muted-foreground'>{helper}</p> : null}
 
           <div className='mt-5 flex justify-end gap-2'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={onClose}
               disabled={submitting}
-              className='rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary disabled:opacity-50'
               data-track-category='knowledge-base'
               data-track-name='name-dialog-cancel'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='secondary'
               type='submit'
               disabled={!name.trim() || submitting}
-              className='rounded-lg bg-muted-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-muted-foreground/90 disabled:opacity-50'
               data-track-category='knowledge-base'
               data-track-name='name-dialog-submit'
               data-ph-capture-attribute-track-id='kb_name_dialog_submit'
             >
               {submitting ? (submittingLabel ?? 'Creating...') : submitLabel}
-            </button>
+            </Button>
           </div>
         </form>
       </div>

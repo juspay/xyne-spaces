@@ -5,6 +5,7 @@ import Input from '../Input/Input';
 import { Badge } from '../Badge';
 import { cn } from '../../../utils/classNames';
 import { ChannelScopeType } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 export type SearchChannelCandidate = {
   id: string;
@@ -170,16 +171,18 @@ export const SearchChannel: React.FC<SearchChannelProps> = ({
             <Badge key={c.id} variant='primary' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs truncate max-w-[200px]'>{c.name}</span>
               {!disabled.value ? (
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => handleTagRemove(c)}
                   data-track-category='ENTITY_PICKER'
                   data-track-name='REMOVE_CHANNEL_CHIP'
-                  className='rounded-full p-0.5 transition-colors'
+                  className='rounded-full size-5'
                   aria-label={`Remove ${c.name}`}
                 >
-                  <X className='h-3 w-3' />
-                </button>
+                  <X className='size-3' />
+                </Button>
               ) : null}
             </Badge>
           ))}

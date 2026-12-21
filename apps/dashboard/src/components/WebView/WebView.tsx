@@ -2,6 +2,7 @@ import { ReactElement } from 'react';
 import { useSelector } from '@xstate/react';
 import { webviewActor } from '../../machines/webviewMachine';
 import TabWebView from './TabWebView';
+import { Button } from '@/components/ui/Button';
 
 const WebView = (): ReactElement => {
   const tabs = useSelector(webviewActor, state => state.context.tabs);
@@ -67,19 +68,19 @@ const WebView = (): ReactElement => {
               </button>
 
               {/* Close button */}
-              <button
+              <Button
+                variant='destructive'
                 onClick={e => {
                   e.stopPropagation();
                   handleTabClose(tab.currentUrl);
                 }}
-                className='px-2 py-2 hover:bg-red-100 hover:text-red-600 transition-colors'
                 title='Close tab'
                 data-track-category='WebView'
                 data-track-name='CloseTab'
                 data-track-metadata={JSON.stringify({ url: tab.currentUrl })}
               >
                 <span className='text-xs'>✕</span>
-              </button>
+              </Button>
             </div>
           ))}
         </div>

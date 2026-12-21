@@ -4,6 +4,7 @@ import { useSelector } from '@xstate/react';
 import { RefreshCw, X } from 'lucide-react';
 import { callActor } from '../../machines/callMachine';
 import { roomActor } from '../../machines/roomMachine';
+import { Button } from '@/components/ui/Button';
 
 // Kill switch for the Electron auto-update nudge. While false the component is
 // fully inert: no event listener is registered and nothing is rendered.
@@ -452,28 +453,32 @@ export const ElectronUpdateNudge = (): ReactElement | null => {
         <p className='shrink-0 text-xs font-semibold text-foreground'>{title}</p>
         <p className='truncate text-xs text-muted-foreground'>{message}</p>
       </div>
-      <button
+      <Button
+        variant='default'
+        size='sm'
         type='button'
         onClick={() => applyUpdate('manual')}
         disabled={activationBlocked}
-        className='h-auto shrink-0 rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50'
+        className='font-semibold text-xs shrink-0'
         data-ph-capture-attribute-track-id='electron_apply_update'
         data-track-category='ElectronUpdate'
         data-track-name='UpdateNow'
       >
         Update now
-      </button>
+      </Button>
       {!nudge.autoApprovalRequired && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={dismissUpdate}
-          className='shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground'
+          className='shrink-0 size-6'
           aria-label='Dismiss update'
           data-track-category='ElectronUpdate'
           data-track-name='DismissUpdate'
         >
-          <X className='h-3.5 w-3.5' />
-        </button>
+          <X className='size-3.5' />
+        </Button>
       )}
     </section>,
     updateNudgeSlot,

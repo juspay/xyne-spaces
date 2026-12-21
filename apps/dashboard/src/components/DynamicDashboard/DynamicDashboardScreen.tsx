@@ -26,6 +26,7 @@ import type {
   DashboardTimeRange,
   DashboardVariableValue,
 } from '../../services/DynamicDashboard/planResolver';
+import { Button } from '@/components/ui/Button';
 
 const DynamicDashboardScreen = (): ReactElement => {
   const { dashboardId } = useParams<{ dashboardId: string }>();
@@ -255,28 +256,32 @@ const DynamicDashboardScreen = (): ReactElement => {
             </div>
             <div className='flex items-center gap-1.5'>
               {canShare && (
-                <button
+                <Button
+                  variant='secondary'
+                  size='sm'
                   type='button'
                   onClick={() => setAddComponentOpen(true)}
-                  className='inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-xyne-gray-900 text-[13px] leading-[18px] font-medium text-white transition-colors hover:bg-xyne-gray-1000'
+                  className='text-[13px] inline-flex items-center gap-1.5'
                   data-track-category='DYNAMIC_DASHBOARD'
                   data-track-name='Open_Add_Component'
                 >
-                  <Plus size={14} />
+                  <Plus className='size-3.5' size={14} />
                   Add Component
-                </button>
+                </Button>
               )}
               {canShare && (
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   type='button'
                   onClick={() => setShareOpen(true)}
-                  className='inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-xyne-gray-200 bg-white text-[13px] leading-[18px] font-medium text-xyne-gray-900 transition-colors hover:bg-xyne-gray-50'
+                  className='text-[13px] inline-flex items-center gap-1.5'
                   data-track-category='DYNAMIC_DASHBOARD'
                   data-track-name='Open_Share_Modal'
                 >
-                  <Share size={14} className='text-xyne-gray-600' />
+                  <Share size={14} className='text-xyne-gray-600 size-3.5' />
                   Share
-                </button>
+                </Button>
               )}
               {canShare && (
                 <button
@@ -295,13 +300,15 @@ const DynamicDashboardScreen = (): ReactElement => {
                   Chat
                 </button>
               )}
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
-                className='inline-flex items-center justify-center w-8 h-8 rounded-lg text-xyne-gray-600 hover:bg-xyne-gray-100 transition-colors'
+                className='inline-flex items-center justify-center'
                 aria-label='Dashboard options'
               >
                 <MoreVertical size={16} />
-              </button>
+              </Button>
             </div>
           </div>
 

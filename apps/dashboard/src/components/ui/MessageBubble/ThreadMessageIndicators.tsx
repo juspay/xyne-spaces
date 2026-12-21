@@ -138,16 +138,16 @@ export const ViewNewerRepliesButton: React.FC<ViewNewerRepliesButtonProps> = ({
           : 'min-[500px]:ml-14 max-[500px]:ml-12'
       } `}
     >
-      <button
+      <Button
+        variant='link'
+        size='inline'
         onClick={handleOpenParentThread}
         data-track-category='MESSAGE'
         data-track-name='OPEN_PARENT_THREAD'
-        className={`flex items-center gap-2 text-xs bg-transparent border-0 cursor-pointer transition-opacity duration-200 hover:opacity-80 flex-1 ${
-          isMe ? 'max-[500px]:justify-end' : ''
-        }`}
+        className={`gap-2 text-xs flex-1 transition-opacity duration-200 ${isMe ? 'max-[500px]:justify-end' : ''}`}
       >
         <span className='font-medium text-primary'>View newer replies</span>
-      </button>
+      </Button>
     </div>
   );
 };

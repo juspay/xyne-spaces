@@ -4460,15 +4460,17 @@ const JiraMigrationScreen = (): ReactElement => {
                             StatusV2 assigned in Step 2.
                           </p>
                         </div>
-                        <button
+                        <Button
+                          className='text-xs'
+                          variant='ghost'
+                          size='inline'
                           type='button'
                           data-track-category='jira_migration'
                           data-track-name='click_edit_status_mappings'
                           onClick={() => setMigrationPhase('map-statuses')}
-                          className='text-xs font-medium text-sky-700 hover:underline'
                         >
                           Edit
-                        </button>
+                        </Button>
                       </div>
                       <div className='mt-4 space-y-2'>
                         {preview.statusMappings.map(mapping => (

@@ -9,6 +9,7 @@ import {
   MAX_INVITES_PER_BATCH,
   getSummaryText,
 } from '../../../hooks/useBulkInvite';
+import { Button } from '@/components/ui/Button';
 
 const STATUS_LABEL: Record<InviteEntryStatus, string> = {
   ready: 'Ready to invite',
@@ -151,7 +152,9 @@ export const InviteEmailField = ({
                   {status === 'sending' ? (
                     <span className='w-1' />
                   ) : (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       aria-label={`Remove ${entry.email || entry.label}`}
                       disabled={disabled}
@@ -159,12 +162,12 @@ export const InviteEmailField = ({
                         event.stopPropagation();
                         onRemove(entry.id);
                       }}
-                      className='relative inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] text-muted-foreground transition-colors duration-150 after:absolute after:-inset-1 hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none'
+                      className='duration-150 relative inline-flex shrink-0 items-center justify-center size-5 after:absolute after:-inset-1'
                       data-track-category={trackCategory}
                       data-track-name='RemoveEmail'
                     >
                       <X className='size-3' aria-hidden />
-                    </button>
+                    </Button>
                   )}
                 </motion.span>
               );
@@ -272,15 +275,16 @@ export const InviteEmailField = ({
           )}
         </div>
         {entries.length > 1 && !disabled && (
-          <button
+          <Button
+            variant='ghost'
             type='button'
             onClick={invite.clearAll}
-            className='relative shrink-0 rounded-[6px] px-1.5 text-[13px] font-medium leading-[18px] text-muted-foreground transition-colors duration-150 after:absolute after:-inset-x-1 after:-inset-y-2 hover:bg-muted hover:text-foreground'
+            className='duration-150 text-[13px] relative shrink-0 after:absolute after:-inset-x-1 after:-inset-y-2'
             data-track-category={trackCategory}
             data-track-name='ClearAllEmails'
           >
             Clear all
-          </button>
+          </Button>
         )}
       </div>
     </div>

@@ -8,6 +8,7 @@ import { useInlineEdit } from './useInlineEdit';
 import { XyneAIStar } from '../../icons/xyne-ai';
 import { CollectionStatusBadgeV2 } from './CollectionStatusBadgeV2';
 import { FileFailedBadgeV2 } from './FileFailedBadgeV2';
+import { Button } from '@/components/ui/Button';
 
 export interface ColumnDef {
   key: string;
@@ -273,16 +274,18 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
 
                 {/* Other columns */}
                 {columns.map(c => (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     key={`c-${c.key}`}
                     type='button'
                     onClick={() => onOpen(e)}
-                    className='hidden md:block truncate text-left tabular-nums text-[12px] text-muted-foreground'
+                    className='justify-start hidden md:block truncate border-0 text-left text-[12px] tabular-nums text-muted-foreground hover:bg-transparent hover:text-muted-foreground dark:hover:bg-transparent'
                     data-track-category='knowledge-base'
                     data-track-name='open-entry-column'
                   >
                     {getColumnValue(e, c.key)}
-                  </button>
+                  </Button>
                 ))}
 
                 {/* Row actions (share / rename / delete). Share opens the full
@@ -292,7 +295,9 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                 {actionsWidth ? (
                   <div className='flex items-center justify-end gap-1'>
                     {onAskAI ? (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         aria-label={`Ask AI about ${e.name}`}
                         title='Ask AI'
@@ -300,15 +305,17 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onAskAI(e);
                         }}
-                        className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground opacity-0 transition group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100'
+                        className="focus-visible:opacity-100 [&_svg:not([class*='size-'])]:size-3.5 grid place-items-center opacity-0 group-hover:opacity-100 size-7"
                         data-track-category='knowledge-base'
                         data-track-name='ask-ai-entry'
                       >
                         <XyneAIStar size={14} />
-                      </button>
+                      </Button>
                     ) : null}
                     {onShare ? (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         aria-label={`Share ${e.name}`}
                         title='Share'
@@ -316,15 +323,17 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onShare(e);
                         }}
-                        className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground opacity-0 transition group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100'
+                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100 size-7'
                         data-track-category='knowledge-base'
                         data-track-name='share-entry'
                       >
-                        <Share2 className='h-3.5 w-3.5' strokeWidth={1.75} />
-                      </button>
+                        <Share2 className='size-3.5' strokeWidth={1.75} />
+                      </Button>
                     ) : null}
                     {onRename ? (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         aria-label={`Rename ${e.name}`}
                         title='Rename'
@@ -332,15 +341,17 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onRename(e);
                         }}
-                        className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground opacity-0 transition group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100'
+                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100 size-7'
                         data-track-category='knowledge-base'
                         data-track-name='rename-entry'
                       >
-                        <Pencil className='h-3.5 w-3.5' strokeWidth={1.75} />
-                      </button>
+                        <Pencil className='size-3.5' strokeWidth={1.75} />
+                      </Button>
                     ) : null}
                     {onDelete ? (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         aria-label={`Delete ${e.name}`}
                         title='Delete'
@@ -348,12 +359,12 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                           ev.stopPropagation();
                           onDelete(e);
                         }}
-                        className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground opacity-0 transition group-hover:opacity-100 hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 dark:hover:bg-red-950/40'
+                        className='focus-visible:opacity-100 grid place-items-center opacity-0 group-hover:opacity-100 size-7'
                         data-track-category='knowledge-base'
                         data-track-name='delete-entry'
                       >
-                        <Trash2 className='h-3.5 w-3.5' strokeWidth={1.75} />
-                      </button>
+                        <Trash2 className='size-3.5' strokeWidth={1.75} />
+                      </Button>
                     ) : null}
                   </div>
                 ) : null}

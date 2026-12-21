@@ -26,6 +26,7 @@ import {
   isDefaultSummaryTemplate,
   truncateTemplateName,
 } from './SummaryTemplateMenu.utils';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Icon standing in for a template: its own emoji when custom, the AI star for the
@@ -125,7 +126,9 @@ export function SummaryTemplateMenu({
             {label}
           </span>
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           disabled={isRegenerating || !canRegenerate}
           onClick={() => {
@@ -135,12 +138,12 @@ export function SummaryTemplateMenu({
           data-ph-capture-attribute-track-id='regenerate_selected_summary_template'
           data-ph-capture-attribute-track-category={trackCategory}
           aria-label={`Regenerate with ${fullLabel}`}
-          className='flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+          className='flex shrink-0 items-center justify-center size-7'
           data-track-category={trackCategory}
           data-track-name='regenerate_selected_summary_template'
         >
           <Refresh strokeWidth={2.5} className={cn('size-4', isRegenerating && 'animate-spin')} />
-        </button>
+        </Button>
         <span className='flex w-5 shrink-0 items-center justify-center'>
           <CheckTickSingle
             strokeWidth={2.5}

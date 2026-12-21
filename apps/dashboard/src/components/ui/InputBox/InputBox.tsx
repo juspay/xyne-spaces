@@ -134,6 +134,7 @@ type SendTrigger =
   | 'mobile_editor'
   | 'unknown';
 import { useChannel } from '../../../hooks/useChannels';
+import { Button } from '@/components/ui/Button';
 
 const CanvasAttachmentModal = lazyComponent(async () => ({
   default: (await import('../../Canvas/CanvasAttachmentModal/CanvasAttachmentModal'))
@@ -1797,17 +1798,19 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                       : ''}
                   </span>
                 </div>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={onCancelSlashCommandArtifact}
                   data-track-category='CHAT_INPUT'
                   data-track-name='CANCEL_SLASH_COMMAND_ARTIFACT'
-                  className='ml-3 flex shrink-0 items-center gap-2 text-xs text-muted-foreground hover:text-foreground'
+                  className='text-xs ml-3 flex shrink-0 items-center gap-2'
                   aria-label={`Cancel ${artifactComposerDefinition.badge} declaration`}
                 >
                   <span className='hidden sm:inline'>esc to cancel</span>
                   <X className='size-3.5' />
-                </button>
+                </Button>
               </div>
             )}
             {!isMobile && headerSlot}
@@ -2049,14 +2052,16 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                         delayDuration={300}
                       >
                         <DropdownMenuTrigger asChild>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='iconSm'
                             type='button'
-                            className='p-1.5 rounded hover:bg-accent transition duration-200 ease-in-out'
+                            className='duration-200 ease-in-out size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
                             aria-label='Add content'
                             disabled={disabled || isSending}
                           >
-                            <PaperclipSlant className='h-4 w-4 text-muted-foreground' />
-                          </button>
+                            <PaperclipSlant className='size-4 h-4 w-4 text-muted-foreground' />
+                          </Button>
                         </DropdownMenuTrigger>
                       </Tooltip>
                       <DropdownMenuContent side='top' align='start' className={overlayZIndex}>
@@ -2135,20 +2140,22 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                       delayDuration={1000}
                       skipDelayDuration={1000}
                     >
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         onClick={() => {
                           editor?.chain().focus().insertContent('@').run();
                         }}
                         data-track-category='CHAT_INPUT'
                         data-track-name='INSERT_USER_MENTION'
-                        className='p-1.5 rounded hover:bg-accent transition duration-200 ease-in-out'
+                        className='duration-200 ease-in-out size-7'
                         aria-label='Mention user'
                         data-testid='mention-user-btn'
                         disabled={disabled || isSending}
                       >
-                        <AtMark className='h-4 w-4 text-muted-foreground' />
-                      </button>
+                        <AtMark className='size-4 h-4 w-4 text-muted-foreground' />
+                      </Button>
                     </Tooltip>
                   )}
 
@@ -2159,19 +2166,21 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                       delayDuration={1000}
                       skipDelayDuration={1000}
                     >
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         onClick={() => {
                           editor?.chain().focus().insertContent('#').run();
                         }}
                         data-track-category='CHAT_INPUT'
                         data-track-name='INSERT_CHANNEL_MENTION'
-                        className='p-1.5 rounded hover:bg-accent transition duration-200 ease-in-out'
+                        className='duration-200 ease-in-out size-7'
                         aria-label='Mention channel'
                         disabled={disabled || isSending}
                       >
-                        <Hashtag className='h-4 w-4 text-muted-foreground' />
-                      </button>
+                        <Hashtag className='size-4 h-4 w-4 text-muted-foreground' />
+                      </Button>
                     </Tooltip>
                   )}
 
@@ -2226,16 +2235,18 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                       delayDuration={1000}
                       skipDelayDuration={1000}
                     >
-                      <button
+                      <Button
+                        className='duration-200 ease-in-out'
+                        variant='secondary'
+                        size='iconSm'
                         type='button'
                         onClick={onCancel}
                         data-track-category='CHAT_INPUT'
                         data-track-name='CANCEL_EDITING'
-                        className='p-2 rounded-md bg-muted text-foreground hover:bg-border transition-all duration-200 ease-in-out focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2'
                         aria-label='Cancel editing'
                       >
-                        <X className='h-4 w-4' />
-                      </button>
+                        <X className='size-4 h-4 w-4' />
+                      </Button>
                     </Tooltip>
                   )}
 
@@ -2458,24 +2469,30 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                           delayDuration={1000}
                           skipDelayDuration={1000}
                         >
-                          <button
+                          <Button
+                            variant={
+                              hasSendableContent && !disabled && !sendDisabled
+                                ? 'default'
+                                : 'secondary'
+                            }
+                            size='iconSm'
                             type='button'
                             onClick={() => void handleSend('send_button')}
                             disabled={disabled || sendDisabled || isSending || !hasSendableContent}
-                            className={`${compact ? 'flex size-8 items-center justify-center rounded-full p-0' : 'rounded-md p-2'} transition-all duration-200 ease-in-out focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 ${
-                              hasSendableContent && !disabled && !sendDisabled
-                                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                                : 'bg-muted text-muted-foreground cursor-not-allowed opacity-80'
-                            }`}
+                            className={
+                              compact
+                                ? 'rounded-full disabled:pointer-events-auto disabled:cursor-not-allowed'
+                                : 'disabled:pointer-events-auto disabled:cursor-not-allowed'
+                            }
                             aria-label='Send message'
                             data-testid='send-message-button'
                           >
                             {isSending ? (
-                              <Loader2 className='h-4 w-4 animate-spin' />
+                              <Loader2 className='size-4 h-4 w-4 animate-spin' />
                             ) : (
-                              <ArrowUp className='h-4 w-4' />
+                              <ArrowUp className='size-4 h-4 w-4' />
                             )}
-                          </button>
+                          </Button>
                         </Tooltip>
                       )}
                     </div>
@@ -2496,17 +2513,19 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
           }
         >
           {!isMobile && !disableEnterToSend && hasSendableContent && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => setIsPreferencesOpen(true)}
-              className={`text-[10px] text-muted-foreground hover:text-foreground transition-colors ${enterHintInFlow ? 'max-w-full text-right align-top' : 'whitespace-nowrap shrink-0'}`}
+              className={`text-[10px] font-normal text-muted-foreground ${enterHintInFlow ? 'max-w-full text-right align-top' : 'whitespace-nowrap shrink-0'}`}
               title='Change message send behavior'
               data-track-category='CHAT_INPUT'
               data-track-name='OpenMessagingPreferences'
             >
               <span className='font-semibold'>Shift / ⌘ + Return</span>{' '}
               {enterSendsMessage ? 'to add a new line' : 'to send'}
-            </button>
+            </Button>
           )}
         </div>
 

@@ -23,6 +23,7 @@ import {
   type ColumnRole,
   type InvolvedTable,
 } from '../../../../hooks/useComponentPreview';
+import { Button } from '@/components/ui/Button';
 
 export interface ComponentPreviewDialogProps {
   open: boolean;
@@ -122,16 +123,18 @@ const ComponentPreviewDialog = ({
               </p>
             </div>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => onOpenChange(false)}
             aria-label='Close preview'
-            className='shrink-0 grid place-items-center w-8 h-8 rounded-lg text-xyne-gray-400 hover:text-xyne-gray-700 hover:bg-xyne-gray-100 transition-colors'
+            className='shrink-0 grid place-items-center'
             data-track-category='DYNAMIC_DASHBOARD'
             data-track-name='Close_Component_Preview'
           >
             <X size={16} />
-          </button>
+          </Button>
         </div>
 
         <div className='px-6 pt-4'>

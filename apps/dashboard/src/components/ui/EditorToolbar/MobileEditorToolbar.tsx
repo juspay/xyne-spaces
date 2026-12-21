@@ -15,6 +15,7 @@ import {
 } from '@xyne/icons';
 import { Highlighter } from 'lucide-react';
 import type { MobileEditorToolbarProps } from './EditorToolbar.types';
+import { Button } from '@/components/ui/Button';
 
 /**
  * MobileEditorToolbar - Mobile-optimized formatting toolbar
@@ -166,17 +167,19 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
   return (
     <div className='flex items-center gap-1 w-full overflow-hidden'>
       {/* Close Button - Fixed on left */}
-      <button
+      <Button
+        variant='default'
+        size='iconSm'
         type='button'
         onClick={onClose}
         data-track-category='MOBILE_EDITOR_TOOLBAR'
         data-track-name='CLOSE_TOOLBAR'
-        className='p-2 rounded-full bg-action-primary text-action-primary-foreground transition-colors flex items-center justify-center shrink-0 mr-1'
+        className='rounded-full flex items-center justify-center shrink-0 mr-1'
         aria-label='Close formatting toolbar'
         onMouseDown={e => e.preventDefault()}
       >
-        <MultipleCrossCancelDefault className='h-5 w-5' />
-      </button>
+        <MultipleCrossCancelDefault className='size-5' />
+      </Button>
 
       {/* Scrollable toolbar icons */}
       <div className='flex items-center gap-1 overflow-x-auto scrollbar-hide flex-1'>
@@ -238,17 +241,19 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
         )}
 
         {/* Clear Formatting */}
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={handleClearFormatting}
           data-track-category='MOBILE_EDITOR_TOOLBAR'
           data-track-name='CLEAR_FORMATTING'
-          className={buttonClass(false)}
+          className='size-7 shrink-0'
           aria-label='Clear formatting'
           onMouseDown={e => e.preventDefault()}
         >
-          <TextClear className='h-4 w-4' />
-        </button>
+          <TextClear className='size-4 h-4 w-4' />
+        </Button>
 
         {/* Inline Code */}
         <button
@@ -342,25 +347,20 @@ export const MobileEditorToolbar: React.FC<MobileEditorToolbarProps> = ({
       </div>
 
       {/* Send button - Always visible on right */}
-      <button
+      <Button
+        variant={hasContent ? 'default' : 'secondary'}
+        size='icon'
         type='button'
         onClick={onSend}
         data-track-category='MOBILE_EDITOR_TOOLBAR'
         data-track-name='SEND_MESSAGE'
         disabled={disabled || isSending || !hasContent}
-        className={`
-          p-2 rounded-full transition-all duration-300 flex items-center justify-center shrink-0 ml-1
-          ${
-            hasContent
-              ? 'bg-primary text-primary-foreground shadow-md shadow-primary/30 transform hover:scale-105 active:scale-95'
-              : 'bg-muted/30 text-muted-foreground cursor-not-allowed scale-90 opacity-70'
-          }
-        `}
+        className='duration-300 rounded-full shrink-0 ml-1'
         aria-label='Send message'
         data-testid='send-message-button'
       >
-        <ArrowUp className='h-5 w-5' strokeWidth={2.5} />
-      </button>
+        <ArrowUp className='size-5' strokeWidth={2.5} />
+      </Button>
     </div>
   );
 };

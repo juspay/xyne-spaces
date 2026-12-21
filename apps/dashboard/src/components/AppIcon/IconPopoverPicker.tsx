@@ -10,6 +10,7 @@ import { ICON_META } from '@xyne/icons';
 import { Popover } from '../ui/Popover';
 import { cn } from '../../utils/classNames';
 import { AppIcon } from './AppIcon';
+import { Button } from '@/components/ui/Button';
 
 export const IconPopoverPicker = ({
   value,
@@ -50,15 +51,17 @@ export const IconPopoverPicker = ({
       sideOffset={6}
       className='w-88 p-0'
       trigger={
-        <button
+        <Button
+          variant='outline'
+          size='iconLg'
           type='button'
           aria-label={value ? `Icon: ${value}. Change icon` : `Choose an icon for this ${subject}`}
-          className='flex size-12 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-12'
           data-track-category={trackCategory}
           data-track-name={`${trackPrefix}IconPickerOpen`}
         >
-          <AppIcon name={value} size={18} aria-hidden='true' />
-        </button>
+          <AppIcon className='size-4.5' name={value} size={18} aria-hidden='true' />
+        </Button>
       }
     >
       <div className='flex flex-col gap-2 p-3'>

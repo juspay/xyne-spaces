@@ -8,6 +8,7 @@ import type {
   Opts as _Opts,
   ChartSeries,
 } from './types';
+import { Button } from '@/components/ui/Button';
 
 // Slide: 10in wide × 5.625in tall (16:9 at 96 DPI)
 const W = 10;
@@ -401,28 +402,32 @@ export const PptSlideViewer: React.FC<PptSlideViewerProps> = props => {
               {displayTitle}
             </span>
             <div className='flex items-center gap-2 ml-2 shrink-0'>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 onClick={enterPresent}
                 disabled={!current}
-                className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40'
+                className='text-xs flex items-center gap-1'
                 data-track-category='XyneAI'
                 data-track-name='PPT_PRESENT'
               >
-                <Maximize2 size={12} />
+                <Maximize2 className='size-3' size={12} />
                 Present
-              </button>
+              </Button>
               <div className='w-px h-3 bg-border' />
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 onClick={() => {
                   window.location.href = downloadUrl;
                 }}
-                className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors'
+                className='text-xs flex items-center gap-1'
                 data-track-category='XyneAI'
                 data-track-name='PPT_DOWNLOAD'
               >
-                <Download size={12} />
+                <Download className='size-3' size={12} />
                 Download
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -443,29 +448,33 @@ export const PptSlideViewer: React.FC<PptSlideViewerProps> = props => {
           {/* Navigation */}
           {total > 1 && (
             <div className='flex items-center justify-center gap-3 py-2 border-t border-border'>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 aria-label='Previous slide'
                 onClick={prev}
                 disabled={idx === 0}
-                className='p-1 rounded hover:bg-accent disabled:opacity-30 transition-colors'
+                className='size-6'
                 data-track-category='XyneAI'
                 data-track-name='PPT_PREV'
               >
-                <ChevronLeft size={14} />
-              </button>
+                <ChevronLeft className='size-3.5' size={14} />
+              </Button>
               <span className="text-xs text-muted-foreground font-['Inter']">
                 {idx + 1} / {total}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 aria-label='Next slide'
                 onClick={next}
                 disabled={idx === total - 1}
-                className='p-1 rounded hover:bg-accent disabled:opacity-30 transition-colors'
+                className='size-6'
                 data-track-category='XyneAI'
                 data-track-name='PPT_NEXT'
               >
-                <ChevronRight size={14} />
-              </button>
+                <ChevronRight className='size-3.5' size={14} />
+              </Button>
             </div>
           )}
         </div>

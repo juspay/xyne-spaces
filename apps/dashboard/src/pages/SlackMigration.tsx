@@ -1142,16 +1142,18 @@ export default function SlackMigration(): React.JSX.Element {
                 <section className='space-y-4'>
                   <div className='flex items-center justify-between'>
                     <h2 className='text-sm font-semibold text-foreground'>Admin control panel</h2>
-                    <button
+                    <Button
+                      className='text-xs'
+                      variant='link'
+                      size='inline'
                       type='button'
                       onClick={() => void onExportHistory()}
                       disabled={exporting}
                       data-track-category='SLACK_MIGRATION'
                       data-track-name='EXPORT_HISTORY'
-                      className='text-xs font-medium text-primary hover:underline disabled:opacity-50'
                     >
                       {exporting ? 'Exporting…' : 'Export history'}
-                    </button>
+                    </Button>
                   </div>
                   {ingest && <IngestionControl status={ingest} busy={busy} run={run} />}
                   {all.length === 0 ? (
@@ -1280,7 +1282,7 @@ function OwnerActions({
       {canDelete && (
         <Button
           aria-label='Delete migration'
-          variant='ghost'
+          variant='destructive'
           size='sm'
           disabled={busy}
           loading={pending === 'remove'}
@@ -1288,7 +1290,6 @@ function OwnerActions({
           onClick={() => act('remove', () => slackMigrationApi.removeMine(job.id))}
           data-track-category='SLACK_MIGRATION'
           data-track-name='DELETE_OWN_JOB'
-          className='text-destructive hover:text-destructive'
         >
           <Trash2 className='size-3.5' />
         </Button>
@@ -1395,7 +1396,7 @@ function AdminActions({
       )}
       <Button
         aria-label='Delete migration'
-        variant='ghost'
+        variant='destructive'
         size='sm'
         disabled={busy}
         loading={pending === 'remove'}
@@ -1403,7 +1404,6 @@ function AdminActions({
         onClick={() => act('remove', () => slackMigrationApi.remove(job.id))}
         data-track-category='SLACK_MIGRATION'
         data-track-name='DELETE_JOB'
-        className='text-destructive hover:text-destructive'
       >
         <Trash2 className='size-3.5' />
       </Button>

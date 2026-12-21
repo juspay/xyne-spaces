@@ -6,6 +6,7 @@ import { DashboardChatTranscript } from './DashboardChatTranscript';
 import { ClearChatConfirmOverlay } from './ClearChatConfirmOverlay';
 import { useDashboardAiStream } from '../../../hooks/useDashboardAiStream';
 import type { ContextChip, DrillPayload } from './chatTypes';
+import { Button } from '@/components/ui/Button';
 
 export interface DashboardAiChatProps {
   dataSourceId: string | null;
@@ -111,39 +112,45 @@ export const DashboardAiChat = ({
   return (
     <aside className={className}>
       <div className='flex items-center justify-between h-12 px-4 border-b border-border shrink-0'>
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={reset}
-          className='inline-flex items-center gap-1.5 text-[15px] leading-5 font-medium text-foreground hover:bg-accent rounded-md px-1.5 py-0.5 -mx-1.5'
+          className='px-1.5 py-0.5 text-[15px] inline-flex items-center gap-1.5 -mx-1.5'
           aria-label='New chat'
           data-track-category={trackCategory}
           data-track-name='New_Chat'
         >
-          <RotateCcw size={14} className='text-muted-foreground' />
+          <RotateCcw size={14} className='text-muted-foreground size-3.5' />
           New chat
-        </button>
+        </Button>
         <div className='flex items-center gap-1'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setConfirmClear(true)}
-            className='inline-flex items-center justify-center w-7 h-7 rounded-lg text-muted-foreground hover:bg-accent transition-colors'
+            className='inline-flex items-center justify-center size-7'
             aria-label='Clear chat history'
             data-track-category={trackCategory}
             data-track-name='Clear_Chat'
           >
-            <Trash2 size={14} />
-          </button>
+            <Trash2 className='size-3.5' size={14} />
+          </Button>
           {onClose && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onClose}
-              className='inline-flex items-center justify-center w-7 h-7 rounded-lg text-muted-foreground hover:bg-accent transition-colors'
+              className='inline-flex items-center justify-center size-7'
               aria-label='Close chat'
               data-track-category={trackCategory}
               data-track-name='Close_Chat'
             >
-              <X size={14} />
-            </button>
+              <X className='size-3.5' size={14} />
+            </Button>
           )}
         </div>
       </div>
@@ -172,16 +179,18 @@ export const DashboardAiChat = ({
                   {c.label}
                 </span>
                 {c.onRemove && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={c.onRemove}
-                    className='ml-1 text-muted-foreground hover:text-foreground'
+                    className='ml-1'
                     aria-label={`Remove ${c.label}`}
                     data-track-category={trackCategory}
                     data-track-name='Chat_Remove_Context_Chip'
                   >
-                    <X size={12} />
-                  </button>
+                    <X className='size-3' size={12} />
+                  </Button>
                 )}
               </span>
             ))}
@@ -204,17 +213,23 @@ export const DashboardAiChat = ({
           className='w-full text-sm text-foreground caret-foreground placeholder:text-muted-foreground outline-hidden resize-none bg-transparent'
         />
         <div className='flex items-center justify-end mt-1'>
-          <button
+          <Button
+            variant='secondary'
+            size='sm'
             type='button'
             onClick={handleSendClick}
             disabled={!isStreaming && !inputValue.trim()}
-            className='inline-flex items-center justify-center w-8 h-8 rounded-full bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed'
+            className='inline-flex items-center justify-center rounded-full transition-opacity bg-foreground text-background w-8'
             aria-label={isStreaming ? 'Stop' : 'Send'}
             data-track-category={trackCategory}
             data-track-name={isStreaming ? 'Chat_Abort' : 'Chat_Send'}
           >
-            {isStreaming ? <Loader2 size={14} className='animate-spin' /> : <ArrowUp size={15} />}
-          </button>
+            {isStreaming ? (
+              <Loader2 size={14} className='animate-spin size-3.5' />
+            ) : (
+              <ArrowUp className='size-[15px]' size={15} />
+            )}
+          </Button>
         </div>
       </div>
       {confirmClear && (

@@ -14,6 +14,7 @@ import {
 } from '../utils/files';
 import type { MediaViewerProps } from './Files.types';
 import { useScope, useShortcutById } from '../../../shortcuts';
+import { Button } from '@/components/ui/Button';
 
 export const MediaViewer: React.FC<MediaViewerProps> = ({
   file,
@@ -201,30 +202,34 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
 
         <div className='flex items-center gap-2'>
           {showDownload && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               onClick={(e): void => {
                 e.stopPropagation();
                 handleDownload();
               }}
               data-track-category='FileViewer'
               data-track-name='DOWNLOAD_FROM_MEDIA_VIEWER'
-              className='p-2 rounded-full hover:bg-background/10 transition-colors text-white'
+              className='size-[40px] rounded-full text-white hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
               title='Download file'
               aria-label='Download file'
             >
-              <Download className='h-6 w-6' />
-            </button>
+              <Download className='size-6' />
+            </Button>
           )}
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={onClose}
             data-track-category='FileViewer'
             data-track-name='CLOSE_MEDIA_VIEWER'
-            className='p-2 rounded-full hover:bg-background/10 transition-colors text-white'
+            className='size-[40px] rounded-full text-white hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
             title='Close (Esc)'
             aria-label='Close (Esc)'
           >
-            <X className='h-6 w-6' />
-          </button>
+            <X className='size-6' />
+          </Button>
         </div>
       </div>
 
@@ -243,14 +248,14 @@ export const MediaViewer: React.FC<MediaViewerProps> = ({
               <p className='text-lg font-semibold text-foreground mb-2'>{file.name}</p>
               <p className='text-muted-foreground'>Viewing in browser not supported</p>
             </div>
-            <button
+            <Button
+              variant='secondary'
               onClick={onClose}
               data-track-category='FileViewer'
               data-track-name='CLOSE_MEDIA_VIEWER'
-              className='px-6 py-2 bg-muted-foreground text-white rounded-lg hover:bg-foreground transition-colors'
             >
               Close
-            </button>
+            </Button>
           </div>
         )}
       </div>

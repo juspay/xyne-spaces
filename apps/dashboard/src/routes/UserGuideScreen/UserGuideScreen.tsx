@@ -5,6 +5,7 @@ import { CategorySection } from '../../components/UserGuide/CategorySection';
 import { TableOfContents } from '../../components/UserGuide/TableOfContents';
 import { usePlatform } from '../../hooks/usePlatform';
 import { Kbd } from '@xyne/ui/components/kbd';
+import { Button } from '@/components/ui/Button';
 
 const UserGuideScreen = (): ReactElement => {
   const [query, setQuery] = useState('');
@@ -158,28 +159,30 @@ const UserGuideScreen = (): ReactElement => {
             <div className='flex flex-wrap justify-center gap-2'>
               {['create ticket', 'Xyne AI', 'channels', 'thread panel', 'analytics'].map(
                 suggestion => (
-                  <button
+                  <Button
+                    variant='secondary'
                     key={suggestion}
                     type='button'
                     onClick={() => setQuery(suggestion)}
                     data-track-category='USER_GUIDE'
                     data-track-name='SEARCH_SUGGESTION'
-                    className='text-sm px-3 py-1.5 rounded-lg border border-border bg-muted hover:bg-muted/80 text-foreground transition-colors'
                   >
                     {suggestion}
-                  </button>
+                  </Button>
                 ),
               )}
             </div>
-            <button
+            <Button
+              variant='link'
+              size='inline'
               type='button'
               onClick={() => setQuery('')}
               data-track-category='USER_GUIDE'
               data-track-name='CLEAR_SEARCH'
-              className='text-sm text-primary hover:underline mt-1'
+              className='mt-1'
             >
               Clear search
-            </button>
+            </Button>
           </div>
         ) : (
           <>
@@ -231,16 +234,18 @@ const UserGuideScreen = (): ReactElement => {
 
       {/* ── Back to top ── */}
       {showBackToTop && (
-        <button
+        <Button
+          variant='default'
+          size='icon'
           type='button'
           onClick={() => contentRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
           data-track-category='USER_GUIDE'
           data-track-name='BACK_TO_TOP'
-          className='fixed bottom-6 right-6 z-50 flex items-center justify-center h-9 w-9 rounded-full bg-primary text-primary-foreground shadow-md hover:bg-primary/90 transition-opacity'
+          className='fixed bottom-6 right-6 z-50 flex items-center justify-center rounded-full shadow-md transition-opacity'
           aria-label='Back to top'
         >
           <ArrowUp size={16} />
-        </button>
+        </Button>
       )}
     </main>
   );

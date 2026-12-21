@@ -19,6 +19,7 @@ import {
   downloadDiagramAsPng,
   isValidMermaidSyntax,
 } from './MermaidBlock.utils';
+import { Button } from '@/components/ui/Button';
 
 function useIsDarkTheme(): boolean {
   const [isDark, setIsDark] = useState<boolean>(
@@ -191,73 +192,79 @@ const MermaidBlockComponent = ({
 
             {/* Download Button (only in diagram mode) */}
             {viewMode === 'diagram' && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={handleDownloadImage}
-                className='flex items-center rounded p-1.5 text-muted-foreground hover:bg-accent transition-colors'
+                className='flex items-center size-6'
                 title='Download as PNG'
                 aria-label='Download as PNG'
                 data-track-category='Mermaid'
                 data-track-name='DOWNLOAD_PNG'
               >
-                <Download className='w-3 h-3' />
-              </button>
+                <Download className='size-3' />
+              </Button>
             )}
 
             {/* Copy Button (only in code mode) */}
             {viewMode === 'code' && (
-              <button
+              <Button
+                size='sm'
+                variant='ghost'
                 onClick={() => void handleCopyCode()}
-                className='flex items-center rounded p-1.5 text-muted-foreground hover:bg-accent transition-colors'
+                className='flex items-center'
                 title='Copy code'
                 aria-label='Copy code'
                 data-track-category='Mermaid'
                 data-track-name='COPY_CODE'
               >
-                {copied ? (
-                  <Check className='w-3 h-3 text-green-600' />
-                ) : (
-                  <Copy className='w-3 h-3' />
-                )}
-              </button>
+                {copied ? <Check className='text-green-600 size-3' /> : <Copy className='size-3' />}
+              </Button>
             )}
 
             {!previewOnClick && viewMode === 'diagram' && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={() => setShowPreview(true)}
-                className='flex items-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent'
+                className='flex items-center size-7'
                 title='Open preview'
                 aria-label='Open preview'
                 data-track-category='Mermaid'
                 data-track-name='OPEN_PREVIEW'
               >
-                <Maximize2 className='w-3 h-3' />
-              </button>
+                <Maximize2 className='size-3' />
+              </Button>
             )}
 
             {onEdit && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={onEdit}
-                className='flex items-center rounded p-1.5 text-muted-foreground hover:bg-accent transition-colors'
+                className='flex items-center size-7'
                 title='Edit source'
                 aria-label='Edit source'
                 data-track-category='Mermaid'
                 data-track-name='EDIT_SOURCE'
               >
-                <Pencil className='w-3 h-3' />
-              </button>
+                <Pencil className='size-3' />
+              </Button>
             )}
 
             {onDelete && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={onDelete}
-                className='flex items-center rounded p-1.5 text-muted-foreground hover:bg-accent transition-colors'
+                className='flex items-center size-7'
                 title='Delete'
                 aria-label='Delete'
                 data-track-category='Mermaid'
                 data-track-name='DELETE_DIAGRAM'
               >
-                <Trash2 className='w-3 h-3' />
-              </button>
+                <Trash2 className='size-3' />
+              </Button>
             )}
           </div>
         </div>
@@ -312,15 +319,17 @@ const MermaidBlockComponent = ({
           className='w-[95vw] h-[95vh] max-w-[95vw] max-h-[95vh] p-0'
         >
           {/* Close Button */}
-          <button
+          <Button
+            variant='secondary'
+            size='iconSm'
             onClick={() => setShowPreview(false)}
-            className='absolute top-4 right-4 z-10 p-2 rounded-full bg-muted hover:bg-secondary transition-colors'
+            className='absolute top-4 right-4 z-10 rounded-full'
             aria-label='Close preview'
             data-track-category='Mermaid'
             data-track-name='CLOSE_PREVIEW'
           >
-            <X className='h-5 w-5 text-muted-foreground' />
-          </button>
+            <X className='text-muted-foreground size-5' />
+          </Button>
 
           {/* Preview Content */}
           <div className='h-full w-full flex items-center justify-center p-4 overflow-auto rounded-lg'>

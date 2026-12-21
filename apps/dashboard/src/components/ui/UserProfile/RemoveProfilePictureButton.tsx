@@ -59,16 +59,18 @@ export const RemoveProfilePictureButton = ({
       showArrow
       className='w-64 p-3'
       trigger={
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
           aria-label='Remove profile picture'
           onClick={stop}
           onKeyDown={stop}
           disabled={isDisabled}
           className={cn(
-            'absolute top-1 right-1 z-10 flex size-6 items-center justify-center rounded-full',
-            'border border-border/60 bg-background/90 backdrop-blur-xs text-muted-foreground shadow-xs',
-            'hover:bg-destructive hover:text-white hover:border-destructive transition-all',
+            'absolute top-1 right-1 z-10 size-6 rounded-full',
+            'bg-background/90 backdrop-blur-xs',
+            'hover:border-destructive hover:bg-destructive hover:text-white',
             'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
             open && 'opacity-100',
             className,
@@ -77,7 +79,7 @@ export const RemoveProfilePictureButton = ({
           data-track-name='REMOVE_PROFILE_PICTURE_OPEN'
         >
           <X className='size-3.5' />
-        </button>
+        </Button>
       }
     >
       <div onClick={stop} onKeyDown={stop} role='presentation'>

@@ -8,6 +8,7 @@ import {
   copyToClipboard,
   downloadDiagramAsPng,
 } from './D2Block.utils';
+import { Button } from '@/components/ui/Button';
 
 function useIsDarkTheme(): boolean {
   const [isDark, setIsDark] = useState<boolean>(
@@ -132,31 +133,35 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
           <span className='mx-0.5 h-4 w-px bg-border' />
 
           {viewMode === 'diagram' ? (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               onClick={handleDownloadImage}
-              className='flex items-center justify-center rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground'
+              className='flex items-center justify-center size-6'
               title='Download as PNG'
               aria-label='Download as PNG'
               data-track-category='D2'
               data-track-name='DOWNLOAD_PNG'
             >
-              <Download className='h-3.5 w-3.5' />
-            </button>
+              <Download className='size-3.5' />
+            </Button>
           ) : (
-            <button
+            <Button
+              size='inline'
+              variant='ghost'
               onClick={() => void handleCopyCode()}
-              className='flex items-center justify-center rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground'
+              className='p-1 flex items-center justify-center'
               title='Copy code'
               aria-label='Copy code'
               data-track-category='D2'
               data-track-name='COPY_CODE'
             >
               {copied ? (
-                <Check className='h-3.5 w-3.5 text-green-600' />
+                <Check className='text-green-600 size-3.5' />
               ) : (
-                <Copy className='h-3.5 w-3.5' />
+                <Copy className='size-3.5' />
               )}
-            </button>
+            </Button>
           )}
         </div>
 
@@ -201,15 +206,17 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
           description='Fullscreen preview of the D2 diagram'
           className='w-[95vw] h-[95vh] max-w-[95vw] max-h-[95vh] p-0'
         >
-          <button
+          <Button
+            variant='secondary'
+            size='iconSm'
             onClick={() => setShowPreview(false)}
-            className='absolute top-4 right-4 z-10 p-2 rounded-full bg-muted hover:bg-secondary transition-colors'
+            className='absolute top-4 right-4 z-10 rounded-full'
             aria-label='Close preview'
             data-track-category='D2'
             data-track-name='CLOSE_PREVIEW'
           >
-            <X className='h-5 w-5 text-muted-foreground' />
-          </button>
+            <X className='text-muted-foreground size-5' />
+          </Button>
           <div className='h-full w-full flex items-center justify-center p-4 overflow-auto rounded-lg'>
             <div
               className='d2-diagram flex items-center justify-center w-[90vw] h-[85vh] bg-background rounded-lg m-10'

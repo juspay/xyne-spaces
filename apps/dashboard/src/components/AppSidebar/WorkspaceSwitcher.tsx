@@ -16,6 +16,7 @@ import { queryClient } from '../../services/clients/queryClient';
 import { useCanCreateWorkspace } from '../../hooks/usePermissions';
 import { confirmInterrupt } from '../InterruptGuard/InterruptGuard';
 import { useUnreadActivitiesCount } from '../../hooks/useUnreadActivitiesCount';
+import { Button } from '@/components/ui/Button';
 
 type CreateWorkspaceType = (typeof WorkspaceType)[keyof typeof WorkspaceType];
 
@@ -508,17 +509,21 @@ export const WorkspaceSwitcher: React.FC = () => {
                   autoFocus
                 />
                 <div className='flex gap-2'>
-                  <button
+                  <Button
+                    variant='default'
+                    size='sm'
                     type='submit'
                     data-ph-capture-attribute-track-id='create_workspace'
                     disabled={creating || !workspaceName.trim()}
                     data-track-category='Workspace_Switcher'
                     data-track-name='Create_Workspace'
-                    className='h-auto flex-1 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-md disabled:opacity-50 hover:bg-primary hover:opacity-90'
+                    className='text-xs flex-1'
                   >
                     {creating ? 'Creating…' : 'Create'}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant='outline'
+                    size='sm'
                     type='button'
                     onClick={() => {
                       setShowCreateForm(false);
@@ -527,10 +532,10 @@ export const WorkspaceSwitcher: React.FC = () => {
                     }}
                     data-track-category='Workspace_Switcher'
                     data-track-name='Cancel_Create_Workspace'
-                    className='flex-1 py-1.5 text-xs font-medium border border-border rounded-md hover:bg-muted'
+                    className='text-xs flex-1'
                   >
                     Cancel
-                  </button>
+                  </Button>
                 </div>
               </form>
             ) : (

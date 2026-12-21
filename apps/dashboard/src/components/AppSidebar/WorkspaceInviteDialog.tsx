@@ -31,6 +31,7 @@ import {
   type UserContact,
   type UserContactsProvider,
 } from '../../services/clients/userContactsApi';
+import { Button } from '@/components/ui/Button';
 
 /** Dialog view: 'contacts' is used when returning from the contacts OAuth. */
 export type WorkspaceInviteDialogView = 'default' | 'contacts';
@@ -130,16 +131,18 @@ const EmailInviteForm = ({ workspaceId, onDone }: EmailInviteFormProps): ReactEl
         ) : (
           <span />
         )}
-        <button
+        <Button
+          variant='default'
+          size='lg'
           type='submit'
           data-ph-capture-attribute-track-id='invite_workspace_member'
           disabled={invite.isInviting}
-          className='h-10 shrink-0 rounded-[12px] bg-[#ff6368] px-5 text-[15px] font-semibold text-white tabular-nums transition-[background-color,transform] duration-150 hover:bg-[#f2555b] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-70'
+          className='transition-[background-color,transform] duration-150 font-semibold text-[15px] shrink-0'
           data-track-category='WorkspaceInviteDialog'
           data-track-name='InviteByEmail'
         >
           {getInviteButtonLabel(invite, invite.isFinished ? 'Done' : 'Invite')}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -401,15 +404,17 @@ export const WorkspaceInviteDialog = ({
                 : `${contacts.length} contacts`}
             </p>
           </div>
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => setContactsStep('default')}
-            className='h-8 shrink-0 rounded-[10px] border border-border px-3 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted'
+            className='font-semibold text-[13px] shrink-0'
             data-track-category='WorkspaceInviteDialog'
             data-track-name='ContactsPickerBack'
           >
             Back
-          </button>
+          </Button>
         </div>
 
         {isLoadingContacts ? (
@@ -420,24 +425,26 @@ export const WorkspaceInviteDialog = ({
           <div className='space-y-4'>
             <p className='text-[14px] text-muted-foreground'>{contactsError}</p>
             <div className='flex gap-3'>
-              <button
+              <Button
+                className='font-semibold text-[13px]'
+                variant='outline'
                 type='button'
                 onClick={() => void loadContacts()}
-                className='h-9 rounded-[10px] border border-border px-3 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted'
                 data-track-category='WorkspaceInviteDialog'
                 data-track-name='ContactsRetry'
               >
                 Try again
-              </button>
-              <button
+              </Button>
+              <Button
+                className='font-semibold text-[13px]'
+                variant='default'
                 type='button'
                 onClick={() => void handleStartContactsOAuth()}
-                className='h-9 rounded-[10px] bg-[#ff6368] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[#f2555b]'
                 data-track-category='WorkspaceInviteDialog'
                 data-track-name='ContactsReconnect'
               >
                 Reconnect {providerLabel}
-              </button>
+              </Button>
             </div>
           </div>
         ) : contacts.length === 0 ? (
@@ -519,17 +526,19 @@ export const WorkspaceInviteDialog = ({
               <span className='text-[13px] font-medium text-muted-foreground'>
                 {selectedEmails.size} selected
               </span>
-              <button
+              <Button
+                className='font-semibold text-[14px]'
+                variant='default'
+                size='lg'
                 type='button'
                 onClick={() => void handleSendContactInvites()}
                 disabled={selectedEmails.size === 0 || isSendingInvites}
                 data-ph-capture-attribute-track-id='invite_workspace_contacts'
-                className='h-10 rounded-[12px] bg-[#ff6368] px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#f2555b] disabled:cursor-not-allowed disabled:opacity-70'
                 data-track-category='WorkspaceInviteDialog'
                 data-track-name='InviteByContacts'
               >
                 {isSendingInvites ? 'Inviting...' : 'Send invites'}
-              </button>
+              </Button>
             </div>
           </>
         )}
@@ -551,16 +560,18 @@ export const WorkspaceInviteDialog = ({
           <h2 className='text-[20px] font-semibold leading-tight tracking-normal text-foreground'>
             Invite people to Workspace
           </h2>
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             type='button'
             aria-label='Close invite dialog'
             onClick={() => handleOpenChange(false)}
-            className='-mr-1 flex size-6 items-center justify-center rounded-md text-[30px] font-light leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='text-[30px] -mr-1 flex items-center justify-center h-6 size-6'
             data-track-category='WorkspaceInviteDialog'
             data-track-name='Close'
           >
             &times;
-          </button>
+          </Button>
         </div>
 
         {contactsStep !== 'default' && renderContactsStep()}
@@ -575,23 +586,25 @@ export const WorkspaceInviteDialog = ({
                 <p className='text-[15px] font-medium leading-none text-muted-foreground'>
                   Invite Contacts
                 </p>
-                <button
+                <Button
+                  variant='outline'
+                  size='lg'
                   type='button'
                   onClick={() => void handleOpenContactsImport()}
                   disabled={isLoadingContacts}
-                  className='flex h-10 w-full items-center justify-center gap-2.5 rounded-[12px] border border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-70'
+                  className='font-semibold text-[15px] flex w-full items-center justify-center gap-2.5'
                   data-track-category='WorkspaceInviteDialog'
                   data-track-name='OpenContactsImport'
                 >
                   {contactsProvider === 'MICROSOFT' ? (
-                    <MicrosoftLogo className='h-4 w-4' />
+                    <MicrosoftLogo className='size-4 h-4 w-4' />
                   ) : (
-                    <GoogleLogo className='h-4 w-4' />
+                    <GoogleLogo className='size-4 h-4 w-4' />
                   )}
                   {isLoadingContacts
                     ? 'Loading contacts...'
                     : `Add from ${providerLabel} Workspace`}
-                </button>
+                </Button>
               </div>
             </>
           )}

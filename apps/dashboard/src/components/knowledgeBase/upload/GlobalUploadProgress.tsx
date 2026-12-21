@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { X, Minus, ChevronUp, CheckCircle2, XCircle, Loader2, AlertTriangle } from 'lucide-react';
 import { useUploadProgress } from '../../../store/useUploadProgressStore';
 import Tooltip from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 /** Auto-dismiss delay (ms) for fully-successful uploads. */
 const SUCCESS_AUTO_DISMISS_MS = 6000;
@@ -178,7 +179,10 @@ export function GlobalUploadProgress(): React.ReactElement | null {
 
         <div className='flex items-center gap-0.5 shrink-0 ml-2'>
           <Tooltip content={isExpanded ? 'Minimize' : 'Expand'} side='top'>
-            <button
+            <Button
+              size='inline'
+              className='p-1'
+              variant='ghost'
               aria-label={isExpanded ? 'Minimize' : 'Expand'}
               onClick={e => {
                 e.stopPropagation();
@@ -188,14 +192,19 @@ export function GlobalUploadProgress(): React.ReactElement | null {
               onTouchStart={e => e.stopPropagation()}
               data-track-category='knowledge-base'
               data-track-name='toggle-upload-progress'
-              className='p-1 rounded hover:bg-gray-200 transition-colors text-gray-500'
             >
-              {isExpanded ? <Minus size={14} /> : <ChevronUp size={14} />}
-            </button>
+              {isExpanded ? (
+                <Minus className='size-3.5' size={14} />
+              ) : (
+                <ChevronUp className='size-3.5' size={14} />
+              )}
+            </Button>
           </Tooltip>
           {!isUploading && (
             <Tooltip content='Dismiss' side='top'>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 aria-label='Dismiss'
                 onClick={e => {
                   e.stopPropagation();
@@ -205,10 +214,10 @@ export function GlobalUploadProgress(): React.ReactElement | null {
                 onTouchStart={e => e.stopPropagation()}
                 data-track-category='knowledge-base'
                 data-track-name='dismiss-upload-progress'
-                className='p-1 rounded hover:bg-gray-200 transition-colors text-gray-500'
+                className='size-6'
               >
-                <X size={14} />
-              </button>
+                <X className='size-3.5' size={14} />
+              </Button>
             </Tooltip>
           )}
         </div>

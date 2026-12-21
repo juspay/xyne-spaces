@@ -1,6 +1,7 @@
 import { ReactElement, ReactNode } from 'react';
 import { ChevronRight, SearchDefault as Search } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface GroupedSelectListProps {
   search: string;
@@ -79,16 +80,18 @@ export function GroupedSelectGroupHeader({
 }: Omit<GroupedSelectGroupProps, 'header'>): ReactElement {
   return (
     <div className='flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted'>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onToggleExpand}
         aria-label={expanded ? 'Collapse' : 'Expand'}
         data-track-category={trackCategory}
         data-track-name={trackName}
-        className='shrink-0 text-muted-foreground'
+        className='shrink-0'
       >
         <ChevronRight className={cn('size-4 transition-transform', expanded && 'rotate-90')} />
-      </button>
+      </Button>
       {children}
       {count !== undefined && count > 0 && (
         <span className='rounded-full bg-primary px-1.5 py-0.5 text-[11px] tabular-nums text-primary-foreground'>

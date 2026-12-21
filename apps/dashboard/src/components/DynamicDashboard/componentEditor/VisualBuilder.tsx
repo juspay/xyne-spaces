@@ -24,6 +24,7 @@ import {
   type TimeBucket,
 } from './types';
 import { isColumnCompatibleWithGroupBy, isColumnCompatibleWithOp, isUnaryOp } from './validation';
+import { Button } from '@/components/ui/Button';
 
 function patchById<T extends { id: string }>(
   setter: Dispatch<SetStateAction<T[]>>,
@@ -286,7 +287,9 @@ export const VisualBuilder = ({
                   Available
                 </div>
                 {availableJoinEdges.map(edge => (
-                  <button
+                  <Button
+                    variant='outline'
+                    size='inline'
                     key={edge.key}
                     type='button'
                     onClick={() =>
@@ -300,13 +303,13 @@ export const VisualBuilder = ({
                         },
                       ])
                     }
-                    className='text-left text-xs px-2 py-1 rounded border border-border hover:bg-accent hover:border-foreground/30 text-foreground/80'
+                    className='justify-start px-2 py-1 text-xs text-left'
                     data-track-category='COMPONENT_EDITOR'
                     data-track-name='Add_Join'
                   >
                     <span className='font-medium'>+ Join {edge.target}</span>
                     <span className='ml-1.5 text-muted-foreground text-[10px]'>({edge.label})</span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}

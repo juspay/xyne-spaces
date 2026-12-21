@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react';
 
 import Input from '../../ui/Input/Input';
 import { SETTINGS_SEARCH_RESULTS_ID } from './SettingsSearchResults';
+import { Button } from '@/components/ui/Button';
 
 export interface SettingsSearchInputProps {
   value: string;
@@ -51,17 +52,19 @@ export const SettingsSearchInput: FC<SettingsSearchInputProps> = ({
         data-track-name='SearchSettings'
       />
       {value && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onMouseDown={e => e.preventDefault()}
           onClick={() => onChange('')}
           aria-label='Clear search'
-          className='absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='absolute right-1.5 top-1/2 flex items-center justify-center size-5'
           data-track-category='PREFERENCES'
           data-track-name='ClearSearchSettings'
         >
           <X className='size-3.5' />
-        </button>
+        </Button>
       )}
     </div>
   </div>

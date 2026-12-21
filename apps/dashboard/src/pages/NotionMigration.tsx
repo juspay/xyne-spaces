@@ -147,8 +147,10 @@ function CombinedImportCard({
   return (
     <section className='flex flex-col gap-4 rounded-xl border border-border bg-card p-5'>
       <div className='flex flex-col gap-2'>
-        <button
-          className='flex w-fit select-none items-center gap-1.5 text-[13px] font-medium'
+        <Button
+          variant='ghost'
+          size='inline'
+          className='text-[13px] flex w-fit select-none items-center gap-1.5'
           onClick={() => setStepsOpen(open => !open)}
           aria-expanded={stepsOpen}
           data-track-category='NOTION_MIGRATION'
@@ -156,7 +158,7 @@ function CombinedImportCard({
         >
           <span className='inline-block w-3 text-muted-foreground'>{stepsOpen ? '▾' : '▸'}</span>
           Steps
-        </button>
+        </Button>
         {stepsOpen && (
           <ol className='m-0 flex list-none flex-col gap-0.5 p-0 text-[13px]'>
             {TOKEN_STEPS.map((step, i) => (

@@ -3,6 +3,7 @@ import { ArrowRight } from '@xyne/icons';
 import { Check, Laptop, Loader2 } from 'lucide-react';
 import type { LocalHarnessInstallation } from '../../types/electron';
 import { setLocalHarnessDefaultProvider } from '../../services/claw/localHarnessService';
+import { Button } from '@/components/ui/Button';
 
 export type HarnessProvider = LocalHarnessInstallation['provider'];
 
@@ -162,47 +163,53 @@ export const LocalHarnessStepPanel = ({
       ) : (
         <div className='mt-auto mb-4 md:mb-0 flex items-center gap-5'>
           {onBack && (
-            <button
+            <Button
+              className='text-[14px]'
+              variant='link'
+              size='inline'
               type='button'
               onClick={onBack}
               disabled={isConnecting}
-              className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors disabled:opacity-50'
               data-track-category='Questionnaire'
               data-track-name='LocalHarnessBack'
             >
               Back
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant='default'
+            size='lg'
             type='button'
             onClick={() => void handleConnect()}
             disabled={isConnecting || !provider}
-            className='inline-flex h-[48px] items-center gap-2.5 px-5 bg-[#FF6868] text-white text-[15px] font-semibold rounded-[10px] hover:bg-[#FF5A5A] disabled:bg-[#B9B9B9] disabled:opacity-100 disabled:cursor-not-allowed transition-colors'
+            className='font-semibold text-[15px] inline-flex items-center gap-2.5 h-[48px]'
             data-track-category='Questionnaire'
             data-track-name='ConnectLocalHarness'
           >
             {isConnecting ? (
               <>
-                <Loader2 className='h-4 w-4 animate-spin' />
+                <Loader2 className='size-4 h-4 w-4 animate-spin' />
                 Connecting...
               </>
             ) : (
               <>
                 Connect this {noun}
-                <ArrowRight className='w-4 h-4' />
+                <ArrowRight className='size-4 w-4 h-4' />
               </>
             )}
-          </button>
-          <button
+          </Button>
+          <Button
+            className='text-[14px]'
+            variant='link'
+            size='inline'
             type='button'
             onClick={onNext}
             disabled={isConnecting}
-            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors disabled:opacity-50'
             data-track-category='Questionnaire'
             data-track-name='SkipLocalHarness'
           >
             Not now
-          </button>
+          </Button>
         </div>
       )}
 

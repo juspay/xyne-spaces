@@ -122,15 +122,17 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
         <h2 className='text-sm font-medium text-foreground'>
           {hasSelection ? 'Edit link' : 'Insert link'}
         </h2>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           aria-label='Close link dialog'
           onClick={() => setOpen(false)}
           data-track-category='EDITOR_TOOLBAR'
           data-track-name='CLOSE_LINK_DIALOG'
-          className='p-1 hover:bg-accent rounded text-muted-foreground hover:text-muted-foreground'
+          className='size-6'
         >
-          <MultipleCrossCancelDefault className='h-4 w-4' />
-        </button>
+          <MultipleCrossCancelDefault className='size-4 h-4 w-4' />
+        </Button>
       </div>
 
       <div>
@@ -161,8 +163,8 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
             onClick={removeLink}
             data-track-category='EDITOR_TOOLBAR'
             data-track-name='REMOVE_LINK'
-            className='rounded px-2 py-1 text-xs text-red-500 hover:bg-red-500/10 hover:text-red-600 dark:text-red-400 dark:hover:bg-red-400/10 dark:hover:text-red-300'
-            variant='ghost'
+            className='rounded px-2 py-1 text-xs'
+            variant='destructive'
           >
             Remove
           </Button>
@@ -178,11 +180,12 @@ export const LinkDialog: React.FC<LinkDialogProps> = ({
             Cancel
           </Button>
           <Button
+            variant='default'
             onClick={applyLink}
             data-track-category='EDITOR_TOOLBAR'
             data-track-name='APPLY_LINK'
             disabled={!linkUrl.trim()}
-            className='rounded bg-primary px-3 py-1.5 text-xs text-white disabled:opacity-50 disabled:text-white'
+            className='rounded px-3 py-1.5 text-xs disabled:opacity-50'
           >
             {hasSelection && isExistingLink ? 'Update' : 'Apply'}
           </Button>

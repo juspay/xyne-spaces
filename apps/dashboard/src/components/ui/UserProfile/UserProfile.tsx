@@ -430,26 +430,30 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                   className='flex-1 px-2 py-1 text-lg border border-input rounded focus:outline-hidden focus:border-ring bg-background text-foreground'
                   autoFocus={!isMobile}
                 />
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={handleSaveEdit}
                   data-track-category='USER_PROFILE'
                   data-track-name='SAVE_TEAM'
-                  className='p-1 text-green-600 hover:bg-green-50 rounded'
+                  className='size-6'
                   title='Save'
                   aria-label='Save'
                 >
                   <Check className='size-4' />
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={handleCancelEdit}
                   data-track-category='USER_PROFILE'
                   data-track-name='CANCEL_EDIT_TEAM'
-                  className='p-1 text-muted-foreground hover:bg-accent rounded'
+                  className='size-6'
                   title='Cancel'
                   aria-label='Cancel'
                 >
                   <X className='size-4' />
-                </button>
+                </Button>
               </div>
               {editError && <p className='text-xs text-red-600'>{editError}</p>}
             </div>
@@ -457,27 +461,31 @@ export const UserProfile: React.FC<UserProfileProps> = ({
             <div className='flex items-center gap-2 mt-1'>
               <div className='text-lg text-muted-foreground'>{userProfile.team}</div>
               {isOwnProfile && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={() => handleStartEdit('team', userProfile.team)}
                   data-track-category='USER_PROFILE'
                   data-track-name='EDIT_TEAM_NAME'
-                  className='text-muted-foreground hover:text-muted-foreground'
+                  className='size-5'
                   title='Edit team name'
                   aria-label='Edit team name'
                 >
                   <Edit2 className='size-3' />
-                </button>
+                </Button>
               )}
             </div>
           ) : isOwnProfile ? (
-            <button
+            <Button
+              variant='link'
+              size='inline'
               onClick={() => handleStartEdit('team')}
               data-track-category='USER_PROFILE'
               data-track-name='START_EDIT_TEAM'
-              className='mt-1 text-sm text-action-primary hover:opacity-80 flex items-center gap-1 transition-opacity'
+              className='transition-opacity mt-1 gap-1'
             >
               <span>+ Add Team Name</span>
-            </button>
+            </Button>
           ) : null}
 
           {/* Online/Away Status - Use live Socket.IO presence status */}
@@ -637,18 +645,21 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 />
               </div>
               <div className='flex justify-end gap-2'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   onClick={() => {
                     setEditingField(null);
                     setSelectedManagerUsers([]);
                   }}
                   data-track-category='USER_PROFILE'
                   data-track-name='CANCEL_EDIT_MANAGER'
-                  className='px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground'
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='default'
+                  size='sm'
                   onClick={() => {
                     const managerId: string | null =
                       selectedManagerUsers.length > 0 && selectedManagerUsers[0]
@@ -666,10 +677,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                   }}
                   data-track-category='USER_PROFILE'
                   data-track-name='SAVE_MANAGER'
-                  className='px-3 py-1.5 text-sm bg-gray-900 text-white rounded hover:bg-gray-800'
                 >
                   Save
-                </button>
+                </Button>
               </div>
             </div>
           ) : managerUser ? (
@@ -680,17 +690,19 @@ export const UserProfile: React.FC<UserProfileProps> = ({
               </div>
             </div>
           ) : isOwnProfile ? (
-            <button
+            <Button
+              variant='link'
+              size='inline'
               onClick={() => {
                 setEditingField('manager');
                 setSelectedManagerUsers([]);
               }}
               data-track-category='USER_PROFILE'
               data-track-name='START_EDIT_MANAGER'
-              className='text-sm text-action-primary hover:opacity-80 flex items-center gap-1 transition-opacity'
+              className='transition-opacity gap-1'
             >
               <span>+ Add Manager</span>
-            </button>
+            </Button>
           ) : null}
         </div>
       )}
@@ -751,16 +763,18 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 <div className='text-sm font-semibold text-foreground leading-tight flex items-center gap-2'>
                   Display Name
                   {isOwnProfile && userProfile?.displayName && editingField !== 'displayName' && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       onClick={() => handleStartEdit('displayName', userProfile.displayName)}
                       data-track-category='USER_PROFILE'
                       data-track-name='START_EDIT_DISPLAY_NAME'
-                      className='text-muted-foreground hover:text-muted-foreground'
+                      className='size-5'
                       title='Edit display name'
                       aria-label='Edit display name'
                     >
                       <Edit2 className='size-3' />
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {editingField === 'displayName' && isOwnProfile ? (
@@ -779,40 +793,46 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                         className='flex-1 px-2 py-1 text-sm text-foreground bg-background border border-input rounded focus:outline-hidden focus:border-ring'
                         autoFocus={!isMobile}
                       />
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleSaveEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='SAVE_DISPLAY_NAME'
-                        className='p-1 text-green-600 hover:bg-green-50 rounded'
+                        className='size-6'
                         title='Save'
                         aria-label='Save'
                       >
                         <Check className='size-4' />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleCancelEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='CANCEL_EDIT_DISPLAY_NAME'
-                        className='p-1 text-muted-foreground hover:bg-accent rounded'
+                        className='size-6'
                         title='Cancel'
                         aria-label='Cancel'
                       >
                         <X className='size-4' />
-                      </button>
+                      </Button>
                     </div>
                     {editError && <p className='text-xs text-red-600'>{editError}</p>}
                   </div>
                 ) : userProfile?.displayName ? (
                   <div className='text-sm text-foreground mt-1'>{userProfile.displayName}</div>
                 ) : isOwnProfile ? (
-                  <button
+                  <Button
+                    variant='link'
+                    size='inline'
                     onClick={() => handleStartEdit('displayName', userProfile?.displayName)}
                     data-track-category='USER_PROFILE'
                     data-track-name='START_EDIT_DISPLAY_NAME'
-                    className='mt-1 text-sm text-action-primary hover:opacity-80 transition-opacity'
+                    className='transition-opacity mt-1'
                   >
                     + Add Display Name
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             </div>
@@ -828,16 +848,18 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 <div className='text-sm font-semibold text-foreground leading-tight flex items-center gap-2'>
                   Phone Number
                   {isOwnProfile && userProfile?.phoneNumber && editingField !== 'phoneNumber' && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       onClick={() => handleStartEdit('phoneNumber', userProfile.phoneNumber)}
                       data-track-category='USER_PROFILE'
                       data-track-name='START_EDIT_PHONE_NUMBER'
-                      className='text-muted-foreground hover:text-muted-foreground'
+                      className='size-5'
                       title='Edit phone number'
                       aria-label='Edit phone number'
                     >
                       <Edit2 className='size-3' />
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {editingField === 'phoneNumber' && isOwnProfile ? (
@@ -856,40 +878,46 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                         className='flex-1 px-2 py-1 text-sm text-foreground bg-background border border-input rounded focus:outline-hidden focus:border-ring'
                         autoFocus={!isMobile}
                       />
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleSaveEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='SAVE_PHONE_NUMBER'
-                        className='p-1 text-green-600 hover:bg-green-50 rounded'
+                        className='size-6'
                         title='Save'
                         aria-label='Save'
                       >
                         <Check className='size-4' />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleCancelEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='CANCEL_EDIT_PHONE_NUMBER'
-                        className='p-1 text-muted-foreground hover:bg-accent rounded'
+                        className='size-6'
                         title='Cancel'
                         aria-label='Cancel'
                       >
                         <X className='size-4' />
-                      </button>
+                      </Button>
                     </div>
                     {editError && <p className='text-xs text-red-600'>{editError}</p>}
                   </div>
                 ) : userProfile?.phoneNumber ? (
                   <div className='text-sm text-foreground mt-1'>{userProfile.phoneNumber}</div>
                 ) : (
-                  <button
+                  <Button
+                    variant='link'
+                    size='inline'
                     onClick={() => handleStartEdit('phoneNumber')}
                     data-track-category='USER_PROFILE'
                     data-track-name='START_EDIT_PHONE_NUMBER'
-                    className='mt-1 text-sm text-action-primary hover:opacity-80 transition-opacity'
+                    className='transition-opacity mt-1'
                   >
                     + Add Phone Number
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
@@ -929,16 +957,18 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                 <div className='text-sm font-semibold text-foreground leading-tight flex items-center gap-2'>
                   Birth Date
                   {isOwnProfile && userProfile?.dob && editingField !== 'dob' && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       onClick={() => handleStartEdit('dob', userProfile.dob)}
                       data-track-category='USER_PROFILE'
                       data-track-name='START_EDIT_BIRTH_DATE'
-                      className='text-muted-foreground hover:text-muted-foreground'
+                      className='size-5'
                       title='Edit birth date'
                       aria-label='Edit birth date'
                     >
                       <Edit2 className='size-3' />
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {editingField === 'dob' && isOwnProfile ? (
@@ -956,26 +986,30 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                         className='flex-1 px-2 py-1 text-sm text-foreground bg-background border border-input rounded focus:outline-hidden focus:border-ring'
                         autoFocus={!isMobile}
                       />
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleSaveEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='SAVE_BIRTH_DATE'
-                        className='p-1 text-green-600 hover:bg-green-50 rounded'
+                        className='size-6'
                         title='Save'
                         aria-label='Save'
                       >
                         <Check className='size-4' />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         onClick={handleCancelEdit}
                         data-track-category='USER_PROFILE'
                         data-track-name='CANCEL_EDIT_BIRTH_DATE'
-                        className='p-1 text-muted-foreground hover:bg-accent rounded'
+                        className='size-6'
                         title='Cancel'
                         aria-label='Cancel'
                       >
                         <X className='size-4' />
-                      </button>
+                      </Button>
                     </div>
                     {editError && <p className='text-xs text-red-600'>{editError}</p>}
                   </div>
@@ -991,14 +1025,16 @@ export const UserProfile: React.FC<UserProfileProps> = ({
                     {formatAge(userProfile.dob)}
                   </div>
                 ) : (
-                  <button
+                  <Button
+                    variant='link'
+                    size='inline'
                     onClick={() => handleStartEdit('dob')}
                     data-track-category='USER_PROFILE'
                     data-track-name='START_EDIT_BIRTH_DATE'
-                    className='mt-1 text-sm text-action-primary hover:opacity-80 transition-opacity'
+                    className='transition-opacity mt-1'
                   >
                     + Add Birth Date
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>

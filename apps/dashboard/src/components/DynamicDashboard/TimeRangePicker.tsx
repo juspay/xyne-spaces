@@ -7,6 +7,7 @@ import {
   type DashboardTimeRange,
 } from '../../services/DynamicDashboard/planResolver';
 import { Popover } from '../ui/Popover/Popover';
+import { Button } from '@/components/ui/Button';
 
 interface TimeRangePickerProps {
   value: DashboardTimeRange | null;
@@ -61,16 +62,15 @@ export const TimeRangePicker = ({ value, onChange }: TimeRangePickerProps): Reac
       open={isOpen}
       onOpenChange={setIsOpen}
       trigger={
-        <button
-          className={`inline-flex items-center gap-2 h-9 px-3 rounded-[10px] border border-xyne-gray-200 bg-white text-[13px] leading-[18px] font-medium transition-colors hover:bg-xyne-gray-50 ${
-            isActive ? 'text-xyne-gray-900' : 'text-xyne-gray-500'
-          }`}
+        <Button
+          variant='outline'
+          className='gap-2'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Open_Time_Range_Picker'
         >
           <span>{label}</span>
-          <ChevronDown size={14} className='text-xyne-gray-400' />
-        </button>
+          <ChevronDown size={14} className='text-xyne-gray-400 size-3.5' />
+        </Button>
       }
     >
       <div className='flex'>
@@ -184,27 +184,31 @@ const RangeCalendar = ({ initial, onSelect }: RangeCalendarProps): ReactElement 
   return (
     <div className='w-[280px] p-3'>
       <div className='flex items-center justify-between mb-2'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => setViewDate(new Date(year, month - 1, 1))}
-          className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+          className='size-6'
           aria-label='Previous month'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Calendar_Prev_Month'
         >
           <ChevronLeft className='size-4' />
-        </button>
+        </Button>
         <span className='text-sm font-medium text-foreground'>{monthLabel}</span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => setViewDate(new Date(year, month + 1, 1))}
-          className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+          className='size-6'
           aria-label='Next month'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Calendar_Next_Month'
         >
           <ChevronRight className='size-4' />
-        </button>
+        </Button>
       </div>
       <div className='grid grid-cols-7 gap-0'>
         {WEEKDAYS.map(d => (
@@ -288,10 +292,9 @@ export const AutoRefreshPicker = ({ value, onChange }: AutoRefreshPickerProps): 
       open={isOpen}
       onOpenChange={setIsOpen}
       trigger={
-        <button
-          className={`inline-flex items-center gap-2 h-9 px-3 rounded-[10px] border border-xyne-gray-200 bg-white text-[13px] leading-[18px] font-medium transition-colors hover:bg-xyne-gray-50 ${
-            isActive ? 'text-xyne-gray-900' : 'text-xyne-gray-500'
-          }`}
+        <Button
+          variant='outline'
+          className='gap-2'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Open_Auto_Refresh_Picker'
         >
@@ -300,8 +303,8 @@ export const AutoRefreshPicker = ({ value, onChange }: AutoRefreshPickerProps): 
             className={isActive ? 'animate-spin-slow text-xyne-gray-400' : 'text-xyne-gray-400'}
           />
           <span>{current!.label === 'Off' ? 'Auto refresh' : current!.label}</span>
-          <ChevronDown size={14} className='text-xyne-gray-400' />
-        </button>
+          <ChevronDown size={14} className='text-xyne-gray-400 size-3.5' />
+        </Button>
       }
     >
       <div className='w-40 p-1.5'>

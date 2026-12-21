@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { useScope, useShortcutById } from '../../shortcuts';
 import { cn } from '../../utils/classNames';
 import type { FindProvider } from './find';
+import { Button } from '@/components/ui/Button';
 
 /** Typing settles this long before a search runs: a page searched per keystroke stutters. */
 const SEARCH_DELAY_MS = 120;
@@ -132,31 +133,35 @@ export function useFindBar(finder: FindProvider | null): {
             { title: 'Next match (Enter)', icon: ChevronDown, by: 1, track: 'PreviewFindNext' },
           ] as const
         ).map(action => (
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             key={action.track}
             type='button'
             title={action.title}
             aria-label={action.title}
             disabled={found.count === 0}
             onClick={() => step(action.by)}
-            className='outline-hidden flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-40'
+            className='flex items-center justify-center h-7 size-7'
             data-track-category='FilePreview'
             data-track-name={action.track}
           >
             <action.icon className='size-4' />
-          </button>
+          </Button>
         ))}
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           title='Close (Esc)'
           aria-label='Close find'
           onClick={close}
-          className='outline-hidden flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground'
+          className='flex items-center justify-center size-7'
           data-track-category='FilePreview'
           data-track-name='PreviewFindClosed'
         >
           <X className='size-4' />
-        </button>
+        </Button>
       </div>
     ),
   };

@@ -3,6 +3,7 @@ import { Switch } from '../ui/Switch';
 
 import { useIntentSuggestionsEnabled } from '../../hooks/useIntentSuggestionsEnabled';
 import { useIntentModelStatus } from '../../hooks/useIntentModelStatus';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Settings → Developer switch for on-device intent suggestions.
@@ -97,16 +98,18 @@ function ModelStatusRow({
               Suggestions stay off until this succeeds. Nothing else is affected.
             </p>
           </div>
-          <button
+          <Button
+            variant='outline'
+            size='inline'
             type='button'
             onClick={onRetry}
             data-ph-capture-attribute-track-id='retry_intent_model_download'
             data-track-category='Settings'
             data-track-name='Intent suggestions: retry model download'
-            className='shrink-0 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted'
+            className='px-2.5 py-1 text-xs shrink-0'
           >
             Retry
-          </button>
+          </Button>
         </div>
       </div>
     );

@@ -11,6 +11,7 @@ import { useMobileZoom } from '../../hooks/useMobileZoom';
 import { useScope, useShortcutById } from '../../shortcuts';
 import { ShortcutTooltip } from '../ui/ShortcutTooltip';
 import { Tooltip } from '../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 const ImageViewer: React.FC<BaseViewerProps> = ({
   source,
@@ -340,16 +341,18 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
               keys='mod+r'
               side='top'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='icon'
                 onClick={handleRotate}
-                className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
+                className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label='Rotate'
                 data-track-category='FileViewer'
                 data-track-name='ROTATE_IMAGE'
                 data-track-metadata={JSON.stringify({ source, fileName })}
               >
-                <RotateCw className='h-5 w-5' />
-              </button>
+                <RotateCw className='size-5' />
+              </Button>
             </ShortcutTooltip>
             <ShortcutTooltip
               label='Zoom out'
@@ -357,16 +360,18 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
               keys='mod+minus'
               side='top'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='icon'
                 onClick={handleZoomOut}
-                className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
+                className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label='Zoom out'
                 data-track-category='FileViewer'
                 data-track-name='ZOOM_OUR_IMAGE'
                 data-track-metadata={JSON.stringify({ source, fileName })}
               >
-                <ZoomOut className='h-5 w-5' />
-              </button>
+                <ZoomOut className='size-5' />
+              </Button>
             </ShortcutTooltip>
 
             <ShortcutTooltip
@@ -375,16 +380,18 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
               keys='mod+shift+equal'
               side='top'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='icon'
                 onClick={handleZoomIn}
-                className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
+                className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label='Zoom in'
                 data-track-category='FileViewer'
                 data-track-name='ZOOM_IN_IMAGE'
                 data-track-metadata={JSON.stringify({ source, fileName })}
               >
-                <ZoomIn className='h-5 w-5' />
-              </button>
+                <ZoomIn className='size-5' />
+              </Button>
             </ShortcutTooltip>
           </div>
 
@@ -395,33 +402,33 @@ const ImageViewer: React.FC<BaseViewerProps> = ({
             }`}
           >
             <Tooltip content={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} side='top'>
-              <button
+              <Button
+                variant='ghost'
+                size='icon'
                 onClick={handleFullscreenToggle}
-                className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
+                className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
                 aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                 data-track-category='FileViewer'
                 data-track-name={isFullscreen ? 'EXIT_IMAGE_FULLSCREEN' : 'ENTER_IMAGE_FULLSCREEN'}
                 data-track-metadata={JSON.stringify({ source, fileName })}
               >
-                {isFullscreen ? (
-                  <Minimize2 className='h-5 w-5' />
-                ) : (
-                  <Maximize2 className='h-5 w-5' />
-                )}
-              </button>
+                {isFullscreen ? <Minimize2 className='size-5' /> : <Maximize2 className='size-5' />}
+              </Button>
             </Tooltip>
 
-            <button
+            <Button
+              variant='ghost'
+              size='icon'
               onClick={handleOpenInNewWindow}
-              className='inline-flex items-center justify-center w-9 h-9 text-white/90 hover:text-white hover:bg-background/10 rounded-md transition-colors'
+              className='inline-flex items-center justify-center text-white/90 hover:bg-background/10 hover:text-white dark:hover:bg-background/10'
               title='Open in New Window'
               aria-label='Open in New Window'
               data-track-category='FileViewer'
               data-track-name='OPEN_IMAGE_IN_NEW_WINDOW'
               data-track-metadata={JSON.stringify({ source, fileName })}
             >
-              <ExternalLink className='h-5 w-5' />
-            </button>
+              <ExternalLink className='size-5' />
+            </Button>
           </div>
         </>
       )}

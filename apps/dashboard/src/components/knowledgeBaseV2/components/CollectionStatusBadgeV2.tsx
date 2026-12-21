@@ -2,8 +2,8 @@ import React from 'react';
 import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { IngestionStatus } from '@xyne/shared';
 import Tooltip from '../../ui/Tooltip';
-import { cn } from '../../../utils/classNames';
 import { CollectionChild } from '../../../services/Knowledge/collectionService';
+import { Button } from '@/components/ui/Button';
 
 interface CollectionStatusBadgeV2Props {
   entry: CollectionChild;
@@ -55,7 +55,9 @@ export const CollectionStatusBadgeV2: React.FC<CollectionStatusBadgeV2Props> = (
   return (
     <Tooltip content={tooltip} side='top'>
       {onOpenStatus ? (
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
           aria-label={tooltip}
           onClick={ev => {
@@ -73,10 +75,10 @@ export const CollectionStatusBadgeV2: React.FC<CollectionStatusBadgeV2Props> = (
           }}
           data-track-category='knowledge-base'
           data-track-name='open-collection-status'
-          className={cn(baseClass, 'transition hover:ring-ring/50')}
+          className="size-5 rounded-full p-0 [&_svg:not([class*='size-'])]:size-3.5"
         >
           {icon}
-        </button>
+        </Button>
       ) : (
         // No click handler (e.g. subfolders inside a collection) → static indicator.
         <span aria-label={tooltip} className={baseClass}>

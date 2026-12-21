@@ -3,6 +3,7 @@ import { format } from 'date-fns';
 import { X } from 'lucide-react';
 import { Dialog } from '../Dialog';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 const MAX_SCHEDULE_DAYS = 100;
 
@@ -223,16 +224,17 @@ export const ScheduleMessageDialog = ({
             )}
           </div>
           <div className='flex justify-end gap-2 px-6 py-5'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={() => handleOpenChange(false)}
-              className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
               data-track-category={trackCategory}
               data-track-name='cancel-schedule-pick'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='default'
               type='button'
               onClick={() => {
                 if (!canContinue) return;
@@ -240,12 +242,11 @@ export const ScheduleMessageDialog = ({
                 setStep('confirm');
               }}
               disabled={!canContinue}
-              className='text-sm font-medium px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
               data-track-category={trackCategory}
               data-track-name='continue-schedule-pick'
             >
               Continue
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
@@ -254,16 +255,18 @@ export const ScheduleMessageDialog = ({
             <h2 className='text-base font-semibold text-foreground leading-tight pr-2'>
               {mode === 'reschedule' ? 'Reschedule message?' : 'Schedule message?'}
             </h2>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => handleOpenChange(false)}
-              className='rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+              className='shrink-0 size-6'
               aria-label='Close'
               data-track-category={trackCategory}
               data-track-name='close-schedule-confirm'
             >
               <X className='size-4' />
-            </button>
+            </Button>
           </div>
           <p className='px-5 py-5 text-sm text-foreground leading-relaxed'>
             This message will be {mode === 'reschedule' ? 'rescheduled to' : 'sent on'}{' '}
@@ -273,28 +276,28 @@ export const ScheduleMessageDialog = ({
             .
           </p>
           <div className='flex justify-end gap-2 px-5 py-4 bg-muted/20'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={() => handleOpenChange(false)}
-              className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
               data-track-category={trackCategory}
               data-track-name='cancel-schedule-confirm'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='default'
               type='button'
               onClick={() => {
                 if (pendingScheduleFor === null) return;
                 onConfirm(pendingScheduleFor);
                 handleOpenChange(false);
               }}
-              className='text-sm font-medium px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors'
               data-track-category={trackCategory}
               data-track-name='confirm-schedule-send'
             >
               {mode === 'reschedule' ? 'Reschedule' : 'Schedule'}
-            </button>
+            </Button>
           </div>
         </div>
       )}

@@ -19,6 +19,7 @@ import {
   parseInternalXyneLink,
 } from '../components/Chat/RenderMessageWithHTML/internalLinkUtils';
 import type { ToolInvocation } from '../components/Chat/XyneAISidebar/utils/XyneAITypes';
+import { Button } from '@/components/ui/Button';
 
 const ChartBlock = lazyComponent(async () => ({
   default: (await import('../components/Markdown/ChartBlock/ChartBlock')).ChartBlock,
@@ -114,25 +115,29 @@ const FencedCodeBlock = ({
                   }
             }
           >
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => setIsExpanded(prev => !prev)}
-              className='expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
+              className='border-0 dark:hover:bg-muted hover:text-foreground expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
               data-track-category='MESSAGE'
               data-track-name='TOGGLE_CODE_BLOCK'
               data-track-metadata={JSON.stringify({ isExpanded, lineCount: lines })}
             >
               <MaximizeTwoArrow size={16} className={isExpanded ? 'rotate-180' : undefined} />
               <span>{isExpanded ? 'Show less' : `Show more (${lines} lines)`}</span>
-            </button>
+            </Button>
           </div>
         )}
       </div>
 
-      <button
+      <Button
+        size='inline'
+        variant='outline'
         type='button'
         onClick={handleCopy}
-        className='absolute right-2 top-2 z-10 flex items-center rounded-md border border-border bg-background p-0.5 text-muted-foreground opacity-100 shadow-xs transition-opacity hover:text-foreground md:opacity-0 group-hover/code-block:opacity-100 focus-visible:opacity-100'
+        className='p-0.5 absolute right-2 top-2 z-10 flex items-center opacity-100 transition-opacity md:opacity-0 group-hover/code-block:opacity-100 focus-visible:opacity-100'
         aria-label='Copy code snippet'
         title='Copy code snippet'
         data-track-category='MESSAGE'
@@ -145,7 +150,7 @@ const FencedCodeBlock = ({
             <CopyDefault size={16} />
           )}
         </span>
-      </button>
+      </Button>
       <span aria-live='polite' className='sr-only'>
         {copied ? 'Code snippet copied to clipboard' : ''}
       </span>

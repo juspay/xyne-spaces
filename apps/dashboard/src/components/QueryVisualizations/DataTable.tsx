@@ -3,6 +3,7 @@ import { ChevronUp, ChevronDown, Search } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 import { CHART_COLORS } from './constants';
 import { formatReferenceDisplayValue, type ReferenceLabels } from '../../utils/referenceLabelUtils';
+import { Button } from '@/components/ui/Button';
 
 export interface DataTableColumn {
   key: string;
@@ -342,24 +343,26 @@ export const DataTable: React.FC<DataTableProps> = ({
             Page {currentPage + 1} of {totalPages} ({sortedRows.length} total)
           </span>
           <div className='flex gap-2'>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               onClick={() => setCurrentPage(Math.max(0, currentPage - 1))}
               disabled={currentPage === 0}
-              className='px-3 py-1 rounded border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
               data-track-category='ANALYTICS'
               data-track-name='DataTable_Previous_Page'
             >
               Previous
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
               onClick={() => setCurrentPage(Math.min(totalPages - 1, currentPage + 1))}
               disabled={currentPage === totalPages - 1}
-              className='px-3 py-1 rounded border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
               data-track-category='ANALYTICS'
               data-track-name='DataTable_Next_Page'
             >
               Next
-            </button>
+            </Button>
           </div>
         </div>
       )}

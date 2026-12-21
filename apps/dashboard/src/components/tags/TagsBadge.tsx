@@ -5,6 +5,7 @@ import { cn } from '../../utils/classNames';
 import { Popover } from '../ui/Popover/Popover';
 import { useTagEditor, useEntityTags } from '../../hooks/useSourceTags';
 import type { TagGroup } from '../../api/tagsApi';
+import { Button } from '@/components/ui/Button';
 
 const safeColor = (c?: string): string => (c && /^#[0-9a-fA-F]{6}$/.test(c) ? c : '#6b7280');
 
@@ -205,16 +206,18 @@ export const TagEditorContent = ({
 
                 {canAddMore && (
                   <div className='relative'>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       data-track-category='Support'
                       data-track-name='OpenAddTag'
                       onClick={() => setOpenDropdown(isDropdownOpen ? null : group.category)}
-                      className='inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors'
+                      className='text-[11px] inline-flex items-center gap-1'
                     >
-                      <Plus size={11} />
+                      <Plus className='size-[11px]' size={11} />
                       Add tag
-                    </button>
+                    </Button>
 
                     {isDropdownOpen && (
                       <div className='absolute top-5 left-0 z-50 bg-popover border border-border rounded-md shadow-lg py-1 min-w-[140px] max-h-48 overflow-y-auto'>
@@ -304,24 +307,26 @@ export const EntityTagsBadge = ({
   const [open, setOpen] = useState(false);
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => e.stopPropagation()}
       onKeyDown={e => {
         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
       }}
-      className='inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted transition-colors whitespace-nowrap'
+      className='px-1.5 py-0.5 text-xs inline-flex items-center gap-1 whitespace-nowrap'
       aria-label={open ? 'Hide tags' : 'Show tags'}
       data-track-category='Tags'
       data-track-name='ToggleTagsBadge'
     >
-      <Tag size={11} className='shrink-0' />
+      <Tag size={11} className='shrink-0 size-[11px]' />
       <span>Tags</span>
       <ChevronDown
         size={11}
-        className={cn('opacity-60 transition-transform', open && 'rotate-180')}
+        className={cn('size-[11px]', 'opacity-60 transition-transform', open && 'rotate-180')}
       />
-    </button>
+    </Button>
   );
 
   return (
@@ -399,20 +404,25 @@ export const EntityTagsReadBadge = ({
   const { groups, isLoading } = useEntityTags(sourceType, sourceId, open);
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => e.stopPropagation()}
       onKeyDown={e => {
         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
       }}
-      className='inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground'
+      className='text-xs inline-flex items-center gap-1'
       aria-label={open ? 'Hide tags' : 'Show tags'}
       data-track-category='Tags'
       data-track-name='ToggleTagsBadge'
     >
       <span>Tags</span>
-      <ChevronDown size={12} className={cn('transition-transform', open && 'rotate-180')} />
-    </button>
+      <ChevronDown
+        size={12}
+        className={cn('size-3', 'transition-transform', open && 'rotate-180')}
+      />
+    </Button>
   );
 
   return (

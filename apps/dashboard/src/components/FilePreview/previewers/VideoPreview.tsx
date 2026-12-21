@@ -24,6 +24,7 @@ import {
 } from '../chrome';
 import type { PreviewerProps } from '../types';
 import { AmbientVideo } from './media/Ambient';
+import { Button } from '@/components/ui/Button';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 const MIN_ZOOM = 0.25;
@@ -243,16 +244,18 @@ export default function VideoPreview(props: PreviewerProps): ReactElement {
         >
           <Minus className='size-4' />
         </PreviewButton>
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           title={zoom === 'fit' ? 'Actual size' : 'Fit to the pane'}
           onClick={() => setZoom(zoom === 'fit' ? 1 : 'fit')}
-          className='outline-hidden h-7 min-w-[52px] rounded-md px-1.5 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground'
+          className='text-xs min-w-[52px] h-7'
           data-track-category='FilePreview'
           data-track-name='PreviewZoomReset'
         >
           {Math.round(scale * 100)}%
-        </button>
+        </Button>
         <PreviewButton
           title='Zoom in'
           onClick={() => zoomBy(ZOOM_STEP)}
@@ -497,16 +500,18 @@ function VideoButton(props: {
   children: ReactElement;
 }): ReactElement {
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='sm'
       type='button'
       title={props.title}
       aria-label={props.title}
       onClick={props.onClick}
-      className='outline-hidden flex h-8 min-w-8 items-center justify-center rounded-md px-1 text-white/90 transition-colors hover:bg-white/15 focus-visible:bg-white/15 hover:text-white focus-visible:text-white'
+      className='flex min-w-8 items-center justify-center text-white/90 hover:bg-white/15 hover:text-white focus-visible:bg-white/15 dark:hover:bg-white/15'
       data-track-category='FilePreview'
       data-track-name={props.track}
     >
       {props.children}
-    </button>
+    </Button>
   );
 }

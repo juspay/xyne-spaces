@@ -6,6 +6,7 @@ import { queries } from '../../../zero/queries';
 import MessageAttachment from '../../Chat/MessageAttachment/MessageAttachment';
 import { isImageFile, isVideoFile } from '../../Chat/MessageAttachment/utils';
 import { isPreviewableDocument } from '../../../services/documentThumbnailService';
+import { Button } from '@/components/ui/Button';
 
 type Attachment = QueryResultType<
   typeof queries.conversationMessagesV2
@@ -130,15 +131,17 @@ export const MobileAttachmentsGrid: React.FC<MobileAttachmentsGridProps> = ({ at
                       isInGrid
                     />
                     {hasMore && index === 3 && (
-                      <button
+                      <Button
+                        variant='outline'
+                        size='inline'
                         type='button'
                         onClick={handleOpenAll}
                         data-track-category='MESSAGE'
                         data-track-name='OPEN_ALL_ATTACHMENTS'
-                        className='absolute inset-0 bg-black/60 flex items-center justify-center rounded-lg'
+                        className='absolute inset-0 flex items-center justify-center bg-black/60'
                       >
                         <span className='text-white text-2xl font-semibold'>+{remainingCount}</span>
-                      </button>
+                      </Button>
                     )}
                   </div>
                 ))}
@@ -167,16 +170,18 @@ export const MobileAttachmentsGrid: React.FC<MobileAttachmentsGridProps> = ({ at
                       <span className='font-medium text-sm'>
                         {formatAttachmentSummary(attachments)}
                       </span>
-                      <button
+                      <Button
+                        className='size-[40px]'
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         aria-label='Close attachments'
                         onClick={handleClose}
                         data-track-category='MESSAGE'
                         data-track-name='CLOSE_ATTACHMENTS_GRID'
-                        className='p-2'
                       >
-                        <X className='w-6 h-6' />
-                      </button>
+                        <X className='size-6' />
+                      </Button>
                     </div>
                     <div className='flex-1 overflow-y-auto divide-y'>
                       {activeAttachments.map(att => (

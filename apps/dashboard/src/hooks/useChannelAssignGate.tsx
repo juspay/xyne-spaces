@@ -39,16 +39,18 @@ function GateToast({
 
   return (
     <div ref={ref} className='relative flex w-full flex-col gap-2'>
-      <button
+      <Button
         type='button'
+        variant='ghost'
+        size='icon-xs'
         aria-label='Close'
         onClick={() => toast.dismiss(toastId)}
-        className='absolute right-0 top-0 rounded p-0.5 text-muted-foreground hover:text-foreground'
+        className='absolute right-0 top-0 size-5'
         data-track-category='Tickets'
         data-track-name='CloseAssignGateToast'
       >
-        <X className='h-3.5 w-3.5' />
-      </button>
+        <X className='size-3.5' />
+      </Button>
       <div className='pr-6 text-sm text-popover-foreground'>
         <span className='font-semibold'>{userName}</span> isn&apos;t in {channelLabel}
       </div>

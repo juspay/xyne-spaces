@@ -397,15 +397,17 @@ export const DatePicker: React.FC<DatePickerProps> = ({
             {selectedDate ? (displayLabel ?? formatDate(selectedDate)) : placeholder}
           </span>
           {showClearButton && selectedDate && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label='Clear selected date'
               onClick={handleClear}
-              className='ml-1 shrink-0 hover:bg-muted rounded p-0.5 transition-colors'
+              className='ml-1 size-4 shrink-0'
               data-track-category='Tickets'
               data-track-name='ClearSelectedDate'
             >
-              <X className='w-3 h-3 text-muted-foreground' />
-            </button>
+              <X className='text-muted-foreground size-3' />
+            </Button>
           )}
         </div>
       </Popover.Trigger>
@@ -478,8 +480,9 @@ export const DatePicker: React.FC<DatePickerProps> = ({
               Cancel
             </Button>
             <Button
+              variant='default'
               onClick={handleApply}
-              className='h-8 px-3 text-sm font-semibold rounded-lg transition-colors bg-primary hover:bg-primary/90 text-white'
+              className='h-8 px-3 text-sm font-semibold rounded-lg transition-colors'
               data-track-category='Tickets'
               data-track-name='ApplyDatePicker'
             >

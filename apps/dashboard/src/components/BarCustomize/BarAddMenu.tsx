@@ -14,6 +14,7 @@ import {
 } from '../../hooks/barItems';
 import { cn } from '../../utils/classNames';
 import type { AppPublishOptions } from './useChannelAppPublishing';
+import { Button } from '@/components/ui/Button';
 
 interface BarAddMenuProps {
   store: BarItemsStore;
@@ -77,15 +78,17 @@ export const BarAddMenu = ({
         className='w-56 rounded-xl p-1.5'
         trigger={
           trigger ?? (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Add to this bar'
-              className='flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='flex items-center justify-center size-7'
               data-track-category={trackCategory}
               data-track-name='OpenBarAddMenu'
             >
               <Plus className='size-4' />
-            </button>
+            </Button>
           )
         }
       >

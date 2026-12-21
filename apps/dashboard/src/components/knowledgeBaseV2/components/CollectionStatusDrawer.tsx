@@ -6,6 +6,7 @@ import { cn } from '../../../utils/classNames';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { FileCardPreviewV2 } from './FileCardPreviewV2';
+import { Button } from '@/components/ui/Button';
 
 export interface StatusDrawerTarget {
   id: string;
@@ -168,16 +169,18 @@ export const CollectionStatusDrawer: React.FC<CollectionStatusDrawerProps> = ({
               >
                 {headerPill.label}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 aria-label='Close'
                 onClick={onClose}
                 data-track-category='knowledge-base'
                 data-track-name='close-collection-status'
-                className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground'
+                className='grid place-items-center size-7'
               >
-                <X className='h-4 w-4' strokeWidth={1.75} />
-              </button>
+                <X className='size-4 h-4 w-4' strokeWidth={1.75} />
+              </Button>
             </div>
           </div>
 

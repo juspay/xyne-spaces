@@ -6,6 +6,7 @@ import { ArrowUp, AtMark, PaperclipSlant, MicOn, Hashtag } from '@xyne/icons';
 import { MobileEditorToolbar } from '../EditorToolbar/MobileEditorToolbar';
 import { EmojiPickerButton } from '../EditorToolbar';
 import type { EmojiClickData } from 'emoji-picker-react';
+import { Button } from '@/components/ui/Button';
 
 export interface MobileEditorProps {
   editor: Editor | null;
@@ -200,7 +201,9 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
           role='button'
           tabIndex={0}
         >
-          <button
+          <Button
+            variant='ghost'
+            size='icon'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -209,12 +212,12 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
             data-track-category='CHAT_INPUT'
             data-track-name='ATTACH_FILES'
             disabled={disabled || isSending}
-            className='p-2 text-foreground hover:text-muted-foreground transition-colors shrink-0'
+            className='shrink-0'
             aria-label='Attach files'
             onMouseDown={e => e.preventDefault()}
           >
-            <PaperclipSlant className='h-5 w-5' />
-          </button>
+            <PaperclipSlant className='size-5' />
+          </Button>
 
           {isVoiceRecording ? (
             <div className='flex-1 flex items-center gap-3 pointer-events-none select-none'>
@@ -236,7 +239,9 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
           )}
 
           {showVoiceInput && onVoiceToggle && (
-            <button
+            <Button
+              variant={isVoiceRecording ? 'destructive' : 'ghost'}
+              size='icon'
               type='button'
               onClick={e => {
                 e.stopPropagation();
@@ -245,29 +250,27 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
               data-track-category='CHAT_INPUT'
               data-track-name='TOGGLE_VOICE_INPUT'
               disabled={disabled || isSending || isVoiceTranscribing}
-              className={`p-2 rounded-full transition-colors shrink-0 ${
-                isVoiceRecording
-                  ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
-                  : 'text-foreground hover:text-muted-foreground'
-              }`}
+              className='rounded-full'
               aria-label={isVoiceRecording ? 'Stop voice input' : 'Start voice input'}
             >
               {isVoiceTranscribing ? (
-                <Loader2 className='h-5 w-5 animate-spin' />
+                <Loader2 className='animate-spin size-5' />
               ) : (
-                <MicOn className='h-5 w-5' />
+                <MicOn className='size-5' />
               )}
-            </button>
+            </Button>
           )}
 
-          <button
+          <Button
+            variant='secondary'
+            size='icon'
             type='button'
             disabled={true}
-            className='p-2 rounded-full bg-muted/30 text-muted-foreground cursor-not-allowed scale-90 opacity-70 flex items-center justify-center shrink-0'
+            className='rounded-full cursor-not-allowed scale-90 opacity-70 disabled:opacity-70 flex items-center justify-center shrink-0'
             aria-label='Send message'
           >
-            <ArrowUp className='h-5 w-5' strokeWidth={2.5} />
-          </button>
+            <ArrowUp className='size-5' strokeWidth={2.5} />
+          </Button>
         </div>
       )}
 
@@ -278,32 +281,35 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
             <>
               {/* Attachment button */}
               {showAttachButton && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon'
                   type='button'
                   onClick={onAttachClick}
                   data-track-category='CHAT_INPUT'
                   data-track-name='ATTACH_FILES'
                   disabled={disabled || isSending}
-                  className='p-2 text-foreground hover:text-muted-foreground transition-colors'
                   aria-label='Attach files'
                   onMouseDown={e => e.preventDefault()}
                 >
-                  <PaperclipSlant className='h-5 w-5' />
-                </button>
+                  <PaperclipSlant className='size-5' />
+                </Button>
               )}
 
               {/* Aa Button - Text Formatting */}
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => onShowFormattingToolbar?.()}
                 data-track-category='CHAT_INPUT'
                 data-track-name='OPEN_FORMAT_TOOLBAR'
-                className='p-2 rounded-full hover:bg-accent active:bg-accent transition-colors'
+                className='border-0 text-inherit dark:hover:bg-accent hover:text-inherit p-2 rounded-full hover:bg-accent active:bg-accent transition-colors'
                 aria-label='Text formatting'
                 onMouseDown={e => e.preventDefault()}
               >
                 <span className='text-muted-foreground font-semibold text-xl'>Aa</span>
-              </button>
+              </Button>
 
               {/* Emoji Picker Button */}
               {showEmojiPicker && onEmojiSelect && (
@@ -333,7 +339,9 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
 
               {/* @ Mention Button */}
               {showMentions && onMentionClick && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={() => {
                     editor?.chain().focus().insertContent('@').run();
@@ -341,17 +349,19 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
                   }}
                   data-track-category='CHAT_INPUT'
                   data-track-name='INSERT_USER_MENTION'
-                  className='p-2 rounded-full hover:bg-accent active:bg-accent transition-colors'
+                  className='border-0 text-inherit dark:hover:bg-accent hover:text-inherit p-2 rounded-full hover:bg-accent active:bg-accent transition-colors'
                   aria-label='Mention user'
                   onMouseDown={e => e.preventDefault()}
                 >
-                  <AtMark className='h-5 w-5 text-muted-foreground' />
-                </button>
+                  <AtMark className='text-muted-foreground size-5' />
+                </Button>
               )}
 
               {/* # Channel Button */}
               {showMentions && onChannelClick && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={() => {
                     editor?.chain().focus().insertContent('#').run();
@@ -359,34 +369,32 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
                   }}
                   data-track-category='CHAT_INPUT'
                   data-track-name='INSERT_CHANNEL_MENTION'
-                  className='p-2 rounded-full hover:bg-accent active:bg-accent transition-colors'
+                  className='border-0 text-inherit dark:hover:bg-accent hover:text-inherit p-2 rounded-full hover:bg-accent active:bg-accent transition-colors'
                   aria-label='Mention channel'
                   onMouseDown={e => e.preventDefault()}
                 >
-                  <Hashtag className='h-5 w-5 text-muted-foreground' />
-                </button>
+                  <Hashtag className='text-muted-foreground size-5' />
+                </Button>
               )}
 
               {showVoiceInput && onVoiceToggle && (
-                <button
+                <Button
+                  variant={isVoiceRecording ? 'destructive' : 'ghost'}
+                  size='icon'
                   type='button'
                   onClick={onVoiceToggle}
                   data-track-category='CHAT_INPUT'
                   data-track-name='TOGGLE_VOICE_INPUT'
                   disabled={disabled || isSending || isVoiceTranscribing}
-                  className={`p-2 rounded-full transition-colors ${
-                    isVoiceRecording
-                      ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
-                      : 'hover:bg-accent active:bg-accent text-muted-foreground'
-                  }`}
+                  className='rounded-full'
                   aria-label={isVoiceRecording ? 'Stop voice input' : 'Start voice input'}
                 >
                   {isVoiceTranscribing ? (
-                    <Loader2 className='h-5 w-5 animate-spin' />
+                    <Loader2 className='animate-spin size-5' />
                   ) : (
-                    <MicOn className='h-5 w-5' />
+                    <MicOn className='size-5' />
                   )}
-                </button>
+                </Button>
               )}
 
               {/* Spacer to push send button to the right */}
@@ -394,25 +402,20 @@ export const MobileEditor: React.FC<MobileEditorProps> = ({
 
               {/* Send button - Last */}
               {!hideSendButton && (
-                <button
+                <Button
+                  variant={hasContent ? 'default' : 'secondary'}
+                  size='icon'
                   type='button'
                   onClick={onSend}
                   data-track-category='CHAT_INPUT'
                   data-track-name='SEND_MESSAGE'
                   disabled={disabled || isSending || !hasContent}
-                  className={`
-                p-2 rounded-full transition-all duration-300 flex items-center justify-center
-                ${
-                  hasContent
-                    ? 'bg-primary text-primary-foreground shadow-md shadow-primary/30 transform hover:scale-105 active:scale-95'
-                    : 'bg-muted/30 text-muted-foreground cursor-not-allowed scale-90 opacity-70'
-                }
-              `}
+                  className='duration-300 rounded-full'
                   aria-label='Send message'
                   data-testid='send-message-button'
                 >
-                  <ArrowUp className='h-5 w-5' strokeWidth={2.5} />
-                </button>
+                  <ArrowUp className='size-5' strokeWidth={2.5} />
+                </Button>
               )}
             </>
           ) : (

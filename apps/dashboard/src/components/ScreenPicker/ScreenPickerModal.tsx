@@ -7,6 +7,7 @@ import { cn } from '../../utils/classNames';
 import { MACOS_PRIVACY_URLS } from '../../constants/permissions';
 import type { ScreenSource } from '../../types/electron';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Button } from '@/components/ui/Button';
 
 type Tab = 'screen' | 'window';
 
@@ -99,15 +100,17 @@ export function ScreenPickerModal(): React.ReactElement | null {
         {/* Header */}
         <div className='flex items-center justify-between px-5 pt-4 pb-0'>
           <h2 className='text-foreground text-[15px] font-semibold'>Share your screen</h2>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={handleCancel}
-            className='text-muted-foreground hover:text-foreground hover:bg-muted rounded-md p-1.5 transition-colors'
+            className='size-7'
             aria-label='Close'
             data-track-category='screen-picker'
             data-track-name='close'
           >
-            <X className='w-4 h-4' />
-          </button>
+            <X className='size-4 w-4 h-4' />
+          </Button>
         </div>
 
         {/* Tabs; the rule is an inset shadow so the active tab's bar sits on it */}
@@ -232,29 +235,23 @@ export function ScreenPickerModal(): React.ReactElement | null {
           </label>
 
           <div className='flex items-center gap-2'>
-            <button
+            <Button
+              variant='ghost'
               onClick={handleCancel}
               data-track-category='screen-picker'
               data-track-name='cancel'
-              className='px-4 py-2 text-sm rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               onClick={handleShare}
               disabled={!selectedId}
               data-ph-capture-attribute-track-id='share_screen'
               data-track-category='screen-picker'
               data-track-name='share'
-              className={cn(
-                'px-5 py-2 text-sm rounded-lg font-medium transition-colors',
-                selectedId
-                  ? 'bg-blue-600 hover:bg-blue-500 text-white'
-                  : 'bg-muted text-muted-foreground cursor-not-allowed',
-              )}
             >
               Share
-            </button>
+            </Button>
           </div>
         </div>
       </div>

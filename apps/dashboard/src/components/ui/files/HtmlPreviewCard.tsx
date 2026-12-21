@@ -15,6 +15,7 @@ import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { useIntersectionObserver } from '../../../hooks/useIntersectionObserver';
 import { cn } from '../../../utils/classNames';
 import { inlineAuthenticatedImages } from '../../../utils/inlineAuthenticatedImages';
+import { Button } from '@/components/ui/Button';
 
 const PREVIEW_BACKDROP = '/images/html-preview-bg.jpg';
 
@@ -233,7 +234,9 @@ export const HtmlPreviewCard: React.FC<HtmlPreviewCardProps> = ({
             )}
           </span>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={e => {
             e.stopPropagation();
@@ -241,12 +244,12 @@ export const HtmlPreviewCard: React.FC<HtmlPreviewCardProps> = ({
           }}
           data-track-category='MESSAGE_ATTACHMENT'
           data-track-name='OPEN_HTML_PREVIEW'
-          className='flex shrink-0 items-center justify-center rounded-[6px] p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-6'
           title='Open preview'
           aria-label={`Open ${fileName}`}
         >
-          <ExternalLinkSquare className='h-4 w-4' />
-        </button>
+          <ExternalLinkSquare className='size-4 h-4 w-4' />
+        </Button>
       </div>
     </div>
   );

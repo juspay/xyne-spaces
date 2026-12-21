@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useImperativeHandle } from 'react';
 import { Play, Pause, Volume2, VolumeX, Maximize2, Minimize2, Settings } from 'lucide-react';
 import { BaseViewerProps } from './utils';
+import { Button } from '@/components/ui/Button';
 import { apiInstance, getAttachmentStreamUrl } from '../../services/clients/apiClient';
 import { useDecryptedAttachment, useObjectUrl } from '../FilePreview/useDecryptedAttachment';
 import { useScope, useShortcutById } from '../../shortcuts';
@@ -72,6 +73,10 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
 
     // Determine compact mode based on container size
     const isCompactControls = width !== undefined && width <= 260;
+    const controlButtonClass = cn(
+      'text-white hover:bg-white/15 hover:text-white dark:hover:bg-white/15',
+      isImmersiveMode ? 'size-9' : 'size-auto p-1',
+    );
     const showVolumeSlider =
       !isCompactControls && !isMobile && (width === undefined || width > 340);
     const showVerticalVolumeSlider = !isImmersiveMode && !isMobile && !showVolumeSlider;
@@ -711,13 +716,11 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                 )}
               >
                 {/* Play/Pause */}
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={togglePlay}
-                  className={
-                    isImmersiveMode
-                      ? 'inline-flex items-center justify-center w-9 h-9 text-white hover:bg-white/15 rounded-md transition-colors'
-                      : 'text-white hover:text-muted transition-colors'
-                  }
+                  className={controlButtonClass}
                   title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
                   aria-label={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
                   data-track-category='VIDEO_PLAYER'
@@ -726,24 +729,22 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                 >
                   {isPlaying ? (
                     <Pause
-                      className={`${isImmersiveMode || !isCompactControls ? 'h-5 w-5' : 'h-4 w-4'} fill-white`}
+                      className={`${isImmersiveMode || !isCompactControls ? 'size-5 h-5 w-5' : 'h-4 w-4'} fill-white`}
                     />
                   ) : (
                     <Play
-                      className={`${isImmersiveMode || !isCompactControls ? 'h-5 w-5' : 'h-4 w-4'} fill-white`}
+                      className={`${isImmersiveMode || !isCompactControls ? 'size-5 h-5 w-5' : 'h-4 w-4'} fill-white`}
                     />
                   )}
-                </button>
+                </Button>
 
                 {/* Volume */}
                 <div className={cn('relative group/volume flex items-center gap-2')}>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     onClick={toggleMute}
-                    className={
-                      isImmersiveMode
-                        ? 'inline-flex items-center justify-center w-9 h-9 text-white hover:bg-white/15 rounded-md transition-colors'
-                        : 'text-white hover:text-muted transition-colors'
-                    }
+                    className={controlButtonClass}
                     title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
                     aria-label={isMuted ? 'Unmute (M)' : 'Mute (M)'}
                     data-track-category='VIDEO_PLAYER'
@@ -752,14 +753,14 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                   >
                     {isMuted || volume === 0 ? (
                       <VolumeX
-                        className={`${isImmersiveMode || !isCompactControls ? 'h-5 w-5' : 'h-4 w-4'}`}
+                        className={`${isImmersiveMode || !isCompactControls ? 'size-5 h-5 w-5' : 'h-4 w-4'}`}
                       />
                     ) : (
                       <Volume2
-                        className={`${isImmersiveMode || !isCompactControls ? 'h-5 w-5' : 'h-4 w-4'}`}
+                        className={`${isImmersiveMode || !isCompactControls ? 'size-5 h-5 w-5' : 'h-4 w-4'}`}
                       />
                     )}
-                  </button>
+                  </Button>
 
                   {/* Volume slider - inline next to the mute button when it fits,
                       otherwise the same slider rotated vertical in a hover popover */}
@@ -825,20 +826,18 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
                 {/* Playback Speed */}
                 <Menu.Root>
                   <Menu.Trigger>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
-                      className={
-                        isImmersiveMode
-                          ? 'inline-flex items-center justify-center w-9 h-9 text-white hover:bg-white/15 rounded-md transition-colors'
-                          : 'text-white hover:text-muted transition-colors p-1'
-                      }
+                      className={controlButtonClass}
                       title='Playback speed'
                       aria-label='Playback speed'
                     >
                       <Settings
-                        className={`${isImmersiveMode || !isCompactControls ? 'h-5 w-5' : 'h-4 w-4'}`}
+                        className={`${isImmersiveMode || !isCompactControls ? 'size-5 h-5 w-5' : 'h-4 w-4'}`}
                       />
-                    </button>
+                    </Button>
                   </Menu.Trigger>
                   <Menu.Portal>
                     <Menu.Positioner
@@ -868,24 +867,22 @@ const VideoViewer = React.forwardRef<HTMLVideoElement, VideoViewerProps>(
 
                 {/* Fullscreen/Expand - Show in immersive or when not on mobile/compact */}
                 {(isImmersiveMode || !isMobile) && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     aria-label={isImmersiveMode ? 'Exit full screen' : 'Enter full screen'}
                     onClick={onExpand}
-                    className={cn(
-                      isImmersiveMode
-                        ? 'inline-flex items-center justify-center w-9 h-9 text-white hover:bg-white/15 rounded-md transition-colors'
-                        : 'text-white hover:text-muted transition-colors',
-                    )}
+                    className={controlButtonClass}
                     data-track-category='VIDEO_PLAYER'
                     data-track-name={isImmersiveMode ? 'ExitFullscreen' : 'EnterFullscreen'}
                     data-track-metadata={JSON.stringify({ attachmentId })}
                   >
                     {isImmersiveMode ? (
-                      <Minimize2 className='h-5 w-5' />
+                      <Minimize2 className='size-5' />
                     ) : (
-                      <Maximize2 className='h-4 w-4' />
+                      <Maximize2 className='size-4 h-4 w-4' />
                     )}
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>

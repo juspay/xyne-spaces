@@ -59,12 +59,15 @@ import {
 } from '../../components/InAppBrowser';
 import { browserPages, usePageLives } from './browserPages';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
+import { Button } from '@/components/ui/Button';
 
 /** A playing tab's speaker, as Chrome's: click to mute it, again to hear it. */
 function TabSound(props: { tab: BrowserTab }): ReactElement {
   const { tab } = props;
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='sm'
       type='button'
       tabIndex={-1}
       // A press here is for the speaker, not the start of dragging the tab.
@@ -79,12 +82,12 @@ function TabSound(props: { tab: BrowserTab }): ReactElement {
       }}
       title={tab.muted ? 'Unmute this tab' : 'Mute this tab'}
       aria-label={tab.muted ? 'Unmute this tab' : 'Mute this tab'}
-      className='flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground'
+      className='flex shrink-0 items-center justify-center rounded-full h-5 size-5'
       data-track-category='BROWSER'
       data-track-name='TabMuteToggled'
     >
       {tab.muted ? <VolumeX className='size-3.5' /> : <Volume2 className='size-3.5' />}
-    </button>
+    </Button>
   );
 }
 
@@ -473,16 +476,18 @@ function BrowserTabsView({
         addressTrailing={
           web && activeLive.zoom !== 1 ? (
             // Zoomed, as Chrome's bar says: a click puts it back to 100%.
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => zoom('reset')}
               title='Reset zoom to 100%'
-              className='shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10'
+              className='px-1.5 py-0.5 text-[11px] shrink-0'
               data-track-category={TRACK}
               data-track-name='BrowserZoomReset'
             >
               {Math.round(activeLive.zoom * 100)}%
-            </button>
+            </Button>
           ) : null
         }
         find={
@@ -565,17 +570,19 @@ function BrowserTabsView({
                     >
                       <Minus className='size-3.5' />
                     </ToolbarButton>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='sm'
                       type='button'
                       disabled={!web}
                       onClick={() => zoom('reset')}
                       title='Reset to 100%'
-                      className='min-w-13 rounded-md px-1 py-1 text-center text-[12px] tabular-nums text-foreground outline-hidden transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 disabled:text-muted-foreground'
+                      className='text-[12px] min-w-13 text-center'
                       data-track-category={TRACK}
                       data-track-name='BrowserMenuZoomReset'
                     >
                       {Math.round(activeLive.zoom * 100)}%
-                    </button>
+                    </Button>
                     <ToolbarButton
                       label={`Zoom in (${mod}+)`}
                       disabled={!web}

@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Building2, Mail, ArrowLeft } from 'lucide-react';
 import { ThemeProvider } from '@juspay/blend-design-system';
 import { useAuth } from '../../hooks/useAuth';
+import { Button } from '@/components/ui/Button';
 
 /**
  * NoOrganizationAccessScreen - Shown when user is not part of any organization
@@ -73,15 +74,17 @@ const NoOrganizationAccessScreen = (): ReactElement => {
             </div>
 
             {/* Back Button */}
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={handleGoBack}
-              className='inline-flex items-center gap-2 text-sm text-slate-600 hover:text-slate-900 transition-colors'
+              className='inline-flex items-center gap-2'
               data-track-category='Auth'
               data-track-name='TryDifferentAccount'
             >
-              <ArrowLeft className='w-4 h-4' />
+              <ArrowLeft className='size-4 w-4 h-4' />
               Try with a different account
-            </button>
+            </Button>
           </div>
         </div>
 

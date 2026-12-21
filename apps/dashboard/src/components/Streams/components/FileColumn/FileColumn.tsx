@@ -1,9 +1,8 @@
-import { cn } from '../../../../utils/classNames';
-import { STREAM_PRESS } from '../Streams/Streams.types';
 import { ReactElement, useEffect, useState } from 'react';
 import { DownloadDown } from '@xyne/icons';
 import { detectFileType, formatFileSize } from '../../../FileViewer/utils';
 import { downloadFile, fetchFile } from '../../../../services/clients/fileFetchService';
+import { Button } from '@/components/ui/Button';
 
 /**
  * One attachment, rendered inside a column.
@@ -76,13 +75,12 @@ const FileColumn = ({
   };
 
   const DownloadButton = (): ReactElement => (
-    <button
+    <Button
+      className='text-[12px]'
+      variant='outline'
+      size='sm'
       type='button'
       onClick={download}
-      className={cn(
-        STREAM_PRESS,
-        'flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] font-medium text-foreground hover:bg-accent',
-      )}
       data-track-category='Streams'
       data-track-name='DownloadFileColumn'
     >
@@ -91,7 +89,7 @@ const FileColumn = ({
       {fileSize !== undefined && (
         <span className='text-muted-foreground'>{formatFileSize(fileSize)}</span>
       )}
-    </button>
+    </Button>
   );
 
   if (error) {

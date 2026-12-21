@@ -5,6 +5,7 @@ import { commentStoreFor, notifyCommentsChanged } from '../itemComments';
 import type { WorkspaceItem } from '../itemDescriptor';
 import { selectionSinkFor } from './selectionSink';
 import type { PickedBlock } from './transport';
+import { Button } from '@/components/ui/Button';
 
 const BOX_WIDTH = 340;
 const PREVIEW_CHARS = 140;
@@ -122,16 +123,18 @@ export function useAnnotation({
         >
           {picked.text.slice(0, PREVIEW_CHARS)}
         </p>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={clear}
           aria-label='Cancel'
-          className='grid h-5 w-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+          className='grid shrink-0 place-items-center size-5'
           data-track-category='AskAI'
           data-track-name='workspace-page-annotate-cancel'
         >
-          <X className='h-3 w-3' />
-        </button>
+          <X className='size-3' />
+        </Button>
       </div>
 
       <textarea
@@ -151,23 +154,27 @@ export function useAnnotation({
 
       <div className='mt-1.5 flex items-center gap-1.5'>
         {canComment ? (
-          <button
+          <Button
+            variant='default'
+            size='sm'
             type='button'
             onClick={comment}
             disabled={!draft.trim() || saving}
-            className='flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground disabled:opacity-40'
+            className='text-[11px] flex items-center gap-1'
             data-track-category='AskAI'
             data-track-name='workspace-page-annotate-comment'
           >
-            <Send className='h-3 w-3' />
+            <Send className='size-3' />
             Comment
-          </button>
+          </Button>
         ) : null}
         {sink ? (
-          <button
+          <Button
+            className='text-[11px]'
+            variant='outline'
+            size='sm'
             type='button'
             onClick={ask}
-            className='rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-secondary/60'
             data-track-category='AskAI'
             data-track-name='workspace-page-annotate-ask'
           >
@@ -178,21 +185,23 @@ export function useAnnotation({
               : editable
                 ? 'Edit with Xyne'
                 : 'Ask with Xyne'}
-          </button>
+          </Button>
         ) : null}
         {saved ? <span className='text-[11px] text-muted-foreground'>Saved</span> : null}
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={() => {
             clear();
             start();
           }}
-          className='ml-auto rounded-md px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+          className='text-[11px] ml-auto'
           data-track-category='AskAI'
           data-track-name='workspace-page-annotate-again'
         >
           Pick another
-        </button>
+        </Button>
       </div>
     </div>
   ) : null;

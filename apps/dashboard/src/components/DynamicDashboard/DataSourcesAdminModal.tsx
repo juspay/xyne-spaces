@@ -36,6 +36,7 @@ import {
   type TestResult,
 } from './dataSources.utils';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Button } from '@/components/ui/Button';
 
 interface DataSourcesAdminModalProps {
   onClose: () => void;
@@ -211,16 +212,18 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
           <h2 className='text-[17px] leading-[22px] font-semibold text-xyne-gray-900 tracking-[-0.01em]'>
             Connect your source
           </h2>
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             onClick={onClose}
             data-track-category='DATA_SOURCE'
             data-track-name='Close_Modal_Click'
-            className='inline-flex items-center justify-center w-7 h-7 rounded-lg border border-xyne-gray-200 text-xyne-gray-600 hover:bg-xyne-gray-100 transition-colors'
+            className='inline-flex items-center justify-center size-7'
             aria-label='Close'
           >
-            <X size={14} />
-          </button>
+            <X className='size-3.5' size={14} />
+          </Button>
         </div>
 
         <div className='flex flex-1 min-h-0'>
@@ -390,7 +393,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
         </div>
 
         <div className='px-6 py-4 border-t border-xyne-gray-200 flex items-center justify-end shrink-0'>
-          <button
+          <Button
             type='button'
             onClick={handleNextFromStep1}
             disabled={!canAdvance}
@@ -398,21 +401,16 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
             data-track-name={
               testResult.kind === 'ok' ? 'Wizard_Advance_Step_2' : 'Wizard_Test_Connection'
             }
-            className={`inline-flex items-center gap-1.5 h-9 px-5 rounded-lg text-[13px] leading-[18px] font-medium text-white transition-colors ${
-              canAdvance
-                ? 'bg-xyne-primary-500 hover:bg-xyne-primary-600'
-                : 'bg-xyne-primary-200 cursor-not-allowed'
-            }`}
           >
             {testResult.kind === 'testing' ? (
               <>
-                <Loader2 size={14} className='animate-spin' />
+                <Loader2 size={14} className='animate-spin size-3.5' />
                 Testing…
               </>
             ) : (
               'Next'
             )}
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -427,16 +425,18 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
         <h3 className='text-[17px] leading-[22px] font-semibold text-xyne-gray-900 tracking-[-0.01em]'>
           Select tables to integrate
         </h3>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
           onClick={onClose}
           data-track-category='DATA_SOURCE'
           data-track-name='Close_Modal_Click'
-          className='inline-flex items-center justify-center w-7 h-7 rounded-lg border border-xyne-gray-200 text-xyne-gray-600 hover:bg-xyne-gray-100 transition-colors'
+          className='inline-flex items-center justify-center size-7'
           aria-label='Close'
         >
-          <X size={14} />
-        </button>
+          <X className='size-3.5' size={14} />
+        </Button>
       </div>
 
       <div className='flex-1 min-h-0 overflow-auto p-6'>
@@ -453,18 +453,20 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
               <div className='font-medium'>Couldn’t list tables.</div>
               <div className='text-rose-700/80 mt-0.5 text-[11px]'>{discovery.error}</div>
             </div>
-            <button
+            <Button
+              variant='destructive'
+              size='sm'
               type='button'
               onClick={() => {
                 void runDiscoverTables();
               }}
-              className='inline-flex items-center gap-1 h-7 px-2 rounded-md border border-rose-300 bg-white text-rose-700 text-[11px] font-medium hover:bg-rose-100 transition-colors shrink-0'
+              className='text-[11px] inline-flex items-center gap-1 shrink-0 h-7'
               data-track-category='DATA_SOURCE'
               data-track-name='Discovery_Retry'
             >
-              <RefreshCw size={11} />
+              <RefreshCw className='size-[11px]' size={11} />
               Retry
-            </button>
+            </Button>
           </div>
         )}
         {tablesLoaded && (
@@ -479,26 +481,28 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
                 )}
               </div>
               <div className='flex items-center gap-2'>
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={selectAll}
                   disabled={tables.length === 0}
                   data-track-category='DATA_SOURCE'
                   data-track-name='Wizard_Tables_Select_All'
-                  className='inline-flex items-center h-9 px-5 rounded-lg border border-xyne-gray-200 bg-white text-[13px] leading-[18px] font-medium text-xyne-gray-900 hover:bg-xyne-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
+                  className='text-[13px] inline-flex items-center'
                 >
                   Select all
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={clearAll}
                   disabled={selected.size === 0}
                   data-track-category='DATA_SOURCE'
                   data-track-name='Wizard_Tables_Clear'
-                  className='inline-flex items-center h-9 px-5 rounded-lg border border-xyne-gray-200 bg-white text-[13px] leading-[18px] font-medium text-xyne-gray-900 hover:bg-xyne-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
+                  className='text-[13px] inline-flex items-center'
                 >
                   Clear
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -569,37 +573,33 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
       </div>
 
       <div className='px-6 py-4 border-t border-xyne-gray-200 flex items-center justify-between shrink-0'>
-        <button
+        <Button
+          variant='outline'
           type='button'
           onClick={handlePrevious}
           data-track-category='DATA_SOURCE'
           data-track-name='Wizard_Back_Step_1'
-          className='inline-flex items-center h-9 px-5 rounded-lg border border-xyne-gray-200 bg-white text-[13px] leading-[18px] font-medium text-xyne-gray-900 hover:bg-xyne-gray-50 transition-colors'
+          className='text-[13px] inline-flex items-center'
         >
           Previous
-        </button>
-        <button
+        </Button>
+        <Button
           type='button'
           onClick={() => void handleSave()}
           disabled={!canSave}
           data-ph-capture-attribute-track-id='create_data_source'
           data-track-category='DATA_SOURCE'
           data-track-name='Wizard_Save_Ingest'
-          className={`inline-flex items-center gap-1.5 h-9 px-5 rounded-lg text-[13px] leading-[18px] font-medium text-white transition-colors ${
-            canSave
-              ? 'bg-xyne-primary-500 hover:bg-xyne-primary-600'
-              : 'bg-xyne-primary-200 cursor-not-allowed'
-          }`}
         >
           {saving ? (
             <>
-              <Sparkles size={14} className='animate-pulse' />
+              <Sparkles size={14} className='animate-pulse size-3.5' />
               Ingesting
             </>
           ) : (
             'Save & Ingest'
           )}
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -23,6 +23,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Globe, Loader2, X } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 import { useScrollFade } from '../../hooks/useScrollFade';
+import { Button } from '@/components/ui/Button';
 
 /** One tab as the strip shows it. */
 export interface StripTab {
@@ -337,7 +338,9 @@ export function TabStrip(props: {
                   {variant === 'chrome' ? (
                     // Its own room at the tab's end, as Chrome's: always on the open
                     // tab, on hover on the others.
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       tabIndex={-1}
                       onMouseDown={event => event.preventDefault()}
@@ -348,14 +351,14 @@ export function TabStrip(props: {
                       title={`Close ${tab.name}`}
                       aria-label={`Close ${tab.name}`}
                       className={cn(
-                        'mr-1.5 flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color,color] duration-150 hover:bg-foreground/10 hover:text-foreground motion-reduce:transition-none',
+                        'mr-1.5 size-5 rounded-full',
                         isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
                       )}
                       data-track-category={props.trackCategory}
                       data-track-name={props.trackNames.close}
                     >
                       <X className='size-3.5' />
-                    </button>
+                    </Button>
                   ) : (
                     <button
                       type='button'

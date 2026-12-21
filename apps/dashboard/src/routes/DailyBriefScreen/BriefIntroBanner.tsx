@@ -1,6 +1,7 @@
 import { ReactElement } from 'react';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface BriefIntroBannerProps {
   onSeeMore: () => void;
@@ -27,16 +28,18 @@ export function BriefIntroBanner({
         'before:pointer-events-none before:-z-10 before:absolute before:inset-x-[-12%] before:h-[550%] before:bottom-full before:translate-y-[9%] before:bg-[radial-gradient(50%_50%_at_50%_50%,hsl(var(--primary))_54%,transparent)] before:blur-2xl',
       )}
     >
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         aria-label='Dismiss'
         onClick={onDismiss}
         data-track-category='DailyBrief'
         data-track-name='daily-brief-intro-dismiss'
-        className='absolute right-3 top-3 flex size-6 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='absolute right-3 top-3 flex items-center justify-center size-6'
       >
-        <MultipleCrossCancelDefault size={14} />
-      </button>
+        <MultipleCrossCancelDefault className='size-3.5' size={14} />
+      </Button>
       <div className='flex flex-col items-center gap-2 text-center'>
         <p className='font-serif text-[16px] font-bold italic leading-[20px] text-foreground'>
           Your Morning Brief
@@ -51,26 +54,30 @@ export function BriefIntroBanner({
         )}
         <div className='mt-1 flex items-center gap-2'>
           {showEnable && (
-            <button
+            <Button
+              variant='secondary'
+              size='sm'
               type='button'
               onClick={onEnableBrief}
               disabled={enabling}
               data-track-category='DailyBrief'
               data-track-name='daily-brief-intro-enable'
-              className='flex h-7 items-center rounded-[8px] bg-foreground px-2.5 text-[14px] font-semibold leading-[20px] text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50'
+              className='font-semibold flex items-center transition-opacity bg-foreground text-[14px] text-background shadow-xs h-7'
             >
               {enabling ? 'Turning on…' : 'Turn on morning brief'}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={onSeeMore}
             data-track-category='DailyBrief'
             data-track-name='daily-brief-intro-see-more'
-            className='flex h-7 items-center rounded-[8px] border border-border bg-background px-2.5 text-[14px] font-semibold leading-[20px] text-foreground shadow-xs transition-colors hover:bg-accent'
+            className='font-semibold text-[14px] flex items-center h-7'
           >
             Learn more
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -16,6 +16,7 @@ import { cn } from '../../../../utils/classNames';
 import type { ColumnSource } from '../Streams/Streams.types';
 import { useAddToStream, type StreamTarget } from '../../hooks/useAddToStream';
 import { useStreamsVisibility } from '../../../../hooks/useStreamsVisibility';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The stream list, mounted only once the menu is open.
@@ -159,18 +160,17 @@ export const AddToStreamButton = ({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <Tooltip content='Add to Stream' side='bottom' sideOffset={6} className='pointer-events-none'>
         <DropdownMenuTrigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Add to Stream'
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-              className,
-            )}
+            className={cn('size-7', className)}
             data-track-category='Streams'
             data-track-name='OpenAddToStreamMenu'
           >
             <LayoutGridTwoVertical size={16} />
-          </button>
+          </Button>
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align='end' className='min-w-[180px]'>

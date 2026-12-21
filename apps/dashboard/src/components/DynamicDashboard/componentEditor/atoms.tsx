@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
+import { Button } from '@/components/ui/Button';
 
 export const Field = ({
   label,
@@ -46,17 +47,19 @@ export const Section = ({
         {label}
       </label>
       {add && (
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={add}
           disabled={addDisabled}
           data-track-category='COMPONENT_EDITOR'
           data-track-name='Section_Add_Click'
-          className='inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40'
+          className='text-[11px] inline-flex items-center gap-1'
         >
-          <Plus size={11} />
+          <Plus className='size-[11px]' size={11} />
           Add
-        </button>
+        </Button>
       )}
     </div>
     <div className='space-y-1.5'>{children}</div>
@@ -72,14 +75,16 @@ export const IconBtn = ({
   onClick: () => void;
   children: ReactNode;
 }): ReactElement => (
-  <button
+  <Button
+    size='inline'
+    variant='ghost'
     type='button'
     aria-label={label}
     onClick={onClick}
     data-track-category='COMPONENT_EDITOR'
     data-track-name='Icon_Btn_Click'
-    className='p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors shrink-0'
+    className='p-1 shrink-0'
   >
     {children}
-  </button>
+  </Button>
 );

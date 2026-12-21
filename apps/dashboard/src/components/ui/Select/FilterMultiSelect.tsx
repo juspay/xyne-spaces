@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import * as Popover from '@radix-ui/react-popover';
 import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export interface FilterOption {
   label: string;
@@ -107,17 +108,13 @@ export const FilterMultiSelect: React.FC<FilterMultiSelectProps> = ({
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           disabled={disabled}
           data-slot='filter-multi-select-trigger'
-          className={cn(
-            'flex h-8 w-fit items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm whitespace-nowrap transition-[color,box-shadow] outline-hidden',
-            'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-            'disabled:cursor-not-allowed disabled:opacity-50',
-            '[&_svg]:pointer-events-none [&_svg]:shrink-0',
-            className,
-          )}
+          className={cn('w-fit justify-between gap-2', className)}
         >
           <span className='flex items-center gap-1.5 min-w-0 overflow-hidden'>
             {hasSelection ? (
@@ -129,16 +126,18 @@ export const FilterMultiSelect: React.FC<FilterMultiSelectProps> = ({
                       className='inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-foreground max-w-[160px] truncate'
                     >
                       {opt.label}
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='inline'
                         type='button'
                         onClick={e => removePill(opt.value, e)}
                         data-track-category='ENTITY_PICKER'
                         data-track-name='REMOVE_FILTER_PILL'
-                        className='ml-0.5 rounded-full p-px text-muted-foreground hover:text-foreground'
+                        className='border-0 hover:bg-transparent dark:hover:bg-transparent ml-0.5 rounded-full p-px text-muted-foreground hover:text-foreground'
                         aria-label={`Remove ${opt.label}`}
                       >
                         <XIcon className='size-3' />
-                      </button>
+                      </Button>
                     </span>
                   ))
                 ) : (
@@ -157,7 +156,7 @@ export const FilterMultiSelect: React.FC<FilterMultiSelectProps> = ({
               open && 'rotate-180',
             )}
           />
-        </button>
+        </Button>
       </Popover.Trigger>
 
       <Popover.Portal>
@@ -238,15 +237,17 @@ export const FilterMultiSelect: React.FC<FilterMultiSelectProps> = ({
           {/* Clear all */}
           {hasSelection && (
             <div className='border-t border-border p-1.5'>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => onChange([])}
                 data-track-category='ENTITY_PICKER'
                 data-track-name='CLEAR_ALL_FILTERS'
-                className='w-full rounded-sm px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors text-center'
+                className='px-2 py-1 text-xs w-full text-center'
               >
                 Clear all
-              </button>
+              </Button>
             </div>
           )}
         </Popover.Content>

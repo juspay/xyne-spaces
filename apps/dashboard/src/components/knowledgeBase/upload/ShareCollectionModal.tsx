@@ -486,16 +486,18 @@ export const ShareCollectionModal = ({
         {/* Header */}
         <div className='flex items-center justify-between mb-6'>
           <h2 className='text-lg font-semibold text-foreground'>Share Collection</h2>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Close share collection dialog'
             onClick={handleClose}
-            className='p-1 hover:bg-muted rounded transition-colors'
+            className='size-7'
             disabled={isLoading}
             data-track-category='knowledge-base'
             data-track-name='close-modal'
           >
-            <X size={20} className='text-muted-foreground' />
-          </button>
+            <X size={20} className='text-muted-foreground size-5' />
+          </Button>
         </div>
 
         {/* Collection Info */}
@@ -691,17 +693,19 @@ export const ShareCollectionModal = ({
                             Owner
                           </button>
                         )}
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           type='button'
                           onClick={() => removeUser(user.id)}
                           disabled={isLoading}
                           aria-label={`Remove ${user.name || user.email || 'user'}`}
                           data-track-category='knowledge-base'
                           data-track-name='remove-pending-user'
-                          className='p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60'
+                          className='size-6'
                         >
-                          <X size={14} />
-                        </button>
+                          <X className='size-3.5' size={14} />
+                        </Button>
                       </div>
                     </div>
                   ))}
@@ -764,17 +768,19 @@ export const ShareCollectionModal = ({
                             Editor
                           </button>
                         )}
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           type='button'
                           onClick={() => removeGroup(group.id)}
                           disabled={isLoading}
                           aria-label={`Remove ${group.name}`}
                           data-track-category='knowledge-base'
                           data-track-name='remove-pending-group'
-                          className='p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60'
+                          className='size-6'
                         >
-                          <X size={14} />
-                        </button>
+                          <X className='size-3.5' size={14} />
+                        </Button>
                       </div>
                     </div>
                   ))}
@@ -800,17 +806,19 @@ export const ShareCollectionModal = ({
                         <span className='px-3 py-1.5 text-xs font-medium text-muted-foreground'>
                           Viewer
                         </span>
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           type='button'
                           onClick={() => removeChannel(channel.id)}
                           disabled={isLoading}
                           aria-label={`Remove ${channel.name}`}
                           data-track-category='knowledge-base'
                           data-track-name='remove-pending-channel'
-                          className='p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60'
+                          className='size-6'
                         >
-                          <X size={14} />
-                        </button>
+                          <X className='size-3.5' size={14} />
+                        </Button>
                       </div>
                     </div>
                   ))}
@@ -892,17 +900,19 @@ export const ShareCollectionModal = ({
                         <div className='flex items-center gap-1 pr-1'>
                           <span className='text-xs text-muted-foreground'>Viewer</span>
                           {collectionRole === 'OWNER' && (
-                            <button
+                            <Button
+                              variant='ghost'
+                              size='iconSm'
                               type='button'
                               onClick={() => handleRemoveAccess(row)}
                               data-ph-capture-attribute-track-id='remove_collection_access'
                               aria-label={`Remove ${row.channel?.name || 'channel'} access`}
                               data-track-category='knowledge-base'
                               data-track-name='access-remove-channel'
-                              className='p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-red-600'
+                              className='size-6'
                             >
-                              <X size={14} />
-                            </button>
+                              <X className='size-3.5' size={14} />
+                            </Button>
                           )}
                         </div>
                       ) : locked ? (
@@ -918,16 +928,18 @@ export const ShareCollectionModal = ({
                       ) : (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <button
+                            <Button
+                              variant='ghost'
+                              size='sm'
                               type='button'
                               aria-label={`Change role for ${row.userGroupId ? row.userGroup?.name || 'group' : row.user?.name || 'user'}`}
                               data-track-category='knowledge-base'
                               data-track-name='access-change-role'
-                              className='inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm font-medium text-foreground transition hover:bg-muted'
+                              className='inline-flex items-center gap-1'
                             >
                               {roleLabel}
-                              <ChevronDown size={14} className='text-muted-foreground' />
-                            </button>
+                              <ChevronDown size={14} className='text-muted-foreground size-3.5' />
+                            </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end' className='w-40'>
                             <DropdownMenuItem
@@ -998,19 +1010,21 @@ export const ShareCollectionModal = ({
               <div className='flex-1 min-w-0'>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='sm'
                       type='button'
                       disabled={!canEditVisibility || isLoading}
                       aria-label='Collection visibility'
                       data-track-category='knowledge-base'
                       data-track-name='change-collection-visibility'
-                      className='inline-flex items-center gap-1 rounded-md px-2 py-1 -ml-2 text-sm font-medium text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent'
+                      className='inline-flex items-center gap-1 -ml-2'
                     >
                       {visibility === 'public' ? 'Public' : 'Private'}
                       {canEditVisibility && (
-                        <ChevronDown size={14} className='text-muted-foreground' />
+                        <ChevronDown size={14} className='text-muted-foreground size-3.5' />
                       )}
-                    </button>
+                    </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align='start' className='w-56'>
                     <DropdownMenuItem
@@ -1080,16 +1094,18 @@ export const ShareCollectionModal = ({
             get just Copy link + Done — there's nothing for them to submit. */}
         <div className='flex items-center justify-between gap-3 border-t border-border pt-4'>
           {link ? (
-            <button
+            <Button
+              size='sm'
+              variant='ghost'
               type='button'
               onClick={handleCopyLink}
               data-track-category='knowledge-base'
               data-track-name='share-collection-copy-link'
-              className='inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 -ml-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-primary'
+              className='inline-flex items-center gap-2 -ml-2.5'
             >
               <Link2 size={16} />
               Copy link
-            </button>
+            </Button>
           ) : (
             <span />
           )}

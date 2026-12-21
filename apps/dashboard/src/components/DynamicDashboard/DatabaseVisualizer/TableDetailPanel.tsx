@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import TableRenderer from '../ComponentGrid/renderers/TableRenderer';
 import { useRawTablePreview } from '../../../hooks/useComponentPreview';
 import { TYPE_META } from './typeMeta';
+import { Button } from '@/components/ui/Button';
 
 type DetailTab = 'structure' | 'data' | 'relations';
 
@@ -259,15 +260,17 @@ function DataPanel({
       <Center>
         <AlertCircle size={18} className='text-rose-500' />
         <span>Couldn&apos;t load rows.</span>
-        <button
+        <Button
+          variant='link'
+          size='inline'
           type='button'
           onClick={() => void query.refetch()}
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Db_Browser_Data_Retry'
-          className='mt-1 text-sm text-primary hover:underline'
+          className='mt-1'
         >
           Retry
-        </button>
+        </Button>
       </Center>
     );
   }

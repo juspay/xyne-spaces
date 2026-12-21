@@ -11,6 +11,7 @@ import {
 } from '../chrome';
 import type { PreviewerProps } from '../types';
 import { AmbientImage } from './media/Ambient';
+import { Button } from '@/components/ui/Button';
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 8;
@@ -132,16 +133,18 @@ export default function ImagePreview(props: PreviewerProps): ReactElement {
         >
           <Minus className='size-4' />
         </PreviewButton>
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           title={zoom === 'fit' ? 'Actual size' : 'Fit to the pane'}
           onClick={() => setZoom(zoom === 'fit' ? 1 : 'fit')}
-          className='outline-hidden h-7 min-w-[52px] rounded-md px-1.5 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground'
+          className='text-xs min-w-[52px] h-7'
           data-track-category='FilePreview'
           data-track-name='PreviewZoomReset'
         >
           {Math.round(scale * 100)}%
-        </button>
+        </Button>
         <PreviewButton
           title='Zoom in'
           onClick={() => zoomBy(STEP)}

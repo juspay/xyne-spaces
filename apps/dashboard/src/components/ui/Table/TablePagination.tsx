@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../Select/Select';
+import { Button } from '@/components/ui/Button';
 
 interface TablePaginationProps {
   currentPage: number;
@@ -40,29 +41,33 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
       </div>
 
       <div className='flex items-center gap-2'>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           aria-label='Previous page'
           onClick={() => onPageChange(currentPage - 1)}
           data-track-category='TABLE'
           data-track-name='PREV_PAGE'
           disabled={currentPage <= 1}
-          className='p-1.5 rounded-full border border-border hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed'
+          className='rounded-full size-7'
         >
-          <ChevronLeft size={14} />
-        </button>
+          <ChevronLeft className='size-3.5' size={14} />
+        </Button>
         <span className='text-sm text-muted-foreground px-1'>
           {currentPage} / {totalPages}
         </span>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           aria-label='Next page'
           onClick={() => onPageChange(currentPage + 1)}
           data-track-category='TABLE'
           data-track-name='NEXT_PAGE'
           disabled={currentPage >= totalPages}
-          className='p-1.5 rounded-full border border-border hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed'
+          className='rounded-full size-7'
         >
-          <ChevronRight size={14} />
-        </button>
+          <ChevronRight className='size-3.5' size={14} />
+        </Button>
       </div>
     </div>
   );

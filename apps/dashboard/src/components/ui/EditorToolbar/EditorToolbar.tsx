@@ -19,6 +19,7 @@ import { Highlighter } from 'lucide-react';
 import type { EditorToolbarProps } from './EditorToolbar.types';
 import { LinkDialog, useLinkDialog } from './LinkDialog';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Button } from '@/components/ui/Button';
 
 export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   editor,
@@ -296,17 +297,19 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
           )}
 
           <Tooltip content='Clear Formatting (⌘\\)' delayDuration={1000} skipDelayDuration={1000}>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={handleClearFormatting}
               data-track-category='EDITOR_TOOLBAR'
               data-track-name='CLEAR_FORMATTING'
               onMouseDown={e => e.preventDefault()}
-              className={buttonClass(false)}
+              className={variant === 'compact' ? 'h-7 w-8' : 'size-7'}
               aria-label='Clear formatting'
             >
-              <TextClear className='h-4 w-4' />
-            </button>
+              <TextClear className='size-4 h-4 w-4' />
+            </Button>
           </Tooltip>
 
           {variant === 'default' && (
@@ -421,16 +424,18 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
 
                   <div className='p-3'>
                     {imageTab === 'upload' ? (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='sm'
                         type='button'
                         onClick={() => fileInputRef.current?.click()}
                         data-track-category='EDITOR_TOOLBAR'
                         data-track-name='IMAGE_CHOOSE_FROM_DEVICE'
-                        className='w-full flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground hover:bg-accent rounded-lg transition-colors'
+                        className='justify-start text-xs w-full flex items-center gap-2'
                       >
-                        <PhotoImageDefault className='h-4 w-4 shrink-0' />
+                        <PhotoImageDefault className='size-4 h-4 w-4 shrink-0' />
                         Choose from device
-                      </button>
+                      </Button>
                     ) : (
                       <div className='space-y-2'>
                         <input
@@ -442,16 +447,18 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                           autoFocus // eslint-disable-line jsx-a11y/no-autofocus
                           className='w-full px-2.5 py-1.5 text-xs border border-input rounded-lg focus:outline-hidden focus:ring-2 focus:ring-ring'
                         />
-                        <button
+                        <Button
+                          variant='default'
+                          size='sm'
                           type='button'
                           onClick={insertImageFromUrl}
                           data-track-category='EDITOR_TOOLBAR'
                           data-track-name='INSERT_IMAGE_FROM_URL'
                           disabled={!imageUrl.trim()}
-                          className='w-full py-1.5 text-xs font-medium bg-primary text-white rounded-lg disabled:opacity-50 hover:opacity-90 transition-opacity'
+                          className='text-xs w-full transition-opacity'
                         >
                           Insert
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </div>

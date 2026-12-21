@@ -406,7 +406,9 @@ const TicketReportsScreen = ({
     >
       <div className={`mx-auto w-full max-w-7xl ${embedded ? 'p-4' : 'p-4 md:p-6'}`}>
         {(!embedded || onClose) && (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => {
               if (embedded && onClose) {
@@ -419,13 +421,13 @@ const TicketReportsScreen = ({
               }
               void navigate(-1);
             }}
-            className='mb-6 flex items-center gap-2 text-muted-foreground transition-colors hover:text-foreground'
+            className='mb-6 flex items-center gap-2'
             data-track-category='TicketReports'
             data-track-name='Back'
           >
-            <ArrowLeft size={20} />
+            <ArrowLeft className='size-5' size={20} />
             <span>{fromListProjects ? 'Back to Projects' : 'Back'}</span>
-          </button>
+          </Button>
         )}
 
         <div className='mb-6 flex items-start gap-3'>
@@ -787,25 +789,27 @@ const TicketReportsScreen = ({
                     <td className='px-4 py-3 text-right'>
                       {(record.status === 'READY' ||
                         isRetryableExport(record.status, record.updatedAt)) && (
-                        <button
+                        <Button
+                          variant='outline'
+                          size='inline'
                           type='button'
                           onClick={() => {
                             void handleDownload(record);
                           }}
                           disabled={downloadingId === record.id}
-                          className='inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent'
+                          className='px-2.5 py-1 text-xs inline-flex items-center gap-1'
                           data-track-category='TicketReports'
                           data-track-name='DownloadExport'
                         >
                           {downloadingId === record.id ? (
-                            <Loader2 className='h-3.5 w-3.5 animate-spin' />
+                            <Loader2 className='animate-spin size-3.5' />
                           ) : record.status !== 'READY' ? (
-                            <RotateCcw className='h-3.5 w-3.5' />
+                            <RotateCcw className='size-3.5' />
                           ) : (
-                            <Download className='h-3.5 w-3.5' />
+                            <Download className='size-3.5' />
                           )}
                           {record.status !== 'READY' ? 'Retry' : 'Download'}
-                        </button>
+                        </Button>
                       )}
                     </td>
                   </tr>

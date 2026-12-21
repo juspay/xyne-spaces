@@ -8,6 +8,7 @@ import { Folder, Pencil, Share2, Trash2 } from 'lucide-react';
 import { useInlineEdit } from './useInlineEdit';
 import { XyneAIStar } from '../../icons/xyne-ai';
 import { FileFailedBadgeV2 } from './FileFailedBadgeV2';
+import { Button } from '@/components/ui/Button';
 
 interface FileCardV2Props {
   file: CollectionChild;
@@ -77,7 +78,9 @@ const HoverAction: React.FC<HoverActionProps> = ({
   onClick,
   children,
 }) => (
-  <button
+  <Button
+    variant={intent === 'danger' ? 'destructive' : 'outline'}
+    size='iconSm'
     type='button'
     aria-label={label}
     title={label}
@@ -85,14 +88,12 @@ const HoverAction: React.FC<HoverActionProps> = ({
     data-track-category='knowledge-base'
     data-track-name={trackName}
     className={cn(
-      'grid h-7 w-7 place-items-center rounded-md bg-background/80 text-muted-foreground opacity-0 shadow-xs ring-1 ring-border backdrop-blur-xs transition group-hover:opacity-100 focus-visible:opacity-100',
-      intent === 'danger'
-        ? 'hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40'
-        : 'hover:bg-muted hover:text-foreground',
+      'size-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+      intent !== 'danger' && 'bg-background/80 backdrop-blur-xs',
     )}
   >
     {children}
-  </button>
+  </Button>
 );
 
 function extOf(name: string): string | undefined {

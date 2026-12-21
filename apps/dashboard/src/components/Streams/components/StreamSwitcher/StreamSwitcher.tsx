@@ -29,6 +29,7 @@ import { IDLE, type ColumnActivity } from '../../hooks/useColumnActivity';
 import { cn } from '../../../../utils/classNames';
 import type { StreamActivity } from '../../hooks/useStreamActivity';
 import type { Stream, StreamsLayout } from '../Streams/Streams.types';
+import { Button } from '@/components/ui/Button';
 
 export interface StreamSwitcherProps {
   layout: StreamsLayout;
@@ -257,7 +258,9 @@ const StreamSwitcher = ({
           are built to do. */}
       <Tooltip content='Switch stream'>
         <DropdownMenuTrigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             type='button'
             // `min-w-0` and a cap, so a stream called something long truncates
             // rather than pushing the stream nav and the verbs off the right edge.
@@ -270,26 +273,10 @@ const StreamSwitcher = ({
             // `HEADER_INSET` is derived so the header's first glyph lands on the
             // same vertical as the first column's icon. The negative margin keeps
             // the text on that line and lets the fill bleed left of it.
-            className={cn(
-              '-ml-1.5 flex min-w-0 max-w-[16rem] shrink-0 items-center gap-1 rounded-lg px-1.5 py-0.5',
-              // Smaller than the app's title size, and deliberately below the
-              // per-column titles now: the stream name sits once, at the top, and
-              // reads it in that context; a column title has to hold its own
-              // fifteen columns deep in the strip with nothing beside it to say
-              // "you are still in the stream called X" — so it is the one that
-              // needs the weight. `13px` matches what a column title used to be,
-              // which is the size swap this pair went through.
-              'text-[13px] font-semibold text-foreground',
-              'outline-hidden transition-colors',
-              // The alpha hover the header's icon buttons use, for the reason
-              // given at `STREAM_ACTION_IDLE`: this bar can sit on a wallpaper, and
-              // a solid grey swatch over a gradient reads as a patch stuck to the
-              // screen rather than as the control lighting up. Fill only — the
-              // text is already at full strength, so there is no colour to gain.
-              'hover:bg-foreground/6',
-              'data-[state=open]:bg-foreground/6',
-              'focus-visible:ring-2 focus-visible:ring-ring',
-            )}
+            //
+            // The title keeps its own size and weight: it is the stream's name, not a
+            // button label, and it is deliberately a step below the column titles.
+            className='justify-start -ml-1.5 h-6 min-w-0 max-w-[16rem] shrink-0 gap-1 px-1.5 text-[13px] font-semibold'
             aria-label={`Stream: ${current?.name ?? 'none'}. Switch stream`}
             data-track-category='Streams'
             data-track-name='OpenStreamSwitcher'
@@ -306,8 +293,8 @@ const StreamSwitcher = ({
                 name takes the affordance with it. Sized to the title text beside
                 it, which is smaller now that the per-column titles carry the
                 stream's old heading size instead. */}
-            <ChevronSortVertical size={14} className='shrink-0 opacity-60' aria-hidden />
-          </button>
+            <ChevronSortVertical size={14} className='shrink-0 opacity-60 size-3.5' aria-hidden />
+          </Button>
         </DropdownMenuTrigger>
       </Tooltip>
 

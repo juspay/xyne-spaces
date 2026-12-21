@@ -5,6 +5,7 @@ import { X, Keyboard } from 'lucide-react';
 import { usePlatform } from '../../hooks/usePlatform';
 import { isElectronApp } from '../../utils/electronApp';
 import { Kbd } from '@xyne/ui/components/kbd';
+import { Button } from '@/components/ui/Button';
 
 // Category order for consistent display
 const CATEGORY_ORDER = ['Navigation', 'Messages', 'Composer', 'Canvas', 'Huddle', 'Sidebar'];
@@ -69,15 +70,16 @@ export const ShortcutsHelpModal = ({ isOpen, onClose }: ShortcutsHelpModalProps)
               </p>
             </div>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={() => onClose()}
-            className='p-2 text-muted-foreground hover:text-muted-foreground dark:hover:text-muted hover:bg-muted dark:hover:bg-gray-700 rounded-lg transition-colors'
             aria-label='Close'
             data-track-category='Help'
             data-track-name='CloseShortcutsModal'
           >
-            <X className='w-5 h-5' />
-          </button>
+            <X className='size-5' />
+          </Button>
         </div>
 
         {/* Content */}

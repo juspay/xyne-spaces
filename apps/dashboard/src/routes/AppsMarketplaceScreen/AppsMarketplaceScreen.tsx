@@ -1,7 +1,6 @@
 import { useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PlusDefault, SearchDefault } from '@xyne/icons';
-import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button/index';
 import AppsV2 from '@/routes/AIScreen/library/apps/AppsV2';
 import { LibraryToolbarSlotProvider } from '@/routes/AIScreen/library/shared/components/LibraryToolbarSlot';
@@ -73,20 +72,19 @@ const AppsMarketplaceScreen = (): ReactElement => {
             </div>
             <div className='flex shrink-0 items-center gap-2'>
               {view === 'apps' && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon'
                   type='button'
+                  className='text-muted-foreground aria-expanded:bg-muted aria-expanded:text-foreground'
                   onClick={toggleSearch}
                   aria-label='Search apps'
                   aria-expanded={searchOpen}
-                  className={cn(
-                    'flex size-9 items-center justify-center rounded-[10px] transition-colors hover:bg-muted',
-                    searchOpen ? 'bg-muted text-foreground' : 'text-muted-foreground',
-                  )}
                   data-track-category='Apps'
                   data-track-name='AppsMarketplaceSearchToggle'
                 >
                   <SearchDefault className='size-4' />
-                </button>
+                </Button>
               )}
               {/* The list's own toolbar (the Show filter) portals in here. */}
               {view === 'apps' && <div ref={setToolbarSlot} className='flex items-center' />}

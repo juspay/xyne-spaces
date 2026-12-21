@@ -7,6 +7,7 @@ import {
   type ReactElement,
 } from 'react';
 import type { GridApi, ICellRendererParams, IHeaderParams, IRowNode } from 'ag-grid-community';
+import { Button } from '@/components/ui/Button';
 
 export interface GridSelectionOptions<T> {
   // Rows that can't be selected (e.g. full-width group headers). Default: all.
@@ -107,9 +108,11 @@ export function createGridSelectionRenderers<T>(
         onMouseLeave={() => setIsHovered(false)}
       >
         {isSelected ? (
-          <button
+          <Button
+            variant='default'
+            size='iconSm'
             aria-label='Deselect row'
-            className='flex items-center justify-center w-4 h-4 bg-blue-600 rounded cursor-pointer'
+            className='flex items-center justify-center size-4'
             onClick={e => {
               e.stopPropagation();
               params.node.setSelected(false);
@@ -117,8 +120,8 @@ export function createGridSelectionRenderers<T>(
             data-track-category={tracking.category}
             data-track-name={tracking.deselect}
           >
-            <CheckIcon className='w-3 h-3 text-white' strokeWidth={3} />
-          </button>
+            <CheckIcon className='text-white size-3' strokeWidth={3} />
+          </Button>
         ) : isHovered ? (
           <input
             type='checkbox'

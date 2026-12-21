@@ -16,6 +16,7 @@ import { RecentErrorsCard } from './components/RecentErrorsCard';
 import { StatTile } from './components/StatTile';
 import { StatusCard } from './components/StatusCard';
 import { TopAppsCard } from './components/TopAppsCard';
+import { Button } from '@/components/ui/Button';
 
 const RANGES: { value: `${ArtifactAppsAnalyticsDays}`; label: string }[] = [
   { value: '7', label: '7 days' },
@@ -71,15 +72,15 @@ const AppsAnalytics = (): ReactElement => {
       ) : query.isError || !data ? (
         <div className='flex flex-col items-center gap-3 py-16 text-center'>
           <p className='text-sm text-muted-foreground'>Couldn&apos;t load analytics.</p>
-          <button
+          <Button
+            variant='outline'
             type='button'
             onClick={() => void query.refetch()}
-            className='rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted'
             data-track-category='Apps'
             data-track-name='AppsAnalyticsRetry'
           >
             Try again
-          </button>
+          </Button>
         </div>
       ) : (
         <div

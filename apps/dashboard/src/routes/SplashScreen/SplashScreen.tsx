@@ -4,6 +4,7 @@ import { ReactElement } from 'react';
 import { Event } from '../../utils/logger';
 import { useLoadingAnimationLog } from '../../hooks/useLoadingAnimationLog';
 import { usePlatform } from '../../hooks/usePlatform';
+import { Button } from '@/components/ui/Button';
 
 const SplashScreen = (): ReactElement => {
   const { isLoading, isAuthenticated, signInWithGoogle, state } = useAuth();
@@ -62,14 +63,15 @@ const SplashLoadingScreen = ({
                 <p className='mt-3 text-sm sm:text-base leading-6 text-muted-foreground'>
                   Finish Google sign-in in your browser, then return to the app. If the browser
                   didn&apos;t open or was closed,{' '}
-                  <button
+                  <Button
+                    variant='link'
                     onClick={onRetry}
-                    className='inline cursor-pointer border-none bg-transparent p-0 text-sm sm:text-base font-medium text-primary underline underline-offset-4'
+                    className='inline'
                     data-track-category='Auth'
                     data-track-name='ElectronRetrySignIn'
                   >
                     Retry sign-in
-                  </button>
+                  </Button>
                   .
                 </p>
               </div>

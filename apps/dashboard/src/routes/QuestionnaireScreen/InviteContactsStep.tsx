@@ -8,6 +8,7 @@ import type { UserContact, UserContactsProvider } from '../../services/clients/u
 import { Checkbox } from '../../components/ui/Checkbox/Checkbox';
 import GoogleLogo from '../../assets/icons/GoogleLogo';
 import MicrosoftLogo from '../../assets/icons/MicrosoftLogo';
+import { Button } from '@/components/ui/Button';
 
 /** The picker renders (and select-all applies to) at most this many rows. */
 const VISIBLE_CONTACTS_LIMIT = 200;
@@ -290,48 +291,54 @@ export const InviteContactsStepPanel = ({
 
       <div className='mt-auto mb-4 md:mb-0 flex items-center gap-5 pt-[18px]'>
         {onBack && (
-          <button
+          <Button
+            className='text-[14px]'
+            variant='link'
+            size='inline'
             type='button'
             onClick={onBack}
-            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors'
             data-track-category='Questionnaire'
             data-track-name='InviteContactsBack'
           >
             Back
-          </button>
+          </Button>
         )}
-        <button
+        <Button
+          variant='default'
+          size='lg'
           type='button'
           onClick={handlePrimaryAction}
           disabled={isSending}
-          className='inline-flex h-[48px] items-center gap-2.5 px-5 bg-[#FF6868] text-white text-[15px] font-semibold rounded-[10px] hover:bg-[#FF5A5A] disabled:opacity-60 disabled:cursor-not-allowed transition-colors'
+          className='font-semibold text-[15px] inline-flex items-center gap-2.5 h-[48px]'
           data-track-category='Questionnaire'
           data-track-name='InviteContactsPrimary'
         >
           {isSending ? (
             <>
               Inviting
-              <Loader2 className='w-4 h-4 animate-spin' />
+              <Loader2 className='size-4 w-4 h-4 animate-spin' />
             </>
           ) : hasSelection ? (
             <>Send {selectedEmails.size === 1 ? 'invite' : `${selectedEmails.size} invites`}</>
           ) : (
             <>
               Next
-              <ArrowRight className='w-4 h-4' />
+              <ArrowRight className='size-4 w-4 h-4' />
             </>
           )}
-        </button>
+        </Button>
         {hasSelection ? (
-          <button
+          <Button
+            className='text-[14px]'
+            variant='link'
+            size='inline'
             type='button'
             onClick={onNext}
-            className='text-[14px] text-[#8E939D] hover:text-[#272B35] transition-colors'
             data-track-category='Questionnaire'
             data-track-name='InviteContactsSkip'
           >
             Skip for now
-          </button>
+          </Button>
         ) : null}
       </div>
     </div>

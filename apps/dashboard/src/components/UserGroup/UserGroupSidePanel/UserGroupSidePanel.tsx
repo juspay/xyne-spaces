@@ -10,6 +10,7 @@ import { UserStatus } from '@xyne/shared';
 import Avatar from '../../ui/Avatar/Avatar';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
+import { Button } from '@/components/ui/Button';
 
 interface UserGroupSidePanelProps {
   groupId?: string;
@@ -80,15 +81,17 @@ export const UserGroupSidePanel = ({
             </p>
           </div>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           onClick={handleClose}
           data-track-category='USER_GROUP_SIDEPANEL'
           data-track-name='CLOSE_SIDEPANEL'
-          className='p-1.5 hover:bg-muted rounded transition-colors shrink-0 ml-2'
+          className='shrink-0 ml-2 size-7'
           aria-label='Close'
         >
-          <X className='w-5 h-5 text-muted-foreground' />
-        </button>
+          <X className='text-muted-foreground size-5' />
+        </Button>
       </div>
 
       {/* Content */}

@@ -618,17 +618,19 @@ const AppsScreen = (): ReactElement => {
                     >
                       <ExternalLink size={14} />
                     </a>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       onClick={() => setIsGuideOpen(false)}
                       aria-label='Close guide'
                       title='Close'
-                      className='rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+                      className='size-6'
                       data-track-category='Apps'
                       data-track-name='CloseAppsGuide'
                     >
                       <X size={16} />
-                    </button>
+                    </Button>
                   </div>
                 </div>
                 <div className='min-h-0 flex-1 overflow-hidden'>

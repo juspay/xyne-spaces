@@ -11,6 +11,7 @@ import { Tooltip } from '../ui/Tooltip/Tooltip';
 import { cn } from '../../utils/classNames';
 import { logger, Event as LoggerEvent } from '../../utils/logger';
 import { stateMachineActor } from '../../machines/stateMachine';
+import { Button } from '@/components/ui/Button';
 
 type ConnectionStateName = ReturnType<typeof useConnectionState>['name'];
 
@@ -102,7 +103,9 @@ export const ZeroConnectionStatus = ({
   return (
     <Tooltip content={tooltip} side='right' delayDuration={0}>
       {status.actionable ? (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={refreshConnection}
           data-ph-capture-attribute-track-id='reconnect_zero_connection'
@@ -111,10 +114,10 @@ export const ZeroConnectionStatus = ({
           data-connection-state={connectionState.name}
           data-track-category='ZERO_CONNECTION'
           data-track-name='REFRESH_CONNECTION_STATUS'
-          className={cn(shell, 'cursor-pointer hover:bg-sidebar-accent')}
+          className={cn(status.tone, className)}
         >
           {icon}
-        </button>
+        </Button>
       ) : (
         <div
           role='status'

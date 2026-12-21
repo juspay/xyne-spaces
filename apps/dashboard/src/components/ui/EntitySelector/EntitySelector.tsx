@@ -6,6 +6,7 @@ import type { EntitySelectorProps, SelectorOption } from './EntitySelector.types
 import { cn } from '../../../utils/classNames';
 import Tooltip from '../Tooltip';
 import { useOverlayFocusHandoff } from '../dropdown-menu';
+import { Button } from '@/components/ui/Button';
 
 /**
  * EntitySelector - A generic, reusable single-select dropdown component
@@ -306,15 +307,17 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
           {selectedOption?.label || placeholder}
         </span>
         {showClearButton && selectedOption ? (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Clear selection'
             onClick={handleClear}
             data-track-category={trackCategory}
             data-track-name={clearTrackName}
-            className='shrink-0 hover:bg-accent rounded p-0.5 transition-colors'
+            className='shrink-0 size-5'
           >
-            <X className='w-3 h-3 text-muted-foreground' />
-          </button>
+            <X className='text-muted-foreground size-3' />
+          </Button>
         ) : showIndicator ? (
           <ChevronRight className='ml-auto w-4 h-4 text-muted-foreground shrink-0' />
         ) : null}
@@ -406,15 +409,17 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
           }}
         />
         {showClearButton && selectedOption ? (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Clear selection'
             onClick={handleClear}
             data-track-category={trackCategory}
             data-track-name={clearTrackName}
-            className='shrink-0 hover:bg-accent rounded p-0.5 transition-colors'
+            className='shrink-0 size-5'
           >
-            <X className='w-3 h-3 text-muted-foreground' />
-          </button>
+            <X className='text-muted-foreground size-3' />
+          </Button>
         ) : showIndicator ? (
           <ChevronRight className='ml-auto w-4 h-4 text-muted-foreground shrink-0' />
         ) : null}
@@ -533,20 +538,22 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
 
           {headerAction && (
             <div className='p-1 border-b border-border'>
-              <button
+              <Button
+                size='sm'
+                variant='ghost'
                 type='button'
                 onClick={() => {
                   headerAction.onClick();
                   handleOpenChange(false);
                   setSearchValue('');
                 }}
-                className='flex w-full items-center gap-2 px-2 py-1.5 text-sm text-[#6276be] font-medium rounded hover:bg-accent'
+                className='justify-start flex w-full items-center gap-2'
                 data-track-category={headerAction.trackCategory}
                 data-track-name={headerAction.trackName}
               >
                 {headerAction.icon}
                 {headerAction.label}
-              </button>
+              </Button>
             </div>
           )}
 

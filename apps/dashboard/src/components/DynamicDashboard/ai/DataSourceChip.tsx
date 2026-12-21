@@ -3,6 +3,7 @@ import { Check, ChevronDown, Database, Search } from 'lucide-react';
 import { Popover } from '../../ui/Popover/Popover';
 import type { DataSourceListItem } from '../../../services/DynamicDashboard/dataSourcesService';
 import { healthDotClass } from '../DatabaseVisualizer/DataSourcePicker';
+import { Button } from '@/components/ui/Button';
 
 interface DataSourceChipProps {
   dataSourceId: string | null;
@@ -50,16 +51,18 @@ export function DataSourceChip({
       sideOffset={6}
       className='p-0'
       trigger={
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           type='button'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name={trackName}
-          className='group inline-flex items-center gap-1 h-6 pl-1.5 pr-1.5 rounded-md bg-muted border border-border hover:bg-accent data-[state=open]:bg-accent transition-colors text-[12px] leading-4 text-foreground'
+          className='text-[12px] group inline-flex items-center gap-1 h-6'
         >
-          <Database size={11} className='shrink-0 text-muted-foreground' />
+          <Database size={11} className='shrink-0 text-muted-foreground size-[11px]' />
           <span className='truncate max-w-[130px]'>{selected?.name ?? 'Pick data source'}</span>
-          <ChevronDown size={11} className='shrink-0 text-muted-foreground' />
-        </button>
+          <ChevronDown size={11} className='shrink-0 text-muted-foreground size-[11px]' />
+        </Button>
       }
     >
       <div className='w-[240px] max-h-[60vh] flex flex-col overflow-hidden'>

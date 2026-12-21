@@ -14,6 +14,7 @@ import 'react-pdf/dist/Page/AnnotationLayer.css';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
 import type { DocumentOperations } from '../../contexts/DocumentOperationsContext';
+import { Button } from '@/components/ui/Button';
 
 // --------------------------------------------------------------------- types
 
@@ -307,16 +308,18 @@ export const CitationPdfViewer: React.FC<CitationPdfViewerProps> = ({
           <div className='flex items-center justify-center'>
             <div className='flex items-center bg-gray-100 dark:bg-gray-700 rounded-lg px-4 py-2 shadow-xs'>
               {/* eslint-disable local-rules/require-tracking-on-click */}
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 onClick={() => goToPage(currentVisiblePage - 1)}
                 data-track-category='FileViewer'
                 data-track-name='PDF_PREV_PAGE'
                 disabled={currentVisiblePage <= 1}
-                className='flex items-center gap-1 px-3 py-1 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white disabled:text-gray-400 dark:disabled:text-gray-600 disabled:cursor-not-allowed transition-colors'
+                className='flex items-center gap-1'
               >
                 <span className='text-lg'>‹</span>
                 <span>Previous</span>
-              </button>
+              </Button>
 
               <div className='w-px h-4 bg-gray-300 dark:bg-gray-600 mx-3' />
 
@@ -347,16 +350,18 @@ export const CitationPdfViewer: React.FC<CitationPdfViewerProps> = ({
 
               <div className='w-px h-4 bg-gray-300 dark:bg-gray-600 mx-3' />
 
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 onClick={() => goToPage(currentVisiblePage + 1)}
                 data-track-category='FileViewer'
                 data-track-name='PDF_NEXT_PAGE'
                 disabled={currentVisiblePage >= numPages}
-                className='flex items-center gap-1 px-3 py-1 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white disabled:text-gray-400 dark:disabled:text-gray-600 disabled:cursor-not-allowed transition-colors'
+                className='flex items-center gap-1'
               >
                 <span>Next</span>
                 <span className='text-lg'>›</span>
-              </button>
+              </Button>
               {/* eslint-enable local-rules/require-tracking-on-click */}
             </div>
           </div>

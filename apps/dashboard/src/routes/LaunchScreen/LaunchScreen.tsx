@@ -1,6 +1,7 @@
 import { ReactElement, useEffect, useState, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { isSandBox, isProd } from '../../config';
+import { Button } from '@/components/ui/Button';
 
 // Derive the deep link protocol for the running flavor based on hostname,
 // matching the DEEP_LINK_PROTOCOL values in the electron config.
@@ -117,16 +118,16 @@ const LaunchScreen = (): ReactElement => {
           {targetPath && (
             <span className='text-slate-600 text-sm'>
               or{' '}
-              <button
+              <Button
+                variant='link'
                 onClick={() => {
                   void navigate(targetPath, { replace: true });
                 }}
-                className='text-blue-600 hover:underline bg-transparent border-none cursor-pointer p-0'
                 data-track-category='NAVIGATION'
                 data-track-name='ContinueInBrowser'
               >
                 continue in browser
-              </button>
+              </Button>
             </span>
           )}
         </div>

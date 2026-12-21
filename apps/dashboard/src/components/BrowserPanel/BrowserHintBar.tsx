@@ -2,6 +2,7 @@ import { ReactElement } from 'react';
 import { X } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useMeasure } from 'react-use';
+import { Button } from '@/components/ui/Button';
 
 interface BrowserHintBarProps {
   isMac: boolean;
@@ -36,27 +37,30 @@ export function BrowserHintBar({
         <div className='flex items-start gap-2 bg-muted border-b border-border px-3 py-1'>
           <p className='min-w-0 flex-1 text-[11px] leading-4 text-muted-foreground'>
             {isMac ? '⌘' : 'Ctrl'}-click to open externally ·{' '}
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={onOpenPreferences}
-              className='underline underline-offset-2 transition-colors hover:text-foreground'
               data-track-category='BROWSER'
               data-track-name='OpenLinkPreferences'
             >
               change default in preferences
-            </button>
+            </Button>
           </p>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Dismiss'
             title='Dismiss'
             onClick={onDismiss}
-            className='mt-px shrink-0 rounded-md p-0.5 text-muted-foreground transition-colors hover:bg-border hover:text-foreground'
+            className='mt-px shrink-0 size-5'
             data-track-category='BROWSER'
             data-track-name='DismissLinkHint'
           >
-            <X size={12} />
-          </button>
+            <X className='size-3' size={12} />
+          </Button>
         </div>
       </div>
     </motion.div>

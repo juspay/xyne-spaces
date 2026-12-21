@@ -23,6 +23,7 @@ import {
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { PhoneDefault } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 
 // Type guard to check if file is a browser File object
 const isBrowserFile = (file: File | UploadedFile): file is File => {
@@ -480,16 +481,18 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
             tabIndex={-1}
           />
           <div className='relative max-w-4xl w-full mx-4'>
-            <button
+            <Button
+              variant='outline'
+              size='iconSm'
               type='button'
               onClick={() => setVideoLightboxUrl(null)}
               data-track-category='MESSAGE_ATTACHMENT'
               data-track-name='CLOSE_VIDEO_LIGHTBOX'
-              className='absolute -top-3 -right-3 z-10 flex items-center justify-center size-7 rounded-full bg-black/70 hover:bg-black text-white transition-colors border border-white/20'
+              className='absolute -top-3 -right-3 z-10 flex items-center justify-center rounded-full bg-black/70 hover:bg-black text-white border border-white/20 size-7'
               aria-label='Close video'
             >
               <X className='size-4' />
-            </button>
+            </Button>
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
             <video
               src={videoLightboxUrl}
@@ -543,7 +546,9 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
 
         {/* Remove button */}
         {!isUploading && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -551,14 +556,14 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='REMOVE_ATTACHMENT'
-            className={`absolute -top-2 -right-2 p-1 bg-background hover:bg-destructive/10 rounded-full transition-colors shadow-md border border-border z-10 ${
+            className={`absolute -top-2 -right-2 size-6 rounded-full z-10 ${
               isMobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
             title='Remove attachment'
             aria-label={`Remove attachment ${getFileName(file)}`}
           >
-            <X className='h-3.5 w-3.5 text-red-600' />
-          </button>
+            <X className='size-3.5' />
+          </Button>
         )}
       </div>
     </>

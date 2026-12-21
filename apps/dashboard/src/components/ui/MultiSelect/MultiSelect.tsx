@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import * as Popover from '@radix-ui/react-popover';
 import { cn } from '../../../utils/classNames';
 import type { MultiSelectProps, MultiSelectOption } from './MultiSelect.types';
+import { Button } from '@/components/ui/Button';
 
 /**
  * MultiSelect - A custom multi-select component with pill display and dropdown
@@ -153,19 +154,18 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
                   >
                     {option.label}
                     {!disabled && (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         onClick={e => handleRemovePill(option.value, e)}
                         data-track-category='ENTITY_PICKER'
                         data-track-name='REMOVE_SELECTED_PILL'
-                        className={cn(
-                          'ml-0.5 rounded-full p-0.5 text-muted-foreground',
-                          'hover:bg-accent hover:text-foreground',
-                          'focus:ring-2 focus:ring-ring',
-                        )}
+                        className='ml-0.5 size-4 rounded-full'
                         aria-label={`Remove ${option.label}`}
                       >
                         <svg
+                          className='size-3'
                           xmlns='http://www.w3.org/2000/svg'
                           width='12'
                           height='12'
@@ -179,7 +179,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
                             clipRule='evenodd'
                           />
                         </svg>
-                      </button>
+                      </Button>
                     )}
                   </span>
                 ))

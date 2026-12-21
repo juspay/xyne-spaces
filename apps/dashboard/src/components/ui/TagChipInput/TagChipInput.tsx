@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { normalizeTagName } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export interface TagChipInputProps {
   value: string[];
@@ -54,16 +55,18 @@ export const TagChipInput: React.FC<TagChipInputProps> = ({
         >
           {tag}
           {!disabled && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => removeTag(index)}
               data-track-category='ENTITY_PICKER'
               data-track-name='REMOVE_TAG_CHIP'
-              className='rounded p-0.5 hover:bg-accent'
+              className='size-5'
               aria-label={`Remove ${tag}`}
             >
-              <X size={12} />
-            </button>
+              <X className='size-3' size={12} />
+            </Button>
           )}
         </span>
       ))}

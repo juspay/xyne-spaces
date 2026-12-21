@@ -308,15 +308,16 @@ export const ResourceAccessModal = ({
               <p className='text-sm text-muted-foreground'>{userName}</p>
             </div>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={onClose}
-            className='p-2 hover:bg-muted rounded-lg transition-colors'
             aria-label='Close'
             data-track-category='RESOURCE_ACCESS'
             data-track-name='CloseResourceAccessModal'
           >
-            <X className='w-5 h-5 text-muted-foreground' />
-          </button>
+            <X className='text-muted-foreground size-5' />
+          </Button>
         </div>
 
         {/* User Info Card */}

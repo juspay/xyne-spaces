@@ -431,8 +431,8 @@ const Settings = ({
       <div className='space-y-2'>
         <Button
           type='button'
-          variant='ghost'
-          className='text-destructive w-full text-left hover:bg-transparent hover:text-destructive rounded-md'
+          variant='destructive'
+          className='justify-start w-full text-left rounded-md'
           onClick={handleLogout}
           trackId='logout'
           data-track-category='Settings'

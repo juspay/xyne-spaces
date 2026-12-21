@@ -67,6 +67,7 @@ import { useGlobalCollections } from './hooks/useGlobalCollections';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
 import { XyneAIStar } from '../../components/icons/xyne-ai';
 import Tooltip from '../../components/ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 const KB_COLUMNS: ReadonlyArray<ColumnDef> = [
   { key: 'size', header: 'Size', width: '120px' },
@@ -1069,50 +1070,56 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
         content={isAtRoot ? 'Ask AI' : `Ask AI about this ${spParentId ? 'folder' : 'collection'}`}
         side='bottom'
       >
-        <button
+        <Button
+          variant='outline'
+          size='iconLg'
           type='button'
           onClick={handleOpenAI}
           aria-label='Ask AI'
           data-track-category='knowledge-base'
           data-track-name='kb-open-ai-chat'
-          className='inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-background text-foreground shadow-xs transition hover:bg-muted'
+          className="[&_svg:not([class*='size-'])]:size-5.5 inline-flex items-center justify-center rounded-full"
         >
           <XyneAIStar size={22} />
-        </button>
+        </Button>
       </Tooltip>
       {isAtRoot ? (
         // Collections are channel-scoped, so creation must go through the
         // CreateCollectionModal (it owns the channel picker + name step).
         // The single-field NameDialog can't capture scope, so we wire
         // root creation through the scoped modal.
-        <button
+        <Button
+          variant='outline'
+          size='lg'
           type='button'
           onClick={() => setIsCreateModalOpen(true)}
-          className='inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-background px-4 text-[13px] font-medium text-foreground shadow-xs transition hover:bg-muted'
+          className='text-[13px] inline-flex items-center gap-1.5 rounded-full'
           data-track-category='knowledge-base'
           data-track-name='new-collection'
         >
-          <Plus className='h-4 w-4' strokeWidth={1.75} />
+          <Plus className='size-4 h-4 w-4' strokeWidth={1.75} />
           New collection
-        </button>
+        </Button>
       ) : canEdit ? (
         <>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
+              <Button
+                variant='outline'
+                size='lg'
                 type='button'
-                className='inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-background px-4 text-[13px] font-medium text-foreground shadow-xs transition hover:bg-muted'
+                className='text-[13px] inline-flex items-center gap-1.5 rounded-full'
                 data-track-category='knowledge-base'
                 data-track-name='open-new-menu'
               >
                 {isUploadingForThisCollection ? (
-                  <Loader2 className='h-4 w-4 animate-spin' strokeWidth={1.75} />
+                  <Loader2 className='size-4 h-4 w-4 animate-spin' strokeWidth={1.75} />
                 ) : (
-                  <Plus className='h-4 w-4' strokeWidth={1.75} />
+                  <Plus className='size-4 h-4 w-4' strokeWidth={1.75} />
                 )}
                 New
-                <ChevronDown className='h-3.5 w-3.5' strokeWidth={1.75} />
-              </button>
+                <ChevronDown className='size-3.5' strokeWidth={1.75} />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end'>
               <DropdownMenuItem
@@ -1171,7 +1178,9 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
 
   const breadcrumbRow = (
     <div className='flex min-w-0 items-center gap-2 px-5 py-2.5'>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         aria-label={
           isAtRoot ? 'Back to Ask AI' : isAtCollectionRoot ? 'Back to collections' : 'Up one level'
@@ -1185,15 +1194,17 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
             goUp();
           }
         }}
-        className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground'
+        className='grid place-items-center size-7'
         title={isAtRoot ? 'Back to Ask AI' : isAtCollectionRoot ? 'Back to collections' : 'Up'}
         data-track-category='knowledge-base'
         data-track-name='navigate-up'
       >
-        <ArrowLeft className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
-      </button>
+        <ArrowLeft className='size-3.5' aria-hidden strokeWidth={1.75} />
+      </Button>
       {!isAtRoot && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label={isAtCollectionRoot ? 'Back to collections' : 'Up one level'}
           onClick={() => {
@@ -1203,13 +1214,13 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
               goUp();
             }
           }}
-          className='grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-secondary hover:text-foreground'
+          className='grid place-items-center size-7'
           title={isAtCollectionRoot ? 'Back to collections' : 'Up'}
           data-track-category='knowledge-base'
           data-track-name='navigate-up'
         >
-          <ArrowLeft className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
-        </button>
+          <ArrowLeft className='size-3.5' aria-hidden strokeWidth={1.75} />
+        </Button>
       )}
 
       {isAtRoot ? (
@@ -1237,16 +1248,18 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
   // discoverable prompt right where you're about to look for it while
   // browsing.
   const askAiPill = (
-    <button
+    <Button
+      variant='secondary'
+      size='sm'
       type='button'
       onClick={handleOpenAI}
       data-track-category='knowledge-base'
       data-track-name='kb-open-ai-chat-pill'
-      className='inline-flex h-8 items-center gap-1.5 rounded-full bg-primary/10 px-3 text-[12.5px] font-medium text-foreground transition hover:bg-primary/15'
+      className="text-[12.5px] [&_svg:not([class*='size-'])]:size-3.5 inline-flex items-center gap-1.5 rounded-full"
     >
       <XyneAIStar size={14} />
       Ask AI
-    </button>
+    </Button>
   );
 
   const mainContent = (
@@ -1334,17 +1347,19 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
                 </DropdownMenuContent>
               </DropdownMenu>
               {typeFilter !== 'ALL' ? (
-                <button
+                <Button
+                  variant='secondary'
+                  size='iconSm'
                   type='button'
                   onClick={() => setTypeFilter('ALL')}
                   aria-label='Clear type filter'
                   title='Clear type filter'
-                  className='grid h-8 w-8 place-items-center rounded-full border border-primary/20 bg-primary/10 text-foreground transition hover:bg-primary/15'
+                  className='grid place-items-center rounded-full'
                   data-track-category='knowledge-base'
                   data-track-name='kb-type-filter-clear'
                 >
-                  <X className='h-3.5 w-3.5' strokeWidth={1.75} />
-                </button>
+                  <X className='size-3.5' strokeWidth={1.75} />
+                </Button>
               ) : null}
             </div>
             <div className='inline-flex items-center gap-1'>
@@ -1398,17 +1413,19 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
                 </DropdownMenuContent>
               </DropdownMenu>
               {statusFilter !== 'ALL' ? (
-                <button
+                <Button
+                  variant='secondary'
+                  size='iconSm'
                   type='button'
                   onClick={() => setStatusFilter('ALL')}
                   aria-label='Clear status filter'
                   title='Clear status filter'
-                  className='grid h-8 w-8 place-items-center rounded-full border border-primary/20 bg-primary/10 text-foreground transition hover:bg-primary/15'
+                  className='grid place-items-center rounded-full'
                   data-track-category='knowledge-base'
                   data-track-name='kb-status-filter-clear'
                 >
-                  <X className='h-3.5 w-3.5' strokeWidth={1.75} />
-                </button>
+                  <X className='size-3.5' strokeWidth={1.75} />
+                </Button>
               ) : null}
             </div>
           </div>

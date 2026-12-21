@@ -43,6 +43,7 @@ import type { PreviewerProps } from '../types';
 import { createPdfFinder, PDF_CURRENT, PDF_MATCHES, type PdfFinder } from './pdf/pdfFind';
 import { openPdf, type PdfSource } from './pdf/pdfjs';
 import { PdfThumbnails } from './pdf/PdfThumbnails';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The pages as cards on the pane, and find's marks as tints: the text layer lies over
@@ -138,15 +139,17 @@ function PasswordPrompt(props: {
             That password isn&apos;t right. Try again.
           </p>
         )}
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           type='submit'
           disabled={!password}
-          className='outline-hidden mt-4 h-8 w-full rounded-lg bg-foreground text-[13px] font-medium text-background transition-opacity hover:opacity-90 focus-visible:opacity-90 disabled:pointer-events-none disabled:opacity-40'
+          className='mt-4 w-full transition-opacity bg-foreground text-[13px] text-background'
           data-track-category='FilePreview'
           data-track-name='PdfPasswordSubmitted'
         >
           Open
-        </button>
+        </Button>
       </form>
     </div>
   );
@@ -446,17 +449,19 @@ export function PdfDocumentView({ source }: { source: PdfSource }): ReactElement
             </PreviewButton>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
                   title='Zoom'
                   aria-label={`Zoom level, ${Math.round(scale * 100)}%`}
-                  className='outline-hidden flex h-7 min-w-[64px] items-center justify-center gap-0.5 rounded-md px-1.5 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground data-[state=open]:bg-foreground/8 data-[state=open]:text-foreground'
+                  className='text-xs flex min-w-[64px] items-center justify-center gap-0.5 h-7'
                   data-track-category='FilePreview'
                   data-track-name='PdfZoomMenuOpened'
                 >
                   {Math.round(scale * 100)}%
                   <ChevronDown className='size-3 opacity-60' />
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end' className='w-40'>
                 {[

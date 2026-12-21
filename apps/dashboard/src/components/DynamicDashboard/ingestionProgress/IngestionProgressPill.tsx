@@ -6,6 +6,7 @@ import {
   ingestionCount,
   type IngestionProgress,
 } from '../../../hooks/useIngestionProgress';
+import { Button } from '@/components/ui/Button';
 
 export interface IngestionProgressPillProps {
   progress: IngestionProgress;
@@ -69,19 +70,21 @@ export const IngestionProgressPill = ({
         <span className='truncate'>{label}</span>
         <span className='ml-auto font-mono tabular-nums shrink-0'>{count}</span>
         {!running && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={e => {
               e.stopPropagation();
               onDismiss();
             }}
-            className='p-0.5 rounded hover:bg-black/5 shrink-0'
+            className='shrink-0 size-5'
             aria-label='Dismiss'
             data-track-category='DYNAMIC_DASHBOARD'
             data-track-name='Dismiss_Ingestion_Progress'
           >
-            <X size={11} />
-          </button>
+            <X className='size-[11px]' size={11} />
+          </Button>
         )}
       </div>
       {running && (

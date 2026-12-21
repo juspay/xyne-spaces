@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ChevronRight, Hash, Loader2 } from 'lucide-react';
 import { apiInstance } from '../../../services/clients/apiClient';
+import { Button } from '@/components/ui/Button';
 
 type VespaDocInspect = {
   docId: string;
@@ -424,15 +425,17 @@ export const VespaDocView: React.FC<{ itemId: string; name: string }> = ({ itemI
         )}
 
         <div className='pt-2'>
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => setRawOpen(value => !value)}
             data-track-category='knowledge-base'
             data-track-name='vespa-doc-raw-fields-toggle'
-            className='inline-flex h-6 items-center rounded-md border border-border bg-background px-2 text-[11px] text-muted-foreground transition hover:text-foreground'
+            className='text-[11px] inline-flex items-center h-6'
           >
             {rawOpen ? 'Hide raw Vespa fields' : 'Show raw Vespa fields'}
-          </button>
+          </Button>
           {rawOpen && (
             <pre className='mt-2 max-h-96 overflow-auto whitespace-pre-wrap wrap-break-word rounded-md border border-border/60 bg-background/70 px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-foreground/85'>
               {stringify(fields)}

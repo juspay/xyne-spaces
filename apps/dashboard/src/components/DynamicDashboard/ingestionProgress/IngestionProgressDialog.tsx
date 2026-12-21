@@ -18,6 +18,7 @@ import {
   type IngestionProgress,
   type FinishedTableEntry,
 } from '../../../hooks/useIngestionProgress';
+import { Button } from '@/components/ui/Button';
 
 const ProgressRail = ({
   done,
@@ -347,17 +348,18 @@ export const IngestionProgressDialog = ({
               const isOpen = expanded.has(g.schema) || !!filterNorm;
               return (
                 <div key={g.schema}>
-                  <button
+                  <Button
+                    variant='ghost'
                     type='button'
                     onClick={() => toggleGroup(g.schema)}
                     data-track-category='DYNAMIC_DASHBOARD'
                     data-track-name='Toggle_Ingestion_Schema_Group'
-                    className='w-full flex items-center gap-2 px-4 h-9 text-[13px] hover:bg-xyne-gray-25 transition-colors'
+                    className='justify-start text-[13px] w-full flex items-center gap-2'
                   >
                     {isOpen ? (
-                      <ChevronDown size={13} className='text-xyne-gray-400 shrink-0' />
+                      <ChevronDown size={13} className='text-xyne-gray-400 shrink-0 size-[13px]' />
                     ) : (
-                      <ChevronRight size={13} className='text-xyne-gray-400 shrink-0' />
+                      <ChevronRight size={13} className='text-xyne-gray-400 shrink-0 size-[13px]' />
                     )}
                     <span className='font-semibold text-xyne-gray-900'>{g.schema}</span>
                     <span className='text-[11px] text-xyne-gray-500'>
@@ -366,7 +368,7 @@ export const IngestionProgressDialog = ({
                     <span className='ml-auto font-mono text-[11px] text-xyne-gray-500 tabular-nums'>
                       {formatMs(g.totalMs)}
                     </span>
-                  </button>
+                  </Button>
                   {isOpen && g.entries.map(e => <ProfiledRow key={e.key} entry={e} grouped />)}
                 </div>
               );
@@ -386,26 +388,30 @@ export const IngestionProgressDialog = ({
             </span>
           )}
           {running ? (
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={onMinimize}
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Minimize_Ingestion_Progress'
-              className='ml-auto inline-flex items-center gap-1.5 px-3 h-8 rounded-lg text-[13px] font-medium text-xyne-gray-600 hover:bg-xyne-gray-100 transition-colors'
+              className='text-[13px] ml-auto inline-flex items-center gap-1.5'
             >
-              <Minus size={14} />
+              <Minus className='size-3.5' size={14} />
               Minimize
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
+              variant='secondary'
+              size='sm'
               type='button'
               onClick={onDismiss}
               data-track-category='DYNAMIC_DASHBOARD'
               data-track-name='Close_Ingestion_Progress'
-              className='ml-auto inline-flex items-center px-3 h-8 rounded-lg text-[13px] font-medium bg-xyne-gray-900 text-white hover:bg-xyne-gray-700 transition-colors'
+              className='text-[13px] ml-auto inline-flex items-center'
             >
               Close
-            </button>
+            </Button>
           )}
         </div>
       </div>

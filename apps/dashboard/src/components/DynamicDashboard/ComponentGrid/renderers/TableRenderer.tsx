@@ -29,6 +29,7 @@ import {
 import type { TableData } from '@xyne/shared';
 import { Popover } from '../../../ui/Popover/Popover';
 import { formatCellValue, humanize, toStr } from './utils';
+import { Button } from '@/components/ui/Button';
 
 interface TableRendererProps {
   data: TableData;
@@ -169,25 +170,27 @@ const TableRenderer = ({ data }: TableRendererProps): ReactElement => {
                         className={`flex items-center gap-1 ${type === 'number' ? 'justify-end' : 'justify-start'}`}
                       >
                         {canSort ? (
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='inline'
                             type='button'
                             onClick={col.getToggleSortingHandler()}
-                            className='inline-flex items-center gap-1 hover:text-foreground transition-colors'
+                            className='inline-flex items-center gap-1'
                             data-track-category='DASHBOARD_TABLE'
                             data-track-name='Toggle_Sort'
                           >
                             <span>{flexRender(col.columnDef.header, header.getContext())}</span>
                             {sorted === 'asc' ? (
-                              <ArrowUp size={12} className='text-foreground' />
+                              <ArrowUp size={12} className='text-foreground size-3' />
                             ) : sorted === 'desc' ? (
-                              <ArrowDown size={12} className='text-foreground' />
+                              <ArrowDown size={12} className='text-foreground size-3' />
                             ) : (
                               <ChevronsUpDown
                                 size={12}
-                                className='opacity-0 group-hover:opacity-50 transition-opacity'
+                                className='opacity-0 group-hover:opacity-50 transition-opacity size-3'
                               />
                             )}
-                          </button>
+                          </Button>
                         ) : (
                           <span>{flexRender(col.columnDef.header, header.getContext())}</span>
                         )}
@@ -298,19 +301,21 @@ const TableRenderer = ({ data }: TableRendererProps): ReactElement => {
         </div>
 
         {hasAnyActive ? (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => {
               table.resetColumnFilters();
               table.resetSorting();
               table.resetGlobalFilter();
             }}
-            className='flex items-center gap-1 hover:text-foreground transition-colors shrink-0'
+            className='flex items-center gap-1 shrink-0'
             data-track-category='DASHBOARD_TABLE'
             data-track-name='Reset_Filters'
           >
-            <RotateCcw size={11} /> Reset
-          </button>
+            <RotateCcw className='size-[11px]' size={11} /> Reset
+          </Button>
         ) : (
           <span className='w-12' />
         )}
@@ -334,17 +339,19 @@ const PagerButton = ({
   name,
   children,
 }: PagerButtonProps): ReactElement => (
-  <button
+  <Button
+    size='inline'
+    className='p-0.5'
+    variant='ghost'
     type='button'
     onClick={onClick}
     disabled={disabled}
     aria-label={label}
-    className='p-0.5 rounded hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed transition-colors'
     data-track-category='DASHBOARD_TABLE'
     data-track-name={name}
   >
     {children}
-  </button>
+  </Button>
 );
 
 interface ColumnFilterButtonProps {
@@ -383,15 +390,17 @@ const ColumnFilterButton = ({ column, active }: ColumnFilterButtonProps): ReactE
             Filter
           </span>
           {active && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => column.setFilterValue(undefined)}
-              className='inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground'
+              className='text-[11px] inline-flex items-center gap-1'
               data-track-category='DASHBOARD_TABLE'
               data-track-name='Clear_Column_Filter'
             >
-              <X size={11} /> Clear
-            </button>
+              <X className='size-[11px]' size={11} /> Clear
+            </Button>
           )}
         </div>
         <FilterEditor column={column} kind={kind} />

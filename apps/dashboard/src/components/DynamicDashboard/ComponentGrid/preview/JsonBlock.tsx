@@ -2,6 +2,7 @@ import { ReactElement, useMemo } from 'react';
 import hljs from 'highlight.js';
 import { Braces, Check, Copy } from 'lucide-react';
 import { useCopyButton } from '../../../../hooks/useCopyButton';
+import { Button } from '@/components/ui/Button';
 
 interface JsonBlockProps {
   value: unknown;
@@ -36,23 +37,25 @@ const JsonBlock = ({ value, title, subtitle }: JsonBlockProps): ReactElement => 
             </span>
           )}
         </div>
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           onClick={() => copy(text)}
-          className='inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-xyne-gray-200 bg-white text-[12px] font-medium text-xyne-gray-600 hover:bg-xyne-gray-50 transition-colors'
+          className='text-[12px] inline-flex items-center gap-1.5 h-7'
           data-track-category='DYNAMIC_DASHBOARD'
           data-track-name='Copy_Component_Plan'
         >
           {copied ? (
             <>
-              <Check size={13} className='text-xyne-green-600' /> Copied
+              <Check size={13} className='text-xyne-green-600 size-[13px]' /> Copied
             </>
           ) : (
             <>
-              <Copy size={13} /> Copy
+              <Copy className='size-[13px]' size={13} /> Copy
             </>
           )}
-        </button>
+        </Button>
       </div>
       <pre
         // eslint-disable-next-line react/no-danger

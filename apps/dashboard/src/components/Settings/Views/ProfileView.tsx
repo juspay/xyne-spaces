@@ -514,8 +514,9 @@ const ProfileView = ({
 
       <div className='space-y-2'>
         <Button
+          variant='destructive'
           type='button'
-          className='text-white! w-full bg-destructive! rounded-3xl h-[44px] active:scale-[0.97] transition-transform duration-200'
+          className='w-full rounded-3xl h-[44px] active:scale-[0.97] transition-transform duration-200'
           onClick={handleLogout}
           trackId='logout'
           data-track-category='PROFILE'

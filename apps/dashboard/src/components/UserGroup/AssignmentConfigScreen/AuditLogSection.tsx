@@ -418,21 +418,20 @@ export const AuditLogSection = ({
             Every change made to this configuration.
           </p>
         </div>
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           onClick={handleRefresh}
           disabled={isLoading}
           aria-label='Fetch the latest changes'
-          className={cn(
-            'mt-0.5 flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground transition-colors',
-            isLoading ? 'cursor-wait opacity-50' : 'hover:bg-muted hover:text-foreground',
-          )}
+          className='text-xs mt-0.5 h-7'
           data-track-category='AuditTrail'
           data-track-name='RefreshAuditLogs'
         >
           <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
           Refresh
-        </button>
+        </Button>
       </div>
 
       {loadError && logs.length === 0 ? (

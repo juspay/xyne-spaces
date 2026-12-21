@@ -376,15 +376,14 @@ export function NotionOrganisePage({
                     style={{ paddingLeft: `${page.depth * 32}px` }}
                   >
                     {isTop && kids.length > 0 ? (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         aria-label={open ? 'Collapse' : 'Expand'}
                         aria-expanded={open}
                         onClick={() => toggleExpand(page.key)}
-                        className={cn(
-                          'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground',
-                          hover('hover:bg-accent'),
-                        )}
+                        className='size-7'
                         data-track-category='NOTION_MIGRATION'
                         data-track-name='ORGANISE_EXPAND'
                       >
@@ -393,7 +392,7 @@ export function NotionOrganisePage({
                         ) : (
                           <ChevronRight className='size-3' />
                         )}
-                      </button>
+                      </Button>
                     ) : (
                       isTop && <span className='inline-block w-7' />
                     )}
@@ -569,25 +568,29 @@ export function NotionOrganisePage({
           className='fixed bottom-[88px] left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-[10px] bg-foreground py-2 pl-4 pr-2 text-[13px] text-background shadow-[0_10px_30px_rgba(0,0,0,0.18)]'
         >
           <span>{toast.text}</span>
-          <button
+          <Button
+            className='font-semibold'
+            variant='ghost'
+            size='sm'
             type='button'
             onClick={undoMove}
-            className='rounded-md px-2 py-1 font-semibold hover:bg-background/15'
             data-track-category='NOTION_MIGRATION'
             data-track-name='ORGANISE_UNDO'
           >
             Undo
-          </button>
-          <button
+          </Button>
+          <Button
+            className='h-[24px] w-[28px]'
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Dismiss'
             onClick={dismissToast}
-            className='rounded-md px-2 py-1.5 hover:bg-background/15'
             data-track-category='NOTION_MIGRATION'
             data-track-name='ORGANISE_DISMISS_TOAST'
           >
             <X className='size-3' />
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -598,7 +601,8 @@ export function NotionOrganisePage({
 // Pages named in a warning: each title jumps to its row; with many, "Show next" steps through them
 // ---------------------------------------------------------------------------------------------
 const NAMED = 3;
-const LINK = 'font-medium underline underline-offset-2 hover:opacity-80';
+// Takes the colour of the warning around it; the Button only places it and underlines it.
+const LINK = 'font-medium text-inherit underline underline-offset-2';
 
 function WarningPages({
   keys,
@@ -621,7 +625,9 @@ function WarningPages({
       {keys.slice(0, NAMED).map((key, i) => (
         <span key={key}>
           {i > 0 && ', '}
-          <button
+          <Button
+            variant='link'
+            size='inline'
             type='button'
             className={LINK}
             onClick={() => onShow(key)}
@@ -630,13 +636,15 @@ function WarningPages({
             data-track-name='ORGANISE_WARNING_SHOW_PAGE'
           >
             {title(key)}
-          </button>
+          </Button>
         </span>
       ))}
       {keys.length > NAMED && (
         <>
           {` +${keys.length - NAMED} more · `}
-          <button
+          <Button
+            variant='link'
+            size='inline'
             type='button'
             className={LINK}
             onClick={showNext}
@@ -644,7 +652,7 @@ function WarningPages({
             data-track-name='ORGANISE_WARNING_SHOW_NEXT'
           >
             Show next ({(next % keys.length) + 1}/{keys.length})
-          </button>
+          </Button>
         </>
       )}
     </>

@@ -66,15 +66,17 @@ export const DashboardVariablesBar = ({
           />
         ))}
         {canEdit && (
-          <button
+          <Button
+            variant='outline'
+            size='inline'
             onClick={() => setCreating(true)}
-            className='inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-dashed border-border text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors'
+            className='px-2 py-1 text-xs inline-flex items-center gap-1'
             data-track-category='DYNAMIC_DASHBOARD'
             data-track-name='Add_Dashboard_Variable'
           >
-            <Plus size={11} />
+            <Plus className='size-[11px]' size={11} />
             Variable
-          </button>
+          </Button>
         )}
       </div>
 
@@ -206,14 +208,16 @@ const VariableChip = ({
           </span>
           <div className='flex items-center gap-0.5'>
             {selected.size > 0 && (
-              <button
+              <Button
+                className='text-[10px]'
+                variant='ghost'
+                size='sm'
                 onClick={clearAll}
-                className='text-[10px] text-muted-foreground hover:text-foreground px-1'
                 data-track-category='DYNAMIC_DASHBOARD'
                 data-track-name='Clear_Variable_Selection'
               >
                 Clear
-              </button>
+              </Button>
             )}
             {canEdit && (
               <>
@@ -265,16 +269,18 @@ const IconAction = ({
   children: React.ReactNode;
   'aria-label': string;
 }): ReactElement => (
-  <button
+  <Button
+    variant='ghost'
+    size='iconSm'
     type='button'
     onClick={onClick}
-    className='p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground'
+    className='size-6'
     data-track-category='DYNAMIC_DASHBOARD'
     data-track-name='Variable_Icon_Action'
     {...rest}
   >
     {children}
-  </button>
+  </Button>
 );
 
 interface VariableEditorProps {

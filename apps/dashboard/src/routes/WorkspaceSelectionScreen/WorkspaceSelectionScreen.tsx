@@ -8,6 +8,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { preserveWebDeviceKey } from '../../utils/logger';
 import type { Workspace } from '../../machines/authMachine';
 import { clearDynamicHeaders } from '../../services/clients/dynamicHeaders';
+import { Button } from '@/components/ui/Button';
 // import { WorkspaceType } from '@xyne/shared';
 
 interface WorkspaceWithMeta extends Workspace {
@@ -400,16 +401,18 @@ export const WorkspaceSelectionScreen = (): ReactElement => {
                 </div>
               </div>
 
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 data-track-category='WORKSPACE_SELECTION'
                 data-track-name='TryDifferentAccount'
                 onClick={handleTryDifferentAccount}
-                className='inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors'
+                className='inline-flex items-center gap-1.5'
               >
-                <LogOut className='h-4 w-4' />
+                <LogOut className='size-4 h-4 w-4' />
                 Try a different account
-              </button>
+              </Button>
             </div>
           </div>
         </div>

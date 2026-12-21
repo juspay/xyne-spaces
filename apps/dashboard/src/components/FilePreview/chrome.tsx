@@ -5,6 +5,7 @@ import { cn } from '../../utils/classNames';
 import type { FindProvider } from './find';
 import type { PreviewSkeleton } from './types';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 /**
  * What the frame lends the previewer inside it: two places on its toolbar, the
@@ -160,21 +161,22 @@ export function PreviewMessage(props: {
       </p>
       <div className='mt-5 flex items-center gap-2'>
         {props.actions.map(action => (
-          <button
+          <Button
             key={action.label}
+            variant={action.primary ? 'secondary' : 'outline'}
+            size='sm'
             type='button'
             onClick={action.onClick}
             className={cn(
-              'outline-hidden flex h-8 items-center rounded-lg px-3.5 text-[13px] font-medium transition-colors',
-              action.primary
-                ? 'bg-foreground text-background hover:opacity-90 focus-visible:opacity-90'
-                : 'border border-border text-foreground hover:bg-muted focus-visible:bg-muted',
+              'text-[13px]',
+              action.primary &&
+                'bg-foreground text-background hover:bg-foreground/90 focus-visible:bg-foreground/90',
             )}
             data-track-category='FilePreview'
             data-track-name={action.trackName}
           >
             {action.label}
-          </button>
+          </Button>
         ))}
       </div>
     </div>
