@@ -186,7 +186,7 @@ import { userAssignmentStateService } from '@/services/userAssignmentStateServic
 import { notificationService } from '@/services/notificationService';
 import { sendAddAndRemoveParticipantsSystemMessage, sendCallSystemMessage, updateCallSystemMessageOnEnd } from '@/zero/utils/systemMessagesUtils';
 import { keepRunApproval } from '@/claw/runApproval';
-import { isAgentUser, isClawAgentApp, mayBeClawAgentApp } from '@/claw/agentSenders';
+import { isAgentUser, isClawAgentAppWithin, mayBeClawAgentApp } from '@/claw/agentSenders';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
@@ -650,6 +650,8 @@ async function resolveMentionParticipantUserIds(
   return [...resolvedUserIds];
 }
 
+const MENTION_AGENT_LOOKUP_TIMEOUT_MS = 1_000;
+
 async function mentionsAnAgent(
   tx: AnyTransaction,
   workspaceId: string,
@@ -661,7 +663,8 @@ async function mentionsAnAgent(
   if (users.some(isAgentUser)) return true;
   for (const user of users.filter(mayBeClawAgentApp)) {
     try {
-      if (await isClawAgentApp({ id: user.id, userType: user.userType, workspaceId })) return true;
+      const sender = { id: user.id, userType: user.userType, workspaceId };
+      if (await isClawAgentAppWithin(sender, MENTION_AGENT_LOOKUP_TIMEOUT_MS)) return true;
     } catch (error) {
       logger.warn('[mentionsAnAgent] Could not check whether a mentioned app is an agent', {
         userId: user.id,
