@@ -18,6 +18,7 @@ import {
   NotificationType, ActivityClassification, TicketStatusV2 } from '@xyne/shared';
 import { activityService } from '@/services/activity/activityService';
 import { config as appConfig } from '@/config/env';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -283,6 +284,15 @@ class NotificationService {
 
     try {
       data = await this.withSdlcTarget(data);
+      // Push and desktop text leave the system: DLP tokens go out as placeholders (DLP spec 11.4).
+      data = {
+        ...data,
+        title: stripDlpTokens(data.title),
+        message: stripDlpTokens(data.message),
+        ...(typeof data.metadata?.newTitle === 'string'
+          ? { metadata: { ...data.metadata, newTitle: stripDlpTokens(data.metadata.newTitle) } }
+          : {}),
+      };
       logger.info(`[NOTIFICATION-SERVICE] createNotification called`, {
         userId,
         notificationType: data.type,

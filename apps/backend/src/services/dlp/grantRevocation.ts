@@ -1,0 +1,86 @@
+// Automatic revocation of reveal grants (DLP spec section 7.7). When a user is removed from a
+// place, every active grant of theirs that depends on that place is revoked: in the same database
+// transaction for a REST removal, and by a side effect right after the commit for a Zero
+// mutation. No event ever creates a grant, and adding the user back does not restore one.
+import type { DbTx } from '@/database/db';
+import { revokeDlpGrantsOfInactiveUsers } from '@/bypassAcl/dlpServices';
+import { db } from '@/database/client';
+import { logger } from '@/utils/logger';
+import { dlpConfigured } from './dlpConfig';
+import { dlpMetrics } from './dlpMetrics';
+
+export type RemovalEvent =
+  | { kind: 'CHANNEL'; workspaceId: string; userId: string; channelId: string }
+  | { kind: 'WORKSPACE'; workspaceId: string; userId: string }
+  | { kind: 'MENTION'; workspaceId: string; userId: string; conversationId: string }
+  | { kind: 'GROUP_DELETED'; workspaceId: string; userGroupId: string }
+  /** A whole thread is deleted with its participants: every share made in it goes. */
+  | { kind: 'CONVERSATION_DELETED'; conversationId: string };
+
+export type RevokeReason = 'MANUAL' | 'REMOVED_FROM_CHANNEL' | 'REMOVED_FROM_WORKSPACE' | 'MENTION_REMOVED' | 'GROUP_DELETED';
+
+/** Which active grants an event revokes, and the reason recorded on them. */
+export function revocationOf(event: RemovalEvent): { reason: RevokeReason; where: Record<string, string> } {
+  switch (event.kind) {
+    case 'CHANNEL':
+      // channelId is filled for CHANNEL and CONVERSATION grants, so both go.
+      return { reason: 'REMOVED_FROM_CHANNEL', where: { userId: event.userId, channelId: event.channelId } };
+    case 'WORKSPACE':
+      return { reason: 'REMOVED_FROM_WORKSPACE', where: { userId: event.userId } };
+    case 'MENTION':
+      return {
+        reason: 'MENTION_REMOVED',
+        where: { userId: event.userId, scopeType: 'CONVERSATION', scopeId: event.conversationId, source: 'MENTION' },
+      };
+    case 'GROUP_DELETED':
+      return { reason: 'GROUP_DELETED', where: { userGroupId: event.userGroupId } };
+    case 'CONVERSATION_DELETED':
+      return { reason: 'MENTION_REMOVED', where: { scopeType: 'CONVERSATION', scopeId: event.conversationId, source: 'MENTION' } };
+  }
+}
+
+/**
+ * Revokes, on the caller's Prisma transaction (or client), the active grants `event` makes
+ * invalid. One UPDATE; returns how many grants it revoked. Zero mutations reach it through
+ * revokeGrantsAfterZeroRemoval below, with the same rules.
+ */
+export async function revokeGrantsOnRemoval(tx: Pick<DbTx, 'piiRevealGrant'>, event: RemovalEvent): Promise<number> {
+  const { reason, where } = revocationOf(event);
+  const { count } = await tx.piiRevealGrant.updateMany({
+    where: { ...('workspaceId' in event && { workspaceId: event.workspaceId }), revokedAt: null, ...where },
+    data: { revokedAt: new Date(), revokedBy: 'system', revokeReason: reason },
+  });
+  if (count > 0) {
+    dlpMetrics.grantsRevoked(reason, count);
+  }
+  return count;
+}
+
+/** The hourly safety net: revokes active grants whose user is no longer active in the workspace. */
+export async function revokeGrantsOfInactiveUsers(workspaceId: string): Promise<number> {
+  const count = await revokeDlpGrantsOfInactiveUsers(workspaceId);
+  if (count > 0) {
+    dlpMetrics.grantsRevoked('REMOVED_FROM_WORKSPACE', count);
+  }
+  return count;
+}
+
+/**
+ * The Zero side of automatic revocation. A Zero mutation that removes a user from a channel, a
+ * mention, a group or the workspace queues a side effect (zero/side-effects), and its handler
+ * calls this after the mutation has committed. So the revoke follows the removal by a moment
+ * instead of sharing its transaction; a reveal in that moment is still refused, because the
+ * reveal rules check the user's membership first and a grant never opens a place the user is no
+ * longer in. The sweeper's hourly pass (revokeGrantsOfInactiveUsers) covers a lost job for users
+ * who left the workspace. Never throws: a failure is logged and the job is not retried here.
+ */
+export async function revokeGrantsAfterZeroRemoval(event: RemovalEvent): Promise<void> {
+  if (!dlpConfigured()) {
+    return;
+  }
+  try {
+    await revokeGrantsOnRemoval(db, event);
+  } catch (error) {
+    logger.error('[dlp] could not revoke reveal grants after a removal', { kind: event.kind, error: error instanceof Error ? error.message : String(error) });
+  }
+}

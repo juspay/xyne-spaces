@@ -1,4 +1,4 @@
-import { exportTextValue, sanitizeExportText } from '@xyne/shared';
+import { exportTextValue, sanitizeExportText, stripDlpTokens } from '@xyne/shared';
 
 type TicketReportCell = string | number | null | { date: string };
 
@@ -16,7 +16,8 @@ function sheetCells({ rows, texts }: TicketReportSheet): (string | number | Date
   for (const { row, column, text } of texts) {
     const value = exportTextValue(text);
     const line = cells[row];
-    if (line && value !== null) line[column] = sanitizeExportText(value);
+    // A hidden value is exported as its placeholder (`[PHONE]`), never as the token string.
+    if (line && value !== null) line[column] = sanitizeExportText(stripDlpTokens(value));
   }
   return cells;
 }

@@ -414,6 +414,12 @@ export class ACLFactory {
       return new ClawUserBindingsACL(ctx, prisma)
     case 'auditLogChange':
       return new BaseQueryACL(ctx, prisma)
+    case 'dlpFieldState':
+      return new BaseQueryACL(ctx, prisma)
+    case 'piiRevealGrant':
+      return new BaseQueryACL(ctx, prisma)
+    case 'piiRevealAudit':
+      return new BaseQueryACL(ctx, prisma)
     case 'activityAlias':
       return new UnscopedACL(ctx, prisma)
     case 'apiKey':

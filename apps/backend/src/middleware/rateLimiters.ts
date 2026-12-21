@@ -1,3 +1,4 @@
+import type { Request } from 'express';
 import rateLimit, { ipKeyGenerator, RateLimitRequestHandler } from 'express-rate-limit';
 
 // General per-IP API rate limiting lives in infra (Cloud Armor), not in the app.
@@ -235,4 +236,39 @@ export const ttsLimiter: RateLimitRequestHandler = rateLimit({
   }),
   standardHeaders: true,
   legacyHeaders: false,
+});
+
+/**
+ * Per-user limiter for DLP reveal (`POST /dlp/reveal`): 30 requests a minute. A reveal shows a
+ * customer's hidden PII value, so a burst is worth stopping and worth recording: `onLimited`
+ * writes one DENIED / rate_limited row to the reveal log per token asked for.
+ */
+export function makeDlpRevealLimiter(onLimited: (req: Request) => Promise<void>): RateLimitRequestHandler {
+  return rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (req, res) => {
+      void onLimited(req)
+        .catch(() => undefined)
+        .finally(() => {
+          res.status(429).json({ error: 'Too many reveal requests. Please wait a minute and try again.', code: 'RATE_LIMITED' });
+        });
+    },
+  });
+}
+
+/**
+ * POST /form-field-values/fingerprints, per user. Each call can run a DLP detection per value and
+ * answers "is this text PII", so it is bounded like the reveal route, with room for typing.
+ */
+export const formFieldFingerprintLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
 });

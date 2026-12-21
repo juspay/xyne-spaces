@@ -6,6 +6,7 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult, FileChunksResult } from './types';
+import { applyDlpToBody, type DlpEgressCounts, type DlpRestore } from '@/services/dlp/egress';
 import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
 import { recordApiComposeError, recordApiComposed } from '@/services/otel/apiMetrics';
 
@@ -39,6 +40,13 @@ export type ComposedTranscript =
 export type ComposeBatchResult = ComposeResult | { unchanged: false; transcript: ComposedTranscript };
 
 /**
+ * For a value built to leave the system (a mail): DLP tokens in its inputs are rewritten before
+ * the template runs, while the text is still plain. Placeholders, unless `restore` is given (a
+ * reply to the customer). The counts of every item are added to `totals`.
+ */
+export type ComposeEgress = { restore?: DlpRestore; totals?: DlpEgressCounts };
+
+/**
  * Builds a value the server stores but cannot build itself, because it holds its parts only
  * encrypted (see COMPOSE_TEMPLATES). The caller passes the parts as it holds them, the
  * unreadable ones as `UnreadableString`, and gets the result back as an `UnreadableString`
@@ -52,7 +60,7 @@ export type ComposeBatchResult = ComposeResult | { unchanged: false; transcript:
  */
 export async function composeSafe<T extends ComposeTemplate>(
   request: ComposeRequest<T> & { container?: undefined },
-  options: { workspaceId: string },
+  options: { workspaceId: string; egress?: ComposeEgress },
 ): Promise<ComposeResult>;
 /** With `container`: the transcript to store (or `unchanged`, never for a transcript). */
 export async function composeSafe<T extends ComposeTemplate>(
@@ -61,7 +69,7 @@ export async function composeSafe<T extends ComposeTemplate>(
 ): Promise<ComposeBatchResult>;
 export async function composeSafe<T extends ComposeTemplate>(
   request: ComposeRequest<T>,
-  options: { workspaceId: string },
+  options: { workspaceId: string; egress?: ComposeEgress },
 ): Promise<ComposeBatchResult> {
   const [result] = await composeBatch([request as ComposeRequest], options);
   return result;
@@ -70,19 +78,25 @@ export async function composeSafe<T extends ComposeTemplate>(
 /** `composeSafe` for many values, in one encryption-service call; one result per request, in order. */
 export async function composeBatch(
   requests: readonly (ComposeRequest & { container?: undefined })[],
-  options: { workspaceId: string },
+  options: { workspaceId: string; egress?: ComposeEgress },
 ): Promise<ComposeResult[]>;
 export async function composeBatch(requests: readonly ComposeRequest[], options: { workspaceId: string }): Promise<ComposeBatchResult[]>;
 export async function composeBatch(
   requests: readonly ComposeRequest[],
-  options: { workspaceId: string },
+  options: { workspaceId: string; egress?: ComposeEgress },
 ): Promise<ComposeBatchResult[]> {
   if (requests.length === 0) return [];
+  const dlp = options.egress && {
+    workspaceId: options.workspaceId,
+    mode: options.egress.restore ? ('restore' as const) : ('placeholder' as const),
+    ...(options.egress.restore && { originChannelId: options.egress.restore.originChannelId }),
+  };
   const items = requests.map(({ template, inputs, current, container }) => ({
     template: template.name,
     inputs: heldInputs(template, inputs as Record<string, unknown>),
     current: current ? openForEncryptionService(current) : null,
     ...(container && { container: { kind: 'transcript' as const, callId: container.callId } }),
+    ...(dlp && { dlp }),
   }));
   const source: MetricSource = config.enc.enableDbEncryption ? 'enc-rust' : 'local';
 
@@ -97,6 +111,17 @@ export async function composeBatch(
     const recordError = activeMutatorName() ? recordComposeError : recordApiComposeError;
     for (const template of new Set(items.map(item => item.template))) recordError({ template, source });
     throw error;
+  }
+
+  const totals = options.egress?.totals;
+  if (totals) {
+    for (const result of results) {
+      const counts = 'dlp' in result ? result.dlp : null;
+      if (!counts) continue;
+      totals.restored += counts.restored;
+      totals.placeholders += counts.placeholders;
+      totals.degraded ||= counts.degraded;
+    }
   }
 
   const byTemplate = new Map<string, boolean[]>();
@@ -267,20 +292,24 @@ async function composeLocally(item: {
   inputs: Record<string, unknown>;
   current: string | null;
   container?: { kind: 'transcript'; callId: string };
+  dlp?: { workspaceId: string; mode: 'placeholder' | 'restore'; originChannelId?: string };
 }): Promise<ComposeItemResult | { unchanged: false; localTranscript: Buffer }> {
   for (const [field, value] of Object.entries(item.inputs)) {
     if (holdsCiphertext(value)) {
       throw new Error(`compose ${item.template}: ${field} is ciphertext and client encryption is off`);
     }
   }
-  const value = await runComposeTemplate(item.template, item.inputs);
+  // The transformer does this for an encrypted workspace; here the inputs are already plain.
+  const egress = item.dlp ? await applyDlpToBody(item.inputs, item.dlp, `compose:${item.template}`) : null;
+  const value = await runComposeTemplate(item.template, egress ? egress.body : item.inputs);
   if (item.container) {
     // Client encryption off (the open-source build): the entries as JSONL, as its transcription
     // agent stores a transcript.
     const { entries } = JSON.parse(value) as { entries: unknown[] };
     return { unchanged: false, localTranscript: Buffer.from(entries.map(entry => JSON.stringify(entry)).join('\n') + (entries.length ? '\n' : ''), 'utf8') };
   }
-  return item.current === value ? { unchanged: true } : { unchanged: false, value };
+  const dlp = egress && { restored: egress.restored, placeholders: egress.placeholders, degraded: egress.degraded };
+  return { ...(item.current === value ? { unchanged: true as const } : { unchanged: false as const, value }), ...(dlp && { dlp }) };
 }
 
 /**

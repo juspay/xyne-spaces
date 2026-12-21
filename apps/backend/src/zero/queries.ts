@@ -23,7 +23,7 @@ import {
   LookupType,
   ShareableEntityType, SummaryTemplateVisibility, UserResponsibility } from '@xyne/shared';
 import { z } from 'zod';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { filterTextHash } from '@/utils/formEntityValueHash';
 import {
   CanvasVisibility,
   ChannelVisibility,
@@ -223,10 +223,10 @@ const applySupportDynamicFieldFilters = (
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', fieldId);
       if (fieldType) {
-        return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, formEntityValueTextHash);
+        return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, filterTextHash);
       }
       if (!values || values.length === 0) return fevQuery;
-      return applyUntypedDynamicFieldFilter(fevQuery, values, formEntityValueTextHash);
+      return applyUntypedDynamicFieldFilter(fevQuery, values, filterTextHash);
     });
   }
   return query;
@@ -604,10 +604,10 @@ const applyKanbanTicketPageConditions = (
           return applyTypedDynamicFieldFilter(
             fevQuery,
             { fieldType: dynamicFieldFilter.fieldType, values: dynamicFieldFilter.values },
-            formEntityValueTextHash,
+            filterTextHash,
           );
         }
-        return applyUntypedDynamicFieldFilter(fevQuery, dynamicFieldFilter.values, formEntityValueTextHash);
+        return applyUntypedDynamicFieldFilter(fevQuery, dynamicFieldFilter.values, filterTextHash);
       });
     }
   }
@@ -634,9 +634,9 @@ const applyKanbanTicketPageConditions = (
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
       if (!groupBy.fieldType) {
-        return applyUntypedDynamicFieldFilter(fevQuery, [formFieldValue], formEntityValueTextHash);
+        return applyUntypedDynamicFieldFilter(fevQuery, [formFieldValue], filterTextHash);
       }
-      return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, formEntityValueTextHash);
+      return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, filterTextHash);
     });
   }
 

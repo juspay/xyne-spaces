@@ -18,7 +18,9 @@ import {
   toTypedFormEntityValue,
 } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { TEXT_HASH_KEEP, textHashForStorage } from '@xyne/transform';
+import { containsDlpToken } from '@xyne/transform/utils/dlpTokens';
+import { storedText } from '@/services/dlp/storedValue';
 import type { DbTx } from '@/database/db';
 
 type Client = Pick<DbTx, 'formEntityValues' | 'formEntityValueItems'>;
@@ -121,7 +123,15 @@ const toRecord = (row: SelectedRow): FormEntityValueRecord => ({
   textHash: row.textHash,
 });
 
-function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string, textHash?: string | null) {
+/**
+ * `textHash` as a write stores it. Text that holds a DLP token is not hashed (TEXT_HASH_KEEP):
+ * the DLP scan that follows stores the fingerprint of the original value. Until then an update
+ * leaves the column as it is and a create sets it to null.
+ */
+const storedTextHash = (hash: string | null, mode: 'create' | 'update'): { textHash?: string | null } =>
+  hash !== TEXT_HASH_KEEP ? { textHash: hash } : mode === 'create' ? { textHash: null } : {};
+
+function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string, textHash: string | null | undefined, mode: 'create' | 'update') {
   if (value instanceof UnreadableString) {
     if (fieldType !== FormFieldType.STRING || textHash === undefined) {
       throw new Error(`Sealed form value for field ${fieldId} needs a STRING field and its textHash`);
@@ -133,7 +143,7 @@ function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string
         ...columns,
         dateValue: null,
         textValue: value,
-        textHash,
+        ...storedTextHash(textHash, mode),
       },
       items: [],
     };
@@ -150,7 +160,8 @@ function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string
           : (value as Prisma.InputJsonValue),
       ...columns,
       dateValue: dateValue === null ? null : new Date(dateValue),
-      textHash: typed.textHashInput === null ? null : formEntityValueTextHash(typed.textHashInput),
+      // Hashed from the text as stored (textHashInput is lowercased, which would hide a token).
+      ...storedTextHash(typed.columns.textValue === null ? null : textHashForStorage(typed.columns.textValue), mode),
     },
     items: typed.items,
   };
@@ -205,7 +216,7 @@ function itemOperations(
 }
 
 const newRowData = (input: NewFormEntityValue, id: string) => {
-  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.textHash);
+  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.textHash, 'create');
   return {
     stored,
     data: {
@@ -329,7 +340,7 @@ export async function upsertFormEntityValue(
     select: { id: true, workspaceId: true },
   });
   if (!existing) return createFormEntityValue(client, input);
-  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.textHash);
+  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.textHash, 'update');
   await runTogether(client, [
     client.formEntityValues.update({
       where: { id: existing.id },
@@ -375,7 +386,7 @@ async function writeFormEntityValues(
   inputs.forEach((input, index) => {
     const existing = existingRows[index];
     if (existing) {
-      const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.textHash);
+      const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.textHash, 'update');
       operations.push(
         client.formEntityValues.update({
           where: { id: existing.id },
@@ -423,7 +434,7 @@ export async function updateFormEntityValue(
   id: string,
   input: { fieldType: FormFieldType; value: unknown; updatedAt?: Date }
 ): Promise<WrittenFormEntityValue> {
-  const stored = storedColumns(input.fieldType, input.value, id);
+  const stored = storedColumns(input.fieldType, input.value, id, undefined, 'update');
   const row = await client.formEntityValues.findUniqueOrThrow({
     where: { id },
     select: { id: true, workspaceId: true },
@@ -437,6 +448,84 @@ export async function updateFormEntityValue(
     ...itemOperations(client, row, stored.items),
   ]);
   return row;
+}
+
+/** The stored text of a row and what the DLP scan needs to know about it; null when there is no such row. */
+export async function readFormEntityValueText(
+  client: Client,
+  id: string,
+): Promise<{
+  id: string;
+  workspaceId: string;
+  entityId: string;
+  entityType: string;
+  fieldId: string;
+  textValue: UnreadableString | null;
+  updatedAt: Date;
+} | null> {
+  return client.formEntityValues.findUnique({
+    where: { id },
+    select: { id: true, workspaceId: true, entityId: true, entityType: true, fieldId: true, textValue: true, updatedAt: true },
+  });
+}
+
+/**
+ * Ids and creation times (never values) of rows that hold text, for the DLP sweeper and
+ * backfill: rows of `entityTypes` created inside (`from`, `to`), in (createdAt, id) order,
+ * starting after `after`.
+ */
+export async function listTextValueRowsByCreatedAt(
+  client: Client,
+  filter: { workspaceId: string; entityTypes: readonly string[]; from: Date; to: Date; after: { id: string; createdAt: Date } | null; take: number },
+): Promise<Array<{ id: string; createdAt: Date }>> {
+  const { workspaceId, entityTypes, from, to, after, take } = filter;
+  return client.formEntityValues.findMany({
+    where: {
+      workspaceId,
+      entityType: { in: [...entityTypes] },
+      textValue: { not: null },
+      ...(after
+        ? { OR: [{ createdAt: { gt: after.createdAt, lt: to } }, { createdAt: after.createdAt, id: { gt: after.id } }] }
+        : { createdAt: { gt: from, lt: to } }),
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take,
+    select: { id: true, createdAt: true },
+  });
+}
+
+/** Ids and update times (never values) of rows that hold text and were updated after `since`, newest first. */
+export async function listTextValueRowsUpdatedSince(
+  client: Client,
+  filter: { workspaceId: string; entityTypes: readonly string[]; since: Date; take: number },
+): Promise<Array<{ id: string; updatedAt: Date }>> {
+  return client.formEntityValues.findMany({
+    where: { workspaceId: filter.workspaceId, entityType: { in: [...filter.entityTypes] }, textValue: { not: null }, updatedAt: { gt: filter.since } },
+    orderBy: { updatedAt: 'desc' },
+    take: filter.take,
+    select: { id: true, updatedAt: true },
+  });
+}
+
+/**
+ * The DLP scan's write-back: the tokenized text and, with it, the fingerprint of the ORIGINAL
+ * value as `textHash` (the DLP service computes it; filters, grouping and dedupe compare
+ * textHash). The hash is never recomputed here from the text: that text holds a token.
+ * `textHash` undefined leaves the column as it is (a token in the text could not be resolved).
+ * `updatedAt` is kept, so the write is not seen as an edit.
+ */
+export async function writeTokenizedText(
+  client: Client,
+  id: string,
+  textValue: string,
+  textHash: string | undefined,
+  updatedAt: Date,
+): Promise<void> {
+  await client.formEntityValues.update({
+    where: { id },
+    data: { textValue, ...(textHash !== undefined && { textHash }), updatedAt },
+    select: { id: true },
+  });
 }
 
 /** Moves rows to another field, form or version without touching their values. */
@@ -550,7 +639,7 @@ export async function countFormEntityValuesByValue(
   client: Client,
   where: Prisma.FormEntityValuesWhereInput,
   groupLimit: number
-): Promise<Array<{ value: string | UnreadableString; count: number }>> {
+): Promise<Array<{ value: string | UnreadableString; count: number; textHash?: string; tokenized?: boolean }>> {
   const [scalarGroups, textGroups, itemGroups] = await Promise.all([
     client.formEntityValues.groupBy({
       by: ['plainValue', 'numberValue', 'boolValue', 'dateValue'],
@@ -589,7 +678,7 @@ export async function countFormEntityValuesByValue(
     }
   }
 
-  const counts: Array<{ value: string | UnreadableString; count: number }> = [];
+  const counts: Array<{ value: string | UnreadableString; count: number; textHash?: string; tokenized?: boolean }> = [];
   for (const group of scalarGroups) {
     const value = readFormEntityValue({ ...group, items: [] });
     if (value !== null && !Array.isArray(value))
@@ -597,7 +686,10 @@ export async function countFormEntityValuesByValue(
   }
   for (const group of textGroups) {
     const value = group.textHash ? textByHash.get(group.textHash) : undefined;
-    if (value !== undefined) counts.push({ value, count: group._count.id });
+    // Text values carry their hash, so a filter can match the option without the text. `tokenized`:
+    // the text holds a DLP token (not visible here when the stored value is storage ciphertext).
+    if (value !== undefined && group.textHash)
+      counts.push({ value, count: group._count.id, textHash: group.textHash, tokenized: containsDlpToken(storedText(value)) });
   }
   for (const group of itemGroups) {
     counts.push({ value: group.item, count: group._count.id });

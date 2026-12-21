@@ -392,6 +392,13 @@ export class App {
     // Backfill producer (backfill + migration) → isolated queues, drained by dedicated backfill worker pods
     await vespaBackfillQueue.initialize();
 
+    // DLP scan queue (producer): every write of a scanned column enqueues a job by ids. The
+    // worker process drains it. Not initialized when DLP is not configured.
+    if (config.dlp.serviceUrl) {
+      const { dlpScanQueue } = await import('@/queues/dlpScanQueue');
+      await dlpScanQueue.initialize();
+    }
+
     const { initWorkflows } = await import('@/workflowsV2/runtime');
     await initWorkflows();
 

@@ -2,6 +2,7 @@ import { sanitizeExportText } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import type { Board, Project } from '@prisma/client';
 import type { DbChannel, DbTicket, DbUser } from '@/database/db';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 export interface TicketExportTicket extends DbTicket {
   board: Board & { project: Project | null };
@@ -94,7 +95,7 @@ function toCell(value: unknown): TicketReportCell {
   if (value instanceof Date) return { date: value.toISOString() };
   if (typeof value === 'number') return value;
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  return sanitizeExportText(String(value));
+  return sanitizeExportText(stripDlpTokens(String(value)));
 }
 
 function sealedCells(rows: unknown[][]): TicketReportSheet['texts'] {

@@ -3,6 +3,7 @@ import { db } from '@/database/client';
 import type { Prisma } from '@prisma/client';
 import { AttachmentEntityType, MessageType } from '@xyne/shared';
 import { deleteMessageSearchRow } from '@/bypassAcl/searchIndexServices';
+import { revokeGrantsOnRemoval } from '@/services/dlp/grantRevocation';
 
 
 /**
@@ -10,7 +11,7 @@ import { deleteMessageSearchRow } from '@/bypassAcl/searchIndexServices';
  * there: the ACL lets a caller delete their own messages and system ones.
  */
 export function deleteConversationMessageTx(messageId: string, actorUserId: string) {
-  return transaction(['Conversation', 'ConversationParticipant', 'Message', 'MessageAttachment', 'Reaction', 'ReactionCount', 'Ticket'], 'deleteConversationMessage: message delete with attachments, reactions and conversation cleanup must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+  return transaction(['Conversation', 'ConversationParticipant', 'Message', 'MessageAttachment', 'PiiRevealGrant', 'Reaction', 'ReactionCount', 'Ticket'], 'deleteConversationMessage: message delete with attachments, reactions and conversation cleanup must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const currentMessage = await tx.message.findUnique({
       where: { messageId },
       select: { messageId: true, isDeleted: true, conversationId: true },
@@ -73,6 +74,8 @@ export function deleteConversationMessageTx(messageId: string, actorUserId: stri
 
     if (!hasTicket && (await threadMatches({ none: {} }))) {
       await tx.conversationParticipant.deleteMany({ where: { conversationId: currentConversation.conversationId } });
+      // DLP: shares of this thread's hidden values go with the thread.
+      await revokeGrantsOnRemoval(tx, { kind: 'CONVERSATION_DELETED', conversationId: currentConversation.conversationId });
       await tx.conversation.deleteMany({ where: { conversationId: currentConversation.conversationId } });
     } else {
       await tx.conversation.update({
@@ -94,6 +97,7 @@ export function deleteConversationMessageTx(messageId: string, actorUserId: stri
     });
     for (const channelCopy of channelCopies) {
       await tx.conversationParticipant.deleteMany({ where: { conversationId: channelCopy.conversationId } });
+      await revokeGrantsOnRemoval(tx, { kind: 'CONVERSATION_DELETED', conversationId: channelCopy.conversationId });
       await tx.message.deleteMany({ where: { conversationId: channelCopy.conversationId } });
       await tx.conversation.deleteMany({ where: { conversationId: channelCopy.conversationId } });
     }

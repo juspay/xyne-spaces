@@ -168,6 +168,24 @@ export class ConfigSyncService {
         logger.info('VESPA resource already exists');
       }
 
+      // Ensure DLP resource exists (gates reveal grants, the reveal log and the scan status)
+      const dlpResource = await prisma.resource.findUnique({
+        where: { name: 'DLP' }
+      });
+
+      if (!dlpResource) {
+        logger.info('Creating DLP resource');
+        await prisma.resource.create({
+          data: {
+            name: 'DLP',
+            description: 'DLP admin: PII reveal grants, reveal log and scan status (/api/dlp/*)'
+          }
+        });
+        logger.info('Successfully created DLP resource');
+      } else {
+        logger.info('DLP resource already exists');
+      }
+
       const releaseManagerResource = await prisma.resource.findUnique({
         where: { name: 'RELEASE-MANAGER' }
       });

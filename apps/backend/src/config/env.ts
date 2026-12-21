@@ -125,6 +125,14 @@ const envSchema = Joi.object({
 
   DESK_TICKET_DEBUG: Joi.boolean().default(false),
   ENABLE_EMAIL_CLASSIFICATION_WORKER: Joi.boolean().default(false),
+  // DLP (PII tokenization). The worker scans saved rows and writes tokens back; the DLP service
+  // (private repo) detects, stores and decrypts values. An empty DLP_SERVICE_URL turns the
+  // feature off: nothing is enqueued and reveal answers 503.
+  ENABLE_DLP_WORKER: Joi.boolean().default(false),
+  DLP_SERVICE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
+  DLP_S2S_KEY: Joi.string().allow('').default(''),
+  // proxyClient.version for role `dlp` at the encryption service (encrypted workspaces).
+  DLP_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).default(1),
   // One switch for the whole feature, read by both processes: the API gates
   // its producer on it, the worker gates its drain loop on it. A separate
   // worker flag only bought states that are a no-op or actively bad (enqueuing
@@ -1135,6 +1143,12 @@ export const config = {
   X_AUTHORIZE_URL: envVars.X_AUTHORIZE_URL as string,
   deskTicketDebug: envVars.DESK_TICKET_DEBUG as boolean,
   enableEmailClassificationWorker: envVars.ENABLE_EMAIL_CLASSIFICATION_WORKER,
+  dlp: {
+    enableWorker: envVars.ENABLE_DLP_WORKER as boolean,
+    serviceUrl: (envVars.DLP_SERVICE_URL as string).replace(/\/+$/, ''),
+    s2sKey: envVars.DLP_S2S_KEY as string,
+    transitKeyVersion: envVars.DLP_TRANSIT_KEY_VERSION as number,
+  },
   // Radar execution engine. Two switches: enqueue on message insert, and run
   // the drain worker. A gated window always goes to the parser and a valid
   // transition is always applied — there is no separate dry-run mode.

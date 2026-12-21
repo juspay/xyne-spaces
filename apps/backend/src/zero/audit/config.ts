@@ -491,6 +491,32 @@ export const AUDIT_TABLE_CONFIG: Record<string, AuditTableConfig> = {
     deleteSummary: { field: 'hasExpertise' },
   },
 
+  // DLP reveal grants: every grant given (grants page or a share from a thread) and every revoke
+  // (by hand or automatic), under the workspace's DLP scope. Written by Prisma only.
+  pii_reveal_grants: {
+    resolveScope: async row => ({ entityType: AuditEntityType.DLP, entityId: rowString(row, 'workspaceId') }),
+    resolveTargetName: async (row, res) => {
+      const userId = rowString(row, 'userId');
+      if (userId) {
+        await res.warmUsers([userId]);
+        return res.userName(userId);
+      }
+      const groupId = rowString(row, 'userGroupId');
+      await res.warmUserGroups([groupId]);
+      return res.userGroupName(groupId);
+    },
+    prewarm: async (beforeRow, afterRow, res) => {
+      await res.warmUsers(
+        [afterRow?.createdBy, afterRow?.revokedBy, beforeRow?.revokedBy].filter(id => id && id !== 'system').map(String),
+      );
+    },
+    fieldFormatters: {
+      createdBy: (value, res) => (value ? res.userName(String(value)) : null),
+      revokedBy: (value, res) => (!value ? null : value === 'system' ? 'system' : res.userName(String(value))),
+    },
+    ignoreFields: ['userId', 'userGroupId', 'workspaceId', 'channelId'],
+  },
+
   // One row per desk: Inbox, Assignment & Routing, Agent and Metrics settings.
   // Deletes aren't recorded — the row only goes away with its desk.
   email_channel_preferences: {
