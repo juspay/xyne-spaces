@@ -104,7 +104,7 @@
     "@xyne/storage": "workspace:*",
     "@xyne/transform": "workspace:*",
     "@xyne/vespa-ts": "1.6.0",
-    "@xyne/workflow-sdk": "4.0.7",
+    "@xyne/workflow-sdk": "4.0.9",
     "@y-sweet/sdk": "0.9.1",
     "archiver": "7.0.1",
     "axios": "1.18.1",
