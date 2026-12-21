@@ -42,8 +42,8 @@ import {
 } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
-import { getWorkspaceIdForUser } from "./spaces-db.js";
-
+import { storedRunPrincipal } from "../acl/identity.js";
+import { currentPrincipal } from "../acl/principal.js";
 
 // Kubernetes object names: DNS-1123 subdomain (claims, templates) and label (namespaces).
 const DNS_LABEL = "[a-z0-9](?:[-a-z0-9]*[a-z0-9])?";
@@ -125,14 +125,19 @@ export interface GitScopeSession {
 }
 
 /**
- * The run's workspace, from the session token's user, looked up the way start-run sets
+ * The run's org, and the workspace recorded when it started: the one start-run set as
  * agentConfig.workspaceId, so the signer and the runtime see the same profiles.
  */
 export async function resolveGitScopeRunScope(session: GitScopeSession): Promise<GitScopeRunScope> {
-  // the user comes from the session token claw-auth issued at run start, never from the request body.
-  // same lookup start-run uses; if Spaces cannot answer, null = built-ins only
-  const workspaceId = await getWorkspaceIdForUser(session.userId, "git-scope").catch(() => null);
-  return { workspaceId, orgId: await resolveGitScopeRunOrgId(session) };
+  return { workspaceId: await runWorkspaceId(session), orgId: await resolveGitScopeRunOrgId(session) };
+}
+
+/** From the run's token, else (an agent the run called) from the run's row; null = built-ins only. */
+async function runWorkspaceId(session: GitScopeSession): Promise<string | null> {
+  const p = currentPrincipal();
+  if (p?.kind === "run" && p.workspaceId) return p.workspaceId;
+  const started = session.sessionId ? await storedRunPrincipal(session.sessionId, { userId: session.userId }) : undefined;
+  return (started?.kind === "run" && started.workspaceId) || null;
 }
 
 /**
