@@ -26,10 +26,10 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
       <div className='flex items-center gap-2'>
         {pageSizeOptions && pageSizeOptions.length > 1 && (
           <Select value={String(pageSize)} onValueChange={val => onPageSizeChange(Number(val))}>
-            <SelectTrigger size='sm' className='h-7 rounded-full pl-2.5 pr-1 gap-2 w-auto min-w-0'>
+            <SelectTrigger className='rounded-full pl-2.5 pr-1 gap-2 w-auto min-w-0' size='sm'>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent position='popper' side='top' align='start' sideOffset={4}>
+            <SelectContent side='top' align='start' sideOffset={4}>
               {pageSizeOptions.map(size => (
                 <SelectItem key={size} value={String(size)}>
                   {size}

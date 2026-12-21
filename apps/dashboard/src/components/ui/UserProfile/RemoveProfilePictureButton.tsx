@@ -56,7 +56,6 @@ export const RemoveProfilePictureButton = ({
       align='end'
       alignOffset={-8}
       sideOffset={8}
-      showArrow
       className='w-64 p-3'
       trigger={
         <Button

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { Button } from '@/components/ui/Button';
@@ -165,9 +165,7 @@ export const FilterMultiSelect: React.FC<FilterMultiSelectProps> = ({
           align='start'
           sideOffset={4}
           className={cn(
-            'z-50 min-w-[180px] max-w-[280px] rounded-md border bg-popover text-popover-foreground shadow-md',
-            'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
-            'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
+            'min-w-[180px] max-w-[280px] text-popover-foreground p-0',
             'data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2',
           )}
           onOpenAutoFocus={e => {

@@ -400,7 +400,7 @@ export const BookmarkItem = ({
               <SelectTrigger id={reminderTimeSelectId} className='w-full'>
                 <SelectValue placeholder='Select time' />
               </SelectTrigger>
-              <SelectContent showScrollButtons={false}>
+              <SelectContent>
                 {REMINDER_TIME_OPTIONS.map(option => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}

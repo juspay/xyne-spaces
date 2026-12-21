@@ -232,7 +232,6 @@ export const RecordingContentTabs = ({
           align='start'
           sideOffset={8}
           collisionPadding={12}
-          showArrow
           onOpenAutoFocus={event => event.preventDefault()}
           // The template menu hands focus back to the tab as it closes, which lands
           // outside this popover; only a click elsewhere, Escape or a button closes it.

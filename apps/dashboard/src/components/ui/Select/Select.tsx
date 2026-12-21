@@ -1,196 +1,148 @@
-import * as React from 'react';
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import * as SelectPrimitive from '@radix-ui/react-select';
-
 import { cn } from '../../../utils/classNames';
+import * as React from 'react';
+import {
+  Select as UiSelect,
+  SelectContent as UiSelectContent,
+  SelectItem,
+  SelectScrollDownButton,
+  SelectScrollUpButton,
+  SelectSeparator,
+  SelectTrigger as UiSelectTrigger,
+  SelectValue,
+} from '@xyne/ui/components/select';
+
 import { useOverlayFocusHandoff } from '../dropdown-menu';
 
-type HandoffHook = ReturnType<typeof useOverlayFocusHandoff>;
-const SelectHandoffContext = React.createContext<HandoffHook | null>(null);
+/**
+ * The dashboard's Select, drawn with `@xyne/ui`'s Select (Base UI). The package carries the look; this
+ * file carries logic only. The call-site API of the Radix version it replaced is unchanged: `value` and
+ * `onValueChange` are plain strings, an empty string shows the placeholder, and the trigger shows the
+ * chosen item's own content. Focus goes to a dialog that an item opens (see `useOverlayFocusHandoff`).
+ */
 
-// eslint-disable-next-line @typescript-eslint/unbound-method -- a callback prop, not a method
-function Select({ onOpenChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+interface ItemEntry {
+  value: string;
+  label: React.ReactNode;
+}
+
+/**
+ * Base UI shows the raw value in a closed trigger unless the root knows each item's label, while
+ * Radix read it from the selected item's text. Collect the label of every `SelectItem` in the
+ * children so call sites don't have to pass `items`. An item wrapped inside another component
+ * can't be seen from here and falls back to its raw value.
+ */
+function collectItems(node: React.ReactNode, out: ItemEntry[] = []): ItemEntry[] {
+  React.Children.forEach(node, child => {
+    if (!React.isValidElement(child)) return;
+    const props = child.props as { value?: unknown; children?: React.ReactNode };
+    if (child.type === SelectItem) {
+      if (typeof props.value === 'string') out.push({ value: props.value, label: props.children });
+      return;
+    }
+    if (props.children !== undefined) collectItems(props.children, out);
+  });
+  return out;
+}
+
+/** Bivariant, as Radix' method signature was: lets a call site narrow `value` to a string union. */
+type Callback<A> = { bivarianceHack(arg: A): void }['bivarianceHack'];
+
+interface SelectProps {
+  children?: React.ReactNode;
+  value?: string;
+  defaultValue?: string;
+  onValueChange?: Callback<string>;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: Callback<boolean>;
+  disabled?: boolean;
+  required?: boolean;
+  name?: string;
+}
+
+const SelectHandoffContext = React.createContext<ReturnType<typeof useOverlayFocusHandoff> | null>(
+  null,
+);
+
+function Select({
+  children,
+  value,
+  defaultValue,
+  onValueChange,
+  open,
+  defaultOpen,
+  onOpenChange,
+  disabled,
+  required,
+  name,
+}: SelectProps) {
+  const items = collectItems(children);
   // Remembers which dialogs were up when the select opened, so SelectContent can leave focus with a
-  // dialog the chosen item opened (see useOverlayFocusHandoff).
+  // dialog the chosen item opened.
   const handoff = useOverlayFocusHandoff();
   const { onOpenChange: noteOpened } = handoff;
   // A select opened by its parent (controlled `open`) never calls onOpenChange(true).
   React.useEffect(() => {
-    if (props.open) noteOpened(true);
-  }, [props.open]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (open) noteOpened(true);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <SelectHandoffContext.Provider value={handoff}>
-      <SelectPrimitive.Root
-        data-slot='select'
-        {...props}
-        onOpenChange={(open: boolean) => {
-          handoff.onOpenChange(open);
-          onOpenChange?.(open);
+      <UiSelect
+        items={items}
+        {...(value !== undefined && { value: value === '' ? null : value })}
+        {...(defaultValue !== undefined && {
+          defaultValue: defaultValue === '' ? null : defaultValue,
+        })}
+        onValueChange={next => onValueChange?.(typeof next === 'string' ? next : '')}
+        {...(open !== undefined && { open })}
+        {...(defaultOpen !== undefined && { defaultOpen })}
+        onOpenChange={(next: boolean) => {
+          handoff.onOpenChange(next);
+          onOpenChange?.(next);
         }}
-      />
+        {...(disabled !== undefined && { disabled })}
+        {...(required !== undefined && { required })}
+        {...(name !== undefined && { name })}
+      >
+        {children}
+      </UiSelect>
     </SelectHandoffContext.Provider>
   );
 }
 
-function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.Value>) {
-  return <SelectPrimitive.Value data-slot='select-value' {...props} />;
+type TriggerProps = Omit<React.ComponentProps<typeof UiSelectTrigger>, 'size'> & {
+  /** `lg` (36px) is the dashboard's usual trigger, so it is the default here. */
+  size?: React.ComponentProps<typeof UiSelectTrigger>['size'];
+};
+
+function SelectTrigger({ size = 'lg', ...props }: TriggerProps) {
+  return <UiSelectTrigger size={size} {...props} />;
 }
 
-function SelectTrigger({
-  className,
-  size = 'default',
-  children,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
-  size?: 'sm' | 'default';
-}) {
-  return (
-    <SelectPrimitive.Trigger
-      data-slot='select-trigger'
-      data-size={size}
-      className={cn(
-        'flex w-fit items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm whitespace-nowrap transition-[color,box-shadow] outline-hidden',
-        'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        'data-placeholder:text-muted-foreground',
-        size === 'sm' ? 'h-8' : 'h-9',
-        '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 [&_svg:not([class*="text-"])]:text-muted-foreground',
-        className,
-      )}
-      {...props}
-    >
-      {children}
-      <SelectPrimitive.Icon asChild>
-        <ChevronDownIcon className='size-4 opacity-50' />
-      </SelectPrimitive.Icon>
-    </SelectPrimitive.Trigger>
-  );
-}
+type ContentProps = React.ComponentProps<typeof UiSelectContent>;
 
-function SelectContent({
-  className,
-  children,
-  position = 'popper',
-  showScrollButtons = true,
-  header,
-  onCloseAutoFocus,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content> & {
-  showScrollButtons?: boolean;
-  /**
-   * Optional content rendered above the scrolling viewport — use this for a
-   * search input or other persistent UI that should not scroll with the items.
-   */
-  header?: React.ReactNode;
-}) {
+function SelectContent({ finalFocus, className, ...props }: ContentProps) {
   const handoff = React.useContext(SelectHandoffContext);
   return (
-    <SelectPrimitive.Portal>
-      <SelectPrimitive.Content
-        data-slot='select-content'
-        onCloseAutoFocus={(event: Event) => {
-          onCloseAutoFocus?.(event);
-          handoff?.onCloseAutoFocus(event);
-        }}
-        className={cn(
-          'relative z-70 flex max-h-[300px] min-w-32 flex-col overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md',
-          'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
-          'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
-          'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-          position === 'popper' &&
-            'data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1',
-          className,
-        )}
-        position={position}
-        {...props}
-      >
-        {header}
-        {showScrollButtons && <SelectScrollUpButton />}
-        <SelectPrimitive.Viewport
-          className={cn(
-            'flex-1 overflow-y-auto p-1',
-            position === 'popper' &&
-              'h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) scroll-my-1',
-          )}
-        >
-          {children}
-        </SelectPrimitive.Viewport>
-        {showScrollButtons && <SelectScrollDownButton />}
-      </SelectPrimitive.Content>
-    </SelectPrimitive.Portal>
-  );
-}
-
-function SelectItem({
-  className,
-  children,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Item>) {
-  return (
-    <SelectPrimitive.Item
-      data-slot='select-item'
-      className={cn(
-        'relative flex w-full cursor-default select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-8 text-sm outline-hidden focus-visible:outline-hidden',
-        'focus:bg-accent focus:text-accent-foreground',
-        'data-disabled:pointer-events-none data-disabled:opacity-50',
-        '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 [&_svg:not([class*="text-"])]:text-muted-foreground',
-        className,
-      )}
-      {...props}
-    >
-      <span
-        data-slot='select-item-indicator'
-        className='absolute right-2 flex size-3.5 items-center justify-center'
-      >
-        <SelectPrimitive.ItemIndicator>
-          <CheckIcon className='size-4' />
-        </SelectPrimitive.ItemIndicator>
-      </span>
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-    </SelectPrimitive.Item>
-  );
-}
-
-function SelectSeparator({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Separator>) {
-  return (
-    <SelectPrimitive.Separator
-      data-slot='select-separator'
-      className={cn('pointer-events-none -mx-1 my-1 h-px bg-border', className)}
+    <UiSelectContent
+      finalFocus={closeType => {
+        const chosen = typeof finalFocus === 'function' ? finalFocus(closeType) : finalFocus;
+        if (chosen === false) return false;
+        const event = new Event('select.closeAutoFocus', { cancelable: true });
+        handoff?.onCloseAutoFocus(event);
+        if (event.defaultPrevented) return false;
+        if (chosen !== null && typeof chosen === 'object' && 'current' in chosen)
+          return chosen.current;
+        return chosen ?? true;
+      }}
+      // Fixed, not absolute: see SelectParts.
+      positionMethod='fixed'
+      // A Radix modal underneath sets pointer-events: none on the body, which a portalled list inherits.
+      className={state =>
+        cn('pointer-events-auto', typeof className === 'function' ? className(state) : className)
+      }
       {...props}
     />
-  );
-}
-
-function SelectScrollUpButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollUpButton>) {
-  return (
-    <SelectPrimitive.ScrollUpButton
-      data-slot='select-scroll-up-button'
-      className={cn('flex cursor-default items-center justify-center py-1', className)}
-      {...props}
-    >
-      <ChevronUpIcon className='size-4' />
-    </SelectPrimitive.ScrollUpButton>
-  );
-}
-
-function SelectScrollDownButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollDownButton>) {
-  return (
-    <SelectPrimitive.ScrollDownButton
-      data-slot='select-scroll-down-button'
-      className={cn('flex cursor-default items-center justify-center py-1', className)}
-      {...props}
-    >
-      <ChevronDownIcon className='size-4' />
-    </SelectPrimitive.ScrollDownButton>
   );
 }
 

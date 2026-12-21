@@ -113,7 +113,6 @@ export const SummaryTemplateTourStep = ({
       align={align}
       sideOffset={10}
       collisionPadding={12}
-      showArrow
       onOpenAutoFocus={event => event.preventDefault()}
       onInteractOutside={event => event.preventDefault()}
       className='w-80 rounded-xl border-border p-4 shadow-lg'
