@@ -23,8 +23,6 @@ import {
   PanelTop,
   MessageSquareMore,
   Shield,
-  Eye,
-  EyeOff,
   ChevronDown,
   Check,
 } from 'lucide-react';
@@ -1153,9 +1151,6 @@ const PasswordSection: FC = () => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1197,77 +1192,52 @@ const PasswordSection: FC = () => {
 
       <div className='space-y-4'>
         <div className='space-y-3'>
-          <div className='relative'>
-            <input
-              type={showCurrent ? 'text' : 'password'}
-              placeholder='Current password'
-              value={currentPassword}
-              onChange={e => setCurrentPassword(e.target.value)}
-              className='w-full px-3 py-2 pr-10 text-sm border border-border rounded-lg bg-background text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
-              data-track-category='PREFERENCES'
-              data-track-name='CurrentPasswordInput'
-            />
-            <Button
-              variant='ghost'
-              size='inline'
-              type='button'
-              aria-label={showCurrent ? 'Hide current password' : 'Show current password'}
-              onClick={() => setShowCurrent(!showCurrent)}
-              className='absolute right-3 top-1/2'
-              data-track-category='PREFERENCES'
-              data-track-name='ToggleShowCurrentPassword'
-            >
-              {showCurrent ? <EyeOff className='size-4' /> : <Eye className='size-4' />}
-            </Button>
-          </div>
+          <Input
+            size='xl'
+            type='password'
+            placeholder='Current password'
+            value={currentPassword}
+            onChange={e => setCurrentPassword(e.target.value)}
+            data-track-category='PREFERENCES'
+            data-track-name='CurrentPasswordInput'
+            revealButtonProps={revealed => ({
+              'data-track-category': 'PREFERENCES',
+              'data-track-name': 'ToggleShowCurrentPassword',
+              'data-track-label': revealed ? 'Hide current password' : 'Show current password',
+            })}
+          />
 
-          <div className='relative'>
-            <input
-              type={showNew ? 'text' : 'password'}
-              placeholder='New password (min 8 characters)'
-              value={newPassword}
-              onChange={e => setNewPassword(e.target.value)}
-              className='w-full px-3 py-2 pr-10 text-sm border border-border rounded-lg bg-background text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
-              data-track-category='PREFERENCES'
-              data-track-name='NewPasswordInput'
-            />
-            <Button
-              variant='ghost'
-              size='inline'
-              type='button'
-              aria-label={showNew ? 'Hide new password' : 'Show new password'}
-              onClick={() => setShowNew(!showNew)}
-              className='absolute right-3 top-1/2'
-              data-track-category='PREFERENCES'
-              data-track-name='ToggleShowNewPassword'
-            >
-              {showNew ? <EyeOff className='size-4' /> : <Eye className='size-4' />}
-            </Button>
-          </div>
+          <Input
+            size='xl'
+            type='password'
+            placeholder='New password (min 8 characters)'
+            value={newPassword}
+            onChange={e => setNewPassword(e.target.value)}
+            data-track-category='PREFERENCES'
+            data-track-name='NewPasswordInput'
+            revealButtonProps={revealed => ({
+              'data-track-category': 'PREFERENCES',
+              'data-track-name': 'ToggleShowNewPassword',
+              'data-track-label': revealed ? 'Hide new password' : 'Show new password',
+            })}
+          />
 
-          <div className='relative'>
-            <input
-              type={showConfirm ? 'text' : 'password'}
-              placeholder='Confirm new password'
-              value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)}
-              className='w-full px-3 py-2 pr-10 text-sm border border-border rounded-lg bg-background text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
-              data-track-category='PREFERENCES'
-              data-track-name='ConfirmPasswordInput'
-            />
-            <Button
-              variant='ghost'
-              size='inline'
-              type='button'
-              aria-label={showConfirm ? 'Hide password confirmation' : 'Show password confirmation'}
-              onClick={() => setShowConfirm(!showConfirm)}
-              className='absolute right-3 top-1/2'
-              data-track-category='PREFERENCES'
-              data-track-name='ToggleShowConfirmPassword'
-            >
-              {showConfirm ? <EyeOff className='size-4' /> : <Eye className='size-4' />}
-            </Button>
-          </div>
+          <Input
+            size='xl'
+            type='password'
+            placeholder='Confirm new password'
+            value={confirmPassword}
+            onChange={e => setConfirmPassword(e.target.value)}
+            data-track-category='PREFERENCES'
+            data-track-name='ConfirmPasswordInput'
+            revealButtonProps={revealed => ({
+              'data-track-category': 'PREFERENCES',
+              'data-track-name': 'ToggleShowConfirmPassword',
+              'data-track-label': revealed
+                ? 'Hide password confirmation'
+                : 'Show password confirmation',
+            })}
+          />
 
           {error && <p className='text-sm text-destructive'>{error}</p>}
           {success && <p className='text-sm text-green-600 dark:text-green-400'>{success}</p>}

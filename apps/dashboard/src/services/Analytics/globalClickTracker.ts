@@ -122,9 +122,11 @@ class GlobalClickTracker {
     const target = event.target as HTMLElement;
     if (!target) return;
 
-    // Passwords are excluded entirely — not even their length is recorded.
+    // Passwords are excluded entirely — not even their length is recorded. A password the user has revealed
+    // has type="text", so the package Input's `data-password` marker is checked too.
     const isTextInput =
       (target instanceof HTMLInputElement &&
+        !target.hasAttribute('data-password') &&
         ['text', 'search', 'url', 'number', 'email', 'tel'].includes(target.type)) ||
       target instanceof HTMLTextAreaElement;
 

@@ -1,10 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Eye, EyeOff, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { cn } from '../../../../utils/classNames';
 import Input from '../../../ui/Input/Input';
 import Textarea from '../../../ui/Textarea/Textarea';
 import { Button } from '../../../ui/Button/Button';
-import { Toggle } from '../../../ui/Toggle';
 import {
   Select,
   SelectContent,
@@ -168,7 +167,6 @@ export function WebhookStepForm({
   const [authOpen, setAuthOpen] = useState(auth.type !== 'none');
   const [headersOpen, setHeadersOpen] = useState(headerRows.length > 0);
   const [advancedOpen, setAdvancedOpen] = useState(timeoutMs !== undefined);
-  const [showPassword, setShowPassword] = useState(false);
 
   const commitAll = (rows: Array<[string, string]>, nextAuth: AuthState): void => {
     setHeaderRows(rows);
@@ -247,12 +245,7 @@ export function WebhookStepForm({
         }
         icon={<KeyRound className='size-3.5 text-muted-foreground' aria-hidden='true' />}
       >
-        <AuthEditor
-          auth={auth}
-          onChange={commitAuth}
-          showPassword={showPassword}
-          onToggleShowPassword={() => setShowPassword(s => !s)}
-        />
+        <AuthEditor auth={auth} onChange={commitAuth} />
       </Collapsible>
 
       <Collapsible
@@ -439,13 +432,9 @@ function Collapsible({
 function AuthEditor({
   auth,
   onChange,
-  showPassword,
-  onToggleShowPassword,
 }: {
   auth: AuthState;
   onChange: (next: AuthState) => void;
-  showPassword: boolean;
-  onToggleShowPassword: () => void;
 }): React.ReactElement {
   return (
     <div className='flex flex-col gap-3'>
@@ -475,36 +464,18 @@ function AuthEditor({
             />
           </FieldGroup>
           <FieldGroup label='Password'>
-            <div className='flex items-center gap-2'>
-              <div className='flex-1'>
-                <Input
-                  size='lg'
-                  type={showPassword ? 'text' : 'password'}
-                  value={auth.password}
-                  onChange={e => onChange({ ...auth, password: e.target.value })}
-                  autoComplete='off'
-                />
-              </div>
-              <Toggle
-                pressed={showPassword}
-                onClick={onToggleShowPassword}
-                variant='outline'
-                size='icon'
-                label='Show password'
-                track={{
-                  category: 'automation-builder',
-                  name: 'webhook-toggle-password-visibility',
-                  label: showPassword ? 'Hide password' : 'Show password',
-                }}
-                className='shrink-0'
-              >
-                {showPassword ? (
-                  <EyeOff className='size-4' aria-hidden='true' />
-                ) : (
-                  <Eye className='size-4' aria-hidden='true' />
-                )}
-              </Toggle>
-            </div>
+            <Input
+              size='lg'
+              type='password'
+              value={auth.password}
+              onChange={e => onChange({ ...auth, password: e.target.value })}
+              autoComplete='off'
+              revealButtonProps={revealed => ({
+                'data-track-category': 'automation-builder',
+                'data-track-name': 'webhook-toggle-password-visibility',
+                'data-track-label': revealed ? 'Hide password' : 'Show password',
+              })}
+            />
           </FieldGroup>
         </div>
       )}
@@ -513,7 +484,7 @@ function AuthEditor({
         <FieldGroup label='Token' description='Sent as Authorization: Bearer <token>.'>
           <Input
             size='lg'
-            type={showPassword ? 'text' : 'password'}
+            type='password'
             value={auth.token}
             onChange={e => onChange({ ...auth, token: e.target.value })}
             autoComplete='off'
