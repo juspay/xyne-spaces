@@ -9,6 +9,7 @@ import {
   HttpError,
   isSealedText,
   prepareChatTurn,
+  runSignatureHeaders,
   sealTypedKey,
   shareSignature,
   type AgentGrant,
@@ -3558,10 +3559,11 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
  * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
- * plane and `sealedTask` is sent in its place (prepareChatTurn).
+ * plane and `sealedTask` is sent in its place (prepareChatTurn); with `plain`, never.
  */
-async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[]): ReturnType<typeof prepareChatTurn> {
+async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[], plain = false): ReturnType<typeof prepareChatTurn> {
   await devices.ensure({ name: userId });
+  if (plain) return { headers: await runSignatureHeaders(conversationId, agent, message, transitKey, attached) };
   return prepareChatTurn({
     clawApiBase: AUTH_API_URL,
     slug: agent,
@@ -3763,7 +3765,8 @@ export async function sendChatMessage(
   const transitHeader = await transitHeaders();
   // A new chat names its conversation here, so the device can sign the run for it.
   const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
-  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext);
+  // A studio turn is the /design command, which goes plain like every command.
+  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext, requestOptions?.studioMode !== undefined);
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",

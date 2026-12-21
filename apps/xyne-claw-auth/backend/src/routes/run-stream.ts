@@ -46,7 +46,7 @@ import {
   isInternalFollowUpInvocation,
   parseLateFollowUpCallback,
 } from "../lib/follow-up-suggestions.js";
-import { mintChatSessionId, beginChatRun, failChatRun } from "../lib/chat-run-record.js";
+import { mintChatSessionId, beginChatRun, failChatRun, recordSealedTask } from "../lib/chat-run-record.js";
 import { recordUploadedArtifacts } from "../lib/conversation-artifact-signals.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
@@ -75,7 +75,7 @@ import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeade
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
-import { browserRunFromRequest, type BrowserRun } from "../lib/transit.js";
+import { browserRunFromRequest, PLAIN_TASK_REQUIRED, sealedTaskFromBody, type BrowserRun } from "../lib/transit.js";
 import { transitCitationTokens } from "../lib/data-plane.js";
 const log = createLogger("run-stream");
 const SESSION_LOCKED_MESSAGE = "Still finishing your previous answer - try again in a few seconds.";
@@ -560,7 +560,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const {
       userName,
       userEmail,
-      task,
+      task: plainTask,
       agentSlug,
       provider,
       /** Per-run provider/model pin from the Ask AI composer's model picker.
@@ -611,10 +611,20 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       sandboxMode,
     } = req.body as Record<string, unknown> & { sandboxMode?: "local" | "remote" | "container" };
 
-    if (!task || typeof task !== "string") {
+    // The turn's text: `task` as typed, or `sealedTask`, the box the browser sealed it in
+    // (lib/transit.ts). A sealed turn has no text here and no command: every read of the text
+    // below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
+    const turn = sealedTaskFromBody(req.body as Record<string, unknown>, plainTask, "task");
+    if (!turn.ok) {
+      res.status(400).json({ success: false, error: turn.error });
+      return;
+    }
+    const { sealedTask } = turn;
+    if (!sealedTask && (!plainTask || typeof plainTask !== "string")) {
       res.status(400).json({ success: false, error: "task is required" });
       return;
     }
+    const task = sealedTask ? "" : (plainTask as string);
 
     // Declared separately (typed `string`) so the canonicalization below can
     // reassign it: a destructured `unknown` binding would lose its narrowing.
@@ -753,7 +763,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     })();
 
     const compactRequested = parseSlashCommand(task)?.kind === "compact";
-    const effectiveTask = studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
+    const effectiveTask = sealedTask ? "" : studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
       ? `/design ${task.trim()}`
       : applyAiScreenCommand(task).task;
 
@@ -983,7 +993,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         if (latestUser) {
           resolvedParentUserMessageId = latestUser.id;
           log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} not persisted (likely an optimistic id from an errored turn); falling back to latest user message ${latestUser.id} conv=${convId} agent=${slug}`);
-        } else if (task.trim()) {
+        } else if (sealedTask || task.trim()) {
           // Nothing to regenerate here: the failed turn never reached this
           // conversation (Spaces only learns the claw conversation id from a
           // clean `done`). The request still carries the question, so answer
@@ -1588,7 +1598,16 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // unchanged): the run starts with exactly that text, and effectiveTask's additions (a
     // `/design` command, a /compact prompt) go with it as the command and context.
     const requestBrowser = browserRunFromRequest(req);
-    const browser: BrowserRun = requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
+    const browser: BrowserRun = sealedTask
+      ? { ...requestBrowser, signed: { sealedTask } }
+      : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
+    // A sealed turn's run: studio mode's command is named here, and its rows get the marker.
+    const sealedRun = sealedTask
+      ? {
+          ...(studioMode === "design" ? { taskCommand: "/design" } : {}),
+          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId }, marker),
+        }
+      : {};
     const runRequestBody: Record<string, unknown> = {
       // Pre-minted and already persisted as an AgentRun row above. prepareRun
       // honours a caller-supplied sessionId on internal runs, so the row, the
@@ -1767,12 +1786,15 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const contextResolved =
       !(Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) ||
       Boolean(attachedContextPrefix);
+    // A sealed turn never goes to a local harness (it needs the text on the device): it runs on
+    // the server, or fails when only the harness can run it (a local folder's run).
     const harnessEligible =
-      workspaceRun ||
-      ((!isTaskCommandRun || localSandboxRequested) &&
-        contextResolved &&
-        !(Array.isArray(contextFiles) && contextFiles.length > 0) &&
-        (attachmentsClear || harnessAttachments.length > 0));
+      !sealedTask &&
+      (workspaceRun ||
+        ((!isTaskCommandRun || localSandboxRequested) &&
+          contextResolved &&
+          !(Array.isArray(contextFiles) && contextFiles.length > 0) &&
+          (attachmentsClear || harnessAttachments.length > 0)));
     if (CONFIG.localHarnessEnabled && isTaskCommandRun && !localSandboxRequested) {
       log.info(
         `[run-stream] local-harness skipped for conv=${convId}: task command (sandboxMode=${sandboxMode ?? "remote"})`,
@@ -1822,10 +1844,10 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // A conversation attached to a local folder can only run on the desktop
     // harness — the server has no copy of the user's working tree, so falling
     // back to it would silently answer about the wrong thing.
-    if (workspaceRun && localFolderWorkspace && !localTarget) {
+    if (workspaceRun && localFolderWorkspace && (sealedTask || !localTarget)) {
       pendingStreams.delete(streamId);
       streamMeta.delete(streamId);
-      const errContent = localFolderUnavailableMessage(localFolderWorkspace.name);
+      const errContent = sealedTask ? PLAIN_TASK_REQUIRED : localFolderUnavailableMessage(localFolderWorkspace.name);
       try {
         if (assistantMsg) {
           await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });
@@ -1842,6 +1864,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
           content: errContent,
           status: "failed",
           conversationId: convId,
+          ...(sealedTask ? { errorCode: PLAIN_TASK_REQUIRED } : {}),
           ...(assistantMsg ? { id: assistantMsg.id } : {}),
           ...(createdUserMessageId ? { userMessageId: createdUserMessageId } : {}),
           ...(assistantParentId ? { parentId: assistantParentId } : {}),
@@ -1932,6 +1955,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         runRequestBody,
         resolveSpacesAuth,
         browser,
+        sealedRun,
         res,
         upstreamSignal: upstreamAbort.signal,
         ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}),
@@ -1968,7 +1992,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       return;
     }
 
-    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser });
+    const run = await runFor(runRequestBody, { userId, signal: upstreamAbort.signal, resolveSpacesAuth, browser, ...sealedRun });
     const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
       ? { success: true, sessionId: run.sessionId }
       : { success: false, error: run.error };
@@ -2824,6 +2848,8 @@ interface RunViaSseOpts {
   /** The user's own Spaces credentials from this request, for the run's calls to Spaces. */
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
+  /** A sealed turn's command and marker write (run-control.ts RunFor). */
+  sealedRun: Pick<RunFor, "taskCommand" | "onTaskSealed">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-
@@ -2833,7 +2859,7 @@ interface RunViaSseOpts {
 
 
 async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
-  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, res, upstreamSignal, assistantMessageId } = opts;
+  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, sealedRun, res, upstreamSignal, assistantMessageId } = opts;
   const stream = pendingStreams.get(streamId);
   if (!stream) {
     throw new Error(`pendingStream ${streamId} missing before SSE consume started`);
@@ -2853,7 +2879,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     ? (runRequestBody["sessionId"] as string)
     : undefined;
 
-  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser }, {
+  const consumeResult = await consumeRunStream(runRequestBody, { userId, resolveSpacesAuth, browser, ...sealedRun }, {
     ...(upstreamSignal ? { signal: upstreamSignal } : {}),
     artifactContext: {
       conversationId: convId,

@@ -295,7 +295,8 @@ async function executeStream(
     const agentSlug = requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG;
     const transitKey = transitKeyHeader['x-claw-transit-key'];
     const turn = await (
-      agentSlug === CMDK_ANSWER_AGENT
+      // cmd+K searches with its query, and a studio turn is the /design command: both go plain.
+      agentSlug === CMDK_ANSWER_AGENT || requestBody.studioMode
         ? runSignatureHeaders(
             sessionId,
             agentSlug,

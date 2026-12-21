@@ -582,6 +582,11 @@ export const agentRunRepository = {
     return res.count;
   },
 
+  /** Set a run's task: a sealed chat turn's marker, written once the data plane holds the text
+   *  (lib/chat-run-record.ts recordSealedTask). Returns the rows updated. */
+  setTask: async (sessionId: string, task: string): Promise<number> =>
+    (await prisma.agentRun.updateMany({ where: { sessionId }, data: { task } })).count,
+
   /** Hard-delete one run row. Used only when a chat turn pre-created its run and
    *  the dispatch was then DEFERRED — another worker already owned the
    *  conversation and its run carries the answer. `deleteMany` (not `delete`) so
@@ -1273,6 +1278,8 @@ export const agentRunRepository = {
         ...userIdFilter(userIds),
         ...(opts?.agentSlug ? { agentSlug: opts.agentSlug } : {}),
         task: { contains: query, mode: "insensitive" },
+        // A sealed turn's task is its marker: no text here to match.
+        NOT: { task: { startsWith: "⟦ref:" } },
       },
       select: {
         sessionId: true,

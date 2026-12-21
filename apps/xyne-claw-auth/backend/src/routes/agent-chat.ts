@@ -1,7 +1,7 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
-import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
+import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftSpecFromPendingActions } from "../lib/agent-draft-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
@@ -18,6 +18,7 @@ import {
   mintChatSessionId,
   beginChatRun,
   failChatRun,
+  recordSealedTask,
   discardChatRun,
   finalTurnFields,
   normalizeAssistantParts,
@@ -355,9 +356,9 @@ import {
 } from "./lib/branching.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 import { z } from "zod";
-import { browserRunFromRequest, DeviceSignature, TransitKey, type BrowserRun } from "../lib/transit.js";
-import { citationTokensOf, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
-import { encryptionTransferToken, runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
+import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIRED, sealedTaskFromBody, TransitKey, type BrowserRun } from "../lib/transit.js";
+import { citationTokensOf, credentialIntakeKey, DataPlaneError, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
+import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
 
 interface PersistedAttachment {
   id: string;
@@ -1183,7 +1184,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
   try {
     const { slug } = req.params;
     const {
-      message,
+      message: plainMessage,
       conversationId: existingConvId,
       attachmentIds,
       attachedContext,
@@ -1253,10 +1254,20 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       return;
     }
 
-    if (!message || typeof message !== "string" || !message.trim()) {
+    // The turn's text: `message` as typed, or `sealedTask`, the box the browser sealed it in
+    // (lib/transit.ts). A sealed turn has no text here and no command: every read of the text
+    // below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
+    const turn = sealedTaskFromBody(req.body as Record<string, unknown>, plainMessage, "message");
+    if (!turn.ok) {
+      res.status(400).json({ success: false, error: turn.error });
+      return;
+    }
+    const { sealedTask } = turn;
+    if (!sealedTask && (!plainMessage || typeof plainMessage !== "string" || !plainMessage.trim())) {
       res.status(400).json({ success: false, error: "message is required" });
       return;
     }
+    const message = sealedTask ? "" : (plainMessage ?? "");
     if (!userId) {
       res.status(400).json({ success: false, error: "x-user-id header required" });
       return;
@@ -1889,7 +1900,16 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     // names the SHA-256 of `message` as sent: the run starts with exactly that text, and the task
     // below adds only its command (`/design`) or context (a /compact prompt).
     const requestBrowser = browserRunFromRequest(req);
-    const browser: BrowserRun = requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task: message } } : requestBrowser;
+    const browser: BrowserRun = sealedTask
+      ? { ...requestBrowser, signed: { sealedTask } }
+      : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task: message } } : requestBrowser;
+    // A sealed turn's run: studio mode's command is named here, and its rows get the marker.
+    const sealedRun = sealedTask
+      ? {
+          ...(studioMode === "design" ? { taskCommand: "/design" } : {}),
+          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId }, marker),
+        }
+      : {};
     const forwardBody: Record<string, unknown> = {
       // Pre-minted above and already persisted as an AgentRun row. prepareRun
       // honours it because this is an internal run, so the row, the dispatch and
@@ -1898,7 +1918,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       userId,
       userName: user?.name,
       userEmail: user?.email,
-      task: studioMode === "design" ? `/design ${message.trim()}` : aiScreenCommand.task,
+      task: sealedTask ? "" : studioMode === "design" ? `/design ${message.trim()}` : aiScreenCommand.task,
       conversationId,
       orgId: agent.orgId,
       ...(piConversationId !== conversationId ? { piSessionConversationId: piConversationId } : {}),
@@ -1953,7 +1973,9 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const localFolderWorkspace = localFolderItem ? toLocalFolderWorkspace(localFolderItem) : null;
     const workspaceRun = Boolean(localFolderWorkspace) && (!isTaskCommandRun || deviceSandboxMode);
 
-    const harnessBlockedByCommand = isTaskCommandRun && !localSandboxRequested && !workspaceRun;
+    // A sealed turn never goes to a local harness (it needs the text on the device): it runs on
+    // the server, or fails when only the harness can run it (a local folder's run).
+    const harnessBlockedByCommand = Boolean(sealedTask) || (isTaskCommandRun && !localSandboxRequested && !workspaceRun);
     if (harnessBlockedByCommand) {
       log.info(`[agent-chat] local-harness skipped for conv=${conversationId}: task command (sandboxMode=${sandboxMode ?? "remote"})`);
     } else if (localSandboxRequested) {
@@ -2030,7 +2052,9 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
 
     let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
-    if (workspaceRun && localFolderWorkspace && !localTarget) {
+    if (sealedTask && workspaceRun) {
+      runBody = { success: false, error: PLAIN_TASK_REQUIRED };
+    } else if (workspaceRun && localFolderWorkspace && !localTarget) {
       runBody = { success: false, error: localFolderUnavailableMessage(localFolderWorkspace.name) };
     } else if (localTarget && (!localSandboxRequested || localSandbox || workspaceRun)) {
       if (parseSlashCommand(message)?.kind === "compact") {
@@ -2081,13 +2105,14 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       runBody = await runAgentChatViaSse({
         forwardBody,
         browser,
+        sealedRun,
         callbackId,
         slug,
         conversationId,
         assistantMessageId: assistantMsg.id,
       });
     } else {
-      const run = await runFor(forwardBody, { userId, browser });
+      const run = await runFor(forwardBody, { userId, browser, ...sealedRun });
       runBody = run.ok ? { success: true, sessionId: run.sessionId } : { success: false, error: run.error };
     }
 
@@ -2989,6 +3014,47 @@ router.get("/:slug/chat/stream-keys/:runId", async (req: Request<{ slug: string;
     return;
   }
   res.json({ success: true, data: { runId: req.params.runId, streamKeys } });
+});
+
+// GET /agents/:slug/task-intake — what a browser seals a chat turn's text with for this agent:
+// the data plane's intake key, and the org, user and agent a run's scope token names
+// (runScopeOwner), which the box is bound to with the conversation. `plainOnly` when this
+// user's turns to this agent go to a local harness, which needs the text: the browser sends it
+// as typed. 503 when there is no intake key to seal to.
+router.get("/:slug/task-intake", async (req: Request<{ slug: string }>, res: Response) => {
+  try {
+    const userId = getRequesterId(req);
+    if (!userId) {
+      res.status(401).json({ success: false, error: "Authentication required" });
+      return;
+    }
+    const { slug } = req.params;
+    const agent = await agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId);
+    if (!agent?.orgId) {
+      res.status(404).json({ success: false, error: "Agent not found" });
+      return;
+    }
+    if (!CONFIG.clawEncryptionUrl) {
+      res.status(503).json({ success: false, error: "Encryption is not configured" });
+      return;
+    }
+    // The user as start-run resolves them, so the box opens for the run's token.
+    const owner = runScopeOwner({ id: agent.id, orgId: agent.orgId }, await resolveCanonicalUserIdOrSelf(userId));
+    // The chat route's own local-harness resolution, as a turn without a per-turn pin.
+    const rawOrder = (agent.config as Record<string, unknown> | null)?.["providerOrder"];
+    const providerOrder = Array.isArray(rawOrder) ? rawOrder.filter((p): p is string => typeof p === "string") : [];
+    const personalProvider = (await userAgentConfigRepository.findByUserAndAgent(userId, agent.orgId, slug).catch(() => null))?.provider;
+    const harness = await resolveLocalHarnessTarget({ userId, orgId: agent.orgId, providerOrder, personalProvider }).catch(() => undefined);
+    const { keyId, publicKey } = await credentialIntakeKey();
+    res.json({
+      success: true,
+      data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId, ...(harness ? { plainOnly: true } : {}) },
+    });
+  } catch (err) {
+    log.warn(`[agent-chat/task-intake] ${req.params.slug}: ${errMsg(err)}`);
+    const unavailable = err instanceof DataPlaneError && err.status === 503;
+    res.status(unavailable ? 503 : 502).json({ success: false, error: "No intake key to seal a task to" });
+  }
 });
 
 // Anything that isn't a reference id is dropped; a bad device signature is ignored (the data plane decides).
@@ -4250,7 +4316,8 @@ async function sendConversationList(
     if (query) {
       // Matching a title needs every title, so search resolves the whole
       // (filtered) history first — still one meta and one fallback query.
-      const matches = (await resolve(entries)).filter((row) => row.title.toLowerCase().includes(query));
+      // A sealed question's marker has no text here to match.
+      const matches = (await resolve(entries)).filter((row) => !isSealedText(row.title) && row.title.toLowerCase().includes(query));
       page = selectPage(matches, { isPinned: (row) => row.pinned, limit, cursor });
     } else {
       const pinned = await chatConversationMetaRepository.pinnedKeys(userIds).catch((err) => {
@@ -4513,6 +4580,8 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 interface RunAgentChatViaSseOpts {
   forwardBody: Record<string, unknown>;
   browser: BrowserRun;
+  /** A sealed turn's command and marker write (run-control.ts RunFor). */
+  sealedRun: Pick<RunFor, "taskCommand" | "onTaskSealed">;
   callbackId: string;
   slug: string;
   conversationId: string;
@@ -4525,7 +4594,7 @@ interface RunAgentChatViaSseOpts {
 async function runAgentChatViaSse(
   opts: RunAgentChatViaSseOpts,
 ): Promise<{ success: boolean; sessionId?: string; error?: string; deferred?: boolean }> {
-  const { forwardBody, browser, callbackId, slug, conversationId, assistantMessageId } = opts;
+  const { forwardBody, browser, sealedRun, callbackId, slug, conversationId, assistantMessageId } = opts;
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
   const liveUserId = typeof forwardBody["userId"] === "string" ? (forwardBody["userId"] as string) : "";
@@ -4545,7 +4614,7 @@ async function runAgentChatViaSse(
       let capturedSessionId: string | undefined;
       const sid = () => forwardedSessionId || capturedSessionId || "";
       try {
-        const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser }, {
+        const consumeResult = await consumeRunStream(forwardBody, { ...(liveUserId ? { userId: liveUserId } : {}), browser, ...sealedRun }, {
           ...(liveUserId
             ? {
                 artifactContext: {

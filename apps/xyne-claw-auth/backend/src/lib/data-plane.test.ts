@@ -37,7 +37,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -282,6 +282,24 @@ describe("run approvals", () => {
     expect(await approvedRunIn("u1", "chat-2")).toBeUndefined();
   });
 
+  it("a sealed chat turn sends its box in place of any text; its command is only the one claw-auth names", async () => {
+    fakePlane();
+    const sealedTask = { keyId: "intake-1", epk: "e", sealed: "s" };
+    const run = await prepareDataPlaneRun({
+      sessionId: "s5", scopeToken: "t", tokenScope: convScope(), task: "/spec ignored", sealedTask, command: "/design",
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
+    expect(run.taskMeta.command).toBe("/design");
+    calls = [];
+    const plain = await prepareDataPlaneRun({
+      sessionId: "s6", scopeToken: "t", tokenScope: convScope(), task: "/spec ignored", sealedTask,
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
+    expect(plain.taskMeta).not.toHaveProperty("command");
+  });
+
   it("a thread message's run names the message", async () => {
     fakePlane();
     await prepareDataPlaneRun({
@@ -447,5 +465,21 @@ describe("listRunCredential", () => {
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);
     expect(store.has("claw:data-plane-run-lock:sess-2")).toBe(false);
     await expect(listRunCredential("no-run", github)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("sealedTaskRefusal", () => {
+  const refused = (status: number, reason: string) => new DataPlaneError(status, `data plane /v1/runs/start ${status}: ${reason}`, reason);
+
+  it("names the data plane's refusals of a sealed turn", () => {
+    expect(sealedTaskRefusal(refused(409, "intake-key-changed"))).toEqual({ status: 409, error: "intake-key-changed" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-task"))).toEqual({ status: 403, error: "task-seal-refused" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-intake-key"))).toEqual({ status: 403, error: "task-seal-refused" });
+  });
+
+  it("leaves every other refusal to its own answer", () => {
+    expect(sealedTaskRefusal(refused(403, "device-signature-required"))).toBeUndefined();
+    expect(sealedTaskRefusal(refused(503, "intake-not-configured"))).toBeUndefined();
+    expect(sealedTaskRefusal(new Error("data plane /v1/runs/start 409: intake-key-changed"))).toBeUndefined();
   });
 });
