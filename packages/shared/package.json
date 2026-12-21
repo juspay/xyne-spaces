@@ -17,6 +17,11 @@
       "import": "./dist/sdlc.js",
       "default": "./dist/sdlc.js"
     },
+    "./ai/constants": {
+      "types": "./dist/ai/constants.d.ts",
+      "import": "./dist/ai/constants.js",
+      "default": "./dist/ai/constants.js"
+    },
     "./commands": {
       "types": "./dist/commands.d.ts",
       "import": "./dist/commands.js",
