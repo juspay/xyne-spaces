@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { FONTS, ICON_SIZE, TEXT_STYLE } from '@/src/design-system';
 import { DragIcon } from '@/src/features/bottom-navigation/icons';
 import { haptics } from '@/src/utils/haptics';
 import { NAV_ICON_STROKE_WIDTH } from '@/src/features/bottom-navigation/constants';
@@ -168,11 +169,11 @@ export const CustomizeRow = memo(function CustomizeRow({
     <Animated.View style={[styles.container, containerStyle]}>
       <GestureDetector gesture={gesture}>
         <Animated.View style={[styles.surface, surfaceStyle]}>
-          <Icon size={20} color={palette.icon} strokeWidth={NAV_ICON_STROKE_WIDTH} />
+          <Icon size={ICON_SIZE.md} color={palette.icon} strokeWidth={NAV_ICON_STROKE_WIDTH} />
           <Text numberOfLines={1} style={[styles.label, { color: palette.label }]}>
             {entry.label}
           </Text>
-          <DragIcon width={18} height={18} color={palette.handle} />
+          <DragIcon width={ICON_SIZE.md} height={ICON_SIZE.md} color={palette.handle} />
           <Animated.View
             pointerEvents='none'
             style={[styles.separator, { backgroundColor: palette.separator }, separatorStyle]}
@@ -199,8 +200,8 @@ const styles = StyleSheet.create({
   },
   label: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: '500',
+    ...TEXT_STYLE.h4,
+    fontFamily: FONTS.medium,
   },
   separator: {
     position: 'absolute',

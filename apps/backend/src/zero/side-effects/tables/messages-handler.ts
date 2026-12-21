@@ -63,6 +63,7 @@ import { emitMessageReceived } from '@/automations/triggers/message-received.tri
 import { activityTrackingService } from '@/services/activityTrackingService';
 import { Platform,
   serializeLinkPreviewMd,
+  type LinkPreviewData,
   serializeCallPreviewMd,
   type MessagePreviewData,
   type TicketPreviewSnapshot,
@@ -81,7 +82,7 @@ import { syncMessageArtifact } from '@/database/repositories/messageArtifactRepo
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { InstalledAppsRepository } from '@/database/repositories/installedAppsRepository';
 import { extractInternalUrl, parseInternalUrl, extractFirstUrl, extractCallLink } from '@/utils/urlUtils';
-import { linkPreviewService, type ExternalLinkMetadata } from '@/services/linkPreviewService';
+import { linkPreviewService } from '@/services/linkPreviewService';
 import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
 import { extractBotMentions, executeBotForMention, CHAT_ENABLED_BOT_IDS } from '@/services/bots';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
@@ -968,7 +969,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
   private createUrlDerivedBitbucketMetadata(
     parsedUrl: ReturnType<typeof this.parseBitbucketUrl>,
     url: string,
-  ): ExternalLinkMetadata {
+  ): LinkPreviewData {
     if (!parsedUrl) {
       return {
         url,
@@ -1164,16 +1165,8 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
     logger.info('[MessagesSideEffect] Detected external URL:', url);
 
-    const metadata = await linkPreviewService.fetchMetadata(url) as ExternalLinkMetadata;
-
-    const md = serializeLinkPreviewMd({
-      url: metadata.url,
-      title: metadata.title,
-      description: metadata.description,
-      siteName: metadata.siteName,
-      image: metadata.image,
-      favicon: metadata.favicon,
-    });
+    // Composed from the page fetched through the egress gateway: stored sealed as it is.
+    const md = await linkPreviewService.previewMd(url, this.ctx.workspaceId);
     if (!md) return;
 
     await writeMessageLinkPreview(messageId, md);

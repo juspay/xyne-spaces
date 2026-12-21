@@ -229,6 +229,9 @@ export function mapVespaCallResultToCallDisplayData(
     timeAgo,
     isChannelCall: Boolean(isChannelCall),
     channelVisibility,
+    // A search result carries neither; its row shows no notes or recording tag.
+    hasSummary: false,
+    hasRecording: false,
   };
 
   return {

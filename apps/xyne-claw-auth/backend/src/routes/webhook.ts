@@ -86,6 +86,7 @@ import {
   handleRunCompletion,
   classifyRunRecoveryCallback,
   cancelRunRecovery,
+  getRecoveryContextForSession,
   type RecoverySessionContext,
 } from "../queue/run-recovery-worker.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
@@ -106,7 +107,7 @@ import { persistBase64ChatAttachments } from "../services/chatAttachmentService.
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
-import { requireResultToken } from "../middleware/require-auth.js";
+import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
 import {
@@ -618,7 +619,7 @@ import {
   type OutgoingAttachment,
   prepareAgentResultForPosting,
 } from "../surfaces/spaces/attachments.js";
-import { internalServiceHeaders } from "../lib/internal-service-auth.js";
+import { internalServiceHeaders, runCallbackHeaders } from "../lib/internal-service-auth.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { BrowserRun } from "../lib/transit.js";
@@ -2627,7 +2628,7 @@ export async function handleAutomationWebhook(
 
   // Read-only enforcement for automation runs lives in CODE (isReadOnlyJob), so
   // the write EXCEPTION is code-driven too — the CALLER declares it. When the
-  // dispatch asks for it (the error-pipeline runner sets allowWriteInReadOnlyJob
+  // dispatch asks for it (an agent that sets allowWriteInReadOnlyJob
   // so it can fix → build → push → PR), we merge it into the forwarded
   // agentConfig; claw already honors that flag on both gates (tool-palette strip
   // + sbx-git routing). Any caller that doesn't send it stays read-only, and no
@@ -2676,8 +2677,8 @@ export async function handleAutomationWebhook(
   let providerOrder: Awaited<ReturnType<typeof resolveAgentProviderConfigs>>["providerOrder"] = [];
   let providerParent: string | undefined;
   try {
-    // headlessBulk: this handler serves automations, external webhooks, and
-    // the error-pipeline runner — the per-agent automationProvider downgrade
+    // headlessBulk: this handler serves automations and external webhooks —
+    // the per-agent automationProvider downgrade
     // applies here (never to human chat/mention dispatches).
     ({
       providerConfigs,
@@ -2912,6 +2913,8 @@ async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
+  /** The run's user: an internal target (a claw run-result callback) takes the run's token. */
+  runUserId?: string,
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
   // run-agent.step.ts) reads the forwarded `result` field, runs JSON.parse on it
@@ -2981,7 +2984,9 @@ async function forwardResult(
       headers: {
         "Content-Type": "application/json",
         // Our own services get a service assertion; external callback targets never do.
-        ...(forwardToInternal ? internalServiceHeaders("POST", deliveryUrl) : {}),
+        ...(forwardToInternal
+          ? payload.sessionId && runUserId ? runCallbackHeaders({ sessionId: payload.sessionId, userId: runUserId }, deliveryUrl) : internalServiceHeaders("POST", deliveryUrl)
+          : {}),
       },
       body: JSON.stringify({
         sessionId: payload.sessionId,
@@ -3014,8 +3019,8 @@ async function forwardResult(
  * Persist the callback's base64 attachments as chat_attachments rows on an
  * assistant message (GCS upload + row per file) — mirrors what the run-stream
  * (interactive chat) persist does. Without this, files produced by headless
- * runs (automations, the error-pipeline doctor) exist only as Spaces posts
- * and the claw chat / error-pipeline UIs have nothing to show.
+ * runs (automations) exist only as Spaces posts and the claw chat has
+ * nothing to show.
  * Best-effort per file: one bad attachment never blocks the rest.
  */
 async function persistCallbackAttachments(
@@ -3769,7 +3774,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // the user finding it undone hours later. The retry is a fresh dispatch
       // carrying the same resultForwardUrl, so its eventual success forwards on.
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
-      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "");
+      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "", ctx.senderId);
       return;
     }
 
@@ -3997,7 +4002,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         // Files the agent produced must land in chat_attachments too — the
         // run-stream (interactive chat) path persists them, but this branch
         // silently dropped them, so pipeline/automation runs never showed
-        // their reports (e.g. the error-pipeline RCA .html) as attachments.
+        // their reports as attachments.
         .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments) }))
         .then(async ({ msg, created }) => {
           const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created);
@@ -4041,7 +4046,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
-    await forwardResult(ctx.resultForwardUrl, payload, forwardText);
+    await forwardResult(ctx.resultForwardUrl, payload, forwardText, ctx.senderId);
     return;
   }
 
@@ -6086,7 +6091,7 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
 // The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
 router.post("/agent-conversation", requireSpacesService, handleAgentConversationTurn);
 router.post("/agent-conversation/cancel", requireSpacesService, handleAgentConversationCancel);
-router.post("/agent-conversation/:sessionId/progress", requireRuntime, handleAgentConversationProgress);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
@@ -6421,10 +6426,10 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireRuntime, revealProgressBody, async (req: Request, res: Response) => {
+router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request, res: Response) => {
   // Acknowledge immediately — we never block xyne-claw
   res.json({ success: true });
-  await handleRunProgress(req.body);
+  await handleRunProgress({ ...req.body, sessionId: resultRun(res).sid });
 });
 
 /**
@@ -6432,7 +6437,7 @@ router.post("/progress", requireRuntime, revealProgressBody, async (req: Request
  * Also called in-process by run-stream.ts for the same events, never by a request back to
  * claw-auth: the mesh doesn't let claw-auth call itself.
  */
-export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId, conversationId, agentSlug } = body as {
+export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId } = body as {
     sessionId?: string;
     toolLabel?: string;
     toolInvocation?: unknown;
@@ -6440,12 +6445,17 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     sandboxCodePreviewUrl?: string;
     sandboxTermUrl?: string;
     sandboxId?: string;
-    // Conversation identity claw ships on progress callbacks that need ctx
-    // (sandbox-preview announce, label updates), mirroring /result. Lets the
-    // conv-keyed fallback fire when a refired run minted a fresh sessionId.
-    conversationId?: string | null;
-    agentSlug?: string | null;
   };
+  // The run's own conversation and agent (its session, a refired run's recovery context, else
+  // its row), never ones the body names: a run's progress can't attach it to another
+  // conversation. For progress that needs ctx (sandbox-preview announce, label updates).
+  const own = sessionId
+    ? (await getSession(sessionId).catch(() => null))
+      ?? (await getRecoveryContextForSession(sessionId).catch(() => null))
+      ?? (await agentRunRepository.findBySessionId(sessionId).catch(() => null))
+    : null;
+  const conversationId = own?.conversationId ?? null;
+  const agentSlug = own?.agentSlug ?? null;
 
 
   // Keep the mid-run message-queue slot alive: a progress callback proves this

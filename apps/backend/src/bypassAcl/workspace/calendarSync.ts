@@ -41,7 +41,7 @@ export function storeGoogleCalendarEventsAsCalls(
     ['Call'],
     'calendar sync worker has no ambient context; stores the owner\'s Google events as calls in their workspace',
     { userId, workspaceId },
-    () => storeGCalEventsAsCallsForUser(events, userId, userEmail, options),
+    () => storeGCalEventsAsCallsForUser(events, userId, userEmail, workspaceId, options),
   );
 }
 
@@ -62,7 +62,7 @@ export function reconcileAndStoreGoogleCalendarChanges(
     { userId, workspaceId },
     async () => {
       const reconciledEvents = await reconcileXyneCallLinks(events, credentials, userEmail, workspaceId);
-      await storeGCalEventsAsCallsForUser(reconciledEvents, userId, userEmail, { isFullSync: false });
+      await storeGCalEventsAsCallsForUser(reconciledEvents, userId, userEmail, workspaceId, { isFullSync: false });
     },
   );
 }

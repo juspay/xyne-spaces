@@ -411,27 +411,6 @@ export async function getRecoveryRootSessionId(sessionId: string): Promise<strin
   return fallback ? sessionId : null;
 }
 
-/**
- * The session a run is CURRENTLY executing under, given the session it was
- * originally dispatched as. A run that exceeds claw's turn limit doesn't end —
- * it is re-dispatched under a fresh sessionId and the chain is recorded in
- * `sessionHistory`. Callers that poll a dispatched run (the error-pipeline
- * runner) must follow that chain, or they read the ORIGINAL row — finalized
- * empty at the re-dispatch — and report "no response" while the real answer
- * lands on the continuation.
- *
- * Returns null when the session isn't tracked, or the newest session when it
- * is (== the argument itself if there was no re-dispatch), so it's authoritative
- * identity rather than a guess based on timing.
- */
-export async function getLatestSessionForRun(sessionId: string): Promise<string | null> {
-  const rootSessionId = await getRecoveryRootSessionId(sessionId);
-  if (!rootSessionId) return null;
-  const state = await loadState(rootSessionId);
-  if (!state) return null;
-  return state.sessionHistory[state.sessionHistory.length - 1] ?? rootSessionId;
-}
-
 export async function getRecoveryContextForSession(sessionId: string): Promise<RecoverySessionContext | null> {
   const rootSessionId = await getRecoveryRootSessionId(sessionId);
   if (!rootSessionId) return null;

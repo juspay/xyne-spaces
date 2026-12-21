@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 import { exportSPKI, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import { createHash, generateKeyPairSync, randomUUID, sign as signRaw } from "node:crypto";
@@ -92,7 +92,7 @@ function call(headers: Record<string, string>, request: { method?: string; url?:
     headers: { ...headers },
     ...(request.body ? { rawBody: Buffer.from(request.body) } : {}),
   } as unknown as Request;
-  const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() } as unknown as Response;
+  const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn(), locals: {} } as unknown as Response;
   const next: NextFunction = vi.fn();
   return { req, res, next };
 }
@@ -333,5 +333,74 @@ describe("requireAuth: no shared key — a service names no user", () => {
     await requireAuth(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
+  });
+});
+
+describe("requireResultToken", () => {
+  /** A result POST for `sessionId`, with `token` as its run token. */
+  async function result(sessionId: string, token?: string) {
+    const { requireResultToken } = await import("./require-auth.js");
+    const { req, res, next } = call(token ? { "x-session-token": token } : {});
+    (req as unknown as { body: unknown }).body = { sessionId };
+    requireResultToken((r) => r.body?.sessionId)(req, res, next);
+    return { res, next };
+  }
+
+  it("takes the run's own token only, and hands the route its user", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const { resultRun } = await import("./require-auth.js");
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", agentSlug: "a", ttlSeconds: 600 });
+    const own = await result("sess-1", token);
+    expect(own.next).toHaveBeenCalledOnce();
+    expect(resultRun(own.res)).toMatchObject({ sid: "sess-1", uid: "claw-user-9", aslug: "a" });
+    for (const [sessionId, t] of [["sess-1", undefined], ["sess-2", token]] as const) {
+      const { res, next } = await result(sessionId, t);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+    }
+  });
+
+  it("still takes a token that expired within a day: a long or queued run's result isn't lost", async () => {
+    const { mintSessionToken } = await import("../lib/session-tokens.js");
+    const token = mintSessionToken({ sessionId: "sess-1", userId: "claw-user-9", ttlSeconds: 600 });
+    const now = Date.now();
+    const at = vi.spyOn(Date, "now");
+    try {
+      at.mockReturnValue(now + 600_000 + 23 * 3600_000);
+      expect((await result("sess-1", token)).next).toHaveBeenCalledOnce();
+      at.mockReturnValue(now + 600_000 + 25 * 3600_000);
+      expect((await result("sess-1", token)).next).not.toHaveBeenCalled();
+    } finally {
+      at.mockRestore();
+    }
+  });
+});
+
+describe("refreshRunToken: a queued run's token", () => {
+  afterEach(() => vi.useRealTimers());
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const at = (hours: number) => vi.setSystemTime(start + hours * 3600_000);
+
+  it("is re-issued for 6 h with the same claims, but never past 30 h from its first", async () => {
+    const { mintSessionToken, refreshRunToken, verifySessionToken } = await import("../lib/session-tokens.js");
+    vi.useFakeTimers();
+    at(0);
+    const queued = mintSessionToken({ sessionId: "s1", userId: "u1", agentSlug: "a1", ttlSeconds: 6 * 3600 });
+    at(8);
+    expect(refreshRunToken(queued, "s2")).toEqual({ refused: "sid-mismatch" });
+    const first = refreshRunToken(queued, "s1");
+    if (!("token" in first)) throw new Error(first.refused);
+    expect(verifySessionToken(first.token)).toMatchObject({ sid: "s1", uid: "u1", aslug: "a1", exp: start / 1000 + 14 * 3600, oiat: start / 1000 });
+    at(28);
+    const second = refreshRunToken(first.token, "s1");
+    if (!("token" in second)) throw new Error(second.refused);
+    expect(verifySessionToken(second.token)).toMatchObject({ exp: start / 1000 + 30 * 3600, oiat: start / 1000 });
+    at(30);
+    expect(refreshRunToken(second.token, "s1")).toEqual({ refused: "too-old" });
+  });
+
+  it("is not a callback's own short-lived token", async () => {
+    const { mintSessionToken, refreshRunToken } = await import("../lib/session-tokens.js");
+    expect(refreshRunToken(mintSessionToken({ sessionId: "s1", userId: "u1", ttlSeconds: 3600 }), "s1")).toEqual({ refused: "not-a-run-token" });
   });
 });

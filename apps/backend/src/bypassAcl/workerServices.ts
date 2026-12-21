@@ -16,9 +16,6 @@ import {
   InvitationResponse,
   MessageType,
   NotificationType,
-  OrgLLMServiceAccountCredentialStatus,
-  OrgLLMServiceAccountProvider,
-  OrgLLMServiceAccountPurpose,
   OrgRole,
   UserStatus,
   UserType,
@@ -27,7 +24,7 @@ import {
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
-import { findWorkspacesWhere, forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
 import { createEtaBreachSystemMessage, commitStageEtaDecision, dispatchStageEtaNotifications } from '@/bypassAcl/ticketEtaServices';
 import { markTicketsStageOverdue } from '@/bypassAcl/ticketServices';
@@ -43,8 +40,6 @@ import { isPollableSource, POLL_CATCH_UP_OPTIONS, type CatchUpOptions } from '@/
 import { toGooglePlayErrorResponse } from '@/integrations/adapters/social-media/google-play/client';
 import { reconcilePendingResponses } from '@/integrations/adapters/social-media/app-store';
 import { socialMediaService } from '@/integrations/social-media/socialMediaService';
-import { runMigration, resolveOrCreateChannel } from '@/migration/slack/slackConversationService';
-import { updateSheetLastSyncedDate } from '@/migration/slack/googleSheetsService';
 import { notificationService as callNotificationService } from '@/services/notificationService';
 import { notificationService } from '@/notification-service';
 import { nudgeEvaluationEngine } from '@/nudges/engine';
@@ -59,15 +54,16 @@ import { callSideEffectService } from '@/services/callSideEffectService';
 import { conversationService } from '@/services/conversationService';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { isPlainAddress } from '@/services/dlResolver';
-import { decrypt, encrypt } from '@/services/encryptionService';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { handledByOrchestrator, handOffToOrchestrator } from '@/services/indexing/orchestratorHost';
+import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { evaluatePlanningRisk } from '@/services/etaManagement';
 import { getHttpStatus } from '@/services/googleService';
 import { runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
 import { isHumanParticipant, livekitService } from '@/services/liveKitService';
-import { litellmProvisioningClient, LiteLLMProvisioningError } from '@/services/litellmProvisioningClient';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
-import { clawSpacesSyncClient, ClawSpacesSyncError, type ClawSyncOrgPayload, type ClawSyncUserPayload, type ClawSyncWorkspacePayload } from '@/services/clawSpacesSyncClient';
 import { onDeadline, onDraft, onDraftTimeout, onMessage, onRecheck } from '@/services/proactivity/pipeline';
 import { recurringCallService } from '@/services/recurringCallService';
 import { redisService } from '@/services/redisService';
@@ -77,7 +73,6 @@ import { userActivityStatusService } from '@/services/userActivityStatusService'
 import { getTicketBotActorId, getUsersToNotifyForTicket, calculateDaysOverdueMidnight, OPEN_STATUSES, type TicketWithStageInfo } from '@/utils/etaNotificationUtils';
 import { logger } from '@/utils/logger';
 import { fileSchema, samTranscriptSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
-import vespaClient from '@/vespa/client';
 import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
@@ -85,617 +80,621 @@ import { deliverDelayedMessage } from '@/zero/utils/delayedMessageDelivery';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
 import { computeCanvasPermissions, fetchAndMapBySchema, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
 import type { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
-import { maybeNotifyCollectionIngestionComplete } from '@/services/collectionIngestionNotifier';
 import { vespaPostIngestHooks } from '@/workers/vespaPostIngestHooks';
 
 const prisma = DatabaseClient.getInstance();
 
-// ========== aiProvisioningWorker ==========
-
-interface OrgLiteLLMServiceAccountCredentials {
-  source: 'xyne-spaces';
-  litellmTeamId: string;
-  litellmUserId?: string;
-  key?: string;
-  tokenId?: string;
-  keyName?: string;
-  keyAlias?: string;
-  providerUrl: string;
-  defaultModel?: string | null;
-  defaultModels?: string[];
-  serviceAccountName?: string;
-  serviceAccountAlias?: string;
-  expires?: string;
-  teamAlias?: string;
-  purpose?: OrgLLMServiceAccountPurpose;
-  provisionedAt: string;
-}
-
-const ORG_SERVICE_ACCOUNT_PURPOSES = [
-  OrgLLMServiceAccountPurpose.DEFAULT,
-  OrgLLMServiceAccountPurpose.ASK_AI,
-  OrgLLMServiceAccountPurpose.CALL_TRANSCRIPT,
-  OrgLLMServiceAccountPurpose.ACTIVITY_CLASSIFICATION,
-  OrgLLMServiceAccountPurpose.CLAW_ORG_KEY,
-] as const;
-
-async function provisionAiOrg(orgId: string): Promise<void> {
-  const orgPayload = await buildOrgPayload(orgId);
-  await clawSpacesSyncClient.syncOrg(orgPayload);
-  const teamId = await ensureLiteLLMTeamForOrg(orgPayload);
-  await ensureOrgLiteLLMServiceAccountCredentials(orgPayload, teamId);
-}
-
-async function provisionAiWorkspace(workspaceId: string): Promise<void> {
-  const workspacePayload = await buildWorkspacePayload(workspaceId);
-  const orgPayload = await buildOrgPayload(workspacePayload.spacesOrgId);
-
-  await clawSpacesSyncClient.syncOrg(orgPayload);
-  await clawSpacesSyncClient.syncWorkspace(workspacePayload);
-  const teamId = await ensureLiteLLMTeamForOrg(orgPayload);
-  await ensureOrgLiteLLMServiceAccountCredentials(orgPayload, teamId);
-}
-
-async function provisionAiUser(orgMemberId: string): Promise<void> {
-  const sourceUser = await prisma.user.findFirst({
-    where: { orgMemberId, leftAt: null },
-    orderBy: { createdAt: 'asc' },
-    select: { id: true },
-  });
-  if (!sourceUser) {
-    throw new ClawSpacesSyncError(
-      `No active workspace user found for AI provisioning org member: ${orgMemberId}`,
-      { retryable: false },
-    );
-  }
-
-  const userPayload = await buildUserPayload(sourceUser.id);
-  const clawUserPayload: ClawSyncUserPayload = { ...userPayload };
-  const orgPayload = await buildOrgPayload(userPayload.spacesOrgId);
-  const workspacePayload = await buildWorkspacePayload(userPayload.spacesWorkspaceId);
-  const userBudget = config.aiProvisioning.enterpriseWorkspaceUserBudget ?? undefined;
-
-  const firstOrgMember = await isFirstOrgMember(
-    userPayload.spacesOrgId,
-    userPayload.spacesOrgMemberId,
-  );
-  if (firstOrgMember) {
-    clawUserPayload.grantClawAdmin = true;
-  }
-
-  await clawSpacesSyncClient.syncOrg(orgPayload);
-  await clawSpacesSyncClient.syncWorkspace(workspacePayload);
-  await clawSpacesSyncClient.syncUser(clawUserPayload);
-
-  // LiteLLM KEY creation stays behind the env flag: orgs without managed
-  if (!config.aiProvisioning.enableUserProvisioning) {
-    logger.info('[AI-PROVISIONING-WORKER] User key provisioning disabled — skipping LiteLLM key creation', {
-      subjectId: orgMemberId,
-    });
-    return;
-  }
-
-  const teamId = await ensureLiteLLMTeamForOrg(orgPayload);
-  await ensureOrgLiteLLMServiceAccountCredentials(orgPayload, teamId);
-  // A Spaces user row is a workspace membership. LiteLLM keys must instead
-  // belong to the person within the organization, so all key provisioning
-  // uses the stable org-member ID.
-  const canonicalProvisioningUserId = userPayload.spacesOrgMemberId;
-  const { litellmUserId } = await litellmProvisioningClient.createUser({
-    orgId: userPayload.spacesOrgId,
-    userId: canonicalProvisioningUserId,
-    email: userPayload.email,
-    name: userPayload.name,
-    teamId,
-    budget: userBudget,
-    metadata: {
-      spaces_org_member_id: userPayload.spacesOrgMemberId,
-      spaces_workspace_id: userPayload.spacesWorkspaceId,
-      spaces_user_id: userPayload.spacesUserId,
-    },
-  });
-  const key = await litellmProvisioningClient.generateKey({
-    orgId: userPayload.spacesOrgId,
-    userId: canonicalProvisioningUserId,
-    email: userPayload.email,
-    litellmUserId,
-    teamId,
-    budget: userBudget,
-    metadata: {
-      spaces_org_member_id: userPayload.spacesOrgMemberId,
-      spaces_workspace_id: userPayload.spacesWorkspaceId,
-      spaces_user_id: userPayload.spacesUserId,
-    },
-  });
-
-  await litellmProvisioningClient.storeUserKey({
-    userId: canonicalProvisioningUserId,
-    orgId: userPayload.spacesOrgId,
-    spacesOrgId: userPayload.spacesOrgId,
-    spacesWorkspaceId: userPayload.spacesWorkspaceId,
-    spacesOrgMemberId: userPayload.spacesOrgMemberId,
-    litellmUserId,
-    teamId,
-    key: key.key,
-    tokenId: key.tokenId,
-    keyName: key.keyName,
-    keyAlias: key.keyAlias,
-    expires: key.expires,
-  });
-}
-
-async function ensureLiteLLMTeamForOrg(orgPayload: ClawSyncOrgPayload): Promise<string> {
-  const existing = await getOrgLiteLLMTeamId(orgPayload.spacesOrgId);
-
-  if (existing) {
-    await litellmProvisioningClient.storeTeam({
-      orgId: orgPayload.spacesOrgId,
-      teamId: existing,
-      teamAlias: orgPayload.name,
-      status: orgPayload.status,
-    });
-    return existing;
-  }
-
-  const team = await litellmProvisioningClient.createTeam({
-    orgId: orgPayload.spacesOrgId,
-    teamAlias: orgPayload.name,
-  });
-
-  await litellmProvisioningClient.storeTeam({
-    orgId: orgPayload.spacesOrgId,
-    teamId: team.teamId,
-    teamAlias: team.teamAlias ?? orgPayload.name,
-    status: orgPayload.status,
-  });
-  return team.teamId;
-}
-
-async function getOrgLiteLLMTeamId(orgId: string): Promise<string | null> {
-  const credential = await prisma.orgLLMServiceAccountCredential.findUnique({
-    where: {
-      orgId_provider_purpose: {
-        orgId,
-        provider: OrgLLMServiceAccountProvider.LITELLM,
-        purpose: OrgLLMServiceAccountPurpose.DEFAULT,
-      },
-    },
-    select: {
-      credentials: true,
-      status: true,
-    },
-  });
-
-  if (!credential || credential.status === OrgLLMServiceAccountCredentialStatus.REVOKED) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(decrypt(credential.credentials)) as Partial<OrgLiteLLMServiceAccountCredentials>;
-    return typeof parsed.litellmTeamId === 'string' && parsed.litellmTeamId.trim()
-      ? parsed.litellmTeamId
-      : null;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new LiteLLMProvisioningError(
-      `Failed to read org LiteLLM service account credentials for org ${orgId}: ${message}`,
-      { retryable: false },
-    );
-  }
-}
-
-async function ensureOrgLiteLLMServiceAccountCredentials(
-  orgPayload: ClawSyncOrgPayload,
-  litellmTeamId: string,
-): Promise<void> {
-  for (const purpose of ORG_SERVICE_ACCOUNT_PURPOSES) {
-    await ensureOrgLiteLLMServiceAccountCredential(orgPayload, litellmTeamId, purpose);
-  }
-}
-
-async function ensureOrgLiteLLMServiceAccountCredential(
-  orgPayload: ClawSyncOrgPayload,
-  litellmTeamId: string,
-  purpose: OrgLLMServiceAccountPurpose,
-): Promise<void> {
-  const existing = await prisma.orgLLMServiceAccountCredential.findUnique({
-    where: {
-      orgId_provider_purpose: {
-        orgId: orgPayload.spacesOrgId,
-        provider: OrgLLMServiceAccountProvider.LITELLM,
-        purpose,
-      },
-    },
-    select: {
-      status: true,
-    },
-  });
-
-  if (existing?.status === OrgLLMServiceAccountCredentialStatus.ACTIVE) {
-    return;
-  }
-
-  const serviceAccount = buildOrgServiceAccountIdentity(orgPayload, purpose);
-  await storeOrgLiteLLMServiceAccountCredential({
-    orgPayload,
-    litellmTeamId,
-    purpose,
-    status: OrgLLMServiceAccountCredentialStatus.PENDING,
-    litellmUserId: serviceAccount.litellmUserId,
-    keyAlias: serviceAccount.keyAlias,
-    serviceAccountName: serviceAccount.name,
-    serviceAccountAlias: serviceAccount.alias,
-  });
-
-  const { litellmUserId } = await litellmProvisioningClient.createUser({
-    orgId: orgPayload.spacesOrgId,
-    userId: serviceAccount.externalUserId,
-    email: serviceAccount.email,
-    name: serviceAccount.name,
-    teamId: litellmTeamId,
-    litellmUserId: serviceAccount.litellmUserId,
-    metadata: {
-      purpose,
-      source: 'xyne-spaces',
-      service_account: true,
-    },
-  });
-  const key = await litellmProvisioningClient.generateKey({
-    orgId: orgPayload.spacesOrgId,
-    userId: serviceAccount.externalUserId,
-    email: serviceAccount.email,
-    litellmUserId,
-    teamId: litellmTeamId,
-    keyAlias: serviceAccount.keyAlias,
-    metadata: {
-      purpose,
-      source: 'xyne-spaces',
-      service_account: true,
-    },
-  });
-
-  await storeOrgLiteLLMServiceAccountCredential({
-    orgPayload,
-    litellmTeamId,
-    purpose,
-    status: OrgLLMServiceAccountCredentialStatus.ACTIVE,
-    litellmUserId,
-    key: key.key,
-    tokenId: key.tokenId,
-    keyName: key.keyName,
-    keyAlias: key.keyAlias,
-    serviceAccountName: serviceAccount.name,
-    serviceAccountAlias: serviceAccount.alias,
-    expires: key.expires,
-  });
-
-  if (purpose === OrgLLMServiceAccountPurpose.CLAW_ORG_KEY) {
-    await litellmProvisioningClient.storeOrgKey({
-      orgId: orgPayload.spacesOrgId,
-      key: key.key,
-      teamId: litellmTeamId,
-      tokenId: key.tokenId,
-      keyName: key.keyName,
-      keyAlias: key.keyAlias,
-      expires: key.expires,
-    });
-  }
-}
-
-function buildOrgServiceAccountIdentity(
-  orgPayload: ClawSyncOrgPayload,
-  purpose: OrgLLMServiceAccountPurpose,
-): {
-  externalUserId: string;
-  litellmUserId: string;
-  email: string;
-  name: string;
-  alias: string;
-  keyAlias: string;
-} {
-  const orgName = orgPayload.name || orgPayload.spacesOrgId;
-  const serviceAccountName = `${purpose}-${orgName}-service-account`;
-  const orgSlug = slugify(orgName);
-  const purposeSlug = purpose.toLowerCase().replace(/_/g, '-');
-  const externalUserId = `${orgPayload.spacesOrgId}-${purpose}`;
-
-  return {
-    externalUserId,
-    litellmUserId: `claw-service-account-${orgPayload.spacesOrgId}-${purpose}`,
-    email: `${purposeSlug}@${orgSlug}-service-account`,
-    name: serviceAccountName,
-    alias: serviceAccountName,
-    keyAlias: serviceAccountName,
-  };
-}
-
-async function storeOrgLiteLLMServiceAccountCredential(params: {
-  orgPayload: ClawSyncOrgPayload;
-  litellmTeamId: string;
-  purpose: OrgLLMServiceAccountPurpose;
-  status: OrgLLMServiceAccountCredentialStatus;
-  litellmUserId?: string;
-  key?: string;
-  tokenId?: string;
-  keyName?: string;
-  keyAlias?: string;
-  serviceAccountName?: string;
-  serviceAccountAlias?: string;
-  expires?: string;
-}): Promise<void> {
-  const {
-    orgPayload,
-    litellmTeamId,
-    purpose,
-    status,
-    litellmUserId,
-    key,
-    tokenId,
-    keyName,
-    keyAlias,
-    serviceAccountName,
-    serviceAccountAlias,
-    expires,
-  } = params;
-  const now = new Date();
-  const credentials: OrgLiteLLMServiceAccountCredentials = {
-    source: 'xyne-spaces',
-    litellmTeamId,
-    litellmUserId,
-    key,
-    tokenId,
-    keyName,
-    keyAlias,
-    providerUrl: config.litellm.baseUrl,
-    defaultModel: config.aiProvisioning.orgDefaultModels[0] ?? null,
-    defaultModels: config.aiProvisioning.orgDefaultModels,
-    serviceAccountName,
-    serviceAccountAlias,
-    expires,
-    teamAlias: orgPayload.name,
-    purpose,
-    provisionedAt: now.toISOString(),
-  };
-
-  await storeOrgLiteLLMEncryptedCredentials({
-    orgPayload,
-    purpose,
-    status,
-    credentials,
-  });
-}
-
-async function storeOrgLiteLLMEncryptedCredentials(params: {
-  orgPayload: ClawSyncOrgPayload;
-  purpose: OrgLLMServiceAccountPurpose;
-  status: OrgLLMServiceAccountCredentialStatus;
-  credentials: OrgLiteLLMServiceAccountCredentials;
-}): Promise<void> {
-  const { orgPayload, purpose, status, credentials } = params;
-  const now = new Date();
-  let encryptedCredentials: string;
-  try {
-    encryptedCredentials = encrypt(JSON.stringify(credentials));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new LiteLLMProvisioningError(
-      `Failed to encrypt org LiteLLM service account credentials for org ${orgPayload.spacesOrgId}: ${message}`,
-      { retryable: false },
-    );
-  }
-
-  await prisma.orgLLMServiceAccountCredential.upsert({
-    where: {
-      orgId_provider_purpose: {
-        orgId: orgPayload.spacesOrgId,
-        provider: OrgLLMServiceAccountProvider.LITELLM,
-        purpose,
-      },
-    },
-    create: {
-      orgId: orgPayload.spacesOrgId,
-      provider: OrgLLMServiceAccountProvider.LITELLM,
-      purpose,
-      credentials: encryptedCredentials,
-      status,
-      lastProvisionedAt:
-        status === OrgLLMServiceAccountCredentialStatus.ACTIVE ? now : null,
-      createdAt: now,
-      updatedAt: now,
-    },
-    update: {
-      credentials: encryptedCredentials,
-      status,
-      lastProvisionedAt:
-        status === OrgLLMServiceAccountCredentialStatus.ACTIVE ? now : null,
-      updatedAt: now,
-    },
-  });
-}
-
-async function buildOrgPayload(orgId: string): Promise<ClawSyncOrgPayload> {
-  const org = await prisma.organization.findUnique({
-    where: { orgId },
-    select: {
-      orgId: true,
-      name: true,
-      description: true,
-      createdBy: true,
-      status: true,
-    },
-  });
-
-  if (!org) {
-    throw new ClawSpacesSyncError(`Organization not found for AI provisioning: ${orgId}`, {
-      retryable: false,
-    });
-  }
-
-  return {
-    spacesOrgId: org.orgId,
-    name: org.name,
-    description: org.description,
-    createdBySpacesUserId: org.createdBy,
-    status: org.status,
-  };
-}
-
-async function buildWorkspacePayload(workspaceId: string): Promise<ClawSyncWorkspacePayload> {
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: workspaceId },
-    select: {
-      id: true,
-      orgId: true,
-      name: true,
-      description: true,
-      createdBy: true,
-      status: true,
-      organization: {
-        select: {
-          name: true,
-        },
-      },
-    },
-  });
-
-  if (!workspace) {
-    throw new ClawSpacesSyncError(`Workspace not found for AI provisioning: ${workspaceId}`, {
-      retryable: false,
-    });
-  }
-
-  return {
-    spacesWorkspaceId: workspace.id,
-    spacesOrgId: workspace.orgId,
-    name: workspace.name,
-    orgName: workspace.organization.name,
-    description: workspace.description,
-    createdBySpacesUserId: workspace.createdBy,
-    status: workspace.status,
-  };
-}
-
-async function buildUserPayload(userId: string): Promise<ClawSyncUserPayload> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      role: true,
-      orgMemberId: true,
-      status: true,
-      workspace: {
-        select: {
-          id: true,
-          orgId: true,
-          name: true,
-          createdBy: true,
-          organization: {
-            select: {
-              name: true,
-            },
-          },
-        },
-      },
-    },
-  });
-
-  if (!user) {
-    throw new ClawSpacesSyncError(`User not found for AI provisioning: ${userId}`, {
-      retryable: false,
-    });
-  }
-  if (!user.orgMemberId.trim()) {
-    throw new ClawSpacesSyncError(
-      `Cannot provision AI credentials without an org member id for Spaces user ${user.id}`,
-      { retryable: false },
-    );
-  }
-
-  return {
-    spacesUserId: user.id,
-    spacesWorkspaceId: user.workspace.id,
-    spacesOrgId: user.workspace.orgId,
-    spacesOrgMemberId: user.orgMemberId,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    workspaceName: user.workspace.name,
-    orgName: user.workspace.organization.name,
-    createdBySpacesUserId: user.workspace.createdBy,
-    status: user.status,
-  };
-}
-
-async function isFirstOrgMember(orgId: string, orgMemberId: string): Promise<boolean> {
-  const firstMember = await prisma.orgMember.findFirst({
-    where: { orgId, leftAt: null },
-    orderBy: { joinedAt: 'asc' },
-    select: { memberId: true },
-  });
-  return firstMember?.memberId === orgMemberId;
-}
-function slugify(value: string): string {
-  const slug = value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-
-  return slug || 'org';
-}
-
-/** Moved from workers/aiProvisioningWorker.ts. Provisions an org (claw sync, LiteLLM team and service-account keys) as the service actor inside one of its workspaces. */
-export function provisionAiOrgInWorkspace(orgWorkspaceId: string, orgId: string): Promise<void> {
-  return asService(
-    ['Organization', 'OrgLLMServiceAccountCredential'],
-    'ai provisioning (org): provision the org, in one of its workspaces',
-    'ai-provisioning',
-    orgWorkspaceId,
-    async () => await provisionAiOrg(orgId),
-  );
-}
-
-/** Moved from workers/aiProvisioningWorker.ts. The subject is the workspace itself: sync it (and its org) to claw and LiteLLM inside it. */
-export function provisionAiWorkspaceById(workspaceId: string): Promise<void> {
-  return asService(
-    ['Workspace', 'Organization', 'OrgLLMServiceAccountCredential'],
-    'AI provisioning: sync one workspace (and its org) to claw and LiteLLM',
-    'ai-provisioning-worker',
-    workspaceId,
-    async () => await provisionAiWorkspace(workspaceId),
-  );
-}
-
-/** Moved from workers/aiProvisioningWorker.ts. The org member's oldest active user in one workspace, to pick the workspace holding their oldest user. */
-export function getOldestActiveAiUserInWorkspace(workspaceId: string, orgMemberId: string): Promise<{ createdAt: Date } | null> {
-  return asService(
-    ['User'],
-    "ai provisioning (user): the member's oldest active user in this workspace",
-    'ai-provisioning',
-    workspaceId,
-    async () =>
-      await prisma.user.findFirst({
-        where: { orgMemberId, leftAt: null },
-        orderBy: { createdAt: 'asc' },
-        select: { createdAt: true },
-      }),
-  );
-}
-
-/** Moved from workers/aiProvisioningWorker.ts. Provisions an org member (claw sync, LiteLLM user and key) inside the workspace of their oldest active user. */
-export function provisionAiUserInWorkspace(workspaceId: string, orgMemberId: string): Promise<void> {
-  return asService(
-    ['User', 'Organization', 'Workspace', 'OrgMember', 'OrgLLMServiceAccountCredential'],
-    "ai provisioning (user): provision the member, in the workspace of their oldest active user",
-    'ai-provisioning',
-    workspaceId,
-    async () => await provisionAiUser(orgMemberId),
-  );
-}
-
-
+// AI provisioning (LiteLLM teams, users and keys for Claw) is removed: its LiteLLM admin calls
+// would answer a new API key the backend would have to read, and nothing outside goes direct any
+// more. The AiProvisioningStatus and OrgLLMServiceAccountCredential tables stay. Kept commented
+// out for reference.
+//
+// // ========== aiProvisioningWorker ==========
+//
+// interface OrgLiteLLMServiceAccountCredentials {
+//   source: 'xyne-spaces';
+//   litellmTeamId: string;
+//   litellmUserId?: string;
+//   key?: string;
+//   tokenId?: string;
+//   keyName?: string;
+//   keyAlias?: string;
+//   providerUrl: string;
+//   defaultModel?: string | null;
+//   defaultModels?: string[];
+//   serviceAccountName?: string;
+//   serviceAccountAlias?: string;
+//   expires?: string;
+//   teamAlias?: string;
+//   purpose?: OrgLLMServiceAccountPurpose;
+//   provisionedAt: string;
+// }
+//
+// const ORG_SERVICE_ACCOUNT_PURPOSES = [
+//   OrgLLMServiceAccountPurpose.DEFAULT,
+//   OrgLLMServiceAccountPurpose.ASK_AI,
+//   OrgLLMServiceAccountPurpose.CALL_TRANSCRIPT,
+//   OrgLLMServiceAccountPurpose.ACTIVITY_CLASSIFICATION,
+//   OrgLLMServiceAccountPurpose.CLAW_ORG_KEY,
+// ] as const;
+//
+// async function provisionAiOrg(orgId: string): Promise<void> {
+//   const orgPayload = await buildOrgPayload(orgId);
+//   await clawSpacesSyncClient.syncOrg(orgPayload);
+//   const teamId = await ensureLiteLLMTeamForOrg(orgPayload);
+//   await ensureOrgLiteLLMServiceAccountCredentials(orgPayload, teamId);
+// }
+//
+// async function provisionAiWorkspace(workspaceId: string): Promise<void> {
+//   const workspacePayload = await buildWorkspacePayload(workspaceId);
+//   const orgPayload = await buildOrgPayload(workspacePayload.spacesOrgId);
+//
+//   await clawSpacesSyncClient.syncOrg(orgPayload);
+//   await clawSpacesSyncClient.syncWorkspace(workspacePayload);
+//   const teamId = await ensureLiteLLMTeamForOrg(orgPayload);
+//   await ensureOrgLiteLLMServiceAccountCredentials(orgPayload, teamId);
+// }
+//
+// async function provisionAiUser(orgMemberId: string): Promise<void> {
+//   const sourceUser = await prisma.user.findFirst({
+//     where: { orgMemberId, leftAt: null },
+//     orderBy: { createdAt: 'asc' },
+//     select: { id: true },
+//   });
+//   if (!sourceUser) {
+//     throw new ClawSpacesSyncError(
+//       `No active workspace user found for AI provisioning org member: ${orgMemberId}`,
+//       { retryable: false },
+//     );
+//   }
+//
+//   const userPayload = await buildUserPayload(sourceUser.id);
+//   const clawUserPayload: ClawSyncUserPayload = { ...userPayload };
+//   const orgPayload = await buildOrgPayload(userPayload.spacesOrgId);
+//   const workspacePayload = await buildWorkspacePayload(userPayload.spacesWorkspaceId);
+//   const userBudget = config.aiProvisioning.enterpriseWorkspaceUserBudget ?? undefined;
+//
+//   const firstOrgMember = await isFirstOrgMember(
+//     userPayload.spacesOrgId,
+//     userPayload.spacesOrgMemberId,
+//   );
+//   if (firstOrgMember) {
+//     clawUserPayload.grantClawAdmin = true;
+//   }
+//
+//   await clawSpacesSyncClient.syncOrg(orgPayload);
+//   await clawSpacesSyncClient.syncWorkspace(workspacePayload);
+//   await clawSpacesSyncClient.syncUser(clawUserPayload);
+//
+//   // LiteLLM KEY creation stays behind the env flag: orgs without managed
+//   if (!config.aiProvisioning.enableUserProvisioning) {
+//     logger.info('[AI-PROVISIONING-WORKER] User key provisioning disabled — skipping LiteLLM key creation', {
+//       subjectId: orgMemberId,
+//     });
+//     return;
+//   }
+//
+//   const teamId = await ensureLiteLLMTeamForOrg(orgPayload);
+//   await ensureOrgLiteLLMServiceAccountCredentials(orgPayload, teamId);
+//   // A Spaces user row is a workspace membership. LiteLLM keys must instead
+//   // belong to the person within the organization, so all key provisioning
+//   // uses the stable org-member ID.
+//   const canonicalProvisioningUserId = userPayload.spacesOrgMemberId;
+//   const { litellmUserId } = await litellmProvisioningClient.createUser({
+//     orgId: userPayload.spacesOrgId,
+//     userId: canonicalProvisioningUserId,
+//     email: userPayload.email,
+//     name: userPayload.name,
+//     teamId,
+//     budget: userBudget,
+//     metadata: {
+//       spaces_org_member_id: userPayload.spacesOrgMemberId,
+//       spaces_workspace_id: userPayload.spacesWorkspaceId,
+//       spaces_user_id: userPayload.spacesUserId,
+//     },
+//   });
+//   const key = await litellmProvisioningClient.generateKey({
+//     orgId: userPayload.spacesOrgId,
+//     userId: canonicalProvisioningUserId,
+//     email: userPayload.email,
+//     litellmUserId,
+//     teamId,
+//     budget: userBudget,
+//     metadata: {
+//       spaces_org_member_id: userPayload.spacesOrgMemberId,
+//       spaces_workspace_id: userPayload.spacesWorkspaceId,
+//       spaces_user_id: userPayload.spacesUserId,
+//     },
+//   });
+//
+//   await litellmProvisioningClient.storeUserKey({
+//     userId: canonicalProvisioningUserId,
+//     orgId: userPayload.spacesOrgId,
+//     spacesOrgId: userPayload.spacesOrgId,
+//     spacesWorkspaceId: userPayload.spacesWorkspaceId,
+//     spacesOrgMemberId: userPayload.spacesOrgMemberId,
+//     litellmUserId,
+//     teamId,
+//     key: key.key,
+//     tokenId: key.tokenId,
+//     keyName: key.keyName,
+//     keyAlias: key.keyAlias,
+//     expires: key.expires,
+//   });
+// }
+//
+// async function ensureLiteLLMTeamForOrg(orgPayload: ClawSyncOrgPayload): Promise<string> {
+//   const existing = await getOrgLiteLLMTeamId(orgPayload.spacesOrgId);
+//
+//   if (existing) {
+//     await litellmProvisioningClient.storeTeam({
+//       orgId: orgPayload.spacesOrgId,
+//       teamId: existing,
+//       teamAlias: orgPayload.name,
+//       status: orgPayload.status,
+//     });
+//     return existing;
+//   }
+//
+//   const team = await litellmProvisioningClient.createTeam({
+//     orgId: orgPayload.spacesOrgId,
+//     teamAlias: orgPayload.name,
+//   });
+//
+//   await litellmProvisioningClient.storeTeam({
+//     orgId: orgPayload.spacesOrgId,
+//     teamId: team.teamId,
+//     teamAlias: team.teamAlias ?? orgPayload.name,
+//     status: orgPayload.status,
+//   });
+//   return team.teamId;
+// }
+//
+// async function getOrgLiteLLMTeamId(orgId: string): Promise<string | null> {
+//   const credential = await prisma.orgLLMServiceAccountCredential.findUnique({
+//     where: {
+//       orgId_provider_purpose: {
+//         orgId,
+//         provider: OrgLLMServiceAccountProvider.LITELLM,
+//         purpose: OrgLLMServiceAccountPurpose.DEFAULT,
+//       },
+//     },
+//     select: {
+//       credentials: true,
+//       status: true,
+//     },
+//   });
+//
+//   if (!credential || credential.status === OrgLLMServiceAccountCredentialStatus.REVOKED) {
+//     return null;
+//   }
+//
+//   try {
+//     const parsed = JSON.parse(decrypt(credential.credentials)) as Partial<OrgLiteLLMServiceAccountCredentials>;
+//     return typeof parsed.litellmTeamId === 'string' && parsed.litellmTeamId.trim()
+//       ? parsed.litellmTeamId
+//       : null;
+//   } catch (error) {
+//     const message = error instanceof Error ? error.message : String(error);
+//     throw new LiteLLMProvisioningError(
+//       `Failed to read org LiteLLM service account credentials for org ${orgId}: ${message}`,
+//       { retryable: false },
+//     );
+//   }
+// }
+//
+// async function ensureOrgLiteLLMServiceAccountCredentials(
+//   orgPayload: ClawSyncOrgPayload,
+//   litellmTeamId: string,
+// ): Promise<void> {
+//   for (const purpose of ORG_SERVICE_ACCOUNT_PURPOSES) {
+//     await ensureOrgLiteLLMServiceAccountCredential(orgPayload, litellmTeamId, purpose);
+//   }
+// }
+//
+// async function ensureOrgLiteLLMServiceAccountCredential(
+//   orgPayload: ClawSyncOrgPayload,
+//   litellmTeamId: string,
+//   purpose: OrgLLMServiceAccountPurpose,
+// ): Promise<void> {
+//   const existing = await prisma.orgLLMServiceAccountCredential.findUnique({
+//     where: {
+//       orgId_provider_purpose: {
+//         orgId: orgPayload.spacesOrgId,
+//         provider: OrgLLMServiceAccountProvider.LITELLM,
+//         purpose,
+//       },
+//     },
+//     select: {
+//       status: true,
+//     },
+//   });
+//
+//   if (existing?.status === OrgLLMServiceAccountCredentialStatus.ACTIVE) {
+//     return;
+//   }
+//
+//   const serviceAccount = buildOrgServiceAccountIdentity(orgPayload, purpose);
+//   await storeOrgLiteLLMServiceAccountCredential({
+//     orgPayload,
+//     litellmTeamId,
+//     purpose,
+//     status: OrgLLMServiceAccountCredentialStatus.PENDING,
+//     litellmUserId: serviceAccount.litellmUserId,
+//     keyAlias: serviceAccount.keyAlias,
+//     serviceAccountName: serviceAccount.name,
+//     serviceAccountAlias: serviceAccount.alias,
+//   });
+//
+//   const { litellmUserId } = await litellmProvisioningClient.createUser({
+//     orgId: orgPayload.spacesOrgId,
+//     userId: serviceAccount.externalUserId,
+//     email: serviceAccount.email,
+//     name: serviceAccount.name,
+//     teamId: litellmTeamId,
+//     litellmUserId: serviceAccount.litellmUserId,
+//     metadata: {
+//       purpose,
+//       source: 'xyne-spaces',
+//       service_account: true,
+//     },
+//   });
+//   const key = await litellmProvisioningClient.generateKey({
+//     orgId: orgPayload.spacesOrgId,
+//     userId: serviceAccount.externalUserId,
+//     email: serviceAccount.email,
+//     litellmUserId,
+//     teamId: litellmTeamId,
+//     keyAlias: serviceAccount.keyAlias,
+//     metadata: {
+//       purpose,
+//       source: 'xyne-spaces',
+//       service_account: true,
+//     },
+//   });
+//
+//   await storeOrgLiteLLMServiceAccountCredential({
+//     orgPayload,
+//     litellmTeamId,
+//     purpose,
+//     status: OrgLLMServiceAccountCredentialStatus.ACTIVE,
+//     litellmUserId,
+//     key: key.key,
+//     tokenId: key.tokenId,
+//     keyName: key.keyName,
+//     keyAlias: key.keyAlias,
+//     serviceAccountName: serviceAccount.name,
+//     serviceAccountAlias: serviceAccount.alias,
+//     expires: key.expires,
+//   });
+//
+//   if (purpose === OrgLLMServiceAccountPurpose.CLAW_ORG_KEY) {
+//     await litellmProvisioningClient.storeOrgKey({
+//       orgId: orgPayload.spacesOrgId,
+//       key: key.key,
+//       teamId: litellmTeamId,
+//       tokenId: key.tokenId,
+//       keyName: key.keyName,
+//       keyAlias: key.keyAlias,
+//       expires: key.expires,
+//     });
+//   }
+// }
+//
+// function buildOrgServiceAccountIdentity(
+//   orgPayload: ClawSyncOrgPayload,
+//   purpose: OrgLLMServiceAccountPurpose,
+// ): {
+//   externalUserId: string;
+//   litellmUserId: string;
+//   email: string;
+//   name: string;
+//   alias: string;
+//   keyAlias: string;
+// } {
+//   const orgName = orgPayload.name || orgPayload.spacesOrgId;
+//   const serviceAccountName = `${purpose}-${orgName}-service-account`;
+//   const orgSlug = slugify(orgName);
+//   const purposeSlug = purpose.toLowerCase().replace(/_/g, '-');
+//   const externalUserId = `${orgPayload.spacesOrgId}-${purpose}`;
+//
+//   return {
+//     externalUserId,
+//     litellmUserId: `claw-service-account-${orgPayload.spacesOrgId}-${purpose}`,
+//     email: `${purposeSlug}@${orgSlug}-service-account`,
+//     name: serviceAccountName,
+//     alias: serviceAccountName,
+//     keyAlias: serviceAccountName,
+//   };
+// }
+//
+// async function storeOrgLiteLLMServiceAccountCredential(params: {
+//   orgPayload: ClawSyncOrgPayload;
+//   litellmTeamId: string;
+//   purpose: OrgLLMServiceAccountPurpose;
+//   status: OrgLLMServiceAccountCredentialStatus;
+//   litellmUserId?: string;
+//   key?: string;
+//   tokenId?: string;
+//   keyName?: string;
+//   keyAlias?: string;
+//   serviceAccountName?: string;
+//   serviceAccountAlias?: string;
+//   expires?: string;
+// }): Promise<void> {
+//   const {
+//     orgPayload,
+//     litellmTeamId,
+//     purpose,
+//     status,
+//     litellmUserId,
+//     key,
+//     tokenId,
+//     keyName,
+//     keyAlias,
+//     serviceAccountName,
+//     serviceAccountAlias,
+//     expires,
+//   } = params;
+//   const now = new Date();
+//   const credentials: OrgLiteLLMServiceAccountCredentials = {
+//     source: 'xyne-spaces',
+//     litellmTeamId,
+//     litellmUserId,
+//     key,
+//     tokenId,
+//     keyName,
+//     keyAlias,
+//     providerUrl: config.litellm.baseUrl,
+//     defaultModel: config.aiProvisioning.orgDefaultModels[0] ?? null,
+//     defaultModels: config.aiProvisioning.orgDefaultModels,
+//     serviceAccountName,
+//     serviceAccountAlias,
+//     expires,
+//     teamAlias: orgPayload.name,
+//     purpose,
+//     provisionedAt: now.toISOString(),
+//   };
+//
+//   await storeOrgLiteLLMEncryptedCredentials({
+//     orgPayload,
+//     purpose,
+//     status,
+//     credentials,
+//   });
+// }
+//
+// async function storeOrgLiteLLMEncryptedCredentials(params: {
+//   orgPayload: ClawSyncOrgPayload;
+//   purpose: OrgLLMServiceAccountPurpose;
+//   status: OrgLLMServiceAccountCredentialStatus;
+//   credentials: OrgLiteLLMServiceAccountCredentials;
+// }): Promise<void> {
+//   const { orgPayload, purpose, status, credentials } = params;
+//   const now = new Date();
+//   let encryptedCredentials: string;
+//   try {
+//     encryptedCredentials = encrypt(JSON.stringify(credentials));
+//   } catch (error) {
+//     const message = error instanceof Error ? error.message : String(error);
+//     throw new LiteLLMProvisioningError(
+//       `Failed to encrypt org LiteLLM service account credentials for org ${orgPayload.spacesOrgId}: ${message}`,
+//       { retryable: false },
+//     );
+//   }
+//
+//   await prisma.orgLLMServiceAccountCredential.upsert({
+//     where: {
+//       orgId_provider_purpose: {
+//         orgId: orgPayload.spacesOrgId,
+//         provider: OrgLLMServiceAccountProvider.LITELLM,
+//         purpose,
+//       },
+//     },
+//     create: {
+//       orgId: orgPayload.spacesOrgId,
+//       provider: OrgLLMServiceAccountProvider.LITELLM,
+//       purpose,
+//       credentials: encryptedCredentials,
+//       status,
+//       lastProvisionedAt:
+//         status === OrgLLMServiceAccountCredentialStatus.ACTIVE ? now : null,
+//       createdAt: now,
+//       updatedAt: now,
+//     },
+//     update: {
+//       credentials: encryptedCredentials,
+//       status,
+//       lastProvisionedAt:
+//         status === OrgLLMServiceAccountCredentialStatus.ACTIVE ? now : null,
+//       updatedAt: now,
+//     },
+//   });
+// }
+//
+// async function buildOrgPayload(orgId: string): Promise<ClawSyncOrgPayload> {
+//   const org = await prisma.organization.findUnique({
+//     where: { orgId },
+//     select: {
+//       orgId: true,
+//       name: true,
+//       description: true,
+//       createdBy: true,
+//       status: true,
+//     },
+//   });
+//
+//   if (!org) {
+//     throw new ClawSpacesSyncError(`Organization not found for AI provisioning: ${orgId}`, {
+//       retryable: false,
+//     });
+//   }
+//
+//   return {
+//     spacesOrgId: org.orgId,
+//     name: org.name,
+//     description: org.description,
+//     createdBySpacesUserId: org.createdBy,
+//     status: org.status,
+//   };
+// }
+//
+// async function buildWorkspacePayload(workspaceId: string): Promise<ClawSyncWorkspacePayload> {
+//   const workspace = await prisma.workspace.findUnique({
+//     where: { id: workspaceId },
+//     select: {
+//       id: true,
+//       orgId: true,
+//       name: true,
+//       description: true,
+//       createdBy: true,
+//       status: true,
+//       organization: {
+//         select: {
+//           name: true,
+//         },
+//       },
+//     },
+//   });
+//
+//   if (!workspace) {
+//     throw new ClawSpacesSyncError(`Workspace not found for AI provisioning: ${workspaceId}`, {
+//       retryable: false,
+//     });
+//   }
+//
+//   return {
+//     spacesWorkspaceId: workspace.id,
+//     spacesOrgId: workspace.orgId,
+//     name: workspace.name,
+//     orgName: workspace.organization.name,
+//     description: workspace.description,
+//     createdBySpacesUserId: workspace.createdBy,
+//     status: workspace.status,
+//   };
+// }
+//
+// async function buildUserPayload(userId: string): Promise<ClawSyncUserPayload> {
+//   const user = await prisma.user.findUnique({
+//     where: { id: userId },
+//     select: {
+//       id: true,
+//       email: true,
+//       name: true,
+//       role: true,
+//       orgMemberId: true,
+//       status: true,
+//       workspace: {
+//         select: {
+//           id: true,
+//           orgId: true,
+//           name: true,
+//           createdBy: true,
+//           organization: {
+//             select: {
+//               name: true,
+//             },
+//           },
+//         },
+//       },
+//     },
+//   });
+//
+//   if (!user) {
+//     throw new ClawSpacesSyncError(`User not found for AI provisioning: ${userId}`, {
+//       retryable: false,
+//     });
+//   }
+//   if (!user.orgMemberId.trim()) {
+//     throw new ClawSpacesSyncError(
+//       `Cannot provision AI credentials without an org member id for Spaces user ${user.id}`,
+//       { retryable: false },
+//     );
+//   }
+//
+//   return {
+//     spacesUserId: user.id,
+//     spacesWorkspaceId: user.workspace.id,
+//     spacesOrgId: user.workspace.orgId,
+//     spacesOrgMemberId: user.orgMemberId,
+//     email: user.email,
+//     name: user.name,
+//     role: user.role,
+//     workspaceName: user.workspace.name,
+//     orgName: user.workspace.organization.name,
+//     createdBySpacesUserId: user.workspace.createdBy,
+//     status: user.status,
+//   };
+// }
+//
+// async function isFirstOrgMember(orgId: string, orgMemberId: string): Promise<boolean> {
+//   const firstMember = await prisma.orgMember.findFirst({
+//     where: { orgId, leftAt: null },
+//     orderBy: { joinedAt: 'asc' },
+//     select: { memberId: true },
+//   });
+//   return firstMember?.memberId === orgMemberId;
+// }
+// function slugify(value: string): string {
+//   const slug = value
+//     .trim()
+//     .toLowerCase()
+//     .replace(/[^a-z0-9]+/g, '-')
+//     .replace(/^-+|-+$/g, '');
+//
+//   return slug || 'org';
+// }
+//
+// /** Moved from workers/aiProvisioningWorker.ts. Provisions an org (claw sync, LiteLLM team and service-account keys) as the service actor inside one of its workspaces. */
+// export function provisionAiOrgInWorkspace(orgWorkspaceId: string, orgId: string): Promise<void> {
+//   return asService(
+//     ['Organization', 'OrgLLMServiceAccountCredential'],
+//     'ai provisioning (org): provision the org, in one of its workspaces',
+//     'ai-provisioning',
+//     orgWorkspaceId,
+//     async () => await provisionAiOrg(orgId),
+//   );
+// }
+//
+// /** Moved from workers/aiProvisioningWorker.ts. The subject is the workspace itself: sync it (and its org) to claw and LiteLLM inside it. */
+// export function provisionAiWorkspaceById(workspaceId: string): Promise<void> {
+//   return asService(
+//     ['Workspace', 'Organization', 'OrgLLMServiceAccountCredential'],
+//     'AI provisioning: sync one workspace (and its org) to claw and LiteLLM',
+//     'ai-provisioning-worker',
+//     workspaceId,
+//     async () => await provisionAiWorkspace(workspaceId),
+//   );
+// }
+//
+// /** Moved from workers/aiProvisioningWorker.ts. The org member's oldest active user in one workspace, to pick the workspace holding their oldest user. */
+// export function getOldestActiveAiUserInWorkspace(workspaceId: string, orgMemberId: string): Promise<{ createdAt: Date } | null> {
+//   return asService(
+//     ['User'],
+//     "ai provisioning (user): the member's oldest active user in this workspace",
+//     'ai-provisioning',
+//     workspaceId,
+//     async () =>
+//       await prisma.user.findFirst({
+//         where: { orgMemberId, leftAt: null },
+//         orderBy: { createdAt: 'asc' },
+//         select: { createdAt: true },
+//       }),
+//   );
+// }
+//
+// /** Moved from workers/aiProvisioningWorker.ts. Provisions an org member (claw sync, LiteLLM user and key) inside the workspace of their oldest active user. */
+// export function provisionAiUserInWorkspace(workspaceId: string, orgMemberId: string): Promise<void> {
+//   return asService(
+//     ['User', 'Organization', 'Workspace', 'OrgMember', 'OrgLLMServiceAccountCredential'],
+//     "ai provisioning (user): provision the member, in the workspace of their oldest active user",
+//     'ai-provisioning',
+//     workspaceId,
+//     async () => await provisionAiUser(orgMemberId),
+//   );
+// }
+//
+//
 // ========== callTimeoutWorker ==========
 
 const callTimeoutLog = logger.child({ module: 'CallTimeoutWorker' });
@@ -2272,67 +2271,69 @@ export function sendScheduledMessageInWorkspace(workspaceId: string, data: Sched
 }
 
 
-// ========== slackMigrationWorker ==========
-
-/** Moved from workers/slackMigrationWorker.ts. Resolves or creates the target Xyne channel for a Slack channel, as the service actor in the project's workspace. */
-export function resolveOrCreateSlackMigrationChannelInWorkspace(
-  workspaceId: string,
-  slackChannelName: string,
-  slackChannelId: string,
-  projectId: string,
-  slackBotToken: string,
-): Promise<string | null> {
-  return asService(
-    ['Channel', 'Project'],
-    'slack migration snapshot: resolve or create the target channel in the project\'s workspace',
-    'slack-migration-worker',
-    workspaceId,
-    async () => await resolveOrCreateChannel(
-      slackChannelName,
-      slackChannelId,
-      projectId,
-      workspaceId,
-      slackBotToken,
-    ),
-  );
-}
-
-/** Moved from workers/slackMigrationWorker.ts. Imports one Slack channel's messages into its target channel, as the service actor in that channel's workspace. */
-export function runSlackMigrationInWorkspace(
-  workspaceId: string,
-  job: {
-    syncDate: string;
-    syncEndDate: string | undefined;
-    slackChannelId: string;
-    xyneChannelId: string;
-    postNotification: boolean;
-    isDaily: boolean;
-    rowIndex: number;
-  },
-): ReturnType<typeof runMigration> {
-  const { syncDate, syncEndDate, slackChannelId, xyneChannelId, postNotification, isDaily, rowIndex } = job;
-  return asService(
-    ['Channel', 'Conversation', 'Message', 'User', 'MessageAttachment'],
-    'slack migration: import one Slack channel\'s messages into its target channel\'s workspace',
-    'slack-migration-worker',
-    workspaceId,
-    async () => await runMigration({
-      syncDate,
-      syncEndDate,
-      channelId: slackChannelId,
-      xyneSpaceChannelId: xyneChannelId,
-      userId: 'system-nightly',
-      syncOptions: ['include_threads', 'include_attachments', 'include_deactivated_users', 'include_bot_messages'],
-      postChannelAnnouncement: postNotification,
-      isDaily,
-      onBatchComplete: async (batchEndDate: string) => {
-        await updateSheetLastSyncedDate(rowIndex, batchEndDate).catch((e) =>
-          logger.error(`[SLACK-MIGRATION-WORKER] Per-batch lastSyncedDate writeback failed for row ${rowIndex}:`, e),
-        );
-      },
-    }),
-  );
-}
+// Unused: the Slack-migration worker (Google Sheet driven). Not started (app.ts, "Disabled (all workers)").
+// Kept commented out, with googleSheetsService.ts.
+// // ========== slackMigrationWorker ==========
+//
+// /** Moved from workers/slackMigrationWorker.ts. Resolves or creates the target Xyne channel for a Slack channel, as the service actor in the project's workspace. */
+// export function resolveOrCreateSlackMigrationChannelInWorkspace(
+//   workspaceId: string,
+//   slackChannelName: string,
+//   slackChannelId: string,
+//   projectId: string,
+//   slackBotToken: string,
+// ): Promise<string | null> {
+//   return asService(
+//     ['Channel', 'Project'],
+//     'slack migration snapshot: resolve or create the target channel in the project\'s workspace',
+//     'slack-migration-worker',
+//     workspaceId,
+//     async () => await resolveOrCreateChannel(
+//       slackChannelName,
+//       slackChannelId,
+//       projectId,
+//       workspaceId,
+//       slackBotToken,
+//     ),
+//   );
+// }
+//
+// /** Moved from workers/slackMigrationWorker.ts. Imports one Slack channel's messages into its target channel, as the service actor in that channel's workspace. */
+// export function runSlackMigrationInWorkspace(
+//   workspaceId: string,
+//   job: {
+//     syncDate: string;
+//     syncEndDate: string | undefined;
+//     slackChannelId: string;
+//     xyneChannelId: string;
+//     postNotification: boolean;
+//     isDaily: boolean;
+//     rowIndex: number;
+//   },
+// ): ReturnType<typeof runMigration> {
+//   const { syncDate, syncEndDate, slackChannelId, xyneChannelId, postNotification, isDaily, rowIndex } = job;
+//   return asService(
+//     ['Channel', 'Conversation', 'Message', 'User', 'MessageAttachment'],
+//     'slack migration: import one Slack channel\'s messages into its target channel\'s workspace',
+//     'slack-migration-worker',
+//     workspaceId,
+//     async () => await runMigration({
+//       syncDate,
+//       syncEndDate,
+//       channelId: slackChannelId,
+//       xyneSpaceChannelId: xyneChannelId,
+//       userId: 'system-nightly',
+//       syncOptions: ['include_threads', 'include_attachments', 'include_deactivated_users', 'include_bot_messages'],
+//       postChannelAnnouncement: postNotification,
+//       isDaily,
+//       onBatchComplete: async (batchEndDate: string) => {
+//         await updateSheetLastSyncedDate(rowIndex, batchEndDate).catch((e) =>
+//           logger.error(`[SLACK-MIGRATION-WORKER] Per-batch lastSyncedDate writeback failed for row ${rowIndex}:`, e),
+//         );
+//       },
+//     }),
+//   );
+// }
 
 
 // ========== socialMediaSyncWorker ==========
@@ -2714,33 +2715,9 @@ export async function syncStageEtaDeadlinesInEachWorkspace(now: Date): Promise<v
 
 // ========== vespaFileWorker ==========
 
-/**
- * Update ingestionStatus for a collection item identified by fileId.
- * No-op for non-collection file jobs.
- */
+/** Update ingestionStatus for a collection item identified by fileId. No-op for non-collection file jobs. */
 export async function updateVespaFileCollectionItemStatus(fileId: string, app: SubApp | undefined, status: IngestionStatus): Promise<void> {
-	if (app !== SubApp.COLLECTIONS) return;
-	try {
-		const item = await db.collectionItem.findFirst({
-			where: { fileId, isLatest: true },
-			select: { id: true },
-		});
-		if (item) {
-			await db.collectionItem.update({
-				where: { id: item.id },
-				data: { ingestionStatus: status },
-			});
-			// When a file reaches a terminal state, check whether the whole
-			// collection is now done and, if so, notify the owner (fire-and-forget).
-			if (status === IngestionStatus.COMPLETED || status === IngestionStatus.FAILED) {
-				void maybeNotifyCollectionIngestionComplete(fileId).catch(() => {});
-			}
-		}
-	} catch (err) {
-		logger.warn(`[VESPA_FILE_WORKER] Failed to update ingestionStatus for ${fileId}`, {
-			error: err instanceof Error ? err.message : String(err),
-		});
-	}
+	await updateCollectionItemStatus(fileId, app, status);
 }
 
 /**
@@ -2799,13 +2776,19 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		// }
 
 		// Check if file indexing is enabled
-		if (jobType === 'feed' && schema === fileSchema) {
-			if (!config.enableFileIndexing) {
-				await job.discard();
-				throw new Error(`File indexing is disabled. Skipping feed for ${schema}/${docId}`);
-			}
+		if (jobType === 'feed' && schema === fileSchema && !config.enableFileIndexing) {
+			await job.discard();
+			throw new Error(`File indexing is disabled. Skipping feed for ${schema}/${docId}`);
+		}
 
-			// Mark as processing
+		// With ORCHESTRATOR_ENABLED the orchestrator indexes the file, statuses included.
+		if (handledByOrchestrator(job.data)) {
+			logger.info(`[VESPA_FILE_WORKER] Handing ${jobType} ${schema}/${docId} to the indexing orchestrator (Job ID: ${job.id})`);
+			return handOffToOrchestrator(job);
+		}
+
+		// Mark as processing
+		if (jobType === 'feed' && schema === fileSchema) {
 			await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.PROCESSING);
 		}
 
@@ -2854,6 +2837,13 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 			);
 		}
 
+		// With client encryption on, extracted file chunks are the encryption service's ciphertext:
+		// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
+		if (jobType !== 'delete') {
+			const workspaceId = updateWorkspaceId ?? vespaWorkspaceOf(mappedData, job.data);
+			mappedData = await sealForVespaGateway(mappedData, { workspaceId, required: false });
+		}
+
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFileFeed(schema, mappedData as InsertDocument),
 			update: () => handleVespaFileUpdate(docId, schema, mappedData as InsertDocument, updateWorkspaceId),
@@ -2898,7 +2888,7 @@ async function handleVespaFileFeed(schema: VespaSchema, data: InsertDocument): P
 	logger.info(`[VESPA_FILE_WORKER]: feed ${schema}/${data.docId}`);
 	// the gateway needs the workspace to open a keyed canvas; not every gateway feed plan names it for files.
 	const workspaceId = (data as { workspaceId?: string }).workspaceId || undefined;
-	const [result] = await vespaClient.crudService.insert([data], schema, { workspaceId });
+	const [result] = await orchestratorWrites.insert([data], schema, { workspaceId });
 	if (!result.success) {
 		throw new Error(`Failed to insert ${data.docId}: ${result.error}`);
 	}
@@ -2909,7 +2899,7 @@ async function handleVespaFileFeed(schema: VespaSchema, data: InsertDocument): P
  */
 async function handleVespaFileUpdate(docId: string, schema: VespaSchema, data: Partial<InsertDocument>, workspaceId?: string): Promise<void> {
 	logger.info(`[VESPA_FILE_WORKER]: update ${schema}/${docId}`);
-	const [result] = await vespaClient.crudService.update([{ docId, fields: data, workspaceId }], schema);
+	const [result] = await orchestratorWrites.update([{ docId, fields: data, workspaceId }], schema);
 	if (!result.success) {
 		throw new Error(`Failed to update ${docId}: ${result.error}`);
 	}
@@ -2920,7 +2910,7 @@ async function handleVespaFileUpdate(docId: string, schema: VespaSchema, data: P
  */
 async function handleVespaFileDelete(schema: VespaSchema, docId: string): Promise<void> {
 	logger.info(`[VESPA_FILE_WORKER]: delete ${schema}/${docId}`);
-	await vespaClient.crudService.delete(docId, schema);
+	await orchestratorWrites.delete(docId, schema);
 }
 
 /** Moved from workers/vespaFileWorker.ts. Indexes one file and updates its ingestion status, as the service actor in the file's workspace. */
@@ -2984,6 +2974,11 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 
 	const { schema, docId, jobType, app } = job.data;
 
+	if (handledByOrchestrator(job.data)) {
+		logger.info(`[VESPA_WORKER] Handing ${jobType} ${schema}/${docId} to the indexing orchestrator (Job ID: ${job.id})`);
+		return handOffToOrchestrator(job);
+	}
+
 	logger.info(
 		`[VESPA_WORKER] Processing ${jobType} job for ${schema}/${docId} (Job ID: ${job.id}, Job Name: ${job.name})`
 	);
@@ -3042,6 +3037,10 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 			});
 		}
 
+		// With client encryption on, extracted file chunks are the encryption service's ciphertext:
+		// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
+		if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { workspaceId: writeWorkspaceId ?? job.data.workspaceId, required: false });
+
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFeed(schema, mappedData as InsertDocument, writeWorkspaceId),
 			update: () => handleVespaUpdate(docId, schema, mappedData as InsertDocument, job.data.create, writeWorkspaceId),
@@ -3076,7 +3075,7 @@ async function handleVespaFeed(
 	workspaceId?: string,
 ): Promise<void> {
 	logger.info(`[Vespa-Worker]: queue ${schema} insert ${schema}/${data.docId}`);
-	const [result] = await vespaClient.crudService.insert([data], schema, { workspaceId });
+	const [result] = await orchestratorWrites.insert([data], schema, { workspaceId });
 	if (!result.success) {
 		throw new Error(`Failed to insert ${data.docId}: ${result.error}`);
 	}
@@ -3092,7 +3091,7 @@ async function handleVespaUpdate(
 	logger.info(`[Vespa-Worker]: queue ${schema} update ${schema}/${docId}`);
 	// create=true upserts a missing doc (used for user docs); undefined keeps the
 	// default partial-update behaviour for every other schema.
-	const [result] = await vespaClient.crudService.update(
+	const [result] = await orchestratorWrites.update(
 		[{ docId, fields: data, workspaceId }],
 		schema,
 		create ? { create: true } : undefined,
@@ -3104,7 +3103,7 @@ async function handleVespaUpdate(
 
 async function handleVespaDelete(schema: VespaSchema, docId: string): Promise<void> {
 	logger.info(`[Vespa-Worker]: queue ${schema} delete ${schema}/${docId}`);
-	await vespaClient.crudService.delete(docId, schema);
+	await orchestratorWrites.delete(docId, schema);
 }
 
 /** Moved from workers/vespaWorker.ts. Maps and feeds one document to Vespa, as the service actor in the job's workspace. */
@@ -3118,24 +3117,25 @@ export function processVespaJobInWorkspace(workspaceId: string, job: Bull.Job<Ve
   );
 }
 
-// ─── workers/aiProvisioningWorker.ts: find the workspace to provision in ───
-
-/** ai provisioning (org): the workspaces of the org, checked one workspace at a time. */
-export function findWorkspacesOfOrgForProvisioningData(orgId: string): Promise<string[]> {
-  return findWorkspacesWhere(
-    ['Organization'],
-    'ai provisioning (org): find a workspace of the org, one workspace at a time',
-    'ai-provisioning',
-    async () => await db.organization.findUnique({ where: { orgId }, select: { orgId: true } }),
-  );
-}
-
-/** ai provisioning (user): the workspaces where the org member has an active user. */
-export function findWorkspacesWithActiveMemberUserData(orgMemberId: string): Promise<string[]> {
-  return findWorkspacesWhere(
-    ['User'],
-    'ai provisioning (user): find the workspaces where the org member has an active user',
-    'ai-provisioning',
-    async () => await db.user.findFirst({ where: { orgMemberId, leftAt: null }, select: { id: true } }),
-  );
-}
+// AI provisioning is removed (see the aiProvisioningWorker section above): its workspace lookups.
+// // ─── workers/aiProvisioningWorker.ts: find the workspace to provision in ───
+//
+// /** ai provisioning (org): the workspaces of the org, checked one workspace at a time. */
+// export function findWorkspacesOfOrgForProvisioningData(orgId: string): Promise<string[]> {
+//   return findWorkspacesWhere(
+//     ['Organization'],
+//     'ai provisioning (org): find a workspace of the org, one workspace at a time',
+//     'ai-provisioning',
+//     async () => await db.organization.findUnique({ where: { orgId }, select: { orgId: true } }),
+//   );
+// }
+//
+// /** ai provisioning (user): the workspaces where the org member has an active user. */
+// export function findWorkspacesWithActiveMemberUserData(orgMemberId: string): Promise<string[]> {
+//   return findWorkspacesWhere(
+//     ['User'],
+//     'ai provisioning (user): find the workspaces where the org member has an active user',
+//     'ai-provisioning',
+//     async () => await db.user.findFirst({ where: { orgMemberId, leftAt: null }, select: { id: true } }),
+//   );
+// }

@@ -132,6 +132,11 @@ export interface ElectronAPI {
     onAppFocusChanged: (callback: (focused: boolean) => void) => () => void;
   };
   onNavigateTo: (callback: (url: string, workspaceId?: string) => void) => () => void;
+  /** A connector sign-in the system browser handed back (xyne-spaces://oauth/finish); absent
+   *  from a desktop app from before it could. */
+  /** This build's deep-link scheme (xyne-spaces, -dev, -sandbox). */
+  deepLinkScheme?: () => string | undefined;
+  onClawOAuthFinish?: (callback: (handback: { id: string; proof: string }) => void) => () => void;
   onBrowserNewTab: (callback: () => void) => () => void;
   onBrowserFindInPage: (callback: () => void) => () => void;
   /** Browser keys pressed inside a page — back, forward, the address, the tab list,

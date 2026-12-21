@@ -1,0 +1,36 @@
+{
+  "name": "@xyne/file-extract",
+  "version": "0.1.0",
+  "description": "Pure file text extraction (PDF text, Word, PowerPoint, spreadsheets, plain text): no database, no network",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "dependencies": {
+    "fast-xml-parser": "5.10.1",
+    "jszip": "3.10.1",
+    "pdfjs-dist": "6.2.108",
+    "xlsx": "npm:@e965/xlsx@0.20.3"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "5.9.3"
+  }
+}

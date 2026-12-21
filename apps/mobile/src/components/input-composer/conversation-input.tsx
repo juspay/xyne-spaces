@@ -39,6 +39,8 @@ export type ConversationInputProps = {
   onSend: ChatInputSendHandler;
   disabled?: boolean;
   placeholder?: string;
+  /** Shown while editing instead of `placeholder`. */
+  editPlaceholder?: string;
   editingMessage?: ChatInputEditingMessage | null;
   onCancelEdit?: () => void;
   onFocus?: (e: FocusEvent) => void;
@@ -52,6 +54,7 @@ function ConversationInputComponent({
   onSend,
   disabled = false,
   placeholder = DEFAULT_PLACEHOLDER,
+  editPlaceholder = EDIT_PLACEHOLDER,
   editingMessage = null,
   onCancelEdit,
   onFocus,
@@ -79,7 +82,7 @@ function ConversationInputComponent({
       key={composerKey}
       conversationId={conversationId}
       onSend={onSend}
-      placeholder={isEditing ? EDIT_PLACEHOLDER : placeholder}
+      placeholder={isEditing ? editPlaceholder : placeholder}
       suppressDraftSync={isEditing}
       editingMessage={editingMessage}
       threadId={threadId ?? ''}

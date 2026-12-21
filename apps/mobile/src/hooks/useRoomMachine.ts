@@ -74,27 +74,28 @@ export function useRoomStatus(): string {
 }
 
 /**
- * Returns true whenever the room machine is in an active call state
- * (initiating, connecting, connected, or disconnecting).
+ * Whether a room machine state value is an active call state (initiating,
+ * connecting, connected, or disconnecting).
+ */
+export function isInCallState(value: unknown): boolean {
+  const topState =
+    typeof value === 'object' && value !== null ? (Object.keys(value)[0] ?? 'idle') : value;
+  return (
+    topState === 'initiating' ||
+    topState === 'connecting' ||
+    topState === 'connected' ||
+    topState === 'disconnecting'
+  );
+}
+
+/**
+ * Returns true whenever the room machine is in an active call state.
  * Mirrors the dashboard's `isInCall` check in useCallHistory.
  */
 export function useIsInCall(): boolean {
   return useSyncExternalStore(
     subscribe,
-    useCallback(() => {
-      const snapshot = roomActor.getSnapshot();
-      const value = snapshot.value;
-      const topState =
-        typeof value === 'object' && value !== null
-          ? (Object.keys(value)[0] ?? 'idle')
-          : (value as string);
-      return (
-        topState === 'initiating' ||
-        topState === 'connecting' ||
-        topState === 'connected' ||
-        topState === 'disconnecting'
-      );
-    }, []),
+    useCallback(() => isInCallState(roomActor.getSnapshot().value), []),
   );
 }
 

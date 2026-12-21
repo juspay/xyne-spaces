@@ -7,6 +7,7 @@ import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
 import type { ComposerAttachment } from '../input-composer.types';
+import { useLatestRef } from '../utils/use-latest-ref';
 import {
   clearDraft,
   findZeroDraftForComposer,
@@ -56,6 +57,11 @@ export function useComposerDraftPersistence({
 }: UseComposerDraftPersistenceParams): UseComposerDraftPersistenceReturn {
   const zero = useZero();
   const [zeroDrafts] = useQuery(queries.userDrafts());
+  // Read at flush time through refs: `useZero` returns a new proxy each render and the drafts
+  // query updates while the user types, so as dependencies they rebuilt this callback, and every
+  // composer handler built on it, per keystroke.
+  const zeroRef = useLatestRef(zero);
+  const zeroDraftsRef = useLatestRef(zeroDrafts);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingWriteRef = useRef(false);
 
@@ -77,7 +83,7 @@ export function useComposerDraftPersistence({
 
     if (!isDraftEmpty(nextDraft) || suppressDraftSyncRef.current || !channelId) return;
 
-    const row = findZeroDraftForComposer(zeroDrafts ?? [], channelId, threadId);
+    const row = findZeroDraftForComposer(zeroDraftsRef.current ?? [], channelId, threadId);
     if (
       shouldKeepRemoteDraftAfterComposerClear({
         composerHasAttachments: attachmentsRef.current.length > 0,
@@ -90,7 +96,7 @@ export function useComposerDraftPersistence({
     if (!row) return;
     const remoteId = claimRemoteUserDraftDelete(row);
     if (!remoteId) return;
-    void zero.mutate(mutators.draftMessages.delete({ id: remoteId }));
+    void zeroRef.current.mutate(mutators.draftMessages.delete({ id: remoteId }));
   }, [
     attachmentsRef,
     channelId,
@@ -99,8 +105,8 @@ export function useComposerDraftPersistence({
     suppressDraftSyncRef,
     textRef,
     threadId,
-    zero,
-    zeroDrafts,
+    zeroDraftsRef,
+    zeroRef,
   ]);
 
   const scheduleDraftPersist = useCallback((): void => {

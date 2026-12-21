@@ -22,7 +22,6 @@ import {
   buildAttachedContextPayload,
   type AttachedContextRef,
 } from "../services/agentChatContextService.js";
-import { storeForSession as storeAttachedContextForSession } from "../mcp/attached-context-injector.js";
 import { parseSdlcAgentRunContext } from "../mcp/sdlc-agent-run-context.js";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { resolveCustomSubagentsForRun } from "./subagent-resolver.js";
@@ -43,7 +42,7 @@ import { mintSessionToken } from "./session-tokens.js";
 import { runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
-import { approvedRunIn, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
+import { approvedRunIn, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
 import { resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
 import {
   resolveAgentProviderConfigs,
@@ -72,6 +71,9 @@ const log = createLogger("run");
 
 /** start-run's error when the data plane refused the run for want of the user's approval. */
 export const RUN_APPROVAL_REQUIRED = "approval-required";
+/** A scheduled job's fire refused: its approval ended (or there is none). Its owner approves it
+ *  again from the job ("Approve to run"); retrying the fire can't help. */
+export const JOB_APPROVAL_ENDED = "This scheduled job's approval has ended. Approve it again from the job to keep it running.";
 
 export const RECORDING_MAX_BYTES = 1024 * 1024 * 1024;
 const RECORDING_REF_TTL_SECONDS = 6 * 60 * 60;
@@ -1265,6 +1267,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         progress: progressTargetOf({ progressUrl, conversationId, agentSlug }),
         ...(transitKey ? { transit: { key: transitKey, userId: resolved.userId } } : {}),
         client: input.browser?.client,
+        attached: attachedRefs(attachedContext),
         // The user's approval: their browser's device signature; or, for a scheduled job's fire,
         // the delegation they signed for that job (the data plane checks its task, context and
         // conversation). A run the agent owns needs none (lib/agent-owned-run.ts). Without
@@ -1280,6 +1283,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       // No (valid) approval from the user's browser: say so, so the surface can ask for their passkey.
       if (/\/v1\/runs\/start 403: (device|signature|continues)/.test(errMsg(err))) {
         return { ok: false, status: 403, error: RUN_APPROVAL_REQUIRED };
+      }
+      if (/\/v1\/runs\/start 403: (no-delegation|delegation-expired)/.test(errMsg(err))) {
+        return { ok: false, status: 403, error: JOB_APPROVAL_ENDED };
       }
       return { ok: false, status: 503, error: "Could not start the run" };
     }
@@ -1439,14 +1445,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           sessionErr instanceof Error ? sessionErr.message : sessionErr,
         );
       }
-    }
-
-    // Persist attached items for the lifetime of this session so the MCP /call
-    // boundary can default-fill missing channelId/conversationId on spaces-*
-    // tool calls (see mcp/attached-context-injector.ts). Fire-and-forget — the
-    // run still works without it; only auto-scoping is degraded.
-    if (normalizedAttached.length > 0) {
-      storeAttachedContextForSession(sessionId, normalizedAttached).catch(() => {});
     }
 
     // Pipeline-mode trust gate (see forwardBody below). Honor a requested pipeline
@@ -1644,6 +1642,23 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     };
   }
 }
+
+/**
+ * What the user attached, as runs/start takes it: the channels, tickets and calls, each item's
+ * kind, id and thread as the browser sent and signed them (the data plane leaves other kinds out
+ * of the claim too, plane/attached.rs).
+ */
+function attachedRefs(items: unknown): AttachedRef[] {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((i: unknown) => {
+    const item = i as { type?: unknown; id?: unknown; threadId?: unknown } | null;
+    if (typeof item?.type !== "string" || !SCOPING_KINDS.has(item.type) || typeof item.id !== "string") return [];
+    return [{ type: item.type, id: item.id, ...(typeof item.threadId === "string" ? { threadId: item.threadId } : {}) }];
+  });
+}
+
+/** The attached kinds that scope a Spaces call. */
+const SCOPING_KINDS = new Set(["channel", "ticket", "call"]);
 
 /**
  * The user's approval runs/start gets: the browser's device signature (with the message and the

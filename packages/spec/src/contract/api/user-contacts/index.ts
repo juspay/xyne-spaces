@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // The caller's own Google / Microsoft contacts, for "Add from Google/Microsoft Workspace" in the
@@ -25,7 +26,8 @@ export const userContacts = route('/user-contacts', {
       success: z.literal(true),
       provider: contactsProvider.nullable(),
       connected: z.boolean(),
-      contacts: z.array(z.object({ name: z.string().nullable(), email: z.string() })),
+      // The name is sealed, as in the desk contacts list (GoogleService.listContacts).
+      contacts: z.array(z.object({ name: unreadableString().nullable(), email: z.string() })),
     }),
   },
   /** Starts the incremental contacts authorization: the provider's consent URL. */

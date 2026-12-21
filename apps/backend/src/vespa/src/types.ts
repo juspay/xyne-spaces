@@ -395,6 +395,8 @@ export interface VespaFileDocument extends VespaDocument {
   documentOutline?: string;
   /** A keyed canvas's DB blob instead of `chunks`: the vespa gateway decrypts and chunks it. */
   canvasContent?: CanvasBlob;
+  /** A keyed canvas's chunks sealed under the canvas key by the encryption service; the gateway stores them in chunks_enc. */
+  canvasChunksSealed?: string[];
 }
 
 export interface PullRequestReference {

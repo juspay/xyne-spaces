@@ -11,9 +11,10 @@ export interface ClientManifestFieldRule {
 }
 
 /**
- * A rule names its fields one of two ways. `plaintextFields` (Zero mutators): the fields sent as
- * plaintext; the client encrypts every other non-empty top-level string. `fields` (older
- * rules): each field's treatment; a field it does not name is sent as it is.
+ * A rule names its fields one of two ways. `plaintextFields`: the paths sent as plaintext ("title",
+ * "a.b.d", "items[].id"; a path covers every leaf under it); the client encrypts every other
+ * non-empty string, at any depth. `fields` (older rules): each top-level field's treatment; a
+ * field it does not name is sent as it is.
  *
  * `skipTransform` (REQUEST rules only; absent = false): the route does not go through the
  * encryption service, so the client sends the body as it is and encrypts nothing, whatever

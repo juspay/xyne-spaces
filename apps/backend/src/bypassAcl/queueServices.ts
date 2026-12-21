@@ -387,6 +387,7 @@ async function googlePerformManualSync(sourceId: string): Promise<void> {
   try {
     const { events, truncated } = await fetchGoogleEventsInRange(
       credentials.accessToken,
+      user.workspaceId,
       now,
       future,
       MAX_CALENDAR_EVENTS_PER_SYNC
@@ -453,6 +454,7 @@ async function googlePerformIncrementalSync(
 
     const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
       credentials.accessToken,
+      user.workspaceId,
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
@@ -487,7 +489,7 @@ async function googlePerformIncrementalSync(
 
   try {
     const syncToken = jobData.syncToken ?? subscription.lastSyncCursor;
-    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, syncToken, {
+    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
       maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
       pageToken: jobData.pageToken,
     });
@@ -500,6 +502,7 @@ async function googlePerformIncrementalSync(
 
       const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
         credentials.accessToken,
+        user.workspaceId,
         MAX_CALENDAR_EVENTS_PER_SYNC
       );
 
@@ -1059,6 +1062,7 @@ export function reassignOpenTicketsAwayFromUserInWorkspace(
   userId: string,
   userGroupId: string,
   workspaceId: string,
+  options: { onlyIfGroupAllows?: boolean } = {},
 ): Promise<void> {
   const prisma = DatabaseClient.getInstance();
   return asService(
@@ -1067,6 +1071,17 @@ export function reassignOpenTicketsAwayFromUserInWorkspace(
     'ticket-reassignment-queue',
     workspaceId,
     async () => {
+      if (options.onlyIfGroupAllows) {
+        const group = await prisma.userGroup.findUnique({
+          where: { id: userGroupId },
+          select: { reassignOnUnavailable: true },
+        });
+        if (group?.reassignOnUnavailable !== true) {
+          logger.info(`⏭️ [TICKET-REASSIGNMENT] Group ${userGroupId} does not reassign on unavailable; skipping user ${userId}`);
+          return;
+        }
+      }
+
       logger.info(`🔄 [TICKET-REASSIGNMENT] Processing open tickets for user ${userId} in group ${userGroupId}`);
 
       // Walk the ticket table forward by id in small pages so a user with a large

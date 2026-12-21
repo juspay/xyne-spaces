@@ -62,6 +62,21 @@ export const EXTRACTORS = [
   'subjectPriority',
   'xchatPlaceholder',
   'callState',
+  'channelMentionIds',
+  'mentionUsernames',
+  'slackMentionTokens',
+  'blockKitUserIds',
+  'blockKitGroupIds',
+  'flowErrors',
+  'chosenId',
+  'tagPicks',
+  'ticketTitleReply',
+  'resourceName',
+  'emailAddress',
+  'hrefUrls',
+  'isoDateTime',
+  'httpEtag',
+  'pageToken',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -214,6 +229,56 @@ export interface ExtractorOutput {
   xchatPlaceholder: boolean;
   /** A telephony call email's body: the call's plain state (no disposition, comments or AI summary); null when not a call. */
   callState: TelephonyCallState | null;
+  /** Channels referenced as `#channel` spans (`data-channel-mention` with `data-channel-id`), deduplicated; not `@channel`. */
+  channelMentionIds: string[];
+  /** Names of the users mentioned, one per user: a span's `data-username`, a `<userid:…>` token's id (no name to read). */
+  mentionUsernames: string[];
+  /**
+   * Slack-format text or a serialised Slack message part: the distinct `<@token>` tokens, legacy
+   * handles (`<@harry.sharma>`) included (findSlackMentionTokens). The backend resolves the handles.
+   */
+  slackMentionTokens: string[];
+  /**
+   * A serialised Slack `blocks` or `attachments` array (JSON): every Slack user id in it, the
+   * `user_id`s of rich_text elements included (collectAllSlackUserIds), each once.
+   */
+  blockKitUserIds: string[];
+  /** A serialised Slack `blocks` or `attachments` array (JSON): every Slack user group id in it, each once. */
+  blockKitGroupIds: string[];
+  /**
+   * A serialised Flow UI definition (JSON): null when it is a valid flow (validateFlowDefinition),
+   * else what is wrong with it (formatValidationErrors), for the app's 400.
+   */
+  flowErrors: string[] | null;
+  /** A model's pick among candidates the backend sent (`{ "id": … }`): the id when id-shaped, else null. */
+  chosenId: string | null;
+  /**
+   * A tagging reply (`{ tags: [{ category, tag, reason }] }`): per well-formed entry, its place in
+   * `tags`, the category and tag names (lowercase, hyphen-separated), and whether it gave a reason.
+   * The reason itself stays sealed (compose `replyJsonText`).
+   */
+  tagPicks: { index: number; category: string; tag: string; hasReason: boolean }[] | null;
+  /**
+   * A ticket title reply (`{ title, ticketType }`): whether it has a title, and the ticket type
+   * when id-shaped. The title itself stays sealed (compose `replyJsonText`).
+   */
+  ticketTitleReply: { hasTitle: boolean; ticketType: string | null } | null;
+  /**
+   * An identifier that may hold `/`: a repository (`owner/repo`), a branch (`feature/x`), a Google
+   * resource name (`spaces/abc`). The value when it is letters, numerals and `. _ : @ - /` (at most
+   * 512, no empty, `.` or `..` part, no `/` at either end); null otherwise.
+   */
+  resourceName: string | null;
+  /** An email address (`local@domain.tld`, at most 254, no spaces or `<>`), as it came; null otherwise. */
+  emailAddress: string | null;
+  /** The https URLs in the text's `href="…"` attributes, as written there (HTML-escaped). */
+  hrefUrls: string[];
+  /** An ISO 8601 date (`2026-12-01`) or date-time (`2026-12-01T10:00:00+05:30`), as it came; null otherwise. */
+  isoDateTime: string | null;
+  /** An HTTP entity tag (`"3181161784712000"`, `W/"…"`), as it came; null otherwise. */
+  httpEtag: string | null;
+  /** An opaque paging or sync token (letters, numerals, `- _ . ~ + / =`, at most 2048); null otherwise. */
+  pageToken: string | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -361,6 +426,21 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
     })
     .nullable()
     .optional() as z.ZodType<TelephonyCallState | null | undefined>,
+  channelMentionIds: z.array(z.string()).optional(),
+  mentionUsernames: z.array(z.string()).optional(),
+  slackMentionTokens: z.array(z.string()).optional(),
+  blockKitUserIds: z.array(z.string()).optional(),
+  blockKitGroupIds: z.array(z.string()).optional(),
+  flowErrors: z.array(z.string()).nullable().optional(),
+  chosenId: z.string().nullable().optional(),
+  tagPicks: z.array(z.object({ index: z.number(), category: z.string(), tag: z.string(), hasReason: z.boolean() })).nullable().optional(),
+  ticketTitleReply: z.object({ hasTitle: z.boolean(), ticketType: z.string().nullable() }).nullable().optional(),
+  resourceName: z.string().nullable().optional(),
+  emailAddress: z.string().nullable().optional(),
+  hrefUrls: z.array(z.string()).optional(),
+  isoDateTime: z.string().nullable().optional(),
+  httpEtag: z.string().nullable().optional(),
+  pageToken: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

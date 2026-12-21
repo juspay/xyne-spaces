@@ -12,11 +12,14 @@
  * and in the recipient's browser.
  */
 import crypto from 'node:crypto';
-import { MessageType, validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
 import type { MessageDelivery } from '@xyne/shared';
+import type { FieldFacts, UnreadableString } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { redisService } from '@/services/redisService';
-import { isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
+import { openForSocket } from '@/services/websocketService';
+import { isAlphanumericId } from '@/utils/contentUtils';
+import { buildBotFlow, flowCheck } from './botMessageContent';
 import { ContentFormat } from '../types';
 import { mintFlowToken } from './flowToken';
 
@@ -36,8 +39,13 @@ export interface EphemeralDeliveryArgs {
    * what the capability token authorises.
    */
   appId?: string;
-  /** An interactive card. Validated here; callers pass their own shape through. */
-  flow?: unknown;
+  /**
+   * An interactive card, sealed whole (JSON text, as the app sent it): checked here by
+   * `flowFacts` (flowErrors), completed and built by compose under `workspaceId`'s key.
+   */
+  flow?: UnreadableString;
+  flowFacts?: FieldFacts;
+  workspaceId?: string;
   /** Rendered HTML or markdown, used when there is no `flow`. */
   content?: string;
   /**
@@ -56,48 +64,40 @@ export type EphemeralDeliveryResult =
   | { ok: false; reason: 'not_in_channel' | 'invalid_app' | 'invalid_flow'; details?: string[] };
 
 /**
- * Build the stored-message-shaped content for an interactive ephemeral card.
+ * Build the stored-message-shaped content for an interactive ephemeral card, and the flow itself
+ * for a popup, from the card the app sent sealed (compose appFlowMessage, which completes it).
  *
  * Mirrors what postMessage embeds for a persisted flow, with one difference that
  * matters: a persisted message's appId is read back out of `data-flow-appid`,
  * which only works because the row is trusted server state. Nothing stores this
- * card, so the appId travels as a signed token instead and the attribute is
- * along only for the renderer.
+ * card, so the appId travels as a signed token (in the flow's `data`) instead and
+ * the attribute is along only for the renderer. Opened only as it goes to the
+ * recipient's sockets (openForSocket).
  */
-function buildFlowContent(
-  flow: unknown,
+async function buildFlowContent(
+  flow: UnreadableString,
+  flowFacts: FieldFacts | undefined,
   appId: string,
   token: string,
-):
+  workspaceId: string,
+): Promise<
   | { ok: true; content: string; flowJSON: Record<string, unknown> }
-  | { ok: false; reason: 'invalid_app' | 'invalid_flow'; details?: string[] } {
+  | { ok: false; reason: 'invalid_app' | 'invalid_flow'; details?: string[] }
+> {
   if (!isAlphanumericId(appId)) {
     return { ok: false, reason: 'invalid_app' };
   }
-
-  const flowResult = validateFlowDefinition(flow);
-  if (!flowResult.success) {
-    return { ok: false, reason: 'invalid_flow', details: formatValidationErrors(flowResult) };
+  const flowErrors = flowCheck(flowFacts);
+  if (flowErrors) {
+    return { ok: false, reason: 'invalid_flow', details: flowErrors };
   }
-
-  // Injected AFTER validation and into `data`, not the top level: the schema
-  // strips unknown top-level keys, so a token placed there would silently
-  // vanish, while `data` is a passthrough record and survives every round-trip
-  // back through context.flowJSON.
-  const flowJSON = {
-    ...flowResult.data,
-    data: { ...(flowResult.data.data ?? {}), __xyneFlowToken: token },
-  };
-
-  const flowId = flowResult.data.screenId ?? crypto.randomUUID();
-  const escapedJSON = JSON.stringify(flowJSON).replace(/"/g, '&quot;');
-  const flowFallback = encodeHtmlAttr(flowFallbackLabel(flowJSON));
-
-  return {
-    ok: true,
-    content: `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`,
-    flowJSON: flowJSON as unknown as Record<string, unknown>,
-  };
+  const options = { appId, flowId: crypto.randomUUID(), complete: true, idFromScreen: true, token } as const;
+  const [content, json] = await Promise.all([
+    buildBotFlow(flow, { ...options, output: 'content' }, workspaceId),
+    buildBotFlow(flow, { ...options, output: 'json' }, workspaceId),
+  ]);
+  // The popup renders a screen, not HTML: the flow itself goes along so it need not re-parse the content.
+  return { ok: true, content: openForSocket(content), flowJSON: JSON.parse(openForSocket(json)) as Record<string, unknown> };
 }
 
 /**
@@ -148,7 +148,10 @@ export async function deliverEphemeralMessage(
       return { ok: false, reason: 'invalid_app' };
     }
     const token = mintFlowToken({ appId: args.appId, userId: args.recipientId, messageId });
-    const built = buildFlowContent(args.flow, args.appId, token);
+    if (!args.workspaceId) {
+      return { ok: false, reason: 'invalid_flow' };
+    }
+    const built = await buildFlowContent(args.flow, args.flowFacts, args.appId, token, args.workspaceId);
     if (!built.ok) {
       return { ok: false, reason: built.reason, ...(built.details && { details: built.details }) };
     }

@@ -16,7 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { KeyboardGestureArea } from 'react-native-keyboard-controller';
 import Animated, {
   Easing,
@@ -38,6 +38,7 @@ import {
   ShareTargetNative,
   normalizeIncomingSharePayload,
   sanitizeIncomingSharePayload,
+  waitForAttachmentsUploaded,
 } from '@/src/features/share-target';
 import { useAllUnreadCount, getChannelDisplayName } from '@/src/hooks/useChannels';
 import { useDmList } from '@/src/hooks/useDmList';
@@ -552,6 +553,10 @@ function ShareTargetScreen(): ReactElement {
         if (failed) {
           throw new Error(failed.error || 'Attachment upload failed');
         }
+        await waitForAttachmentsUploaded(
+          zero,
+          attachments.map(a => a.attachmentId),
+        );
       }
 
       const pendingAttachments = attachments.map(a => ({
@@ -894,7 +899,7 @@ function ShareComposer({
         className='rounded-[22px] border-[0.5px] border-border'
         style={shareComposerStyles.clip}
       >
-        <BlurView
+        <EffectBlurView
           pointerEvents='none'
           intensity={52}
           tint={isDark ? 'dark' : 'light'}

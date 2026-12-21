@@ -7,6 +7,8 @@ import { agentRunRepository, chatMessageRepository } from "../repositories/index
 import { errMsg } from "./errors.js";
 import { resolveFastMode } from "./fast-mode.js";
 import { runFor } from "./run-control.js";
+import { bindRun } from "./callback-binding.js";
+import { mintChatSessionId } from "./chat-run-record.js";
 import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("xyne-ai-continuation");
@@ -80,7 +82,7 @@ export async function dispatchXyneAiContinuationRun(input: {
 
     const callbackId = randomUUID();
     const base = `${CONFIG.internalUrl}/claw/api/v1/internal/agent-chat/${encodeURIComponent(input.agentSlug)}/chat/${encodeURIComponent(input.conversationId)}`;
-    const query = `callbackId=${callbackId}&assistantMessageId=${assistantMsg.id}`;
+    const query = `callbackId=${callbackId}`;
 
     const { resolveAgentProviderConfigs } = await import("./agent-provider-config.js");
     const providers = input.agent
@@ -110,7 +112,11 @@ export async function dispatchXyneAiContinuationRun(input: {
       ? withAiScreenPresentationTools(storedConfig, storedConfig["tools"], delegationTier)
       : null;
 
+    // The run's session, chosen here so its stream is bound before it starts (lib/callback-binding.ts).
+    const sessionId = mintChatSessionId();
+    await bindRun(callbackId, { sid: sessionId, userId: input.userId, orgId: input.orgId, conversationId: input.conversationId, agentSlug: input.agentSlug, assistantMessageId: assistantMsg.id });
     const started = await runFor({
+      sessionId,
       userId: input.userId,
       task: input.prompt,
       ...(input.context ? { context: input.context } : {}),

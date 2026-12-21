@@ -684,7 +684,7 @@ export class SummarizeController {
    * with no key.
    */
   private async eventForCaller(req: Request, event: Record<string, unknown>): Promise<string> {
-    const answer = await answerForCaller(req, event);
+    const answer = await answerForCaller(req, event, req.user?.workspaceId);
     return JSON.stringify(answer.body);
   }
 

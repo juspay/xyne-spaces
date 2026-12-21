@@ -166,35 +166,47 @@ describe("the call record", () => {
     expect(err).toMatchObject({ status, message });
   });
 
-  it("calls as the user: a body is sealed first and then sent as the envelope, a GET carries the door envelope", async () => {
-    const calls = stubFetch(200, { id: "T-9" });
+  it("calls as the user: each call is sealed first, a body by the claw manifest Spaces answered with, then sent as sealed", async () => {
+    const MANIFEST = "ENC:v1|tk-1|TUFOSUZFU1Q=";
+    const calls = stubFetch(200, {}, (c) =>
+      new Response(JSON.stringify(c.url.endsWith("/internal/claw/user/client-manifest") ? { clientManifest: MANIFEST } : { id: "T-9" })),
+    );
     const tool = async () => (await spacesFetch("/api/vespaSearch/claw?q=a"), post("/api/tickets/claw", { title: "t" }));
-    const s1 = spaces({ doorEnvelope: "door-1" });
+    const read = { id: "gets GET http://spaces/internal/claw/user/vespaSearch?q=a", method: "GET", path: "/internal/claw/user/vespaSearch?q=a", digest: dig("GET", "/internal/claw/user/vespaSearch?q=a", "") };
+    // Round 1: the read's door first.
+    const s1 = spaces();
     const r1 = await run(asUser, s1, tool);
+    expect(needsOf(r1).seal).toEqual([read]);
+    expect(calls).toHaveLength(0);
+    // Round 2: the read goes with its door; the write fetches the manifest and asks for its seal.
+    const s2 = next(s1, r1, { sealed: { [read.id]: { digest: read.digest, door: "door-r" } } });
+    const r2 = await run(asUser, s2, tool);
     const digest = dig("POST", "/internal/claw/user/tickets", JSON.stringify({ title: "t" }));
-    expect(needsOf(r1).seal).toEqual([{ k: 0, method: "POST", path: "/internal/claw/user/tickets", digest, body: { title: "t" } }]);
-    expect(await run(asUser, next(s1, r1, { doorEnvelope: "door-2", sealed: { "0": { digest, envelope: "sealed-0" } } }), tool)).toEqual({ result: { id: "T-9" } });
-    expect(calls.map((c) => [c.url, c.headers["x-xyne-claw-envelope"], c.body])).toEqual([
-      ["http://spaces/internal/claw/user/vespaSearch?q=a", "door-1", undefined],
-      ["http://spaces/internal/claw/user/tickets", undefined, JSON.stringify({ envelope: "sealed-0" })],
+    expect(needsOf(r2).seal).toEqual([{ id: "bodies 0", method: "POST", path: "/internal/claw/user/tickets", digest, body: { title: "t" }, manifest: MANIFEST }]);
+    // Round 3: the write goes exactly as the data plane sealed it.
+    const s3 = next(s2, r2, { sealed: { "bodies 0": { digest, door: "door-w", body: '{"title":"ENC:v1|tk-1|dA=="}' } } });
+    expect(await run(asUser, s3, tool)).toEqual({ result: { id: "T-9" } });
+    expect(calls.map((c) => [c.url, c.headers["x-xyne-claw-envelope"], c.headers["x-xyne-transit-proxy"], c.body])).toEqual([
+      ["http://spaces/internal/claw/user/vespaSearch?q=a", "door-r", undefined, undefined],
+      ["http://spaces/internal/claw/user/client-manifest", undefined, "claw;3", undefined],
+      ["http://spaces/internal/claw/user/tickets", "door-w", undefined, '{"title":"ENC:v1|tk-1|dA=="}'],
     ]);
     expect(calls.every((c) => !c.headers["Authorization"] && !c.headers["x-claw-transit-lane"])).toBe(true);
     expect(JSON.stringify(calls)).not.toContain("user.jwt.token");
   });
 
-  it("never sends an envelope sealed for another body", async () => {
+  it("never sends a call sealed for another body", async () => {
     const calls = stubFetch();
-    const sealed = { "0": { digest: dig("POST", "/internal/claw/user/tickets", JSON.stringify({ title: "t" })), envelope: "sealed-0" } };
-    await expect(run(asUser, spaces({ doorEnvelope: "d", sealed }), () => post("/api/tickets/claw", { title: "u" }))).rejects.toThrow("replay diverged after a write");
+    const sealed = { "bodies 0": { digest: dig("POST", "/internal/claw/user/tickets", JSON.stringify({ title: "t" })), door: "d", body: "{}" } };
+    await expect(run(asUser, spaces({ sealed }), () => post("/api/tickets/claw", { title: "u" }))).rejects.toThrow("replay diverged after a write");
     expect(calls).toHaveLength(0);
   });
 
   it("keeps other routes, other identities and calls outside a record off the door, and never falls back to the agent's token", async () => {
     const calls = stubFetch();
-    await run(asUser, spaces({ doorEnvelope: "d" }), () => post("/api/apps/chat/postMessage"));
-    await run(asUser, spaces({ doorEnvelope: "d" }), () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" }, { ...base, token: APP }));
+    await run(asUser, spaces(), () => post("/api/apps/chat/postMessage"));
+    await run(asUser, spaces(), () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" }, { ...base, token: APP }));
     await withCallEnv(asUser, () => post("/api/tickets/claw"));
-    await expect(run(asUser, spaces(), () => spacesFetch("/api/tickets/claw"))).rejects.toThrow(/no door envelope/);
     expect(calls.map((c) => [c.url, c.headers["Authorization"], c.headers["x-claw-transit-lane"]])).toEqual([
       ["http://spaces/api/apps/chat/postMessage", "Bearer agent-tok", "3"],
       ["http://spaces/api/tickets/claw", `Bearer ${APP}`, undefined],
@@ -202,10 +214,23 @@ describe("the call record", () => {
     ]);
   });
 
-  it.each([["GET"], ["POST"]])("asks for a fresh door envelope when Spaces refuses an expired one (%s), recording nothing", async (method) => {
+  it("a download as the user carries a door of its own", async () => {
+    const calls = stubFetch(200, {});
+    const id = "download GET http://spaces/internal/claw/user/attachments/att-1/download";
+    const r = await run(asUser, spaces(), () => spacesFetchBuffer("/api/attachments/claw/att-1/download"));
+    expect(needsOf(r).seal).toEqual([{ id, method: "GET", path: "/internal/claw/user/attachments/att-1/download", digest: dig("GET", "/internal/claw/user/attachments/att-1/download", "") }]);
+    await run(asUser, spaces({ sealed: { [id]: { digest: needsOf(r).seal[0]!.digest, door: "door-d" } } }), () => spacesFetchBuffer("/api/attachments/claw/att-1/download"));
+    expect(calls.map((c) => [c.url, c.headers["x-xyne-claw-envelope"]])).toEqual([["http://spaces/internal/claw/user/attachments/att-1/download", "door-d"]]);
+  });
+
+  it.each([["GET"], ["POST"]])("asks for fresh doors when Spaces refuses an expired one (%s), recording nothing", async (method) => {
     stubFetch(401, { error: "Unauthorized", message: "Authentication failed" });
-    const tool = () => (method === "GET" ? spacesFetch("/api/tickets/claw/T-1") : post("/api/tickets/claw"));
-    const r = await run(asUser, spaces({ doorEnvelope: "old", sealed: { "0": { digest: dig("POST", "/internal/claw/user/tickets"), envelope: "s0" } } }), tool);
+    const tool = () => (method === "GET" ? spacesFetch("/api/tickets/claw/T-1") : spacesFetch("/api/tickets/claw/T-1/close", { method: "POST" }));
+    const sealed = {
+      "gets GET http://spaces/internal/claw/user/tickets/T-1": { digest: dig("GET", "/internal/claw/user/tickets/T-1", ""), door: "old" },
+      "bodies 0": { digest: dig("POST", "/internal/claw/user/tickets/T-1/close", ""), door: "old" },
+    };
+    const r = await run(asUser, spaces({ sealed }), tool);
     expect(r).toEqual({ needs: { open: [], seal: [], door: true, record: empty() } });
   });
 

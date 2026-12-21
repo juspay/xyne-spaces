@@ -1,8 +1,14 @@
 import type { ViewStyle } from 'react-native';
-import { parseInitialMessageMd } from '@xyne/shared';
 
 import type { ChatOpenPaintSource } from '@/src/features/chat/v2/chatOpenTimingLogger';
 import type { ChatRow } from '@/src/features/chat/v2/components/chat/chat-list-rows';
+import type {
+  ChatMessageRun,
+  ChatRowRenderers,
+} from '@/src/features/chat/v2/components/chat/chat-renderers';
+import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
+import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 export type ChatOpenPhase = 'paintOnly' | 'liveHydrating' | 'liveFresh';
 export type ChatOpenCase = 'seeded-target' | 'seeded-tail' | 'empty';
@@ -38,6 +44,7 @@ export const deriveConversationOpenState = ({
 };
 
 export type ChatInitialScrollMode = 'tail' | 'target' | 'unread';
+export type ChatUnreadPlacement = 'pending' | 'divider' | 'none';
 
 /**
  * Direct opens keep the latest tail as viewport owner while cached and live
@@ -476,18 +483,88 @@ export const resolveChatInitialScrollMode = ({
   hasTarget,
   targetIsAtTail,
   shouldAnchorToUnreadBoundary,
+  unreadPlacement,
 }: {
   hasRows: boolean;
   hasRouteAnchor: boolean;
   hasTarget: boolean;
   targetIsAtTail: boolean;
   shouldAnchorToUnreadBoundary: boolean;
+  unreadPlacement: ChatUnreadPlacement;
 }): ChatInitialScrollMode | null => {
   if (!hasRows) return null;
-  if (shouldAnchorToUnreadBoundary) return 'unread';
+  if (shouldAnchorToUnreadBoundary) {
+    if (unreadPlacement === 'pending') return null;
+    return unreadPlacement === 'divider' ? 'unread' : 'tail';
+  }
   if (!hasRouteAnchor) return 'tail';
   if (!hasTarget) return null;
   return targetIsAtTail ? 'tail' : 'target';
+};
+
+export const resolveUnreadPlacement = ({
+  shouldAnchorToUnreadBoundary,
+  isInitialLoadComplete,
+  isLiveFresh,
+  hasDivider,
+  hasBoundaryCoverage,
+  isCacheCurrent,
+  hasInitialLoadError,
+  hasHoldExpired,
+}: {
+  shouldAnchorToUnreadBoundary: boolean;
+  isInitialLoadComplete: boolean;
+  isLiveFresh: boolean;
+  hasDivider: boolean;
+  hasBoundaryCoverage: boolean;
+  isCacheCurrent: boolean;
+  hasInitialLoadError: boolean;
+  hasHoldExpired: boolean;
+}): ChatUnreadPlacement => {
+  if (!shouldAnchorToUnreadBoundary) return 'pending';
+  const isLiveWindow = isInitialLoadComplete && isLiveFresh;
+  // Rows on both sides of the boundary fix the divider's position, so a revisit
+  // with a warm cache lands without waiting for the network.
+  if (hasDivider) {
+    return isLiveWindow || hasBoundaryCoverage || hasInitialLoadError || hasHoldExpired
+      ? 'divider'
+      : 'pending';
+  }
+  // No divider is final once the rows reach the channel's last activity:
+  // nothing new is missing from them, so there is nothing to wait for.
+  return isLiveWindow || isCacheCurrent || hasInitialLoadError || hasHoldExpired
+    ? 'none'
+    : 'pending';
+};
+
+export type UnreadOpenOutcome =
+  | 'divider_shown'
+  | 'divider_off_screen'
+  | 'divider_missing'
+  | 'no_new_messages'
+  | 'messages_not_loaded';
+
+/**
+ * How an unread open ended. `no_new_messages` is expected: the channel's
+ * activity moved without a new main-chat message from someone else (a call or
+ * bot reply in a thread, or only own or system messages). The others besides
+ * `divider_shown` mean the user never saw the divider.
+ */
+export const resolveUnreadOpenOutcome = ({
+  wasDividerSeen,
+  hasDivider,
+  hasNewMessages,
+  hasLoadedLatest,
+}: {
+  wasDividerSeen: boolean;
+  hasDivider: boolean;
+  hasNewMessages: boolean;
+  hasLoadedLatest: boolean;
+}): UnreadOpenOutcome => {
+  if (wasDividerSeen) return 'divider_shown';
+  if (hasDivider) return 'divider_off_screen';
+  if (hasNewMessages) return 'divider_missing';
+  return hasLoadedLatest ? 'no_new_messages' : 'messages_not_loaded';
 };
 
 export const SCROLL_TO_BOTTOM_THRESHOLD = 1000;
@@ -501,6 +578,9 @@ export const CHAT_OPEN_STABLE_WINDOW_MS = 500;
 // Empty opens get a short terminal boundary; once rows exist, the list stays
 // visible and exact-target sync continues without covering it with a loader.
 export const CHAT_OPEN_SYNC_TIMEOUT_MS = 2_000;
+// A revisit lands on the divider in about 0.8-1.0 s on device. Past this, an
+// unread open lands with the rows it has instead of keeping the shimmer up.
+export const UNREAD_OPEN_MAX_HOLD_MS = 3_000;
 export const MAX_REASONABLE_ROUTE_OPEN_LATENCY_MS = 30_000;
 export const OPEN_PLACEHOLDER_ROW_COUNT = 4;
 export const OPEN_PLACEHOLDER_ROW_KEYS = Array.from(
@@ -508,19 +588,14 @@ export const OPEN_PLACEHOLDER_ROW_KEYS = Array.from(
   (_, index) => `open-placeholder-${index}`,
 );
 export const ROW_PROMOTION_NEAR_VISIBLE_BUFFER = 3;
-export const UNREAD_JUMP_PREFETCH_BEFORE = 4;
-export const UNREAD_JUMP_PREFETCH_AFTER = 16;
 export const FALLBACK_ROW_PROMOTION_BOTTOM_WINDOW = 12;
 export const ANCHOR_TOP_GAP = 12;
 export const ANCHOR_MESSAGE_VIEW_POSITION = 0.5;
-export const UNREAD_DIVIDER_VIEW_POSITION = 0.38;
-export const UNREAD_FIRST_MESSAGE_VIEW_POSITION = 0.44;
-export const UNREAD_JUMP_MAX_CORRECTION_PASSES = 24;
-export const UNREAD_JUMP_POSITION_TOLERANCE_PX = 32;
-export const UNREAD_JUMP_STABLE_HOLD_MS = 720;
+// The divider lands just below the floating date pill (8 pt margin + 25 pt pill),
+// so the pill never covers it and message heights cannot move it.
+export const UNREAD_DIVIDER_TOP_OFFSET = 40;
 export const CONTENT_EXPANSION_ANCHOR_RELEASE_MS = 220;
 export const MAX_ROUTE_ANCHOR_EXPANSION_PASSES = 4;
-export const MAX_UNREAD_BOUNDARY_EXPANSION_PASSES = 4;
 export const ANCHOR_LANDING_CONFIRMATION_PASSES = 8;
 
 /**
@@ -555,7 +630,7 @@ type ChatConversationIdentity = {
 };
 
 const isServerAuthoritativeConversation = (conversation: ChatConversationIdentity): boolean =>
-  parseInitialMessageMd(conversation.initial_message_md)?.isSent !== false;
+  parseInitialMessageMdCached(conversation.initial_message_md)?.isSent !== false;
 
 /**
  * Last-mile mobile protection for the data handed to the paint pipeline.
@@ -665,13 +740,172 @@ export const shouldConcealChatListForOpenIdentity = ({
 }): boolean =>
   revealedIdentityKey !== identityKey && (shouldBlockListReveal || shouldWaitForRevealSettle);
 
+/** The message row directly above a row, as a custom message row reads it (see `chatRowNeighbour`). */
+type ChatRowNeighbour = {
+  readonly paint: ChatPaintRow;
+  readonly conversation: ConversationItem | undefined;
+};
+
+/** A list row; with a custom message row, a message row also carries its neighbour. */
+export type ChatListRow = ChatRow & { readonly neighbour?: ChatRowNeighbour | undefined };
+
+// What a custom row's grouping reads of the row above (the flat layout's
+// `isContinuationRow`): which message it is, who sent it and when, its kind and
+// the cards that keep it classic, and whether it is deleted or has replies.
+const neighbourFacts = (paint: ChatPaintRow): string =>
+  [
+    paint.conversationId,
+    paint.senderPaintModel.senderId,
+    paint.rowKind,
+    paint.createdAt,
+    paint.isDeleted ? 1 : 0,
+    (paint.replyPreview?.count ?? paint.replyCount) > 0 ? 1 : 0,
+    paint.ticketPreview ? 1 : 0,
+    paint.recordingPreview ? 1 : 0,
+    paint.isTicketActivity ? 1 : 0,
+  ].join('|');
+
+const neighbourByPaint = new WeakMap<
+  ChatPaintRow,
+  { facts: string; neighbour: ChatRowNeighbour }
+>();
+
+/**
+ * The neighbour the row painting `paint` is drawn under. It keeps its identity
+ * (the objects first given) while the row above keeps the facts grouping reads
+ * and its first message (only that tells a flow card), so an update above that
+ * changes neither, a reaction or a read state, leaves this row's props as they were.
+ */
+export const chatRowNeighbour = (
+  paint: ChatPaintRow,
+  previous: ChatPaintRow,
+  previousConversation: ConversationItem | undefined,
+): ChatRowNeighbour => {
+  const facts = neighbourFacts(previous);
+  const cached = neighbourByPaint.get(paint);
+  const cachedConversation = cached?.neighbour.conversation;
+  if (
+    cached?.facts === facts &&
+    (cachedConversation === undefined) === (previousConversation === undefined) &&
+    cachedConversation?.initial_message_md === previousConversation?.initial_message_md
+  ) {
+    return cached.neighbour;
+  }
+  const neighbour = { paint: previous, conversation: previousConversation };
+  neighbourByPaint.set(paint, { facts, neighbour });
+  return neighbour;
+};
+
+const rowWithNeighbour = new WeakMap<ChatRow, ChatListRow>();
+
+/**
+ * `rows` with each message row under another message row carrying that
+ * neighbour (see `chatRowNeighbour`). A row keeps its object while its
+ * neighbour does, and `areChatRowsEqual` compares neighbours, so the list
+ * redraws a row exactly when the row above changes in a way it reads.
+ */
+export const withChatRowNeighbours = (
+  rows: readonly ChatRow[],
+  conversationsById: ReadonlyMap<string, ConversationItem>,
+): ChatListRow[] =>
+  rows.map((row, index) => {
+    const previous = rows[index - 1];
+    if (row.type !== 'message' || previous?.type !== 'message') return row;
+    const neighbour = chatRowNeighbour(
+      row.paint,
+      previous.paint,
+      conversationsById.get(previous.paint.conversationId),
+    );
+    const cached = rowWithNeighbour.get(row);
+    if (cached?.neighbour === neighbour) return cached;
+    const next = { ...row, neighbour };
+    rowWithNeighbour.set(row, next);
+    return next;
+  });
+
+const itemByNeighbour = new WeakMap<
+  object,
+  { facts: string; md: string | null | undefined; item: object }
+>();
+
+/**
+ * List items for a list that redraws a cell only when its item changes
+ * (LegendList) while a custom row draws from the row above it: an item whose
+ * neighbour changed in a way grouping reads (see `chatRowNeighbour`) comes back
+ * as a fresh copy, so its cell redraws; every other item keeps its object.
+ */
+export const withNeighbourRedraws = <Item extends object>(
+  items: readonly Item[],
+  rowAt: (index: number) => ChatRowNeighbour | undefined,
+): Item[] =>
+  items.map((item, index) => {
+    const neighbour = index > 0 ? rowAt(index - 1) : undefined;
+    if (!neighbour) return item;
+    const facts = neighbourFacts(neighbour.paint);
+    const md = neighbour.conversation?.initial_message_md;
+    const cached = itemByNeighbour.get(item);
+    if (cached?.facts === facts && cached.md === md) return cached.item as Item;
+    // First seen, the item draws fresh anyway; later, only a copy redraws it.
+    const next = cached ? { ...item } : item;
+    itemByNeighbour.set(item, { facts, md, item: next });
+    return next;
+  });
+
+type ChatGroupKey = NonNullable<ChatRowRenderers['groupKey']>;
+const groupKeyByPaint = new WeakMap<
+  ChatPaintRow,
+  { groupKey: ChatGroupKey; conversation: ConversationItem | undefined; key: string | null }
+>();
+
+/** `groupKey` of a row, worked out once per paint row and conversation (it may parse the message). */
+export const cachedChatGroupKey = (
+  groupKey: ChatGroupKey,
+  paint: ChatPaintRow,
+  conversation: ConversationItem | undefined,
+): string | null => {
+  const cached = groupKeyByPaint.get(paint);
+  if (cached?.groupKey === groupKey && cached.conversation === conversation) return cached.key;
+  const key = groupKey(paint, conversation);
+  groupKeyByPaint.set(paint, { groupKey, conversation, key });
+  return key;
+};
+
+const runByPaint = new WeakMap<ChatPaintRow, ChatMessageRun>();
+
+/**
+ * The run a row is at `index` of, as the row was last given it while its
+ * members are the same rows, so a run left as it was keeps the row's props.
+ */
+export const stableChatMessageRun = (
+  paint: ChatPaintRow,
+  members: ChatMessageRun['members'],
+  index: number,
+): ChatMessageRun => {
+  const cached = runByPaint.get(paint);
+  if (
+    cached?.index === index &&
+    cached.members.length === members.length &&
+    cached.members.every(
+      (member, position) =>
+        member.paint === members[position]?.paint &&
+        member.conversation === members[position]?.conversation,
+    )
+  ) {
+    return cached;
+  }
+  const run = { members, index };
+  runByPaint.set(paint, run);
+  return run;
+};
+
 // Row wrapper objects are rebuilt when date/unread/notification overlays change. Preserve
 // LegendList's measured geometry when the logical row and immutable paint object are unchanged.
-export const areChatRowsEqual = (previous: ChatRow, next: ChatRow): boolean => {
+export const areChatRowsEqual = (previous: ChatListRow, next: ChatListRow): boolean => {
   if (previous === next) return true;
   if (previous.type !== next.type || previous.id !== next.id) return false;
   if (previous.type === 'message' && next.type === 'message') {
-    return previous.paint === next.paint;
+    // A custom row also draws from the row above it (see `withChatRowNeighbours`).
+    return previous.paint === next.paint && previous.neighbour === next.neighbour;
   }
   if (previous.type === 'date' && next.type === 'date') {
     return previous.date === next.date;
@@ -695,6 +929,3 @@ export const getRouteOpenLatencyMs = (
 
 export const getChatOpenPaintSource = (openPhase: ChatOpenPhase): ChatOpenPaintSource =>
   openPhase === 'liveFresh' ? 'backend' : openPhase === 'liveHydrating' ? 'local' : 'cache';
-
-export const getUnreadJumpViewPosition = (row: ChatRow | undefined): number =>
-  row?.type === 'message' ? UNREAD_FIRST_MESSAGE_VIEW_POSITION : UNREAD_DIVIDER_VIEW_POSITION;

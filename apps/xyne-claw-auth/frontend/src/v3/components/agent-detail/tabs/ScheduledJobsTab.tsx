@@ -472,7 +472,7 @@ function JobCard({
         </div>
         {/* Pause / resume + delete controls */}
         <div className="flex shrink-0 items-center gap-1">
-          {(isActive || isPaused) && approval.approved === false && (
+          {(isActive || isPaused) && approval.approved === false && job.task !== null && (
             <button
               type="button"
               onClick={() => void approve(job)}

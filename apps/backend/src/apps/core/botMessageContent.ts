@@ -1,13 +1,6 @@
+import { mergeSlackMentionIds, type CustomEmojiRef, type SlackMentionIds } from '@xyne/transform';
 import {
-  collectAllSlackGroupIds,
-  collectAllSlackUserIds,
-  collectShortcodeNames,
-  findSlackMentionIds,
-  findSlackMentionTokens,
-  mergeSlackMentionIds,
-  type CustomEmojiRef,
-} from '@xyne/transform';
-import {
+  appFlowMessageTemplate,
   botMessageContentTemplate,
   markdownContentTemplate,
   type ComposeInputs,
@@ -25,13 +18,14 @@ import { resolveSlackHandleReplacements } from '../platform-adapters/slack/reque
 /**
  * A Xyne Apps bot's message content, built by compose from the `text` / `markdownText` the
  * backend holds encrypted (UnreadableString): by the encryption service while client encryption
- * is on, here otherwise. The backend never reads the text: every lookup here is from plain ids
- * and names, from the facts the encryption service extracted (`slackMention*`, `emojiShortcodes`)
- * and from the plaintext `blocks` / `attachments`. Returns the content sealed, to be opened only
+ * is on, here otherwise. The backend never reads the text, nor the `blocks` / `attachments` the
+ * bot sent sealed whole (JSON): every lookup here is from plain ids and names and from the facts
+ * derived from the text and parts (`slackMention*`, `blockKit*`, `emojiShortcodes`). Returns the
+ * content sealed, to be opened only
  * at its exit (unwrapForWrite before it is saved, openForSocket before an ephemeral one is sent).
  */
 
-/** Custom emojis for the shortcode names found (facts of the text, and the plaintext blocks/attachments). */
+/** Custom emojis for the shortcode names found (facts of the text, blocks and attachments). */
 async function lookUpEmojis(names: readonly string[]): Promise<CustomEmojiRef[]> {
   const unique = [...new Set(names)];
   if (unique.length === 0) return [];
@@ -53,10 +47,13 @@ async function composed<T extends ComposeTemplate>(template: T, inputs: ComposeI
 export async function buildBotMessage(input: {
   style: 'apps' | 'slack';
   text: UnreadableString | undefined;
-  attachments?: unknown[];
-  blocks?: unknown[];
+  /** Sealed whole (JSON text); read only through `partFacts`. */
+  attachments?: UnreadableString;
+  blocks?: UnreadableString;
   mrkdwn?: boolean;
   textFacts: FieldFacts | undefined;
+  /** Facts of `blocks` / `attachments` (slackPartFacts). */
+  partFacts?: { blocks?: FieldFacts; attachments?: FieldFacts };
   workspaceId: string;
   /** Slack postMessage: rewrite legacy handle mentions (`<@harry.sharma>`). */
   resolveHandles?: boolean;
@@ -64,20 +61,24 @@ export async function buildBotMessage(input: {
   ephemeral?: { appId: string; token: string } | null;
 }): Promise<UnreadableString> {
   const facts = input.textFacts ?? {};
-  // blocks and attachments are plaintext (the proxy encrypts top-level strings only): read here.
-  const json = [input.blocks, input.attachments].filter((v): v is unknown[] => !!v?.length).map((v) => JSON.stringify(v));
-  const textIds = {
-    users: facts.slackMentionUserIds ?? [],
-    groups: facts.slackMentionGroupIds ?? [],
-    channels: facts.slackMentionChannels ?? [],
-  };
-  const found = mergeSlackMentionIds([textIds, ...json.map(findSlackMentionIds)]);
+  // The facts of each part the bot sent (blocks / attachments), sealed whole.
+  const parts = [
+    ...(input.blocks ? [input.partFacts?.blocks ?? {}] : []),
+    ...(input.attachments ? [input.partFacts?.attachments ?? {}] : []),
+  ];
+  const idsOf = (f: FieldFacts): SlackMentionIds => ({
+    users: f.slackMentionUserIds ?? [],
+    groups: f.slackMentionGroupIds ?? [],
+    channels: f.slackMentionChannels ?? [],
+  });
+  const textIds = idsOf(facts);
+  const found = mergeSlackMentionIds([textIds, ...parts.map(idsOf)]);
 
   // Legacy handle mentions first, as the Slack adapter's transformPostMessage did: a handle that
   // names one user becomes `<@xyneUserId>`, which is then looked up like any id.
   const handles =
     input.style === 'slack' && input.resolveHandles
-      ? await resolveSlackHandleReplacements([...textIds.users, ...json.flatMap(findSlackMentionTokens)], input.workspaceId)
+      ? await resolveSlackHandleReplacements([...textIds.users, ...parts.flatMap((f) => f.slackMentionTokens ?? [])], input.workspaceId)
       : {};
   const users = [
     ...new Set(
@@ -90,21 +91,20 @@ export async function buildBotMessage(input: {
     ),
   ];
   const ids = { ...found, users };
-  const structured = { blocks: input.blocks as never, attachments: input.attachments as never };
 
   const [mentions, idMaps, emojis] = await Promise.all([
     resolveSlackMentionTargets(ids, config.slackBotToken, input.workspaceId),
-    input.style === 'slack' && json.length
+    input.style === 'slack' && parts.length
       ? resolveBlockKitIdMaps(
           {
-            userIds: [...new Set([...users, ...collectAllSlackUserIds(structured)])],
-            groupIds: [...new Set([...ids.groups, ...collectAllSlackGroupIds(structured)])],
+            userIds: [...new Set([...users, ...parts.flatMap((f) => f.blockKitUserIds ?? [])])],
+            groupIds: [...new Set([...ids.groups, ...parts.flatMap((f) => f.blockKitGroupIds ?? [])])],
           },
           config.slackBotToken,
           input.workspaceId,
         )
       : Promise.resolve({ users: {}, groups: {} }),
-    lookUpEmojis([...(facts.emojiShortcodes ?? []), ...json.flatMap(collectShortcodeNames)]),
+    lookUpEmojis([...(facts.emojiShortcodes ?? []), ...parts.flatMap((f) => f.emojiShortcodes ?? [])]),
   ]);
 
   return composed(
@@ -135,6 +135,26 @@ export async function storedContentFacts(content: string | UnreadableString, wor
   const spec = { content: mutatorContracts['conversations.send'].sourceToDerived.content };
   const [row] = await deriveRowFacts('messages', [{ content }], spec, workspaceId);
   return row?.content ?? {};
+}
+
+/**
+ * A bot's v2 Flow UI card, sent sealed whole (JSON text), as the stored content or (`output:
+ * 'json'`) the flow itself, built by compose (appFlowMessage). The caller has checked it with
+ * the `flowErrors` fact first (flowCheck).
+ */
+export async function buildBotFlow(
+  flow: UnreadableString,
+  options: { appId: string; flowId: string; complete: boolean; idFromScreen: boolean; token: string | null; output: 'content' | 'json' },
+  workspaceId: string,
+): Promise<UnreadableString> {
+  return composed(appFlowMessageTemplate, { flow, ...options }, workspaceId);
+}
+
+/** What is wrong with a sealed flow card, by its `flowErrors` fact: null when it is valid. */
+export function flowCheck(facts: FieldFacts | undefined): string[] | null {
+  // No facts: nothing checked the card, so it is not trusted to be valid.
+  if (!facts || !('flowErrors' in facts)) return ['flow: could not be checked'];
+  return facts.flowErrors ?? null;
 }
 
 /** Markdown content (`markdownText`, or `text` with contentFormat markdown): sanitized, emojis inlined. */

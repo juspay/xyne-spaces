@@ -3,6 +3,9 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { resolveSecret } from '@/config/secretResolver';
 import type { IGitProvider, GitDiffFile, GithubConfig } from '../types';
+import { textHash } from '@xyne/transform';
+import { sendExternal } from '@/services/encryption/egress';
+import { sendExternalForFacts } from '@/services/callAi/gatewayLlm';
 
 // GitHub login / repo name: alphanumerics, '-', '_', '.' (no path separators).
 const GITHUB_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -135,7 +138,15 @@ export class GithubManager implements IGitProvider {
       description: safeDescription,
     });
     try {
-      await axios.post(url, payload, { headers: await this.getHeaders() });
+      // Through the egress gateway when there is one: only the status is read.
+      const response = await sendExternal({
+        direct: { url, method: 'POST', headers: await this.getHeaders() },
+        body: payload,
+        operation: 'github-commit-status',
+      });
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`GitHub answered ${response.status} to the commit status`);
+      }
       logger.info('[GitHub-API] Commit status posted', {
         owner: safeOwner,
         repo: safeRepo,
@@ -145,11 +156,8 @@ export class GithubManager implements IGitProvider {
         description: safeDescription,
       });
     } catch (error) {
-      const axiosError = error as AxiosError;
       logger.error('[GitHub-API] Error posting commit status:', {
-        status: axiosError.response?.status,
-        data: axiosError.response?.data,
-        message: axiosError.message,
+        message: error instanceof Error ? error.message : String(error),
       });
       throw error;
     }
@@ -162,6 +170,7 @@ export class GithubManager implements IGitProvider {
     repo: string,
     commitSha: string,
     context: string,
+    workspaceId: string,
   ): Promise<boolean> {
     if (!GITHUB_NAME_PATTERN.test(owner) || !GITHUB_NAME_PATTERN.test(repo)) return false;
     if (!GIT_SHA_PATTERN.test(commitSha)) return false;
@@ -170,16 +179,23 @@ export class GithubManager implements IGitProvider {
       repo,
     )}/commits/${encodeURIComponent(commitSha)}/statuses`;
     try {
-      const response = await axios.get<Array<{ context?: string }>>(url, {
-        headers: await this.getHeaders(),
-        // Newest first; a commit will not have more contexts than this.
-        params: { per_page: 100 },
-      });
-      return response.data.some(status => status.context === context);
+      // Through the egress gateway when there is one: each context comes back as its hash only,
+      // compared with ours. Newest first; a commit will not have more contexts than this.
+      const { response, facts } = await sendExternalForFacts(
+        { direct: { url: `${url}?per_page=100`, method: 'GET', headers: await this.getHeaders() }, body: {}, operation: 'github-commit-statuses' },
+        'githubCommitStatuses',
+        workspaceId,
+        (body) => ({ statuses: Array.isArray(body) ? body : [] }),
+      );
+      if (response.status < 200 || response.status >= 300) throw new Error(`GitHub answered ${response.status}`);
+      // The textHash fact's own function, keyed at startup like the extractor (initTextHashKey).
+      const ours = textHash(context);
+      const count = Array.isArray(response.body) ? response.body.length : 0;
+      return Array.from({ length: count }, (_, index) => facts[`statuses[${index}].context`]?.textHash).some((hash) => !!ours && hash === ours);
     } catch (error) {
       logger.warn('[GitHub-API] Could not read commit statuses', {
         sha: encodeURIComponent(commitSha),
-        error: error instanceof AxiosError ? error.message : String(error),
+        error: error instanceof Error ? error.message : String(error),
       });
       return false;
     }

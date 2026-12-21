@@ -11,13 +11,9 @@ import type { SealedTranscriptInput } from './callLlmRetry';
 const CITATION_TOKEN_RE = /\[clf-(\d+)\]/g;
 export const MAX_CITATION_SNIPPET = 300;
 
-export interface CitationSegment {
-  n: number;
-  timestamp: string; // "MM:SS" or "HH:MM:SS"
-  speaker: string;
-  speakerId?: string; // resolved participant userId (best-effort) → real avatar on the chip
-  text: string;
-}
+// The numbered segments of a formatted transcript: one copy, shared with compose (@xyne/transform).
+export { numberTranscriptSegments, type CitationSegment } from '@xyne/transform';
+import type { CitationSegment } from '@xyne/transform';
 export interface CitationContext {
   callId: string;
   segments: Map<number, CitationSegment>;
@@ -53,45 +49,6 @@ export function sealedCitationSegment(citationCtx: CitationContext | undefined, 
 }
 
 // The "[MM:SS]" (or "[H:MM:SS]") that starts a formatted transcript line.
-const TRANSCRIPT_TIMESTAMP_RE = /^\[(\d{1,2}:\d{2}(?::\d{2})?)\]/;
-
-/**
- * One formatted transcript line, "[MM:SS] Speaker: text": the speaker runs to the first colon.
- * Parsed by hand rather than by one regex, whose `\s*(.+?):\s*` backtracks polynomially.
- */
-function parseTranscriptLine(line: string): [timestamp: string, speaker: string, text: string] | null {
-  const stamp = TRANSCRIPT_TIMESTAMP_RE.exec(line);
-  if (!stamp) return null;
-  const rest = line.slice(stamp[0].length).trimStart();
-  const colon = rest.indexOf(':', 1);
-  if (colon < 0) return null;
-  return [stamp[1]!, rest.slice(0, colon), rest.slice(colon + 1).trimStart()];
-}
-
-/**
- * Parse a formatted transcript ("[MM:SS] Speaker: text" lines) into numbered
- * segments AND produce a copy with each line prefixed by its segment number
- * (`[12] [03:24] Alice: …`) for the LLM to cite. Deterministic, so numbering for
- * the prompt and building the citation map from the SAME transcript string always
- * agree on segment ids. Non-matching lines pass through and are not numbered.
- */
-export function numberTranscriptSegments(formatted: string): { numbered: string; segments: CitationSegment[] } {
-  const numberedLines: string[] = [];
-  const segments: CitationSegment[] = [];
-  let n = 0;
-  for (const rawLine of formatted.split('\n')) {
-    const parsed = parseTranscriptLine(rawLine.trimEnd());
-    if (!parsed) {
-      numberedLines.push(rawLine);
-      continue;
-    }
-    n += 1;
-    const [timestamp, speaker, text] = parsed;
-    segments.push({ n, timestamp, speaker: speaker.trim(), text: text.trim() });
-    numberedLines.push(`[${n}] [${timestamp}] ${speaker}: ${text}`);
-  }
-  return { numbered: numberedLines.join('\n'), segments };
-}
 
 /**
  * Build one BlockNote `citation` inline node from one-or-more consecutive

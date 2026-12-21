@@ -1,6 +1,26 @@
 # xyne-claw-mcp-service image. Build context: repo root.
 #   docker build -f apps/xyne-claw-mcp-service/Dockerfile .
 
+# bubblewrap, which every stdio MCP server runs in (src/child-sandbox.ts), in its own stage so a source
+# change doesn't rerun it. The distroless runtime has no apt: the binary and the shared libraries
+# it links that the runtime lacks are copied under /usr/lib/<triplet> by soname (the runtime's /lib
+# is a link to usr/lib and must stay one), with each package's dpkg record (dpkg may list a library
+# under /lib or /usr/lib) so image scanners see them.
+FROM node:22.23.5-trixie-slim AS bwrap
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /out/usr/bin /out/var/lib/dpkg/status.d \
+    && cp /usr/bin/bwrap /out/usr/bin/bwrap \
+    && dpkg -s bubblewrap > /out/var/lib/dpkg/status.d/bubblewrap \
+    && ldd /usr/bin/bwrap | awk '/=> \// { print $3 }' | while read -r lib; do \
+         case "$lib" in */libc.so.*|*/libm.so.*|*/ld-linux*) continue ;; esac; \
+         real="$(readlink -f "$lib")"; \
+         mkdir -p "/out$(dirname "$real")" && cp -L "$lib" "/out$(dirname "$real")/$(basename "$lib")" || exit 1; \
+         pkg="$(dpkg -S "$real" 2>/dev/null || dpkg -S "$lib")" || exit 1; \
+         pkg="${pkg%%:*}"; \
+         dpkg -s "$pkg" > "/out/var/lib/dpkg/status.d/$pkg" || exit 1; \
+       done
+
 # Build stage: workspace dependencies, the production bundle (dist/), npm MCP
 # servers, Python MCP servers. Same Node version as the runtime image below.
 FROM node:22.23.5-trixie-slim AS builder
@@ -85,6 +105,7 @@ WORKDIR /app
 COPY --from=builder /repo/apps/xyne-claw-mcp-service/dist /app/dist
 COPY --from=builder /out/node_modules /app/node_modules
 COPY --from=builder /opt/mcp /opt/mcp
+COPY --from=bwrap /out/ /
 
 ENV NODE_ENV=production \
     MCP_NPM_DIR=/opt/mcp/npm \

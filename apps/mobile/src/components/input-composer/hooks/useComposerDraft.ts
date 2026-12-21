@@ -41,6 +41,14 @@ type UseComposerDraftParams = {
     nextHtml?: string,
     options?: { skipInputSync?: boolean; skipAttachmentReset?: boolean },
   ) => void;
+  /**
+   * Root's `paintDraftOnMount`. On, the field mounted showing the draft
+   * (`initialNativeValue`), and leaving an edit writes the draft back into the
+   * field and re-runs the Zero draft sync. Off, the classic restore runs.
+   */
+  paintDraftOnMount?: boolean;
+  /** What the field mounted showing (its `defaultValue`), so the restore does not write it again. */
+  initialNativeValue?: string;
 };
 
 type UseComposerDraftReturn = {
@@ -63,7 +71,10 @@ export function useComposerDraft({
   syncInputValue,
   syncSendUi,
   resetComposerAndInput,
+  paintDraftOnMount = false,
+  initialNativeValue,
 }: UseComposerDraftParams): UseComposerDraftReturn {
+  const initialNativeValueRef = useRef(initialNativeValue);
   const hydrationSeqRef = useRef(0);
   const appliedRemoteRowIdRef = useRef<string | null>(null);
   const composerDirtyRef = useRef(false);
@@ -156,15 +167,31 @@ export function useComposerDraft({
 
   // Restore the thread draft synchronously before paint when leaving edit mode
   // so reply-only UI (e.g. also-send-to-channel) does not flash stale content.
+  const wasSuppressedRef = useRef(suppressDraftSync);
   useLayoutEffect(() => {
+    const mountedNative = paintDraftOnMount ? initialNativeValueRef.current : undefined;
+    initialNativeValueRef.current = undefined;
+    const leavingEdit = paintDraftOnMount && wasSuppressedRef.current && !suppressDraftSync;
+    wasSuppressedRef.current = suppressDraftSync;
     if (suppressDraftSync) return;
+    // Typing in the edit was not typing in the draft, so the synced draft's
+    // attachments come back below.
+    if (leavingEdit) composerDirtyRef.current = false;
 
     const hydrationSeq = ++hydrationSeqRef.current;
     const currentDraftId = draftId;
     const { text: nextText, html: nextHtml } = getDraft(currentDraftId);
 
     resetComposerAndInput(nextText, nextHtml, { skipInputSync: true });
-    const paintedNative = paintNativeValue(nextText, nextHtml);
+    let paintedNative: string;
+    if (leavingEdit) {
+      // Leaving an edit, the field still shows the edited message: the draft
+      // is written even when empty, since the input keeps its edit defaultValue.
+      paintedNative = composerNativeSetValue(nextText, nextHtml);
+      syncInputValue(paintedNative);
+    } else {
+      paintedNative = paintNativeValue(nextText, nextHtml, mountedNative);
+    }
 
     void prepareDraftComposerContent(nextText, nextHtml).then(({ text, html }) => {
       if (hydrationSeq !== hydrationSeqRef.current) return;
@@ -179,10 +206,12 @@ export function useComposerDraft({
   }, [
     draftId,
     htmlRef,
+    paintDraftOnMount,
     paintNativeValue,
     resetComposerAndInput,
     suppressDraftSync,
     suppressDraftSyncRef,
+    syncInputValue,
     syncSendUi,
     textRef,
   ]);
@@ -192,8 +221,13 @@ export function useComposerDraft({
     appliedRemoteRowIdRef.current = null;
   }, [draftId]);
 
+  // With `paintDraftOnMount` this runs again as an edit ends, which reset the
+  // attachments, so the synced draft's attachments return with its text. Off,
+  // it stays a constant and the edit's end does not re-run it.
+  const editSuppressesDraftSync = paintDraftOnMount && suppressDraftSync;
   useEffect(() => {
-    if (suppressDraftSyncRef.current || !channelId) return;
+    // The ref covers every edit, a twin edit included.
+    if (editSuppressesDraftSync || suppressDraftSyncRef.current || !channelId) return;
 
     const row = findZeroDraftForComposer(zeroDrafts ?? [], channelId, threadId);
     const localDraft = getDraft(draftId);
@@ -252,6 +286,7 @@ export function useComposerDraft({
   }, [
     channelId,
     draftId,
+    editSuppressesDraftSync,
     hydrateAndApplyDraftContent,
     htmlRef,
     resetComposerAndInput,

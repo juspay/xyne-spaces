@@ -3589,9 +3589,9 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
  * message isn't sent.
  */
-async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined): Promise<Record<string, string>> {
+async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[]): Promise<Record<string, string>> {
   await devices.ensure({ name: userId });
-  return runSignatureHeaders(conversationId, agent, message, transitKey);
+  return runSignatureHeaders(conversationId, agent, message, transitKey, attached);
 }
 
 export type { DeviceList } from "./device";
@@ -3655,6 +3655,22 @@ export async function accessRequests(userId: string): Promise<AccessRequests> {
 export async function changeAgentGrants(userId: string, orgId: string, change: "add" | "remove", agentId: string, grants: AgentGrant[]) {
   return devices.changeAgentGrants(currentPasskeyAccount(userId), orgId, change, agentId, grants);
 }
+/**
+ * The org's custom LLM endpoints for an admin: origins its saved credentials point at, not approved
+ * yet (backend admin /llm-endpoints), and those the data plane sends to (approved with a passkey).
+ */
+export async function llmEndpoints(userId: string): Promise<{ pending: string[]; approved: string[] }> {
+  const [saved, listed] = await Promise.all([
+    request<{ success: boolean; data: { pending: string[] } }>(`${AUTH_API_URL}/api/v1/admin/llm-endpoints`, { headers: { "x-user-id": userId } }),
+    devices.llmEndpoints(),
+  ]);
+  return { pending: saved.data.pending, approved: listed.endpoints.map((e) => e.origin) };
+}
+
+/** Approve or remove a custom LLM endpoint with the admin's passkey, at the data plane, which decides. */
+export async function changeLlmEndpoint(userId: string, orgId: string, origin: string, approve: boolean): Promise<void> {
+  await devices.changeLlmEndpoint(currentPasskeyAccount(userId), orgId, approve ? "add" : "remove", origin);
+}
 export const revokeDevice = devices.revoke;
 /** Approve this browser with the user's passkey (registers one the first time). From a click. */
 export async function approveThisBrowser(userId: string): Promise<void> {
@@ -3676,10 +3692,18 @@ export async function approveScheduledJob(userId: string, agentId: string, job: 
   );
 }
 
-/** The scheduled jobs this user has approved (their delegations at the data plane). */
+/** An approval ending within this many seconds asks to be renewed ("Approve to run" again). */
+const RENEW_DELEGATION_SECONDS = 7 * 24 * 3600;
+
+/**
+ * The scheduled jobs this user has approved (their delegations at the data plane), leaving out
+ * one that has ended or ends within a week: the job then offers "Approve to run" again, which
+ * renews it for another 90 days.
+ */
 export async function approvedScheduledJobIds(): Promise<Set<string>> {
   const list = await devices.list();
-  return new Set(list.delegations.map((d) => d.job));
+  const renewBy = Math.floor(Date.now() / 1000) + RENEW_DELEGATION_SECONDS;
+  return new Set(list.delegations.filter((d) => d.until > renewBy).map((d) => d.job));
 }
 
 export async function sendChatMessage(
@@ -3767,7 +3791,7 @@ export async function sendChatMessage(
       "Content-Type": "application/json",
       "x-user-id": userId,
       ...transitHeader,
-      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"])),
+      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext)),
     },
     body: JSON.stringify({
       message,
@@ -8405,111 +8429,6 @@ export async function downloadSearchEvalRunExport(runId: string, userId: string)
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-}
-
-// ── Error pipeline (Grafana → Claw auto-fix) admin inspection ──────────────
-
-export interface ErrorPipelineBucketStat {
-  queued: number;
-  pending: number;
-}
-
-export interface ErrorPipelineItem {
-  errorKey: string;
-  enqueuedAt: number;
-  attempts: number;
-  error: { source: string; message: string; normMessage?: string; sampleRequestId?: string; count?: number; occurredAt?: number };
-  classification: { bucket: string; reason: string; signal: string };
-}
-
-/**
- * Private per-user thread for a pipeline error. Returns the forked
- * conversationId (`<conv>__u__<userId>`), creating it — with a full clone of
- * the run's agent session — on first call. Idempotent.
- */
-export async function forkErrorPipelineConversation(userId: string, conversationId: string): Promise<string> {
-  const data = await request<{ success: boolean; data: { conversationId: string } }>(
-    `${AUTH_API_URL}/api/v1/admin/error-pipeline/fork-conversation`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-user-id": userId },
-      body: JSON.stringify({ conversationId }),
-    },
-  );
-  return data.data.conversationId;
-}
-
-export async function getErrorPipelineBuckets(userId: string): Promise<Record<string, ErrorPipelineBucketStat>> {
-  const data = await request<{ success: boolean; data: { buckets: Record<string, ErrorPipelineBucketStat> } }>(
-    `${AUTH_API_URL}/api/v1/admin/error-pipeline/buckets`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data.buckets;
-}
-
-export async function listErrorPipelineItems(userId: string, bucket: string, limit = 100): Promise<ErrorPipelineItem[]> {
-  const data = await request<{ success: boolean; data: { items: ErrorPipelineItem[] } }>(
-    `${AUTH_API_URL}/api/v1/admin/error-pipeline/items/${encodeURIComponent(bucket)}?limit=${limit}`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data.items;
-}
-
-export interface ErrorPipelineFix {
-  errorKey: string;
-  bucket: string;
-  status: "running" | "completed" | "failed";
-  message: string;
-  sessionId?: string;
-  conversationId?: string;
-  summary?: string;
-  attempts: number;
-  updatedAt: number;
-}
-
-export async function listErrorPipelineFixes(userId: string, limit = 200): Promise<ErrorPipelineFix[]> {
-  const data = await request<{ success: boolean; data: { fixes: ErrorPipelineFix[] } }>(
-    `${AUTH_API_URL}/api/v1/admin/error-pipeline/fixes?limit=${limit}`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data.fixes;
-}
-
-// ── Editable bucket rules (the DB taxonomy) ──────────────────────────
-export interface ErrorPipelineRule {
-  name: string;
-  description: string;
-  keywords: string[];
-  markers: string;
-  matchOrder: number;
-  enabled: boolean;
-  updatedAt: string;
-}
-
-export async function listErrorPipelineRules(userId: string): Promise<ErrorPipelineRule[]> {
-  const data = await request<{ success: boolean; data: ErrorPipelineRule[] }>(
-    `${AUTH_API_URL}/api/v1/admin/error-pipeline/rules`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data;
-}
-
-export async function saveErrorPipelineRule(
-  userId: string,
-  name: string,
-  body: { description: string; keywords: string[]; markers: string; matchOrder: number; enabled: boolean },
-): Promise<void> {
-  await request(
-    `${AUTH_API_URL}/api/v1/admin/error-pipeline/rules/${encodeURIComponent(name)}`,
-    { method: "PUT", headers: { "x-user-id": userId, "Content-Type": "application/json" }, body: JSON.stringify(body) },
-  );
-}
-
-export async function deleteErrorPipelineRule(userId: string, name: string): Promise<void> {
-  await request(
-    `${AUTH_API_URL}/api/v1/admin/error-pipeline/rules/${encodeURIComponent(name)}`,
-    { method: "DELETE", headers: { "x-user-id": userId } },
-  );
 }
 
 export interface SandboxRepoConfigRow {

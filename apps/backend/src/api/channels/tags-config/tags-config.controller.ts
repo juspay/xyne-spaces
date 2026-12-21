@@ -97,7 +97,7 @@ export const previewChannelTagGeneration = controller(
       if (Object.keys(llmCategories).length === 0) return { tags: [] };
 
       const tags = await generateLlmTags(`Subject: ${body.subject}\n\n${body.body}`, llmCategories, access.tags.workspaceId);
-      return { tags };
+      return { tags: tags.map(({ category, tag, reason }) => ({ category, tag, reason: reason ?? null })) };
     } catch (error) {
       throw internal(error, '[DESK-TAGS-CONFIG] previewTagGeneration failed', { error: 'Tag generation preview failed' });
     }

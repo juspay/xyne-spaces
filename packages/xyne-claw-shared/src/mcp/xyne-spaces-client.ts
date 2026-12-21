@@ -13,7 +13,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { callEnv } from "./call-env.js";
-import type { SpacesAnswer, SpacesBodyEntry, SpacesCall, SpacesCallRecord, SpacesGetEntry, SpacesHostEntry, SpacesHostOp, SpacesNeeds, SpacesSealNeed } from "./protocol.js";
+import type { SpacesAnswer, SpacesBodyEntry, SpacesCall, SpacesCallRecord, SpacesGetEntry, SpacesHostEntry, SpacesHostOp, SpacesNeeds, SpacesSealed, SpacesSealNeed } from "./protocol.js";
 import { bodyHash } from "./protocol.js";
 import { SPACES_LANE_HEADER } from "./spaces-transit-lane.js";
 import { errMsg } from "./errors.js";
@@ -228,11 +228,14 @@ export function appTokenPath(path: string): string {
 
 /** A Spaces Claw route, `/api/<area>/claw[/...]`. */
 const CLAW_ROUTE = /^\/api\/([^/]+)\/claw(\/.*)?$/;
-/** Credentials a Claw user call never sends: the envelope is its only one, and its answer is always for Claw. */
+/** Credentials a Claw user call never sends: the door is its only one, and its answer is always for Claw. */
 const NOT_ON_USER_CALLS = new Set(["authorization", "cookie", SPACES_LANE_HEADER]);
 /** A whole JSON string value Spaces encrypted to the data plane's lane. */
 const ENC_TOKEN = /^ENC:v1\|tk-(\d{1,9})\|([A-Za-z0-9+/]+={0,2})$/;
-const NO_DOOR_ENVELOPE = "Spaces call as the user failed: the call has no door envelope.";
+/** Where Claw's `claw` manifest is served, encrypted to the data plane's lane (Spaces transitProxy.controller.ts). */
+const CLAW_MANIFEST_PATH = "/internal/claw/user/client-manifest";
+/** The header a Claw user call carries its door in (Spaces framework/clawUser.ts). */
+const CLAW_DOOR_HEADER = "x-xyne-claw-envelope";
 
 /**
  * A Spaces tool call's record (docs/claw-spaces-tools.md): the data plane runs the tool in rounds, and each round
@@ -291,7 +294,7 @@ function track<T>(ctx: CallRecordCtx, p: Promise<T>): Promise<T> {
 
 /**
  * Run one Spaces tool call's round against its call record: `{ result }` when the tool finished,
- * `{ needs }` when it stopped for tokens to open, a body to seal or a fresh door envelope (the
+ * `{ needs }` when it stopped for tokens to open, Claw user calls to seal or fresh doors (the
  * tool's own return value is then ignored). Throws when the replay diverged after a write.
  */
 export async function runWithSpacesRecord<T>(spaces: SpacesCall, fn: () => Promise<T>): Promise<{ result: T } | { needs: SpacesNeeds }> {
@@ -384,7 +387,7 @@ async function sendOnce(send: () => Promise<Response>): Promise<SpacesAnswer> {
   }
 }
 
-/** Spaces' Claw user login refuses an expired envelope with this answer (framework/clawUser.ts refuse); it gives no reason. */
+/** Spaces' Claw user login refuses an expired door with this answer (framework/clawUser.ts refuse); it gives no reason. */
 function doorRefused(a: SpacesAnswer): boolean {
   if (a.status !== 401 || typeof a.answer !== "string") return false;
   try {
@@ -414,10 +417,10 @@ export interface SpacesRequest {
   bodyText: string;
   /** Error text prefix: `<label> <status>: …`. */
   label: string;
-  /** Sends it. On the user door `envelope` is the body's sealed envelope, or the door envelope for a request without a body. */
-  send: (envelope?: string) => Promise<Response>;
-  /** On the user door: the JSON body to seal, undefined for none. */
-  door?: { body: unknown };
+  /** Sends it. On the user door `sealed` is the call as the data plane sealed it: its door, and its body to send. */
+  send: (sealed?: SpacesSealed) => Promise<Response>;
+  /** On the user door: the JSON body whose fields the data plane seals (undefined for none), and Spaces' base URL (for the manifest). */
+  door?: { body: unknown; baseUrl: string };
 }
 
 /**
@@ -433,16 +436,20 @@ export async function recordedSpacesRequest(req: SpacesRequest): Promise<unknown
 }
 
 async function recordedGet(ctx: CallRecordCtx, req: SpacesRequest): Promise<unknown> {
+  return answerFor(ctx, await recordedGetEntry(ctx, req), req.label);
+}
+
+/** A GET's record entry: from the record by its URL, or sent once (on the user door, with its own door) and recorded. */
+async function recordedGetEntry(ctx: CallRecordCtx, req: SpacesRequest): Promise<SpacesGetEntry> {
   const key = `GET ${req.url}`;
   let entry = ctx.gets.get(key);
   if (!entry) {
-    const envelope = ctx.spaces.doorEnvelope;
-    if (req.door && !envelope) throw new Error(NO_DOOR_ENVELOPE);
+    const sealed = req.door ? await sealedCall(ctx, req, `gets ${key}`) : undefined;
     let flight = ctx.flights.get(key);
     if (!flight) {
       flight = track(
         ctx,
-        sendOnce(() => req.send(envelope)).then((a) => {
+        sendOnce(() => req.send(sealed)).then((a) => {
           if (req.door && doorRefused(a)) doorExpired(ctx);
           const e = { key, ...a };
           ctx.gets.set(key, e);
@@ -455,7 +462,7 @@ async function recordedGet(ctx: CallRecordCtx, req: SpacesRequest): Promise<unkn
     entry = await flight;
     check(ctx);
   }
-  return answerFor(ctx, entry, req.label);
+  return entry;
 }
 
 async function recordedBody(ctx: CallRecordCtx, req: SpacesRequest): Promise<unknown> {
@@ -468,26 +475,11 @@ async function recordedBody(ctx: CallRecordCtx, req: SpacesRequest): Promise<unk
     if (done.method !== req.method || done.path !== path || done.digest !== digest) diverged(ctx);
     return answerFor(ctx, done, req.label);
   }
-  let envelope: string | undefined;
-  if (req.door) {
-    if (req.door.body === undefined) {
-      envelope = ctx.spaces.doorEnvelope;
-      if (!envelope) throw new Error(NO_DOOR_ENVELOPE);
-    } else {
-      const sealed = ctx.spaces.sealed[String(k)];
-      if (!sealed) {
-        ctx.seal.push({ k, method: req.method, path, digest, body: req.door.body });
-        stop(ctx);
-      }
-      // An envelope sealed for another body is never sent.
-      if (sealed.digest !== digest) diverged(ctx);
-      envelope = sealed.envelope;
-    }
-  }
+  const sealed = req.door ? await sealedCall(ctx, req, `bodies ${k}`) : undefined;
   const entry = await track(
     ctx,
-    sendOnce(() => req.send(envelope)).then((a) => {
-      // A refused login ran nothing: the data plane seals body k afresh.
+    sendOnce(() => req.send(sealed)).then((a) => {
+      // A refused login ran nothing: the data plane seals call k afresh.
       if (req.door && doorRefused(a)) doorExpired(ctx);
       const e = { k, method: req.method, path, digest, ...a };
       ctx.bodies.set(k, e);
@@ -497,6 +489,45 @@ async function recordedBody(ctx: CallRecordCtx, req: SpacesRequest): Promise<unk
   );
   check(ctx);
   return answerFor(ctx, entry, req.label);
+}
+
+/**
+ * A Claw user call as the data plane sealed it (`id`: the record entry it becomes): its door, bound
+ * to its method, path and body, and its body with the fields of its `claw` manifest rule sealed.
+ * Stops the round to ask for it first; a call with a body names the manifest Spaces answered with
+ * (fetched first, recorded like any GET; only the data plane opens it).
+ */
+async function sealedCall(ctx: CallRecordCtx, req: Pick<SpacesRequest, "method" | "url" | "bodyText" | "door">, id: string): Promise<SpacesSealed> {
+  const { pathname, search } = new URL(req.url);
+  const path = pathname + search;
+  const digest = bodyHash(`${req.method} ${path}\n${req.bodyText}`);
+  const sealed = ctx.spaces.sealed[id];
+  if (sealed) {
+    // A call sealed for another body is never sent.
+    if (sealed.digest !== digest) diverged(ctx);
+    return sealed;
+  }
+  const body = req.door?.body;
+  const withBody = body === undefined || !req.door ? {} : { body, manifest: await clawManifest(ctx, req.door.baseUrl) };
+  if (!ctx.seal.some((s) => s.id === id)) ctx.seal.push({ id, method: req.method, path, digest, ...withBody });
+  return stop(ctx);
+}
+
+/** The `claw` manifest as Spaces answered it: encrypted to the data plane's lane, fetched once per call. */
+async function clawManifest(ctx: CallRecordCtx, baseUrl: string): Promise<string> {
+  const url = new URL(CLAW_MANIFEST_PATH, `${baseUrl}/`).toString();
+  const entry = await recordedGetEntry(ctx, {
+    method: "GET",
+    url,
+    bodyText: "",
+    label: "Spaces claw manifest",
+    send: () => configuredFetch(url, { headers: { "x-xyne-transit-proxy": `claw;${ctx.spaces.lane}` }, signal: AbortSignal.timeout(30_000) }, { origins: [baseUrl] }),
+  });
+  const token = (entry.answer as { clientManifest?: unknown } | null)?.clientManifest;
+  if (entry.status < 200 || entry.status >= 300 || typeof token !== "string") {
+    throw new SpacesApiError(entry.status, `Spaces claw manifest ${entry.status || "network error"}: ${String(typeof entry.answer === "string" ? entry.answer : "no manifest")}`);
+  }
+  return token;
 }
 
 /**
@@ -533,8 +564,8 @@ export async function recordedHostOp<T>(op: SpacesHostOp, run: () => Promise<T>)
 /**
  * Under a call record, a Claw route called as the run's user (Spaces framework/clawUser.ts), when the
  * call carries the user's token (XYNE_SPACES_CLAW_USER_TOKEN) in place of the agent's own:
- * `/api/<area>/claw/...` goes to `/internal/claw/user/<area>/...` with the envelopes the data plane
- * sealed (the token itself is never sent). Undefined for any other call, which goes as before.
+ * `/api/<area>/claw/...` goes to `/internal/claw/user/<area>/...` with the door and body the data
+ * plane sealed (the token itself is never sent). Undefined for any other call, which goes as before.
  */
 function userDoor(resolved: { agent: boolean; app: boolean }, url: string, headers: Record<string, string>): { url: string; headers: Record<string, string> } | undefined {
   if (!callRecord.getStore() || !callEnv("XYNE_SPACES_CLAW_USER_TOKEN") || !resolved.agent || resolved.app) return undefined;
@@ -591,14 +622,13 @@ export async function spacesFetch(
       url: door?.url ?? url,
       bodyText: hasBody ? (init.body as string) : "",
       label: "Spaces API",
-      ...(door ? { door: { body } } : {}),
-      send: (envelope) =>
+      ...(door ? { door: { body, baseUrl } } : {}),
+      send: (sealed) =>
         configuredFetch(door?.url ?? url, {
           ...init,
-          ...(door && hasBody ? { body: JSON.stringify({ envelope }) } : {}),
-          headers: door
-            ? hasBody ? { ...door.headers, "Content-Type": "application/json" } : { ...door.headers, "x-xyne-claw-envelope": envelope ?? "" }
-            : signed(url),
+          // The body exactly as sealed: its door's digest covers these bytes.
+          ...(door && hasBody ? { body: sealed?.body ?? "" } : {}),
+          headers: door ? { ...door.headers, [CLAW_DOOR_HEADER]: sealed?.door ?? "" } : signed(url),
           signal: init?.signal ?? AbortSignal.timeout(30_000),
         }, { origins: [baseUrl] }),
     });
@@ -674,10 +704,11 @@ export async function spacesFetchBuffer(
   const ctx = callRecord.getStore();
   if (ctx) check(ctx);
   const door = userDoor(resolved, url, resolved.headers);
-  if (door && !ctx?.spaces.doorEnvelope) throw new Error(NO_DOOR_ENVELOPE);
+  // Its own door every round (never recorded, so the data plane keeps sealing it).
+  const sealed = door && ctx ? await sealedCall(ctx, { method: "GET", url: door.url, bodyText: "", door: { body: undefined, baseUrl } }, `download GET ${door.url}`) : undefined;
   const response = await configuredFetch(door?.url ?? url, {
     headers: door
-      ? { ...door.headers, "x-xyne-claw-envelope": ctx?.spaces.doorEnvelope ?? "" }
+      ? { ...door.headers, [CLAW_DOOR_HEADER]: sealed?.door ?? "" }
       : auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
     signal: AbortSignal.timeout(30_000),
   }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });

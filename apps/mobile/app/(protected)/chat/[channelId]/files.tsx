@@ -1,4 +1,13 @@
-import { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ReactElement,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  lazy,
+  Suspense,
+} from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
@@ -20,6 +29,14 @@ import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
+import { useConversationUi } from '@/src/features/conversation/flag';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const RedesignedFilesScreen = lazy(() =>
+  import('@/src/features/conversation/components/channel-lists/list-screens').then(m => ({
+    default: m.FilesScreen,
+  })),
+);
 
 const HEADER_RESERVED = 60;
 const PAGE_SIZE = 20;
@@ -361,4 +378,16 @@ const FilesScreen = (): ReactElement => {
   );
 };
 
-export default FilesScreen;
+/** The redesigned screen comes with the redesigned room, as the info screen does. */
+const FilesScreenRoute = (): ReactElement => {
+  const conversation = useConversationUi();
+  return conversation ? (
+    <Suspense fallback={null}>
+      <RedesignedFilesScreen />
+    </Suspense>
+  ) : (
+    <FilesScreen />
+  );
+};
+
+export default FilesScreenRoute;

@@ -7,6 +7,7 @@
  * same convention as the per-user calendar sources.
  */
 
+import { UnreadableString } from '@xyne/spec';
 import { AuthProvider } from '@xyne/shared';
 import { OAuth2Client } from 'google-auth-library';
 import { config } from '@/config/env';
@@ -19,7 +20,8 @@ import { logger } from '@/utils/logger';
 export type UserContactsProvider = 'GOOGLE' | 'MICROSOFT';
 
 export interface UserContact {
-  name: string | null;
+  /** Sealed: Google's come back through the egress gateway (the route marks `name` unreadable). */
+  name: UnreadableString | null;
   email: string;
 }
 
@@ -162,7 +164,11 @@ export async function listUserContacts(
     return GoogleService.listContacts(source.credentials, source.id);
   }
 
-  return MicrosoftDeskService.listContacts(source.credentials, source.id, null);
+  // Boxed as the route marks the name (Google's come back sealed through the egress gateway).
+  return (await MicrosoftDeskService.listContacts(source.credentials, source.id, null)).map(contact => ({
+    ...contact,
+    name: contact.name === null ? null : UnreadableString.make(contact.name),
+  }));
 }
 
 export async function isUserContactsConnected(

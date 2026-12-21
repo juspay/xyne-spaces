@@ -116,7 +116,7 @@ import {
 import { ConnectEntityType, addReplyToData, parseRepliesMd, serializeRepliesMd } from '@xyne/shared';
 import type { ExtractorOutput } from '@xyne/spec';
 import { forwardedMessageEditTemplate, forwardedMessageTemplate } from '@xyne/spec';
-import { derive } from '@xyne/spec';
+import { derive, hasText } from '@xyne/spec';
 import { isSdlcTreeItemType, refileSdlcFolderEdges } from '@xyne/shared';
 import {
   ChannelPublishedEntityType,
@@ -236,7 +236,7 @@ import {
 import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { fileSchema } from '@/vespa/src/types';
 import {
   assertFlowStepSkippable,
@@ -12552,6 +12552,8 @@ export function createMutators(
       ),
     },
     formEntityValue: {
+      // create / createV2 / update take a value only in newValue, so not a STRING field's text: that
+      // goes in textValue (createV3 / updateV2), and 'none' refuses it here.
       create: defineContractMutator('formEntityValue.create',
         async ({ tx, args }) => {
           // Legacy create path: older clients only know form_fields ids, so resolve formId from the
@@ -12563,6 +12565,7 @@ export function createMutators(
           const write = await writeFormEntityValueCreate(tx, {
             ...args,
             formId: legacyField.formId,
+            text: 'none',
             workspaceId: authData.workspaceId,
           });
           await assertFormEntityValueWrites(tx, [write]);
@@ -12570,13 +12573,13 @@ export function createMutators(
       ),
       createV2: defineContractMutator('formEntityValue.createV2',
         async ({ tx, args }) => {
-          const write = await writeFormEntityValueCreate(tx, { ...args, workspaceId: authData.workspaceId });
+          const write = await writeFormEntityValueCreate(tx, { ...args, text: 'none', workspaceId: authData.workspaceId });
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
       update: defineContractMutator('formEntityValue.update',
         async ({ tx, args }) => {
-          const write = await writeFormEntityValueUpdate(tx, args);
+          const write = await writeFormEntityValueUpdate(tx, { ...args, text: 'none' });
           await assertFormEntityValueWrites(tx, [write]);
         },
       ),
@@ -13263,38 +13266,8 @@ export function createMutators(
 
           for (const [index, attachment] of attachments.entries()) {
             const { attachmentId, mimetype, size, width, height } = attachment;
-            const rawName = attachment.originalFilename || 'unnamed_file';
-            const lastDotIdx = rawName.lastIndexOf('.');
-
-            let ext = '';
-            let nameWithoutExt = rawName;
-
-            if (lastDotIdx === 0) {
-              ext = rawName;
-              nameWithoutExt = '';
-            } else if (lastDotIdx > 0) {
-              ext = rawName.substring(lastDotIdx);
-              nameWithoutExt = rawName.substring(0, lastDotIdx);
-            }
-            ext = ext.replace(/[^a-zA-Z0-9._-]/g, '_');
-
-            const maxBaseLength = Math.max(1, 255 - ext.length);
-
-            let sanitizedBase = nameWithoutExt
-              .replace(/[^a-zA-Z0-9 ._-]/g, '_')
-              .replace(/\.\./g, '_')
-              .replace(/^\.+/, '')
-              .replace(/[\s.]+$/, '')
-              .replace(/_+/g, '_')
-              .replace(/^_|_$/g, '')
-              .substring(0, maxBaseLength)
-              .trim();
-
-            if (!sanitizedBase) {
-              sanitizedBase = `file_${Date.now()}`;
-            }
-
-            const originalFilename = sanitizedBase + ext;
+            // Unreadable: the client cleaned it (sanitizeAttachmentFilename) before encrypting it.
+            const originalFilename = hasText(attachment.originalFilename) ? attachment.originalFilename : 'unnamed_file';
 
             const existingAttachment = await tx.run(
               zql.message_attachments.where('id', attachmentId).one(),
@@ -16322,7 +16295,7 @@ export function createMutators(
 
               await Promise.all(
                 files.map(file =>
-                  vespaClient.crudService.update(
+                  orchestratorWrites.update(
                     [{ docId: file.fileId, fields: { permissions: newPermissions } }],
                     fileSchema,
                   ).catch(err => {
@@ -16405,7 +16378,7 @@ export function createMutators(
 
               await Promise.all(
                 files.map(file =>
-                  vespaClient.crudService.update(
+                  orchestratorWrites.update(
                     [{ docId: file.fileId, fields: { permissions: newPermissions } }],
                     fileSchema,
                   ).catch(err => {

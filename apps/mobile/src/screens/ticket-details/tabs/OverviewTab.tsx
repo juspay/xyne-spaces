@@ -1,11 +1,13 @@
-import { useEffect, useState, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
 import { CopyableValue } from '@/src/components/ui/copyable-value';
-import { cn } from '@/src/utils/cn';
+import { ICON_SIZE } from '@/src/design-system/tokens';
+import { TicketStatusIcon } from '@/src/ui/icons';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import type { MetaRow } from '../types';
 
@@ -13,7 +15,9 @@ type OverviewTabProps = {
   boardName: string;
   ticketShortId: string;
   title: string;
-  statusDotClass: string;
+  /** The ticket's statusV2 and how far through its board it is, for the status icon. */
+  statusV2: string | null | undefined;
+  statusProgress?: number | null | undefined;
   statusLabel: string;
   assigneeName: string;
   assigneeId?: string;
@@ -24,13 +28,16 @@ type OverviewTabProps = {
   onSaveDescription: (description: string) => void;
   /** Extra top inset when embedded under absolute chrome (xyne-desk). */
   contentPaddingTop?: number;
+  /** Board custom fields (desk Details / ticket overview Fields section). */
+  customFields?: ReactNode;
 };
 
 export function OverviewTab({
   boardName,
   ticketShortId,
   title,
-  statusDotClass,
+  statusV2,
+  statusProgress,
   statusLabel,
   assigneeName,
   assigneeId,
@@ -40,6 +47,7 @@ export function OverviewTab({
   onSaveTitle,
   onSaveDescription,
   contentPaddingTop = 0,
+  customFields,
 }: OverviewTabProps): ReactElement {
   const insets = useSafeAreaInsets();
   const { accentText: actionPrimaryColor } = useBubbleAccent();
@@ -73,8 +81,13 @@ export function OverviewTab({
   };
 
   return (
-    <ScrollView
-      className='flex-1'
+    <KeyboardAwareScrollView
+      style={{ flex: 1 }}
+      keyboardShouldPersistTaps='handled'
+      bottomOffset={72}
+      // Closing an inline field editor dismisses the keyboard; keep the user's
+      // scroll position instead of snapping back to the top of the overview.
+      disableScrollOnKeyboardHide
       contentContainerStyle={{
         paddingTop: contentPaddingTop,
         paddingBottom: Math.max(insets.bottom, 16),
@@ -131,7 +144,7 @@ export function OverviewTab({
 
         <View className='flex-row items-center gap-2 pt-4 border-t border-ticket-overview-divider'>
           <View className='flex-row items-center gap-1.5'>
-            <View className={cn('h-2 w-2 rounded-full', statusDotClass)} />
+            <TicketStatusIcon status={statusV2} progress={statusProgress} size={ICON_SIZE.sm} />
             <Text className='text-sm font-medium text-ticket-overview-meta-text'>
               {statusLabel}
             </Text>
@@ -203,6 +216,8 @@ export function OverviewTab({
           </View>
         ))}
       </View>
-    </ScrollView>
+
+      {customFields}
+    </KeyboardAwareScrollView>
   );
 }

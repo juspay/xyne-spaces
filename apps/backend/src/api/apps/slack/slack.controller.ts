@@ -54,21 +54,21 @@ export const slackChatPostMessage = controller(
   api.apps.slack.chatPostMessage,
   { checks: { permission: appPermission('chat:write'), channel: slackChannel() } },
   ({ body, user, app, access, derived }) =>
-    slackHandle(() => postSlackMessage({ body, user, app, channel: access.channel, textFacts: derived?.fields.text })),
+    slackHandle(() => postSlackMessage({ body, user, app, channel: access.channel, textFacts: derived?.fields.text, partFacts: { blocks: derived?.fields.blocks, attachments: derived?.fields.attachments } })),
 );
 
 export const slackChatPostEphemeral = controller(
   api.apps.slack.chatPostEphemeral,
   { checks: { permission: appPermission('chat:write'), channel: slackChannel() } },
   ({ body, user, app, access, derived }) =>
-    slackHandle(() => postSlackEphemeral({ body, user, app, channel: access.channel, textFacts: derived?.fields.text })),
+    slackHandle(() => postSlackEphemeral({ body, user, app, channel: access.channel, textFacts: derived?.fields.text, partFacts: { blocks: derived?.fields.blocks, attachments: derived?.fields.attachments } })),
 );
 
 export const slackChatUpdate = controller(
   api.apps.slack.chatUpdate,
   { checks: { permission: appPermission('chat:write'), channel: slackChannel() } },
   ({ body, user, app, access, derived }) =>
-    slackHandle(() => updateSlackMessage({ body, user, app, channel: access.channel, textFacts: derived?.fields.text })),
+    slackHandle(() => updateSlackMessage({ body, user, app, channel: access.channel, textFacts: derived?.fields.text, partFacts: { blocks: derived?.fields.blocks, attachments: derived?.fields.attachments } })),
 );
 
 // ─── Reads ──────────────────────────────────────────────────────────────────────

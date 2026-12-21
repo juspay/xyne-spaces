@@ -98,6 +98,7 @@
 # The contracts and the code that runs on the plaintext
 /packages/spec/ @juspay/xyne-spec-guardians
 /packages/transform/ @juspay/xyne-spec-guardians
+/apps/transformer/ @juspay/xyne-spec-guardians
 
 # The backend's encryption layer: the provider, facts,
 # compose, egress, and the transform to a recipient
@@ -121,6 +122,7 @@
 # the legacy route list (it only shrinks; adding a line needs this team's approval)
 /scripts/validate-mutator-contracts.mjs @juspay/xyne-spec-guardians
 /scripts/validate-api-contracts.mjs @juspay/xyne-spec-guardians
+/scripts/validate-request-contracts.mjs @juspay/xyne-spec-guardians
 /apps/backend/src/framework/legacyRoutes.ts @juspay/xyne-spec-guardians
 
 # The database clients and their layers: a client of its own, or a change to one, can skip the ACL

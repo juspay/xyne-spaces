@@ -8,12 +8,28 @@
 export * from './extract.js';
 // Compose: each declared template's build (declarations are in @xyne/spec).
 export { COMPOSE_BUILDERS, runComposeTemplate } from './compose.js';
+export { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
+export { extractLinksFromContent } from './indexing/messageLinks.js';
+export { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
 // Helpers the backend also calls.
 export * from './utils/appCommandMessage.js';
 export * from './utils/callInvitationIcs.js';
 export * from './utils/slack/index.js';
 export { sanitizeMessageContent } from './utils/sanitize.js';
 export * from './utils/callSummary.js';
+export { escapeHtmlAttribute, upsertManagedDescription } from './utils/calendarDescription.js';
+export { linkPreviewDomainName, linkPreviewFromHtml } from './utils/linkPreviewPage.js';
+export {
+  NO_TRANSCRIPT,
+  TRANSCRIPT_CONSOLIDATION_GAP_SECONDS,
+  consolidateTranscriptEntries,
+  formatTranscriptText,
+  formatTranscriptTimestamp,
+  numberTranscriptSegments,
+  type CitationSegment,
+  type SealedTranscriptDocumentStats,
+  type TranscriptEntry,
+} from './utils/transcriptFormat.js';
 export { cleanNotificationText, extractCleanTextFromFlowJson, extractTextFromFlowJson, flowMessagePreviewText, flowMessageSearchText } from './utils/flowText.js';
 export { buildKeywordRegex, matchKeywordsForUsers } from './utils/keywordMatch.js';
 export { CALL_PROVIDER_IDS, type CallProviderId, hasExistingQuote, imgCids, isCallProviderSourceType, isXChatPlaceholder, SUBJECT_PREFIX_REGEX } from './utils/deskEmail.js';

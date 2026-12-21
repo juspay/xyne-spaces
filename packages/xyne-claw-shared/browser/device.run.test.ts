@@ -15,7 +15,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, messageRunSignature, runSignature, runSignatureHeaders, sha256Hex } = await import("./device");
+const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, messageRunSignature, runSignature, runSignatureHeaders, sha256Hex } = await import("./device");
 
 let publicKey: CryptoKey;
 beforeAll(async () => {
@@ -48,6 +48,32 @@ describe("runSignature", () => {
     const a = await opened(await runSignature("chat-1", "helper", "hello"));
     const b = await opened(await runSignature("chat-1", "helper", "hello "));
     expect(a["task"]).not.toBe(b["task"]);
+  });
+
+  it("names the hash of what was attached that scopes Spaces calls, as the data plane computes it", async () => {
+    const attached = [
+      { type: "canvas", id: "cv-1" },
+      { type: "channel", id: " ch-1 ", threadId: "th-1" },
+      { type: "channel", id: "ch-1" },
+      { type: "ticket", id: "tk-1", threadId: " " },
+    ];
+    const payload = await opened(await runSignature("chat-1", "helper", "hi", undefined, attached));
+    // plane/attached.rs `claim`: one `type\tid\tthreadId` line each, trimmed, each kind and id once.
+    expect(payload["attached"]).toBe(await sha256Hex("channel\tch-1\tth-1\nticket\ttk-1\t"));
+    expect(await opened(await runSignature("chat-1", "helper", "hi", undefined, [{ type: "canvas", id: "cv-1" }]))).not.toHaveProperty("attached");
+  });
+
+  it("hashes the same vector as the data plane (plane/attached.rs canonical_keeps_the_scoping_kinds_trimmed_and_once)", async () => {
+    const items = [
+      { type: "canvas", id: "c1" },
+      { type: "channel", id: " ch1 ", threadId: " " },
+      { type: "channel", id: "ch1", threadId: "t9" },
+      { type: "call", id: "c\tx" },
+      { type: "call", id: "cl", threadId: "t\nx" },
+      { type: "ticket", id: "tk1", threadId: "t1" },
+    ];
+    const payload = await opened(await runSignature("chat-1", "helper", "hi", undefined, items));
+    expect(payload["attached"]).toBe(await sha256Hex("channel\tch1\t\nticket\ttk1\tt1"));
   });
 
   it("carries the transit key when there is one", async () => {
@@ -100,5 +126,17 @@ describe("cardRunSignature", () => {
     const a = await opened(await cardRunSignature("c", "m", { action: "x", values: { a: 1, b: [2] } }));
     const b = await opened(await cardRunSignature("c", "m", { action: "x", values: { b: [2], a: 1 } }));
     expect(a["card"]).toEqual(b["card"]);
+  });
+});
+
+// The data plane stores a scheduled job's approval only with an end at most 90 days ahead.
+describe("delegationSignature", () => {
+  it("names the job's agent, task and when the approval ends: 90 days from now", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = await opened(await delegationSignature({ agentId: "agent-1", jobId: "job-1", task: "digest" }));
+    expect(payload).toMatchObject({ op: "delegate", agent: "agent-1", job: "job-1", task: await sha256Hex("digest") });
+    expect(payload["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
+    expect(payload["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
+    expect(DELEGATION_SECONDS).toBeLessThan(90 * 24 * 3600);
   });
 });

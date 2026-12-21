@@ -1,18 +1,17 @@
-import { Router, type Request, type Response, type NextFunction } from "express";
+import { Router, type Request, type Response } from "express";
 import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { agentCredentialScope } from "../lib/provider-credential-vault.js";
 import { copyToShared } from "../lib/model-credential-flows.js";
 import { errMsg } from "../lib/errors.js";
-import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, conflict } from "../lib/http.js";
 import { requireOrgAdmin, requireAgentAdmin, getRequesterId, getOrgId, isOrgAdmin, isRequestOrgAdmin, isRequestAgentAdmin, hasSearchEvalAccess, requireRequester, orgAdmins } from "../middleware/agent-acl.js";
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
-import { LlmCustomEndpointsOffError, orgLlmEndpointPolicy, reviewLlmEndpoint, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
+import { orgLlmEndpointPolicy, pendingLlmEndpoints, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
-import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
 import { findUserByAnyId } from "../lib/users-jit.js";
 import { evictSession } from "../mcp/runner.js";
 import { broadcastMcpRestart } from "../lib/mcp-restart-signal.js";
@@ -20,14 +19,6 @@ import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-
 import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { orgCredentialsFallBack } from "../lib/connector-availability.js";
 
-import jwt from "jsonwebtoken";
-import { ERROR_PIPELINE } from "../config.js";
-import { INGEST_JWT_AUDIENCE } from "./error-pipeline.js";
-import { cloneBranchSession, piSessionStoreKey } from "./lib/branching.js";
-import { chatMessageRepository } from "../repositories/index.js";
-import { getQueue as epQueue } from "../error-pipeline/queue.js";
-import { bucketStats as epBucketStats } from "../error-pipeline/buckets.js";
-import { listFixRecords } from "../error-pipeline/runner/store.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("admin");
 
@@ -201,14 +192,11 @@ async function requireOrgAdminOrg(req: Request): Promise<{ userId: string; orgId
   return { userId, orgId };
 }
 
+// The custom origins the org's saved credentials point at, not approved yet. Approving and removing
+// is the admin's passkey at the data plane (routes/devices.ts llm-endpoints-change).
 router.get("/llm-endpoints", asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = await requireOrgAdminOrg(req);
-  const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
-  const rows = await prisma.llmEndpoint.findMany({
-    where: { orgId, ...(status ? { status } : {}) },
-    orderBy: { requestedAt: "desc" },
-  });
-  ok(res, rows);
+  ok(res, { pending: await pendingLlmEndpoints(orgId) });
 }));
 
 // The org's policy: the deployment's ceiling (CLAW_CUSTOM_LLM_ENDPOINTS, CLAW_ALLOWED_LLM_PROVIDERS)
@@ -225,30 +213,11 @@ router.put("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Respo
   ok(res, await setOrgCustomLlmEndpoints(orgId, customEndpoints, userId));
 }));
 
-router.post("/llm-endpoints/:id/approve", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
-  const { userId, orgId } = await requireOrgAdminOrg(req);
-  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, true, userId).catch((err: unknown) => {
-    if (err instanceof LlmCustomEndpointsOffError) throw badRequest(err.message);
-    throw err;
-  });
-  if (!reviewed) throw notFound("LLM endpoint request not found");
-  ok(res, reviewed);
-}));
-
-router.post("/llm-endpoints/:id/reject", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
-  const { userId, orgId } = await requireOrgAdminOrg(req);
-  const { note } = (req.body ?? {}) as { note?: string };
-  const reviewed = await reviewLlmEndpoint(orgId, req.params.id, false, userId, typeof note === "string" ? note : undefined);
-  if (!reviewed) throw notFound("LLM endpoint request not found");
-  ok(res, reviewed);
-}));
-
 // Everything below this line is agent-admin-only (org admins are agent admins too); the
 // trust routes below (org connector credentials, revoke) add their own `requireOrgAdmin`.
 //
 // Guarding each route individually meant a route added without the guard was
-// served to any authenticated caller, and several were: the dashboard reads,
-// the error-pipeline reads, and a fork-conversation write. Default-deny here
+// served to any authenticated caller. Default-deny here
 // makes the guard the property of the router rather than something each new
 // route has to remember.
 //
@@ -952,265 +921,5 @@ router.get("/dashboard/project-insights", asyncHandler(async (req: Request, res:
 //   const data = await getDoctorBitbucketStats();
 //   ok(res, data);
 // }));
-
-/**
- * The one org the error pipeline runs in: the org of the user it runs as
- * (ERROR_PIPELINE_AGENT_USER_ID), else of its agent (ERROR_PIPELINE_AGENT_SLUG) when that slug
- * names one agent only, as the runner resolves it (error-pipeline/runner/runner.ts). Null when
- * it can't be told.
- */
-async function errorPipelineOrgId(): Promise<string | null> {
-  if (ERROR_PIPELINE.agentUserId) return (await findUserByAnyId(ERROR_PIPELINE.agentUserId))?.orgId ?? null;
-  const agents = await prisma.agent.findMany({ where: { slug: ERROR_PIPELINE.agentSlug }, select: { orgId: true }, take: 2 });
-  return agents.length === 1 ? agents[0]!.orgId : null;
-}
-
-/**
- * Only an org admin of the error pipeline's org: its queue, rules and fixes are that org's, and the
- * ingest token is trust. Anyone else's org has no pipeline (not found).
- */
-const requireErrorPipelineAdmin = asyncHandler(async (req: Request, _res: Response, next?: NextFunction) => {
-  const orgId = getOrgId(req);
-  if (!orgId || orgId !== (await errorPipelineOrgId())) throw notFound("No error pipeline in this org");
-  if (!(await isRequestOrgAdmin(req))) throw forbidden("Org admin access required");
-  next?.();
-});
-
-// Mint the Grafana error-pipeline ingest JWT. The pipeline org's admins only. The signing
-// secret never leaves xyne-claw's env — this proxies to claw's internal
-// mint endpoint (gated by the S2S key that only services hold) and returns
-// the expiring, aud=error-pipeline token to paste into Grafana's webhook
-// Authorization field. No kubectl, no secret handling.
-router.post("/error-pipeline/token", requireErrorPipelineAdmin, asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req)!;
-  if (!ERROR_PIPELINE.jwtSecret) throw new HttpError(503, "ERROR_PIPELINE_JWT_SECRET not configured");
-  const days = Number((req.body as { days?: unknown })?.days ?? 90);
-  if (!Number.isFinite(days) || days <= 0 || days > 365) throw badRequest("days must be 1-365");
-  const token = jwt.sign(
-    { iss: "xyne-claw-auth", sub: "grafana-webhook" },
-    ERROR_PIPELINE.jwtSecret,
-    { algorithm: "HS256", audience: INGEST_JWT_AUDIENCE, expiresIn: `${days}d` },
-  );
-  const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
-  // Traceability without a schema change: AgentAuditEvent is a Prisma enum
-  // and token minting doesn't fit any existing value; the actor + expiry are
-  // queryable in logs.
-  log.info(`[admin] error-pipeline ingest JWT minted by ${requesterId} (expires ${expiresAt})`);
-  ok(res, { token, expiresAt });
-}));
-
-// Error-pipeline inspection — the pipeline lives in THIS service now, so
-// these read the queue/store directly (the old S2S proxies to claw are gone).
-// Every route, read or write, is for an org admin of the pipeline's org only
-// (requireErrorPipelineAdmin).
-router.get("/error-pipeline/items/:bucket", requireErrorPipelineAdmin, asyncHandler(async (req: Request, res: Response) => {
-  const limit = Math.min(Number(req.query["limit"] ?? 100) || 100, 500);
-  const bucket = String(req.params["bucket"] ?? "default");
-  const items = await epQueue().peekItems(bucket, limit);
-  ok(res, { bucket, count: items.length, items });
-}));
-
-// Seed / factory-reset the error-pipeline bucket taxonomy (12 buckets with
-// the grounded markers from the backend code scan). Idempotent upsert by
-// name — same admin-endpoint pattern as the signing-secret backfill; NOTE:
-// overwrites any markers/matchOrder/description edited via admin since.
-router.post("/error-pipeline/seed", requireErrorPipelineAdmin, asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req)!;
-  const { ERROR_BUCKET_SEED } = await import("../lib/error-bucket-seed.js");
-  for (const b of ERROR_BUCKET_SEED) {
-    await prisma.errorBucket.upsert({
-      where: { name: b.name },
-      create: { name: b.name, description: b.description, keywords: b.keywords ?? [], matchOrder: b.matchOrder, markers: b.markers ?? "" },
-      update: { description: b.description, keywords: b.keywords ?? [], matchOrder: b.matchOrder, markers: b.markers ?? "" },
-    });
-  }
-  const total = await prisma.errorBucket.count();
-  log.info(`[admin] error-pipeline buckets seeded by ${requesterId} (${ERROR_BUCKET_SEED.length} upserted, ${total} total)`);
-  ok(res, { upserted: ERROR_BUCKET_SEED.length, total });
-}));
-
-router.post("/sdlc-agent/sync", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req)!;
-  const apply = req.query["apply"] === "true";
-  // The session org's sdlc agent only (admins are per org).
-  const orgId = sessionOrg(req);
-  const { syncSdlcAgent } = await import("../lib/sdlc-agent-sync.js");
-  const rows = await syncSdlcAgent(prisma, { apply, requesterId, orgId });
-  const changed = rows.reduce((total, row) => total + row.changes.length, 0);
-  log.info(`[admin] sdlc-agent sync by ${requesterId} apply=${apply} orgId=${orgId} rows=${rows.length} changes=${changed}`);
-  ok(res, { applied: apply, rows: rows.length, changes: changed, results: rows });
-}));
-
-router.get("/error-pipeline/buckets", requireErrorPipelineAdmin, asyncHandler(async (_req: Request, res: Response) => {
-  ok(res, { buckets: await epBucketStats() });
-}));
-
-// Flush a lane's queue — drops all queued/pending items + their dedup markers
-// for that lane (admin escape hatch for a junk-flooded lane; no redis-cli
-// needed). The taxonomy row stays; only the Redis stream is cleared.
-router.post("/error-pipeline/buckets/:name/flush", requireErrorPipelineAdmin, asyncHandler(async (req: Request<{ name: string }>, res: Response) => {
-  const requesterId = getRequesterId(req)!;
-  const name = String(req.params.name).trim().toLowerCase();
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw badRequest("Invalid bucket name");
-  const dropped = await epQueue().flushBucket(name);
-  log.warn(`[admin] error-pipeline bucket "${name}" flushed by ${requesterId} (${dropped} items)`);
-  ok(res, { bucket: name, dropped });
-}));
-
-/**
- * POST /error-pipeline/fork-conversation — private per-user thread for an error.
- *
- * The pipeline conversation belongs to no user and is READ-ONLY: claw keys
- * agent sessions by conversation+agent (not by user), so if several people
- * chatted on the same error they'd share ONE session — the UI hides their
- * messages from each other, but the model would still see everyone's turns and
- * could answer one person using another's question. Every user therefore gets
- * `<conv>__u__<userId>`, seeded with a FULL clone of the run's session so the
- * error, the RCA and the tool history all carry over. The canonical run thread
- * is never written to, so a later user forks from the clean run rather than
- * from someone else's tangent. Idempotent: repeat calls return the same id.
- */
-router.post("/error-pipeline/fork-conversation", asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = requireRequester(req, "x-user-id is required");
-  const { conversationId } = (req.body ?? {}) as { conversationId?: string };
-  if (!conversationId || !/^[A-Za-z0-9_-]{1,80}$/.test(conversationId)) throw badRequest("valid conversationId is required");
-  const forkId = `${conversationId}__u__${requesterId}`;
-  // Session ids ride filesystem paths in claw (isSafeId: [A-Za-z0-9_-]{1,128}).
-  if (forkId.length > 128) throw badRequest("conversationId too long to fork");
-  const slug = ERROR_PIPELINE.agentSlug;
-
-  // AUTHORIZATION: only a PIPELINE conversation may be forked. Without this
-  // the endpoint would clone ANY conversation's session into the caller's own
-  // fork — letting them read someone else's private chat history through it.
-  // A pipeline conversation is one owned by an automation run of the pipeline
-  // agent, run as the pipeline's service user.
-  const pipelineRun = await prisma.agentRun.findFirst({
-    where: { conversationId, agentSlug: slug, triggerSource: "automation" },
-    select: { id: true, userId: true, orgId: true },
-  });
-  if (!pipelineRun) {
-    log.warn(`[admin] fork-conversation refused: ${conversationId} is not an error-pipeline conversation (requester ${requesterId})`);
-    throw notFound("Not an error-pipeline conversation");
-  }
-  // The fork carries the run's whole session (the error, the RCA, the tool history) into the
-  // requester's own thread: only for someone in the pipeline's org.
-  if (!pipelineRun.orgId || getOrgId(req) !== pipelineRun.orgId) {
-    log.warn(`[admin] fork-conversation refused: requester ${requesterId} is outside the pipeline's org`);
-    throw notFound("Not an error-pipeline conversation");
-  }
-
-  // Already forked? The presence of messages is the cheap marker; the session
-  // clone below is itself idempotent (claw skips when the target exists).
-  const existing = await chatMessageRepository.findByConversationAndAgent(forkId, slug).catch(() => []);
-  if (existing.length > 0) {
-    ok(res, { conversationId: forkId, created: false });
-    return;
-  }
-
-  // With encryption on, the run's session is sealed for the pipeline's service user; the
-  // fork is re-sealed for the requester, whom the checks above allow to see it.
-  const pipelineAgent = pipelineRun.orgId
-    ? await prisma.agent.findUnique({ where: { orgId_slug: { orgId: pipelineRun.orgId, slug } }, select: { id: true } })
-    : null;
-  const transferToken =
-    pipelineRun.orgId && pipelineAgent
-      ? encryptionTransferToken(
-          pipelineRun.orgId,
-          { userId: pipelineRun.userId, agentId: pipelineAgent.id, conversationId },
-          { userId: requesterId, agentId: pipelineAgent.id, conversationId: forkId },
-        )
-      : undefined;
-  const clone = await cloneBranchSession({
-    sourceConversationId: piSessionStoreKey(conversationId, slug),
-    targetConversationId: piSessionStoreKey(forkId, slug),
-    branchMode: "full",
-    encryptionTransferToken: transferToken,
-  }).catch((err) => ({ success: false, error: errMsg(err) }));
-  // A missing source session (very old run, swept from disk+GCS) is NOT fatal:
-  // the fork still works, the agent just starts without the run's history.
-  if (!clone.success) {
-    log.warn(`[admin] fork-conversation: session clone failed ${conversationId} → ${forkId}: ${clone.error ?? "unknown"}`);
-  }
-  log.info(`[admin] error-pipeline conversation forked for ${requesterId}: ${forkId} (session cloned=${clone.success})`);
-  ok(res, { conversationId: forkId, created: true, sessionCloned: clone.success });
-}));
-
-router.get("/error-pipeline/fixes", requireErrorPipelineAdmin, asyncHandler(async (req: Request, res: Response) => {
-  const limit = Math.min(Number(req.query["limit"] ?? 200) || 200, 500);
-  // `summary` is the pipeline run's final report: run text, its run's person's own (null here).
-  ok(res, { fixes: (await listFixRecords(limit)).map((f) => ({ ...f, summary: null })) });
-}));
-
-// ── Error-pipeline bucket rule editing (CRUD on error_buckets) ───────
-// claw-auth owns the table, so these write directly; xyne-claw's classifier
-// picks up changes within ~60s (its in-memory rules-cache TTL). This is the
-// whole point of the DB-backed taxonomy: when a new subsystem merges, add a
-// lane or tune an existing lane's markers from the UI — no deploy.
-
-router.get("/error-pipeline/rules", requireErrorPipelineAdmin, asyncHandler(async (_req: Request, res: Response) => {
-  const rules = await prisma.errorBucket.findMany({
-    orderBy: { matchOrder: "asc" },
-    select: { name: true, description: true, keywords: true, markers: true, matchOrder: true, enabled: true, updatedAt: true },
-  });
-  ok(res, rules);
-}));
-
-router.put("/error-pipeline/rules/:name", requireErrorPipelineAdmin, asyncHandler(async (req: Request<{ name: string }>, res: Response) => {
-  const requesterId = getRequesterId(req)!;
-  const name = String(req.params.name).trim().toLowerCase();
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw badRequest("Bucket name must be lowercase letters, digits and dashes (e.g. tickets-desk).");
-
-  if (name === "needs-human") throw badRequest('"needs-human" is reserved (dead-letter lane).');
-  const body = req.body as { description?: string; keywords?: string[]; markers?: string; matchOrder?: number; enabled?: boolean };
-
-  if (name === "default" && body.enabled === false) throw badRequest("The default bucket cannot be disabled — it is the routing fallback.");
-  const markers = typeof body.markers === "string" ? body.markers.trim() : "";
-  // Reject an invalid regex so a typo can't silently kill a lane's matching.
-  if (markers) {
-    try { new RegExp(markers); }
-    catch (e) { throw badRequest(`Invalid advanced regex: ${e instanceof Error ? e.message : "bad pattern"}`); }
-  }
-  const keywords = Array.isArray(body.keywords)
-    ? body.keywords.map((k) => String(k).trim()).filter(Boolean)
-    : [];
-  const description = typeof body.description === "string" ? body.description.trim() : "";
-  const matchOrder = Number.isInteger(body.matchOrder) ? (body.matchOrder as number) : 20;
-  const enabled = typeof body.enabled === "boolean" ? body.enabled : true;
-  const saved = await prisma.errorBucket.upsert({
-    where: { name },
-    create: { name, description, keywords, markers, matchOrder, enabled },
-    update: { description, keywords, markers, matchOrder, enabled },
-  });
-  log.info(`[admin] error-pipeline rule "${name}" saved by ${requesterId}`);
-  ok(res, saved);
-}));
-
-router.delete("/error-pipeline/rules/:name", requireErrorPipelineAdmin, async (req: Request<{ name: string }>, res: Response) => {
-  try {
-    const requesterId = getRequesterId(req)!;
-    const name = String(req.params.name).trim().toLowerCase();
-    if (name === "default") {
-      res.status(400).json({ success: false, error: "The default bucket is the fallback lane and cannot be deleted." });
-      return;
-    }
-    // Refuse to strand queued work: after a restart no worker or stats row
-    // would cover this lane's stream, silently losing the items.
-    const depth = (await epQueue().stats([name]))[name];
-    if (depth && depth.queued + depth.pending > 0) {
-      res.status(409).json({ success: false, error: `Bucket "${name}" still has ${depth.queued + depth.pending} queued/in-flight item(s) — let them drain (or reroute them) before deleting.` });
-      return;
-    }
-    await prisma.errorBucket.delete({ where: { name } });
-    log.info(`[admin] error-pipeline rule "${name}" deleted by ${requesterId}`);
-    res.json({ success: true });
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
-      res.status(404).json({ success: false, error: "Bucket not found" });
-      return;
-    }
-    log.error("[admin] error-pipeline rule delete error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
-  }
-});
 
 export { router as adminRouter };

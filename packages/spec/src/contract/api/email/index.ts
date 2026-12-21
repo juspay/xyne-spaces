@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
 
@@ -48,7 +49,13 @@ export const email = route('/email', {
     }),
   },
   /** The desk's email contacts, for the recipient picker (cached privately for 5 minutes). */
-  contacts: { method: 'GET', path: '/:channelId/contacts', params: channelId, response: z.object({ contacts: z.array(z.object({ name: z.string().nullable(), email: z.string() })) }) },
+  contacts: {
+    method: 'GET',
+    path: '/:channelId/contacts',
+    params: channelId,
+    // The name is sealed: it comes back from Google through the egress gateway, for the browser alone.
+    response: z.object({ contacts: z.array(z.object({ name: unreadableString().nullable(), email: z.string() })) }),
+  },
   /** Workspace people for the recipient picker, without a channel. */
   people: { method: 'GET', path: '/people', response: z.object({ senders: z.array(person), recipients: z.array(person) }) },
   /** Workspace people for the recipient picker, for one channel (members only). */
@@ -75,12 +82,13 @@ export const email = route('/email', {
       ratingByMsgId: z.record(z.string(), z.unknown()).optional(),
     }),
   },
-  /** Forks the auto-draft session into a private thread for the caller. */
+  /** Forks the auto-draft session into a private thread for the caller. `deviceSignature`: the
+   *  caller's Claw device asking for the fork (op "refs-copy"), passed on to Claw. */
   autoDraftContinue: {
     method: 'POST',
     path: '/:conversationId/autodraft-continue',
     params: conversationId,
-    body: z.object({ channelId: field }),
+    body: z.object({ channelId: field, deviceSignature: z.string().min(1).max(4096).optional() }),
     response: z.object({ conversationId: z.string(), agentSlug: z.string() }),
   },
   /** Attachments for a reply in a conversation: multipart, up to 10 `files`; no text fields. */

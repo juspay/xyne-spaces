@@ -8,6 +8,7 @@ import type {
 import { clawApiRequest } from './clawRequest';
 import { clawConnectionHeaders, signedInPasskeyUser } from './clawDevice';
 import { currentOAuthReturnTo } from '../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo';
+import { appHandback } from './clawOAuthHandback';
 
 /** All registered MCP servers/connectors (the catalog). */
 export function listMcpServers(): Promise<McpServer[]> {
@@ -200,7 +201,11 @@ export async function checkAgentMcpHealth(
 export async function startMcpOAuth(userId: string, serverType: string): Promise<string> {
   const data = await clawApiRequest<{ authUrl: string }>(
     `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    { method: 'POST', body: JSON.stringify({ returnTo: currentOAuthReturnTo() }), userId },
+    {
+      method: 'POST',
+      body: JSON.stringify({ returnTo: currentOAuthReturnTo(), app: await appHandback() }),
+      userId,
+    },
   );
   return data.authUrl;
 }

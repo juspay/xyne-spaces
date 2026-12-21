@@ -1,7 +1,8 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { mutatorContracts } from '../../../mutators.js';
-import { hasText, unreadableString } from '../../../../core/unreadable-string.js';
+import { hasJsonContent, hasText, unreadableJson, unreadableString } from '../../../../core/unreadable-string.js';
+import { slackPartFacts } from '../slack/index.js';
 import { MESSAGE_DELIVERY } from '../../../types.js';
 import { derive } from '../../../../core/extractors.js';
 
@@ -17,6 +18,9 @@ const slackTextFacts = {
   slackMentionChannels: derive.slackMentionChannels,
   emojiShortcodes: derive.emojiShortcodes,
 } as const;
+
+/** A sealed flow card's facts: what is wrong with it (null when it is a valid flow), for the app's 400. */
+const flowFacts = { flowErrors: derive.flowErrors } as const;
 
 /** The custom emoji shortcodes of markdown content, which the markdown template inlines. */
 const markdownFacts = { emojiShortcodes: derive.emojiShortcodes } as const;
@@ -53,7 +57,8 @@ const appsChatMessageFields = {
   text: unreadableString().optional(),
   /** Raw markdown (optional frontmatter), stored as-is. Encrypted by the ingress transit proxy (MASTER_DEK). */
   markdownText: unreadableString().optional(),
-  attachments: z.array(z.any()).optional(),
+  /** Slack-style attachments: sent as one unreadable JSON string (unreadableJson). */
+  attachments: unreadableJson(z.array(z.any())).optional(),
   /** Message metadata (e.g. hasAppActions, appId). */
   metadata: z.record(z.string(), z.unknown()).optional(),
   uploadedFiles: z.array(appsUploadedFileSchema).optional(),
@@ -87,14 +92,17 @@ export const appsChatPostMessageFields = {
   channelId: z.string().min(1, 'Channel ID is required').trim().optional(),
   channelName: z.string().min(1, 'Channel name is required').trim().optional(),
   conversationId: z.string().trim().optional(),
-  flow: appsFlowInputSchema.optional(),
+  /**
+   * A v2 Flow UI card, sent as one unreadable JSON string (unreadableJson): checked by the `flowErrors` fact, built into the message by compose.
+   */
+  flow: unreadableJson(appsFlowInputSchema).optional(),
 };
 
 /** postMessage's cross-field checks, applied to any object schema with its fields. */
 export function refineAppsChatPostMessage<S extends z.ZodObject<typeof appsChatPostMessageFields>>(schema: S) {
   return schema
     .refine(
-      (data) => hasText(data.text) || hasText(data.markdownText) || !!data.flow || (!!data.attachments && data.attachments.length > 0),
+      (data) => hasText(data.text) || hasText(data.markdownText) || hasJsonContent(data.flow) || hasJsonContent(data.attachments),
       { message: 'Either text, markdownText, flow, or attachments is required', path: ['text'] },
     )
     .refine((data) => !!data.channelId || !!data.channelName || !!data.conversationId, {
@@ -139,10 +147,11 @@ export const appsChatUpdateMessageBodySchema = z
     messageId: z.string().min(1, 'Message ID is required').trim(),
     channelId: z.string().optional(),
     channelName: z.string().trim().optional(),
-    flowJSON: z.record(z.string(), z.unknown()).optional(),
+    /** A v2 Flow UI definition, sent as one unreadable JSON string (unreadableJson). */
+    flowJSON: unreadableJson(z.record(z.string(), z.unknown())).optional(),
   })
   .refine(
-    (data) => hasText(data.text) || hasText(data.markdownText) || !!data.flowJSON || (!!data.attachments && data.attachments.length > 0),
+    (data) => hasText(data.text) || hasText(data.markdownText) || hasJsonContent(data.flowJSON) || hasJsonContent(data.attachments),
     { message: 'Either text, markdownText, flowJSON, or attachments is required', path: ['text'] },
   );
 
@@ -234,7 +243,12 @@ export const chat = route('/chat', {
     body: appsChatPostMessageBodySchema,
     // `text` is Slack format (built into HTML by compose; the facts come from the result) or, with
     // contentFormat markdown, the content itself: hence both sets of facts.
-    sourceToDerived: { markdownText: { ...contentFacts, ...markdownFacts }, text: { ...contentFacts, ...slackTextFacts } },
+    sourceToDerived: {
+      markdownText: { ...contentFacts, ...markdownFacts },
+      text: { ...contentFacts, ...slackTextFacts },
+      attachments: slackPartFacts,
+      flow: flowFacts,
+    },
     response: appsChatActionResponseSchema,
   },
   postEphemeral: {
@@ -242,14 +256,14 @@ export const chat = route('/chat', {
     path: '/postEphemeral',
     body: appsChatPostEphemeralBodySchema,
     // Never stored: nothing reads facts of markdownText; `text` is built into HTML as for postMessage.
-    sourceToDerived: { markdownText: markdownFacts, text: slackTextFacts },
+    sourceToDerived: { markdownText: markdownFacts, text: slackTextFacts, attachments: slackPartFacts, flow: flowFacts },
     response: appsChatPostEphemeralResponseSchema,
   },
   updateMessage: {
     method: 'POST',
     path: '/updateMessage',
     body: appsChatUpdateMessageBodySchema,
-    sourceToDerived: { markdownText: markdownFacts, text: slackTextFacts },
+    sourceToDerived: { markdownText: markdownFacts, text: slackTextFacts, attachments: slackPartFacts, flowJSON: flowFacts },
     response: appsChatActionResponseSchema,
   },
   deleteMessage: {

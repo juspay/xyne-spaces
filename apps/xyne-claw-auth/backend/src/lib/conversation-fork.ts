@@ -24,6 +24,9 @@ export interface ForkSource {
    * user and agent; without these it can't be copied.
    */
   owner?: { orgId: string; agentId: string; clawUserId: string };
+  /** The approver's device signature for the fork tool's card: the data plane copies the
+   *  thread's references only with it. Without it the new thread starts from the summary. */
+  forkSignature?: string | undefined;
 }
 
 export interface ForkDeps {
@@ -92,12 +95,9 @@ export async function applyConversationFork(
       branchMode: "full",
       // Same user and agent, another thread: the user already holds both.
       encryptionTransferToken: source.owner
-        ? encryptionTransferToken(
-            source.owner.orgId,
-            { userId: source.owner.clawUserId, agentId: source.owner.agentId, conversationId: source.conversationId },
-            { userId: source.owner.clawUserId, agentId: source.owner.agentId, conversationId: targetConversationId },
-          )
+        ? encryptionTransferToken(source.owner.orgId, { userId: source.owner.clawUserId, agentId: source.owner.agentId }, source.conversationId, targetConversationId)
         : undefined,
+      forkSignature: source.forkSignature,
     }).catch((err: unknown) => ({ success: false, error: errMsg(err) }));
     if (clone.success) memory = clone.targetExisted ? "kept" : "copied";
   }

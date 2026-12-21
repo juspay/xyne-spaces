@@ -74,3 +74,23 @@ test('formatSearchResultTimestamp: includes the year for a past-year timestamp',
   const out = formatSearchResultTimestamp({ createdAtTimestamp: Date.UTC(2000, 5, 15, 12) });
   assert.ok(out.includes('2000'));
 });
+
+// ─── date only ──────────────────────────────────────────────────────────────
+
+test('formatSearchResultTimestamp: dateOnly drops the time, the default keeps it', () => {
+  const at = Date.UTC(2020, 5, 15, 12, 30);
+  const withTime = formatSearchResultTimestamp({ createdAtTimestamp: at });
+  const dateOnly = formatSearchResultTimestamp({ createdAtTimestamp: at, dateOnly: true });
+  assert.match(withTime, /\d:\d{2}/);
+  assert.doesNotMatch(dateOnly, /\d:\d{2}|am|pm/i);
+  assert.ok(dateOnly.length > 0);
+});
+
+test('formatSearchResultTimestamp: dateOnly also applies to the metadata string', () => {
+  const out = formatSearchResultTimestamp({
+    metadataTimestamp: 'Dec 11, 2020, 2:39 PM',
+    dateOnly: true,
+  });
+  assert.doesNotMatch(out, /\d:\d{2}|am|pm/i);
+  assert.match(out, /2020/);
+});

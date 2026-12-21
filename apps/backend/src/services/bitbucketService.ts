@@ -6,6 +6,14 @@ import {
   PullRequestData,
 } from '../types/bitbucket.js';
 import { logger } from '@/utils/logger';
+import { sendExternalForFacts } from '@/services/callAi/gatewayLlm';
+
+/** A page of pull requests: its numbers as they are (names and links are facts). */
+interface BitbucketPullRequestPage {
+  values?: Array<{ id?: number; createdDate?: number; properties?: { commentCount?: number } }>;
+  isLastPage?: boolean;
+  nextPageStart?: number;
+}
 import { PullRequestDataPartial } from '../types/bitbucket';
 
 export class BitbucketService {
@@ -216,11 +224,61 @@ export class BitbucketService {
   /**
    * Get pull requests from the last N days with comment counts
    */
-  async getPullRequestsFromLastDays(days: number = 3): Promise<PullRequestDataPartial[]> {
-    const threeDaysAgo = new Date();
-    threeDaysAgo.setDate(threeDaysAgo.getDate() - days);
-    const cutoffTime = threeDaysAgo.getTime();
+  /**
+   * One page of this repository's pull requests (all states) through sendExternal (the egress
+   * gateway when there is one): the state, branches and link as facts (bitbucketPullRequests), read
+   * under `workspaceId`'s keys; ids, dates and counts as they are. Retries rate limits: 429, and
+   * 403 (the WAF in front of Bitbucket answers a rate limit with a 403, whose body is not read).
+   */
+  private async pullRequestPage(workspaceId: string, limit: number, start: number) {
+    const url = `${this.config.baseUrl}/projects/${this.config.projectKey}/repos/${this.config.repositorySlug}/pull-requests?limit=${limit}&start=${start}&state=ALL`;
+    let lastError: Error | undefined;
+    for (let attempt = 0; attempt < this.MAX_RETRIES; attempt++) {
+      try {
+        const { response, facts } = await sendExternalForFacts(
+          {
+            direct: { url, method: 'GET', headers: { Accept: 'application/json;charset=UTF-8', Authorization: this.getAuthHeader() } },
+            body: {},
+            timeoutMs: this.REQUEST_TIMEOUT_MS,
+            operation: 'bitbucket-pull-requests',
+          },
+          'bitbucketPullRequests',
+          workspaceId,
+        );
+        if (response.status >= 200 && response.status < 300) {
+          return { page: (response.body ?? {}) as BitbucketPullRequestPage, facts };
+        }
+        if (response.status === 429 || response.status === 403) {
+          const retryAfter = Number(response.headers?.['retry-after']);
+          const delayMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : this.getRetryDelay(attempt);
+          logger.warn(
+            `Bitbucket API rate limited (${response.status}) on attempt ${attempt + 1}/${this.MAX_RETRIES}. Retrying after ${delayMs}ms...`
+          );
+          lastError = new Error(`Bitbucket API rate limit: ${response.status}`);
+          await this.sleep(delayMs);
+          continue;
+        }
+        throw new Error(`Bitbucket API error: ${response.status} for ${this.config.projectKey}/${this.config.repositorySlug} pull requests`);
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        // Retry timeouts and network errors only.
+        const isTimeout = lastError.name === 'TimeoutError' || lastError.name === 'AbortError';
+        if ((isTimeout || error instanceof TypeError) && attempt < this.MAX_RETRIES - 1) {
+          await this.sleep(this.getRetryDelay(attempt));
+          continue;
+        }
+        throw lastError;
+      }
+    }
+    logger.error('Bitbucket API request failed after max retries:', lastError);
+    throw lastError || new Error('Bitbucket API request failed after max retries');
+  }
 
+  /**
+   * Get pull requests from the last N days with comment counts
+   */
+  async getPullRequestsFromLastDays(workspaceId: string, days: number = 3): Promise<PullRequestDataPartial[]> {
+    const cutoffTime = Date.now() - days * 24 * 60 * 60 * 1000;
     const allPullRequests: PullRequestDataPartial[] = [];
     let start = 0;
     const limit = 50;
@@ -228,20 +286,19 @@ export class BitbucketService {
 
     while (hasMore) {
       try {
-        // Get pull requests for all states
-        const response = await this.getPullRequests('ALL', limit, start);
-
-        // Filter PRs from the last 3 days
-        const recentPRs = response.values.filter((pr) => pr.createdDate >= cutoffTime);
-
-        // Get comment counts for each PR
-        for (const pr of recentPRs) {
-          // Use comment count from PR properties (more reliable than separate API calls)
+        const { page, facts } = await this.pullRequestPage(workspaceId, limit, start);
+        const values = Array.isArray(page.values) ? page.values : [];
+        values.forEach((pr, index) => {
+          // Filter PRs from the last N days
+          if (typeof pr.createdDate !== 'number' || pr.createdDate < cutoffTime || typeof pr.id !== 'number') return;
+          const at = (path: string, name: 'externalId' | 'resourceName' | 'httpsUrl') => {
+            const value = (facts[`values[${index}].${path}`] as Record<string, unknown> | undefined)?.[name];
+            return typeof value === 'string' ? value : undefined;
+          };
+          // Comment count from PR properties (more reliable than separate API calls)
           const totalComments = pr.properties?.commentCount || 0;
-
-          // Map status to the required format
           let status: PullRequestData['status'];
-          switch (pr.state) {
+          switch (at('state', 'externalId')) {
             case 'OPEN':
               status = totalComments > 0 ? 'Commented' : 'Pending';
               break;
@@ -254,29 +311,26 @@ export class BitbucketService {
             default:
               status = 'Pending';
           }
-
-          // Build repository URL
           const repositoryURL =
-            pr.links.self[0]?.href?.replace('/pull-requests/' + pr.id, '') ||
+            at('links.self[0].href', 'httpsUrl')?.replace('/pull-requests/' + pr.id, '') ||
             `${this.config.baseUrl}/projects/${this.config.projectKey}/repos/${this.config.repositorySlug}`;
-
+          const branch = at('fromRef.displayId', 'resourceName') ?? '';
           allPullRequests.push({
             pr_id: pr.id,
-            branchName: pr.fromRef.displayId,
-            sourceBranchName: pr.fromRef.displayId,
-            destinationBranchName: pr.toRef.displayId,
+            branchName: branch,
+            sourceBranchName: branch,
+            destinationBranchName: at('toRef.displayId', 'resourceName') ?? '',
             date: new Date(pr.createdDate).toISOString(),
             numberOfComments: totalComments,
-            repositoryURL: repositoryURL,
-            status: status,
+            repositoryURL,
+            status,
           });
-        }
+        });
 
-        // Check if we need to fetch more
-        if (response.isLastPage) {
+        if (page.isLastPage !== false || page.nextPageStart === undefined) {
           hasMore = false;
         } else {
-          start = response.nextPageStart || start + limit;
+          start = page.nextPageStart;
         }
       } catch (error) {
         logger.error('Error fetching pull requests:', error as Error);

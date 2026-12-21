@@ -130,6 +130,8 @@ affinity: {}
 podAntiAffinityPreset: soft
 topologySpreadConstraints: []
 priorityClassName: ""
+# gvisor (GKE Sandbox): every stdio MCP server runs in a bubblewrap sandbox (src/child-sandbox.ts),
+# which a runc pod can't start; the service refuses to start without it.
 runtimeClassName: ""
 terminationGracePeriodSeconds: 60
 hostAliases: []

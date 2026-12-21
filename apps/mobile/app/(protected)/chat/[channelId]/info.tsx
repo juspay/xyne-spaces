@@ -1,4 +1,5 @@
-import { ReactElement, ReactNode, useState } from 'react';
+import { GroupCallConfirmationSheet } from '@/src/components/call/GroupCallConfirmationSheet';
+import { lazy, ReactElement, ReactNode, Suspense, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from '@/src/components/ui/safe-area-view';
@@ -44,6 +45,14 @@ import { canShowChannelTickets } from '@/src/features/channel-tickets/gate';
 import { useChannelTicketsWarmup } from '@/src/features/channel-tickets/load';
 import { ChannelScopeType } from '@xyne/shared';
 import { useCanReadTicket } from '@xyne/shared/hooks';
+import { useConversationUi } from '@/src/features/conversation/flag';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const ChannelInfoScreen = lazy(() =>
+  import('@/src/features/conversation/components/channel-info/channel-info-screen').then(m => ({
+    default: m.ChannelInfoScreen,
+  })),
+);
 
 // The icon box is sized to exactly one line of the title so the #/lock stays
 // centred on the first line when a long name wraps. Must track `text-2xl`,
@@ -164,6 +173,9 @@ const ConversationInfoScreen = (): ReactElement => {
     isStarred,
     handleStarToggle,
     handleCallPress,
+    isCallConfirmationOpen,
+    closeCallConfirmation,
+    confirmGroupCall,
     handleLeaveChannel,
   } = useConversationHeaderData(channelId ?? '');
 
@@ -416,6 +428,12 @@ const ConversationInfoScreen = (): ReactElement => {
         ) : null}
       </ScrollView>
 
+      <GroupCallConfirmationSheet
+        isOpen={isCallConfirmationOpen}
+        onClose={closeCallConfirmation}
+        onConfirm={confirmGroupCall}
+        channelName={displayName}
+      />
       <AddPeopleModal
         isOpen={showAddPeopleModal}
         onClose={() => setShowAddPeopleModal(false)}
@@ -431,4 +449,19 @@ const ConversationInfoScreen = (): ReactElement => {
   );
 };
 
-export default ConversationInfoScreen;
+/**
+ * The redesigned info screen comes with the redesigned room (the flag the
+ * thread route reads), pinned for the mount like the flags it reads.
+ */
+const ConversationInfoRoute = (): ReactElement => {
+  const conversation = useConversationUi();
+  return conversation ? (
+    <Suspense fallback={null}>
+      <ChannelInfoScreen />
+    </Suspense>
+  ) : (
+    <ConversationInfoScreen />
+  );
+};
+
+export default ConversationInfoRoute;

@@ -7,6 +7,8 @@
  * and shown directly in the UI.
  */
 
+import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { logger } from '@/utils/logger';
 import { type Prisma } from '@prisma/client';
 import { CallOrigin, CallStatus, CallType } from '@xyne/shared';
@@ -35,19 +37,26 @@ export interface GCalDateTime {
 
 export interface GCalAttendee {
   email?: string;
-  displayName?: string;
   responseStatus?: string;
   self?: boolean;
 }
 
+/**
+ * An event as googleCalendarApi reads it through the egress gateway: its title and description are
+ * sealed (stored as Call.title / Call.description as they are), everything else is facts. Names
+ * and the location are not read: attendees are shown by email.
+ */
 export interface GCalEvent {
   id?: string;
   etag?: string;
-  summary?: string;
-  description?: string;
+  summary?: UnreadableString;
+  description?: UnreadableString;
+  /** The description's URLs (plain and in `href`), as facts: whether it carries the Xyne link. */
+  descriptionUrls?: string[];
+  /** Whether the description is absent or empty. */
+  descriptionIsEmpty?: boolean;
   start?: GCalDateTime;
   end?: GCalDateTime;
-  location?: string;
   status?: string;
   eventType?: string;
   /**
@@ -57,24 +66,17 @@ export interface GCalEvent {
    */
   recurringEventId?: string;
   htmlLink?: string;
-  organizer?: { email?: string; displayName?: string; self?: boolean };
+  organizer?: { email?: string; self?: boolean };
   attendees?: GCalAttendee[];
   hangoutLink?: string;
   conferenceData?: {
-    conferenceId?: string;
-    conferenceSolution?: { name?: string; key?: { type?: string } };
-    entryPoints?: { uri?: string; entryPointType?: string; label?: string }[];
+    entryPoints?: { uri?: string; entryPointType?: string }[];
   };
   extendedProperties?: {
     private?: Record<string, string>;
     /** Unlike `private`, present on every attendee's copy of the event. */
     shared?: Record<string, string>;
   };
-}
-
-export interface GCalListResponse {
-  items?: GCalEvent[];
-  nextPageToken?: string;
 }
 
 // ─── Mapping helpers ──────────────────────────────────────────────────────────
@@ -123,10 +125,20 @@ async function cancelDuplicateOfPushedCall(externalId: string): Promise<void> {
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
+/** The stored description: the event's, tags removed, cut to 2000 characters (compose joinText). */
+async function composeDescription(description: UnreadableString, workspaceId: string): Promise<UnreadableString | undefined> {
+  const result = await composeSafe(
+    { template: joinTextTemplate, inputs: { parts: [{ sealed: description, steps: ['stripTags'], maxLength: 2000 }] } },
+    { workspaceId },
+  );
+  return result.unchanged ? undefined : result.value;
+}
+
 export async function storeGCalEventAsCall(
   event: GCalEvent,
   userId: string,
-  userEmail: string
+  userEmail: string,
+  workspaceId: string
 ): Promise<void> {
   if (!event.id) return;
 
@@ -153,9 +165,6 @@ export async function storeGCalEventAsCall(
   const organizer: CalendarOrganizer | null = event.organizer
     ? {
         ...(event.organizer.email !== undefined && { email: event.organizer.email }),
-        ...(event.organizer.displayName !== undefined && {
-          displayName: event.organizer.displayName,
-        }),
         ...(event.organizer.self !== undefined && { self: event.organizer.self }),
       }
     : null;
@@ -170,9 +179,11 @@ export async function storeGCalEventAsCall(
     {
       externalId,
       title: event.summary ?? '(No title)',
-      description: event.description
-        ? event.description.replace(/<[^>]*>/g, '').slice(0, 2000)
-        : undefined,
+      // Tags removed, cut to 2000 characters: built by compose, as the description is sealed.
+      description:
+        event.description && !event.descriptionIsEmpty
+          ? await composeDescription(event.description, workspaceId)
+          : undefined,
       createdByUserId: userId,
       callType: roomLink ? CallType.VIDEO : CallType.AUDIO,
       callOrigin: CallOrigin.GOOGLE_CALENDAR,
@@ -188,7 +199,6 @@ export async function storeGCalEventAsCall(
         calendarOwnerEmail,
         googleEventId: event.id,
         htmlLink: event.htmlLink ?? null,
-        location: event.location ?? null,
         organizer: organizer as Prisma.InputJsonObject | null,
         attendees: attendees as unknown as Prisma.InputJsonArray,
       } satisfies Prisma.InputJsonObject,
@@ -201,6 +211,7 @@ export async function storeGCalEventsAsCallsForUser(
   events: GCalEvent[],
   userId: string,
   userEmail: string,
+  workspaceId: string,
   options?: { isFullSync?: boolean; timeRange?: CalendarSyncTimeRange; skipCancelRemoved?: boolean }
 ): Promise<void> {
   const isFullSync = options?.isFullSync ?? false;
@@ -224,10 +235,10 @@ export async function storeGCalEventsAsCallsForUser(
 
   for (const event of eventsToStore) {
     try {
-      await storeGCalEventAsCall(event, userId, userEmail);
+      await storeGCalEventAsCall(event, userId, userEmail, workspaceId);
     } catch (err) {
       logger.error(
-        `${TAG} Failed to store event "${event.summary}" for ${userEmail}:`,
+        `${TAG} Failed to store event ${event.id ?? '(no id)'} for ${userEmail}:`,
         err instanceof Error ? err.message : err
       );
     }

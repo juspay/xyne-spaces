@@ -2783,8 +2783,10 @@ export async function forkClawConversation(params: {
   targetConversationId: string;
   userId: string;
   spacesWorkspaceId?: string;
+  /** The user's Claw device asking for this fork; Claw copies the history only with it. */
+  deviceSignature?: string;
 }): Promise<{ success: boolean; error?: string }> {
-  const { agentSlug, sourceConversationId, targetConversationId, userId, spacesWorkspaceId } =
+  const { agentSlug, sourceConversationId, targetConversationId, userId, spacesWorkspaceId, deviceSignature } =
     params;
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/${encodeURIComponent(sourceConversationId)}/fork`;
   let res: globalThis.Response;
@@ -2796,7 +2798,7 @@ export async function forkClawConversation(params: {
         ...extractUserIdHeader(userId, spacesWorkspaceId),
         ...clawServiceHeaders('POST', url),
       },
-      body: JSON.stringify({ targetConversationId }),
+      body: JSON.stringify({ targetConversationId, deviceSignature }),
       signal: AbortSignal.timeout(30_000),
     });
   } catch (err) {

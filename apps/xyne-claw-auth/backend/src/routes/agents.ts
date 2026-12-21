@@ -53,7 +53,7 @@ import {
 import { getRequesterAliases, matchesAuthenticatedUserId, pinUserIdParam } from "../middleware/pin-user-id-param.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, requestLlmEndpoint, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { buildAvailableToolsCatalog } from "./tools.js";
 import { validateAgentModelConfig, validateAwakeningConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
@@ -70,7 +70,7 @@ import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-
 import { createLogger } from "../logger.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
-import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
 const log = createLogger("agents");
 
@@ -665,15 +665,10 @@ router.get("/grant-requests", asyncHandler(async (req: Request, res: Response) =
 }));
 
 router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {
-  // Phase-2: org-scope this un-ACL'd read so agent metadata can't be read
-  // across orgs by slug. For S2S callers with no derivable org (Spaces'
-  // claw-client fetches agent metadata without a pinned user), fall back to
-  // single-match-or-fail — safe while a slug matches exactly one agent,
-  // loud 404 on cross-org ambiguity (same rule as the legacy webhook route).
+  // Org-scope this read so agent metadata can't be read across orgs by slug.
+  // A caller with no org (a service with no user) reads nothing.
   const orgId = getOrgId(req);
-  const agent = orgId
-    ? await agentRepository.findBySlugWithRelations(req.params.slug, orgId)
-    : await agentRepository.findBySlugSingleMatchWithRelations(req.params.slug);
+  const agent = orgId ? await agentRepository.findBySlugWithRelations(req.params.slug, orgId) : null;
 
   if (!agent) {
     logAgentScopedMiss(req, "agents/get", req.params.slug, orgId);
@@ -682,20 +677,15 @@ router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Re
 
   const record = agent as unknown as Record<string, unknown>;
   const viewerId = getRequesterId(req);
-  // A verified service (the runtime loading the agent for a run, Spaces) reads the full agent.
-  const isS2S = callerService(req) !== undefined;
-  let canEdit = isS2S;
-  if (!canEdit && viewerId) {
-    const access = await getAgentEditAccess(viewerId, req.params.slug, getOrgId(req)).catch(() => null);
-    canEdit = Boolean(access?.canEdit) || (await isAgentAdmin(viewerId, agent.orgId));
-  }
+  const access = viewerId ? await getAgentEditAccess(viewerId, req.params.slug, orgId).catch(() => null) : null;
+  const canEdit = Boolean(access?.canEdit) || (!!viewerId && (await isAgentAdmin(viewerId, agent.orgId)));
   // The slug is caller-supplied, so org scope alone is tenant isolation, not
   // authorization: a same-org user must not read another user's private agent
   // (system prompt / tools / knowledge base) by guessing its slug. Gate the
   // full read to agents the viewer may actually see — owned, shared, or global —
-  // the same visibility used on the execution path. Editors/admins (canEdit) and
-  // internal S2S callers are already past this. A not-visible agent resolves to
-  // 404, never 403, so the slug is not confirmed to someone probing.
+  // the same visibility used on the execution path. Editors/admins (canEdit) are
+  // already past this. A not-visible agent resolves to 404, never 403, so the
+  // slug is not confirmed to someone probing.
   if (!canEdit) {
     const visible = await agentRepository.findBySlugVisibleTo(req.params.slug, orgId, viewerId);
     if (!visible) {
@@ -4355,14 +4345,7 @@ router.post(
       // and the key is not sent there (no verification) until it is approved (lib/llm-endpoints.ts).
       let endpointStatus: LlmEndpointStatus = "approved";
       if (baseUrl) {
-        endpointStatus = await requestLlmEndpoint(
-          agent.orgId,
-          provider,
-          baseUrl,
-          authType ?? existing?.authType,
-          requesterId ?? "",
-          requesterId ? await isOrgAdmin(requesterId, agent.orgId) : false,
-        );
+        endpointStatus = await llmEndpointStatus(agent.orgId, provider, baseUrl, authType ?? existing?.authType);
         if (endpointStatus === "rejected") {
           res.status(400).json({ success: false, error: "An org admin rejected this LLM endpoint" });
           return;

@@ -1,17 +1,20 @@
 // Every extractor: plaintext -> facts. runExtractors runs the ones a request names; the fact names
 // and output types are in @xyne/spec (core/extractors.ts). Helpers shared with compose and the
 // clients are in utils/.
-import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts } from '@xyne/spec';
+import { type ExtractorGroups, EXTRACTORS, TAG_FORMAT_REGEX, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts, parseRequestPath } from '@xyne/spec';
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
-import { extractAllMentions, stripCodeRegions } from './utils/mentionParser.js';
+import { extractAllMentions, extractChannelMentionIds, extractMentionUsernames, stripCodeRegions } from './utils/mentionParser.js';
 import { keptExtensionOf } from './utils/sdlc.js';
 import { extractPrNumbers, extractPrUrls } from './utils/prRefs.js';
 import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
 import { getMessageContentLength } from './utils/messageContent.js';
 import { parseParentMessageMd, resolveConversationAnchorType } from './utils/activityMetadataParser.js';
-import { findSlackIdsInText } from './utils/slack/flow.js';
+import { collectAllSlackGroupIds, collectAllSlackUserIds, findSlackIdsInText } from './utils/slack/flow.js';
+import { findSlackMentionTokens } from './utils/slack/mentions.js';
+import type { SlackAttachment, SlackBlock } from './utils/slack/blockKitTypes.js';
+import { flowErrorsOf } from './utils/appFlowMessage.js';
 import { collectShortcodeNames } from './utils/customEmoji.js';
 import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
 import { imgCids, isXChatPlaceholder, subjectPriority, telephonyCallState } from './utils/deskEmail.js';
@@ -70,6 +73,8 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   spanMentionUserIds: g => extractAllMentions(g.raw).userIds,
   fileExtensionAsIs: g => keptExtensionOf(g.raw),
   spanMentionGroupIds: g => extractAllMentions(g.raw).groupIds,
+  channelMentionIds: g => extractChannelMentionIds(g.raw),
+  mentionUsernames: g => extractMentionUsernames(g.raw),
   slashArtifactCommand: g => parseSlashCommandArtifactMessage(g.raw)?.definition.command ?? null,
   forwardedOptionalTextUserIds: g => extractAllMentions(forwardedOptionalTextOf(g.raw)).userIds,
   forwardedOptionalTextGroupIds: g => extractAllMentions(forwardedOptionalTextOf(g.raw)).groupIds,
@@ -102,7 +107,39 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   subjectPriority: g => subjectPriority(g.raw),
   xchatPlaceholder: g => isXChatPlaceholder(g.raw),
   callState: g => telephonyCallState(g.raw),
+  slackMentionTokens: g => findSlackMentionTokens(g.raw),
+  blockKitUserIds: g => collectAllSlackUserIds(blockKitPart(g.raw)),
+  blockKitGroupIds: g => collectAllSlackGroupIds(blockKitPart(g.raw)),
+  flowErrors: g => flowErrorsOf(g.raw),
+  chosenId: g => extractChosenId(g.raw),
+  tagPicks: g => extractTagPicks(g.raw),
+  ticketTitleReply: g => extractTicketTitleReply(g.raw),
+  resourceName: g => extractResourceName(g.raw),
+  emailAddress: g => extractEmailAddress(g.raw),
+  hrefUrls: g => extractHrefUrls(g.raw),
+  isoDateTime: g => extractIsoDateTime(g.raw),
+  httpEtag: g => extractHttpEtag(g.raw),
+  pageToken: g => extractPageToken(g.raw),
 };
+
+/**
+ * A serialised Slack `blocks` or `attachments` array (JSON) as Block Kit input: an item with a
+ * `type` is a block, any other an attachment (Slack attachments have no `type`). Empty when it is
+ * not a JSON array.
+ */
+function blockKitPart(raw: string): { blocks: SlackBlock[]; attachments: SlackAttachment[] } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { blocks: [], attachments: [] };
+  }
+  const items = Array.isArray(parsed) ? parsed.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object') : [];
+  return {
+    blocks: items.filter((item) => typeof item.type === 'string') as unknown as SlackBlock[],
+    attachments: items.filter((item) => typeof item.type !== 'string') as unknown as SlackAttachment[],
+  };
+}
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */
 function forwardedOptionalTextOf(text: string): string {
@@ -127,9 +164,11 @@ export function runExtractors(text: string, names: readonly ExtractorName[]): Fi
  * The facts for a request body whose source fields arrived as plaintext: per field, the facts
  * its contract entry names are computed from the field's text, and the results are keyed by
  * field. Nothing is merged across fields. A field is skipped when it is not a non-empty
- * string or is already ciphertext (`ENC:`). This is the backend's stand-in for the encryption
- * service's transform when the client did not encrypt, so a handler reads the same `derived`
- * either way. Returns undefined when no field produced facts.
+ * string or is already ciphertext (`ENC:`). A nested field (`values[].textValue`) gets facts per
+ * element, keyed by its indexed path (`values[0].textValue`), as the encryption service files
+ * them. This is the backend's stand-in for the encryption service's transform when the client
+ * did not encrypt, so a handler reads the same `derived` either way. Returns undefined when no
+ * field produced facts.
  */
 export function deriveFactsFromPlaintext(
   body: Record<string, unknown>,
@@ -139,11 +178,25 @@ export function deriveFactsFromPlaintext(
   for (const field of Object.keys(selection).sort()) {
     const names = (selection[field] ?? []).filter((n): n is ExtractorName => (EXTRACTORS as readonly string[]).includes(n));
     if (names.length === 0) continue;
-    const value = body[field];
-    if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
-    fields[field] = runExtractors(value, names);
+    for (const [key, found] of valuesAt(body, parseRequestPath(field) ?? [field])) {
+      // An unreadableJson() field sent as the value itself (no client encryption): its JSON text.
+      const value = found !== null && typeof found === 'object' ? JSON.stringify(found) : found;
+      if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
+      fields[key] = runExtractors(value, names);
+    }
   }
   return Object.keys(fields).length === 0 ? undefined : { version: 2, fields };
+}
+
+/** What sits at `path` in `value` (every element at `[]`), each with its indexed key (`values[0].textValue`). */
+function valuesAt(value: unknown, path: readonly string[], key = ''): [string, unknown][] {
+  if (path.length === 0) return [[key, value]];
+  const [segment, ...rest] = path;
+  if (segment === '[]') {
+    return Array.isArray(value) ? value.flatMap((item, index) => valuesAt(item, rest, `${key}[${index}]`)) : [];
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !(segment! in value)) return [];
+  return valuesAt((value as Record<string, unknown>)[segment!], rest, key === '' ? segment! : `${key}.${segment}`);
 }
 
 // ─── mentions ──────────────────────────────────────────────────────────────────────────────────
@@ -557,6 +610,61 @@ export function extractExternalId(raw: string): string | null {
   return EXTERNAL_ID.test(value) ? value : null;
 }
 
+const RESOURCE_NAME = /^[A-Za-z0-9._:@\-/]{1,512}$/;
+
+/**
+ * The value when it is an identifier that may hold `/` (a repository, a branch, a Google resource
+ * name): letters, numerals and `. _ : @ - /`, at most 512, with no empty, `.` or `..` part and no
+ * `/` at either end. Null otherwise.
+ */
+export function extractResourceName(raw: string): string | null {
+  const value = raw.trim();
+  if (!RESOURCE_NAME.test(value)) return null;
+  return value.split('/').every((part) => part !== '' && part !== '.' && part !== '..') ? value : null;
+}
+
+// An allowlist, Unicode letters included (internationalised addresses): the local part is letters,
+// marks, digits and . _ % + ' -; each domain label is letters, marks, digits and -; the top-level
+// label is letters and marks. Nothing else matches: no , ; : " ( ) [ ] \ / ? # or spaces, and no
+// control, format (e.g. U+202E right-to-left override, U+200B zero-width space) or separator characters.
+const EMAIL_ADDRESS = /^[\p{L}\p{M}\p{N}._%+'-]{1,64}@[\p{L}\p{M}\p{N}-]+(\.[\p{L}\p{M}\p{N}-]+)*\.[\p{L}\p{M}]{2,63}$/u;
+
+/** An email address, as it came (trimmed): `local@domain.tld`, at most 254. Null otherwise. */
+export function extractEmailAddress(raw: string): string | null {
+  const value = raw.trim();
+  return value.length <= 254 && EMAIL_ADDRESS.test(value) ? value : null;
+}
+
+const HREF_URL = /href\s*=\s*"(https:\/\/[^"\s<>]{1,2048})"/gi;
+
+/** The https URLs in `href="…"` attributes, as written (HTML-escaped), each once, in order. */
+export function extractHrefUrls(raw: string): string[] {
+  return [...new Set([...raw.matchAll(HREF_URL)].map(match => match[1]!))];
+}
+
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/** An ISO 8601 date or date-time that parses, as it came (trimmed); null otherwise. */
+export function extractIsoDateTime(raw: string): string | null {
+  const value = raw.trim();
+  return ISO_DATE_TIME.test(value) && !Number.isNaN(Date.parse(value)) ? value : null;
+}
+
+const HTTP_ETAG = /^(W\/)?"[\x21\x23-\x7E]{1,256}"$/;
+
+/** An HTTP entity tag, as it came (trimmed); null otherwise. */
+export function extractHttpEtag(raw: string): string | null {
+  const value = raw.trim();
+  return HTTP_ETAG.test(value) ? value : null;
+}
+
+const PAGE_TOKEN = /^[A-Za-z0-9\-_.~+/=]{1,2048}$/;
+
+/** An opaque paging or sync token, as it came; null otherwise. */
+export function extractPageToken(raw: string): string | null {
+  return PAGE_TOKEN.test(raw) ? raw : null;
+}
+
 /** Microsoft Graph ids are base64 (`+`, `/`, `=`); RFC 5322 message ids are `<…@…>`. No spaces, no other punctuation. */
 const MESSAGE_REF = /^[A-Za-z0-9._:@=+/<>-]{1,512}$/;
 
@@ -705,6 +813,58 @@ export type DuplicateVerdict = { isDuplicate: boolean; duplicateTicketId: string
  * A duplicate analysis reply (`{ isDuplicate, duplicateTicketId, confidence, reason }`): the verdict
  * without the model's reason. Null when the reply does not hold a valid verdict.
  */
+/**
+ * A model's pick among candidates the backend sent (`{ "id": "<candidate id>" | null }`): the id when
+ * id-shaped, else null. The backend checks it is one of the ids it sent.
+ */
+export function extractChosenId(raw: string): string | null {
+  const parsed = outermostJsonObject(raw);
+  return parsed ? idShaped(parsed.id) : null;
+}
+
+/** One tag a tagging reply picked: where it is in `tags`, its names, and whether it gave a reason. */
+export type TagPick = { index: number; category: string; tag: string; hasReason: boolean };
+
+/** At most this many entries of a tagging reply are read. */
+const MAX_TAG_PICKS = 100;
+/** A longer category or tag name is not one. */
+const MAX_TAG_NAME_LENGTH = 100;
+
+/**
+ * A tagging reply (`{ tags: [{ category, tag, reason }] }`): per entry whose category and tag are
+ * tag names (lowercase, hyphen-separated, as the tag pipeline stores them), its index in `tags`,
+ * the two names and whether it has a reason. Null when there is no `tags` list. The backend
+ * keeps only the categories and tags its config allows.
+ */
+export function extractTagPicks(raw: string): TagPick[] | null {
+  const parsed = outermostJsonObject(raw);
+  if (!parsed || !Array.isArray(parsed.tags)) return null;
+  const tagName = (value: unknown): string | null => {
+    const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return name.length <= MAX_TAG_NAME_LENGTH && TAG_FORMAT_REGEX.test(name) ? name : null;
+  };
+  const picks: TagPick[] = [];
+  parsed.tags.slice(0, MAX_TAG_PICKS).forEach((entry: unknown, index) => {
+    if (!entry || typeof entry !== 'object') return;
+    const { category, tag, reason } = entry as Record<string, unknown>;
+    const categoryName = tagName(category);
+    const tagValue = tagName(tag);
+    if (!categoryName || !tagValue) return;
+    picks.push({ index, category: categoryName, tag: tagValue, hasReason: typeof reason === 'string' && reason.length > 0 });
+  });
+  return picks;
+}
+
+/**
+ * A ticket title reply (`{ title, ticketType }`): whether it has a non-blank title, and the ticket
+ * type when id-shaped (the backend keeps only its own types). Null when there is no JSON object.
+ */
+export function extractTicketTitleReply(raw: string): { hasTitle: boolean; ticketType: string | null } | null {
+  const parsed = outermostJsonObject(raw);
+  if (!parsed) return null;
+  return { hasTitle: typeof parsed.title === 'string' && parsed.title.trim().length > 0, ticketType: idShaped(parsed.ticketType) };
+}
+
 export function extractDuplicateVerdict(raw: string): DuplicateVerdict | null {
   const parsed = outermostJsonObject(raw);
   if (!parsed || typeof parsed.isDuplicate !== 'boolean') return null;

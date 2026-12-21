@@ -1,0 +1,248 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import type { IndexItem, IndexItemResult } from './types.js';
+
+/**
+ * One Vespa search request, as the backend builds it, and its answer as Vespa gives it. `encryptedSummaries`: the caller
+ * sent `X-Vespa-Summaries: encrypted`, asking for the hits from the encrypted twins.
+ */
+export type SearchFn = (request: object, options: { encryptedSummaries: boolean }) => Promise<unknown>;
+
+/** Builds and writes a batch of documents to Vespa, one result per item in order. A failed item never fails the others. */
+export type IndexFn = (items: IndexItem[]) => Promise<IndexItemResult[]>;
+
+/** Reads one document by id, as Vespa's document API gives it; null when it does not exist. */
+export type GetFn = (schema: string, docId: string) => Promise<unknown>;
+
+export interface OrchestratorServerOptions {
+  port: number;
+  /** Bearer token callers must send; the server refuses to start without one. */
+  token: string;
+  search: SearchFn;
+  /** Serves POST /index when given. */
+  index?: IndexFn;
+  /** Serves POST /get when given. */
+  get?: GetFn;
+  logError: (message: string, error: unknown) => void;
+  /** Largest search request body accepted, in bytes (default 1 MiB). */
+  maxBodyBytes?: number;
+  /** Largest index request body accepted, in bytes (default 128 MiB: a batch can hold a large file's chunks). */
+  maxIndexBodyBytes?: number;
+}
+
+/** An error whose status the server answers with; its message is safe to return (it never quotes the query). */
+export class SearchError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Largest request body accepted, in bytes, when the options name none. */
+const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+const DEFAULT_MAX_INDEX_BODY_BYTES = 128 * 1024 * 1024;
+/** Most documents one POST /index takes. */
+const MAX_INDEX_ITEMS = 100;
+const INDEX_OPERATIONS = new Set(['put', 'update', 'delete', 'build']);
+/**
+ * Two ways in for the same work: the normal flow (POST /index) and files (POST /index-files), so the slow file builds
+ * (storage, extraction) have their own window on the worker and can be routed to their own pods.
+ */
+export const INDEX_PATH = '/index';
+export const FILE_INDEX_PATH = '/index-files';
+const BEARER_PREFIX = 'Bearer ';
+/** The request header asking for a search's hits from the encrypted twins, with ENCRYPTED_SUMMARIES. */
+const SUMMARIES_HEADER = 'x-vespa-summaries';
+const ENCRYPTED_SUMMARIES = 'encrypted';
+
+function readBody(req: IncomingMessage, limit: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > limit) {
+        reject(new SearchError(413, 'request too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function sameToken(given: string, expected: string): boolean {
+  const givenBytes = Buffer.from(given);
+  const expectedBytes = Buffer.from(expected);
+  if (givenBytes.length !== expectedBytes.length) {
+    return false;
+  }
+  return timingSafeEqual(givenBytes, expectedBytes);
+}
+
+function isAuthorized(req: IncomingMessage, token: string): boolean {
+  const header = req.headers.authorization ?? '';
+  if (!header.startsWith(BEARER_PREFIX)) {
+    return false;
+  }
+  const given = header.slice(BEARER_PREFIX.length).trim();
+  return sameToken(given, token);
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+/** The body of a POST /index: `{ items: [...] }` with at most MAX_INDEX_ITEMS well-formed items, or a 400. */
+function parseIndexRequest(raw: string): IndexItem[] {
+  const request = parseSearchRequest(raw) as { items?: unknown };
+  if (!Array.isArray(request.items) || request.items.length === 0 || request.items.length > MAX_INDEX_ITEMS) {
+    throw new SearchError(400, `items must be an array of 1 to ${MAX_INDEX_ITEMS} documents`);
+  }
+  for (const item of request.items) {
+    const { op, schema, docId, job } = (item ?? {}) as Partial<IndexItem> & { job?: unknown };
+    const wellFormed = typeof op === 'string' && INDEX_OPERATIONS.has(op) && typeof schema === 'string' && typeof docId === 'string';
+    if (!wellFormed) {
+      throw new SearchError(400, 'each item needs op (put, update, delete or build), schema and docId');
+    }
+    if (op === 'build' && (typeof job !== 'object' || job === null)) {
+      throw new SearchError(400, 'a build item needs its job');
+    }
+  }
+  return request.items as IndexItem[];
+}
+
+/** The body of a POST /get: `{ schema, docId }`, or a 400. */
+function parseGetRequest(raw: string): { schema: string; docId: string } {
+  const { schema, docId } = parseSearchRequest(raw) as { schema?: unknown; docId?: unknown };
+  if (typeof schema !== 'string' || typeof docId !== 'string') {
+    throw new SearchError(400, 'schema and docId are required');
+  }
+  return { schema, docId };
+}
+
+/** The request body as a JSON object, or a 400. */
+function parseSearchRequest(raw: string): object {
+  let request: unknown;
+  try {
+    request = JSON.parse(raw);
+  } catch {
+    throw new SearchError(400, 'body must be JSON');
+  }
+  const isObject = Boolean(request) && typeof request === 'object' && !Array.isArray(request);
+  if (!isObject) {
+    throw new SearchError(400, 'body must be a JSON object');
+  }
+  return request as object;
+}
+
+/**
+ * The orchestrator, the one way into Vespa: `POST /search` with the Vespa search request as JSON, answered with
+ * Vespa's answer, `POST /index` (normal flow) and `POST /index-files` (files) with a batch of items to build or write,
+ * answered with one result per item, and `POST /get` with `{ schema, docId }`, answered with `{ document }` (null when
+ * missing). `GET /healthz` reports `{ ok, served, indexed, indexedFiles }`. Bodies are never logged: a query is plaintext,
+ * and errors carry only a status and a fixed message.
+ */
+export function serveOrchestrator(options: OrchestratorServerOptions): Server {
+  if (!options.token) {
+    throw new Error('the orchestrator needs a token');
+  }
+  const limit = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const indexLimit = options.maxIndexBodyBytes ?? DEFAULT_MAX_INDEX_BODY_BYTES;
+  let served = 0;
+  let indexed = 0;
+  let indexedFiles = 0;
+
+  async function handleSearch(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      const raw = await readBody(req, limit);
+      const request = parseSearchRequest(raw);
+      const encryptedSummaries = req.headers[SUMMARIES_HEADER] === ENCRYPTED_SUMMARIES;
+      const answer = await options.search(request, { encryptedSummaries });
+      served++;
+      sendJson(res, 200, answer);
+    } catch (error) {
+      if (error instanceof SearchError) {
+        sendJson(res, error.status, { error: error.message });
+        return;
+      }
+      const errorName = error instanceof Error ? error.name : 'unknown';
+      options.logError('[orchestrator] search failed', errorName);
+      sendJson(res, 502, { error: 'search failed' });
+    }
+  }
+
+  async function handleIndex(req: IncomingMessage, res: ServerResponse, index: IndexFn, files: boolean): Promise<void> {
+    try {
+      const raw = await readBody(req, indexLimit);
+      const items = parseIndexRequest(raw);
+      const results = await index(items);
+      const written = results.filter(result => result.ok).length;
+      if (files) {
+        indexedFiles += written;
+      } else {
+        indexed += written;
+      }
+      sendJson(res, 200, { results });
+    } catch (error) {
+      if (error instanceof SearchError) {
+        sendJson(res, error.status, { error: error.message });
+        return;
+      }
+      const errorName = error instanceof Error ? error.name : 'unknown';
+      options.logError('[orchestrator] index failed', errorName);
+      sendJson(res, 502, { error: 'index failed' });
+    }
+  }
+
+  async function handleGet(req: IncomingMessage, res: ServerResponse, get: GetFn): Promise<void> {
+    try {
+      const raw = await readBody(req, limit);
+      const { schema, docId } = parseGetRequest(raw);
+      const document = await get(schema, docId);
+      sendJson(res, 200, { document: document ?? null });
+    } catch (error) {
+      if (error instanceof SearchError) {
+        sendJson(res, error.status, { error: error.message });
+        return;
+      }
+      const errorName = error instanceof Error ? error.name : 'unknown';
+      options.logError('[orchestrator] get failed', errorName);
+      sendJson(res, 502, { error: 'get failed' });
+    }
+  }
+
+  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method === 'GET' && req.url === '/healthz') {
+      sendJson(res, 200, { ok: true, served, indexed, indexedFiles });
+      return;
+    }
+    const isSearch = req.method === 'POST' && req.url === '/search';
+    const isIndexPath = req.url === INDEX_PATH || req.url === FILE_INDEX_PATH;
+    const isIndex = req.method === 'POST' && isIndexPath && options.index !== undefined;
+    const isGet = req.method === 'POST' && req.url === '/get' && options.get !== undefined;
+    if (!isSearch && !isIndex && !isGet) {
+      sendJson(res, 404, { error: 'not found' });
+      return;
+    }
+    if (!isAuthorized(req, options.token)) {
+      sendJson(res, 401, { error: 'unauthorized' });
+      return;
+    }
+    if (isIndex) {
+      await handleIndex(req, res, options.index!, req.url === FILE_INDEX_PATH);
+      return;
+    }
+    if (isGet) {
+      await handleGet(req, res, options.get!);
+      return;
+    }
+    await handleSearch(req, res);
+  }
+
+  const server = createServer(handleRequest);
+  server.listen(options.port, '0.0.0.0');
+  return server;
+}

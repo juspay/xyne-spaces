@@ -103,13 +103,15 @@ type TaskMeta = z.infer<typeof TaskMeta>;
  * - a scheduled job's delegation (the job named here; the data plane looks up what its owner
  *   signed and checks the run's task and context);
  * - `continues`: a /goal loop turn after the first, inside a run the user approved with their
- *   device (that run's id, never a continuation's). It carries no task: the data plane writes the
- *   turn's text from its own template (`turn`), for the same user and conversation, within its
- *   time and count bounds. claw-auth only decides which turn comes next.
+ *   device (that run's id, never a continuation's). It carries no task, context or files: the data
+ *   plane writes the turn's text from its own template (`turn`), for the same user and
+ *   conversation, in the loop's order and within its time and count bounds
+ *   (plane/loops.rs). claw-auth only decides which turn comes next, and may lower the loop's turn
+ *   limit to the goal's own (`maxTurns`), never raise it.
  */
 export const GoalTurnKind = z.enum(["goal-next", "goal-audit", "goal-audit-fix"]);
 export type GoalTurnKind = z.infer<typeof GoalTurnKind>;
-const GoalTurn = z.object({ turn: GoalTurnKind, turnCount: z.number().int().optional(), maxTurns: z.number().int().optional() });
+const GoalTurn = z.object({ turn: GoalTurnKind, maxTurns: z.number().int().positive().optional() });
 export type GoalTurn = z.infer<typeof GoalTurn>;
 const RunApproval = z.union([
   z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional(), spacesAgent: z.string().optional() }),
@@ -310,9 +312,11 @@ export async function dataPlaneRunFor(sessionId: string): Promise<string | null>
  * The progress target of `sessionId`'s run, when `runId` is that run. The data plane names
  * both; a run id that isn't the session's current one gets nothing.
  */
-export async function progressTargetFor(sessionId: string, runId: string): Promise<ProgressTarget | null> {
+export async function progressTargetFor(sessionId: string, runId: string): Promise<(ProgressTarget & { userId?: string }) | null> {
   const run = await storedRun(sessionId);
-  return run && run.runId === runId ? (run.progress ?? null) : null;
+  if (!run || run.runId !== runId || !run.progress) return null;
+  // The run's user: the relay posts with the run's token (lib/data-plane-reply.ts).
+  return { ...run.progress, ...(run.token?.userId ? { userId: run.token.userId } : {}) };
 }
 
 /** The stored credentials `configs` use, each once (by handle). */
@@ -454,7 +458,16 @@ interface DataPlaneRunInput {
   files?: RunFile[] | undefined;
   /** The browser request that started the run: on every audit line of the run. */
   client?: RunClient | undefined;
+  /**
+   * What the user attached, as their browser sent and signed it: the data plane scopes the run's
+   * Spaces calls to its channels, tickets and calls (plane/attached.rs). Only with a device
+   * signature over a task; the data plane refuses it otherwise.
+   */
+  attached?: AttachedRef[] | undefined;
 }
+
+/** An attached item, as runs/start takes it. */
+export type AttachedRef = { type: string; id: string; threadId?: string };
 
 export interface DataPlaneRun {
   runId: string;
@@ -478,9 +491,10 @@ export interface DataPlaneRun {
 export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<DataPlaneRun> {
   if (!input.scopeToken) throw new DataPlaneError(503, "no scope token for the run (CLAW_ENCRYPTION_URL and CLAW_SERVICE_PRIVATE_KEY are required)");
   const { transit } = input;
-  const context = input.context?.trim() ? input.context : undefined;
   // A /goal continuation and a card click carry no task: the data plane writes it (RunApproval).
+  // A continuation carries no context or files either: it reads the conversation it continues.
   const continuation = !!input.approval && "continues" in input.approval;
+  const context = !continuation && input.context?.trim() ? input.context : undefined;
   const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
   const start = runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
@@ -490,9 +504,10 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     {
       ...(continuation || cardClick ? {} : { task: start.task }),
       ...(context ? { context } : {}),
-      ...(input.files?.length ? { files: input.files } : {}),
+      ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
       ...(input.client ? { client: input.client } : {}),
+      ...(input.attached?.length && input.approval && "deviceSignature" in input.approval && !input.approval.message ? { attached: input.attached } : {}),
       // None for a run the agent owns (lib/agent-owned-run.ts): no person to approve it.
       ...(input.approval ?? {}),
     },
@@ -572,28 +587,6 @@ export async function cancelDataPlaneRun(sessionId: string): Promise<boolean> {
     log.warn(`[data-plane] cancel failed session=${sessionId}: ${errMsg(err)}`);
     return false;
   }
-}
-
-const COPY_BATCH = 500;
-
-/**
- * A fork: re-seal `refs` (the ids the cloned history points at) from the transfer token's
- * source conversation for its target, under the same ids, and the source's saved tool
- * results with their names (the first call asks for those). `missing` were not found for the
- * source (expired or never stored). Throws when the data plane refuses or can't be reached.
- */
-export async function copyRefs(transferToken: string, refs: string[]): Promise<{ copied: number; missing: number; failed: number }> {
-  const out = { copied: 0, missing: 0, failed: 0 };
-  const ids = z.array(z.unknown()).catch([]);
-  const CopyReply = z.object({ copied: ids, missing: ids, failed: ids });
-  let i = 0;
-  do {
-    const body = { refs: refs.slice(i, i + COPY_BATCH), ...(i === 0 ? { files: true } : {}) };
-    const res = await call("/v1/refs/copy", body, CopyReply, { "x-claw-transfer-token": transferToken });
-    for (const k of ["copied", "missing", "failed"] as const) out[k] += res[k].length;
-    i += COPY_BATCH;
-  } while (i < refs.length);
-  return out;
 }
 
 /** The texts of `refs` the model wrote in `runId` (lib/reveal-answer.ts); others are left out. */
@@ -862,11 +855,6 @@ export async function credentialFacts(actor: ConnectionActor, credential: Creden
   return (await call("/v1/credentials/facts", { credential: credentialClaim(credential), kind }, z.object({ facts: CredentialFacts.catch({}) }), scoped(actor, [credential], ["decrypt"]))).facts;
 }
 
-/** An older key (sealed before kinds) given its kind, re-sealed by the data plane. */
-export async function labelCredential(actor: ConnectionActor, credential: CredentialScope, kind: string): Promise<SealedCredential> {
-  return call("/v1/credentials/label", { credential: credentialClaim(credential), kind }, Sealed, scoped(actor, [credential], ["encrypt", "decrypt"]));
-}
-
 /** The key browsers encrypt typed keys to. */
 export async function credentialIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
   return call("/v1/credentials/intake-key", {}, z.object({ keyId: z.string(), publicKey: z.string() }));
@@ -878,8 +866,9 @@ export type TypedKeyBox = z.infer<typeof TypedKeyBox>;
 
 /**
  * A typed key saved: opened and sealed by the data plane; claw-auth gets ciphertext and facts.
- * `baseUrl` is the endpoint claw-auth checked against the org's approved ones (null: the
- * provider's own); the data plane refuses a box that names another (base-url-mismatch).
+ * `baseUrl` is the endpoint the person saved (null: the provider's own); the data plane refuses a
+ * box that names another (base-url-mismatch), and sends a custom one nothing until an org admin
+ * approved its origin there with their passkey.
  */
 export async function obtainCredential(actor: ConnectionActor, credential: CredentialScope, kind: string, box: TypedKeyBox, baseUrl: string | null): Promise<SealedCredential> {
   return call("/v1/credentials/obtain", { credential: credentialClaim(credential), kind, ...box, ...(baseUrl ? { baseUrl } : {}) }, Sealed, scoped(actor, [credential], ["encrypt"]));

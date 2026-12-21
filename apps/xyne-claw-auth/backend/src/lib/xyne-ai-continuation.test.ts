@@ -57,6 +57,7 @@ vi.mock("./agent-provider-config.js", () => ({
 }));
 
 vi.mock("./fast-mode.js", () => ({ resolveFastMode: vi.fn(async () => false) }));
+vi.mock("./callback-binding.js", () => ({ bindRun: vi.fn(async () => undefined) }));
 
 const { dispatchXyneAiContinuationRun } = await import("./xyne-ai-continuation.js");
 
@@ -141,6 +142,17 @@ describe("dispatchXyneAiContinuationRun", () => {
       parentId: "card-row-1",
     });
     expect(state.tracked[0]).toMatchObject({ sessionId: "sess-1", conversationId: "chat-1" });
+  });
+
+  it("binds the stream to the run, with its placeholder, before dispatching it", async () => {
+    const { bindRun } = await import("./callback-binding.js");
+    const { runFor } = await import("./run-control.js");
+    await dispatchXyneAiContinuationRun({ ...BASE, prompt: "continue", idempotencyKey: "k", failureMessage: "failed" });
+
+    const body = state.fetchBodies[0]!;
+    const callbackId = new URL(String(body.callbackUrl)).searchParams.get("callbackId");
+    expect(bindRun).toHaveBeenCalledWith(callbackId, expect.objectContaining({ sid: body.sessionId, conversationId: "chat-1", assistantMessageId: "assistant-row-1" }));
+    expect(vi.mocked(bindRun).mock.invocationCallOrder.at(-1)).toBeLessThan(vi.mocked(runFor).mock.invocationCallOrder.at(-1)!);
   });
 
   it("writes the caller's failure message onto the row when dispatch fails", async () => {

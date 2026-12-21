@@ -11,6 +11,8 @@ export interface TicketReassignmentJobData {
   type: 'reassign-user-tickets';
   userId: string;
   userGroupId: string;
+  // Set by a self-pause: move tickets only when the group's reassignOnUnavailable is on.
+  onlyIfGroupAllows?: boolean;
 }
 
 
@@ -75,7 +77,11 @@ class TicketReassignmentQueue {
    * One job per (userGroupId, userId) pair - re-scheduling collapses onto the same jobId
    * instead of piling up duplicate work.
    */
-  async scheduleReassignment(userId: string, userGroupId: string): Promise<void> {
+  async scheduleReassignment(
+    userId: string,
+    userGroupId: string,
+    options: { onlyIfGroupAllows?: boolean } = {}
+  ): Promise<void> {
     if (!this.queue) {
       throw new Error('Queue not initialized');
     }
@@ -105,7 +111,7 @@ class TicketReassignmentQueue {
 
       await this.queue.add(
         'reassign-user-tickets',
-        { type: 'reassign-user-tickets', userId, userGroupId },
+        { type: 'reassign-user-tickets', userId, userGroupId, onlyIfGroupAllows: options.onlyIfGroupAllows },
         { jobId },
       );
 
@@ -122,10 +128,10 @@ class TicketReassignmentQueue {
     if (!this.queue) return;
 
     this.queue.process('reassign-user-tickets', async (job) => {
-      const { userId, userGroupId } = job.data;
+      const { userId, userGroupId, onlyIfGroupAllows } = job.data;
       // Runs in the user group's own workspace.
       const workspaceId = await resolveWorkspaceIdFromModel(prisma, 'userGroup', { id: userGroupId });
-      await reassignOpenTicketsAwayFromUserInWorkspace(userId, userGroupId, workspaceId);
+      await reassignOpenTicketsAwayFromUserInWorkspace(userId, userGroupId, workspaceId, { onlyIfGroupAllows });
     });
   }
 
