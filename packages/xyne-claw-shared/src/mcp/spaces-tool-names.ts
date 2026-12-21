@@ -83,6 +83,16 @@ export const SPACES_BASE_TOOL_NAMES: readonly string[] = [
   "spaces-automation-webhook",
   "spaces-automation-webhook-issue",
   "spaces-automation-agents",
+  "spaces-workflows-list",
+  "spaces-workflow-get",
+  "spaces-workflow-schema",
+  "spaces-workflow-folders",
+  "spaces-workflow-save",
+  "spaces-flow-edit",
+  "spaces-workflow-run",
+  "spaces-workflow-runs",
+  "spaces-workflow-analytics",
+  "spaces-workflow-credential-create",
 ];
 
 /** The tool names the Spaces MCP server lists under this process's env. */
