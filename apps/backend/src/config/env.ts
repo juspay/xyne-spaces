@@ -522,7 +522,13 @@ const envSchema = Joi.object({
   // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
   ZERO_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
-  API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
+  // Client encryption needs DB encryption: with it off, a client-encrypted request field could only be
+  // decrypted to plaintext for the backend (the /internal/transit/decrypt mode, removed). On, every
+  // request field goes through transform-request and is stored sealed.
+  API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false).when('ENABLE_DB_ENCRYPTION', {
+    is: false,
+    then: Joi.valid(false).messages({ 'any.only': '"API_CLIENT_ENCRYPTION_ENABLED" needs ENABLE_DB_ENCRYPTION=true' }),
+  }),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_DB_DECRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),

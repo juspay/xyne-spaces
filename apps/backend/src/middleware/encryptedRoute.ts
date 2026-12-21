@@ -12,7 +12,7 @@ import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { ClawDoor, TransitCaller } from '@/services/encryption';
-import { decryptRequestBody, hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
+import { hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
 import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 
 /**
@@ -99,10 +99,6 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
       return;
     }
 
-    if (!config.enc.enableDbEncryption) {
-      recordEncTransformSkipped({ ...labels, reason: 'db_encryption_off' });
-      return decryptRequestBody(req, next);
-    }
     // A caller with no transit key (another service, a guest without the proxy) cannot encrypt:
     // its body goes on as sent, and the field check refuses ciphertext or plaintext where the
     // contract says otherwise; only a sensitive field it sends in plaintext is stored that way.
