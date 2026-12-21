@@ -1,8 +1,7 @@
 """A stand-in for the private `xyne_object_crypto` package in these tests. It is NOT encryption.
 
 The real package (the private build installs it into the image) opens the encryption service's
-grant and seals the transcript object and the Redis history. Its own tests, in the private repo,
-cover the cryptography and the cross-language vectors. These tests cover the agent around it:
+grant and seals the transcript object and the Redis history. These tests cover the agent around it:
 storage, rejoin, conflicts, history, the session answer. For that, this stand-in keeps the
 package's interface and its rules about what opens with what (the call, the key, the key id),
 nothing more. Its output is plainly labelled and only base64-encoded.
