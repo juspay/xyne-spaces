@@ -607,7 +607,6 @@ export const userPreferenceTable = table("user_preferences")
     enterSendsMessage: boolean(),
     allowThreadBroadcastMentions: boolean(),
     showThreadTags: boolean(),
-    showChannelAgentThreads: boolean(),
     recordingDefaultSummaryTemplateId: string().optional(),
     meetTranscripts: boolean().optional(),
     globalDesktopNotificationLevel: string().optional(),
@@ -1313,7 +1312,6 @@ export const conversationTable = table("conversations")
     channelConnectId: string().optional(),
     parentMessageId: string().optional(),
     lastActivityAt: number(),
-    lastAgentActivityAt: number().optional(),
     replyCount: number(),
     pinned: boolean(),
     ticketId: string().optional(),
@@ -1327,7 +1325,6 @@ export const conversationTable = table("conversations")
     doNotPostToChannel: boolean().optional(),
     createdAt: number(),
     threadType: string().optional(),
-    title: string().optional(),
   })
   .primaryKey("conversationId");
 
@@ -4769,16 +4766,11 @@ export const conversationParticipantTableRelationships = relationships(conversat
   })
 }));
 
-export const emailTableRelationships = relationships(emailTable, ({ one, many }) => ({
+export const emailTableRelationships = relationships(emailTable, ({ one }) => ({
   channel: one({
     sourceField: ["channelId"],
     destField: ["id"],
     destSchema: channelTable,
-  }),
-  tags: many({
-    sourceField: ["id"],
-    destField: ["sourceId"],
-    destSchema: tagTable,
   })
 }));
 
@@ -5246,11 +5238,6 @@ export const collectionItemTableRelationships = relationships(collectionItemTabl
     sourceField: ["collectionId"],
     destField: ["id"],
     destSchema: collectionTable,
-  }),
-  doclingFile: one({
-    sourceField: ["fileId"],
-    destField: ["fileId"],
-    destSchema: doclingAsyncFileTable,
   })
 }));
 
@@ -5570,24 +5557,11 @@ export const installedAppPermissionTableRelationships = relationships(installedA
   })
 }));
 
-export const tagTableRelationships = relationships(tagTable, ({ one }) => ({
-  email: one({
-    sourceField: ["sourceId"],
-    destField: ["id"],
-    destSchema: emailTable,
-  })
-}));
-
 export const doclingAsyncFileTableRelationships = relationships(doclingAsyncFileTable, ({ many }) => ({
   parts: many({
     sourceField: ["fileId"],
     destField: ["fileId"],
     destSchema: doclingAsyncPartTable,
-  }),
-  collectionItems: many({
-    sourceField: ["fileId"],
-    destField: ["fileId"],
-    destSchema: collectionItemTable,
   })
 }));
 
@@ -5943,7 +5917,6 @@ export const schema = createSchema(
       availableAppPermissionTableRelationships,
       appPermissionTableRelationships,
       installedAppPermissionTableRelationships,
-      tagTableRelationships,
       doclingAsyncFileTableRelationships,
       doclingAsyncPartTableRelationships,
       entityTableRelationships,

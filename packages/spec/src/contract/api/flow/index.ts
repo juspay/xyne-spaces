@@ -10,7 +10,7 @@ import { z } from 'zod';
  * checks them itself (validateActionRequest) and answers a bad one with its own 400
  * (`INVALID_REQUEST` and the issues), not the contract's. `actionId` (string), `type`
  * ('submit' | 'inputChange'), `values` (the card's input values), `context` ({ flowJSON,
- * messageId, conversationId, token? }), `applyToDraft` (boolean), `deviceSignature` (string), `runSignature` (string).
+ * messageId, conversationId, token? }), `applyToDraft` (boolean), `deviceSignature` (string).
  */
 const actionRequestField = z.unknown().optional();
 const actionRequestFields = z.object({
@@ -20,7 +20,6 @@ const actionRequestFields = z.object({
   context: actionRequestField,
   applyToDraft: actionRequestField,
   deviceSignature: actionRequestField,
-  runSignature: actionRequestField,
 });
 
 /** `/flow`: a signed-in user's button click on an app's flow card. */
