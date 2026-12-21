@@ -2,11 +2,15 @@ import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_REPO_CONFIGS,
+  branchPrefix,
   buildEffectiveRepoConfigs,
   verifyGitScope,
   type RepoConfigOverride,
   type RepoSetupConfig,
 } from "xyne-claw-shared";
+
+/** What an rw repo the profile names no branches for may be pushed to: the test conversation's prefix. */
+const OWN = [`${branchPrefix("conv-1")}*`];
 
 const state = vi.hoisted(() => ({ config: { clawGitScopePrivateKey: "", clawGitScopeKeyId: "" } }));
 vi.mock("../config.js", () => ({ CONFIG: state.config }));
@@ -73,6 +77,7 @@ const decide = (over: Record<string, unknown>, run: { workspaceId: string | null
     key: KEY,
     now: NOW,
     diskRecord: RECORD,
+    branchKey: "conv-1",
   });
 
 describe("parseGitScopeRequest", () => {
@@ -148,8 +153,8 @@ describe("decideGitScope", () => {
       iat: NOW,
       exp: NOW + 3600,
       repos: [
-        { repo: "github.com/acme/alpha", access: "rw" },
-        { repo: "github.com/acme/shared-lib", access: "rw" },
+        { repo: "github.com/acme/alpha", access: "rw", push: OWN },
+        { repo: "github.com/acme/shared-lib", access: "rw", push: OWN },
       ],
     });
     // Another claim, namespace or key does not accept it.
@@ -204,6 +209,7 @@ describe("decideGitScope", () => {
       key: KEY,
       now: NOW,
       diskRecord: unowned,
+      branchKey: "conv-1",
     });
   const SBX = profile("sbx-git", undefined, "sbx-git-template", ["https://github.com/acme/alpha.git", "ssh://git@ssh.bitbucket.example.net/lp/torana.git"]);
 
@@ -238,7 +244,8 @@ describe("decideGitScope", () => {
       if (!verified.ok) throw new Error(verified.reason);
       return verified.scope.repos;
     };
-    const unowned = { "sbx-git": SBX, "sbx-git-public": profile("sbx-git-public", undefined, "sbx-git-public-template", ["https://github.com/acme/open.git"]) };
+    // branches named on a shared sandbox's repos change nothing: its list stays fetch-only
+    const unowned = { "sbx-git": { ...SBX, pushBranches: { "github.com/acme/alpha": ["dev"] } }, "sbx-git-public": profile("sbx-git-public", undefined, "sbx-git-public-template", ["https://github.com/acme/open.git"]) };
     expect(access(signWith(unowned, { profile: "sbx-git", template: "sbx-git-template" }), "sbx-git-template")).toEqual([
       { repo: "bitbucket.example.net/lp/torana", access: "r" },
       { repo: "github.com/acme/alpha", access: "r" },
@@ -250,8 +257,8 @@ describe("decideGitScope", () => {
     // the same repos on any other profile key are signed as before
     const other: RepoConfigOverride = { key: "sbx-git-like", workspaceId: "ws-a", enabled: true, config: { ...SBX, slug: "sbx-git-like" } };
     expect(access(signWith(unowned, { profile: "sbx-git-like", template: "sbx-git-template" }, [other]), "sbx-git-template")).toEqual([
-      { repo: "bitbucket.example.net/lp/torana", access: "rw" },
-      { repo: "github.com/acme/alpha", access: "rw" },
+      { repo: "bitbucket.example.net/lp/torana", access: "rw", push: OWN },
+      { repo: "github.com/acme/alpha", access: "rw", push: OWN },
     ]);
   });
 
@@ -265,7 +272,7 @@ describe("decideGitScope", () => {
       now: NOW + 10,
     });
     if (!verified.ok) throw new Error(verified.reason);
-    expect(verified.scope.repos).toEqual([{ repo: "github.com/acme/alpha", access: "rw" }]);
+    expect(verified.scope.repos).toEqual([{ repo: "github.com/acme/alpha", access: "rw", push: OWN }]);
     const payload = Buffer.from(decision.token.split(".")[1] ?? "", "base64url").toString("utf8");
     expect(payload).not.toContain("ghs_SECRET");
     expect(payload).not.toContain("x-access-token");
@@ -283,6 +290,7 @@ describe("decideGitScope", () => {
         key: KEY,
         now: NOW,
         diskRecord: builtIns,
+        branchKey: "conv-1",
       });
     const row = (key: string, repoUrl: string, template: string, aux: string[] = []): RepoConfigOverride => ({
       key,
@@ -333,6 +341,7 @@ describe("decideGitScope", () => {
         key: KEY,
         now: NOW,
         diskRecord: record,
+        branchKey: "conv-1",
       });
 
     it("a workspace profile on a template no profile without an owner names gets no list", () => {
@@ -399,5 +408,32 @@ describe("gitScopeSigningKey", () => {
     expect(gitScopeSigningKey()).toBeNull();
     state.config.clawGitScopePrivateKey = "not a pem";
     expect(gitScopeSigningKey()).toBeNull();
+  });
+});
+
+describe("the branches a sandbox may push", () => {
+  const APP = "github.com/acme/gamma";
+  const listed = (pushBranches?: RepoSetupConfig["pushBranches"]) => {
+    const config = { ...profile("gamma", "https://github.com/acme/gamma.git"), ...(pushBranches ? { pushBranches } : {}) };
+    const result = decide({ profile: "gamma" }, { workspaceId: "ws-a" }, [{ key: "gamma", workspaceId: "ws-a", enabled: true, config }]);
+    if (!result.ok) return result;
+    const verified = verifyGitScope(result.token, { keys: { "git-scope-test": publicPem }, expected: { claim: "sbx-claim-1", namespace: "xyne-apps", template: config.template }, now: NOW + 10 });
+    return verified.ok ? verified.scope.repos : verified;
+  };
+
+  it("go on the list when the profile names them", () => {
+    expect(listed({ [APP]: ["fix/*"] })).toEqual([{ repo: APP, access: "rw", push: ["fix/*"] }]);
+  });
+
+  it("when the profile names none: the conversation's own claw/<tag>/*, which shows no id", () => {
+    const repos = listed();
+    expect(repos).toEqual([{ repo: APP, access: "rw", push: [`${branchPrefix("conv-1")}*`] }]);
+    expect(JSON.stringify(repos)).not.toContain("conv-1");
+    expect(branchPrefix("conv-1")).toMatch(/^claw\/[0-9a-f]{10}\/$/);
+    expect(branchPrefix("conv-2")).not.toBe(branchPrefix("conv-1"));
+  });
+
+  it("a stored row with branches that are not allowed gets no list", () => {
+    for (const bad of [["main"], ["*"], []]) expect(listed({ [APP]: bad })).toMatchObject({ ok: false, status: 500 });
   });
 });

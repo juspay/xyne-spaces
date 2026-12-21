@@ -4,6 +4,7 @@
  *
  * parseGitGatewayRequest -> git-gateway uses it on every request: which repo, and fetch or push?
  * decideGitRequest       -> given the sandbox's checked list, allow or refuse that request
+ * refusedPushRef         -> given the refs a push wants to change, the first one it may not touch
  *
  * Why this is required : requests come from code running inside the sandbox, which we do not trust.
  * So only git's four real addresses are accepted, and tricks like "..", encoded slashes or odd
@@ -16,6 +17,7 @@
  *   POST /<host>/<owner>/<repo>.git/git-receive-pack                     push
  */
 import { normalizeRepoUrl } from "../tools/sandbox/repo-url.js";
+import { mayPushRef } from "./push-branches.js";
 import { isCanonicalGitScopeHost, isCanonicalGitScopeRepo } from "./repos.js";
 import type { GitScopeAccess, VerifiedGitScope } from "./token.js";
 
@@ -217,4 +219,14 @@ export function decideGitRequest(scope: VerifiedGitScope, request: GitGatewayReq
   if (entry.access === "rw") return { allowed: true, access: "rw" };
   if (entry.access === "r" && request.op === "fetch") return { allowed: true, access: "r" };
   return { allowed: false, reason: "fetch-only" };
+}
+
+/**
+ * The first of a push's refs this sandbox may not touch, or null when it may touch them all. Call it
+ * after decideGitRequest allowed the push, with every ref the push names: one refused ref refuses the push.
+ */
+export function refusedPushRef(scope: VerifiedGitScope, request: GitGatewayRequest, refs: readonly string[]): string | null {
+  const entry = scope.repos.find((candidate) => candidate.repo === request.repo);
+  if (entry?.access !== "rw") throw new TypeError("refusedPushRef: this scope may not push to that repository");
+  return refs.find((ref) => !mayPushRef(ref, entry.push)) ?? null;
 }
