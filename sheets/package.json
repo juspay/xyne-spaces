@@ -4,20 +4,16 @@
   "type": "module",
   "description": "Local-first collaborative spreadsheet: formula engine, XLSX parser, Yjs model, React grid.",
   "workspaces": [
-    "packages/*",
-    "apps/*"
+    "packages/*"
   ],
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dev": "npm run dev -w @xyne-sheets/demo",
-    "build": "npm run build -w @xyne-sheets/demo",
-    "e2e": "npm run e2e -w @xyne-sheets/demo",
-    "notices": "node scripts/third-party-notices.mjs"
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "@types/react": "19.2.17",
     "typescript": "5.9.3",
     "vitest": "2.1.9"
   },
