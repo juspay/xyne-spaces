@@ -10,8 +10,11 @@ import { DIFFS_TYPOGRAPHY, useDiffsTheme } from './useDiffsTheme';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
 import { expandIntoPanel } from './panelExpand';
-
-const COLLAPSED_LINES = 12;
+import {
+  CODE_COLLAPSED_BODY_HEIGHT,
+  CODE_COLLAPSED_LINES,
+  CODE_EXPANDED_BODY_HEIGHT,
+} from './codeNodeLayout';
 
 const CodeFileView: React.FC<{ code: string; language?: string | undefined }> = ({
   code,
@@ -50,7 +53,7 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
   if (!props?.code) return null;
   const { code, language } = props;
   const lineCount = code.replace(/\n+$/, '').split('\n').length;
-  const foldable = lineCount > COLLAPSED_LINES;
+  const foldable = lineCount > CODE_COLLAPSED_LINES;
 
   const fileView = <CodeFileView code={code} language={language} />;
   const previewTitle = language ? `${language} snippet` : 'Code snippet';
@@ -99,8 +102,11 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
         className={cn(
           'border-t border-border',
           DIFFS_TYPOGRAPHY,
-          foldable && !showAll ? 'max-h-[256px] overflow-hidden' : 'max-h-[560px] overflow-auto',
+          foldable && !showAll ? 'overflow-hidden' : 'overflow-auto',
         )}
+        style={{
+          maxHeight: foldable && !showAll ? CODE_COLLAPSED_BODY_HEIGHT : CODE_EXPANDED_BODY_HEIGHT,
+        }}
       >
         {fileView}
       </div>

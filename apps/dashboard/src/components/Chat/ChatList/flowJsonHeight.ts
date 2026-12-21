@@ -20,6 +20,10 @@
 
 import type { FlowComponent, FlowComponentStyle, FlowDefinition } from '@xyne/shared';
 import { countActionBarComponents, isFormScreen } from '../../flowUI/formScreen';
+import {
+  CODE_COLLAPSED_BODY_HEIGHT,
+  CODE_COLLAPSED_LINES,
+} from '../../flowUI/nodes/codeNodeLayout';
 
 // Layout (FlowRenderer, ContainerNodes, RenderMessageWithHTML)
 const FLOW_WRAPPER_MARGIN = 6; // mt-1.5 on the wrapper around FlowScreenManager
@@ -27,7 +31,7 @@ const CONTAINER_GAP = 16; // FlowRenderer: gap-4 between top-level components
 const COLUMN_GAP = 8; // ColumnNode: gap-2
 const ROW_GAP_PX = 12; // RowNode: gap-3
 const CARD_CHROME = 8 + 8 + 1 + 1; // CardNode: py-2 top + bottom, 1px border top + bottom
-const CONTAINER_WIDTH_DESKTOP = 640; // FlowRenderer: max-w-chat-card
+export const CONTAINER_WIDTH_DESKTOP = 640; // FlowRenderer: max-w-chat-card
 const CONTAINER_WIDTH_MOBILE = 320; // estimate: phone width minus message padding
 
 // Text (TextNode): Tailwind font size × leading-relaxed (1.625), which overrides the
@@ -127,8 +131,6 @@ const CODE_BLOCK_CHROME = 4 + 4 + 8 + 8;
 const CODE_NODE_CHROME = 1 + 1 + (10 + 24 + 10) + 1;
 const CODE_NODE_LINE = 20;
 const CODE_NODE_BODY_PADDING = 8 + 8;
-const CODE_NODE_COLLAPSED_LINES = 12;
-const CODE_NODE_BODY_COLLAPSED = 256;
 const CODE_NODE_FOLD_TOGGLE = 1 + 6 + 16 + 6;
 
 // ImageNode: its props.height when given; otherwise the image's own size, unknown
@@ -276,8 +278,8 @@ function nodeHeight(node: FlowComponent, widthPx: number, values: FieldValues): 
     case 'code': {
       const code = typeof props['code'] === 'string' ? props['code'] : '';
       const lines = Math.max(1, code.replace(/\n+$/, '').split('\n').length);
-      if (lines > CODE_NODE_COLLAPSED_LINES) {
-        return CODE_NODE_CHROME + CODE_NODE_BODY_COLLAPSED + CODE_NODE_FOLD_TOGGLE;
+      if (lines > CODE_COLLAPSED_LINES) {
+        return CODE_NODE_CHROME + CODE_COLLAPSED_BODY_HEIGHT + CODE_NODE_FOLD_TOGGLE;
       }
       return CODE_NODE_CHROME + lines * CODE_NODE_LINE + CODE_NODE_BODY_PADDING;
     }

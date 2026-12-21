@@ -1,0 +1,3 @@
+export const CODE_COLLAPSED_LINES = 12;
+export const CODE_COLLAPSED_BODY_HEIGHT = 256;
+export const CODE_EXPANDED_BODY_HEIGHT = 560;

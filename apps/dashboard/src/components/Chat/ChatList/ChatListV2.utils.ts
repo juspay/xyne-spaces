@@ -1,5 +1,7 @@
 import { EXPANDABLE_MESSAGE_MAX_HEIGHT } from '../ExpandableMessage/ExpandableMessageContext';
-import { estimateFlowJsonHeight } from './flowJsonHeight';
+import { CONTAINER_WIDTH_DESKTOP, estimateFlowJsonHeight } from './flowJsonHeight';
+import { desktopAttachmentsBodyHeight, FILE_PILL_HEIGHT } from './attachmentsHeight';
+import { GROUP_TILE_HEIGHT } from '../MessageAttachment/imageTileSize';
 import { QueryResultType } from '@rocicorp/zero';
 import { queries } from '../../../zero/queries';
 import { useMemo } from 'react';
@@ -49,12 +51,9 @@ const ATTACHMENT_TOP_GAP = 4;
 const ATTACHMENT_CHROME = 16;
 const MEDIA_CAP = 256; // Preview fixedHeight (desktop)
 const MOBILE_FILE_CARD_HEIGHT = 256;
-const FILE_PILL_HEIGHT = 52;
 const ATTACHMENT_HEADER = 24;
 
 // Video constraints (must match InlineVideoPlayer)
-const VIDEO_MAX_WIDTH_DESKTOP = 500;
-const VIDEO_MAX_HEIGHT_DESKTOP = 400;
 const VIDEO_MAX_WIDTH_MOBILE = 320;
 const VIDEO_MAX_HEIGHT_MOBILE = 260;
 const VIDEO_MIN_WIDTH = 200;
@@ -107,10 +106,9 @@ const FORWARDED_BLOCK_PADDING = 0; // quoted block has pl-3 (horizontal only), n
 function estimateVideoRenderedHeight(
   vidWidth: number | null | undefined,
   vidHeight: number | null | undefined,
-  isMobile: boolean,
 ): number {
-  const maxW = isMobile ? VIDEO_MAX_WIDTH_MOBILE : VIDEO_MAX_WIDTH_DESKTOP;
-  const maxH = isMobile ? VIDEO_MAX_HEIGHT_MOBILE : VIDEO_MAX_HEIGHT_DESKTOP;
+  const maxW = VIDEO_MAX_WIDTH_MOBILE;
+  const maxH = VIDEO_MAX_HEIGHT_MOBILE;
 
   if (!vidWidth || !vidHeight) {
     return maxH;
@@ -405,18 +403,23 @@ export function estimateMessageHeight(
     (message.attachments as AttachmentWithDimsLocal[] | undefined) ??
     [];
   if (attachments.length > 0) {
+    const onlyMimetype = attachments.length === 1 ? (attachments[0]?.mimetype ?? '') : null;
     const isSingleFile =
-      attachments.length === 1 &&
-      !attachments[0]?.mimetype?.startsWith('image/') &&
-      !attachments[0]?.mimetype?.startsWith('video/');
+      onlyMimetype !== null &&
+      !onlyMimetype.startsWith('image/') &&
+      !onlyMimetype.startsWith('video/') &&
+      (isMobile || !onlyMimetype.startsWith('audio/'));
     height += ATTACHMENT_TOP_GAP + (isSingleFile ? 0 : ATTACHMENT_HEADER);
-
+  }
+  if (attachments.length > 0 && !isMobile) {
+    height += desktopAttachmentsBodyHeight(attachments, CONTAINER_WIDTH_DESKTOP);
+  } else if (attachments.length > 0) {
     const videos = attachments.filter(att => att.mimetype?.startsWith('video/'));
     const nonVideos = attachments.filter(att => !att.mimetype?.startsWith('video/'));
 
     // FIX 1: Videos – use the same scaling formula as InlineVideoPlayer
     for (const vid of videos) {
-      const videoH = estimateVideoRenderedHeight(vid.width, vid.height, isMobile);
+      const videoH = estimateVideoRenderedHeight(vid.width, vid.height);
       height += videoH + ATTACHMENT_CHROME;
     }
 
@@ -433,26 +436,18 @@ export function estimateMessageHeight(
         const img = images[0] as AttachmentWithDimsLocal;
         height += estimateImageDisplayHeight(img.width, img.height) + ATTACHMENT_CHROME;
       } else if (images.length > 1) {
-        // Multiple images: isInMultiImageGroup=true → each always renders at fixedHeight (256px).
-        const perRow = isMobile ? 1 : 2;
-        const rowCount = Math.ceil(images.length / perRow);
-        height += rowCount * (MEDIA_CAP + ATTACHMENT_CHROME);
+        height += images.length * (MEDIA_CAP + ATTACHMENT_CHROME);
       }
 
       if (files.length > 0) {
         const singleFile = files.length === 1 ? files[0] : undefined;
         const showsMobilePreviewCard =
-          isMobile &&
-          !!singleFile &&
-          isPreviewableDocument(singleFile.mimetype) &&
-          !!singleFile.thumbnailUrl;
+          !!singleFile && isPreviewableDocument(singleFile.mimetype) && !!singleFile.thumbnailUrl;
 
         if (showsMobilePreviewCard) {
           height += MOBILE_FILE_CARD_HEIGHT;
         } else {
-          const pillsPerRow = isMobile ? 1 : 2;
-          const rows = Math.ceil(files.length / pillsPerRow);
-          height += rows * FILE_PILL_HEIGHT + (rows - 1) * 8;
+          height += files.length * FILE_PILL_HEIGHT + (files.length - 1) * 8;
         }
       }
     }
@@ -464,8 +459,8 @@ export function estimateMessageHeight(
   // empty but the flag is set (and initialMessageAttachments is also empty), fall back to a
   // conservative single-item estimate so we don't silently skip all attachment height.
   if (attachments.length === 0 && message.hasAttachment) {
-    // Conservative: one average-sized attachment (image at MEDIA_CAP with chrome + header)
-    height += ATTACHMENT_TOP_GAP + ATTACHMENT_HEADER + MEDIA_CAP;
+    // Conservative: one average-sized attachment (one image plus header)
+    height += ATTACHMENT_TOP_GAP + ATTACHMENT_HEADER + (isMobile ? MEDIA_CAP : GROUP_TILE_HEIGHT);
   }
 
   // ── Ticket / BotBubble ──
