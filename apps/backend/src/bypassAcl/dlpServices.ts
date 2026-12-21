@@ -688,6 +688,18 @@ export async function listDlpWorkspaceIds(): Promise<string[]> {
 
 // ── copies of tokenized text ────────────────────────────────────────────────────────────────
 
+/** The emails of a ticket's conversation: their search documents carry the ticket's form values. Ids only. */
+export function listDlpTicketEmailIds(ticketId: string, workspaceId: string): Promise<string[]> {
+  return asService(['Ticket', 'Email'], 'dlp worker: list the email ids of a ticket, to re-feed their search documents', ACTOR, workspaceId, async () => {
+    const ticket = await db.ticket.findFirst({ where: { id: ticketId, workspaceId }, select: { conversationId: true } });
+    if (!ticket?.conversationId) {
+      return [];
+    }
+    const emails = await db.email.findMany({ where: { conversationId: ticket.conversationId, workspaceId }, select: { id: true } });
+    return emails.map(email => email.id);
+  });
+}
+
 /**
  * After a ticket's title or description was tokenized: rebuild the copies of that text kept on
  * conversations (`ticket_md`, and for a title the parents' `sub_tickets_md`). A direct write

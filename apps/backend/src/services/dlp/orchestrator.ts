@@ -13,6 +13,7 @@ import { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import {
   getDlpFieldState,
+  listDlpTicketEmailIds,
   readDlpEntity,
   refreshDlpTicketCopies,
   setDlpFieldState,
@@ -20,14 +21,16 @@ import {
   type DlpEntitySnapshot,
   type DlpTextPart,
 } from '@/bypassAcl/dlpServices';
+import { vespaQueue } from '@/queues/vespaQueue';
 import { getEncryptionProvider } from '@/services/encryption';
+import { mailSchema, messageSchema, ticketSchema } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import { dlpClient, DlpServiceError, type DlpTokenizeResponse } from './dlpClient';
 import { dlpConfigOf, type DlpWorkspaceConfig } from './dlpConfig';
 import { dlpMetrics } from './dlpMetrics';
 import { DLP_REGISTRY } from './entityRegistry';
 import { modeOf, stateHash } from './storedValue';
-import { DlpScanStatus, type DlpFoundCounts, type DlpScanReason, type EntityRef, type ValueMode } from './types';
+import { DlpScanStatus, type DlpEntityType, type DlpFoundCounts, type DlpScanReason, type EntityRef, type ValueMode } from './types';
 
 const DEK_CIPHERTEXT = /^ENC:v\d+\|(?!tk-)[^|]+\|/;
 const TRANSIT_CIPHERTEXT = /^ENC:v1\|tk-/;
@@ -148,14 +151,45 @@ async function tokenizePart(ref: EntityRef, snapshot: DlpEntitySnapshot, part: D
   }
 }
 
+/** The search document each scanned column is part of. A form value and an activity row have none of their own. */
+type SearchSchema = typeof messageSchema | typeof ticketSchema | typeof mailSchema;
+const SEARCH_SCHEMA: Partial<Record<DlpEntityType, SearchSchema>> = {
+  message: messageSchema,
+  ticket: ticketSchema,
+  ticket_title: ticketSchema,
+  email: mailSchema,
+  email_subject: mailSchema,
+};
+
+/**
+ * Queues a search feed for the row right after its tokenized text is stored, so the index stops
+ * holding the original text. The Vespa worker reads the row and ingests it as it is: the stored
+ * text holds tokens, so tokens are what gets indexed, and a hidden value is no longer searchable.
+ * A form value is part of its ticket's document and of that ticket's email documents.
+ */
+async function reindex(ref: EntityRef, snapshot: DlpEntitySnapshot): Promise<void> {
+  const feed = (schema: SearchSchema, docId: string) => vespaQueue.addJob({ schema, jobType: 'feed', docId, workspaceId: ref.workspaceId });
+  const schema = SEARCH_SCHEMA[ref.entityType];
+  if (schema) {
+    await feed(schema, ref.entityId);
+  }
+  if (ref.entityType === 'form_value' && snapshot.ticketId) {
+    await feed(ticketSchema, snapshot.ticketId);
+    for (const emailId of await listDlpTicketEmailIds(snapshot.ticketId, ref.workspaceId)) {
+      await feed(mailSchema, emailId);
+    }
+  }
+}
+
 async function refreshCopies(ref: EntityRef, snapshot: DlpEntitySnapshot): Promise<void> {
   try {
     if ((ref.entityType === 'ticket' || ref.entityType === 'ticket_title') && snapshot.ticketId) {
       await refreshDlpTicketCopies(snapshot.ticketId, ref.workspaceId, ref.entityType === 'ticket_title');
     }
+    await reindex(ref, snapshot);
   } catch (error) {
     // Logged and left to the next scan of the row; the tokenized text is already stored.
-    logger.error('[DLP] refresh of copies failed', {
+    logger.error('[DLP] refresh of copies or search feed failed', {
       entityType: ref.entityType,
       entityId: ref.entityId,
       workspaceId: ref.workspaceId,
