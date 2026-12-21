@@ -256,6 +256,28 @@ describe("xyne-claw-mcp service", () => {
     expect(JSON.parse(result.content)).toMatchObject({ text: "hello", token: "issued", leaked: [] });
   });
 
+  it("never lets claw-auth reach a session the data plane started, whatever key and fingerprint it names", async () => {
+    const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const asDataPlane = async () => {
+      const body = JSON.stringify(dispatchBody("u30:echo", "victim", { text: "dp" }));
+      const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
+      expect(status).toBe(200);
+      return JSON.parse((json["result"] as { content: string }).content) as Record<string, unknown>;
+    };
+    const theirs = await asDataPlane();
+    expect(theirs["token"]).toBe("victim");
+    // claw-auth names the same key, with an empty fingerprint ("empty matched any session" before)
+    const executor = mcpExecutor();
+    for (const fingerprint of ["", "tok:victim"]) {
+      const mine = text(await executor.callTool({ ...req("u30:echo", "mine"), session: { key: "u30:echo", serverType: "echo", fingerprint } }));
+      expect(mine["token"]).toBe("mine");
+      expect(mine["pid"]).not.toBe(theirs["pid"]);
+    }
+    // and the data plane's session is still the one it started
+    expect((await asDataPlane())["pid"]).toBe(theirs["pid"]);
+  });
+
   it("lists a connection's tools for the data plane", async () => {
     const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
     const d = MCP_SERVICE_PATHS.dispatch;

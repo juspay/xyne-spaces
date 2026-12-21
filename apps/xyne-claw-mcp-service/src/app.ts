@@ -8,7 +8,8 @@
  *   claw-auth    evict and restart; and dispatch with `inline` credentials only (ones it
  *                issued itself, or a person's just-typed ones it is verifying before it seals
  *                them). It can never name a stored connection here: `sealed` is refused from
- *                every caller and `opened` from claw-auth.
+ *                every caller and `opened` from claw-auth. Nor reach a session the data plane
+ *                started, whatever key it names: each caller's sessions are its own (pool.ts).
  *   Spaces       (SPACES_SERVERS) run in this process, never the pool. Either caller may list;
  *                only the data plane may call, and only with its call record (`spaces`), which
  *                claw-auth may never send.
@@ -335,7 +336,7 @@ export function createMcpServiceApp(
     if (await launchRefused(res, req, target, policy, check)) return;
     if (action === "list") {
       try {
-        send(res, 200, { ok: true, result: { tools: await poolListTools(target) } });
+        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller ?? "") } });
       } catch (err) {
         handleError(res, err, `list ${target.serverType}`);
       }
@@ -343,7 +344,7 @@ export function createMcpServiceApp(
     }
     const call = async () =>
       shapeCallResult(
-        await poolCallTool(target, tool, args, meta),
+        await poolCallTool(target, caller ?? "", tool, args, meta),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
         (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );
