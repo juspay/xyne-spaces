@@ -373,7 +373,7 @@ const OrganizationV2 = (): ReactElement => {
                               aria-label={`Remove ${displayName}`}
                               data-track-category='Claw Organization'
                               data-track-name='Organization: remove member'
-                              className='text-muted-foreground hover:text-destructive focus-visible:bg-muted focus-visible:ring-0'
+                              className='focus-visible:ring-0'
                             >
                               <DeleteDustbin01 className='size-4' aria-hidden />
                             </Button>

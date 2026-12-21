@@ -55,6 +55,7 @@ export function BehaviourTextDialog({
             Cancel
           </Button>
           <Button
+            variant='secondary'
             onClick={() => onSave(draft)}
             loading={saving}
             className='h-auto rounded-xl bg-foreground px-3 py-2.5 text-[15px] text-background hover:bg-foreground/90'

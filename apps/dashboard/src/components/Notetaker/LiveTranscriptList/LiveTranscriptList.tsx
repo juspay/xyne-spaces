@@ -257,7 +257,7 @@ export const LiveTranscriptList = ({
               >
                 <Button
                   type='button'
-                  variant='outline'
+                  variant='secondary'
                   size='sm'
                   onClick={() => scrollToCurrent()}
                   className='pointer-events-auto flex h-7 items-center gap-1.5 rounded-full border border-border/70 bg-foreground px-3 text-xs font-medium text-background shadow-lg backdrop-blur-xs outline-hidden transition-colors hover:text-background'

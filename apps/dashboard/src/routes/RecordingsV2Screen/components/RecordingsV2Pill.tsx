@@ -163,7 +163,7 @@ export const RecordingsV2LivePill = ({
 
       <Button
         type='button'
-        variant='ghost'
+        variant='secondary'
         onClick={onOpenWindow}
         className='h-9 shrink-0 rounded-xl bg-foreground px-3 text-sm text-background hover:bg-foreground/90 hover:text-background'
         data-track-category='RecordingsV2'

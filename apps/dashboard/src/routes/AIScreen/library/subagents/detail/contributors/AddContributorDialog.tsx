@@ -102,6 +102,7 @@ export function AddContributorDialog({
               detail={candidate.email}
               trailing={
                 <Button
+                  variant='secondary'
                   onClick={() => onAdd(candidate)}
                   disabled={saving}
                   className='h-auto rounded-xl bg-foreground px-3 py-1.5 text-sm text-background hover:bg-foreground/90'

@@ -82,7 +82,7 @@ export function CallRow({
       </div>
       {!isEnded && (
         <Button
-          variant='outline'
+          variant={isActive ? 'default' : 'outline'}
           size='sm'
           onClick={e => {
             e.stopPropagation();
@@ -98,12 +98,7 @@ export function CallRow({
               ? Math.round((Date.now() - new Date(call.startsAt).getTime()) / 60000)
               : null,
           })}
-          className={cn(
-            'shrink-0 text-sm',
-            isActive
-              ? 'border-status-success text-status-success hover:bg-accent'
-              : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
-          )}
+          className='shrink-0 text-sm'
         >
           Join Now
         </Button>

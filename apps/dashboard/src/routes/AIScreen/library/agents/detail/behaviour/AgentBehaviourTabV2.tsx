@@ -181,6 +181,7 @@ export function AgentBehaviourTabV2({
                   Discard
                 </Button>
                 <Button
+                  variant='secondary'
                   onClick={() => {
                     void saveBehaviour({ promptInjection: reminders }, 'Reminders updated').then(
                       ok => {

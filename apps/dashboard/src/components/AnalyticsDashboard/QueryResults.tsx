@@ -516,7 +516,7 @@ const QueryResults: React.FC<QueryResultsProps> = ({
                           onClick={() => void handleDelete(r.queryId)}
                           title='Delete query'
                           aria-label='Delete query'
-                          className='hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-900/30 dark:hover:text-red-400 transition-colors'
+                          className='transition-colors'
                           data-track-category='ANALYTICS'
                           data-track-name='Delete_Query'
                           data-track-metadata={JSON.stringify({ queryId: r.queryId })}

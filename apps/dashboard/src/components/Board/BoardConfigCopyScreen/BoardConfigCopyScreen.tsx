@@ -532,7 +532,6 @@ const BoardConfigCopyScreen = ({
               </Button>
               {step === 'select' && (
                 <Button
-                  className='bg-[#185FA5] hover:bg-[#0C447C] text-white'
                   onClick={() => void handleContinueFromSelect()}
                   data-track-category='BOARD_CONFIG_COPY'
                   data-track-name='CONTINUE_FROM_SELECT'
@@ -543,7 +542,6 @@ const BoardConfigCopyScreen = ({
               )}
               {step === 'remap' && (
                 <Button
-                  className='bg-[#185FA5] hover:bg-[#0C447C] text-white'
                   onClick={() => void handleContinueFromRemap()}
                   data-track-category='BOARD_CONFIG_COPY'
                   data-track-name='CONFIRM_COPY_CONFIG'

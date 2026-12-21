@@ -66,9 +66,10 @@ export const BoardTableRow = ({
           Preview
         </Button>
         <Button
+          variant='secondary'
           onClick={() => onDuplicate(board)}
           size='sm'
-          className='bg-[#6276be] hover:bg-[#5060a0] text-white shrink-0 whitespace-nowrap'
+          className='shrink-0 whitespace-nowrap'
           data-track-category='BOARD_CREATE'
           data-track-name='CLONE_BOARD'
         >

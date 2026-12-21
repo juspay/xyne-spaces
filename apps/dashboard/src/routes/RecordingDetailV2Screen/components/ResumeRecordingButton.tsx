@@ -29,10 +29,10 @@ export const ResumeRecordingButton = ({
           >
             <Button
               type='button'
-              variant='default'
+              variant='secondary'
               size='sm'
               onClick={() => sendRecordingEvent({ type: 'resumeRecording' })}
-              className='pointer-events-auto flex h-9 items-center gap-2 rounded-full bg-foreground w-40 text-xs font-medium text-background shadow-lg hover:bg-foreground/90 active:scale-95 motion-reduce:transform-none'
+              className='pointer-events-auto flex h-9 items-center justify-start gap-2 rounded-full bg-foreground w-40 text-xs font-medium text-background shadow-lg hover:bg-foreground/90 active:scale-95 motion-reduce:transform-none'
               aria-label='Resume recording'
               data-track-category='RecordingDetailV2'
               data-track-name='resume_recording_floating'

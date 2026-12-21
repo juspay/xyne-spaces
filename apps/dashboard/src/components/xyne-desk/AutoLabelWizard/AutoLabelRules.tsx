@@ -246,6 +246,7 @@ export function MyAutoLabelRules({
                   side='top'
                 >
                   <Button
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     type='button'
                     variant='ghost'
                     size='iconSm'
@@ -269,6 +270,7 @@ export function MyAutoLabelRules({
                 </Tooltip>
                 <Tooltip content={isActive ? 'Disable rule' : 'Activate rule'} side='top'>
                   <Button
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     type='button'
                     variant='ghost'
                     size='iconSm'
@@ -292,10 +294,10 @@ export function MyAutoLabelRules({
                 </Tooltip>
                 <Tooltip content='Archive rule' side='top'>
                   <Button
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     type='button'
                     variant='ghost'
                     size='iconSm'
-                    className='text-muted-foreground hover:text-destructive'
                     disabled={archiveMutation.isPending}
                     onClick={() => archiveMutation.mutate(item)}
                     data-track-category='xyne-desk'

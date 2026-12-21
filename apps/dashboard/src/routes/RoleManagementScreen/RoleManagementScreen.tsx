@@ -235,12 +235,12 @@ const MemberRow = ({
       </div>
       <Button
         size='sm'
-        variant='ghost'
+        variant='destructive'
         onClick={() => void onRemove(mapping.id, userId)}
         data-track-category='ROLES'
         data-track-name='REMOVE_ROLE_MEMBER'
         disabled={removing}
-        className='opacity-0 group-hover:opacity-100 transition-opacity h-7 px-2 text-muted-foreground hover:text-destructive'
+        className='opacity-0 group-hover:opacity-100 transition-opacity h-7 px-2'
       >
         <X size={14} /> Remove
       </Button>

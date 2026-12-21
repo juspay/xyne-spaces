@@ -143,13 +143,13 @@ const DigitalTwin = (): ReactElement => {
                 <Tooltip content='Disable Twin' side='top'>
                   <Button
                     type='button'
-                    variant='ghost'
+                    variant='destructive'
                     size='iconSm'
                     onClick={() => setShowDisable(true)}
                     aria-label='Disable Twin'
                     data-track-category={TRACK_CATEGORY}
                     data-track-name='Digital Twin: open disable'
-                    className='text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:bg-muted focus-visible:ring-0'
+                    className='focus-visible:ring-0'
                   >
                     <StopCircle className='size-4' aria-hidden />
                   </Button>

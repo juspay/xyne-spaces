@@ -185,13 +185,12 @@ export const PendingInvitationsSection = ({
                     ) : (
                       <>
                         <Button
-                          variant='outline'
+                          variant='destructive'
                           size='sm'
                           disabled={isReviewing}
                           onClick={() => void reviewInvitation(invitation, 'reject')}
                           data-track-category='Organisations'
                           data-track-name='REJECT_PENDING_INVITATION'
-                          className='text-destructive hover:bg-destructive/10 hover:text-destructive'
                         >
                           <UserX className='h-4 w-4' />
                           Reject

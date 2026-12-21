@@ -455,12 +455,11 @@ export const InvitationsTab = ({ isActive = false }: InvitationsTabProps): React
                   <span className='text-sm text-green-600 font-medium'>Accepted</span>
                 ) : isInvitationRevocable(invitation) ? (
                   <Button
-                    variant='ghost'
+                    variant='destructive'
                     size='sm'
                     onClick={() => handleRevokeInvitation(invitation.id)}
                     data-track-category='workspace-management'
                     data-track-name='REVOKE_INVITATION'
-                    className='text-destructive hover:text-destructive hover:bg-destructive/10'
                   >
                     Revoke
                   </Button>

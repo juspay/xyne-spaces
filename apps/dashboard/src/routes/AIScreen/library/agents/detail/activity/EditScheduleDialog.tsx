@@ -84,6 +84,7 @@ export function EditScheduleDialog({
             Cancel
           </Button>
           <Button
+            variant='secondary'
             onClick={submit}
             loading={saving}
             className='h-auto rounded-xl bg-foreground px-3 py-2.5 text-[15px] text-background hover:bg-foreground/90'

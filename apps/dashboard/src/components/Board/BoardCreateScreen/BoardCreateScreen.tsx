@@ -183,7 +183,6 @@ const BoardCreateScreen = ({
               Cancel
             </Button>
             <Button
-              className='bg-[#6276BE] hover:bg-[#5060A0] text-white'
               onClick={handleCreateNew}
               data-track-category='BOARD_CREATE'
               data-track-name='CREATE_BOARD'

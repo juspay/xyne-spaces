@@ -158,14 +158,14 @@ function CallDetailHeader({
 
       {onDelete && (
         <Button
-          variant='ghost'
+          variant='destructive'
           size='iconSm'
           title='Delete call'
           aria-label='Delete call'
           onClick={onDelete}
           data-track-category='Calendar'
           data-track-name='CALL_DETAIL_DELETE'
-          className='size-7 rounded-lg text-destructive hover:bg-destructive/10 hover:text-destructive'
+          className='size-7 rounded-lg'
         >
           <DeleteDustbin02 className='size-4' aria-hidden='true' />
         </Button>
@@ -658,6 +658,7 @@ const CallDetailSidebarView = ({
         {/* ── Primary action ── */}
         {canJoin && (
           <Button
+            variant='secondary'
             onClick={onJoinCall}
             disabled={isCurrentUserInCall}
             data-track-category='Calendar'
@@ -711,6 +712,7 @@ const CallDetailSidebarView = ({
         {/* ── Ended call resources ── */}
         {isEnded && onOpenCallThread && (
           <Button
+            variant='secondary'
             onClick={onOpenCallThread}
             data-track-category='Calendar'
             data-track-name='CALL_DETAIL_OPEN_CALL_THREAD'

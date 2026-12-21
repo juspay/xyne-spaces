@@ -335,7 +335,7 @@ const LinearStageCard = ({
                 onClick={() => handleDeleteStage(stage.tempId)}
                 variant='ghost'
                 size='iconSm'
-                className='text-muted-foreground hover:text-muted-foreground/80 shrink-0'
+                className='shrink-0'
                 data-track-category='board_config'
                 data-track-name='delete_stage'
               >
@@ -393,7 +393,7 @@ const LinearStageCard = ({
               onClick={() => handleOpenConditionModal(stage.tempId)}
               variant='ghost'
               size='sm'
-              className='flex items-center gap-[6px] text-[14px] font-medium text-[#6276be] hover:text-[#5060a0] p-[4px] rounded-[6px] h-auto'
+              className='flex items-center gap-[6px] text-[14px] font-medium p-[4px] rounded-[6px] h-auto'
               data-track-category='board_config'
               data-track-name='add_condition'
             >
@@ -432,7 +432,7 @@ const LinearStageCard = ({
                         onClick={() => handleRemoveStageForm(stage.tempId)}
                         variant='ghost'
                         size='iconSm'
-                        className='text-muted-foreground hover:text-red-500 shrink-0'
+                        className='shrink-0'
                         data-track-category='board_config'
                         data-track-name='remove_stage_form'
                       >
@@ -2655,7 +2655,6 @@ const BoardStageConfigScreen = ({
               Cancel
             </Button>
             <Button
-              className='bg-[#6276BE] hover:bg-[#5060A0] text-white'
               onClick={() => void handleSave()}
               data-track-category='board_config'
               data-track-name='SAVE_STAGE_CONFIG'
@@ -3011,10 +3010,9 @@ const BoardStageConfigScreen = ({
                     </Button>
                     {conditionDeleteDialog.kind === 'confirm' && (
                       <Button
-                        variant='default'
+                        variant='destructive'
                         onClick={handleConfirmDeleteCondition}
                         disabled={isCheckingConditionDelete}
-                        className='bg-red-600 text-white hover:bg-red-700'
                         data-track-category='board_config'
                         data-track-name='confirm_condition_delete'
                       >

@@ -285,12 +285,12 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
                       </div>
                       <Button
                         aria-label={`Revoke access for ${guest.name}`}
-                        variant='ghost'
+                        variant='destructive'
                         size='sm'
                         onClick={() => setRevokeTarget({ guest, access })}
                         data-track-category='workspace-management'
                         data-track-name='OPEN_REVOKE_GUEST_CONFIRM'
-                        className='text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0'
+                        className='shrink-0'
                       >
                         <Trash2 className='w-4 h-4' />
                       </Button>

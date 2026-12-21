@@ -338,13 +338,12 @@ export const OrganizationsTab = (): ReactElement => {
 
                   <Button
                     aria-label={`Remove ${org.name}`}
-                    variant='ghost'
+                    variant='destructive'
                     size='sm'
                     onClick={() => handleRemoveOrg(org.orgId, org.name)}
                     data-track-category='workspace-management'
                     data-track-name='OPEN_REMOVE_ORG_CONFIRM'
                     disabled={removingOrgId === org.orgId}
-                    className='text-destructive hover:text-destructive hover:bg-destructive/10'
                   >
                     {removingOrgId === org.orgId ? (
                       <Loader2 className='w-4 h-4 animate-spin' />

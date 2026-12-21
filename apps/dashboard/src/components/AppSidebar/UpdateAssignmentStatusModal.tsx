@@ -231,9 +231,10 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
             Cancel
           </Button>
           <Button
+            variant='default'
             onClick={() => void handleSave()}
             disabled={isLoading || !expiryOption}
-            className='ml-auto px-6 text-white disabled:opacity-50 disabled:cursor-not-allowed'
+            className='ml-auto px-6 disabled:opacity-50 disabled:cursor-not-allowed'
             style={{ backgroundColor: '#6276BE' }}
             data-track-category='App_Sidebar_Update_Assignment_Status_Modal'
             data-track-name='Save_Assignment_Availability'

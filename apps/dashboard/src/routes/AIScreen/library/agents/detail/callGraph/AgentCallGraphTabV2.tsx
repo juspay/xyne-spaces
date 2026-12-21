@@ -157,7 +157,7 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                         aria-label='Approve request'
                         disabled={busyId !== null}
                         onClick={() => void decide(grant, true)}
-                        className='size-7 text-muted-foreground hover:text-status-success'
+                        className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
                         data-track-category='Claw Agents'
                         data-track-name='ApproveDelegation'
                       >
@@ -168,12 +168,12 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                     <Tooltip content='Decline request' side='top'>
                       <Button
                         type='button'
-                        variant='ghost'
+                        variant='destructive'
                         size='icon'
                         aria-label='Decline request'
                         disabled={busyId !== null}
                         onClick={() => void decide(grant, false)}
-                        className='size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
+                        className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
                         data-track-category='Claw Agents'
                         data-track-name='DeclineDelegation'
                       >
@@ -212,12 +212,12 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                   <Tooltip content='Revoke access' side='top'>
                     <Button
                       type='button'
-                      variant='ghost'
+                      variant='destructive'
                       size='icon'
                       aria-label='Revoke access'
                       disabled={busyId !== null}
                       onClick={() => void revoke(grant)}
-                      className='size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
+                      className='size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
                       data-track-category='Claw Agents'
                       data-track-name='RevokeDelegation'
                     >

@@ -159,7 +159,7 @@ export const UploadModal = ({
               onClick={reset}
               disabled={uploadMutation.isPending}
               aria-label='Remove file'
-              className='size-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:bg-muted focus-visible:ring-0'
+              className='size-7 shrink-0 focus-visible:ring-0 disabled:pointer-events-auto disabled:cursor-not-allowed'
             >
               <MultipleCrossCancelCircle className='size-4' aria-hidden />
             </Button>

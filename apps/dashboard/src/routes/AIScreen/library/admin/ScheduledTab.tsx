@@ -307,6 +307,7 @@ export function ScheduledTab({
                 <Tooltip content='Cancel scheduled job' side='top'>
                   <span className='inline-flex'>
                     <Button
+                      className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                       type='button'
                       variant='ghost'
                       size='icon'
@@ -314,7 +315,6 @@ export function ScheduledTab({
                         (job.status !== 'active' && job.status !== 'paused') || cancelJob.isPending
                       }
                       onClick={() => setCancelTarget(job)}
-                      className='text-muted-foreground hover:text-destructive'
                       aria-label='Cancel scheduled job'
                       data-track-category='Claw Admin'
                       data-track-name='Cancel scheduled job'

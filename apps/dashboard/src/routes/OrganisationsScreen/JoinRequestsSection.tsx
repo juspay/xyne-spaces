@@ -190,7 +190,7 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
                     />
                     <div className='flex justify-end gap-2'>
                       <Button
-                        variant='outline'
+                        variant='destructive'
                         size='sm'
                         disabled={isReviewing || !hasReviewNote}
                         onClick={() =>
@@ -198,7 +198,6 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
                         }
                         data-track-category='Organisations'
                         data-track-name='REJECT_JOIN_REQUEST'
-                        className='text-destructive hover:bg-destructive/10 hover:text-destructive'
                       >
                         <UserX className='h-4 w-4' />
                         Reject
