@@ -17,6 +17,7 @@
  *                list; only the data plane may call: the URL is the model's, filled there, and
  *                the page goes back to it to be sealed.
  */
+import { createHash } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { createLogger } from "xyne-claw-shared";
@@ -102,6 +103,24 @@ function parseTarget(v: unknown): SessionTarget | null {
 }
 
 const DATA_PLANE = "xyne-claw-data-plane";
+
+/** JSON with every object's keys sorted, so the same launch always gives the same text. */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
+  if (isRecord(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`;
+  return JSON.stringify(v) ?? "null";
+}
+
+/**
+ * A session's fingerprint, from the launch this service built out of the credentials the dispatch
+ * carries (opened by the data plane, or claw-auth's inline ones), never the one the dispatch names:
+ * claw-auth writes every dispatch's key and fingerprint, the data plane's included, so a named
+ * fingerprint could point one person's call at another person's live session. A session is reused
+ * only by a dispatch that would start it with exactly the same command, env, files, URL and headers.
+ */
+function launchFingerprint(launch: LaunchSpec): string {
+  return `launch:${createHash("sha256").update(stable(launch)).digest("hex")}`;
+}
 
 /** The routes each caller may use. */
 const CALLER_ROUTES: Record<string, ReadonlySet<string>> = {
@@ -334,7 +353,7 @@ export function createMcpServiceApp(
       }
       return;
     }
-    const target: SessionTarget = { ...session, launch };
+    const target: SessionTarget = { ...session, fingerprint: launchFingerprint(launch), launch };
     if (await launchRefused(res, req, target, policy, check)) return;
     if (action === "list") {
       try {

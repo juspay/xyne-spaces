@@ -42,10 +42,10 @@ export interface SessionTarget {
   key: string;
   serverType: string;
   /**
-   * Hash of the credentials the session runs with. A live session with a
-   * different fingerprint is closed and restarted; empty is a session with none
-   * (it reuses only an empty one). A session is only ever reused by the caller
-   * that started it (xyne-claw-mcp-service pool.ts).
+   * Hash of the credentials the session runs with, for the caller's own use. The
+   * MCP service doesn't trust it: it fingerprints the launch it builds from the
+   * dispatch's credentials, and reuses a session only for the caller that started
+   * it with exactly that launch (xyne-claw-mcp-service app.ts, pool.ts).
    */
   fingerprint: string;
   /** Built by the service from the dispatch's connector. */

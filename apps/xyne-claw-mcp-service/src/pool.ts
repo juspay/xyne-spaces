@@ -166,7 +166,7 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
     transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: httpFetch, requestInit: { headers: launch.headers } });
-    log.info(`[mcp-pool] connecting HTTP session for ${target.key}`);
+    log.info(`[mcp-pool] connecting HTTP session for ${target.key} of ${owner}`);
   } else {
     if (!launch.cmd) throw new Error(`Missing stdio command for ${target.serverType}`);
     const prepared = materialiseFiles(launch);
@@ -192,8 +192,8 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
     const run = sandboxed(started.command, started.args, { env, filesDir });
     transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe" });
     // The server's stderr, line by line under its session: it can't write lines of its own here.
-    logStderr(transport.stderr, target.key);
-    log.info(`[mcp-pool] spawning stdio session for ${target.key}`);
+    logStderr(transport.stderr, `${target.key} of ${owner}`);
+    log.info(`[mcp-pool] spawning stdio session for ${target.key} of ${owner}`);
   }
 
   const client = new Client(
