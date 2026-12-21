@@ -182,6 +182,12 @@ const askAiRunBody = z.object({
   model: anyField,
   modelProvider: anyField,
   agentSlug: anyField,
+  // A turn whose typed text is sealed for Claw's data plane: the box (`sealedTask`) in place of
+  // `query`, what the browser says about the text (`taskHint`), and its request for a generated
+  // title. Plain fields the handler checks and relays as sent; nothing here opens them.
+  sealedTask: anyField,
+  taskHint: anyField,
+  title: anyField,
   // Sent by the dashboard's stream worker (xyneAIStream.worker.ts) but not named by the handler's
   // schema, which drops them.
   display_query: anyField,

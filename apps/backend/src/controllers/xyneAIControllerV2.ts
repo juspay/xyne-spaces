@@ -140,6 +140,29 @@ const AttachedContextItemSchema = z.object({
 // Attached context schema
 const AttachedContextSchema = z.array(AttachedContextItemSchema).optional();
 
+/** Base64url length of the largest sealed task accepted (256 KB). */
+const MAX_SEALED_TASK_LENGTH = 256 * 1024;
+
+/**
+ * The typed text sealed in the browser for Claw's data plane: the key it was sealed to, the
+ * browser's one-time public key and the box, each base64url text. Never opened here.
+ */
+const SealedTaskSchema = z.strictObject({
+  keyId: z.string().min(1),
+  epk: z.string().min(1),
+  sealed: z.string().min(1).max(MAX_SEALED_TASK_LENGTH),
+});
+
+/** What the browser says about a sealed text: its leading slash command and two flags. */
+const TaskHintSchema = z.strictObject({
+  command: z
+    .string()
+    .regex(/^\/[a-z0-9][a-z0-9_-]{0,31}$/)
+    .optional(),
+  compact: z.literal(true).optional(),
+  control: z.literal(true).optional(),
+});
+
 // Request validation schema
 const XyneAIRequestSchemaV2 = z.object({
   query: z.string().min(1, 'Query cannot be empty'),
@@ -249,7 +272,24 @@ const XyneAIRequestSchemaV2 = z.object({
    *  clients. */
   modelProvider: z.enum(['litellm', 'spaces', 'local-harness']).optional(),
   agentSlug: z.string().optional().default(DEFAULT_CLAW_AGENT_SLUG),
+  // A turn whose typed text is sealed for Claw's data plane: relayed to claw-auth as sent.
+  sealedTask: SealedTaskSchema.optional(),
+  taskHint: TaskHintSchema.optional(),
+  // The browser asks for a generated title on a conversation's first turn.
+  title: z.literal(true).optional(),
 });
+
+/** A sealed turn: the box stands in for `query`, which only the cmd+K answer agent still sends. */
+const XyneAISealedRequestSchemaV2 = XyneAIRequestSchemaV2.extend({
+  query: z.string().optional(),
+});
+
+/** The request's schema: `query` is required unless the turn carries a sealed task. */
+function askAiRequestSchema(body: unknown) {
+  const sealed =
+    typeof body === 'object' && body !== null && (body as { sealedTask?: unknown }).sealedTask !== undefined;
+  return sealed ? XyneAISealedRequestSchemaV2 : XyneAIRequestSchemaV2;
+}
 
 // Feedback request validation schema
 // claw-auth checks the limits again; these stop an oversized body at the edge.
@@ -319,7 +359,7 @@ export class XyneAIControllerV2 {
    * Main query endpoint - proxies to xyne-claw via clawAgentService.
    */
   query = controller(api.xyneAi.query, async (input) => {
-    const parseResult = XyneAIRequestSchemaV2.safeParse(input.body);
+    const parseResult = askAiRequestSchema(input.body).safeParse(input.body);
     if (!parseResult.success) {
       throw new ContractError(400, {
         error: 'Invalid input',
@@ -386,6 +426,9 @@ export class XyneAIControllerV2 {
       modelProvider,
       agentSlug,
       tab,
+      sealedTask,
+      taskHint,
+      title,
     } = parseResult.data;
 
     // Use snake_case as fallback for camelCase (Web Worker sends snake_case)
@@ -594,7 +637,7 @@ export class XyneAIControllerV2 {
 
         try {
           const cmdkAnswerContext =
-            agentSlug === CMDK_ANSWER_AGENT_SLUG && reqUser?.workspaceId
+            agentSlug === CMDK_ANSWER_AGENT_SLUG && reqUser?.workspaceId && query
               ? await buildCmdkAnswerContext(query, tab ?? 'all', {
                   userId,
                   workspaceId: reqUser.workspaceId,
@@ -610,7 +653,10 @@ export class XyneAIControllerV2 {
             spacesWorkspaceId: reqUser?.workspaceId,
             userName: user?.name || 'Unknown',
             userEmail: user?.email || '',
-            query,
+            // A sealed turn's text goes only as its box; cmd+K's plain query is for the search above.
+            ...(sealedTask ? { sealedTask } : { query }),
+            ...(taskHint && { taskHint }),
+            ...(title && { title }),
             agentSlug,
             provider,
             // Build the pin here rather than forwarding a caller-supplied
