@@ -519,7 +519,6 @@ export const ReleaseMappingForm = ({
                           type='button'
                           size='iconSm'
                           variant='ghost'
-                          className='text-destructive hover:text-destructive hover:bg-destructive/10'
                           onClick={() => void handleDeleteMapping(attribution.id)}
                           data-track-category='RCA'
                           data-track-name='DELETE_RELEASE_MAPPING'

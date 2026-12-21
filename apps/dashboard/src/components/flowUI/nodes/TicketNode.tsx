@@ -253,9 +253,9 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
           )}
           {props.approveContinueAction && (
             <Button
-              size='sm'
+              variant='default'
+              size='default'
               style={{ backgroundColor: ACCENT }}
-              className='text-white hover:brightness-95'
               disabled={isSubmitting}
               loading={pending === 'approve-continue'}
               onClick={() => run(props.approveContinueAction, 'approve-continue')}

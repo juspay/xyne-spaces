@@ -938,6 +938,7 @@ const StartCallPill = ({ onInstantCall, onScheduleCall }: StartCallPillProps): R
         className='w-80 rounded-2xl p-1.5'
         trigger={
           <Button
+            variant='secondary'
             size='inline'
             data-testid='new-call-button'
             data-track-category='CALLS'

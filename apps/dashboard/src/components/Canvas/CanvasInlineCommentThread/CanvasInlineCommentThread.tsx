@@ -505,8 +505,7 @@ export function CanvasInlineCommentThread({
       {editable && currentThread?.status === CanvasCommentThreadStatus.OPEN && (
         <Button
           variant='ghost'
-          size='iconSm'
-          className='size-6 text-muted-foreground hover:text-emerald-600'
+          size='icon-xs'
           onClick={() => setThreadStatus(CanvasCommentThreadStatus.RESOLVED)}
           data-track-category='CANVAS'
           data-track-name='RESOLVE_INLINE_COMMENT_THREAD'

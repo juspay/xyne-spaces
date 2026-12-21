@@ -257,6 +257,7 @@ export function SummaryTemplateShareModal({
                     Deny
                   </Button>
                   <Button
+                    variant='secondary'
                     type='button'
                     size='sm'
                     loading={publicationAction === 'approve'}

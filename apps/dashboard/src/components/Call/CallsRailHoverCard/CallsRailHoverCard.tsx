@@ -19,7 +19,6 @@ import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import Avatar from '../../ui/Avatar/Avatar';
 import Button from '../../ui/Button';
 import { isMeetNotetakerCall } from '../../../utils/meetNotetaker';
-import { cn } from '../../../utils/classNames';
 
 const MAX_AVATARS = 3;
 const MAX_JOINABLE_CALLS = 3;
@@ -128,15 +127,10 @@ const ActiveCallEntry = ({ call, isCurrent }: ActiveCallEntryProps): ReactElemen
       )}
 
       <Button
-        variant='outline'
-        size='sm'
+        variant='default'
+        size='default'
         onClick={handleAction}
-        className={cn(
-          'group/cta h-8 w-full justify-center gap-1.5 rounded-lg text-xs font-medium',
-          'text-status-success duration-200 active:scale-[0.985]',
-          'border-[color-mix(in_srgb,var(--status-success)_28%,transparent)] bg-[color-mix(in_srgb,var(--status-success)_12%,transparent)] shadow-none',
-          'hover:border-[color-mix(in_srgb,var(--status-success)_48%,transparent)] hover:bg-[color-mix(in_srgb,var(--status-success)_20%,transparent)] hover:text-status-success',
-        )}
+        className='group/cta w-full justify-center gap-1.5 text-xs font-medium active:scale-[0.985]'
         data-track-category='App_Sidebar'
         data-track-name={isCurrent ? 'Rail_Return_To_Call' : 'Rail_Join_Call'}
         data-track-metadata={JSON.stringify({

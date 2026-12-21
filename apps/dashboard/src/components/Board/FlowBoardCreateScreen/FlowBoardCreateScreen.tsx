@@ -256,7 +256,7 @@ export const FlowBoardCreateScreen: React.FC<FlowBoardCreateScreenProps> = ({
               Cancel
             </Button>
             <Button
-              className='bg-[#6276BE] hover:bg-[#5060A0] text-white'
+              size='lg'
               onClick={() => void handleSubmit()}
               disabled={isSaving || nameCollision}
               data-track-category={trackCategory}
