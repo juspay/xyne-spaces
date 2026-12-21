@@ -1,25 +1,30 @@
+import { useThreadHeaderOverflow } from '@/src/hooks/useThreadHeaderOverflow';
+import { ThreadContextSheet } from '@/src/features/chat/thread-header/thread-context-sheet';
+import { ThreadCallSheet } from '@/src/features/chat/thread-header/thread-call-sheet';
+import { ThreadTagsSheet } from '@/src/features/chat/thread-header/thread-tags-sheet';
 import React, { useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { useUniwind } from 'uniwind';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChannelScopeType } from '@xyne/shared';
 
 import { ConversationHeaderIcon } from '@/src/components/chat/conversation-header-icon';
 import { ConversationHeaderTitleSkeleton } from '@/src/components/chat/conversation-header-title-skeleton';
+import { XyneAIStarIcon } from '@/src/components/icons';
 import {
   HeaderBackButton,
+  HeaderIconButton,
   HeaderPill,
   HEADER_ICON_BUTTON_SIZE,
 } from '@/src/components/ui/header-icon-button';
 import { useConversationHeaderData } from '@/src/hooks/useConversationHeaderData';
 import { haptics } from '@/src/utils/haptics';
 import { SUPPORTS_LIQUID_GLASS } from '@/src/utils/platform';
-import type { BaseConversationSurface } from '@/src/features/chat/baseConversationSurface';
 
 import { ThreadHeaderV3Props } from './thread-header-v3.types';
 import { ThreadHeaderOverflowMenu } from './thread-header-overflow-menu';
+import { useThreadHeaderActions } from './use-thread-header-actions';
 
 const ROOT_SIZE = HEADER_ICON_BUTTON_SIZE;
 const GAP_SIZE = 8;
@@ -33,7 +38,6 @@ const ThreadHeaderV3: React.FC<ThreadHeaderV3Props> = ({ channelId, threadId, on
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
-  const { surface: surfaceParam } = useLocalSearchParams<{ surface?: string }>();
 
   const isDark = theme === 'dark';
   const blurTint: 'light' | 'dark' = isDark ? 'dark' : 'light';
@@ -53,10 +57,7 @@ const ThreadHeaderV3: React.FC<ThreadHeaderV3Props> = ({ channelId, threadId, on
     canUseMemberActions,
   } = useConversationHeaderData(channelId, { enabled: false });
 
-  const baseConversationSurface: BaseConversationSurface =
-    surfaceParam === 'dms' || isDM || channel?.scopeType === ChannelScopeType.GROUP_DM
-      ? 'dms'
-      : 'channels';
+  const overflow = useThreadHeaderOverflow(channelId, threadId, canUseMemberActions);
 
   const handleBack = useCallback(() => {
     if (onBack) {
@@ -72,21 +73,12 @@ const ThreadHeaderV3: React.FC<ThreadHeaderV3Props> = ({ channelId, threadId, on
     void haptics.buttonTap();
   }, []);
 
-  /**
-   * Slack's treatment: the pill names the parent conversation, so tapping it
-   * goes there. dismissTo pops to the chat screen when it already sits below
-   * this thread and replaces the thread with it when it does not (deeplink,
-   * notification), so no entry point can strand a thread underneath.
-   *
-   * Deliberately not `onBack` — that is canGoBack() ? back() : replace(), which
-   * from an Activity entry lands on Activity while the pill names the channel.
-   */
-  const handleOpenParentConversation = useCallback(() => {
-    router.dismissTo({
-      pathname: '/chat/[channelId]',
-      params: { channelId, surface: baseConversationSurface },
-    });
-  }, [baseConversationSurface, channelId, router]);
+  const { handleOpenParentConversation, handleAskAI } = useThreadHeaderActions({
+    channelId,
+    threadId,
+    channel,
+    isDM,
+  });
 
   return (
     <View
@@ -110,7 +102,7 @@ const ThreadHeaderV3: React.FC<ThreadHeaderV3Props> = ({ channelId, threadId, on
           under it — a backdrop blur would only double-blur the pill.
         */}
         {SUPPORTS_LIQUID_GLASS ? null : (
-          <BlurView
+          <EffectBlurView
             intensity={GLASS_INTENSITY}
             tint={blurTint}
             blurMethod='dimezisBlurView'
@@ -177,10 +169,29 @@ const ThreadHeaderV3: React.FC<ThreadHeaderV3Props> = ({ channelId, threadId, on
             </HeaderPill>
           </Pressable>
 
-          <ThreadHeaderOverflowMenu
+          <HeaderIconButton liquidGlass accessibilityLabel='Ask AI' onPress={handleAskAI}>
+            <XyneAIStarIcon />
+          </HeaderIconButton>
+
+          <ThreadHeaderOverflowMenu overflow={overflow} />
+          <ThreadContextSheet
+            threadId={threadId}
+            canEdit={overflow.canEdit}
+            isOpen={overflow.isContextOpen}
+            onClose={overflow.closeContext}
+          />
+          <ThreadCallSheet
             channelId={channelId}
             threadId={threadId}
-            canUseMemberActions={canUseMemberActions}
+            isOpen={overflow.isCallOpen}
+            onClose={overflow.closeCall}
+          />
+          <ThreadTagsSheet
+            channelId={channelId}
+            threadId={threadId}
+            canEdit={overflow.canEdit}
+            isOpen={overflow.isTagsOpen}
+            onClose={overflow.closeTags}
           />
         </View>
       </View>

@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StatusBar, Text, TouchableOpacity, View } from 'react-native';
-import { useRawSafeAreaInsets } from '@/src/hooks/useRawSafeAreaInsets';
+import { Text, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
-import Animated, { Easing, SlideInUp, SlideOutUp } from 'react-native-reanimated';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
 import { callRuntimeNativeService } from '@/src/services/CallRuntimeNativeService';
@@ -16,11 +14,8 @@ import { CALL_BAR_HEIGHT, useCallBarVisibility } from '@/src/hooks/useIsCallBarV
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import { isDarkSurface, parseHexColor, readableTextOn } from '@/src/theme/accent-contrast';
 import { cn } from '@/src/utils/cn';
+import { CallBarShell } from '@/src/components/call/call-bar-shell';
 import { CallType } from '@xyne/shared';
-
-const ANIMATION_MS = 250;
-const EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
-const CORNER_R = 28;
 
 interface ActiveCallInfo {
   callId: string;
@@ -29,7 +24,6 @@ interface ActiveCallInfo {
 }
 
 export function OngoingCallBanner(): React.ReactElement | null {
-  const insets = useRawSafeAreaInsets();
   const router = useRouter();
   const { isVisible, isCallActive } = useCallBarVisibility();
   const foreground = useCSSVariable('--color-foreground') as string;
@@ -203,118 +197,77 @@ export function OngoingCallBanner(): React.ReactElement | null {
   );
 
   return (
-    <>
-      <StatusBar barStyle={isDarkSurface(accentBg) ? 'light-content' : 'dark-content'} />
-      <Animated.View
-        entering={SlideInUp.duration(ANIMATION_MS).easing(EASE_OUT)}
-        exiting={SlideOutUp.duration(ANIMATION_MS).easing(EASE_OUT)}
-        style={{
-          paddingTop: insets.top,
-          zIndex: 9999,
-          backgroundColor: barColor,
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-        }}
+    <CallBarShell
+      color={barColor}
+      statusBarStyle={isDarkSurface(accentBg) ? 'light-content' : 'dark-content'}
+    >
+      <TouchableOpacity
+        onPress={handlePressBanner}
+        activeOpacity={0.85}
+        accessibilityRole='button'
+        accessibilityHint='Tap to return to the call'
+        style={{ height: CALL_BAR_HEIGHT }}
+        className='flex-row items-center gap-3 px-3'
       >
-        <View>
+        {NATIVE_GLASS ? (
+          <GlassButton
+            onPress={handleToggleMic}
+            isDark={isDark}
+            size={36}
+            height={36}
+            borderRadius={18}
+            {...(isMicEnabled
+              ? { className: 'bg-foreground/15 border-transparent' }
+              : { fillColor: dangerFill })}
+          >
+            {micIcon}
+          </GlassButton>
+        ) : (
           <TouchableOpacity
-            onPress={handlePressBanner}
-            activeOpacity={0.85}
+            onPress={handleToggleMic}
+            hitSlop={10}
             accessibilityRole='button'
-            accessibilityHint='Tap to return to the call'
-            style={{ height: CALL_BAR_HEIGHT }}
-            className='flex-row items-center gap-3 px-3'
+            accessibilityLabel={isMicEnabled ? 'Mute microphone' : 'Unmute microphone'}
+            className={cn(
+              'h-9 w-9 items-center justify-center rounded-full',
+              isMicEnabled ? 'bg-foreground/15' : 'bg-button-danger-bg',
+            )}
           >
-            {NATIVE_GLASS ? (
-              <GlassButton
-                onPress={handleToggleMic}
-                isDark={isDark}
-                size={36}
-                height={36}
-                borderRadius={18}
-                {...(isMicEnabled
-                  ? { className: 'bg-foreground/15 border-transparent' }
-                  : { fillColor: dangerFill })}
-              >
-                {micIcon}
-              </GlassButton>
-            ) : (
-              <TouchableOpacity
-                onPress={handleToggleMic}
-                hitSlop={10}
-                accessibilityRole='button'
-                accessibilityLabel={isMicEnabled ? 'Mute microphone' : 'Unmute microphone'}
-                className={cn(
-                  'h-9 w-9 items-center justify-center rounded-full',
-                  isMicEnabled ? 'bg-foreground/15' : 'bg-button-danger-bg',
-                )}
-              >
-                {micIcon}
-              </TouchableOpacity>
-            )}
-
-            <Text
-              numberOfLines={1}
-              style={{ color: textColor }}
-              className='flex-1 text-center text-sm font-semibold'
-            >
-              {participantText} · {duration}
-            </Text>
-
-            {NATIVE_GLASS ? (
-              <GlassButton
-                onPress={handleEndCall}
-                isDark={isDark}
-                size={36}
-                height={36}
-                borderRadius={18}
-                fillColor={dangerFill}
-              >
-                <PhoneOffIcon size={18} color={accentForeground} />
-              </GlassButton>
-            ) : (
-              <TouchableOpacity
-                onPress={handleEndCall}
-                hitSlop={10}
-                accessibilityRole='button'
-                accessibilityLabel='End call'
-                className='h-9 w-9 items-center justify-center rounded-full bg-button-danger-bg'
-              >
-                <PhoneOffIcon size={18} color={accentForeground} />
-              </TouchableOpacity>
-            )}
+            {micIcon}
           </TouchableOpacity>
-        </View>
-        {([0, 1] as const).map(side => (
-          <View
-            key={side}
-            pointerEvents='none'
-            style={{
-              position: 'absolute',
-              top: insets.top + CALL_BAR_HEIGHT,
-              [side ? 'right' : 'left']: 0,
-              width: CORNER_R,
-              height: CORNER_R,
-              overflow: 'hidden',
-            }}
+        )}
+
+        <Text
+          numberOfLines={1}
+          style={{ color: textColor }}
+          className='flex-1 text-center text-sm font-semibold'
+        >
+          {participantText} · {duration}
+        </Text>
+
+        {NATIVE_GLASS ? (
+          <GlassButton
+            onPress={handleEndCall}
+            isDark={isDark}
+            size={36}
+            height={36}
+            borderRadius={18}
+            fillColor={dangerFill}
           >
-            <View
-              style={{
-                position: 'absolute',
-                top: -CORNER_R,
-                left: side ? -2 * CORNER_R : -CORNER_R,
-                width: 4 * CORNER_R,
-                height: 4 * CORNER_R,
-                borderRadius: 2 * CORNER_R,
-                borderWidth: CORNER_R,
-                borderColor: barColor,
-              }}
-            />
-          </View>
-        ))}
-      </Animated.View>
-    </>
+            <PhoneOffIcon size={18} color={accentForeground} />
+          </GlassButton>
+        ) : (
+          <TouchableOpacity
+            onPress={handleEndCall}
+            hitSlop={10}
+            accessibilityRole='button'
+            accessibilityLabel='End call'
+            className='h-9 w-9 items-center justify-center rounded-full bg-button-danger-bg'
+          >
+            <PhoneOffIcon size={18} color={accentForeground} />
+          </TouchableOpacity>
+        )}
+      </TouchableOpacity>
+    </CallBarShell>
   );
 }

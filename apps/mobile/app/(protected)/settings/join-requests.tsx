@@ -7,21 +7,13 @@
  */
 
 import { ReactElement, useCallback, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Stack, useRouter } from 'expo-router';
+import { ActivityIndicator, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, ChevronLeft } from 'lucide-react-native';
+import { CheckCircle2 } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { SettingsScreen } from '@/src/features/settings/settings-screen';
+import { useGlassHeaderHeight } from '@/src/ui/glass-header';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useWorkspaces } from '@/src/hooks/useWorkspaces';
 import { getValidAccessToken } from '@/src/services/authToken';
@@ -52,11 +44,9 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 const JoinRequestsScreen = (): ReactElement => {
-  const router = useRouter();
   const { user } = useAuth();
   const { workspaces } = useWorkspaces();
 
-  const background = useCSSVariable('--color-settings-bg') as string;
   const sectionBg = useCSSVariable('--color-settings-section-bg') as string;
   const label = useCSSVariable('--color-settings-label') as string;
   const description = useCSSVariable('--color-settings-description') as string;
@@ -278,47 +268,28 @@ const JoinRequestsScreen = (): ReactElement => {
     );
   };
 
+  const headerHeight = useGlassHeaderHeight();
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: background }} edges={['top', 'bottom']}>
-      <Stack.Screen
-        options={{ headerShown: false, contentStyle: { backgroundColor: background } }}
-      />
+    <SettingsScreen
+      title='Join requests'
+      contentContainerStyle={{ gap: 16 }}
+      refreshControl={
+        <RefreshControl
+          refreshing={isFetching && !isPending}
+          progressViewOffset={headerHeight}
+          onRefresh={() => {
+            void refetch();
+          }}
+        />
+      }
+    >
+      <Text style={{ fontSize: 13, color: description, lineHeight: 20, paddingTop: 16 }}>
+        Organization admins approve access to request-based workspaces.
+      </Text>
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
-        <Pressable
-          onPress={() => router.back()}
-          accessibilityRole='button'
-          accessibilityLabel='Back'
-          hitSlop={10}
-          style={{ padding: 8 }}
-        >
-          <ChevronLeft size={28} color={label} strokeWidth={2.5} />
-        </Pressable>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32, gap: 16 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={isFetching && !isPending}
-            onRefresh={() => {
-              void refetch();
-            }}
-          />
-        }
-      >
-        <View style={{ gap: 4, paddingTop: 4 }}>
-          <Text style={{ fontSize: 28, fontWeight: '700', color: label, letterSpacing: 0.2 }}>
-            Workspace Join Requests
-          </Text>
-          <Text style={{ fontSize: 13, color: description, lineHeight: 20 }}>
-            Organization admins approve access to request-based workspaces.
-          </Text>
-        </View>
-
-        {renderBody()}
-      </ScrollView>
-    </SafeAreaView>
+      {renderBody()}
+    </SettingsScreen>
   );
 };
 

@@ -1,12 +1,6 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { View } from 'react-native';
-import {
-  ChannelScopeType,
-  MessageType,
-  parseForwardedMessageXml,
-  parseInitialMessageMd,
-  User,
-} from '@xyne/shared';
+import { ChannelScopeType, MessageType, parseForwardedMessageXml, User } from '@xyne/shared';
 
 import { ConversationComposerContext } from './conversation-composer-context';
 import { Content } from './conversation-composer-content';
@@ -30,6 +24,7 @@ import { DebugBoundary } from './utils/debug-boundary';
 import type { ConversationComposerContentVariant } from './conversation-composer-context';
 import type { ChatPaintRow } from '@/src/features/chat/paint/chatPaint.types';
 import { chatOpenProfiler } from '@/src/features/chat/chatOpenProfiler';
+import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 
 export { useConversationComposer } from './conversation-composer-context';
 
@@ -54,7 +49,7 @@ const Root = ({
 }: RootProps): ReactElement => {
   chatOpenProfiler.count('conversation_composer_root_render');
   const summary = useMemo(
-    () => parseInitialMessageMd(item.initial_message_md),
+    () => parseInitialMessageMdCached(item.initial_message_md),
     [item.initial_message_md],
   );
   const forwarded = useMemo(
