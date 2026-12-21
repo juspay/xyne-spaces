@@ -1244,7 +1244,7 @@ export async function listAccessibleClawAgents(req: {
  *    AI runs on the keyless platform "spaces" provider), claw-auth's own
  *    platform list serves, and its picks pin provider "spaces", which
  *    claw-auth applies through the agent's modelSettings.model. There is no
- *    Spaces-side fallback list any more (the `models` table is gone).
+ *    Spaces-side fallback list any more (nothing reads the `models` table).
  *
  * `pinProvider` tells the composer which providerOverride.provider a pick must
  * be sent with — a "litellm" pin silently no-ops for agents without the
