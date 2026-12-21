@@ -64,6 +64,8 @@ interface ArchiveRequestBody {
 function isSafeRelativePath(p: string): boolean {
   if (!p || p.length > 500) return false;
   if (p.includes("..") || p.startsWith("/") || p.startsWith("\\")) return false;
+  // One spelling per file: no "." or empty segments, so `./x.jsonl` can't pass as nested.
+  if (p.split("/").some((seg) => seg === "." || seg === "")) return false;
   if (/[\x00]/.test(p)) return false;
   if (/^[a-zA-Z]:/.test(p)) return false; // windows drive letter
   return true;
@@ -78,6 +80,14 @@ function isSafeRelativePath(p: string): boolean {
 export function isSafeConversationId(id: string): boolean {
   return /^[A-Za-z0-9_-]{8,128}$/.test(id);
 }
+
+/**
+ * A plaintext transcript: a session's top-level `*.jsonl`. Every transcript is sealed
+ * (`.jsonl.enc`, the runtime's sealed-session.ts) and none was written before sealing, so one is
+ * neither archived nor restored: in a conversation with no sealed transcript yet it would be read
+ * as that user's history.
+ */
+const isPlaintextTranscript = (relPath: string) => !relPath.includes("/") && relPath.endsWith(".jsonl");
 
 export const sessionsArchiveRouter = Router();
 
@@ -114,6 +124,11 @@ sessionsArchiveRouter.post("/archive", async (req: Request, res: Response) => {
       if (!f.path || !isSafeRelativePath(f.path)) {
         res.status(400).json({ success: false, error: `invalid file path: ${f.path}` });
         return;
+      }
+      // Skipped, not refused: a stray one must not keep the session from ever being archived.
+      if (isPlaintextTranscript(f.path)) {
+        log.warn(`[sessions-archive] skipped plaintext transcript conversationId=${conversationId} path=${JSON.stringify(f.path)}`);
+        continue;
       }
       if (typeof f.contentBase64 !== "string") {
         res.status(400).json({ success: false, error: `missing contentBase64 for ${f.path}` });
@@ -173,7 +188,7 @@ sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: 
     const files: ArchiveFileInput[] = [];
     for (const name of objectNames) {
       const relPath = name.slice(prefix.length);
-      if (!relPath) continue; // the prefix itself, skip
+      if (!relPath || isPlaintextTranscript(relPath)) continue; // the prefix itself, or a planted plaintext transcript
       const buf = await gcsService.getFileBuffer(name);
       files.push({ path: relPath, contentBase64: buf.toString("base64") });
     }
