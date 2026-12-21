@@ -23,7 +23,7 @@ describe('artifact link openers', () => {
     const unregisterNewer = mode.registerArtifactLinkOpener(newer);
 
     expect(mode.openUrlInArtifactPanel('https://example.com/')).toBe(true);
-    expect(newer).toHaveBeenCalledWith('https://example.com/');
+    expect(newer).toHaveBeenCalledWith('https://example.com/', null);
     expect(older).not.toHaveBeenCalled();
 
     unregisterNewer();
@@ -37,7 +37,7 @@ describe('artifact link openers', () => {
     const unregisterNewer = mode.registerArtifactLinkOpener(() => false);
 
     expect(mode.openUrlInArtifactPanel('https://example.com/')).toBe(true);
-    expect(older).toHaveBeenCalledWith('https://example.com/');
+    expect(older).toHaveBeenCalledWith('https://example.com/', null);
 
     unregisterNewer();
     unregisterOlder();
@@ -56,6 +56,40 @@ describe('artifact link openers', () => {
     expect(newer).not.toHaveBeenCalled();
 
     unregisterOlder();
+  });
+
+  it('tells openers which pane the click came from', async () => {
+    const handlers = new Map<string, (event: Event) => void>();
+    vi.stubGlobal('document', {
+      body: { style: { pointerEvents: '' } },
+      querySelector: (): null => null,
+      addEventListener: (type: string, handler: (event: Event) => void): void => {
+        handlers.set(type, handler);
+      },
+    });
+    const mode = await import('./artifactOpenMode');
+    const opener = vi.fn(() => true);
+    const unregister = mode.registerArtifactLinkOpener(opener);
+    const clickIn = (source: string | null): void =>
+      handlers.get('pointerdown')?.({
+        target: {
+          closest: () => (source === null ? null : { getAttribute: () => source }),
+        },
+      } as unknown as Event);
+
+    clickIn('thread-1');
+    mode.openUrlInArtifactPanel('https://example.com/a');
+    clickIn('channel:c1');
+    mode.openUrlInArtifactPanel('https://example.com/b');
+    clickIn(null);
+    mode.openUrlInArtifactPanel('https://example.com/c');
+
+    expect(opener.mock.calls).toEqual([
+      ['https://example.com/a', 'thread-1'],
+      ['https://example.com/b', 'channel:c1'],
+      ['https://example.com/c', null],
+    ]);
+    unregister();
   });
 
   it('takes no links when no opener is registered', async () => {

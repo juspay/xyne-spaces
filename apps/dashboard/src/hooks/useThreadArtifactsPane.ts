@@ -302,6 +302,7 @@ const isPaneOpen = (entry: ThreadArtifactsPaneEntry, narrow: boolean): boolean =
 
 export interface ThreadArtifactsPane {
   artifactCount: number;
+  hasLinks: boolean;
   loadFailed: boolean;
   newArtifact: NewThreadArtifact | null;
   newLink: NewThreadLink | null;
@@ -345,6 +346,7 @@ export function useThreadArtifactsPane(
 
   return {
     artifactCount: entry.artifactCount,
+    hasLinks: entry.hasLinks,
     loadFailed: entry.loadFailed,
     newArtifact: entry.newArtifact,
     newLink: entry.newLink,

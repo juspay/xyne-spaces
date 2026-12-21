@@ -28,6 +28,7 @@ import {
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
 import { ThreadPanelBoundary } from './ThreadPanelBoundary';
+import { isFocusInOverlay } from '../../../utils/artifactOpenMode';
 
 const loadSharedWorkspacePanel = (): LazyExoticComponent<typeof SharedWorkspacePanelComponent> =>
   lazy(() =>
@@ -37,13 +38,6 @@ const loadSharedWorkspacePanel = (): LazyExoticComponent<typeof SharedWorkspaceP
   );
 
 const SharedWorkspacePanel = loadSharedWorkspacePanel();
-
-const OVERLAY_SELECTOR =
-  '[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
-
-const isFocusInOverlay = (): boolean =>
-  document.activeElement instanceof HTMLElement &&
-  !!document.activeElement.closest(OVERLAY_SELECTOR);
 
 const ThreadArtifactsPane = ({
   paneKey,

@@ -294,6 +294,10 @@ const ChatView = (): ReactElement => {
     !isStandaloneWindow() &&
     !shouldStackThreadFromParent &&
     !searchParams.get('ticketId');
+  const mainPaneShowsThread =
+    !!conversationId &&
+    ((isThreadProfileActive && isFocusThread && !!channelId) || shouldStackThreadFromParent);
+  const mainPaneLinkSource = mainPaneShowsThread ? conversationId : `channel:${channelId ?? ''}`;
   const linkTakesThread =
     !!conversationId &&
     !isThreadProfileActive &&
@@ -301,9 +305,10 @@ const ChatView = (): ReactElement => {
     (isFocusThread || canFocusThread);
   useEffect(() => {
     if (!channelId) return undefined;
-    return registerArtifactLinkOpener(url => {
+    return registerArtifactLinkOpener((url, source) => {
       if (conversationId) {
         if (!linkTakesThread) return false;
+        if (source !== null && source !== conversationId) return false;
         if (!isFocusThread) {
           const params = new URLSearchParams(location.search);
           params.set('focusThread', '1');
@@ -680,7 +685,7 @@ const ChatView = (): ReactElement => {
                 }
                 minSize={minConversationPannelSize}
               >
-                <div className='h-full'>
+                <div className='h-full' data-link-source={mainPaneLinkSource}>
                   {isThreadProfileActive && isFocusThread && channelId && conversationId ? (
                     <ThreadMessages channelId={channelId} conversationId={conversationId} />
                   ) : shouldStackThreadFromParent && conversationId ? (

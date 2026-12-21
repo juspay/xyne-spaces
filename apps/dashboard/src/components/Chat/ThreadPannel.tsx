@@ -1133,10 +1133,13 @@ export const ThreadMessages = ({
 
   const showArtifactsButton =
     canToggleThreadLayout &&
-    (threadArtifactsPane.artifactCount > 0 || threadArtifactsPane.loadFailed);
-  const artifactsCountLabel = threadArtifactsPane.loadFailed
-    ? ''
-    : ` (${threadArtifactsPane.artifactCount})`;
+    (threadArtifactsPane.artifactCount > 0 ||
+      threadArtifactsPane.hasLinks ||
+      threadArtifactsPane.loadFailed);
+  const artifactsCountLabel =
+    threadArtifactsPane.loadFailed || threadArtifactsPane.artifactCount === 0
+      ? ''
+      : ` (${threadArtifactsPane.artifactCount})`;
   const artifactsPaneShown = isFocusedThread && threadArtifactsPane.isOpen;
 
   const handleArtifactsClick = (): void => {
@@ -1687,6 +1690,7 @@ export const ThreadMessages = ({
         ref={dragAndDropAreaRef}
         data-testid={previewCardMode ? 'thread-preview-card' : 'thread-panel'}
         data-titled-thread={headerShowsTitle || undefined}
+        data-link-source={derivedConversationId || undefined}
       >
         {/* Drag and Drop Overlay */}
         <DragAndDropOverlay isVisible={isDragging} />

@@ -34,6 +34,7 @@ import {
   openTargetId,
   withAppItems,
 } from './SharedWorkspacePanel.utils';
+import { isFocusInOverlay } from '../../utils/artifactOpenMode';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
@@ -228,7 +229,9 @@ function SharedWorkspacePanelInner({
   useEffect(() => {
     if (!maximized) return undefined;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !coverage.isCovered()) setMaximized(false);
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (coverage.isCovered() || isFocusInOverlay()) return;
+      setMaximized(false);
     };
     window.addEventListener('keydown', onKey);
     return (): void => window.removeEventListener('keydown', onKey);
