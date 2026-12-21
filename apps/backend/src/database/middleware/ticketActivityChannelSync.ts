@@ -1,8 +1,10 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
+import { findTicketChannelIdsForActivitySync } from '@/bypassAcl/prismaHookServices';
 
 /**
- * Prisma middleware that denormalizes ticket.channelId onto every
+ * Prisma query extension that denormalizes ticket.channelId onto every
  * TicketActivity row at write time. Desk metrics query ticket_activities
  * alone (scoped by channelId + timestamp), so rows written without a
  * channelId would be invisible to those metrics.
@@ -12,21 +14,23 @@ import { logger } from '@/utils/logger';
  * Prisma-direct writers (workers, importers, side-effect handlers, services)
  * without each having to look the channel up.
  *
- * The ticket lookup runs on the root client, so an activity created in the
- * same transaction as its ticket won't resolve — those callers must pass
- * channelId themselves (the ticket-creation path does).
+ * The ticket lookup goes through `getDb()`, the ACL-scoped client, with
+ * the caller's workspace scope (bypassAcl/prismaHookServices.ts), and outside
+ * the caller's transaction: an activity created in the same transaction as its
+ * ticket won't resolve, so
+ * those callers must pass channelId themselves (the ticket-creation path does).
  */
-export function setupTicketActivityChannelSync(prisma: PrismaClient): void {
-  prisma.$use(async (params, next) => {
-    if (params.model !== 'TicketActivity') {
-      return next(params);
-    }
+export const ticketActivityChannelSyncExtension = (getDb: () => Db) => Prisma.defineExtension({
+  name: 'ticket-activity-channel-sync',
+  query: { ticketActivity: { async $allOperations({ model, operation, args, query }) {
+    const params = { model, action: operation, args: args as Record<string, any> | undefined };
+    const next = () => query(args);
 
     try {
       if (params.action === 'create') {
         const data = params.args?.data as Record<string, unknown> | undefined;
         if (data && data.channelId === undefined && typeof data.ticketId === 'string') {
-          const channelId = await lookupChannelId(prisma, [data.ticketId]);
+          const channelId = await findTicketChannelIdsForActivitySync(getDb(), [data.ticketId]);
           data.channelId = channelId.get(data.ticketId) ?? null;
         }
       } else if (params.action === 'createMany') {
@@ -36,8 +40,8 @@ export function setupTicketActivityChannelSync(prisma: PrismaClient): void {
             r => r.channelId === undefined && typeof r.ticketId === 'string',
           );
           if (missing.length > 0) {
-            const channelIds = await lookupChannelId(
-              prisma,
+            const channelIds = await findTicketChannelIdsForActivitySync(
+              getDb(),
               [...new Set(missing.map(r => r.ticketId as string))],
             );
             for (const row of missing) {
@@ -52,17 +56,7 @@ export function setupTicketActivityChannelSync(prisma: PrismaClient): void {
       logger.error('[TicketActivityChannelSync] channelId lookup failed', { error: err });
     }
 
-    return next(params);
-  });
-}
-
-async function lookupChannelId(
-  prisma: PrismaClient,
-  ticketIds: string[],
-): Promise<Map<string, string | null>> {
-  const tickets = await prisma.ticket.findMany({
-    where: { id: { in: ticketIds } },
-    select: { id: true, channelId: true },
-  });
-  return new Map(tickets.map(t => [t.id, t.channelId]));
-}
+    // `args` is passed on as it is: the channelId set above was written into its data.
+    return next();
+  } } },
+});

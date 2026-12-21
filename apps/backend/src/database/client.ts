@@ -2,19 +2,19 @@ import { PrismaClient } from '@prisma/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { retryForever } from '@/utils/retry';
-import { installPrismaRetryMiddleware } from './retryMiddleware';
-import { setupUserSessionLogging } from './middleware/userSessionLogging';
+import { withPrismaRetry } from './retryMiddleware';
+import { userSessionLoggingExtension } from './middleware/userSessionLogging';
 import { encryptionExtension } from '@/database/prisma-encryption-extension';
-import { auditExtension } from '@/database/audit-extension';
+import { createAuditExtension } from '@/database/audit-extension';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import { setupMessageMetadataSync } from './middleware/messageMetadataSync';
+import { messageMetadataSyncExtension } from './middleware/messageMetadataSync';
 import { withAclExtension } from './tenant/acl-extension';
 import { withWorkspaceStamp } from './tenant/stamp';
 import { withQueryMetrics } from './tenant/queryMetrics';
-import { setupTicketActivityChannelSync } from './middleware/ticketActivityChannelSync';
-import { setupTicketCreatedActivity } from './middleware/ticketCreatedActivity';
-import { setupUserVespaSync } from './middleware/userVespaSync';
-import { setupEnumTextValidation } from './middleware/enumTextValidation';
+import { ticketActivityChannelSyncExtension } from './middleware/ticketActivityChannelSync';
+import { ticketCreatedActivityExtension } from './middleware/ticketCreatedActivity';
+import { userVespaSyncExtension } from './middleware/userVespaSync';
+import { enumTextValidationExtension } from './middleware/enumTextValidation';
 import { pingDatabase } from '@/bypassAcl/healthServices';
 import type { Db } from './db';
 import { installUnreadableWrites, unreadableReads } from './unreadableLayer';
@@ -43,8 +43,8 @@ export class DatabaseClient {
 
       // Sealed columns: written as the text a box holds, read as UnreadableString (unreadableLayer.ts).
       installUnreadableWrites(DatabaseClient.readReplicaInstance);
-      installPrismaRetryMiddleware(DatabaseClient.readReplicaInstance, 'prisma.replica');
-      const replicaWithReads = DatabaseClient.readReplicaInstance.$extends(unreadableReads) as unknown as PrismaClient;
+      const replicaWithRetry = withPrismaRetry(DatabaseClient.readReplicaInstance, 'prisma.replica');
+      const replicaWithReads = replicaWithRetry.$extends(unreadableReads) as unknown as PrismaClient;
 
       // ACL-scope reads and authorize writes per the current tenant context.
       // Stamp workspaceId onto INSERT + nested creates from tenant context.
@@ -70,23 +70,11 @@ export class DatabaseClient {
         },
       });
 
-      // Sealed columns: first, so every middleware and extension after it sees the text a box
-      // holds (unreadableLayer.ts).
+      // Sealed columns: first, so every hook and extension after it sees the text a box holds
+      // (unreadableLayer.ts). The client's only `$use` middleware, on purpose: Prisma deep-copies
+      // the args before each query extension, and the copy of a box is `{}`, so this one step
+      // cannot be a query extension. Middleware runs before every extension below.
       installUnreadableWrites(DatabaseClient.instance);
-
-      // TEMPORARY: UserSession change logging for debugging - remove after issue resolved
-      if (config.logging.logUserSessionChanges) {
-        setupUserSessionLogging(DatabaseClient.instance, true);
-      }
-
-      setupEnumTextValidation(DatabaseClient.instance);
-      setupMessageMetadataSync(DatabaseClient.instance);
-      setupTicketActivityChannelSync(DatabaseClient.instance);
-      setupTicketCreatedActivity(DatabaseClient.instance);
-      setupUserVespaSync(DatabaseClient.instance);
-
-      // Registered last on purpose — see installPrismaRetryMiddleware.
-      installPrismaRetryMiddleware(DatabaseClient.instance);
 
       (DatabaseClient.instance as any).$on('error', (e: any) => {
         logger.error('Database error:', e);
@@ -100,13 +88,33 @@ export class DatabaseClient {
         logger.warn('Database warning:', e.message);
       });
 
+      // The query hooks, as extensions. Extensions run in the order they are added, so this is the
+      // order they run in, the order they ran in as `$use` middleware before this: all of them
+      // before the unreadable/encryption/audit/ACL/stamp layers added below, which also puts them on
+      // the ACL layer's interactive-transaction clients. Retry is last, so a retried query re-runs
+      // everything after it. Every query a hook makes itself goes through the ACL-scoped client
+      // (`scopedDb`, resolved when a query runs: it is built at the end of this block), never the
+      // client being extended: the hooks run before the ACL extension, so that would be unscoped.
+      const scopedDb = (): Db => DatabaseClient.getInstance();
+      let hooked: PrismaClient = DatabaseClient.instance;
+      // TEMPORARY: UserSession change logging for debugging - remove after issue resolved
+      if (config.logging.logUserSessionChanges) {
+        hooked = hooked.$extends(userSessionLoggingExtension(scopedDb)) as unknown as PrismaClient;
+      }
+      hooked = hooked.$extends(enumTextValidationExtension) as unknown as PrismaClient;
+      hooked = hooked.$extends(messageMetadataSyncExtension(scopedDb)) as unknown as PrismaClient;
+      hooked = hooked.$extends(ticketActivityChannelSyncExtension(scopedDb)) as unknown as PrismaClient;
+      hooked = hooked.$extends(ticketCreatedActivityExtension(scopedDb)) as unknown as PrismaClient;
+      hooked = hooked.$extends(userVespaSyncExtension) as unknown as PrismaClient;
+      DatabaseClient.instance = withPrismaRetry(hooked);
+
       // Sealed columns read as UnreadableString. Before the encryption extension, so every client
       // made from here (the ACL layer's transaction clients too) has it; Prisma applies it after
       // the encryption extension has decrypted.
       DatabaseClient.instance = DatabaseClient.instance.$extends(unreadableReads) as unknown as PrismaClient;
       // Apply zero field encryption extension (public build: pass-through)
       DatabaseClient.instance = DatabaseClient.instance.$extends(encryptionExtension) as unknown as PrismaClient;
-      DatabaseClient.instance = DatabaseClient.instance.$extends(auditExtension) as unknown as PrismaClient;
+      DatabaseClient.instance = DatabaseClient.instance.$extends(createAuditExtension(scopedDb)) as unknown as PrismaClient;
       DatabaseClient.wrappedInstance = withWorkspaceStamp(withAclExtension(withQueryMetrics(DatabaseClient.instance)));
     }
 
