@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { searchAnswerSchema } from '../hits.js';
 
@@ -117,16 +118,18 @@ const brainDocId = z.string().trim().min(1).max(200);
 /** A KB file's Vespa docId (its collection item's fileId), or a collection's id. */
 const kbId = z.string().trim().min(1).max(200);
 /**
- * One chunk of a KB file: its index in the file and its text as Vespa holds it (workspace-key
- * ciphertext behind the encryption gateway, re-encrypted for Claw). `pages` and `labels` come from
- * the file's chunk map, which the gateway hashes, so behind it they are absent.
+ * One chunk of a KB file: its index in the file and its text, which the backend carries but does
+ * not read: workspace-key ciphertext behind the encryption gateway, re-encrypted for Claw. `pages`
+ * and `labels` come from the file's chunk map, which the gateway hashes, so behind it they are absent.
  */
 const kbChunk = z.object({
   index: z.number().int(),
-  text: z.string(),
+  text: unreadableString(),
   pages: z.array(z.number().int()).optional(),
   labels: z.array(z.string()).optional(),
 });
+/** A kb-search hit's chunk: `index` is missing when its place in the file could not be told. */
+const kbSearchChunk = kbChunk.pick({ text: true }).extend({ index: z.number().int().optional() });
 
 // ── cmd+K search for the Claw MCP (/vespaSearch/claw) ──
 
@@ -358,8 +361,7 @@ export const claw = route('/claw', {
    * backend adds the caller's workspace and access to every query, as for the areas, and answers the
    * chunk text as Vespa holds it, re-encrypted for Claw; it reads none of it.
    *
-   * KB files matching `query` (kb-search), each with its best term-matched chunks (at most 3), best
-   * first. A chunk's `index` is missing when its place in the file could not be told.
+   * KB files matching `query` (kb-search), each with its best term-matched chunks (at most 3), best first.
    */
   kbSearch: {
     method: 'POST',
@@ -390,7 +392,7 @@ export const claw = route('/claw', {
           /** The file's root collection. */
           collectionId: z.string().optional(),
           relevance: z.number(),
-          chunks: z.array(z.object({ index: z.number().int().optional(), text: z.string() })),
+          chunks: z.array(kbSearchChunk),
         }),
       ),
     }),
