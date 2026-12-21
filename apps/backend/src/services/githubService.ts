@@ -1,6 +1,5 @@
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { resolveSecret } from '@/config/secretResolver';
 
 export interface GitHubComment {
   id: number;
@@ -304,7 +303,7 @@ export const createGitHubService = async (owner: string, repo: string): Promise<
   return new GitHubService({
     owner,
     repo,
-    token: await resolveSecret('github-token', config.github?.token),
+    token: config.github?.token,
     apiUrl: config.github?.apiUrl,
   });
 };

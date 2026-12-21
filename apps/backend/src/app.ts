@@ -7,8 +7,6 @@ import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
 import { syncBotUsersInEveryWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { CommonDatabaseClient } from '@/database/commonClient';
-// Disabled (Secrets vault) — re-enable together with the route mount below.
-// import secretsVaultRoutes from '@/routes/secretsVault';
 // Disabled (LLM)
 import { configSyncService } from '@/services/configSyncService';
 import { websocketService } from '@/services/websocketService';

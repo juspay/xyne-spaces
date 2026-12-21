@@ -539,7 +539,6 @@ const envSchema = Joi.object({
   REQUEST_RULES_CACHE_TTL_MS: Joi.number().integer().min(1000).default(5 * 60 * 1000),
   ENC_ORG_PROVISION: Joi.boolean().default(false),
   ENC_WORKSPACE_PROVISION: Joi.boolean().default(false),
-  SECRETS_VAULT_CACHE_TTL_MS: Joi.number().integer().min(0).default(5 * 60 * 1000),
   JIRA_MIGRATION_USER_MAP_CSV_LOCATION: Joi.string()
     .allow('')
     .default(''),
@@ -1532,9 +1531,6 @@ export const config = {
   },
   encryptionKey: envVars.ENCRYPTION_KEY as string,
   formFieldTextHashKey: envVars.FORM_FIELD_TEXT_HASH_KEY as string,
-  secretsVault: {
-    cacheTtlMs: envVars.SECRETS_VAULT_CACHE_TTL_MS as number,
-  },
   enableFileIndexing: envVars.ENABLE_FILE_INDEXING as boolean,
   enableDriveImportWorker: envVars.ENABLE_DRIVE_IMPORT_WORKER as boolean,
   driveImport: {
