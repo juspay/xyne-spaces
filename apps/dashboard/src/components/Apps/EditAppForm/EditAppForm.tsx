@@ -9,7 +9,7 @@ import Textarea from '../../ui/Textarea/Textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
-import type { InstalledAppSummary } from '../../../services/Apps/appsService';
+import type { InstalledApps } from '@xyne/shared';
 import {
   Upload,
   Copy,
@@ -45,7 +45,7 @@ import {
   type AppPermission,
 } from '../../../services/Apps/appsService';
 import { APPS_PUBLIC_BASE_URL } from '../../../config';
-import { AppIncomingWebhookAction, CommandAccessibility, CommandType, isHttpsWebhookUrl } from '@xyne/shared';
+import { AppIncomingWebhookAction, CommandAccessibility, CommandType } from '@xyne/shared';
 
 // ─── Inline command row ───────────────────────────────────────────────────────
 
@@ -795,7 +795,7 @@ export interface EditAppFormProps {
   appDescription: string | null;
   // App-level (template) webhook URL — editable by the creator regardless of install state.
   appWebhookUrl?: string | null;
-  appInstallations?: readonly InstalledAppSummary[] | undefined;
+  appInstallations?: readonly InstalledApps[] | undefined;
   // 'template' = Org/Marketplace edit (creator; edits the app). 'install' = Installed edit
   // (admin; edits this workspace's install — webhook + permissions, commands read-only).
   editMode?: 'template' | 'install';
@@ -1429,15 +1429,13 @@ export const EditAppForm = ({
                   control={control}
                   rules={{
                     validate: value => {
-                      const trimmed = (value ?? '').trim();
-                      if (trimmed === '') return true;
+                      if (!value || value.trim() === '') return true;
                       try {
-                        new URL(trimmed);
+                        new URL(value);
+                        return true;
                       } catch {
                         return 'Please enter a valid URL';
                       }
-                      // Same rule as the server and the database: https only, no spaces.
-                      return isHttpsWebhookUrl(trimmed) || 'Webhook URL must start with https://';
                     },
                   }}
                   render={({ field }) => (

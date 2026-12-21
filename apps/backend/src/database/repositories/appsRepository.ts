@@ -100,7 +100,7 @@ export class AppsRepository extends BaseRepository<
     });
   }
 
-  async findMany(options?: { where?: Prisma.AppsWhereInput; skip?: number; take?: number; orderBy?: Prisma.AppsOrderByWithRelationInput | Prisma.AppsOrderByWithRelationInput[] }) {
+  async findMany(options?: { where?: Prisma.AppsWhereInput; skip?: number; take?: number; orderBy?: Prisma.AppsOrderByWithRelationInput }) {
     return this.db.apps.findMany(options || {});
   }
 

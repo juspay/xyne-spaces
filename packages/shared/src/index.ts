@@ -27,7 +27,6 @@ export * from './types/userActivity';
 export * from './types/call';
 export * from './types/callChat';
 export * from './utils/etaCalculation';
-export * from './utils/webhookUrl';
 export * from './utils/formFieldBranching';
 export * from './utils/formFieldOptions';
 export * from './utils/formEntityValueColumns';

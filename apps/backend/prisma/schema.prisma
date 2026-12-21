@@ -4784,7 +4784,7 @@ model Apps {
   @@index([orgId])
   @@index([scope])
   @@map("apps")
-  @@schema("non_zero")
+  @@schema("public")
 }
 
 model InstalledApps {
@@ -4810,7 +4810,7 @@ model InstalledApps {
   @@index([appId])
   @@index([userId])
   @@map("installed_apps")
-  @@schema("non_zero")
+  @@schema("public")
 }
 
 model InstalledAppCommand {

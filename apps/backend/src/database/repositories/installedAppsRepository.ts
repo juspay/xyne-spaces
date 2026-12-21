@@ -18,7 +18,7 @@ export class InstalledAppsRepository extends BaseRepository<
     return this.db.installedApps.findUnique({ where: { id } });
   }
 
-  async findMany(options?: { where?: Prisma.InstalledAppsWhereInput; skip?: number; take?: number; orderBy?: Prisma.InstalledAppsOrderByWithRelationInput | Prisma.InstalledAppsOrderByWithRelationInput[] }) {
+  async findMany(options?: { where?: Prisma.InstalledAppsWhereInput; skip?: number; take?: number; orderBy?: Prisma.InstalledAppsOrderByWithRelationInput }) {
     return this.db.installedApps.findMany(options || {});
   }
 

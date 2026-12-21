@@ -77,6 +77,10 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'admin.grantAccess': { kind: 'mutator', name: 'resourceAccess.grant' },
   'admin.updateAccess': { kind: 'mutator', name: 'resourceAccess.update' },
   'admin.revokeAccess': { kind: 'mutator', name: 'resourceAccess.revoke' },
+  'admin.listInstalledApps': { kind: 'query', name: 'getWorkspaceInstalledApps' },
+  'admin.listOrgApps': { kind: 'query', name: 'getOrgApps' },
+  'admin.listMarketplaceApps': { kind: 'query', name: 'getMarketplaceApps' },
+  'admin.updateApp': { kind: 'mutator', name: 'apps.update' },
 
   // ----- automations -----
   'automations.list': { kind: 'query', name: 'automationsList' },

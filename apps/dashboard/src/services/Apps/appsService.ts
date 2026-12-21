@@ -16,44 +16,6 @@ export interface App {
   updatedAt: number;
 }
 
-/** An app as the listings return it (never its signing secret). Times are epoch ms. */
-export interface AppListItem {
-  id: string;
-  name: string;
-  description: string | null;
-  createdBy: string;
-  workspaceId: string;
-  orgId: string;
-  scope: string;
-  version: number;
-  webhookUrl: string | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-/** What the apps table needs of one install; a search hit carries only part of it. */
-export interface InstalledAppSummary {
-  id: string;
-  appId: string;
-  userId: string;
-  webhookUrl?: string | null | undefined;
-  version?: number | null | undefined;
-  createdAt: number;
-  updatedAt: number;
-}
-
-/** One of the caller's workspace installs, with its app. */
-export interface InstalledAppListItem extends InstalledAppSummary {
-  workspaceId: string;
-  app: AppListItem | null;
-}
-
-/** A page starts after this (createdAt, id): the last row of the previous page. */
-export interface AppsPageCursor {
-  createdAt: number;
-  id: string;
-}
-
 export interface InstallAppResponse {
   jwtToken: string;
 }
@@ -305,48 +267,6 @@ export class AppsService {
       total: number;
     }>('/vespaSearch', { params: { q: query, apps: 'xyneapp', view, limit, offset } });
     return { results: response.data?.results ?? [], total: response.data?.total ?? 0 };
-  }
-
-  private pageParams(limit: number, cursor: AppsPageCursor | null): Record<string, string | number> {
-    return {
-      limit,
-      ...(cursor && { cursorCreatedAt: cursor.createdAt, cursorId: cursor.id }),
-    };
-  }
-
-  /** ORG-scoped apps of the caller's own org, newest first. */
-  async listOrgApps(limit: number, cursor: AppsPageCursor | null): Promise<AppListItem[]> {
-    const response = await apiInstance.get<{ apps: AppListItem[] }>('/app-management/list/org', {
-      params: this.pageParams(limit, cursor),
-    });
-    return response.data.apps;
-  }
-
-  /** GLOBAL (marketplace) apps, newest first. */
-  async listMarketplaceApps(limit: number, cursor: AppsPageCursor | null): Promise<AppListItem[]> {
-    const response = await apiInstance.get<{ apps: AppListItem[] }>(
-      '/app-management/list/marketplace',
-      { params: this.pageParams(limit, cursor) },
-    );
-    return response.data.apps;
-  }
-
-  /** The installs in the caller's workspace, newest first, each with its app. */
-  async listInstalledApps(
-    limit: number,
-    cursor: AppsPageCursor | null,
-  ): Promise<InstalledAppListItem[]> {
-    const response = await apiInstance.get<{ installedApps: InstalledAppListItem[] }>(
-      '/app-management/list/installed',
-      { params: this.pageParams(limit, cursor) },
-    );
-    return response.data.installedApps;
-  }
-
-  /** Edit the app template (its creator only); bumps the version so installs see an Update prompt. */
-  async editApp(appId: string, data: UpdateAppRequest): Promise<AppListItem> {
-    const response = await apiInstance.post<AppListItem>(`/app-management/update/${appId}`, data);
-    return response.data;
   }
 
   async installApp(appId: string): Promise<InstallAppResponse> {

@@ -1,5 +1,5 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
-import { AccessType, AppPermissionStatus, isHttpsWebhookUrl } from '@xyne/shared';
+import { AccessType, AppPermissionStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { CommandType } from '@/database/repositories/appCommandRepository';
@@ -49,9 +49,6 @@ export const updateInstalledApp = controller(api.appManagement.installed.update,
     const { webhookUrl } = input.body;
     if (webhookUrl !== undefined && webhookUrl !== '' && !isValidUrl(webhookUrl)) {
       throw new ContractError(400, { error: 'Invalid webhook URL format', code: 'INVALID_WEBHOOK_URL' });
-    }
-    if (webhookUrl && !isHttpsWebhookUrl(webhookUrl.trim())) {
-      throw new ContractError(400, { error: 'Webhook URL must start with https://', code: 'INVALID_WEBHOOK_URL' });
     }
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
     if (!install) {

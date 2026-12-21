@@ -91,7 +91,7 @@ const WORKSPACE_SCOPED_TABLES: ReadonlySet<string> = new Set(
 // Tables whose own ACL owns cross-workspace/global visibility (e.g. GLOBAL apps) — skip the backstop.
 // 'connect_group' has no workspaceId column (tenancy is host/invited workspace ids), so the
 // scalar workspaceId backstop must not be appended to it.
-const WORKSPACE_SCOPE_OPT_OUT: ReadonlySet<string> = new Set(['connect_group']);
+const WORKSPACE_SCOPE_OPT_OUT: ReadonlySet<string> = new Set(['apps', 'connect_group']);
 
 function applyQueryACL<TQuery>(
   query: TQuery,

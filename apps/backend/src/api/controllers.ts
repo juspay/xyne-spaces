@@ -10,7 +10,7 @@ export { generateTicketTitle, rewriteEmail } from '@/api/ai/ai.controller';
 export { logActivity } from '@/api/activity/activity.controller';
 export { clawMyActivity } from '@/api/activity/claw/claw.controller';
 export { activeChannels, activeUsers, currentActiveUsers, filesShared, messagesExchanged, messagesToday, numberOfCalls, numberOfCanvases, numberOfTickets, totalCallsDuration, usersOnboarded } from '@/api/analytics/analytics.controller';
-export { appSigningSecret, botChannels, configureAppWebhook, createApp, dispatchChatAction, installAppHandler, listInstalledApps, listMarketplaceApps, listOrgApps, orgNames, projectBoards, promoteApp, regenerateAppJwt, updateApp, uploadBotPicture } from '@/api/app-management/app-management.controller';
+export { appSigningSecret, botChannels, configureAppWebhook, createApp, dispatchChatAction, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt, uploadBotPicture } from '@/api/app-management/app-management.controller';
 export { cancelAppCall, getCall, getCallSummary, getCallTranscript, getSummaryTemplate, listSummaryTemplates, scheduleAppCall, updateAppCall } from '@/api/apps/calls/calls.controller';
 export { channelInfo, createChannel as appsCreateChannel, deskChannelConfig, listChannels, openDm, updateChannel } from '@/api/apps/channel/channel.controller';
 export { dispatchChannelCommand, listChannelCommands } from '@/api/app-management/channel/commands.controller';

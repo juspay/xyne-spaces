@@ -206,6 +206,16 @@ export const mutatorContracts = {
     }),
   }),
 
+  'apps.update': defineRequestContract({
+    schema: z.object({
+      appId: z.string(),
+      name: z.string().optional(),
+      description: z.string().optional(),
+      webhookUrl: z.string().optional(),
+      timestamp: z.number(),
+    }),
+  }),
+
   'assignmentConfig.batchUpdate': defineRequestContract({
     schema: z.object({
       userGroupId: z.string(),

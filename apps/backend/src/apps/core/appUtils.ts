@@ -1,6 +1,6 @@
 import { isInstallWebhookHostAllowed } from './appUrlResolver';
 import { repositories } from '@/database/repositories';
-import { AuthProvider, isHttpsWebhookUrl, UserType } from '@xyne/shared';
+import { AuthProvider, UserType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { encrypt, decrypt } from '@/services/encryptionService';
 import crypto from 'crypto';
@@ -28,20 +28,6 @@ async function syncInstalledCommands(installedAppId: string, appId: string, work
   // One transaction so the install never ends up with a half-synced command snapshot if the
   // process dies mid-loop (partial create/update/delete).
   await syncInstalledCommandsTx(appId, installedAppId, workspaceId);
-}
-
-/**
- * The webhook URL an install is about to be written with. A URL saved before the https-only rule
- * (the database now enforces it on every write) would fail that check, so refuse it here with a
- * message that says whose URL it is and how to fix it, instead of a database error.
- */
-function assertInstallWebhookIsHttps(url: string | null | undefined, appId: string, source: 'install' | 'app'): void {
-  if (url == null || url === '' || isHttpsWebhookUrl(url)) return;
-  throw new Error(
-    source === 'install'
-      ? `Invalid webhook URL: this install's webhook (${url}) does not use https. Edit the webhook URL of the installed app to an https URL, then update again.`
-      : `Invalid webhook URL: the app's webhook (${url}) does not use https. The app creator must change it to an https URL before the app can be installed or updated (app ${appId}).`,
-  );
 }
 
 /**
@@ -75,23 +61,17 @@ export async function installApp(appId: string, workspaceId: string) {
       where: { appId, user: { workspaceId } },
     });
     if (existingInstallation) {
-      // The install's own URL wins; the app's is the fallback. Check the one that will be written.
-      const updatedWebhookUrl = existingInstallation.webhookUrl ?? app.webhookUrl ?? null;
-      assertInstallWebhookIsHttps(updatedWebhookUrl, appId, existingInstallation.webhookUrl != null ? 'install' : 'app');
       const jwtToken = jwt.sign({ appId, userId: existingInstallation.userId }, signingSecret, { noTimestamp: true });
       await repositories.appPermissions.syncFromAppApproved(appId, existingInstallation.id);
       await syncInstalledCommands(existingInstallation.id, appId, workspaceId);
       await repositories.installedApps.update(existingInstallation.id, {
         version: app.version,
-        webhookUrl: updatedWebhookUrl,
+        webhookUrl: existingInstallation.webhookUrl ?? app.webhookUrl ?? null,
         updatedAt: new Date(),
       });
       logger.info(`[INSTALL-APP] App ${appId} updated in workspace ${workspaceId}`);
       return { jwtToken };
     }
-
-    // Nothing has been written yet: refuse an app whose own webhook is not https before the bot user exists.
-    assertInstallWebhookIsHttps(app.webhookUrl, appId, 'app');
 
     // 2. New install — dedicated per-workspace app user. Email is suffixed with the workspace id
     // because OrgMember.email is globally unique, so the same app installs across workspaces/orgs.
@@ -163,9 +143,6 @@ export async function configureWebhook(appId: string, webhookUrl: string, worksp
   try {
     if (!isValidUrl(webhookUrl)) {
       throw new Error('Invalid webhook URL format');
-    }
-    if (!isHttpsWebhookUrl(webhookUrl)) {
-      throw new Error('Invalid webhook URL: it must start with https://');
     }
 
     const installedApp = await repositories.installedApps.findFirst({

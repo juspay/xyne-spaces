@@ -4,11 +4,15 @@ import { Button } from '../../components/ui/Button/Button';
 import { AppsTable } from '../../components/Apps/AppsTable/AppsTable';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
 import CreateAppForm from '../../components/Apps/CreateAppForm/CreateAppForm';
+import { queries } from '../../zero/queries';
+import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useAuth } from '../../hooks/useAuth';
+import { useZero } from '../../hooks/useZero';
 import { useVespaAppSearch } from '../../hooks/useVespaAppSearch';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { appsService } from '../../services/Apps/appsService';
+import { mutators } from '../../zero/mutators';
 import { toast } from 'sonner';
 import {
   Plus,
@@ -26,7 +30,6 @@ import { ResizableGroup, Panel, Separator } from '../../components/ui/Resizable/
 import CanvasScreen from '../../components/Canvas/CanvasScreen';
 
 const ITEMS_PER_PAGE = 15;
-const APPS_LIST_KEY = 'apps-list';
 
 // Guide canvas opened by the info button next to the view tabs. The panel renders it with
 // `CanvasScreen` — the same component the /chat/canvas route mounts — so it reads as part of
@@ -55,7 +58,7 @@ const isAppsView = (v: string | null): v is AppsView =>
 const AppsScreen = (): ReactElement => {
   const permissions = usePermissions();
   const { user } = useAuth();
-  const queryClient = useQueryClient();
+  const zero = useZero();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentPage = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10));
   const view: AppsView = isAppsView(searchParams.get('view'))
@@ -90,31 +93,35 @@ const AppsScreen = (): ReactElement => {
     }
   }, [currentPage, cursorKey]);
 
-  // Only the active tab fetches. The listings are REST (apps and installs are not synced to
-  // clients); every write below invalidates them so the table refreshes.
-  const { data: installedRows } = useQuery({
-    queryKey: [APPS_LIST_KEY, 'installed', startCursor],
-    queryFn: () => appsService.listInstalledApps(ITEMS_PER_PAGE, startCursor),
-    enabled: view === 'installed',
-  });
-  const { data: orgAppRows } = useQuery({
-    queryKey: [APPS_LIST_KEY, 'org', startCursor],
-    queryFn: () => appsService.listOrgApps(ITEMS_PER_PAGE, startCursor),
-    enabled: view === 'org',
-  });
-  const { data: marketplaceRows } = useQuery({
-    queryKey: [APPS_LIST_KEY, 'marketplace', startCursor],
-    queryFn: () => appsService.listMarketplaceApps(ITEMS_PER_PAGE, startCursor),
-    enabled: view === 'marketplace',
-  });
+  // Resolve the caller's org for the Org view. orgId arrives async, so the Org query is
+  // gated on `!!orgId` below to avoid ever running with an empty orgId.
+  const [workspace] = useCachedQuery(
+    queries.getWorkspaceById({ workspaceId: user?.workspaceId ?? '' }),
+  );
+  const orgId = workspace?.orgId ?? '';
+
+  // Only the active tab's query subscribes — `enabled` short-circuits the other two so we
+  // don't hold three live Zero subscriptions at once. Switching tabs (re)subscribes the
+  // newly-active query, giving it a fresh hydration each time it's opened.
+  const [installedRows] = useCachedQuery(
+    queries.getWorkspaceInstalledApps({ limit: ITEMS_PER_PAGE, start: startCursor }),
+    { enabled: view === 'installed' },
+  );
+  const [orgAppRows] = useCachedQuery(
+    queries.getOrgApps({ limit: ITEMS_PER_PAGE, start: startCursor, orgId }),
+    { enabled: view === 'org' && !!orgId },
+  );
+  const [marketplaceRows] = useCachedQuery(
+    queries.getMarketplaceApps({ limit: ITEMS_PER_PAGE, start: startCursor }),
+    { enabled: view === 'marketplace' },
+  );
 
   // Org/Marketplace views need to know what's installed in MY workspace (for Installed status
   // and the version-gated Update button). Fetch my installs unpaginated, only on those views.
-  const { data: myInstalls } = useQuery({
-    queryKey: [APPS_LIST_KEY, 'installed-all'],
-    queryFn: () => appsService.listInstalledApps(1000, null),
-    enabled: view === 'org' || view === 'marketplace',
-  });
+  const [myInstalls] = useCachedQuery(
+    queries.getWorkspaceInstalledApps({ limit: 1000, start: null }),
+    { enabled: view === 'org' || view === 'marketplace' },
+  );
   const installedVersionByAppId = useMemo(() => {
     const map: Record<string, number> = {};
     for (const row of myInstalls ?? []) {
@@ -122,9 +129,6 @@ const AppsScreen = (): ReactElement => {
     }
     return map;
   }, [myInstalls]);
-
-  const refreshAppLists = (): Promise<void> =>
-    queryClient.invalidateQueries({ queryKey: [APPS_LIST_KEY] });
 
   // Raw rows of the active view drive pagination (their createdAt/id are the cursor).
   const rawRows =
@@ -136,7 +140,7 @@ const AppsScreen = (): ReactElement => {
     if (view === 'installed') {
       return (installedRows ?? [])
         .filter(row => row.app)
-        .map(row => ({ ...row.app, installations: [row] }));
+        .map(row => ({ ...(row.app as Record<string, unknown>), installations: [row] }));
     }
     if (view === 'org') return orgAppRows ?? [];
     return marketplaceRows ?? [];
@@ -207,6 +211,7 @@ const AppsScreen = (): ReactElement => {
               appId: h.docId,
               userId: h.botUserId ?? '',
               webhookUrl: h.webhookUrl ?? undefined,
+              signingSecret: '',
               version: h.installedVersion ?? undefined,
               createdAt: 0,
               updatedAt: 0,
@@ -290,7 +295,6 @@ const AppsScreen = (): ReactElement => {
       // Refresh search results so the row flips to "Installed" (install state is
       // resolved server-side per page, so re-fetch the current search).
       reloadSearch();
-      void refreshAppLists();
     },
     onError: (error: Error) => toast.error('Failed to install app', { description: error.message }),
   });
@@ -298,10 +302,7 @@ const AppsScreen = (): ReactElement => {
   const [isPromoting, setIsPromoting] = useState(false);
   const promoteAppMutation = useMutation({
     mutationFn: async (appId: string) => appsService.promoteApp(appId),
-    onSuccess: () => {
-      toast.success('App promoted to the marketplace');
-      void refreshAppLists();
-    },
+    onSuccess: () => toast.success('App promoted to the marketplace'),
     onError: (error: Error) => toast.error('Failed to promote app', { description: error.message }),
   });
 
@@ -309,18 +310,22 @@ const AppsScreen = (): ReactElement => {
     appId: string,
     data: { name?: string; description?: string; webhookUrl?: string },
   ): Promise<void> => {
-    try {
-      await appsService.editApp(appId, {
-        ...(data.name !== undefined && { name: data.name }),
-        ...(data.description !== undefined && { description: data.description }),
-        ...(data.webhookUrl !== undefined && { webhookUrl: data.webhookUrl }),
+    const mutatorPayload = {
+      appId,
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.description !== undefined && { description: data.description }),
+      ...(data.webhookUrl !== undefined && { webhookUrl: data.webhookUrl }),
+      timestamp: Date.now(),
+    };
+    const result = zero.mutate(mutators.apps.update(mutatorPayload));
+    const res = await result.server;
+    if (res.type === 'error') {
+      toast.error('Failed to update app', {
+        description: res.error.message || 'Failed to update app',
+        duration: 5000,
       });
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'Failed to update app';
-      toast.error('Failed to update app', { description: message, duration: 5000 });
-      throw e;
+      throw new Error(res.error.message || 'Failed to update app');
     }
-    await refreshAppLists();
   };
 
   // Installed screen: edit the caller's install (webhook URL) via the workspace-scoped REST path.
@@ -330,7 +335,6 @@ const AppsScreen = (): ReactElement => {
   ): Promise<void> => {
     try {
       await appsService.updateInstalledApp(installedAppId, data);
-      await refreshAppLists();
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Failed to update installed app';
       toast.error('Failed to update installed app', { description: message, duration: 5000 });
@@ -428,10 +432,7 @@ const AppsScreen = (): ReactElement => {
                 className='max-w-lg max-h-[85vh]'
               >
                 <CreateAppForm
-                  onSuccess={() => {
-                    setIsCreateModalOpen(false);
-                    void refreshAppLists();
-                  }}
+                  onSuccess={() => setIsCreateModalOpen(false)}
                   onCancel={() => setIsCreateModalOpen(false)}
                 />
               </Dialog>
@@ -503,7 +504,6 @@ const AppsScreen = (): ReactElement => {
                     onReinstall={handleInstallApp}
                     onUpdateApp={handleUpdateApp}
                     onUpdateInstall={handleUpdateInstall}
-                    onEditClosed={() => void refreshAppLists()}
                     onGetJwtToken={getJwtToken}
                     onGetSigningSecret={getSigningSecret}
                     onUploadPicture={handleUploadPicture}
