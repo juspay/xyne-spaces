@@ -1,6 +1,5 @@
 import { ReactElement, useMemo, useState } from 'react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
-import { HandoffPopoverContent } from '../../ui/Popover/Popover';
+import * as PopoverPrimitive from '../../ui/Popover/PopoverParts';
 import {
   CheckTickSingle as Check,
   ChevronLeft,
@@ -209,12 +208,12 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
         </PopoverPrimitive.Trigger>
       </Tooltip>
       <PopoverPrimitive.Portal>
-        <HandoffPopoverContent
+        <PopoverPrimitive.Content
           side='bottom'
           align='end'
           sideOffset={6}
           onFocusOutside={e => e.preventDefault()}
-          className='z-60 w-[300px] overflow-hidden rounded-[12px] border border-border bg-background shadow-[0_16px_44px_rgba(20,22,26,0.18)] outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1'
+          className='w-[300px] overflow-hidden outline-hidden p-0'
         >
           {step === 'main' ? (
             <div>
@@ -500,7 +499,7 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
               Reset
             </Button>
           </div>
-        </HandoffPopoverContent>
+        </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>
   );

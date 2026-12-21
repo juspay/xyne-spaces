@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../ui/Popover/PopoverParts';
 import { Calendar as CalendarIcon } from 'lucide-react';
 import Dialog from '../../ui/Dialog';
 import { Button } from '../../ui/Button';
@@ -377,13 +377,7 @@ const DateField: React.FC<DateFieldProps> = ({
             side='bottom'
             avoidCollisions
             collisionPadding={16}
-            className={cn(
-              'z-50 rounded-lg border border-border bg-popover shadow-md',
-              'data-[state=open]:animate-in data-[state=closed]:animate-out',
-              'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-              'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-              'duration-150',
-            )}
+            className={cn('p-0', 'duration-150')}
           >
             <RangeCalendar
               value={value}

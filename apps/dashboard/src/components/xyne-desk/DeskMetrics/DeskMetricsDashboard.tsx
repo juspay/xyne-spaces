@@ -28,9 +28,15 @@ import {
   Layers,
   Tag,
 } from 'lucide-react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
+import * as PopoverPrimitive from '../../ui/Popover/PopoverParts';
 import { Popover } from '../../ui/Popover';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../ui/Select/SelectLegacy';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import {
   AICategorySubmenu,
@@ -2397,7 +2403,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                                 align='start'
                                 sideOffset={4}
                                 collisionPadding={12}
-                                className='z-70 outline-hidden'
+                                className='outline-hidden p-0'
                                 data-custom-field-submenu='true'
                                 onOpenAutoFocus={event => event.preventDefault()}
                               >
@@ -2446,7 +2452,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                                 align='start'
                                 sideOffset={4}
                                 collisionPadding={12}
-                                className='z-70 outline-hidden'
+                                className='outline-hidden p-0'
                                 data-custom-field-submenu='true'
                                 onOpenAutoFocus={event => event.preventDefault()}
                               >
@@ -2496,7 +2502,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                                 align='start'
                                 sideOffset={4}
                                 collisionPadding={12}
-                                className='z-70 outline-hidden'
+                                className='outline-hidden p-0'
                                 data-custom-field-submenu='true'
                                 onOpenAutoFocus={event => event.preventDefault()}
                               >
@@ -2589,7 +2595,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                                   align='start'
                                   sideOffset={4}
                                   collisionPadding={12}
-                                  className='z-70 outline-hidden'
+                                  className='outline-hidden p-0'
                                   data-custom-field-submenu='true'
                                   onOpenAutoFocus={event => event.preventDefault()}
                                 >
@@ -2643,7 +2649,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                                   align='start'
                                   sideOffset={4}
                                   collisionPadding={12}
-                                  className='z-70 outline-hidden'
+                                  className='outline-hidden p-0'
                                   data-custom-field-submenu='true'
                                   onOpenAutoFocus={event => event.preventDefault()}
                                 >
@@ -2694,7 +2700,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                                   align='start'
                                   sideOffset={4}
                                   collisionPadding={12}
-                                  className='z-70 outline-hidden'
+                                  className='outline-hidden p-0'
                                   data-custom-field-submenu='true'
                                   onOpenAutoFocus={event => event.preventDefault()}
                                 >
@@ -2768,7 +2774,7 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                                       align='start'
                                       sideOffset={4}
                                       collisionPadding={12}
-                                      className='z-70 outline-hidden'
+                                      className='outline-hidden p-0'
                                       data-custom-field-submenu='true'
                                       onOpenAutoFocus={event => event.preventDefault()}
                                     >

@@ -1,6 +1,6 @@
 import { ReactElement, useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../ui/Popover/PopoverParts';
 import {
   AlertCircle,
   ArrowLeft,
@@ -214,7 +214,7 @@ const NavigationAndSearch = (): ReactElement => {
                 setPendingMention(null);
                 setPendingCommand(false);
               }}
-              className='z-9999 bg-background border border-border rounded-2xl shadow-[0px_7px_15px_0px_#0000000D,0px_28px_28px_0px_#00000017,0px_62px_37px_0px_#0000000D] overflow-hidden max-h-[80vh]'
+              className='overflow-hidden max-h-[80vh] p-0'
               style={{
                 width: 'calc(var(--radix-popper-anchor-width) + 96px)',
                 minWidth: '560px',

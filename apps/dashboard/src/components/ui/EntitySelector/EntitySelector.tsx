@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { Search, Check, ChevronRight, X } from 'lucide-react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import type { EntitySelectorProps, SelectorOption } from './EntitySelector.types';
 import { cn } from '../../../utils/classNames';
@@ -450,7 +450,7 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
           side='bottom'
           align={align}
           sideOffset={4}
-          className='z-100 w-auto max-w-96 max-h-96 overflow-y-auto overflow-x-hidden rounded-lg border border-border bg-background shadow-lg'
+          className='w-auto max-w-96 max-h-96 overflow-y-auto overflow-x-hidden p-0'
           style={{
             maxHeight: 360,
             overflowY: 'auto',
@@ -462,17 +462,17 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
             // Never narrower than the trigger it drops from; a compact trigger
             // still lets the content size the popover as before.
             minWidth: dropdownMinWidth
-              ? `max(${dropdownMinWidth}, var(--radix-popover-trigger-width))`
-              : 'var(--radix-popover-trigger-width)',
+              ? `max(${dropdownMinWidth}, var(--anchor-width))`
+              : 'var(--anchor-width)',
             ...(matchTriggerWidth && {
-              width: 'var(--radix-popover-trigger-width)',
-              maxWidth: 'var(--radix-popover-trigger-width)',
+              width: 'var(--anchor-width)',
+              maxWidth: 'var(--anchor-width)',
             }),
             // Virtuoso rows are absolutely positioned and can't size the popover;
             // lock it to the plain list's max width so widths stay consistent.
             // matchTriggerWidth still wins — it is an explicit width contract.
             ...(isVirtualized &&
-              !matchTriggerWidth && { width: 'max(24rem, var(--radix-popover-trigger-width))' }),
+              !matchTriggerWidth && { width: 'max(24rem, var(--anchor-width))' }),
           }}
           onWheel={e => e.stopPropagation()}
           onTouchMove={e => e.stopPropagation()}

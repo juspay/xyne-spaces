@@ -1,4 +1,4 @@
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import { Check, Plus, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../../../utils/classNames';
@@ -267,14 +267,14 @@ export const EntityMultiSelector: React.FC<EntityMultiSelectorProps> = ({
             }}
             onClick={e => e.stopPropagation()}
             onKeyDown={e => e.stopPropagation()}
-            className='z-100 w-auto max-w-64 max-h-96 overflow-y-auto no-scrollbar rounded-lg border border-border bg-background shadow-lg'
+            className='w-auto max-w-64 max-h-96 overflow-y-auto no-scrollbar p-0'
             // Never narrower than the trigger, matching EntitySelector. A compact
             // trigger still lets the content size the popover as before.
             style={{
-              minWidth: 'var(--radix-popover-trigger-width)',
+              minWidth: 'var(--anchor-width)',
               ...(matchTriggerWidth && {
-                width: 'var(--radix-popover-trigger-width)',
-                maxWidth: 'var(--radix-popover-trigger-width)',
+                width: 'var(--anchor-width)',
+                maxWidth: 'var(--anchor-width)',
               }),
             }}
           >

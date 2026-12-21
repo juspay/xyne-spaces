@@ -37,7 +37,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/Select';
+} from '../../ui/Select/SelectLegacy';
 import { Switch } from '../../ui/Switch';
 import { Tooltip } from '../../ui/Tooltip';
 import Avatar from '../../ui/Avatar/Avatar';

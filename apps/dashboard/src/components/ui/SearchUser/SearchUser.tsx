@@ -7,7 +7,7 @@ import Input from '../Input/Input';
 import { Badge } from '../Badge';
 import { cn } from '../../../utils/classNames';
 import { Search, X } from 'lucide-react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import { useActiveUserSearch, useSelf } from '../../../hooks/useUsers';
 import { getUserDisplayName, isUserDeactivated } from '../../../utils/userDisplayName';
 import { renderEmoji } from '../../../utils/customEmojiUtils';
@@ -167,7 +167,7 @@ export const SearchUser: React.FC<SearchUserProps> = ({
         e.preventDefault();
         setIsOpen(false);
         setSelectedIndex(-1);
-        inputRef.current?.blur();
+        // Focus stays in the input: Esc closes the list only (a second Esc closes the dialog around it).
         break;
     }
   };
@@ -242,11 +242,7 @@ export const SearchUser: React.FC<SearchUserProps> = ({
             align='start'
             sideOffset={4}
             className={cn(
-              'z-9999 min-w-(--radix-popover-trigger-width) max-h-[250px] overflow-y-auto',
-              'rounded-md border border-border bg-popover shadow-lg',
-              'data-[state=open]:animate-in data-[state=closed]:animate-out',
-              'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-              'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
+              'min-w-(--anchor-width) max-h-[250px] overflow-y-auto p-0',
               'data-[side=bottom]:slide-in-from-top-2',
               'scroll-smooth',
               'touch-action-pan-y overscroll-contain',

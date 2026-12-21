@@ -23,7 +23,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/Select';
+} from '../../ui/Select/SelectLegacy';
 import { MarkedMomentDivider } from '../../Notetaker/MarkedMomentDivider';
 import { useTextSearch } from '../../../hooks/useTextSearch';
 import { HighlightedText } from '../../../routes/RecordingsScreen/components/HighlightedText';

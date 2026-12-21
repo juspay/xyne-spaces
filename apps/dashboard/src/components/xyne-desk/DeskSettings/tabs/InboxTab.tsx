@@ -37,7 +37,13 @@ import {
   DUPLICATE_LOOKBACK_CUSTOM_MIN_DAYS,
   DUPLICATE_LOOKBACK_PRESETS,
 } from '../constants';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../ui/Select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../../ui/Select/SelectLegacy';
 import SignatureIcon from '../../../icons/SignatureIcon';
 import { Button } from '@/components/ui/Button';
 

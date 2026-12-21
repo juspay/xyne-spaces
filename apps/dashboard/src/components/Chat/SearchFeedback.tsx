@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../ui/Popover/PopoverParts';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Loader2, X } from 'lucide-react';
 import { toast } from '@/utils/toast';
@@ -329,12 +329,7 @@ export const SearchFeedbackPopover = ({
         collisionPadding={12}
         // Ignore outside clicks so a typed comment isn't lost; close with ×, Esc or by posting.
         onInteractOutside={e => e.preventDefault()}
-        className={cn(
-          'z-50 w-[460px] max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-popover shadow-lg',
-          'data-[state=open]:animate-in data-[state=closed]:animate-out',
-          'data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0',
-          'data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95',
-        )}
+        className={cn('w-[460px] max-w-[calc(100vw-2rem)] p-0')}
         data-testid='search-feedback-popover'
       >
         {/* Mount only while open, so each open starts with an empty form. */}

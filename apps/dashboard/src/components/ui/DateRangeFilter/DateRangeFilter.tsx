@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { TimePicker } from '../TimePicker/TimePicker';
@@ -404,7 +404,7 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
             side='bottom'
             align='start'
             sideOffset={4}
-            className='z-50 min-w-[140px] rounded-xl border bg-popover text-popover-foreground shadow-md p-1 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 duration-150'
+            className='min-w-[140px] text-popover-foreground p-1 data-[side=bottom]:slide-in-from-top-2 duration-150'
             onCloseAutoFocus={e => e.preventDefault()}
           >
             {presets.map(preset => (
@@ -465,7 +465,7 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
             side='bottom'
             align='end'
             sideOffset={4}
-            className='z-50 rounded-xl border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 duration-150'
+            className='text-popover-foreground data-[side=bottom]:slide-in-from-top-2 duration-150 p-0'
             onCloseAutoFocus={e => e.preventDefault()}
           >
             <CalendarView range={dateRange} onSelect={handleCalendarSelect} />

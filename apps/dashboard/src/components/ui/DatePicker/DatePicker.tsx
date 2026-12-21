@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Calendar, X } from 'lucide-react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import Button from '../Button';
 import { cn } from '../../../utils/classNames';
 
@@ -423,11 +423,8 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           }}
           data-testid='ticket-due-date-calendar'
           className={cn(
-            'w-[280px] rounded-lg border border-border bg-background shadow-lg overflow-hidden z-50',
+            'w-[280px] overflow-hidden p-0',
             // Animation classes
-            'data-[state=open]:animate-in data-[state=closed]:animate-out',
-            'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-            'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
             'duration-200',
             contentClassName,
           )}

@@ -3,7 +3,13 @@ import { toast } from '@/utils/toast';
 import { AgentProactivityMode } from '@xyne/shared';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../ui/Select/SelectLegacy';
 
 const MODES: Array<{ value: AgentProactivityMode; label: string; hint: string }> = [
   {

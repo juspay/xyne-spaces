@@ -294,7 +294,7 @@ function StepEditor({
           value={step.type}
           onValueChange={type => onChange(EMPTY_STEP[type as Step['type']])}
         >
-          <SelectTrigger size='sm' className='w-44'>
+          <SelectTrigger size='default' className='w-44'>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

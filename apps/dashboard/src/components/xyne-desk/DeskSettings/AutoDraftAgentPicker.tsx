@@ -9,7 +9,7 @@ import {
   SelectSeparator,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/Select';
+} from '../../ui/Select/SelectLegacy';
 
 const DEFAULT_AGENT_OPTION = '__default__';
 const ADD_AGENT_OPTION = '__add_agent__';

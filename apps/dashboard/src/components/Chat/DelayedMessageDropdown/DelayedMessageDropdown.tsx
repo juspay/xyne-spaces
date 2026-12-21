@@ -1,6 +1,5 @@
 import { ReactElement, useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
-import { HandoffPopoverContent } from '../../ui/Popover/Popover';
+import * as Popover from '../../ui/Popover/PopoverParts';
 import { Pencil, Clock, Send, MoreVertical, Loader2 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { Button } from '@/components/ui/Button';
@@ -107,12 +106,12 @@ export const DelayedMessageDropdown = ({
             <MoreVertical className='size-3.5' size={14} />
           </Button>
         </Popover.Trigger>
-        <HandoffPopoverContent
+        <Popover.Content
           side='bottom'
           align='end'
           sideOffset={6}
           collisionPadding={8}
-          className='z-60 min-w-[240px] max-w-[280px] bg-background border border-border rounded-lg shadow-lg py-1.5'
+          className='min-w-[240px] max-w-[280px] px-0 py-1.5'
         >
           <button
             type='button'
@@ -146,7 +145,7 @@ export const DelayedMessageDropdown = ({
           >
             Delete message
           </button>
-        </HandoffPopoverContent>
+        </Popover.Content>
       </Popover.Root>
     </div>
   );

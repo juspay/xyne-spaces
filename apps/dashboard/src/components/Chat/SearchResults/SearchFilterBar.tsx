@@ -7,7 +7,7 @@ import {
   useCallback,
   KeyboardEvent,
 } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../ui/Popover/PopoverParts';
 import { ArrowUpDown, Check, ChevronDown, Hash, SlidersHorizontal, User, X } from 'lucide-react';
 import { Button } from '../../ui/Button';
 import Avatar from '../../ui/Avatar/Avatar';
@@ -36,7 +36,7 @@ import {
   cmdkTabKeyForDocType,
 } from '../../../hooks/useCmdkSearchConfig';
 import { FiltersModal } from './filters/FiltersModal';
-import { CHIP_ACTIVE, CHIP_BASE, MENU_ITEM, POPOVER_CONTENT } from './filters/styles';
+import { CHIP_ACTIVE, CHIP_BASE, MENU_ITEM } from './filters/styles';
 
 interface SearchFilterBarProps {
   filters: SearchResultsFilters;
@@ -491,7 +491,7 @@ export function SearchFilterBar({
             side='bottom'
             align='start'
             sideOffset={6}
-            className={cn(POPOVER_CONTENT, 'min-w-[160px] p-1')}
+            className={'min-w-[160px] p-1'}
             onKeyDown={typeNav.handleKeyDown}
           >
             <div ref={typeNav.listRef}>
@@ -555,7 +555,7 @@ export function SearchFilterBar({
               side='bottom'
               align='start'
               sideOffset={6}
-              className={cn(POPOVER_CONTENT, 'w-64')}
+              className={'w-64 p-0'}
               onKeyDown={fromNav.handleKeyDown}
             >
               <div className='p-2 border-b border-border'>
@@ -652,7 +652,7 @@ export function SearchFilterBar({
               side='bottom'
               align='start'
               sideOffset={6}
-              className={cn(POPOVER_CONTENT, 'w-64')}
+              className={'w-64 p-0'}
               onKeyDown={inNav.handleKeyDown}
             >
               <div className='p-2 border-b border-border'>
@@ -781,7 +781,7 @@ export function SearchFilterBar({
             side='bottom'
             align='end'
             sideOffset={6}
-            className={cn(POPOVER_CONTENT, 'min-w-[180px] p-1 max-h-[320px] overflow-y-auto')}
+            className={'min-w-[180px] p-1 max-h-[320px] overflow-y-auto'}
             onKeyDown={rankNav.handleKeyDown}
           >
             <div ref={rankNav.listRef}>
@@ -848,7 +848,7 @@ export function SearchFilterBar({
             side='bottom'
             align='end'
             sideOffset={6}
-            className={cn(POPOVER_CONTENT, 'min-w-[160px] p-1')}
+            className={'min-w-[160px] p-1'}
             onKeyDown={alphaNav.handleKeyDown}
           >
             <div ref={alphaNav.listRef}>
@@ -905,7 +905,7 @@ export function SearchFilterBar({
           side='bottom'
           align='end'
           sideOffset={6}
-          className={cn(POPOVER_CONTENT, 'min-w-[140px] p-1')}
+          className={'min-w-[140px] p-1'}
           onKeyDown={sortNav.handleKeyDown}
         >
           <div ref={sortNav.listRef}>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../ui/Popover/PopoverParts';
 import { MultipleCrossCancelDefault as X } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
 import { TagsListContent } from '../TagsListContent';
@@ -100,7 +100,7 @@ export const TagSelector: React.FC<TagSelectorProps> = ({
           side='bottom'
           align='start'
           sideOffset={4}
-          className='z-100 w-80 bg-background border border-border rounded-lg shadow-lg'
+          className='w-80 p-0'
           avoidCollisions={true}
           onOpenAutoFocus={e => e.preventDefault()}
         >

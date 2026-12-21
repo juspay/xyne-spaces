@@ -68,7 +68,7 @@ export const AppFetchMapping = ({
                 onValueChange={next => setTop('pagination', next)}
                 disabled={readOnly}
               >
-                <SelectTrigger id='app-fetch-pagination' className='h-9'>
+                <SelectTrigger id='app-fetch-pagination'>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

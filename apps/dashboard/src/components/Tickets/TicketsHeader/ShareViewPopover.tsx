@@ -1,5 +1,5 @@
 import { ReactElement, useMemo, useState } from 'react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
+import * as PopoverPrimitive from '../../ui/Popover/PopoverParts';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
@@ -222,7 +222,7 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
           side='bottom'
           align='end'
           sideOffset={4}
-          className='z-60 w-[312px] overflow-hidden rounded-[12px] border border-border bg-background shadow-[0_16px_44px_rgba(20,22,26,0.18)] outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1'
+          className='w-[312px] overflow-hidden outline-hidden p-0'
         >
           <div className='flex h-10 items-center gap-2 border-b border-border/60 px-3 text-muted-foreground/80'>
             <Search className='size-[14px] shrink-0' />

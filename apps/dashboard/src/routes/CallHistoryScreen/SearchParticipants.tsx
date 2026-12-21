@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SelectorOption } from '../../components/ui/EntitySelector/EntitySelector.types';
 import Input from '../../components/ui/Input';
 import { Check, Search, X, ChevronUp, ChevronRight } from 'lucide-react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../components/ui/Popover/PopoverParts';
 import { cn } from '../../utils/classNames';
 import { Button } from '@/components/ui/Button';
 
@@ -609,9 +609,7 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
               onTouchMove={e => {
                 e.stopPropagation();
               }}
-              className={cn(
-                'z-100 w-(--radix-popover-trigger-width) max-h-48 overflow-y-auto no-scrollbar rounded-xl border border-border bg-background shadow-lg',
-              )}
+              className={cn('w-(--anchor-width) max-h-48 overflow-y-auto no-scrollbar p-0')}
             >
               <>
                 {filteredOptions.length > 0 && (

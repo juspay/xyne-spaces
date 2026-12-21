@@ -24,7 +24,7 @@ import { Tooltip } from '../../ui/Tooltip';
 import Dialog from '../../ui/Dialog';
 import Button from '../../ui/Button';
 import { Toggle } from '../../ui/Toggle';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../ui/Popover/PopoverParts';
 
 interface EmailEditorToolbarProps {
   editor: Editor | null;
@@ -357,11 +357,7 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
           </Button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content
-            className='z-50 min-w-[160px] bg-popover border border-border rounded-lg shadow-lg p-1'
-            sideOffset={4}
-            align='start'
-          >
+          <Popover.Content className='min-w-[160px] p-1' sideOffset={4} align='start'>
             {FONT_FAMILIES.map(font => (
               <button
                 key={font.label}
@@ -405,11 +401,7 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
           </Button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content
-            className='z-50 min-w-[80px] bg-popover border border-border rounded-lg shadow-lg p-1'
-            sideOffset={4}
-            align='start'
-          >
+          <Popover.Content className='min-w-[80px] p-1' sideOffset={4} align='start'>
             {FONT_SIZES.map(size => (
               <button
                 key={size.value}
@@ -502,11 +494,7 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
           </Button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content
-            className='z-50 bg-popover border border-border rounded-lg shadow-lg p-3'
-            sideOffset={4}
-            align='start'
-          >
+          <Popover.Content className='p-3' sideOffset={4} align='start'>
             <div className='grid grid-cols-10 gap-1'>
               {TEXT_COLORS.map(color => (
                 <Button
@@ -545,11 +533,7 @@ export const EmailEditorToolbar: React.FC<EmailEditorToolbarProps> = ({
           </Button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content
-            className='z-50 bg-popover border border-border rounded-lg shadow-lg p-3'
-            sideOffset={4}
-            align='start'
-          >
+          <Popover.Content className='p-3' sideOffset={4} align='start'>
             <div className='grid grid-cols-5 gap-1.5'>
               {HIGHLIGHT_COLORS.map(color => (
                 <Button

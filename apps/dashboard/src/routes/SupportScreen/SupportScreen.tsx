@@ -112,7 +112,7 @@ import { RefetchRangeDialog } from '../../components/Chat/EmailRefetch/RefetchRa
 import { FetchSourcePicker } from '../../components/Chat/EmailRefetch/FetchSourcePicker';
 import { DlMemberSyncDialog } from '../../components/Chat/EmailRefetch/DlMemberSyncDialog';
 import { useMarkTicketsAsRead } from '../../hooks/useMarkTicketsAsRead';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../components/ui/Popover/PopoverParts';
 import {
   PrioritySubmenu,
   UserSubmenu,
@@ -4042,7 +4042,7 @@ const SupportScreen = (): ReactElement => {
                                 side='bottom'
                                 align='start'
                                 sideOffset={6}
-                                className='z-60 min-w-[200px] bg-background border border-border rounded-lg shadow-lg'
+                                className='min-w-[200px] p-0'
                               >
                                 <UserSubmenu
                                   key='assignee-popover-submenu'
@@ -4070,7 +4070,7 @@ const SupportScreen = (): ReactElement => {
                                 side='bottom'
                                 align='start'
                                 sideOffset={6}
-                                className='z-60'
+                                className='p-0'
                               >
                                 <PrioritySubmenu
                                   selectedPriorities={filters.priority || []}
@@ -4096,7 +4096,7 @@ const SupportScreen = (): ReactElement => {
                                 side='bottom'
                                 align='start'
                                 sideOffset={6}
-                                className='z-60'
+                                className='p-0'
                               >
                                 <StagesSubmenu
                                   selectedStages={filters.stages || []}
@@ -4151,7 +4151,7 @@ const SupportScreen = (): ReactElement => {
                               align='start'
                               sideOffset={6}
                               onCloseAutoFocus={moreFiltersHandoff.onCloseAutoFocus}
-                              className='w-56 bg-background border border-border rounded-lg shadow-lg z-50 max-h-[400px] overflow-y-auto'
+                              className='w-56 max-h-[400px] overflow-y-auto p-0'
                               onInteractOutside={e => {
                                 if (e.target === submenuPointerDownTargetRef.current) {
                                   submenuPointerDownTargetRef.current = null;
@@ -4381,7 +4381,7 @@ const SupportScreen = (): ReactElement => {
                             side='bottom'
                             align='end'
                             sideOffset={6}
-                            className='z-60 w-56 bg-background border border-border rounded-lg shadow-lg py-1 max-h-[400px] overflow-y-auto'
+                            className='w-56 px-0 py-1 max-h-[400px] overflow-y-auto'
                           >
                             {viewMode === 'table' ? (
                               <>

@@ -1,5 +1,5 @@
 import { ReactElement, useState } from 'react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
+import * as PopoverPrimitive from '../../components/ui/Popover/PopoverParts';
 import { X } from 'lucide-react';
 import { CallStatus, MeetingStatus } from '@xyne/shared';
 import { Call, isGoogleCalendarCall, isMicrosoftCalendarCall } from './callHistoryItem.utils';
@@ -19,7 +19,7 @@ import {
 } from './CalenderViewUtils';
 import { usePlatform } from '../../hooks/usePlatform';
 import type { OtherUserCalls, OtherUserBusySlot } from '../../hooks/useOtherUserCalls';
-import { HandoffPopoverContent, Popover } from '../../components/ui/Popover/Popover';
+import { Popover } from '../../components/ui/Popover/Popover';
 import { OtherUserCallDetails } from './OtherUserCallDetails';
 import { Button } from '@/components/ui/Button';
 
@@ -415,7 +415,7 @@ const CalendarMonthView = ({
                                 </button>
                               </PopoverPrimitive.Trigger>
                               <PopoverPrimitive.Portal>
-                                <HandoffPopoverContent
+                                <PopoverPrimitive.Content
                                   sideOffset={6}
                                   avoidCollisions
                                   collisionPadding={16}
@@ -463,7 +463,7 @@ const CalendarMonthView = ({
                                         : undefined
                                     }
                                   />
-                                </HandoffPopoverContent>
+                                </PopoverPrimitive.Content>
                               </PopoverPrimitive.Portal>
                             </PopoverPrimitive.Root>
                           );
@@ -490,7 +490,7 @@ const CalendarMonthView = ({
                               </Button>
                             </PopoverPrimitive.Trigger>
                             <PopoverPrimitive.Portal>
-                              <HandoffPopoverContent
+                              <PopoverPrimitive.Content
                                 sideOffset={6}
                                 avoidCollisions
                                 collisionPadding={16}
@@ -602,7 +602,7 @@ const CalendarMonthView = ({
                                           </button>
                                         </PopoverPrimitive.Trigger>
                                         <PopoverPrimitive.Portal>
-                                          <HandoffPopoverContent
+                                          <PopoverPrimitive.Content
                                             side={isMobile ? 'bottom' : 'right'}
                                             sideOffset={8}
                                             avoidCollisions
@@ -657,13 +657,13 @@ const CalendarMonthView = ({
                                                   : undefined
                                               }
                                             />
-                                          </HandoffPopoverContent>
+                                          </PopoverPrimitive.Content>
                                         </PopoverPrimitive.Portal>
                                       </PopoverPrimitive.Root>
                                     );
                                   })}
                                 </div>
-                              </HandoffPopoverContent>
+                              </PopoverPrimitive.Content>
                             </PopoverPrimitive.Portal>
                           </PopoverPrimitive.Root>
                         )}

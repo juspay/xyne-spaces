@@ -214,7 +214,7 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
                         setEditSubCategory('');
                       }}
                     >
-                      <SelectTrigger size='sm' className='w-full'>
+                      <SelectTrigger size='default' className='w-full'>
                         <SelectValue placeholder='Select category' />
                       </SelectTrigger>
                       <SelectContent>
@@ -252,7 +252,7 @@ export const AIClassificationPanel: React.FC<AIClassificationPanelProps> = ({
                       value={editSubCategory || '__none__'}
                       onValueChange={v => setEditSubCategory(v === '__none__' ? '' : v)}
                     >
-                      <SelectTrigger size='sm' className='w-full'>
+                      <SelectTrigger size='default' className='w-full'>
                         <SelectValue placeholder='— none —' />
                       </SelectTrigger>
                       <SelectContent>

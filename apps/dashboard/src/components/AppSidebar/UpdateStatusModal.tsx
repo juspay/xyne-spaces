@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import * as Popover from '@radix-ui/react-popover';
-import * as Select from '@radix-ui/react-select';
+import * as Popover from '../ui/Popover/PopoverParts';
+import * as Select from '../ui/Select/SelectParts';
 import EmojiPicker, { EmojiStyle, Theme, EmojiClickData } from 'emoji-picker-react';
 import { Check, ChevronDown, SmilePlus, X } from 'lucide-react';
 import { Dialog } from '../ui/Dialog/Dialog';
@@ -302,12 +302,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
                   </Button>
                 </Popover.Trigger>
                 <Popover.Portal>
-                  <Popover.Content
-                    side='bottom'
-                    align='start'
-                    sideOffset={5}
-                    className='z-50 bg-background rounded-lg shadow-lg'
-                  >
+                  <Popover.Content side='bottom' align='start' sideOffset={5} className='p-0'>
                     <div className='overflow-hidden rounded-lg'>
                       <EmojiPicker
                         emojiStyle={EmojiStyle.NATIVE}
@@ -422,12 +417,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
                   </Button>
                 </Popover.Trigger>
                 <Popover.Portal>
-                  <Popover.Content
-                    side='bottom'
-                    align='start'
-                    sideOffset={5}
-                    className='z-50 bg-background rounded-lg shadow-lg'
-                  >
+                  <Popover.Content side='bottom' align='start' sideOffset={5} className='p-0'>
                     <div className='overflow-hidden rounded-lg'>
                       <EmojiPicker
                         emojiStyle={EmojiStyle.NATIVE}
@@ -493,7 +483,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
                   <Select.Content
                     position='popper'
                     sideOffset={4}
-                    className='bg-background rounded-lg border border-border shadow-lg overflow-hidden z-50 w-(--radix-select-trigger-width) max-h-(--radix-select-content-available-height)'
+                    className='w-(--anchor-width) max-h-(--available-height)'
                   >
                     <Select.Viewport className='p-1'>
                       {EXPIRY_OPTIONS.map(option => (

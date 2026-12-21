@@ -14,7 +14,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select';
+} from '@/components/ui/Select/SelectLegacy';
 import {
   REPORTING_PRESETS,
   matchPreset,

@@ -7,7 +7,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/index';
+} from '@/components/ui/Select/SelectLegacy';
 import { DetailValue } from '../../../shared/primitives/DetailPrimitives';
 import { Button } from '@/components/ui/Button';
 

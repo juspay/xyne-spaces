@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import * as Popover from '@radix-ui/react-popover';
-import * as Select from '@radix-ui/react-select';
+import * as Popover from '../../ui/Popover/PopoverParts';
+import * as Select from '../../ui/Select/SelectParts';
 import EmojiPicker, { EmojiStyle, Theme } from 'emoji-picker-react';
 import { Check, ChevronDown, ChevronLeft, SmilePlus, X } from 'lucide-react';
 import { Button } from '../../ui/Button/Button';
@@ -169,12 +169,7 @@ export const StatusSuggestionsView: React.FC<StatusViewProps> = ({ setView }) =>
             </Button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content
-              side='bottom'
-              align='start'
-              sideOffset={5}
-              className='z-50 bg-background rounded-lg shadow-lg'
-            >
+            <Popover.Content side='bottom' align='start' sideOffset={5} className='p-0'>
               <div className='overflow-hidden rounded-lg'>
                 <EmojiPicker
                   emojiStyle={EmojiStyle.NATIVE}
@@ -456,12 +451,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
             </Button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content
-              side='bottom'
-              align='start'
-              sideOffset={5}
-              className='z-50 bg-background rounded-lg shadow-lg'
-            >
+            <Popover.Content side='bottom' align='start' sideOffset={5} className='p-0'>
               <div className='overflow-hidden rounded-lg'>
                 <EmojiPicker
                   emojiStyle={EmojiStyle.NATIVE}
@@ -526,7 +516,7 @@ export const StatusEditView: React.FC<StatusEditViewProps> = ({ setView, initial
           </Select.Trigger>
 
           <Select.Portal>
-            <Select.Content className='bg-background rounded-lg border border-border shadow-lg overflow-hidden z-50'>
+            <Select.Content>
               <Select.Viewport className='p-1'>
                 {EXPIRY_OPTIONS.map(option => (
                   <Select.Item

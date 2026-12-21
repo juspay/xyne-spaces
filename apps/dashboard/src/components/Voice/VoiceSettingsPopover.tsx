@@ -77,7 +77,7 @@ function SettingsPanel(): ReactElement {
       {voices.length > 0 && (
         <Field label='Voice'>
           <Select value={voice?.id ?? ''} onValueChange={id => void chooseVoice(id)}>
-            <SelectTrigger size='sm' className='w-full'>
+            <SelectTrigger size='default' className='w-full'>
               <SelectValue>{voice?.name}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -96,7 +96,7 @@ function SettingsPanel(): ReactElement {
           value={micValue}
           onValueChange={id => updateVoiceSettings({ micId: id === DEFAULT_MIC ? null : id })}
         >
-          <SelectTrigger size='sm' className='w-full'>
+          <SelectTrigger size='default' className='w-full'>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

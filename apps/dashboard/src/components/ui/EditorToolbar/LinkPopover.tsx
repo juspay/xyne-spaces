@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import { getMarkRange } from '@tiptap/core';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
 import Button from '../Button';
@@ -20,7 +20,7 @@ interface ActiveLink {
 
 export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor }) => {
   const { isMobile } = usePlatform();
-  const zIndexClass = useOverlayZIndex() ?? 'z-50';
+  const zIndexClass = useOverlayZIndex();
   const [activeLink, setActiveLink] = useState<ActiveLink | null>(null);
   const linkDialog = useLinkDialog(editor);
   const { openDialog, removeLink } = linkDialog;
@@ -114,7 +114,8 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor }) => {
               collisionPadding={10}
               onOpenAutoFocus={e => e.preventDefault()}
               onCloseAutoFocus={e => e.preventDefault()}
-              className={`w-[min(400px,calc(100vw-24px))] rounded-lg border border-border bg-popover p-3 shadow-lg ${zIndexClass}`}
+              className='w-[min(400px,calc(100vw-24px))] p-3'
+              {...(zIndexClass !== undefined && { positionerClassName: zIndexClass })}
               data-testid='composer-link-popover'
             >
               <div className='flex items-start justify-between gap-3'>
@@ -176,7 +177,6 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor }) => {
                   Remove
                 </Button>
               </div>
-              <Popover.Arrow className='fill-popover' width={12} height={6} />
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>

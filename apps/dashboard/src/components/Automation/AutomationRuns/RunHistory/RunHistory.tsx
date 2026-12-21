@@ -147,7 +147,7 @@ export function RunHistory({
       <div className='flex items-center gap-2 border-b border-border px-6 py-2.5'>
         <div className='w-[160px]'>
           <Select value={statusFilter} onValueChange={v => setStatusFilter(v as StatusFilterValue)}>
-            <SelectTrigger className='h-8 text-xs'>
+            <SelectTrigger className='text-xs' size='default'>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

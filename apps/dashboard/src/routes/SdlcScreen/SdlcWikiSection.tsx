@@ -310,7 +310,7 @@ export function SdlcWikiExplorer(props: {
     <div className='flex min-h-0 flex-1 flex-col gap-2'>
       <Select value={scopeId} onValueChange={props.onSelectScope}>
         <SelectTrigger
-          className='h-9 w-full border-transparent bg-transparent px-2 text-sm font-semibold text-sidebar-accent-foreground shadow-none hover:bg-sidebar-accent focus:ring-1 focus:ring-sidebar-accent-ring'
+          className='w-full border-transparent bg-transparent px-2 text-sm font-semibold text-sidebar-accent-foreground shadow-none hover:bg-sidebar-accent focus:ring-1 focus:ring-sidebar-accent-ring'
           aria-label='Repository'
         >
           <SelectValue />

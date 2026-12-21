@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../ui/Popover/PopoverParts';
 import { ChevronDown } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
@@ -248,7 +248,7 @@ export const DeskMetricsDateRangePicker: React.FC<DeskMetricsDateRangePickerProp
           align='end'
           sideOffset={4}
           onCloseAutoFocus={e => e.preventDefault()}
-          className='z-50 w-[264px] rounded-xl border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 duration-150'
+          className='w-[264px] text-popover-foreground duration-150 p-0'
         >
           <div className='p-1'>
             {PRESETS.filter(p => rangeDays(p.getValue()) <= maxDays).map(p => (

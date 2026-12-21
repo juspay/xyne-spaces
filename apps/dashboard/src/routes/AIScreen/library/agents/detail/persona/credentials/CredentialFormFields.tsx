@@ -5,7 +5,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/index';
+} from '@/components/ui/Select/SelectLegacy';
 import {
   AUTH_TYPE_OPTIONS,
   baseUrlPlaceholder,

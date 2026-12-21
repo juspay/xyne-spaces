@@ -64,7 +64,7 @@ function HarnessModelRow({
           }
         }}
       >
-        <SelectTrigger size='sm' className='w-full'>
+        <SelectTrigger size='default' className='w-full'>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

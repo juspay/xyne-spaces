@@ -6,7 +6,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/index';
+} from '@/components/ui/Select/SelectLegacy';
 import { validateBehaviour, type BehaviourDraft } from '@/services/claw/behaviourConfig';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 

@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, ReactNode, useMemo } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import type { Editor } from '@tiptap/react';
 import { PluginKey } from '@tiptap/pm/state';
 import type { VirtualElement } from './Selectors.utils';
+import { cn } from '../../../utils/classNames';
 import { useOverlayZIndex } from '../../../contexts/OverlayZIndexContext';
 
 export interface BaseSelectorItem {
@@ -54,7 +55,7 @@ export function BasePopoverSelector<T extends BaseSelectorItem>({
   header,
   footer,
 }: BasePopoverSelectorProps<T>): React.JSX.Element | null {
-  const zIndexClass = useOverlayZIndex() ?? 'z-50';
+  const zIndexClass = useOverlayZIndex();
   const [isOpen, setIsOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [queryLength, setQueryLength] = useState(0);
@@ -202,7 +203,8 @@ export function BasePopoverSelector<T extends BaseSelectorItem>({
       <Popover.Anchor virtualRef={{ current: virtualAnchor }} />
       <Popover.Portal>
         <Popover.Content
-          className={`p-0 ${className} rounded-2xl bg-popover border border-border shadow-lg ${zIndexClass} animate-slide-in-up`}
+          className={cn('p-0', className)}
+          {...(zIndexClass !== undefined && { positionerClassName: zIndexClass })}
           side='top'
           align='start'
           sideOffset={8}

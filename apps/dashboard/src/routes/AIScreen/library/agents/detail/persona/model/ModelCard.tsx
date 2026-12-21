@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select/index';
+} from '@/components/ui/Select/SelectLegacy';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';
 import { clawErrorText } from '@/services/claw/clawRequest';

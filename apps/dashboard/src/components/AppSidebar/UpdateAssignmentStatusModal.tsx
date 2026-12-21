@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import * as Select from '@radix-ui/react-select';
+import * as Select from '../ui/Select/SelectParts';
 import { Check, ChevronDown, X } from 'lucide-react';
 import { useZero } from '../../hooks/useZero';
 import { Dialog } from '../ui/Dialog/Dialog';
@@ -147,13 +147,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
               </Select.Trigger>
 
               <Select.Portal container={modalContentRef.current ?? undefined}>
-                <Select.Content
-                  position='popper'
-                  side='bottom'
-                  align='start'
-                  sideOffset={6}
-                  className='bg-background rounded-lg border border-border shadow-lg overflow-hidden z-50'
-                >
+                <Select.Content position='popper' side='bottom' align='start' sideOffset={6}>
                   <Select.Viewport className='p-1'>
                     {ASSIGNMENT_EXPIRY_OPTIONS.map(option => (
                       <Select.Item

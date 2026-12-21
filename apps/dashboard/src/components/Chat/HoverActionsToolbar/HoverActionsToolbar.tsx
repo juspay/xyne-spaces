@@ -562,7 +562,8 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       sideOffset={8}
       collisionPadding={16}
       avoidCollisions={true}
-      className='z-60 bg-popover rounded-lg shadow-md p-0'
+      className='bg-popover rounded-lg shadow-md p-0'
+      positionerClassName='z-60'
     >
       <div className='w-[320px]'>
         <FrequentEmojiRow onSelect={applyReaction} messageId={messageId} />

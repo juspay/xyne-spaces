@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
-import { HandoffPopoverContent } from '../ui/Popover/Popover';
+import * as Popover from '../ui/Popover/PopoverParts';
 import { Pencil, X, Smile } from 'lucide-react';
 import Avatar from '../ui/Avatar/Avatar';
 import { StatusIndicator } from '../ui/StatusIndicator';
@@ -71,12 +70,7 @@ export const AvatarPopover: React.FC<AvatarPopoverProps> = ({ userId }) => {
         </Popover.Trigger>
 
         <Popover.Portal>
-          <HandoffPopoverContent
-            side='right'
-            align='end'
-            sideOffset={8}
-            className='bg-background rounded-lg shadow-lg border border-border p-3 w-80 z-50'
-          >
+          <Popover.Content side='right' align='end' sideOffset={8} className='p-3 w-80'>
             {/* Single Interactive Area */}
             {hasStatus ? (
               <div
@@ -145,7 +139,7 @@ export const AvatarPopover: React.FC<AvatarPopoverProps> = ({ userId }) => {
             )}
 
             <Popover.Arrow className='fill-white' />
-          </HandoffPopoverContent>
+          </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
 

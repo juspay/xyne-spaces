@@ -1,5 +1,5 @@
 import { ReactElement, ReactNode } from 'react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
+import * as PopoverPrimitive from '../../ui/Popover/PopoverParts';
 import { MultipleCrossCancelDefault as Cross } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
 import { Button } from '@/components/ui/Button';
@@ -81,7 +81,7 @@ export const FilterChip = ({
               side='bottom'
               align='start'
               sideOffset={6}
-              className='z-60 outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1'
+              className='outline-hidden p-0'
             >
               {picker}
             </PopoverPrimitive.Content>

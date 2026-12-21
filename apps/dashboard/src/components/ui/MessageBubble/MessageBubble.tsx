@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { ConversationBadgeContext } from '../../Chat/ConversationPannel/ConversationBadgeContext';
 import Tooltip from '../Tooltip/Tooltip';
 import { AvatarSize } from '../../UserAvatar/UserAvatar';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import {
   MessageType,
   UserType,
@@ -2062,7 +2062,7 @@ export const ReactionView = ({
                   sideOffset={4}
                   collisionPadding={16}
                   avoidCollisions={true}
-                  className='z-50 bg-background rounded-lg shadow-lg'
+                  className='p-0'
                 >
                   <EmojiPicker
                     emojiStyle={EmojiStyle.NATIVE}

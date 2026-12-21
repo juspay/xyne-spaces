@@ -723,7 +723,8 @@ export function ParticipantsSidebar({
                 align='end'
                 sideOffset={6}
                 collisionPadding={12}
-                className='z-80 w-80 overflow-hidden rounded-2xl border border-border bg-background p-0 text-foreground shadow-2xl'
+                className='w-80 overflow-hidden rounded-2xl border border-border bg-background p-0 text-foreground shadow-2xl'
+                positionerClassName='z-80'
                 trigger={
                   <Button
                     variant='ghost'

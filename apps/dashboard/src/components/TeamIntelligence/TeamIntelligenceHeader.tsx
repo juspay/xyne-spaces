@@ -103,7 +103,7 @@ const TeamIntelligenceHeader = ({
 
       {/* Time range — Select dropdown on mobile, pill buttons on sm+ */}
       <Select value={timeRange} onValueChange={(value: string) => setTimeRange(value as TimeRange)}>
-        <SelectTrigger className='w-[130px] h-8 text-xs'>
+        <SelectTrigger className='w-[130px] text-xs' size='default'>
           <SelectValue placeholder='Select range' />
         </SelectTrigger>
         <SelectContent>

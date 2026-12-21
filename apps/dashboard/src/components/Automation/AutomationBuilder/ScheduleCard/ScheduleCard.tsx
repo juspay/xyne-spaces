@@ -178,7 +178,7 @@ export function ScheduleCard({
                     })
                   }
                 >
-                  <SelectTrigger className='h-9 w-32'>
+                  <SelectTrigger className='w-32'>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -197,7 +197,7 @@ export function ScheduleCard({
                   {...(sched.field ? { value: sched.field } : {})}
                   onValueChange={v => onChange({ ...sched, field: v })}
                 >
-                  <SelectTrigger className='h-9 w-72'>
+                  <SelectTrigger className='w-72'>
                     <SelectValue placeholder='Pick a date field…' />
                   </SelectTrigger>
                   <SelectContent>

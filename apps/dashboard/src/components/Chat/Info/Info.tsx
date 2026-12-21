@@ -706,7 +706,8 @@ const ParticipantListItem = ({
               sideOffset={8}
               align='end'
               {...(popoverContainer ? { container: popoverContainer } : {})}
-              className='p-1 border border-border rounded-lg shadow-lg overflow-hidden z-100'
+              className='p-1 border border-border rounded-lg shadow-lg overflow-hidden'
+              positionerClassName='z-100'
             >
               <div>
                 {canManageThisUser &&

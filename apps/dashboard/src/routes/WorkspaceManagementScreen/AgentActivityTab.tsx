@@ -243,7 +243,7 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
         <div className='flex flex-wrap items-center gap-2 border-b border-border px-4 py-3'>
           <span className='mr-auto text-sm font-medium text-foreground'>Recent decisions</span>
           <Select value={channelId} onValueChange={setChannelId}>
-            <SelectTrigger className='h-8 w-[180px] text-xs' aria-label='Channel'>
+            <SelectTrigger className='w-[180px] text-xs' aria-label='Channel' size='default'>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -256,7 +256,7 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
             </SelectContent>
           </Select>
           <Select value={outcome} onValueChange={setOutcome}>
-            <SelectTrigger className='h-8 w-[170px] text-xs' aria-label='Decision'>
+            <SelectTrigger className='w-[170px] text-xs' aria-label='Decision' size='default'>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

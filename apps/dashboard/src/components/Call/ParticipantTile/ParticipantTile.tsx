@@ -476,7 +476,8 @@ export function ParticipantTile({
           align='end'
           sideOffset={8}
           collisionPadding={8}
-          className='z-90 rounded-xl border-0 bg-[#1e1f20] p-0 text-[#e3e3e3] shadow-2xl ring-1 ring-white/10'
+          className='rounded-xl border-0 bg-[#1e1f20] p-0 text-[#e3e3e3] shadow-2xl ring-1 ring-white/10'
+          positionerClassName='z-90'
           trigger={
             <button
               type='button'

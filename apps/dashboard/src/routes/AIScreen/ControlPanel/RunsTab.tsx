@@ -9,7 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/Select';
+} from '@/components/ui/Select/SelectLegacy';
 import { useAuth } from '@/hooks/useAuth';
 import { CLAW_USAGE_KEY } from '@/hooks/useClawUsage';
 import { useClawAuthAgents } from '@/hooks/useClawAuthAgents';

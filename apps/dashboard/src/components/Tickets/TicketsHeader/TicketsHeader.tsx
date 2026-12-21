@@ -1,5 +1,5 @@
 import { ReactElement, useMemo, useState } from 'react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
+import * as PopoverPrimitive from '../../ui/Popover/PopoverParts';
 import {
   CheckTickSingle as Check,
   ChevronDown,
@@ -23,8 +23,7 @@ import { groupByLabel, optionKey, splitGroupByChoices } from './groupBy';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
 import type { TicketsHeaderProps } from './TicketsHeader.types';
 
-const menuClass =
-  'z-60 p-[5px] bg-background border border-border shadow-[0_16px_44px_rgba(20,22,26,0.18)] outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1';
+const menuClass = 'p-[5px] outline-hidden';
 
 const menuRowClass =
   'flex h-[31px] w-full items-center gap-2 rounded-[7px] px-[9px] text-left text-[12.5px] text-foreground/80 transition-colors hover:bg-muted hover:text-foreground';
@@ -335,7 +334,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
                   side='bottom'
                   align='end'
                   sideOffset={6}
-                  className={cn(menuClass, 'w-[196px] rounded-[9px]')}
+                  className={cn(menuClass, 'w-[196px]')}
                 >
                   {standardGroupChoices.map(choice => {
                     const active = choice.key === activeGroupKey;
@@ -392,7 +391,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
                           collisionPadding={12}
                           onOpenAutoFocus={e => e.preventDefault()}
                           // Opens left: this pill sits at the header's right edge.
-                          className={cn(menuClass, 'z-70 w-[196px] rounded-[9px]')}
+                          className={cn(menuClass, 'w-[196px]')}
                         >
                           <div className='max-h-[306px] overflow-y-auto'>
                             {customGroupChoices.map(choice => {
@@ -449,7 +448,7 @@ export const TicketsHeader = (props: TicketsHeaderProps): ReactElement => {
                   side='bottom'
                   align='end'
                   sideOffset={6}
-                  className={cn(menuClass, 'w-[232px] rounded-[11px]')}
+                  className={cn(menuClass, 'w-[232px]')}
                 >
                   {onExport && (
                     <>

@@ -1,4 +1,4 @@
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../../components/ui/Popover/PopoverParts';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import Avatar from '../../../components/ui/Avatar/Avatar';
 import { LexicalSearchInput } from '../../../components/Chat/ChatDirectory/LexicalSearchInput';
@@ -173,7 +173,7 @@ export function RecordingSearchInput({
           onOpenAutoFocus={event => event.preventDefault()}
           onInteractOutside={closeSuggestions}
           onEscapeKeyDown={closeSuggestions}
-          className='z-9999 w-(--radix-popover-trigger-width) min-w-64 overflow-hidden rounded-md border border-border bg-popover shadow-lg'
+          className='w-(--anchor-width) min-w-64 overflow-hidden p-0'
         >
           {mentionSearchType === ChipType.USER ? (
             ownerSuggestions.length > 0 ? (

@@ -53,7 +53,7 @@ function VersionPicker({
   return (
     <div className='w-[360px]'>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className='h-8 text-xs'>
+        <SelectTrigger className='text-xs' size='default'>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

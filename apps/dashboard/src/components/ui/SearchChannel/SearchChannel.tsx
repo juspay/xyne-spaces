@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Hash, MessageCircle, Search, X } from 'lucide-react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import Input from '../Input/Input';
 import { Badge } from '../Badge';
 import { cn } from '../../../utils/classNames';
@@ -148,7 +148,7 @@ export const SearchChannel: React.FC<SearchChannelProps> = ({
         e.preventDefault();
         setIsOpen(false);
         setSelectedIndex(-1);
-        inputRef.current?.blur();
+        // Focus stays in the input: Esc closes the list only (a second Esc closes the dialog around it).
         break;
     }
   };
@@ -218,10 +218,7 @@ export const SearchChannel: React.FC<SearchChannelProps> = ({
             side='bottom'
             align='start'
             sideOffset={4}
-            className={cn(
-              'z-9999 min-w-(--radix-popover-trigger-width) max-h-[250px] overflow-y-auto',
-              'rounded-md border border-border bg-popover shadow-lg',
-            )}
+            className={cn('min-w-(--anchor-width) max-h-[250px] overflow-y-auto p-0')}
             onOpenAutoFocus={e => e.preventDefault()}
             collisionPadding={8}
             onInteractOutside={() => {

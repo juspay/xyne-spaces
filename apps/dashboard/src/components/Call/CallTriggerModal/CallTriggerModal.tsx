@@ -270,7 +270,8 @@ export const CallTriggerModal: React.FC<CallTriggerModalProps> = ({
           trigger={triggerButton}
           side='left'
           sideOffset={-100}
-          className='w-auto min-w-[400px] rounded-lg border border-border bg-background shadow-lg p-0 mt-24 z-1000'
+          className='w-auto min-w-[400px] rounded-lg border border-border bg-background shadow-lg p-0 mt-24'
+          positionerClassName='z-1000'
           open={isOpen}
           onOpenChange={handleOpenChange}
         >

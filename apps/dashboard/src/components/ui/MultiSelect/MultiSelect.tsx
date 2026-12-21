@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import { cn } from '../../../utils/classNames';
 import type { MultiSelectProps, MultiSelectOption } from './MultiSelect.types';
 import { Button } from '@/components/ui/Button';
@@ -213,7 +213,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
             side='bottom'
             align='start'
             sideOffset={4}
-            className='z-100 w-full max-w-[350px] rounded-md border border-border bg-background shadow-lg'
+            className='w-full max-w-[350px] p-0'
             onOpenAutoFocus={e => {
               e.preventDefault();
               searchInputRef.current?.focus();

@@ -1,6 +1,6 @@
 import { Hash, Info, RefreshCw, Settings2 } from 'lucide-react';
 import { Hashtag as HashV2, CalendarEvent } from '@xyne/icons';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../../components/ui/Popover/PopoverParts';
 import { useRef, type Dispatch, type ReactElement, type SetStateAction } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useHasResourceAccess } from '../../hooks/usePermissions';
@@ -283,7 +283,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
               onOpenAutoFocus={e => e.preventDefault()}
               onInteractOutside={closeCallMentionSearch}
               onEscapeKeyDown={closeCallMentionSearch}
-              className='z-9999 w-(--radix-popover-trigger-width) overflow-hidden rounded-md border border-border bg-popover shadow-lg'
+              className='w-(--anchor-width) overflow-hidden p-0'
             >
               {callMentionSearchType === ChipType.USER ? (
                 filteredUserMentionResults.length > 0 ? (

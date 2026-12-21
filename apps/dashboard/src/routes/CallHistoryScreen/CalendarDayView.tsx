@@ -1,6 +1,5 @@
 import { ReactElement, ReactNode, useEffect, useRef, useState } from 'react';
-import * as PopoverPrimitive from '@radix-ui/react-popover';
-import { HandoffPopoverContent } from '../../components/ui/Popover/Popover';
+import * as PopoverPrimitive from '../../components/ui/Popover/PopoverParts';
 import { Call, isGoogleCalendarCall, isMicrosoftCalendarCall } from './callHistoryItem.utils';
 import { GoogleCalendarIcon, MicrosoftIcon } from './CalendarIcons';
 import { DndContext, useDraggable, useDroppable, type DragStartEvent } from '@dnd-kit/core';
@@ -209,7 +208,7 @@ function DayViewCallCard({
         </button>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
-        <HandoffPopoverContent
+        <PopoverPrimitive.Content
           sideOffset={6}
           avoidCollisions
           collisionPadding={16}
@@ -257,7 +256,7 @@ function DayViewCallCard({
                 : undefined
             }
           />
-        </HandoffPopoverContent>
+        </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>
   );

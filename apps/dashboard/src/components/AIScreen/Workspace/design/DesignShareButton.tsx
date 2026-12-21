@@ -58,7 +58,8 @@ export function DesignShareButton({
       align='end'
       sideOffset={6}
       collisionPadding={12}
-      className='z-80 w-[340px] rounded-xl border border-border bg-popover p-0 shadow-lg'
+      className='w-[340px] rounded-xl border border-border bg-popover p-0 shadow-lg'
+      positionerClassName='z-80'
       trigger={trigger}
     >
       {open && conversationId && attachmentId && (

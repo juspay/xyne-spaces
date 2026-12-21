@@ -139,7 +139,8 @@ export const StepAssigneePicker: React.FC<{
       modal
       align='end'
       sideOffset={4}
-      className='p-0 w-64 z-9999'
+      className='p-0 w-64'
+      positionerClassName='z-9999'
     >
       <div className='flex flex-col max-h-72'>
         <div className='p-2 border-b border-border'>

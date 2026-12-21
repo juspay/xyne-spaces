@@ -13,8 +13,6 @@ export const CHIP_BASE =
 export const CHIP_ACTIVE =
   'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground';
 
-export const POPOVER_CONTENT = 'z-60 bg-popover border border-border rounded-lg shadow-md';
-
 /** One row in a dropdown menu. Shared with the bar's From/In popovers. */
 export const MENU_ITEM =
   'flex w-full items-center gap-2 px-3 py-1.5 text-sm rounded text-left focus:outline-hidden';

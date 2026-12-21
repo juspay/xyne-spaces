@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import * as Popover from '@radix-ui/react-popover';
-import { HandoffPopoverContent } from '../../ui/Popover/Popover';
+import * as Popover from '../../ui/Popover/PopoverParts';
 import { Mail, Plug, RefreshCw } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import type { ChannelFetchSource } from '../../../services/clients/deskSourcesApi';
@@ -37,19 +36,13 @@ export const FetchSourcePicker: React.FC<FetchSourcePickerProps> = ({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
       <Popover.Portal>
-        <HandoffPopoverContent
+        <Popover.Content
           align='end'
           side='bottom'
           sideOffset={6}
           avoidCollisions
           collisionPadding={16}
-          className={cn(
-            'z-50 w-64 rounded-lg border border-border bg-popover p-1 shadow-md',
-            'data-[state=open]:animate-in data-[state=closed]:animate-out',
-            'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-            'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-            'duration-150',
-          )}
+          className={cn('w-64 p-1', 'duration-150')}
         >
           <div className='px-2 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground'>
             Fetch from
@@ -99,7 +92,7 @@ export const FetchSourcePicker: React.FC<FetchSourcePickerProps> = ({
               <span className='truncate'>{source.displayName}</span>
             </button>
           ))}
-        </HandoffPopoverContent>
+        </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );

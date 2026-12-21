@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import * as ToggleGroup from '@radix-ui/react-toggle-group';
 import {
   Calendar as CalendarIcon,
@@ -369,7 +369,7 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
 
       <Popover.Portal>
         <Popover.Content
-          className='z-50 bg-card rounded-xl shadow-2xl border border-border overflow-hidden flex flex-col md:flex-row animate-in fade-in zoom-in-95 duration-150'
+          className='overflow-hidden flex flex-col md:flex-row animate-in fade-in zoom-in-95 duration-150 p-0'
           align='start'
           sideOffset={8}
         >

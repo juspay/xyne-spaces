@@ -9,7 +9,13 @@ import Avatar from '../../ui/Avatar/Avatar';
 import { Switch } from '../../ui/Switch';
 import Input from '../../ui/Input/Input';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../ui/Select/SelectLegacy';
 import { MultiSelect } from '../../ui/MultiSelect';
 import { Tooltip } from '../../ui/Tooltip';
 import { Dialog } from '../../ui/Dialog/Dialog';

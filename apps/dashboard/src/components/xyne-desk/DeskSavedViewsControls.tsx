@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, type ReactElement, type CSSProperties } from 'react';
-import * as Popover from '@radix-ui/react-popover';
-import { HandoffPopoverContent } from '../ui/Popover/Popover';
+import * as Popover from '../ui/Popover/PopoverParts';
 import { toast } from '@/utils/toast';
 import { SavedConfigVisibility } from '@xyne/shared';
 import {
@@ -384,12 +383,12 @@ export function DeskSavedViewsControls({
           </button>
         </Popover.Trigger>
 
-        <HandoffPopoverContent
+        <Popover.Content
           side='bottom'
           align='end'
           sideOffset={6}
           ref={contentRef}
-          className='z-60 w-80 bg-popover border border-border rounded-xl shadow-lg flex flex-col relative'
+          className='w-80 flex flex-col relative p-0'
         >
           {/* Dirty-state banner — non-owner edited a public view */}
           {activeView && !isOwnActiveView && isDirty && !showSaveForm && (
@@ -659,7 +658,7 @@ export function DeskSavedViewsControls({
                 />
               );
             })()}
-        </HandoffPopoverContent>
+        </Popover.Content>
       </Popover.Root>
 
       {/* Delete confirmation dialog */}

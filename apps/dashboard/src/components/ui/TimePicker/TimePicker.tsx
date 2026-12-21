@@ -4,7 +4,7 @@
  * A lightweight 12-hour time picker using Radix Popover + ToggleGroup.
  */
 
-import * as Popover from '@radix-ui/react-popover';
+import * as Popover from '../Popover/PopoverParts';
 import * as ToggleGroup from '@radix-ui/react-toggle-group';
 import { Clock } from 'lucide-react';
 import React, { useState, useEffect } from 'react';
@@ -130,11 +130,8 @@ export const TimePicker: React.FC<TimePickerProps> = ({
       <Popover.Portal>
         <Popover.Content
           className={cn(
-            'w-fit rounded-lg border border-border bg-background shadow-lg overflow-hidden z-50',
+            'w-fit overflow-hidden p-0',
             // Animation classes
-            'data-[state=open]:animate-in data-[state=closed]:animate-out',
-            'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-            'data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
             'duration-200',
           )}
           align='start'

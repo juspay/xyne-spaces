@@ -15,7 +15,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../../ui/Select/Select';
+} from '../../ui/Select/SelectLegacy';
 
 const UNSELECTED_VALUE = '__unselected__';
 
