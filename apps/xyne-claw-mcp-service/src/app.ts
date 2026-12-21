@@ -274,6 +274,8 @@ export function createMcpServiceApp(
       return send(res, 400, { ok: false, code: "bad-request", error: "invalid dispatch" });
     }
     const caller = (req as RawRequest).caller;
+    // set by the assertion check above every route; without it no session is the caller's own
+    if (!caller) return send(res, 403, { ok: false, code: "unauthorized", error: "Unauthorized" });
     const spacesServer = Object.hasOwn(SPACES_SERVERS, connector.serverType);
     if (body["spaces"] !== undefined && (caller !== DATA_PLANE || !spacesServer)) {
       return send(res, 400, { ok: false, code: "bad-request", error: "spaces is only for the data plane's Spaces calls" });
@@ -336,7 +338,7 @@ export function createMcpServiceApp(
     if (await launchRefused(res, req, target, policy, check)) return;
     if (action === "list") {
       try {
-        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller ?? "") } });
+        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller) } });
       } catch (err) {
         handleError(res, err, `list ${target.serverType}`);
       }
@@ -344,7 +346,7 @@ export function createMcpServiceApp(
     }
     const call = async () =>
       shapeCallResult(
-        await poolCallTool(target, caller ?? "", tool, args, meta),
+        await poolCallTool(target, caller, tool, args, meta),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
         (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );
