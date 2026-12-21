@@ -45,7 +45,7 @@ type call struct {
 // runCall transcribes the job's call until the room is gone, the server ends the job (`ended`) or
 // the worker shuts down (`shutdown`): then the backend's redispatch brings another agent, which
 // continues from what this one stored.
-func runCall(shutdown context.Context, cfg config, s *services, bucket *storage.BucketHandle, url, token string, job *livekit.Job, ended <-chan struct{}) error {
+func runCall(shutdown context.Context, s *services, bucket *storage.BucketHandle, url, token string, job *livekit.Job, ended <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := &call{id: job.Room.GetName(), services: s, ctx: ctx, tracks: map[string]func(){}}
@@ -83,11 +83,14 @@ func runCall(shutdown context.Context, cfg config, s *services, bucket *storage.
 		case <-ctx.Done():
 		}
 	}
-	cb.OnDisconnectedWithReason = func(reason lksdk.DisconnectionReason) {
-		slog.Info("room_left", "call_id", c.id, "reason", reason)
-		go func() {
-			left <- reason == lksdk.RoomClosed || reason == lksdk.ParticipantRemoved || !roomOpen(cfg, c.id)
-		}()
+	cb.OnDisconnected = func() {
+		// The server's own reason: the callback's reports a deleted room as "other reasons".
+		reason := c.room.DisconnectReason()
+		slog.Info("room_left", "call_id", c.id, "reason", reason.String())
+		select {
+		case left <- callOver(reason):
+		default:
+		}
 	}
 	// One attempt: a failed join fails the job, and the backend redispatches the call.
 	c.room = lksdk.NewRoom(cb)
@@ -254,12 +257,12 @@ func transcriptionEnabled(metadata string, current bool) bool {
 	return *m.TranscriptionEnabled
 }
 
-// roomOpen reports whether the call's room still exists: a room deleted under the agent can reach
-// it as a plain disconnect rather than RoomClosed. When LiveKit cannot say, it is open.
-func roomOpen(cfg config, name string) bool {
-	time.Sleep(2 * time.Second) // let a closing room finish closing
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rooms, err := lksdk.NewRoomServiceClient(cfg.livekitURL, cfg.apiKey, cfg.apiSecret).ListRooms(ctx, &livekit.ListRoomsRequest{Names: []string{name}})
-	return err != nil || len(rooms.GetRooms()) > 0
+// callOver reports whether the server ended the call for this agent. After any other reason, a lost
+// connection above all, the call may still be going on.
+func callOver(reason livekit.DisconnectReason) bool {
+	switch reason {
+	case livekit.DisconnectReason_ROOM_DELETED, livekit.DisconnectReason_ROOM_CLOSED, livekit.DisconnectReason_PARTICIPANT_REMOVED:
+		return true
+	}
+	return false
 }

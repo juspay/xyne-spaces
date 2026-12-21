@@ -134,7 +134,7 @@ func (w *worker) start(ctx context.Context, a *livekit.JobAssignment) {
 	w.reportStatus()
 	w.running.Go(func() {
 		status, reason := livekit.JobStatus_JS_SUCCESS, ""
-		if err := runCall(ctx, w.cfg, w.services, w.bucket, url, a.Token, job, ended); err != nil {
+		if err := runCall(ctx, w.services, w.bucket, url, a.Token, job, ended); err != nil {
 			status, reason = livekit.JobStatus_JS_FAILED, err.Error()
 			slog.Error("call_failed", "room", job.Room.GetName(), "job_id", job.Id, "error", err)
 		}
