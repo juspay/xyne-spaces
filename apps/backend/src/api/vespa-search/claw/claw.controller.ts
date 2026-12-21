@@ -286,6 +286,21 @@ export const clawActivityProfile = controller(
 // cmd+K's GET /vespaSearch/claw reads hashed values and refills only names from Postgres, which
 // has no chunk text.
 
+/**
+ * policyFor KB files. The kb-* tools exist to hand over text, so a caller that cannot receive it is
+ * refused: answered without it, a match would read as "no match" and a file as empty.
+ */
+function kbPolicyFor(principal: Principal, transitCaller: TransitCaller) {
+  const policy = policyFor('file', principal, transitCaller);
+  if (policy.dropSealed) {
+    throw new ContractError(403, {
+      error: 'Knowledge base text is encrypted and cannot be sent to this caller: it has no transit key, or answer encryption is off.',
+      code: 'KB_TEXT_UNAVAILABLE',
+    });
+  }
+  return policy;
+}
+
 /** POST /vespaSearch/claw/kb/search: KB files matching a query, each with its best chunks. */
 export const clawKbSearch = controller(
   api.vespaSearch.claw.kbSearch,
@@ -293,7 +308,8 @@ export const clawKbSearch = controller(
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
-      const answer = kbSearchAnswerOf(await runVespa(buildKbSearch(body, principal)), policyFor('file', principal, transitCaller));
+      const policy = kbPolicyFor(principal, transitCaller);
+      const answer = kbSearchAnswerOf(await runVespa(buildKbSearch(body, principal)), policy);
       logger.info('[clawVespa] kbSearch', { hits: answer.hits.length });
       return { success: true as const, ...answer };
     }),
@@ -306,8 +322,9 @@ export const clawKbDocSearch = controller(
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
+      const policy = kbPolicyFor(principal, transitCaller);
       const raw = await runVespa(buildKbDocSearch(body.docId, body.query, principal));
-      const answer = kbDocSearchAnswerOf(raw, body.limit ?? 15, policyFor('file', principal, transitCaller));
+      const answer = kbDocSearchAnswerOf(raw, body.limit ?? 15, policy);
       logger.info('[clawVespa] kbDocSearch', { hits: answer.hits.length });
       return { success: true as const, ...answer };
     }),
@@ -320,8 +337,9 @@ export const clawKbChunks = controller(
   async ({ query, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
+      const policy = kbPolicyFor(principal, transitCaller);
       const range = { start: query.start ?? 0, limit: query.limit ?? 15 };
-      const read = kbChunksOf(await runVespa(buildKbFileRead(query.docId, principal)), range, policyFor('file', principal, transitCaller));
+      const read = kbChunksOf(await runVespa(buildKbFileRead(query.docId, principal)), range, policy);
       if (!read) throw new ContractError(404, { error: 'No such file in the knowledge base.' });
       logger.info('[clawVespa] kbChunks', { chunks: read.chunks.length });
       return { success: true as const, ...read };

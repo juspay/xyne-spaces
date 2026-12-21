@@ -1,5 +1,5 @@
 import { isCiphertextValue } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { UnreadableString, api } from '@xyne/spec';
 import type { z } from 'zod';
 import { parseDateToTimestamp, parseTimeKeyword } from '@/vespa/src/utils/dateParser';
 import { VespaQueryParams } from '@/vespa/src/utils/YqlBuilder';
@@ -846,8 +846,8 @@ export function buildActivityProfile(userId: string, principal: Principal, now =
 // ── The knowledge base (kb-search, kb-search-within-doc, kb-get-chunks) ─────────
 // A KB file is a `file` document of subApp "collections": its docId is the collection item's
 // fileId, clId its root collection, and its access the `file` area's. Its chunk text comes back as
-// Vespa holds it, so nothing here reads it: chunks are picked by rank scores and positions, and the
-// kb-* tools clean the text once Claw has opened it.
+// Vespa holds it, and nothing here reads it: chunks are picked by rank scores and positions, and the
+// answers carry the text as UnreadableString. The kb-* tools clean it once Claw has opened it.
 
 const KB_FILES = ['docType contains "file"', 'subApp contains "collections"'];
 
@@ -1185,6 +1185,8 @@ export function activityProfileOf(raw: unknown, policy: Omit<AnswerPolicy, 'sour
 }
 
 // ── Knowledge base answers ────────────────────────────────────────────────────
+// guardString checks a text's shape (ciphertext, or plain where stored data is plain), then it is
+// boxed: the response boundary opens it and the answer step re-encrypts it for Claw.
 
 /** How many chunks claw_chunks holds: claw_best_chunks in file.sd is `top(3, chunk_scores)`. */
 const CLAW_CHUNKS = 3;
@@ -1240,7 +1242,7 @@ export function kbSearchAnswerOf(raw: unknown, policy: AnswerPolicy) {
       docId,
       ...(typeof clId === 'string' && clId ? { collectionId: clId } : {}),
       relevance: typeof hit['relevance'] === 'number' ? hit['relevance'] : 0,
-      chunks: clawChunksOf(chunkScoresOf(fields), texts),
+      chunks: clawChunksOf(chunkScoresOf(fields), texts).map((c) => ({ ...c, text: UnreadableString.make(c.text) })),
     }];
   });
   return { ...(totalCount !== undefined ? { totalCount } : {}), hits };
@@ -1281,7 +1283,7 @@ export function kbDocSearchAnswerOf(raw: unknown, limit: number, policy: AnswerP
     .slice(0, limit)
     .flatMap(({ index, score }) => {
       const text = chunkText('chunks_summary', body[index], policy);
-      return text ? [{ index, score, text, ...map.get(index) }] : [];
+      return text ? [{ index, score, text: UnreadableString.make(text), ...map.get(index) }] : [];
     });
   return { totalChunks: body.length, hits };
 }
@@ -1297,7 +1299,7 @@ export function kbChunksOf(raw: unknown, range: { start: number; limit: number }
   const window = body.slice(start, start + limit);
   const chunks = window.flatMap((v, i) => {
     const text = chunkText('chunks_summary', v, policy);
-    return text === undefined ? [] : [{ index: start + i, text, ...map.get(start + i) }];
+    return text === undefined ? [] : [{ index: start + i, text: UnreadableString.make(text), ...map.get(start + i) }];
   });
   return { totalChunks: body.length, start, end: start + window.length - 1, chunks };
 }
