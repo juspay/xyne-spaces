@@ -623,7 +623,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     mode,
     experiment: rawExperiment,
     planContinuation,
-    awakening,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
   } = req.body as ValidatedRunPayload;
@@ -816,7 +815,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       planContinuation,
       shouldGenerateFollowUpSuggestions,
       typeof callbackUrl === "string" ? callbackUrl : undefined,
-      awakening,
       agentHandoff,
     ).catch((err) => {
       clog.error(`[run] detached run failed to start (sessionId=${sessionId}): ${err instanceof Error ? err.message : String(err)}`);
@@ -947,7 +945,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         planContinuation,
         shouldGenerateFollowUpSuggestions,
         typeof callbackUrl === "string" ? callbackUrl : undefined,
-        awakening,
         agentHandoff,
       );
     } catch (err) {
@@ -1522,16 +1519,6 @@ async function processBoundTask(
   planContinuation?: boolean,
   shouldGenerateFollowUpSuggestions?: boolean,
   lateFollowUpCallbackUrl?: string,
-  /** Present when claw-auth woke this agent on its own (heartbeat / reflex). */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-    windowStartMs?: number;
-    windowEndMs?: number;
-    entryPath?: string;
-  },
   agentHandoff?: AgentHandoffNote,
   execution?: RunExecutionState,
 ): Promise<void> {
@@ -4114,16 +4101,6 @@ async function processBoundTask(
             if (active) active.requestGracefulInterruptSummary = requestSummary;
           },
         },
-        ...(awakening
-          ? {
-              awakening: {
-                kind: awakening.kind,
-                writePolicy: awakening.writePolicy,
-                shadow: awakening.shadow,
-                ...(awakening.injectEnabled !== undefined ? { injectEnabled: awakening.injectEnabled } : {}),
-              },
-            }
-          : {}),
       });
 
     // Capture provider-fallback context so an empty FINAL result can tell the

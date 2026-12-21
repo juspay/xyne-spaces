@@ -55,10 +55,9 @@ import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser 
 import { writeAuditLog } from "../lib/audit.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { buildAvailableToolsCatalog } from "./tools.js";
-import { validateAgentModelConfig, validateAwakeningConfig } from "../lib/agent-config-validation.js";
+import { validateAgentModelConfig } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
 import { refreshRoutingCard } from "../agent-proactivity/card.js";
-import { syncAwakeningState } from "../awakening/lifecycle.js";
 import { removeAgentFromIndex, syncAgentToIndexBestEffort } from "../services/agent-index/index.js";
 import { auditModelSettingsChange } from "../lib/model-settings-audit.js";
 import { validateKbGrants } from "../lib/spaces-kb.js";
@@ -1057,11 +1056,6 @@ router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
         res.status(400).json({ success: false, error: configCheck.error });
         return;
       }
-      const awakeningCheck = validateAwakeningConfig(normalizedConfig as Record<string, unknown>);
-      if (!awakeningCheck.ok) {
-        res.status(400).json({ success: false, error: awakeningCheck.error });
-        return;
-      }
       const proactivityCheck = validateProactivityConfig(normalizedConfig as Record<string, unknown>);
       if (!proactivityCheck.ok) {
         res.status(400).json({ success: false, error: proactivityCheck.error });
@@ -1122,23 +1116,14 @@ router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
 
     const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
 
-    // Refresh the routing index so discovery reflects this edit. Same
-    // best-effort contract as the awakening sync below.
+    // Refresh the routing index so discovery reflects this edit. Best-effort:
+    // a failure here must not fail the config write.
     syncAgentToIndexBestEffort(agent.id, existing.orgId, existing.slug);
 
     // A prompt or tools edit changes what the routing card says; a no-op when it doesn't.
     if (normalizedConfig !== undefined || systemPrompt !== undefined || description !== undefined) {
       void refreshRoutingCard(existing.id).catch((e) =>
         log.warn(`[agents] routing card refresh failed for ${existing.slug}:`, e instanceof Error ? e.message : e),
-      );
-    }
-
-    // Create/park the scheduler state row so the awakening tick starts or
-    // stops seeing this agent. Best-effort: a failure here must not fail the
-    // config write — the next write, or a manual re-enable, reconciles it.
-    if (normalizedConfig !== undefined) {
-      await syncAwakeningState(existing.id, existing.orgId, normalizedConfig).catch((e) =>
-        log.warn(`[agents] syncAwakeningState failed for ${existing.slug}:`, e instanceof Error ? e.message : e),
       );
     }
 

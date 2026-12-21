@@ -202,7 +202,7 @@ export interface StartRunInput {
   userId: string;
   agentSlug: string;
   orgId: string;
-  triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "heartbeat" | "reflex" | "proactivity" | "app" | "delegation" | MessagingChannelKey;
+  triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | "app" | "delegation" | MessagingChannelKey;
   task: string;
   conversationId?: string | null;
   scheduledJobId?: string | null;
@@ -1124,8 +1124,8 @@ export const agentRunRepository = {
   listSessionAclForConversation: (conversationId: string) =>
     prisma.agentRun.findMany({
       where: { conversationId },
-      // triggerSource: an awakened run (heartbeat / reflex) has no human owner,
-      // so the cross-user tool-result redaction must not apply to it.
+      // triggerSource: an agent-owned run (lib/agent-owned-runs.ts) has no human
+      // owner, so the cross-user tool-result redaction must not apply to it.
       select: { sessionId: true, userId: true, usedUserToken: true, triggerSource: true },
     }),
 

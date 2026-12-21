@@ -1,11 +1,17 @@
-import type { AwakeningSkill } from "../awakening/skills.js";
+/** A skill shipped inline on the run payload; xyne-claw writes it into the session's skill directory as SKILL.md. */
+export interface InlineSkill {
+  slug: string;
+  name: string;
+  description: string;
+  content: string;
+}
 
 /**
- * The contract of an unprompted answer, inlined on every proactivity run for the same
- * reason awakening's skills are: a seeded skill can be missing, and an agent answering
- * nobody's request without its contract would improvise.
+ * The contract of an unprompted answer, inlined on every proactivity run rather than
+ * seeded: a seeded skill can be missing, and an agent answering nobody's request
+ * without its contract would improvise.
  */
-export const PROACTIVE_SKILL: AwakeningSkill = {
+export const PROACTIVE_SKILL: InlineSkill = {
   slug: "xyne-proactive",
   name: "xyne-proactive",
   description:

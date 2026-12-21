@@ -3,12 +3,12 @@ import { isAgentOwnedRun } from "./agent-owned-runs.js";
 
 /**
  * The cross-user redaction exists to protect a HUMAN's private Spaces data in
- * a tool result. An awakened run has no human owner — it runs as the agent's
- * own bot identity — so the redaction protects nobody and only blinds the
- * admin who has to decide whether to take the agent out of shadow mode.
+ * a tool result. A stored run the agent started by itself has no human owner —
+ * it ran as the agent's own bot identity — so the redaction protects nobody
+ * and only blinds the admin reading what the agent did.
  */
 describe("isAgentOwnedRun", () => {
-  it("is true for the unattended wake kinds", () => {
+  it("is true for the agent-owned trigger sources", () => {
     expect(isAgentOwnedRun("heartbeat")).toBe(true);
     expect(isAgentOwnedRun("reflex")).toBe(true);
   });
