@@ -1441,45 +1441,6 @@ export const agentRunRepository = {
       .sort((a, b) => b.downCount - a.downCount || b.ratedCount - a.ratedCount);
   },
 
-  /** Most recent thumbs-down runs with user email joined. */
-  recentDownRuns: async (cutoff: Date | null, limit: number, orgId?: string) => {
-    const rows = await prisma.agentRun.findMany({
-      where: {
-        rating: "down",
-        ...(orgId ? { orgId } : {}),
-        ...(cutoff ? { ratedAt: { gte: cutoff } } : {}),
-      },
-      orderBy: { ratedAt: "desc" },
-      take: limit,
-      select: {
-        sessionId: true,
-        agentSlug: true,
-        orgId: true,
-        userId: true,
-        task: true,
-        ratingComment: true,
-        ratedAt: true,
-        conversationId: true,
-      },
-    });
-    const userIds = [...new Set(rows.map((r) => r.userId))];
-    const users = userIds.length > 0
-      ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, email: true } })
-      : [];
-    const emailById = new Map(users.map((u) => [u.id, u.email] as const));
-    return rows.map((r) => ({
-      sessionId: r.sessionId,
-      agentSlug: r.agentSlug,
-      orgId: r.orgId,
-      userId: r.userId,
-      userEmail: emailById.get(r.userId) ?? null,
-      task: r.task.length > 200 ? r.task.slice(0, 200) + "…" : r.task,
-      ratingComment: r.ratingComment,
-      ratedAt: r.ratedAt,
-      conversationId: r.conversationId,
-    }));
-  },
-
   /**
    * Aggregate usage stats per agent within a window. Null cutoff = all time.
    * Sums tokensIn, tokensOut, tokensCacheRead, tokensCacheWrite and counts

@@ -788,7 +788,7 @@ function fallbackLabel(groupBy: GroupBy, key: string): string {
   return key;
 }
 
-async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
+async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requesterId" | "tz">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
   const { orgId } = q;
   const ids = keys.filter((k) => k !== "");
   const out = new Map<string, { label: string; sublabel?: string; spacesUserId?: string }>();
@@ -806,18 +806,31 @@ async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId">, groupBy: 
     for (const i of identities) if (i.userId && !spaces.has(i.userId)) spaces.set(i.userId, i.surfaceUserId);
     for (const u of users) out.set(u.id, { label: u.name || u.email, sublabel: u.email, ...(spaces.get(u.id) ? { spacesUserId: spaces.get(u.id)! } : {}) });
   } else if (groupBy === "session") {
-    const metas = await prisma.chatConversationMeta.findMany({ where: { orgId, conversationId: { in: ids } }, select: { conversationId: true, title: true } });
+    // The viewer's own title for a session. Any other session is named by its agent, whose it
+    // is and when it started, never by what was asked in it.
+    const metas = await prisma.chatConversationMeta.findMany({
+      where: { orgId, conversationId: { in: ids }, userId: q.requesterId, title: { not: null } },
+      select: { conversationId: true, title: true },
+    });
     for (const m of metas) if (m.title && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
-    // Untitled sessions fall back to their first message, as the chat sidebar does.
     const untitled = ids.filter((id) => !out.has(id));
     if (untitled.length > 0) {
       const firsts = await prisma.agentRun.findMany({
         where: { orgId, conversationId: { in: untitled } },
         distinct: ["conversationId"],
         orderBy: [{ conversationId: "asc" }, { startedAt: "asc" }],
-        select: { conversationId: true, task: true },
+        select: { conversationId: true, agentSlug: true, userId: true, startedAt: true },
       });
-      for (const r of firsts) if (r.conversationId && r.task.trim()) out.set(r.conversationId, { label: r.task.trim().replace(/\s+/g, " ").slice(0, 80) });
+      const [agents, users] = await Promise.all([
+        labelsFor(q, "agent", [...new Set(firsts.map((r) => r.agentSlug))]),
+        labelsFor(q, "user", [...new Set(firsts.map((r) => r.userId))]),
+      ]);
+      const started = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: q.tz });
+      for (const r of firsts) {
+        if (!r.conversationId) continue;
+        const parts = [agents.get(r.agentSlug)?.label ?? r.agentSlug, users.get(r.userId)?.label, started.format(r.startedAt)];
+        out.set(r.conversationId, { label: parts.filter(Boolean).join(" · ") });
+      }
     }
   }
   return out;
@@ -870,14 +883,14 @@ export async function fetchSessionTimeline(q: UsageQuery, conversationId: string
   if (rows.length === 0) return null;
   const truncated = rows.length > MAX_SESSION_CALLS;
   const kept = rows.slice(0, MAX_SESSION_CALLS);
-  const [runs, meta] = await Promise.all([
+  const [runs, labels] = await Promise.all([
     prisma.agentRun.findMany({
       where: { orgId: q.orgId, conversationId, ...(q.isAdmin ? {} : { userId: q.requesterId }) },
       select: { sessionId: true, agentSlug: true },
       orderBy: { startedAt: "asc" },
       take: 1000,
     }),
-    prisma.chatConversationMeta.findFirst({ where: { orgId: q.orgId, conversationId, title: { not: null } }, select: { title: true } }),
+    labelsFor(q, "session", [conversationId]),
   ]);
   const calls = withCumulativeCost(kept.map((c) => ({
     id: c.id,
@@ -914,7 +927,7 @@ export async function fetchSessionTimeline(q: UsageQuery, conversationId: string
   };
   return {
     conversationId,
-    label: meta?.title ?? null,
+    label: labels.get(conversationId)?.label ?? null,
     totals: withTotal(totalsRow),
     runs: runs.map((r) => ({ runId: r.sessionId, agentSlug: r.agentSlug })),
     calls,
