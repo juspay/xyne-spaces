@@ -54,3 +54,46 @@ def test_google_hosts():
     assert google_speech_host("us") == "us-speech.googleapis.com"
     assert google_speech_host("global") == "speech.googleapis.com"
     assert google_speech_host(None) == "speech.googleapis.com"
+
+
+def test_a_clip_uses_azure_unless_google_or_deepgram():
+    """The ticket asked for is the one of the provider that runs (neurolink and chutes clips run Azure)."""
+    from types import SimpleNamespace
+    from transcribe_audio_handler import _clip_provider
+
+    def pick(voice, stt):
+        return _clip_provider(SimpleNamespace(voice_input_stt_model=voice, stt_model=stt))
+
+    assert [pick("google", "azure"), pick("", "Deepgram")] == ["google", "deepgram"]
+    assert [pick("neurolink", ""), pick("", "chutes"), pick("azure", "google"), pick("", "")] == ["azure"] * 4
+
+
+def test_a_call_without_a_usable_ticket_is_known_before_start():
+    from modules.multi_user_transcriber import MultiUserTranscriber
+
+    def usable(tickets, *, provider="azure", model="google", override=None):
+        t = MultiUserTranscriber.__new__(MultiUserTranscriber)
+        t._stt_provider, t._stt_model, t._stt_model_override = provider, model, override
+        t._stt_gateway = SttGateway("http://gw:3022", {p: T for p in tickets}) if tickets is not None else None
+        t._google_stt_project, t._azure_deployment, t._neurolink_model = "p", "d", "m"
+        t._neurolink_fallback_logged = t._stt_fallback_logged = False
+        return t._has_usable_stt()
+
+    assert usable(["google"]) and usable(["azure"]) and usable(["deepgram"], override="deepgram")
+    assert usable(["chutes"], provider="chutes")
+    assert not usable(None) and not usable([]) and not usable(["chutes"]) and not usable(["google"], provider="chutes")
+
+
+def test_stt_model_env_runs_unless_the_backend_overrides_it():
+    from modules.multi_user_transcriber import MultiUserTranscriber
+
+    def resolved(stt_model, override=None):
+        t = MultiUserTranscriber.__new__(MultiUserTranscriber)
+        t._stt_provider, t._stt_model, t._stt_model_override = "azure", stt_model, None
+        t._stt_gateway = SttGateway("http://gw:3022", {p: T for p in ("google", "deepgram", "azure", "neurolink")})
+        t._google_stt_project, t._azure_deployment, t._neurolink_model = "p", "d", "m"
+        t.set_stt_model_override(override)
+        return t._resolve_stt_model()
+
+    assert [resolved(m) for m in ("google", "deepgram", "azure")] == ["google", "deepgram", "azure"]
+    assert resolved("deepgram", "neurolink") == "neurolink"

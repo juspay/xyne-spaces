@@ -485,6 +485,9 @@ class MultiUserTranscriber:
         self._neurolink_url: str = (os.getenv("NEUROLINK_STT_URL") or "").strip().rstrip("/")
         self._neurolink_model: str = (os.getenv("NEUROLINK_STT_MODEL") or "").strip()
         self._neurolink_fallback_logged = False
+        self._stt_fallback_logged = False
+        # No usable STT ticket: the agent stays in the call, without transcription
+        self._stt_unavailable = False
         # NeuroLink sessions only: set while the STT owes no final (see _close_session)
         self._final_settled: Dict[AgentSession, asyncio.Event] = {}
 
@@ -805,6 +808,10 @@ class MultiUserTranscriber:
         - Listeners (no mic) never get a session → no VAD inference overhead
         - Pool auto-replenishes in background to stay ready
         """
+        if not self._has_usable_stt():
+            self._stt_unavailable = True
+            logger.error("transcription_unavailable | reason=no_usable_stt_ticket, agent_stays=true")
+            return
         try:
             # Pre-warm session pool FIRST so sessions are ready before any track arrives
             await self._warm_pool()
@@ -1174,6 +1181,8 @@ class MultiUserTranscriber:
         """Run `model` in parallel with the visible STT on every speaker's audio, never shown,
         and send both transcripts to the NeuroLink eval endpoint (modules/stt_eval.py)."""
         model = (model or "").lower()
+        if model == "env":  # AGENT_STT_MODEL in the backend's callSttRouting.ts
+            model = self._stt_model
         if not model or self._stt_provider == "chutes" or model not in SUPPORTED_STT_MODELS:
             return
         primary = self._resolve_stt_model()
@@ -1310,9 +1319,24 @@ class MultiUserTranscriber:
             if not self._neurolink_fallback_logged:
                 self._neurolink_fallback_logged = True
                 logger.warning(f"stt_model_unavailable | requested=neurolink, reason=not_configured, falling_back_to={model}")
-        if model in ("deepgram", "google") and self._stt_model_available(model):
-            return model
+        if model in ("deepgram", "google"):
+            if self._stt_model_available(model):
+                return model
+            # No ticket: the provider is missing from STT_PROVIDERS, or issuing it failed.
+            if not self._stt_fallback_logged:
+                self._stt_fallback_logged = True
+                logger.warning(
+                    f"stt_model_unavailable | requested={model}, "
+                    f"source={'call' if self._stt_model_override else 'STT_MODEL'}, "
+                    f"tickets={sorted(self._stt_gateway.tickets) if self._stt_gateway else []}, falling_back_to=azure"
+                )
         return "azure"
+
+    def _has_usable_stt(self) -> bool:
+        """Whether _create_stt can build an STT for this call."""
+        if self._stt_provider == "chutes":
+            return self._stt_gateway is not None and self._stt_gateway.has("chutes")
+        return self._stt_model_available(self._resolve_stt_model())
     
     def is_enabled(self) -> bool:
         """Current authoritative transcription state (True = capturing)."""
@@ -1367,6 +1391,8 @@ class MultiUserTranscriber:
         - Skips if session already exists or creation is in progress
         - After creation, re-checks mute state in case participant muted during async creation
         """
+        if self._stt_unavailable:
+            return
         # Host kill-switch: no sessions while transcription is off (covers the
         # track_unmuted path too, not just track_subscribed).
         if not self._enabled:

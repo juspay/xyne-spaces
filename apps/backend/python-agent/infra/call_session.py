@@ -115,7 +115,8 @@ def _stt_gateway(room_name: str, stt_gateway_url: Optional[str], data: dict) -> 
 
 
 async def fetch_call_session(
-    backend_url: str, api_key: str, room_name: str, dispatch_id: str, stt_gateway_url: Optional[str] = None
+    backend_url: str, api_key: str, room_name: str, dispatch_id: str, stt_gateway_url: Optional[str] = None,
+    stt_model: Optional[str] = None,
 ) -> CallSession:
     """Raises CallSessionError if the backend refuses or can't be reached."""
     if not backend_url or not api_key:
@@ -139,6 +140,9 @@ async def fetch_call_session(
     headers = {"x-api-key": api_key, "Content-Type": "application/json"}
     # The backend gives each dispatch it created exactly one session.
     body = {"publicKey": base64.b64encode(public_key).decode("ascii"), "dispatchId": dispatch_id}
+    if stt_model:
+        # STT_MODEL: the provider the backend gets this call's ticket for.
+        body["sttModel"] = stt_model
     if transit is not None:
         # The service encrypts to this version of our pinned key, so agents roll keys on their own.
         body["transitKeyVersion"] = transit.version

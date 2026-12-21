@@ -11,6 +11,8 @@ const mockConfig = { internal: { transcriptSealingEnabled: false, transitProxyEg
 const updateCall = jest.fn();
 const findHeadMessageByCallId = jest.fn();
 const enqueue = jest.fn();
+const getRoomInfo = jest.fn();
+const issueCallSttTickets = jest.fn();
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({
@@ -30,6 +32,8 @@ jest.mock('@/services/callEncryptionService', () => ({
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
 jest.mock('@/config/env', () => ({ config: mockConfig }));
+jest.mock('@/services/liveKitService', () => ({ livekitService: { getRoomInfo } }));
+jest.mock('@/services/sttTicketService', () => ({ issueCallSttTickets }));
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ sealCallStorageKey, openTranscriptionSession }) }));
 // @xyne/shared ships ESM that jest's transform ignores — stub the enums used.
 jest.mock('@xyne/shared', () => ({
@@ -50,9 +54,22 @@ beforeEach(() => {
   claimAgentDispatch.mockResolvedValue('claimed_by_caller');
   agentDispatchRole.mockResolvedValue('transcription');
   mockConfig.internal.transcriptSealingEnabled = false;
+  getRoomInfo.mockResolvedValue({ metadata: '{"callType":"AUDIO"}' });
+  issueCallSttTickets.mockResolvedValue(null);
 });
 
 describe('POST /transcriptionAgent/:callId/session', () => {
+  it("gets STT tickets for the agent's STT_MODEL, and never fails the session over them", async () => {
+    credentialsForAgent.mockResolvedValue(null);
+    issueCallSttTickets.mockResolvedValue({ deepgram: 'ENC:v1|tk-1|t' });
+    const res = await session({ ...body, sttModel: 'deepgram' });
+    expect(issueCallSttTickets).toHaveBeenCalledWith('room-1', { callType: 'AUDIO' }, 'deepgram');
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: false, stt: { tickets: { deepgram: 'ENC:v1|tk-1|t' } } } });
+
+    getRoomInfo.mockRejectedValue(new Error('LiveKit down'));
+    expect(await session({ ...body, sttModel: 7 })).toEqual({ status: 200, body: { success: true, encrypted: false } });
+  });
+
   it('relays a service-issued key as the service encrypted it, sealing nothing', async () => {
     credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
     const res = await session(body);

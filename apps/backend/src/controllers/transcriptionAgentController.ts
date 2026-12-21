@@ -42,6 +42,8 @@ const callSessionBodySchema = z.object({
   dispatchId: z.string().min(1).max(128),
   /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
   transitKeyVersion: z.number().int().min(1).optional(),
+  /** The agent's STT_MODEL env: the provider its STT ticket is for. */
+  sttModel: z.string().max(32).optional().catch(undefined),
 });
 
 /**
@@ -182,7 +184,7 @@ class TranscriptionAgentController {
         return { status: 409, body: { success: false, error: 'Call is not running' } };
       }
 
-      const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
+      const { dispatchId, publicKey, transitKeyVersion, sttModel } = parsed.data;
       const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
@@ -242,7 +244,7 @@ class TranscriptionAgentController {
       });
 
       // Xyne Colleague runs no STT here.
-      const stt = isVoiceAgent ? {} : await this.callSttTickets(callId);
+      const stt = isVoiceAgent ? {} : await this.callSttTickets(callId, sttModel);
 
       const encryption = isVoiceAgent
         ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
@@ -288,7 +290,7 @@ class TranscriptionAgentController {
   }
 
   /** `{ stt: { tickets } }` for /session; a failure leaves the call without STT, never fails it. */
-  private async callSttTickets(callId: string): Promise<{ stt?: { tickets: Record<string, string> } }> {
+  private async callSttTickets(callId: string, agentModel?: string): Promise<{ stt?: { tickets: Record<string, string> } }> {
     try {
       const room = await livekitService.getRoomInfo(callId);
       let choice: CallSttChoice = {};
@@ -297,7 +299,7 @@ class TranscriptionAgentController {
       } catch {
         choice = {};
       }
-      const tickets = await issueCallSttTickets(callId, choice);
+      const tickets = await issueCallSttTickets(callId, choice, agentModel);
       if (!tickets) return {};
       logger.info(`[${callId}] stt_tickets_issued | providers=${Object.keys(tickets).sort().join(',') || 'none'}`);
       return { stt: { tickets } };

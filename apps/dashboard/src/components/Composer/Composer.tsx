@@ -11,7 +11,7 @@ import {
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import LinkExtension from '@tiptap/extension-link';
-import { ArrowUp, AudioLines, Loader2, Mic, Square } from 'lucide-react';
+import { ArrowUp, AudioLines, /* Loader2, Mic, */ Square } from 'lucide-react';
 import type { CommandDef } from '@xyne/shared/commands';
 import { cn } from '../../utils/classNames';
 import useMeasure from '../../hooks/useMeasure';
@@ -45,7 +45,7 @@ import {
   ModeChips,
   ModelMenu,
   PlusMenu,
-  ToolbarIconButton,
+  // ToolbarIconButton, // the mic icon's
 } from './ComposerControls';
 import { CollectionsSubmenu } from './ComposerCollections';
 import { ComposerGlow } from './ComposerGlow';
@@ -803,6 +803,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <div className='flex shrink-0 items-center gap-1.5'>
                 {fast && <FastModeToggle fast={fast} />}
                 {model && <ModelMenu model={model} returnFocus={returnFocus} side={menuSide} />}
+                {/* Mic icon off: live voice input is switched off in the backend (XYNE-67709).
                 <ToolbarIconButton
                   label={
                     voice.isTranscribing
@@ -825,6 +826,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     <Mic className='size-[18px]' aria-hidden strokeWidth={1.75} />
                   )}
                 </ToolbarIconButton>
+                */}
                 {/* Voice mode and send share one slot: an empty box offers to talk,
                   anything typed turns it into send, a running reply into stop. */}
                 <div className='relative size-8 shrink-0'>

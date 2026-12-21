@@ -111,7 +111,7 @@ async def entrypoint(ctx: JobContext):
     try:
         call_session = await fetch_call_session(
             config.backend_url, config.transcription_agent_api_key, call_id, ctx.job.dispatch_id,
-            stt_gateway_url=config.stt_gateway_url,
+            stt_gateway_url=config.stt_gateway_url, stt_model=config.stt_model,
         )
     except CallSessionError as e:
         logger.error(f"call_session_unavailable | error={e}, action=not_joining")
@@ -432,12 +432,12 @@ async def entrypoint(ctx: JobContext):
                 multi_user_transcriber.set_call_type(call_type)
                 logger.info(f"[STT Selection] Call type: {call_type}")
             
-            # Extract user's STT model preference
+            # NeuroLink, when the backend's flags turn it on; otherwise STT_MODEL runs
             stt_model_override = room_metadata.get("sttModel")
             if stt_model_override:
                 multi_user_transcriber.set_stt_model_override(stt_model_override)
                 if config.stt_provider != "chutes":
-                    logger.info(f"[STT Selection] User selected: {stt_model_override}")
+                    logger.info(f"[STT Selection] Set by the backend: {stt_model_override}")
 
             # Per-workspace NeuroLink base URL from backend feature flags (only set when NeuroLink runs)
             multi_user_transcriber.set_neurolink_base_url(room_metadata.get("neurolinkUrl"))

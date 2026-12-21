@@ -2,11 +2,11 @@ import { superpositionClient } from '@/services/superpositionClient';
 import { logger } from '@/utils/logger';
 
 /**
- * Which speech-to-text runs for a call, decided when the call's LiveKit room is created and
- * carried to the transcription agent and every client in the room metadata.
+ * What replaces the transcription agent's own STT for a call, decided when the call's LiveKit room
+ * is created and carried in the room metadata. By default nothing: the agent's STT_MODEL env runs.
  *
  * - CAC `call_stt_neurolink_enabled`: NeuroLink is the STT whose transcript is stored;
- *   otherwise the existing provider is.
+ *   otherwise the agent's STT_MODEL is.
  * - CAC `call_stt_eval_enabled`: the other STT runs in parallel on the same audio without
  *   being shown, and both transcripts are sent to NeuroLink for evaluation.
  *
@@ -30,15 +30,18 @@ const NEUROLINK_URL_KEY = 'call_stt_neurolink_url';
 // The agent sends its NeuroLink token and the call's transcripts there, so TLS only
 const ALLOWED_URL_PROTOCOLS = new Set(['https:', 'wss:']);
 const NEUROLINK_MODEL = 'neurolink';
-/** The provider calls used before NeuroLink, when the caller doesn't pick one. */
-const DEFAULT_STT_MODEL = 'google';
-/** Providers a caller may pick; anything else gets the default. */
-const EXISTING_STT_MODELS = new Set(['google', 'azure', 'deepgram']);
+/** In `sttShadowModel`: the agent's own STT_MODEL, which the backend doesn't know here. */
+export const AGENT_STT_MODEL = 'env';
+// The agent's STT_MODEL env picks the provider now, not the caller or a default here.
+// /** The provider calls used before NeuroLink, when the caller doesn't pick one. */
+// const DEFAULT_STT_MODEL = 'google';
+// /** Providers a caller may pick; anything else gets the default. */
+// const EXISTING_STT_MODELS = new Set(['google', 'azure', 'deepgram']);
 const FLAG_READ_TIMEOUT_MS = 1500;
 
 export interface CallSttRouting {
-  /** STT whose transcript is shown and stored. */
-  sttModel: string;
+  /** STT whose transcript is shown and stored; absent: the agent's STT_MODEL. */
+  sttModel?: string;
   /** STT run in parallel for evaluation only; never shown. */
   sttShadowModel?: string;
   /** Per-workspace NeuroLink base URL, only when NeuroLink runs and the flag is set. */
@@ -97,7 +100,7 @@ async function resolveNeuroLinkBaseUrl(params: {
 }
 
 export async function resolveCallSttRouting(params: {
-  requestedModel?: string | null;
+  // requestedModel?: string | null;
   workspaceId?: string | null;
   email?: string | null;
 }): Promise<CallSttRouting> {
@@ -110,14 +113,14 @@ export async function resolveCallSttRouting(params: {
     readFlag(EVAL_ENABLED_KEY, context),
   ]);
 
-  // The existing provider: what the caller asked for when it is one, else the long-standing default
-  const requested = params.requestedModel?.toLowerCase();
-  const existingModel =
-    requested && EXISTING_STT_MODELS.has(requested) ? requested : DEFAULT_STT_MODEL;
+  // // The existing provider: what the caller asked for when it is one, else the long-standing default
+  // const requested = params.requestedModel?.toLowerCase();
+  // const existingModel =
+  //   requested && EXISTING_STT_MODELS.has(requested) ? requested : DEFAULT_STT_MODEL;
 
   const routing: CallSttRouting = neuroLinkEnabled
-    ? { sttModel: NEUROLINK_MODEL, ...(evalEnabled && { sttShadowModel: existingModel }) }
-    : { sttModel: existingModel, ...(evalEnabled && { sttShadowModel: NEUROLINK_MODEL }) };
+    ? { sttModel: NEUROLINK_MODEL, ...(evalEnabled && { sttShadowModel: AGENT_STT_MODEL }) }
+    : { ...(evalEnabled && { sttShadowModel: NEUROLINK_MODEL }) };
 
   if (routing.sttModel !== NEUROLINK_MODEL && routing.sttShadowModel !== NEUROLINK_MODEL)
     return routing;

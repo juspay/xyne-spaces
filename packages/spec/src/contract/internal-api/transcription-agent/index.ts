@@ -26,7 +26,7 @@ export const transcriptionAgent = route('/transcription-agent', {
   },
   /**
    * The call key for an agent job before it joins the room (`publicKey`, `dispatchId`, optional
-   * `transitKeyVersion`): service-encrypted (`encryptedKey`) or sealed to the job's key
+   * `transitKeyVersion` and `sttModel`, its STT_MODEL env): service-encrypted (`encryptedKey`) or sealed to the job's key
    * (`sealedKey`). Every answer after the call lookup is `Cache-Control: no-store`.
    */
   session: {

@@ -27,6 +27,12 @@ from infra.stt_gateway import SttGateway, SttGatewayError, google_speech_host
 logger = get_logger(__name__)
 
 
+def _clip_provider(cfg: Config) -> str:
+    """The provider that transcribes a clip: google, deepgram, or Azure for anything else."""
+    configured = (cfg.voice_input_stt_model or cfg.stt_model or '').lower()
+    return configured if configured in ('google', 'deepgram') else 'azure'
+
+
 def _azure_client(cfg: Config, gateway: SttGateway) -> AzureOpenAI:
     """Azure OpenAI through the gateway: the ticket goes where the key did (`api-key`)."""
     if not cfg.azure_stt_model:
@@ -345,7 +351,7 @@ async def transcribe_audio(request):
             return web.json_response({'error': 'Uploaded audio is empty'}, status=400)
 
         cfg = Config.load()
-        selected_provider = (cfg.voice_input_stt_model or cfg.stt_model or 'azure').lower()
+        selected_provider = _clip_provider(cfg)
         try:
             gateway = SttGateway.from_headers(cfg.stt_gateway_url, request.headers)
             gateway.ticket(selected_provider)
@@ -383,16 +389,16 @@ async def transcribe_audio(request):
             # lists (e.g. "en-US,es-ES") don't reach the Azure API verbatim.
             azure_language = _first_language(language, 'en') if language else None
             logger.info(f'[azure] Starting transcription | model={model_name} | language={azure_language}')
-            transcript = await asyncio.to_thread(
-                _transcribe_file_with_azure,
-                azure,
-                tmp_path,
-                model_name,
-                azure_language,
-            )
+            with azure:
+                transcript = await asyncio.to_thread(
+                    _transcribe_file_with_azure,
+                    azure,
+                    tmp_path,
+                    model_name,
+                    azure_language,
+                )
             text = (getattr(transcript, 'text', '') or '').strip()
             resolved_language = azure_language or 'en'
-            selected_provider = 'azure'
             logger.info(f'[azure] Transcript ready | chars={len(text)}')
 
         total_ms = (_time.monotonic() - _request_start) * 1000
