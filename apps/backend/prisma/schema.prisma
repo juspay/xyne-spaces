@@ -42,7 +42,6 @@ model Agent {
   scopeURI      String?
 
   // Relations
-  model              Model               @relation(fields: [modelId], references: [id])
   workspace          Workspace           @relation(fields: [workspaceId], references: [id])
   agentToolsMappings AgentToolsMapping[]
   agentSteps         AgentStep[] // <-- Required for Prisma validation
@@ -51,25 +50,6 @@ model Agent {
   @@index([modelId])
   @@map("agents")
   @@schema("public")
-}
-
-model Model {
-  id            String   @id @default(cuid())
-  userDefinedId String   @unique
-  workspaceId   String
-  name          String
-  provider      String
-  credentials   String // JSON string for credentials
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  // Relations
-  agents    Agent[]
-  workspace Workspace @relation(fields: [workspaceId], references: [id])
-
-  @@index([workspaceId])
-  @@map("models")
-  @@schema("non_zero")
 }
 
 model Tool {
@@ -1779,7 +1759,6 @@ model Workspace {
   projects          Project[]
   workspaceOrgs     WorkspaceOrganization[]
   agents            Agent[]
-  models            Model[]
   tools             Tool[]
   userGroups        UserGroup[]
   roles             Role[]

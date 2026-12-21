@@ -4,7 +4,6 @@ import {
   CreateAgentInput,
   UpdateAgentInput,
   QueryOptions,
-  AgentWithModel,
   AgentWithTools,
   FullAgent,
   PaginationOptions,
@@ -17,34 +16,7 @@ export class AgentRepository extends BaseRepository<Agent, CreateAgentInput, Upd
   }
 
   async create(data: CreateAgentInput): Promise<Agent> {
-    // Handle model reference - if data contains a model string instead of proper relation
-    let createData = { ...data };
-    
-    if ('model' in data && typeof data.model === 'string') {
-      // Look up model by userDefinedId (assuming the string is a userDefinedId)
-      const modelUserDefinedId = data.model as string;
-      const existingModel = await this.db.model.findUnique({
-        where: { userDefinedId: modelUserDefinedId }
-      });
-      
-      if (!existingModel) {
-        throw new Error(`Model with userDefinedId '${modelUserDefinedId}' not found. Please create the model first.`);
-      }
-      
-      // Remove the model string and use proper Prisma connect syntax
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { model, ...restData } = data;
-      createData = {
-        ...restData,
-        model: {
-          connect: { id: existingModel.id }
-        }
-      };
-    }
-    
-    return await this.db.agent.create({
-      data: createData,
-    });
+    return await this.db.agent.create({ data });
   }
 
   async findById(id: string): Promise<Agent | null> {
@@ -109,15 +81,6 @@ export class AgentRepository extends BaseRepository<Agent, CreateAgentInput, Upd
     });
   }
 
-  async findWithModel(id: string): Promise<AgentWithModel | null> {
-    return await this.db.agent.findUnique({
-      where: { id },
-      include: {
-        model: true,
-      },
-    });
-  }
-
 
   async findWithTools(id: string): Promise<AgentWithTools | null> {
     return await this.db.agent.findUnique({
@@ -136,7 +99,6 @@ export class AgentRepository extends BaseRepository<Agent, CreateAgentInput, Upd
     return await this.db.agent.findUnique({
       where: { id },
       include: {
-        model: true,
         agentToolsMappings: {
           include: {
             tool: true,

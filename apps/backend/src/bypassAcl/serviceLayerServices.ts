@@ -4,7 +4,6 @@ import type { AuthProvider } from '@xyne/shared';
 import { asSystem, asService, inWorkspace, type TableName } from '@/bypassAcl/base';
 import { forEachWorkspace, findWorkspacesWhere, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { DatabaseClient, db } from '@/database/client';
-import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
@@ -23,7 +22,6 @@ import {
   findCalendarMeetCallsStarting,
   findMeetTranscriptUserIds,
 } from '@/services/meetTranscriptQueries';
-import { modelSyncService } from '@/services/modelSyncService';
 import {
   scheduledCallNotificationService,
   type ScheduledCallReminderData,
@@ -262,18 +260,17 @@ export function sendBotErrorMessageInWorkspace(
 }
 
 /**
- * Relocated from services/configSyncService.ts's ensureDefaultModelAndTools. One workspace at a
+ * Relocated from services/configSyncService.ts's ensureDefaults. One workspace at a
  * time, each inside its own workspace scope (service actor). A workspace that fails is logged and
  * skipped, so one bad tenant does not stop startup.
  */
 export function ensureDefaultsInEachWorkspace(): Promise<string[]> {
   return forEachWorkspace(
-    ['Model', 'Tool', 'UserGroup', 'UserGroupMapping', 'Resource'],
-    'startup: ensure each workspace has the default model, tools, groups and resources',
+    ['Tool', 'UserGroup', 'UserGroupMapping', 'Resource'],
+    'startup: ensure each workspace has the default tools, groups and resources',
     'config-sync',
     async (workspaceId) => {
       logger.info(`Processing workspace: ${workspaceId}`);
-      await configSyncService.ensureDefaultModel(workspaceId);
       await configSyncService.ensureDefaultTools(workspaceId);
       await configSyncService.ensureDefaultGroupsAndResources(workspaceId);
       return workspaceId;
@@ -349,20 +346,6 @@ export function findMicrosoftCalendarSubscriptionInWorkspace(msSubscriptionId: s
     workspaceId,
     async () =>
       await repositories.externalSources.findCalendarSourceByExternalIdentifier(msSubscriptionId),
-  );
-}
-
-/**
- * Relocated from services/modelSyncService.ts's syncWithLiteLLM. Runs in the default workspace:
- * the synced models and their credential both live there.
- */
-export function syncLiteLLMModelsInDefaultWorkspace(): Promise<void> {
-  return asService(
-    ['Model', 'OrgLLMServiceAccountCredential'],
-    'model sync: replace the LiteLLM-hosted models of the default workspace',
-    'model-sync',
-    config.defaultWorkspaceId,
-    async () => await modelSyncService.syncInDefaultWorkspace(),
   );
 }
 
