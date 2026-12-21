@@ -69,19 +69,19 @@ function getFilterEmptyMessage(activeTab: DmFilterTab): DmEmptyContent {
   switch (activeTab) {
     case 'unread':
       return {
-        illustration: 'dmUnread',
+        illustration: 'allCaughtUp',
         title: 'All caught up',
         subtitle: 'You have no unread direct messages.',
       };
     case 'groups':
       return {
-        illustration: 'dmGroups',
+        illustration: 'groupChats',
         title: 'No group chats',
         subtitle: 'Group conversations you join will appear here.',
       };
     case 'starred':
       return {
-        illustration: 'channelStarred',
+        illustration: 'starred',
         title: 'No starred conversations',
         subtitle: 'Star a direct message to keep it within reach.',
       };

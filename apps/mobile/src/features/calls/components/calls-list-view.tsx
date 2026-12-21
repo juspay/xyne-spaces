@@ -2,12 +2,13 @@ import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import { type LegendListRef } from '@legendapp/list/react-native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View, useWindowDimensions } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
 import { ListEmptyState } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
+import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
 import { useFabClearance } from '@/src/features/quick-actions';
 import { useScreenHeaderHeight } from '@/src/features/screen-header';
 import { useCalls } from '@/src/hooks/useCalls';
@@ -36,7 +37,7 @@ const getItemType = (item: CallsListItem): string => item.type;
 
 const EMPTY_CONTENT = {
   all: {
-    illustration: 'calls',
+    illustration: 'callsAll',
     title: 'No calls yet',
     subtitle: 'Start a conversation by making your first call.',
   },
@@ -46,11 +47,33 @@ const EMPTY_CONTENT = {
     subtitle: "You haven't missed any calls. All caught up!",
   },
   recorded: {
-    illustration: 'calls',
+    illustration: 'callsRecorded',
     title: 'No recorded calls',
     subtitle: 'Calls you record show up here, with their notes.',
   },
 } as const;
+
+/**
+ * The empty state, centred in the room left between the filter above it and
+ * the tab bar: a list row has no height of its own to centre in, so it takes
+ * what is left of the window below where it starts.
+ */
+function CallsEmpty({ filter }: { filter: CallsFilter }): ReactElement {
+  const { height } = useWindowDimensions();
+  const tabBarHeight = useSpacesTabBarHeight();
+  const ref = useRef<View>(null);
+  const [top, setTop] = useState<number | null>(null);
+  const measure = useCallback(() => ref.current?.measureInWindow((_x, y) => setTop(y)), []);
+  return (
+    <View
+      ref={ref}
+      onLayout={measure}
+      style={top === null ? undefined : { minHeight: height - tabBarHeight - top }}
+    >
+      <ListEmptyState {...EMPTY_CONTENT[filter]} />
+    </View>
+  );
+}
 
 /**
  * The Calls list: live calls, the next scheduled one, then earlier calls by
@@ -191,9 +214,7 @@ export function CallsListView(): ReactElement {
               <ActivityIndicator size='large' />
             </View>
           ) : (
-            <View className='py-6'>
-              <ListEmptyState {...EMPTY_CONTENT[item.filter]} />
-            </View>
+            <CallsEmpty filter={item.filter} />
           );
       }
     },

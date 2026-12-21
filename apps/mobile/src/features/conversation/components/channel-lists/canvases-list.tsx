@@ -11,7 +11,6 @@ import { ListEmpty } from './list-empty';
 import { LetterTile } from './letter-tile';
 import { groupByMonth, MonthSections } from './month-sections';
 import type { ListPageProps } from './use-page-limit';
-import { CanvasGlyph } from '@/src/ui/icons';
 
 type CanvasRow = Canvas & { participants?: readonly CanvasParticipant[] };
 
@@ -55,7 +54,7 @@ export function CanvasesList({ channelId }: ListPageProps): ReactElement {
   if (items.length === 0) {
     return (
       <ListEmpty
-        icon={CanvasGlyph}
+        illustration='drafts'
         title='No canvases yet'
         body='Canvases shared in this conversation will appear here.'
       />

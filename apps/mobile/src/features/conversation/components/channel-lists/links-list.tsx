@@ -13,7 +13,6 @@ import { ListEmpty } from './list-empty';
 import { LetterTile } from './letter-tile';
 import { groupByMonth, MonthSections } from './month-sections';
 import type { ListPageProps } from './use-page-limit';
-import { LinkGlyph } from '@/src/ui/icons';
 
 type LinkRow = QueryResultType<ReturnType<typeof queries.channelLinks>>[number];
 
@@ -44,7 +43,7 @@ export function LinksList({ channelId }: ListPageProps): ReactElement {
   if (sections.length === 0) {
     return (
       <ListEmpty
-        icon={LinkGlyph}
+        illustration='links'
         title='No links yet'
         body='Links shared in this conversation will appear here.'
       />
