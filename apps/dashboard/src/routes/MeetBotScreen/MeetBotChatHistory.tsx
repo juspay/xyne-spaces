@@ -1,7 +1,8 @@
 import { useState, type ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ChatChatting, ChevronBigDown, PinSlant } from '@xyne/icons';
+import { ChatChatting, ChevronBigDown, PinSlant, PlusDefault } from '@xyne/icons';
 import { SessionHistory, useSessionRowActions } from '../../components/AIScreen/AISidebar';
+import { Button } from '../../components/ui/Button/Button';
 import { useV2SessionsList } from '../../hooks/useAskAISessionsV2';
 import { cn } from '../../utils/classNames';
 
@@ -43,7 +44,7 @@ export function MeetBotChatHistory(): ReactElement {
         </section>
       )}
       <section aria-label='Chats'>
-        <h3>
+        <h3 className='relative'>
           <button
             type='button'
             onClick={() => setOpen(value => !value)}
@@ -66,6 +67,18 @@ export function MeetBotChatHistory(): ReactElement {
               )}
             />
           </button>
+          <Button
+            variant='ghost'
+            size='iconSm'
+            onClick={() => void navigate('chat/new')}
+            aria-label='New chat'
+            title='New chat'
+            className='absolute right-1 top-1/2 size-6 -translate-y-1/2 text-muted-foreground rounded-lg'
+            data-track-category='meet-bot'
+            data-track-name='chat-new'
+          >
+            <PlusDefault size={14} aria-hidden='true' />
+          </Button>
         </h3>
         {open && (
           <SessionHistory

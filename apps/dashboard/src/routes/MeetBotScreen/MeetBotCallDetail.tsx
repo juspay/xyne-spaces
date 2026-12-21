@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
-import { isGoogleMeetCall, meetNotetakerFallbackTitle } from '../../utils/meetNotetaker';
+import { isGoogleMeetCall } from '../../utils/meetNotetaker';
 import { queries } from '../../zero/queries';
 import CallDetailScreen from '../CallDetailScreen/CallDetailScreen';
 import { MeetingAskTray } from './MeetingAskTray';
@@ -24,12 +24,7 @@ export default function MeetBotCallDetail(): ReactElement {
       <div className='min-h-0 flex-1'>
         <CallDetailScreen backLabel='Meet Bot' />
       </div>
-      {call && (
-        <MeetingAskTray
-          call={call}
-          title={call.title || meetNotetakerFallbackTitle(call) || 'this meeting'}
-        />
-      )}
+      {call && <MeetingAskTray call={call} />}
     </div>
   );
 }

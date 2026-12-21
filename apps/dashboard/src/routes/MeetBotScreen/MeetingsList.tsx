@@ -104,16 +104,18 @@ function JoinButton({ call, className }: { call: MeetCall; className?: string })
 const SECTION_LABEL =
   'mb-1 mt-4 flex h-7 items-center gap-1.5 px-3 text-xs font-medium tracking-[0.48px] text-sidebar-foreground';
 
-/** A group heading with its kind's icon: live, up next, a later day, or a past day. */
-function SectionLabel({
+/** A group heading with its kind's icon; shared by the meetings list and the Task sheet. */
+export function SectionLabel({
   icon: Icon,
   children,
+  className,
 }: {
   icon: ComponentType<PikaIconProps>;
   children: ReactNode;
+  className?: string;
 }): ReactElement {
   return (
-    <h3 className={cn(SECTION_LABEL, ENTER)}>
+    <h3 className={cn(SECTION_LABEL, ENTER, className)}>
       <Icon size={14} aria-hidden='true' className='shrink-0 text-muted-foreground' />
       {children}
     </h3>
@@ -200,7 +202,7 @@ function MeetingTimes({
 
 // UpcomingRow repeats this on its `before:` layer, spelled out since Tailwind can't see
 // classes built at runtime.
-const CARD =
+export const CARD =
   'rounded-xl border border-sidebar-border bg-background shadow-[0_1px_2px_rgba(0,0,0,0.04),0_4px_12px_-6px_rgba(0,0,0,0.12)]';
 
 function UpcomingRow({

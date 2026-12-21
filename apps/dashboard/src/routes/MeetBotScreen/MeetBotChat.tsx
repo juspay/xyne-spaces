@@ -4,15 +4,8 @@ import {
   ArrowRight,
   BalanceScaleLaw,
   ClipboardCheck,
-  GitPullRequest,
-  GoogleMeet,
-  Hashtag,
-  ListCheck,
   Notebook,
   ReminderAnticlockwise,
-  TicketToken,
-  UserTwo,
-  VideoCallDefault,
   type PikaIconProps,
 } from '@xyne/icons';
 import { AIEmptyState } from '../../components/AIScreen/AIEmptyState';
@@ -29,47 +22,20 @@ import { addPicked, pickedRefsOf, removePicked } from '../../components/Composer
 import { knowledgeTrayItems, selectionTrayItems } from '../../components/Composer/ComposerControls';
 import { cn } from '../../utils/classNames';
 import AIScreen from '../AIScreen/AIScreen';
-import { BRIEF, TOPICS, type Answer, type Source, type SourceKind } from './meetBotMock';
 
-const EASE_OUT = 'ease-[cubic-bezier(0.23,1,0.32,1)]';
-const ENTER = cn(
-  'animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:slide-in-from-bottom-0',
-  EASE_OUT,
-);
+const ENTER =
+  'animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:slide-in-from-bottom-0 ease-[cubic-bezier(0.23,1,0.32,1)]';
 
-function LandingHeader(): ReactElement {
-  const { calls, actionItems } = BRIEF;
-  const stats = [
-    {
-      icon: GoogleMeet,
-      value: calls,
-      label: calls === 1 ? 'call this week' : 'calls this week',
-    },
-    {
-      icon: ListCheck,
-      value: actionItems,
-      label: actionItems === 1 ? 'action item for you' : 'action items for you',
-    },
-  ];
-
-  return (
-    <header>
-      <AIEmptyState className='text-left! text-[30px]!' />
-      <ul className='mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5'>
-        {stats.map(({ icon: Icon, value, label }) => (
-          <li
-            key={label}
-            className='flex items-center gap-1.5 text-sm leading-5 text-muted-foreground'
-          >
-            <Icon size={14} aria-hidden='true' />
-            <span className='font-medium tabular-nums text-foreground'>{value}</span>
-            {label}
-          </li>
-        ))}
-      </ul>
-    </header>
-  );
-}
+/** Example questions by topic; each is sent to Ask AI as typed. */
+const TOPICS = [
+  { label: 'Catch up', questions: ["Summarise yesterday's calls", 'What changed this week?'] },
+  { label: 'Action items', questions: ['What do I owe this week?', 'What is overdue?'] },
+  { label: 'Decisions', questions: ['What did we decide this week?', 'What is still undecided?'] },
+  {
+    label: 'Meeting prep',
+    questions: ['Prep me for my next call', 'Draft an agenda for my next call'],
+  },
+];
 
 // Indexed in TOPICS order; status tokens so light and dark mode come for free.
 const TOPIC_STYLE: {
@@ -145,8 +111,8 @@ function Topics({ onAsk }: { onAsk: (question: string) => void }): ReactElement 
         })}
       </ul>
 
-      {/* Reserves room for three questions so opening a topic doesn't shift the layout. */}
-      <div id='meet-bot-topic-questions' className='mt-2 min-h-[108px]'>
+      {/* Reserves room for two questions so opening a topic doesn't shift the layout. */}
+      <div id='meet-bot-topic-questions' className='mt-2 min-h-[72px]'>
         {topic && style && (
           <ul key={topic.label} className='-mx-2.5'>
             {topic.questions.map((question, i) => (
@@ -179,96 +145,6 @@ function Topics({ onAsk }: { onAsk: (question: string) => void }): ReactElement 
           </ul>
         )}
       </div>
-    </div>
-  );
-}
-
-const SOURCE_ICON: Record<SourceKind, ComponentType<PikaIconProps>> = {
-  call: VideoCallDefault,
-  pr: GitPullRequest,
-  channel: Hashtag,
-  ticket: TicketToken,
-  people: UserTwo,
-};
-
-function SourceChip({
-  source,
-  withIcon = false,
-}: {
-  source: Source;
-  withIcon?: boolean;
-}): ReactElement {
-  const Icon = SOURCE_ICON[source.kind];
-  return (
-    <span className='inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 align-middle text-xs leading-4 text-muted-foreground'>
-      {withIcon && <Icon size={11} aria-hidden='true' />}
-      {source.label}
-    </span>
-  );
-}
-
-/** A Meet Bot answer: intro, items, outro and sources. */
-export function AnswerView({
-  answer,
-  className,
-}: {
-  answer: Answer;
-  className?: string;
-}): ReactElement {
-  const count = answer.items?.length ?? 0;
-  const delay = (ms: number): { animationDelay: string; animationFillMode: 'both' } => ({
-    animationDelay: `${ms}ms`,
-    animationFillMode: 'both',
-  });
-
-  return (
-    <div className={cn('flex flex-col gap-3 text-[15px] leading-7 text-foreground', className)}>
-      <p className={ENTER}>{answer.intro}</p>
-
-      {answer.items && (
-        <ul className='flex flex-col gap-2.5'>
-          {answer.items.map((item, i) => (
-            <li key={item.title} className={cn('flex gap-3', ENTER)} style={delay(60 + i * 40)}>
-              <span
-                className='mt-[11px] size-1.5 shrink-0 rounded-full bg-muted-foreground/50'
-                aria-hidden='true'
-              />
-              <span>
-                <span className='font-medium'>{item.title}</span>
-                {item.ref && (
-                  <span className='ml-1.5 align-middle font-mono text-xs leading-4 text-muted-foreground'>
-                    {item.ref}
-                  </span>
-                )}{' '}
-                {item.text}
-                {item.sources?.map(source => (
-                  <span key={source.label} className='ml-1.5'>
-                    <SourceChip source={source} />
-                  </span>
-                ))}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {answer.outro && (
-        <p className={ENTER} style={delay(100 + count * 40)}>
-          {answer.outro}
-        </p>
-      )}
-
-      {answer.sources.length > 0 && (
-        <div
-          className={cn('flex flex-wrap items-center gap-1.5 pt-2', ENTER)}
-          style={delay(140 + count * 40)}
-        >
-          <span className='mr-1 text-xs text-muted-foreground'>Sources</span>
-          {answer.sources.map(source => (
-            <SourceChip key={source.label} source={source} withIcon />
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -407,7 +283,7 @@ export function MeetBotAIChat(): ReactElement {
 function MeetBotLanding({ onSend }: { onSend: (text: string) => void }): ReactElement {
   return (
     <>
-      <LandingHeader />
+      <AIEmptyState className='text-left! text-[30px]!' />
       <div className='mt-6'>
         <MeetBotComposer
           onSend={onSend}
