@@ -1020,6 +1020,7 @@ export async function runClawAgentStream(
                   type: 'error',
                   error: parsed.error || 'Unknown error',
                   ...(typeof parsed.errorCode === 'string' && { errorCode: parsed.errorCode }),
+                  ...(typeof parsed.userMessageId === 'string' && { userMessageId: parsed.userMessageId }),
                 })}\n\n`
               );
               if (typeof (res as any).flush === 'function') (res as any).flush();
