@@ -6,6 +6,7 @@ import { NotificationType } from '@xyne/shared';
 import { BaseSideEffectHandler } from '../base-handler';
 import type { ConversationParticipantPreviousValue, SideEffectJobConfig } from '../types';
 import { logger } from '@/utils/logger';
+import { revokeGrantsAfterZeroRemoval } from '@/services/dlp/grantRevocation';
 
 const ON_INSERT_TIMEOUT_MS = 45_000;
 
@@ -61,6 +62,15 @@ export class ConversationParticipantsSideEffectHandler extends BaseSideEffectHan
     // await flagThreadRecommendation(conversationId, userId);
 
     // await getOrGenerateThreadSummary(conversationId);
+  }
+
+  /** DLP: a removed MENTIONED participant loses the share of hidden values the mention carried. */
+  async onDelete(job: SideEffectJobConfig): Promise<void> {
+    const prev = job.previousValue as ConversationParticipantPreviousValue | undefined;
+    if (!prev || prev.participationType !== 'MENTIONED') {
+      return;
+    }
+    await revokeGrantsAfterZeroRemoval({ kind: 'MENTION', workspaceId: this.ctx.workspaceId, userId: prev.userId, conversationId: prev.conversationId });
   }
 
   async onUpdate(job: SideEffectJobConfig): Promise<void> {

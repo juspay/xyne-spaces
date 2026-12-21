@@ -13,7 +13,7 @@ import {
 } from '@xyne/shared';
 import { hasText, type UnreadableString } from '@xyne/spec';
 import { stringFromFormValue } from '@xyne/shared/zero';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { TEXT_HASH_KEEP, textHashForStorage } from '@xyne/transform';
 import { splitJsonTexts } from '@/utils/jsonTexts';
 import { zql } from './queries';
 import type { UnreadableTransaction } from './unreadableTransaction';
@@ -501,19 +501,28 @@ const legacyJsonValue = (fieldType: FormFieldType, value: unknown): FormFieldVal
   return String(value);
 };
 
-const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string, text?: FormEntityText) => {
+/**
+ * `textHash` as a mutator stores it. Text that holds a DLP token is not hashed (TEXT_HASH_KEEP):
+ * the DLP scan that follows stores the fingerprint of the original value. Until then an update
+ * leaves the column as it is and a create sets it to null.
+ */
+const storedTextHash = (hash: string | null, mode: 'create' | 'update'): { textHash?: string | null } =>
+  hash !== TEXT_HASH_KEEP ? { textHash: hash } : mode === 'create' ? { textHash: null } : {};
+
+const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string, text: FormEntityText | undefined, mode: 'create' | 'update') => {
   if (text === 'none') {
     if (fieldType === FormFieldType.STRING) throw new Error('A STRING field is saved with textValue, not newValue');
   } else if (text) {
     if (fieldType !== FormFieldType.STRING) throw new Error('Only a STRING field is saved with textValue');
     const { columns, items } = toTypedFormEntityValue(FormFieldType.STRING, null);
     // A copy an older write left must not stay.
-    return { fields: { ...columns, ...text, actualFieldValue: null }, items };
+    return { fields: { ...columns, textValue: text.textValue, ...storedTextHash(text.textHash, mode), actualFieldValue: null }, items };
   }
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   assertFormEntityValueFitsType(fieldType, value, typed);
-  const textHash = typed.textHashInput === null ? null : formEntityValueTextHash(typed.textHashInput);
-  return { fields: { ...typed.columns, textHash, actualFieldValue: legacyJsonValue(fieldType, value) }, items: typed.items };
+  // Hashed from the text as stored (textHashInput is lowercased, which would hide a token).
+  const textHash = storedTextHash(typed.columns.textValue === null ? null : textHashForStorage(typed.columns.textValue), mode);
+  return { fields: { ...typed.columns, ...textHash, actualFieldValue: legacyJsonValue(fieldType, value) }, items: typed.items };
 };
 
 // Makes the value's form_entity_value_items rows exactly `items`. Item ids are derived, so
@@ -564,7 +573,7 @@ export async function insertFormEntityValue(
     timestamp: number;
   },
 ): Promise<void> {
-  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id, input.text);
+  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id, input.text, 'create');
   await tx.mutate.form_entity_values.insert({
     workspaceId: input.workspaceId,
     id: input.id,
@@ -593,7 +602,7 @@ export async function updateFormEntityValue(
     updatedAt: number;
   },
 ): Promise<void> {
-  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id, input.text);
+  const stored = storedFormEntityValueFields(input.fieldType, input.value, input.id, input.text, 'update');
   await tx.mutate.form_entity_values.update({ id: input.id, ...stored.fields, updatedAt: input.updatedAt });
   await replaceFormEntityValueItems(tx, input, stored.items, input.updatedAt);
 }

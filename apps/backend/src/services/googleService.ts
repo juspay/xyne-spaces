@@ -19,6 +19,7 @@ import { buildGmailRaw, plainMailText, type MailText } from '@/services/email/un
 import { answerFact } from '@/services/callAi/gatewayLlm';
 import { answerItems, freshAccessToken, gmailCall, GmailApiError, type DeskGmailMailbox } from '@/services/gmail/deskGmailApi';
 import type { DbExternalSource } from '@/database/db';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1026,8 +1027,9 @@ async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {
     to: opts.to,
     ...(opts.cc?.length && { cc: opts.cc }),
     ...(opts.bcc?.length && { bcc: opts.bcc }),
-    subject: opts.subject,
-    html: opts.body,
+    // A new mail or a draft, never a reply to the customer: DLP tokens go out as placeholders.
+    subject: stripDlpTokens(opts.subject),
+    html: stripDlpTokens(opts.body),
     ...(opts.inReplyTo && { inReplyTo: opts.inReplyTo }),
     ...(opts.references && { references: opts.references }),
     ...(opts.attachments?.length && {

@@ -1,0 +1,457 @@
+// Reveal grants and the reveal decision's facts (DLP spec sections 7.3 to 7.7 and 8).
+// The decision itself is in revealRules.ts (pure); this file loads what it needs and manages
+// grant rows. A grant is created only by a DLP admin on the grants page or by a share from a
+// thread. No event ever creates one. A grant is never deleted: a revoke sets revokedAt.
+//
+// Called from routes that are workspace-scoped, so every query here is filtered to the caller's
+// workspace by the database layer.
+import type { Prisma } from '@prisma/client';
+import { AccessType } from '@xyne/shared';
+import { parseDlpToken } from '@xyne/transform/utils/dlpTokens';
+import { db } from '@/database/client';
+import { readFormEntityValueText } from '@/database/repositories/formEntityValueRepository';
+import { repositories } from '@/database/repositories';
+import { dlpConfigOf } from './dlpConfig';
+import {
+  canOpenChannel,
+  decideTokens,
+  mayRevealAtAll,
+  type RevealChannel,
+  type RevealEntity,
+  type RevealFacts,
+  type RevealGrant,
+  type RevealTicket,
+  type RevealUser,
+  type TokenDecision,
+} from './revealRules';
+import type { EntityRef } from './types';
+
+/** A refusal the controller turns into an HTTP answer. */
+export class DlpGrantError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly extra: Record<string, unknown> = {},
+  ) {
+    super(message);
+    this.name = 'DlpGrantError';
+  }
+}
+
+export interface Caller {
+  id: string;
+  workspaceId: string;
+}
+
+// workspaceId is selected so the audit trail can file a new grant under its workspace.
+const GRANT_SELECT = {
+  id: true,
+  workspaceId: true,
+  subjectType: true,
+  userId: true,
+  userGroupId: true,
+  scopeType: true,
+  scopeId: true,
+  piiType: true,
+  source: true,
+  createdBy: true,
+  createdAt: true,
+  revokedAt: true,
+  revokedBy: true,
+  revokeReason: true,
+} as const;
+
+type GrantRow = Prisma.PiiRevealGrantGetPayload<{ select: typeof GRANT_SELECT }>;
+export type GrantScopeType = 'CHANNEL' | 'CONVERSATION' | 'BOARD' | 'PROJECT' | 'WORKSPACE';
+/** The columns are text (the repo has no DB enums); the grant writers only ever store these values. */
+const grantView = (row: GrantRow) => ({
+  ...row,
+  subjectType: row.subjectType as 'USER' | 'GROUP',
+  scopeType: row.scopeType as GrantScopeType,
+});
+
+// ── facts ───────────────────────────────────────────────────────────────────────────────────
+
+/** The user as the reveal rules see them; null when there is no such user in the workspace. */
+export async function loadRevealUser(userId: string, workspaceId: string): Promise<RevealUser | null> {
+  const [row, groups] = await Promise.all([
+    db.user.findFirst({ where: { id: userId, workspaceId }, select: { status: true, leftAt: true, role: true, userType: true } }),
+    db.userGroupMapping.findMany({ where: { userId, workspaceId }, select: { userGroupId: true } }),
+  ]);
+  return row ? { id: userId, workspaceId, ...row, groupIds: groups.map(group => group.userGroupId) } : null;
+}
+
+async function loadChannels(ids: readonly string[], userId: string, workspaceId: string): Promise<Map<string, RevealChannel>> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) {
+    return new Map();
+  }
+  const [channels, participants] = await Promise.all([
+    db.channel.findMany({
+      where: { id: { in: unique }, workspaceId },
+      select: { id: true, workspaceId: true, scopeType: true, visibility: true, projectId: true },
+    }),
+    db.channelParticipant.findMany({ where: { channelId: { in: unique }, userId, workspaceId }, select: { channelId: true, role: true } }),
+  ]);
+  const roles = new Map(participants.map(p => [p.channelId, p.role]));
+  return new Map(channels.map(channel => [channel.id, { ...channel, userRole: roles.get(channel.id) ?? null }]));
+}
+
+const TICKET_SELECT = { id: true, channelId: true, boardId: true, createdBy: true, assignedTo: true, userGroupId: true } as const;
+const ticketById = (id: string, workspaceId: string): Promise<RevealTicket | null> => db.ticket.findFirst({ where: { id, workspaceId }, select: TICKET_SELECT });
+/** The ticket whose conversation this is, if any (Ticket.conversationId). */
+const ticketOfConversation = (conversationId: string, workspaceId: string): Promise<RevealTicket | null> =>
+  db.ticket.findFirst({ where: { conversationId, workspaceId }, select: TICKET_SELECT });
+
+type EntityShape = Omit<RevealEntity, 'channel'> & { channelId: string | null };
+
+/** Resolves an entity to its channel, conversation and ticket: ticket data inherits the ticket's roles. */
+async function loadEntity(ref: EntityRef): Promise<EntityShape | null> {
+  const { entityId: id, workspaceId, entityType } = ref;
+  const base = { entityType, conversationId: null, conversationCreatedBy: null, senderId: null, visibleTo: null };
+  switch (entityType) {
+    case 'message': {
+      const message = await db.message.findFirst({ where: { messageId: id, workspaceId }, select: { conversationId: true, senderId: true, visibleTo: true } });
+      if (!message) {
+        return null;
+      }
+      const [conversation, ticket] = await Promise.all([
+        db.conversation.findFirst({ where: { conversationId: message.conversationId, workspaceId }, select: { channelId: true, createdBy: true } }),
+        ticketOfConversation(message.conversationId, workspaceId),
+      ]);
+      return {
+        ...base,
+        channelId: conversation?.channelId ?? null,
+        ticket,
+        conversationId: message.conversationId,
+        conversationCreatedBy: conversation?.createdBy ?? null,
+        senderId: message.senderId,
+        visibleTo: message.visibleTo,
+      };
+    }
+    case 'ticket':
+    case 'ticket_title': {
+      const ticket = await ticketById(id, workspaceId);
+      return ticket ? { ...base, channelId: ticket.channelId, ticket } : null;
+    }
+    case 'email':
+    case 'email_subject': {
+      const email = await db.email.findFirst({ where: { id, workspaceId }, select: { channelId: true, conversationId: true, sentByUserId: true } });
+      if (!email) {
+        return null;
+      }
+      return {
+        ...base,
+        channelId: email.channelId,
+        ticket: await ticketOfConversation(email.conversationId, workspaceId),
+        conversationId: email.conversationId,
+        senderId: email.sentByUserId,
+      };
+    }
+    case 'ticket_activity': {
+      const activity = await db.ticketActivity.findFirst({ where: { id, workspaceId }, select: { ticketId: true } });
+      const ticket = activity ? await ticketById(activity.ticketId, workspaceId) : null;
+      return ticket ? { ...base, channelId: ticket.channelId, ticket } : null;
+    }
+    case 'form_value': {
+      const value = await readFormEntityValueText(db, id);
+      if (!value || value.workspaceId !== workspaceId) {
+        return null;
+      }
+      if (value.entityType === 'CHANNEL') {
+        return { ...base, channelId: value.entityId, ticket: null };
+      }
+      let ticketId: string | null = value.entityType === 'TICKET' ? value.entityId : null;
+      if (value.entityType === 'SUB_TICKET') {
+        // Sub-ticket form values take the roles of the parent ticket.
+        const mapping = await db.ticketSubTicketMapping.findFirst({ where: { subTicketId: value.entityId, workspaceId }, select: { ticketId: true } });
+        ticketId = mapping?.ticketId ?? null;
+      }
+      const ticket = ticketId ? await ticketById(ticketId, workspaceId) : null;
+      return ticket ? { ...base, channelId: ticket.channelId, ticket } : null;
+    }
+  }
+}
+
+async function activeGrantsOf(user: RevealUser): Promise<RevealGrant[]> {
+  return db.piiRevealGrant.findMany({
+    where: {
+      workspaceId: user.workspaceId,
+      revokedAt: null,
+      OR: [{ userId: user.id }, ...(user.groupIds.length > 0 ? [{ userGroupId: { in: user.groupIds } }] : [])],
+    },
+    select: { id: true, subjectType: true, userId: true, userGroupId: true, scopeType: true, scopeId: true, piiType: true },
+  });
+}
+
+/**
+ * Decides, for each token, whether `caller` may see its value in `ref`. Everything is read at
+ * this moment, so a reassignment or a removal applies to the next call. The caller of this
+ * function writes the audit rows.
+ */
+export async function authorizeTokens(caller: Caller, ref: EntityRef, tokens: readonly string[]): Promise<TokenDecision[]> {
+  const user = (await loadRevealUser(caller.id, caller.workspaceId)) ?? {
+    id: caller.id,
+    workspaceId: caller.workspaceId,
+    status: 'INACTIVE',
+    leftAt: null,
+    role: 'GUEST',
+    userType: 'USER',
+    groupIds: [],
+  };
+  const shape = await loadEntity(ref);
+  const originIds = tokens.flatMap(token => {
+    const parsed = parseDlpToken(token);
+    return parsed?.scopeType === 'CHANNEL' ? [parsed.scopeId] : [];
+  });
+  const [channels, grants, config] = await Promise.all([
+    loadChannels([...(shape?.channelId ? [shape.channelId] : []), ...originIds], user.id, user.workspaceId),
+    activeGrantsOf(user),
+    dlpConfigOf(user.workspaceId),
+  ]);
+  const entity: RevealEntity | null = shape ? { ...shape, channel: shape.channelId ? (channels.get(shape.channelId) ?? null) : null } : null;
+  const facts: RevealFacts = { user, entity, originChannels: channels, grants, enabledRoles: config.defaultReveal };
+  return decideTokens(facts, tokens);
+}
+
+// ── grants page ─────────────────────────────────────────────────────────────────────────────
+
+/** A DLP admin: holds the `DLP` resource at ADMIN. It does not, by itself, give the right to see a value. */
+export async function isDlpAdmin(userId: string): Promise<boolean> {
+  const resource = await db.resource.findUnique({ where: { name: 'DLP' } });
+  return resource ? repositories.resourceAccess.hasAccess(userId, resource.id, AccessType.ADMIN) : false;
+}
+
+export async function listGrants(workspaceId: string, filter: { scopeType?: string; scopeId?: string; userId?: string; includeRevoked?: boolean }) {
+  const rows = await db.piiRevealGrant.findMany({
+    where: {
+      workspaceId,
+      ...(filter.scopeType && { scopeType: filter.scopeType }),
+      ...(filter.scopeId && { scopeId: filter.scopeId }),
+      ...(filter.userId && { userId: filter.userId }),
+      ...(!filter.includeRevoked && { revokedAt: null }),
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 500,
+    select: GRANT_SELECT,
+  });
+  return rows.map(grantView);
+}
+
+export interface NewGrant {
+  subjectType: 'USER' | 'GROUP';
+  userId?: string;
+  userGroupId?: string;
+  scopeType: 'WORKSPACE' | 'PROJECT' | 'BOARD' | 'CHANNEL' | 'CONVERSATION';
+  scopeId: string;
+  piiType: string;
+}
+
+/** The scope must be in the workspace. Returns the channel a CHANNEL or CONVERSATION grant depends on. */
+async function scopeChannel(workspaceId: string, scopeType: NewGrant['scopeType'], scopeId: string): Promise<string | null> {
+  const missing = (): never => {
+    throw new DlpGrantError(400, 'SCOPE_NOT_FOUND', 'The scope does not exist in this workspace');
+  };
+  switch (scopeType) {
+    case 'WORKSPACE':
+      return scopeId === workspaceId ? null : missing();
+    case 'PROJECT':
+      return (await db.project.findFirst({ where: { id: scopeId, workspaceId }, select: { id: true } })) ? null : missing();
+    case 'BOARD':
+      return (await db.board.findFirst({ where: { id: scopeId, workspaceId }, select: { id: true } })) ? null : missing();
+    case 'CHANNEL':
+      return (await db.channel.findFirst({ where: { id: scopeId, workspaceId }, select: { id: true } })) ? scopeId : missing();
+    case 'CONVERSATION': {
+      const conversation = await db.conversation.findFirst({ where: { conversationId: scopeId, workspaceId }, select: { channelId: true } });
+      return conversation ? conversation.channelId : missing();
+    }
+  }
+}
+
+/** Creates a grant from the grants page. 409 GRANT_EXISTS when an identical active grant exists. */
+export async function createGrant(caller: Caller, input: NewGrant) {
+  const { workspaceId } = caller;
+  const isUser = input.subjectType === 'USER';
+  if (isUser ? !input.userId || input.userGroupId : !input.userGroupId || input.userId) {
+    throw new DlpGrantError(400, 'INVALID_SUBJECT', 'A USER grant names a userId and a GROUP grant a userGroupId, never both');
+  }
+  if (input.scopeType === 'CONVERSATION' && !isUser) {
+    throw new DlpGrantError(400, 'INVALID_SUBJECT', 'A conversation grant is always for a user');
+  }
+  if (isUser) {
+    const subject = await loadRevealUser(input.userId as string, workspaceId);
+    // Step 0 of the reveal rules: a grant for someone who can never reveal would be dead weight.
+    if (!subject || !mayRevealAtAll(subject)) {
+      throw new DlpGrantError(400, 'SUBJECT_NOT_ELIGIBLE', 'This user cannot be given reveal access');
+    }
+  } else if (!(await db.userGroup.findFirst({ where: { id: input.userGroupId, workspaceId }, select: { id: true } }))) {
+    throw new DlpGrantError(400, 'SUBJECT_NOT_FOUND', 'The user group does not exist in this workspace');
+  }
+  const channelId = await scopeChannel(workspaceId, input.scopeType, input.scopeId);
+  const identity = {
+    workspaceId,
+    subjectType: input.subjectType,
+    userId: isUser ? (input.userId as string) : null,
+    userGroupId: isUser ? null : (input.userGroupId as string),
+    scopeType: input.scopeType,
+    scopeId: input.scopeId,
+    piiType: input.piiType,
+  };
+  if (await db.piiRevealGrant.findFirst({ where: { ...identity, revokedAt: null }, select: { id: true } })) {
+    throw new DlpGrantError(409, 'GRANT_EXISTS', 'An identical active grant exists');
+  }
+  return grantView(await db.piiRevealGrant.create({ data: { ...identity, channelId, source: 'ADMIN', createdBy: caller.id }, select: GRANT_SELECT }));
+}
+
+/** Revokes a grant by hand. The row stays, with who revoked it and why. */
+export async function revokeGrant(caller: Caller, grantId: string): Promise<void> {
+  const { count } = await db.piiRevealGrant.updateMany({
+    where: { id: grantId, workspaceId: caller.workspaceId, revokedAt: null },
+    data: { revokedAt: new Date(), revokedBy: caller.id, revokeReason: 'MANUAL' },
+  });
+  if (count === 0) {
+    throw new DlpGrantError(404, 'GRANT_NOT_FOUND', 'No active grant with this id');
+  }
+}
+
+// ── sharing a thread with the people mentioned in it (section 7.6) ───────────────────────────
+
+interface ShareContext {
+  conversationId: string;
+  channel: RevealChannel;
+  canShare: boolean;
+}
+
+/**
+ * Whether `caller` may share the thread's hidden values: they pass steps 0 and 1 for the
+ * conversation and are the sender of a message in it, its creator, an admin of its channel, the
+ * creator / assignee / assigned-group member of its ticket, or a DLP admin.
+ */
+async function shareContext(caller: Caller, conversationId: string): Promise<ShareContext | null> {
+  const { workspaceId } = caller;
+  const [user, conversation] = await Promise.all([
+    loadRevealUser(caller.id, workspaceId),
+    db.conversation.findFirst({ where: { conversationId, workspaceId }, select: { channelId: true, createdBy: true } }),
+  ]);
+  if (!user || !conversation) {
+    return null;
+  }
+  const channel = (await loadChannels([conversation.channelId], user.id, workspaceId)).get(conversation.channelId);
+  if (!channel) {
+    return null;
+  }
+  if (!mayRevealAtAll(user) || !canOpenChannel(channel, workspaceId)) {
+    return { conversationId, channel, canShare: false };
+  }
+  const isDm = channel.scopeType === 'DM' || channel.scopeType === 'GROUP_DM';
+  const ticket = await ticketOfConversation(conversationId, workspaceId);
+  const holdsRole =
+    conversation.createdBy === user.id ||
+    (!isDm && channel.userRole === 'ADMIN') ||
+    (ticket !== null &&
+      (ticket.createdBy === user.id || ticket.assignedTo === user.id || (ticket.userGroupId !== null && user.groupIds.includes(ticket.userGroupId))));
+  const canShare =
+    holdsRole ||
+    (await db.message.count({ where: { conversationId, workspaceId, senderId: user.id, isDeleted: false }, take: 1 })) > 0 ||
+    (await isDlpAdmin(user.id));
+  return { conversationId, channel, canShare };
+}
+
+/** People who can receive a share: mentioned in the thread, eligible to reveal, and able to open it. */
+async function eligibleReceivers(context: ShareContext, workspaceId: string): Promise<string[]> {
+  const mentioned = await db.conversationParticipant.findMany({
+    where: { conversationId: context.conversationId, workspaceId, participationType: 'MENTIONED' },
+    select: { userId: true },
+  });
+  const eligible: string[] = [];
+  for (const userId of new Set(mentioned.map(row => row.userId))) {
+    const user = await loadRevealUser(userId, workspaceId);
+    if (!user || !mayRevealAtAll(user)) {
+      continue;
+    }
+    const channel = (await loadChannels([context.channel.id], userId, workspaceId)).get(context.channel.id);
+    if (channel && canOpenChannel(channel, workspaceId)) {
+      eligible.push(userId);
+    }
+  }
+  return eligible;
+}
+
+const activeShares = (workspaceId: string, conversationId: string, userIds?: string[]) =>
+  db.piiRevealGrant.findMany({
+    where: { workspaceId, scopeType: 'CONVERSATION', scopeId: conversationId, source: 'MENTION', revokedAt: null, ...(userIds && { userId: { in: userIds } }) },
+    select: { id: true, userId: true, createdBy: true, createdAt: true },
+  });
+
+/** Who the thread can be shared with, and who already has a share. Nothing is shared automatically. */
+export async function conversationShareState(caller: Caller, conversationId: string) {
+  const context = await shareContext(caller, conversationId);
+  if (!context?.canShare) {
+    return { canShare: false, people: [] };
+  }
+  const [receivers, shares] = await Promise.all([eligibleReceivers(context, caller.workspaceId), activeShares(caller.workspaceId, conversationId)]);
+  const byUser = new Map(shares.map(share => [share.userId, share]));
+  return {
+    canShare: true,
+    people: receivers.map(userId => {
+      const share = byUser.get(userId);
+      return { userId, ...(share && { grantId: share.id, sharedBy: share.createdBy, sharedAt: share.createdAt }) };
+    }),
+  };
+}
+
+/**
+ * Shares the thread's hidden values with people mentioned in it: one conversation-scoped grant
+ * each, for every PII type, with the sharer's name on it. An existing active share is returned,
+ * not duplicated.
+ */
+export async function shareConversation(caller: Caller, conversationId: string, userIds: readonly string[]) {
+  const context = await shareContext(caller, conversationId);
+  if (!context?.canShare) {
+    throw new DlpGrantError(403, 'CANNOT_SHARE', 'You cannot share the hidden values of this thread');
+  }
+  const wanted = [...new Set(userIds)];
+  const receivers = new Set(await eligibleReceivers(context, caller.workspaceId));
+  const notEligible = wanted.filter(userId => !receivers.has(userId));
+  if (notEligible.length > 0) {
+    throw new DlpGrantError(400, 'NOT_ELIGIBLE', 'Only people mentioned in the thread can be given access', { userIds: notEligible });
+  }
+  const existing = await activeShares(caller.workspaceId, conversationId, wanted);
+  const have = new Set(existing.map(share => share.userId));
+  const created = [];
+  for (const userId of wanted.filter(id => !have.has(id))) {
+    created.push(
+      await db.piiRevealGrant.create({
+        data: {
+          workspaceId: caller.workspaceId,
+          subjectType: 'USER',
+          userId,
+          scopeType: 'CONVERSATION',
+          scopeId: conversationId,
+          channelId: context.channel.id,
+          piiType: 'ALL',
+          source: 'MENTION',
+          createdBy: caller.id,
+        },
+        select: { id: true, workspaceId: true, userId: true, createdBy: true, createdAt: true },
+      }),
+    );
+  }
+  return [...existing, ...created].map(share => ({ id: share.id, userId: share.userId as string, createdBy: share.createdBy, createdAt: share.createdAt }));
+}
+
+/** Undo of a share: by the sharer, or a DLP admin. */
+export async function unshareConversation(caller: Caller, grantId: string): Promise<void> {
+  const grant = await db.piiRevealGrant.findFirst({
+    where: { id: grantId, workspaceId: caller.workspaceId, scopeType: 'CONVERSATION', source: 'MENTION', revokedAt: null },
+    select: { createdBy: true },
+  });
+  if (!grant) {
+    throw new DlpGrantError(404, 'GRANT_NOT_FOUND', 'No active share with this id');
+  }
+  if (grant.createdBy !== caller.id && !(await isDlpAdmin(caller.id))) {
+    throw new DlpGrantError(403, 'CANNOT_UNSHARE', 'Only the person who shared, or a DLP admin, can undo a share');
+  }
+  await revokeGrant(caller, grantId);
+}

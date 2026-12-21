@@ -1,0 +1,157 @@
+// The reveal log (`pii_reveal_audit`): one row per reveal attempt, allowed or denied, and one row
+// per customer reply that had values restored. Rows are only ever added; the one change made to
+// a row is turning an ALLOWED attempt into DENIED when the DLP service refused the token.
+// A row holds the token's id part only: the rest of a token is key material.
+import { Prisma } from '@prisma/client';
+import { dlpTokenId, parseDlpToken } from '@xyne/transform/utils/dlpTokens';
+import { db } from '@/database/client';
+import { dlpMetrics } from './dlpMetrics';
+import type { RevealDenyReason, TokenDecision } from './revealRules';
+import type { EntityRef } from './types';
+
+export interface RevealActor {
+  userId: string;
+  ip?: string;
+  userAgent?: string;
+}
+
+/** Writes one row per decision and returns the row id of each token, in the same order. */
+export async function recordRevealAttempts(ref: EntityRef, actor: RevealActor, decisions: readonly TokenDecision[]): Promise<string[]> {
+  const rows = decisions.map(decision => ({
+    id: crypto.randomUUID(),
+    workspaceId: ref.workspaceId,
+    actorUserId: actor.userId,
+    entityType: ref.entityType,
+    entityId: ref.entityId,
+    tokenId: decision.tokenId,
+    piiType: decision.piiType,
+    originScopeType: decision.originScopeType,
+    originScopeId: decision.originScopeId,
+    decision: decision.allowed ? 'ALLOWED' : 'DENIED',
+    basis: decision.allowed ? decision.basis : null,
+    grantId: decision.allowed ? (decision.grantId ?? null) : null,
+    denyReason: decision.allowed ? null : decision.denyReason,
+    ip: actor.ip ?? null,
+    userAgent: actor.userAgent?.slice(0, 512) ?? null,
+  }));
+  if (rows.length > 0) {
+    await db.piiRevealAudit.createMany({ data: rows });
+  }
+  for (const decision of decisions) {
+    dlpMetrics.revealAttempt(decision.allowed ? 'ALLOWED' : 'DENIED', decision.allowed ? decision.basis : decision.denyReason);
+  }
+  return rows.map(row => row.id);
+}
+
+/** An attempt the backend allowed but the DLP service refused: the token is not genuine, or not in the text. */
+export async function markRevealRejected(workspaceId: string, auditId: string, reason: Extract<RevealDenyReason, 'unknown_token' | 'not_present'>): Promise<void> {
+  await db.piiRevealAudit.updateMany({ where: { id: auditId, workspaceId, decision: 'ALLOWED' }, data: { decision: 'DENIED', denyReason: reason } });
+  dlpMetrics.revealAttempt('DENIED', reason);
+}
+
+/** A request the rate limiter refused: one DENIED row per token it asked for. */
+export async function recordRateLimited(ref: EntityRef, actor: RevealActor, tokens: readonly string[]): Promise<void> {
+  if (tokens.length === 0) {
+    return;
+  }
+  await db.piiRevealAudit.createMany({
+    data: tokens.map(token => {
+      const parsed = parseDlpToken(token);
+      return {
+        workspaceId: ref.workspaceId,
+        actorUserId: actor.userId,
+        entityType: ref.entityType,
+        entityId: ref.entityId,
+        tokenId: dlpTokenId(token),
+        piiType: parsed?.type ?? null,
+        originScopeType: parsed?.scopeType ?? null,
+        originScopeId: parsed?.scopeId ?? null,
+        decision: 'DENIED',
+        denyReason: 'rate_limited',
+        ip: actor.ip ?? null,
+        userAgent: actor.userAgent?.slice(0, 512) ?? null,
+      };
+    }),
+  });
+  tokens.forEach(() => dlpMetrics.revealAttempt('DENIED', 'rate_limited'));
+}
+
+/**
+ * A reply to the customer that carried restored values (DLP spec section 11.5). The backend does
+ * not know the token ids in an encrypted workspace; the DLP service logs them with the caller.
+ */
+export async function recordEgressRestore(
+  entry: { workspaceId: string; actorUserId: string | null; entityType: string; entityId: string },
+  detail: { destination: string; restored: number; placeholders: number; degraded: boolean },
+): Promise<void> {
+  await db.piiRevealAudit.create({
+    data: {
+      workspaceId: entry.workspaceId,
+      actorUserId: entry.actorUserId ?? 'system',
+      entityType: entry.entityType,
+      entityId: entry.entityId,
+      tokenId: '',
+      decision: 'ALLOWED',
+      basis: 'EGRESS',
+      detail: detail as unknown as Prisma.InputJsonObject,
+    },
+  });
+}
+
+export interface AuditFilter {
+  workspaceId: string;
+  from?: Date;
+  to?: Date;
+  actorUserId?: string;
+  entityId?: string;
+  decision?: 'ALLOWED' | 'DENIED';
+  cursor?: string;
+  limit: number;
+}
+
+const encodeCursor = (createdAt: Date, id: string): string => Buffer.from(JSON.stringify({ t: createdAt.toISOString(), id })).toString('base64url');
+const decodeCursor = (cursor: string): { createdAt: Date; id: string } | null => {
+  try {
+    const { t, id } = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as { t?: unknown; id?: unknown };
+    const createdAt = typeof t === 'string' ? new Date(t) : null;
+    return createdAt && !Number.isNaN(createdAt.getTime()) && typeof id === 'string' ? { createdAt, id } : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The reveal log, newest first, keyset-paginated on (createdAt, id). Null for a cursor that does not parse. */
+export async function listRevealAudit(filter: AuditFilter) {
+  const after = filter.cursor ? decodeCursor(filter.cursor) : null;
+  if (filter.cursor && !after) {
+    return null;
+  }
+  const rows = await db.piiRevealAudit.findMany({
+    where: {
+      workspaceId: filter.workspaceId,
+      ...(filter.actorUserId && { actorUserId: filter.actorUserId }),
+      ...(filter.entityId && { entityId: filter.entityId }),
+      ...(filter.decision && { decision: filter.decision }),
+      ...((filter.from || filter.to) && { createdAt: { ...(filter.from && { gte: filter.from }), ...(filter.to && { lte: filter.to }) } }),
+      ...(after && { OR: [{ createdAt: { lt: after.createdAt } }, { createdAt: after.createdAt, id: { lt: after.id } }] }),
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: filter.limit + 1,
+    select: {
+      id: true,
+      actorUserId: true,
+      entityType: true,
+      entityId: true,
+      tokenId: true,
+      piiType: true,
+      decision: true,
+      basis: true,
+      grantId: true,
+      denyReason: true,
+      createdAt: true,
+    },
+  });
+  const page = rows.slice(0, filter.limit);
+  const last = page[page.length - 1];
+  return { rows: page, ...(rows.length > filter.limit && last && { nextCursor: encodeCursor(last.createdAt, last.id) }) };
+}

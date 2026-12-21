@@ -24,6 +24,11 @@ export async function collectSideEffectJobs(
   if (!operations || !operations.includes(operation)) {
     return;
   }
+  // Users are updated often (profile, presence fields); only an update that takes the user out of
+  // the workspace has a side effect (DLP: their reveal grants are revoked).
+  if (table === 'users' && !isUserRemoval(args)) {
+    return;
+  }
   const entityId = extractEntityId(table, args);
   if (!entityId) {
     logger.warn(`[SideEffectCollector] No entity ID found for table '${table}' operation '${operation}'`);
@@ -254,6 +259,20 @@ export async function collectSideEffectJobs(
     }
   }
 
+  // A removed thread participant: the handler needs who and where once the row is gone.
+  if (operation === 'delete' && table === 'conversation_participants') {
+    const entity = await tx.run(zql.conversation_participants.where('id', entityId).one());
+    if (entity) {
+      previousValue = {
+        lastReadAt: entity.lastReadAt,
+        lastReplyAt: entity.lastReplyAt,
+        conversationId: entity.conversationId,
+        userId: entity.userId,
+        participationType: entity.participationType,
+      };
+    }
+  }
+
   if (operation === 'update' && table === 'conversation_participants') {
     const entity = await tx.run(zql.conversation_participants.where('id', entityId).one());
     if (entity) {
@@ -294,6 +313,12 @@ export async function collectSideEffectJobs(
     args,
     previousValue,
   });
+}
+
+/** A users update that marks the user as left, inactive or a guest. */
+export function isUserRemoval(args: unknown): boolean {
+  const a = (args ?? {}) as { leftAt?: unknown; status?: unknown; role?: unknown };
+  return (a.leftAt !== undefined && a.leftAt !== null) || a.status === 'INACTIVE' || a.role === 'GUEST';
 }
 
 function extractEntityId(table: TableName, args: any): string | null {

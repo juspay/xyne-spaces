@@ -208,7 +208,16 @@ export type LivekitOperation =
   | { type: 'verify-webhook'; token: string; bodySha256: string };
 
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
-export type SealEventTarget =
+/**
+ * DLP for the request's text (DLP spec section 11.5). Without it every DLP token in the body goes
+ * out as a placeholder. `restore` asks for the real values of the tokens that belong to
+ * `originChannelId`; the encryption service honours it only for the customer-reply target types.
+ */
+export type SealEventDlp = { mode: 'restore'; originChannelId: string };
+
+export type SealEventTarget = SealEventTargetKind & { dlp?: SealEventDlp };
+
+type SealEventTargetKind =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
   | { type: 'webhook'; url: string; signingSecret: string }
   /**
@@ -371,10 +380,13 @@ export type TransitCaller = {
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
    * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
    * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
+   * Or the DLP service (PROXY_DLP_CLIENT_KEYS): a row's text goes to it with `transformResponse`
+   * and its tokenized text or revealed values come back with `transformRequest`
+   * (operations dlp.tokenizeResult and dlp.revealResult).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway' | 'dlp'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -596,6 +608,8 @@ export type ComposeItem = {
   current?: string | null;
   /** The built value sealed into this call's transcript object (sealedTranscriptDocument only). */
   container?: { kind: 'transcript'; callId: string };
+  /** Set for a value built to leave the system: DLP tokens in `inputs` are rewritten before the template runs. */
+  dlp?: { workspaceId: string; mode: 'placeholder' | 'restore'; originChannelId?: string };
 };
 
 /** A call's sealed transcript object as compose built it: the object (base64), its wrapped key, its counts. */
@@ -632,10 +646,14 @@ export type ComposeInput = {
 };
 
 /** Per item: the built value encrypted under the entity's key, or `unchanged` when it equals `current`. */
-export type ComposeItemResult =
+export type ComposeItemResult = (
   | { unchanged: true }
   | { unchanged: false; value: string }
-  | { unchanged: false; container: ComposedTranscriptContainer };
+  | { unchanged: false; container: ComposedTranscriptContainer }
+) & {
+  /** For an item sent with `dlp`: what happened to the DLP tokens in its inputs. */
+  dlp?: { restored: number; placeholders: number; degraded: boolean } | null;
+};
 
 export type TransitEncryptResult<T> = {
   body: T;
@@ -722,7 +740,8 @@ export interface EncryptionProvider {
    * answer comes back encrypted) and encrypts it all to the pinned egress proxy key. Only the
    * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
-  sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
+  /** `dlp`: what the seal did to DLP tokens in the body, when it found any. */
+  sealEvent(input: SealEventInput): Promise<{ sealed: string; dlp?: { restored: number; placeholders: number; degraded: boolean } }>;
   /**
    * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to

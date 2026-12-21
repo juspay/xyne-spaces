@@ -48,6 +48,8 @@ import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 // import { decisionEvaluationWorker } from '@/workers/decisionEvaluationWorker';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
+import { dlpScanWorker } from '@/workers/dlpScanWorker';
+import { dlpScanQueue } from '@/queues/dlpScanQueue';
 import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
@@ -384,6 +386,16 @@ class WorkerService {
         await emailClassificationWorker.start();
       }
 
+      // DLP: this process also writes rows (email ingest, automations), so it always needs the
+      // producer side; the scan worker itself runs only where ENABLE_DLP_WORKER is set.
+      if (appConfig.dlp.serviceUrl) {
+        await dlpScanQueue.initialize();
+      }
+      if (appConfig.dlp.enableWorker) {
+        logger.info('Starting DLP scan worker...');
+        await dlpScanWorker.start();
+      }
+
       // Disabled (LLM)
       // if (appConfig.radar.enabled) {
       //   logger.info('Starting radar execution worker...');
@@ -580,6 +592,12 @@ class WorkerService {
 
       if (appConfig.enableEmailClassificationWorker) {
         await emailClassificationWorker.shutdown();
+      }
+
+      if (appConfig.dlp.enableWorker) {
+        await dlpScanWorker.shutdown();
+      } else {
+        await dlpScanQueue.close();
       }
 
       await assignmentDrainQueue.close();

@@ -1,10 +1,13 @@
 import { z } from 'zod';
-import { FormEntityType } from '@xyne/shared';
+import { FormEntityType, FormFieldType, toFingerprintFilterValue } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { db } from '@/database/client';
 import { countFormEntityValuesByValue } from '@/database/repositories/formEntityValueRepository';
+import { formFieldFingerprintLimiter } from '@/middleware/rateLimiters';
+import { wouldHideTexts } from '@/services/dlp/orchestrator';
 import { cacheManager } from '@/utils/cacheManager';
+import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { logger } from '@/utils/logger';
 
 // ─── Form field values (/form-field-values): moved from routes/formFieldValues.ts ───────────
@@ -33,7 +36,9 @@ const ListFieldValuesQuerySchema = z.object({
 });
 
 type StoredValue = string | UnreadableString;
-type ValueCount = { value: StoredValue; count: number };
+/** `textHash` is set for a text value; `tokenized` when its text holds a DLP token. */
+type Option = { value: StoredValue; textHash: string | null; tokenized: boolean };
+type ValueCount = Option & { count: number };
 
 const sortText = (value: StoredValue): string => (value instanceof UnreadableString ? '' : value);
 
@@ -63,7 +68,7 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
     // The whole list is cached per workspace + field, and `q`/`limit` are applied to it below,
     // so a debounced search filters in memory instead of re-running the aggregate per keystroke.
     const cacheKey = `form-field-values:${workspaceId}:${fieldId}`;
-    let ranked = cacheManager.get<StoredValue[]>(cacheKey);
+    let ranked = cacheManager.get<Option[]>(cacheKey);
 
     if (!ranked) {
       // Grouped in the database so only distinct values cross the wire. Workspace-scoped by the
@@ -77,9 +82,10 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
       // Keyed case-insensitively so "MID 1" and "mid 1" are one option. Counts arrive sorted,
       // so the spelling kept is the most common one. Sealed text is already one row per hash.
       const tallyByKey = new Map<StoredValue, ValueCount>();
-      for (const { value, count } of counts) {
-        if (value instanceof UnreadableString) {
-          tallyByKey.set(value, { value, count });
+      for (const { value, count, textHash = null, tokenized = false } of counts) {
+        // Text is one row per hash already (sealed, or a DLP token whose text differs per row).
+        if (value instanceof UnreadableString || textHash) {
+          tallyByKey.set(textHash ?? value, { value, count, textHash, tokenized });
           continue;
         }
         const trimmed = value.trim();
@@ -89,7 +95,7 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
         if (tally) {
           tally.count += count;
         } else {
-          tallyByKey.set(key, { value: trimmed, count });
+          tallyByKey.set(key, { value: trimmed, count, textHash: null, tokenized: false });
         }
       }
 
@@ -99,22 +105,23 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
             ? sortText(left.value).localeCompare(sortText(right.value))
             : right.count - left.count,
         )
-        .map(tally => tally.value);
+        .map(({ value, textHash, tokenized }) => ({ value, textHash, tokenized }));
 
       cacheManager.set(cacheKey, ranked, CACHE_TTL_SECONDS);
     }
 
     const search = q?.toLowerCase();
-    // Sealed text can't be searched here, so it all stays in.
+    // Sealed text can't be searched here, so it all stays in. A hidden value is never matched by
+    // search: its text is a token, and matching that would say nothing about the value.
     const matches = search
-      ? ranked.filter(value => value instanceof UnreadableString || value.toLowerCase().includes(search))
+      ? ranked.filter(({ value, tokenized }) => !tokenized && (value instanceof UnreadableString || value.toLowerCase().includes(search)))
       : ranked;
+    const page = matches.slice(0, limit);
 
     return {
       success: true as const,
-      values: matches
-        .slice(0, limit)
-        .map(value => (value instanceof UnreadableString ? value : UnreadableString.make(value))),
+      values: page.map(({ value }) => (value instanceof UnreadableString ? value : UnreadableString.make(value))),
+      options: page.map(({ textHash, tokenized }) => ({ textHash, tokenized })),
       // The client shows a "refine your search" hint rather than paginating.
       hasMore: matches.length > limit,
     };
@@ -124,3 +131,44 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
     throw new ContractError(500, { success: false, error: 'Internal server error' });
   }
 });
+
+/**
+ * POST /form-field-values/fingerprints: the filter form (`fp` + textHash) of typed text values
+ * for one text field, and whether DLP would hide each. Nothing is stored and no value is logged.
+ */
+export const fingerprintFormFieldValues = controller(
+  api.formFieldValues.fingerprints,
+  { workspaceScoped: true, rateLimit: formFieldFingerprintLimiter },
+  async input => {
+    const workspaceId = input.user?.workspaceId;
+    const userId = input.user?.id;
+    if (!userId || !workspaceId) {
+      throw new ContractError(401, { error: 'Unauthorized' });
+    }
+    const { fieldId, values } = input.body;
+
+    // Values reference the global field's id, or the form field's own id for a legacy field.
+    const [globalField, formField] = await Promise.all([
+      db.globalField.findFirst({ where: { id: fieldId, workspaceId }, select: { fieldName: true, fieldType: true } }),
+      db.formFields.findFirst({
+        where: { id: fieldId, workspaceId },
+        select: { fieldName: true, fieldType: true, globalField: { select: { fieldName: true, fieldType: true } } },
+      }),
+    ]);
+    const field = globalField ?? formField?.globalField ?? formField;
+    if (!field) {
+      throw new ContractError(404, { error: 'Field not found' });
+    }
+    if (field.fieldType !== FormFieldType.STRING) {
+      throw new ContractError(400, { error: 'Only text fields have fingerprints' });
+    }
+
+    const hidden = await wouldHideTexts(workspaceId, userId, { id: fieldId, name: field.fieldName ?? undefined }, values);
+    return {
+      results: values.map((value, index) => ({
+        fingerprint: toFingerprintFilterValue(formEntityValueTextHash(value)),
+        pii: hidden[index] ?? false,
+      })),
+    };
+  },
+);

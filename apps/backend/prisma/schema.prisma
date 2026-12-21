@@ -310,6 +310,8 @@ model TicketActivity {
 
   @@index([ticketId])
   @@index([updatedBy])
+  // DLP sweeper and backfill: rows of a workspace in creation order
+  @@index([workspaceId, timestamp, id])
   @@index([channelId, timestamp])
   @@index([channelConnectId, timestamp]) // Slack Connect: mirrors the channelId index
   @@map("ticket_activities")
@@ -2414,6 +2416,8 @@ model Email {
   @@index([channelId])
   @@index([channelId, rfcMessageId])
   @@index([conversationId, id])
+  // DLP sweeper and backfill: rows of a workspace in creation order
+  @@index([workspaceId, createdAt, id])
   @@index([sentByUserId, createdAt(sort: Desc)]) // "Sent by me" list, ordered newest-first
   @@index([channelId, type, id, createdAt]) // desk auto-label backfill: keyset walk of one channel's inbound mail, within the lookback window
   @@index([externalMessageId, channelConnectId]) // Slack Connect: mirrors the channelId unique index
@@ -2731,6 +2735,8 @@ model Message {
   // Zero's related-messages source fill runs `WHERE conversationId = ? ORDER BY
   // messageId` — without this, every thread fetch pays a temp B-tree sort.
   @@index([conversationId, messageId])
+  // DLP sweeper and backfill: rows of a workspace in creation order
+  @@index([workspaceId, createdAt, messageId])
   @@index([channelConnectId])
   @@map("messages")
   @@schema("public")
@@ -4076,6 +4082,8 @@ model FormEntityValues {
   // Speeds up releaseChangeFormValuesByReleaseId, which filters on contextId
   // (= releaseId) over this large table.
   @@index([contextId])
+  // DLP sweeper and backfill: rows of a workspace in creation order
+  @@index([workspaceId, createdAt, id])
   @@index([fieldId, textHash])
   @@index([fieldId, numberValue])
   @@index([fieldId, dateValue])
@@ -5654,5 +5662,93 @@ model ClawUserBinding {
 
   @@index([orgMemberId])
   @@map("claw_user_bindings")
+  @@schema("non_zero")
+}
+
+// ── DLP (PII tokenization) ───────────────────────────────────────────────────────────────────
+// Server-only (non_zero): never synced to devices. Enum-like columns are text, validated in
+// services/dlp/types.ts (this repo adds no database enums).
+
+// One row per scanned column of one row (a registry entity): whether it has been scanned, what
+// was found, and what to retry. The backend cannot look inside sealed text, so this table is the
+// only record of "scanned".
+model DlpFieldState {
+  id          String    @id @default(uuid())
+  workspaceId String
+  entityType  String // a registry entityType: message | ticket | ticket_title | email | email_subject | form_value | ticket_activity
+  entityId    String
+  column      String
+  status      String // PENDING | SCANNING | CLEAN | TOKENIZED | AUDITED | SKIPPED | FAILED
+  mode        String? // 'dek' | 'raw'
+  contentHash String? // keyed hash of the stored value last seen
+  hasTokens   Boolean   @default(false) // the field holds at least one token; kept while status is PENDING
+  found       Json? // { found: [{ type, count }], suspected: [{ type, count }], partial?: true }, never values
+  tokenCount  Int       @default(0)
+  attempts    Int       @default(0)
+  lastError   String? // error code only
+  nextRetryAt DateTime?
+  scannedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([entityType, entityId, column])
+  @@index([workspaceId, status])
+  @@index([status, nextRetryAt])
+  @@index([workspaceId, scannedAt])
+  @@map("dlp_field_state")
+  @@schema("non_zero")
+}
+
+// Who may reveal which hidden values. Created by a DLP admin or by a share; never by an event.
+// Never deleted: a revoke sets revokedAt.
+model PiiRevealGrant {
+  id           String    @id @default(uuid())
+  workspaceId  String
+  subjectType  String // USER | GROUP
+  userId       String?
+  userGroupId  String?
+  scopeType    String // WORKSPACE | PROJECT | BOARD | CHANNEL | CONVERSATION
+  scopeId      String // workspaceId when scopeType = WORKSPACE; conversationId when CONVERSATION
+  channelId    String? // the channel itself for CHANNEL, the conversation's channel for CONVERSATION; else null. Used by revocation
+  piiType      String // PAN | AADHAAR | PHONE | EMAIL | UPI | ALL
+  source       String    @default("ADMIN") // ADMIN = grants page, MENTION = a share
+  createdBy    String
+  createdAt    DateTime  @default(now())
+  revokedAt    DateTime?
+  revokedBy    String? // a user id, or 'system'
+  revokeReason String? // MANUAL | REMOVED_FROM_CHANNEL | REMOVED_FROM_WORKSPACE | MENTION_REMOVED | GROUP_DELETED
+
+  @@index([workspaceId, userId, revokedAt])
+  @@index([workspaceId, userGroupId, revokedAt])
+  @@index([workspaceId, scopeType, scopeId])
+  @@index([userId, channelId, revokedAt])
+  @@map("pii_reveal_grants")
+  @@schema("non_zero")
+}
+
+// One row per reveal attempt, allowed or denied. Append-only.
+model PiiRevealAudit {
+  id              String   @id @default(uuid())
+  workspaceId     String
+  actorUserId     String // the revealing user; for EGRESS the user who sent the reply, or 'system'
+  entityType      String
+  entityId        String
+  tokenId         String // mac part only; '' when the token did not parse, and for EGRESS rows
+  piiType         String?
+  originScopeType String? // CHANNEL | WORKSPACE
+  originScopeId   String?
+  decision        String // ALLOWED | DENIED
+  basis           String? // GRANT | SENDER | CONVERSATION_CREATOR | DM_PARTICIPANT | CHANNEL_ADMIN | TICKET_CREATOR | ASSIGNEE | ASSIGNED_GROUP | EGRESS
+  grantId         String?
+  denyReason      String? // not_eligible | no_entity_access | malformed_token | scope_not_in_workspace | no_grant | unknown_token | not_present | rate_limited
+  detail          Json? // EGRESS rows: { destination, restored, placeholders, degraded }
+  ip              String?
+  userAgent       String?
+  createdAt       DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, actorUserId, createdAt])
+  @@index([tokenId])
+  @@map("pii_reveal_audit")
   @@schema("non_zero")
 }

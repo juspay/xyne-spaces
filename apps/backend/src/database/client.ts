@@ -8,6 +8,7 @@ import { encryptionExtension } from '@/database/prisma-encryption-extension';
 import { auditExtension } from '@/database/audit-extension';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import { setupMessageMetadataSync } from './middleware/messageMetadataSync';
+import { setupDlpEnqueue } from './middleware/dlpEnqueue';
 import { withAclExtension } from './tenant/acl-extension';
 import { withWorkspaceStamp } from './tenant/stamp';
 import { withQueryMetrics } from './tenant/queryMetrics';
@@ -84,6 +85,7 @@ export class DatabaseClient {
       setupTicketActivityChannelSync(DatabaseClient.instance);
       setupTicketCreatedActivity(DatabaseClient.instance);
       setupUserVespaSync(DatabaseClient.instance);
+      setupDlpEnqueue(DatabaseClient.instance);
 
       // Registered last on purpose — see installPrismaRetryMiddleware.
       installPrismaRetryMiddleware(DatabaseClient.instance);
