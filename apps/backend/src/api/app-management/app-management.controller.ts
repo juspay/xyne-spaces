@@ -228,6 +228,10 @@ export const installAppHandler = controller(api.appManagement.install, { checks:
       throw new ContractError(503, { error: error.message, code: 'CLAW_AGENT_LOOKUP_FAILED' });
     }
     if (isNotFound(error)) throw new ContractError(404, { error: error.message, code: 'APP_NOT_FOUND' });
+    // A stored webhook that is not https: the user can fix it, so say what and where (not a 500).
+    if (error instanceof Error && error.message.startsWith('Invalid webhook URL')) {
+      throw new ContractError(400, { error: error.message, code: 'INVALID_WEBHOOK_URL' });
+    }
     throw new ContractError(500, { error: 'Internal server error' });
   }
 });
