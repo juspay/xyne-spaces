@@ -95,6 +95,7 @@ export const CreateDashboardModal = ({ onClose }: CreateDashboardModalProps): Re
             Name <span className='text-rose-500'>*</span>
           </label>
           <Input
+            size='lg'
             id='create-dash-name'
             value={name}
             onChange={handleNameChange}

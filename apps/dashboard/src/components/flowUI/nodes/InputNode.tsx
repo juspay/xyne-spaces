@@ -45,6 +45,7 @@ export const InputNode: React.FC<InputNodeProps> = ({ node }) => {
         </label>
       )}
       <Input
+        size='lg'
         type={props.type || 'text'}
         value={value}
         placeholder={props.placeholder}

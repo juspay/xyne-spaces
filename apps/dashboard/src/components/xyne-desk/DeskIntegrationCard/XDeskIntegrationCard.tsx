@@ -461,6 +461,7 @@ export const XDeskIntegrationCard = ({
           <label htmlFor='x-chat-passcode' className='flex flex-col gap-1 text-sm text-foreground'>
             XChat passcode
             <Input
+              size='lg'
               id='x-chat-passcode'
               type='password'
               value={passcode}

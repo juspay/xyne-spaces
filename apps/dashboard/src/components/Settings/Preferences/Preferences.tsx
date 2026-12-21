@@ -1045,6 +1045,7 @@ const RelatedContextPreference: FC = () => {
           </div>
           <div className='flex items-center gap-1.5'>
             <Input
+              size='lg'
               type='number'
               inputMode='numeric'
               min={MIN_RELATED_CONTEXT_DEBOUNCE_MS}
@@ -1486,7 +1487,7 @@ const ChannelSelect: FC<{
         side='bottom'
         align='start'
         sideOffset={6}
-        className='w-(--radix-popover-trigger-width) rounded-xl p-1.5'
+        className='w-(--anchor-width) rounded-xl p-1.5'
         trigger={
           <button
             type='button'
@@ -1503,6 +1504,7 @@ const ChannelSelect: FC<{
       >
         <div className='flex flex-col gap-1.5'>
           <Input
+            size='lg'
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder='Search channels'

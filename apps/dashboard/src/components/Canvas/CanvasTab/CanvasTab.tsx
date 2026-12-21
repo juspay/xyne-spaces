@@ -1083,11 +1083,11 @@ const CanvasTab: React.FC<CanvasTabProps> = ({ channelId, getCanvasRoute }): Rea
                 Folder name
               </label>
               <Input
+                size='xl'
                 id='channel-folder-name'
                 value={newFolderName}
                 onChange={event => setNewFolderName(event.target.value)}
                 placeholder='Untitled folder 1'
-                className='h-10'
                 onKeyDown={event => {
                   if (event.key === 'Enter') {
                     event.preventDefault();

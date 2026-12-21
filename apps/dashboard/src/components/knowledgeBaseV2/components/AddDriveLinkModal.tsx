@@ -79,6 +79,7 @@ export const AddDriveLinkModal = ({
               Drive link
             </label>
             <Input
+              size='lg'
               id='kb-drive-link'
               type='text'
               value={url}

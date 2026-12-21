@@ -137,6 +137,7 @@ const CreateRoleDialog = ({
           Name
         </label>
         <Input
+          size='lg'
           id='role-create-name'
           ref={nameRef}
           value={name}
@@ -162,6 +163,7 @@ const CreateRoleDialog = ({
           Description <span className='text-muted-foreground font-normal'>(optional)</span>
         </label>
         <Input
+          size='lg'
           id='role-create-description'
           value={description}
           onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDescription(e.target.value)}
@@ -362,7 +364,7 @@ const AddMembersDialog = ({
             value={query}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)}
             placeholder='Search users by name or email'
-            className='pl-8 h-8 text-sm'
+            className='pl-8 text-sm'
           />
         </div>
 

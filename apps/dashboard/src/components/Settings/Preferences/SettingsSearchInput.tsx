@@ -47,7 +47,7 @@ export const SettingsSearchInput: FC<SettingsSearchInputProps> = ({
         }}
         placeholder='Search settings'
         aria-label='Search settings'
-        className='h-8 pl-8 pr-8 text-sm'
+        className='pl-8 pr-8 text-sm'
         data-track-category='PREFERENCES'
         data-track-name='SearchSettings'
       />

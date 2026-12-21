@@ -198,6 +198,7 @@ export const OrganizationsTab = (): ReactElement => {
                 Organization Name <span className='text-destructive'>*</span>
               </label>
               <Input
+                size='lg'
                 id='org-name'
                 type='text'
                 placeholder='Enter organization name...'

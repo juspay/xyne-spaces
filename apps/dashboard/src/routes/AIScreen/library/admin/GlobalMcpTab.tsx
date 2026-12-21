@@ -91,6 +91,7 @@ function CredentialsForm({
                   {!field.optional && <span className='text-destructive'> *</span>}
                 </span>
                 <Input
+                  size='lg'
                   type={field.type === 'password' ? 'password' : 'text'}
                   placeholder={field.placeholder}
                   value={values[field.name] ?? ''}

@@ -275,6 +275,7 @@ export const SocialMediaDeskIntegrationCard = ({
                 >
                   App name
                   <Input
+                    size='lg'
                     id={`google-play-app-name-${index}`}
                     value={application.displayName}
                     onChange={event => updateApplication(index, 'displayName', event.target.value)}
@@ -290,6 +291,7 @@ export const SocialMediaDeskIntegrationCard = ({
                 >
                   Package name
                   <Input
+                    size='lg'
                     id={`google-play-package-name-${index}`}
                     value={application.packageName}
                     onChange={event => updateApplication(index, 'packageName', event.target.value)}

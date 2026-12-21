@@ -289,6 +289,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
 
             <FormField label='Display name' required>
               <Input
+                size='lg'
                 value={form.name}
                 onChange={e => setField('name', e.target.value)}
                 placeholder='Enter your source name'
@@ -309,6 +310,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
             <div className='grid grid-cols-2 gap-4'>
               <FormField label='Host' required>
                 <Input
+                  size='lg'
                   value={form.host}
                   onChange={e => setField('host', e.target.value)}
                   placeholder='Enter host name'
@@ -317,6 +319,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
               </FormField>
               <FormField label='Port' required>
                 <Input
+                  size='lg'
                   type='number'
                   min={1}
                   max={65535}
@@ -331,6 +334,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
             <div className='grid grid-cols-2 gap-4'>
               <FormField label='User' required>
                 <Input
+                  size='lg'
                   value={form.user}
                   onChange={e => setField('user', e.target.value)}
                   placeholder='Enter username'
@@ -343,6 +347,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
               </FormField>
               <FormField label='Password' required>
                 <Input
+                  size='lg'
                   type='text'
                   value={form.password}
                   onChange={e => setField('password', e.target.value)}
@@ -359,6 +364,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
 
             <FormField label='Database' required>
               <Input
+                size='lg'
                 value={form.database}
                 onChange={e => setField('database', e.target.value)}
                 placeholder='Enter database'

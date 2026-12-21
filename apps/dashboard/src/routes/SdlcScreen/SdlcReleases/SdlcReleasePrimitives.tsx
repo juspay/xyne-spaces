@@ -135,7 +135,7 @@ export function SearchInput({
         value={value}
         onChange={event => onChange(event.target.value)}
         placeholder={placeholder}
-        className='h-8 pl-8'
+        className='pl-8'
         data-track-category={TRACK_CATEGORY}
         data-track-name={trackName}
       />

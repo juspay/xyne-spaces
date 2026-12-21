@@ -115,6 +115,7 @@ export const ProjectForm = ({
           Project name
         </label>
         <Input
+          size='lg'
           id='project-name'
           className='in-data-[theme=midnight]:bg-input/30'
           value={name}
@@ -132,6 +133,7 @@ export const ProjectForm = ({
             Project code
           </label>
           <Input
+            size='lg'
             id='project-code'
             className='in-data-[theme=midnight]:bg-input/30'
             value={code}

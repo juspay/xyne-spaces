@@ -226,6 +226,7 @@ export const AppStoreDeskIntegrationCard = ({
           {bundleIdRows.map((row, index) => (
             <div key={row.id} className='flex items-start gap-2'>
               <Input
+                size='lg'
                 value={row.bundleId}
                 onChange={event =>
                   setBundleIdRows(rows =>
@@ -297,6 +298,7 @@ export const AppStoreDeskIntegrationCard = ({
       >
         <div className='flex flex-col gap-3'>
           <Input
+            size='lg'
             value={keyId}
             onChange={event => setKeyId(event.target.value.trim().toUpperCase())}
             placeholder='Key ID'

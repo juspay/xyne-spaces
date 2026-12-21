@@ -298,6 +298,7 @@ const KnowledgeTab = ({ agent, permissions }: KnowledgeTabProps): ReactElement =
               <div className='relative w-full sm:max-w-xs'>
                 <Search className='pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground' />
                 <Input
+                  size='lg'
                   value={skillSearch}
                   onChange={e => setSkillSearch(e.target.value)}
                   placeholder='Search skills…'

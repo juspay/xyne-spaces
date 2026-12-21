@@ -333,8 +333,9 @@ export function AddSkillList(props: {
           className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground'
         />
         <Input
+          size='lg'
           autoFocus
-          className='h-9 pl-9'
+          className='pl-9'
           placeholder={
             hub
               ? 'Search your skills or skills.sh, or paste a GitHub / skills.sh link'

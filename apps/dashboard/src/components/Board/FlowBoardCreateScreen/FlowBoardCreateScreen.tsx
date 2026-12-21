@@ -302,6 +302,7 @@ export const FlowBoardCreateScreen: React.FC<FlowBoardCreateScreenProps> = ({
                 Board name
               </label>
               <Input
+                size='lg'
                 id='flow-board-name'
                 type='text'
                 value={name}

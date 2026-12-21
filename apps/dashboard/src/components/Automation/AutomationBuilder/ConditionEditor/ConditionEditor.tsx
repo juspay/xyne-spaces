@@ -296,6 +296,7 @@ function ValueInput({
   if (operator?.valueType === 'number') {
     return (
       <Input
+        size='lg'
         type='number'
         placeholder='Value'
         value={typeof value === 'number' ? String(value) : ''}
@@ -334,6 +335,7 @@ function ValueInput({
   }
   return (
     <Input
+      size='lg'
       placeholder='Value'
       value={typeof value === 'string' ? value : ''}
       onChange={e => onChange(e.target.value)}

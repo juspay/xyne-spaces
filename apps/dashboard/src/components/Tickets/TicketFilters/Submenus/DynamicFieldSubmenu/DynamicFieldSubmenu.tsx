@@ -179,6 +179,7 @@ export const DynamicFieldSubmenu = ({
             <div className='relative'>
               <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground' />
               <Input
+                size='lg'
                 ref={searchInputRef}
                 type='text'
                 value={searchQuery}
@@ -338,6 +339,7 @@ export const DynamicFieldSubmenu = ({
                 Start date
               </label>
               <Input
+                size='lg'
                 id='dynamic-start-date'
                 type='date'
                 value={dateRange.start ? new Date(dateRange.start).toISOString().split('T')[0] : ''}
@@ -356,6 +358,7 @@ export const DynamicFieldSubmenu = ({
                 End date
               </label>
               <Input
+                size='lg'
                 id='dynamic-end-date'
                 type='date'
                 value={dateRange.end ? new Date(dateRange.end).toISOString().split('T')[0] : ''}

@@ -1440,6 +1440,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                               </p>
                               <div className='relative'>
                                 <Input
+                                  size='lg'
                                   type='number'
                                   inputMode='numeric'
                                   value={repeatValue}
@@ -1678,6 +1679,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                                     </Radio>
                                     <div className='relative overflow-hidden'>
                                       <Input
+                                        size='lg'
                                         type='text'
                                         inputMode='numeric'
                                         pattern='[0-9]*'

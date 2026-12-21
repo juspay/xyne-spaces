@@ -147,6 +147,7 @@ export const GeneralTab = ({ isActive = false }: GeneralTabProps): ReactElement 
                 Workspace Name <span className='text-destructive'>*</span>
               </label>
               <Input
+                size='lg'
                 ref={workspaceNameInputRef}
                 id='workspace-name'
                 type='text'

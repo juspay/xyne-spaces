@@ -667,6 +667,7 @@ function RawInput({
   if (kind === 'number' || kind === 'integer') {
     return (
       <Input
+        size='lg'
         type='number'
         placeholder={placeholder ?? ''}
         value={primitiveToString(value)}
@@ -679,6 +680,7 @@ function RawInput({
   if (kind === 'datetime') {
     return (
       <Input
+        size='lg'
         type='datetime-local'
         placeholder={placeholder ?? ''}
         value={typeof value === 'string' ? value : ''}
@@ -715,6 +717,7 @@ function RawInput({
 
   return (
     <Input
+      size='lg'
       placeholder={placeholder ?? ''}
       value={typeof value === 'string' ? value : ''}
       onChange={e => onChange(e.target.value)}
@@ -928,6 +931,7 @@ function RecordRow({
   return (
     <div className='flex items-start gap-2'>
       <Input
+        size='lg'
         value={draftKey}
         onChange={e => setDraftKey(e.target.value)}
         onBlur={() => onRenameKey(draftKey)}

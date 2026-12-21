@@ -172,6 +172,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
             <div className='flex items-center gap-2'>
               <div className='px-3 py-2 border border-input rounded-lg flex-1 bg-background'>
                 <Input
+                  size='lg'
                   type='date'
                   value={customDate ? customDate.toISOString().split('T')[0] : ''}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
@@ -179,16 +180,17 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
                     setCustomDate(date);
                   }}
                   min={new Date().toISOString().split('T')[0]}
-                  className='w-full border-none p-0 focus:ring-0'
+                  className='w-full border-none p-0 focus-visible:ring-0'
                 />
               </div>
 
               <div className='px-3 py-2 border border-input rounded-lg bg-background'>
                 <Input
+                  size='lg'
                   type='time'
                   value={customTime}
                   onChange={e => setCustomTime(e.target.value)}
-                  className='w-24 border-none p-0 focus:ring-0'
+                  className='w-24 border-none p-0 focus-visible:ring-0'
                 />
               </div>
             </div>

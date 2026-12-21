@@ -42,7 +42,7 @@ function TextFieldInput({
   };
   return (
     <Input
-      variant='flat'
+      size='lg'
       type={type === FormFieldType.NUMBER ? 'number' : 'text'}
       value={draft}
       disabled={disabled}

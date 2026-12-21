@@ -341,13 +341,14 @@ export function SdlcRegisterRepositoryForm(props: {
             Repository name
           </label>
           <Input
+            size='xl'
             id='sdlc-register-name'
             value={name}
             onChange={event => {
               nameEdited.current = true;
               setName(event.target.value);
             }}
-            className='mt-2 h-10'
+            className='mt-2'
           />
         </div>
 
@@ -356,13 +357,14 @@ export function SdlcRegisterRepositoryForm(props: {
             Base branch
           </label>
           <Input
+            size='xl'
             id='sdlc-register-branch'
             value={baseBranch}
             onChange={event => {
               branchEdited.current = true;
               setBaseBranch(event.target.value);
             }}
-            className='mt-2 h-10'
+            className='mt-2'
           />
         </div>
 

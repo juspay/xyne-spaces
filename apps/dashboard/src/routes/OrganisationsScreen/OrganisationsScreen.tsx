@@ -296,6 +296,7 @@ const OrgMembersSection = ({
             <div className='relative flex-1 max-w-md'>
               <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none' />
               <Input
+                size='lg'
                 type='text'
                 aria-label='Search members'
                 placeholder='Search members by name or email...'
@@ -342,6 +343,7 @@ const OrgMembersSection = ({
                 Email
               </label>
               <Input
+                size='lg'
                 ref={emailInputRef}
                 id={`org-add-email-${orgId}`}
                 type='email'
@@ -890,6 +892,7 @@ export const OrganisationsScreen = (): ReactElement => {
                   Organisation Name <span className='text-destructive'>*</span>
                 </label>
                 <Input
+                  size='lg'
                   ref={orgNameInputRef}
                   id='org-name'
                   type='text'
@@ -909,6 +912,7 @@ export const OrganisationsScreen = (): ReactElement => {
                   Workspace Name <span className='text-destructive'>*</span>
                 </label>
                 <Input
+                  size='lg'
                   id='workspace-name'
                   type='text'
                   placeholder='Enter workspace name...'
@@ -924,6 +928,7 @@ export const OrganisationsScreen = (): ReactElement => {
                   Owner Email <span className='text-destructive'>*</span>
                 </label>
                 <Input
+                  size='lg'
                   id='owner-email'
                   type='email'
                   placeholder='owner@example.com'

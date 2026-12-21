@@ -179,7 +179,7 @@ const SearchBox = ({
         onChange={e => setText(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className='h-8 pl-8 text-xs'
+        className='pl-8 text-xs'
         data-track-category={TRACK}
         data-track-name='table-search'
       />

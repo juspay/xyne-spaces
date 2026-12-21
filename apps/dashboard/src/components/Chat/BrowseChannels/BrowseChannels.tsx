@@ -159,6 +159,7 @@ const BrowseChannels = (): ReactElement => {
                 className='absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground'
               />
               <Input
+                size='lg'
                 placeholder='Search channels...'
                 data-testid='browse-channels-search'
                 value={searchQuery}

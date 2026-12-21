@@ -475,13 +475,14 @@ const AppsScreen = (): ReactElement => {
                 <div className='relative max-w-md'>
                   <Search className='absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground' />
                   <Input
+                    size='lg'
                     type='text'
                     placeholder='Search apps by name, description or created by...'
                     value={searchQuery}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       setSearchQuery(e.target.value)
                     }
-                    className='pl-10 h-9'
+                    className='pl-10'
                     data-track-category='Apps'
                     data-track-name='SearchApps'
                   />

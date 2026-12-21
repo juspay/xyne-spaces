@@ -114,7 +114,7 @@ export function AutomationApprovalsList(): React.ReactElement {
               placeholder='Search proposals…'
               value={query}
               onChange={e => setQuery(e.target.value)}
-              className='h-8 rounded-md pl-8 text-xs'
+              className='rounded-md pl-8 text-xs'
             />
           </div>
           <AutomationFiltersBar

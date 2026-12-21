@@ -325,6 +325,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
               </Popover.Root>
 
               <Input
+                size='lg'
                 ref={inputRef}
                 type='text'
                 value={statusText}
@@ -519,11 +520,12 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
 
                 <div className='px-3 py-2 border border-input rounded-lg bg-background'>
                   <Input
+                    size='lg'
                     id='status-time-picker'
                     type='time'
                     value={customTime}
                     onChange={e => setCustomTime(e.target.value)}
-                    className='w-24 border-none p-0 focus:ring-0'
+                    className='w-24 border-none p-0 focus-visible:ring-0'
                   />
                 </div>
               </div>

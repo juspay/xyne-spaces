@@ -302,6 +302,7 @@ export function NotionOrganisePage({
         <div className='flex flex-wrap items-center gap-3'>
           <div className='w-[260px] max-w-full'>
             <Input
+              size='lg'
               id={`notion-organise-search-${job.id}`}
               type='search'
               placeholder='Search pages'
@@ -685,6 +686,7 @@ function ChannelStep({
   return (
     <div className='flex flex-col'>
       <Input
+        size='lg'
         id='notion-organise-channel-search'
         autoFocus
         placeholder='Search channels'
@@ -770,6 +772,7 @@ function FolderStep({
           New folder in {channelName}
         </span>
         <Input
+          size='lg'
           id='notion-organise-new-folder'
           autoFocus
           placeholder='Folder name'
@@ -822,6 +825,7 @@ function FolderStep({
         </span>
       )}
       <Input
+        size='lg'
         id='notion-organise-folder-search'
         autoFocus
         placeholder='Search folders'

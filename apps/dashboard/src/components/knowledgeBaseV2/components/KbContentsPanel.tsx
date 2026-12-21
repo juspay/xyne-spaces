@@ -489,11 +489,12 @@ export const KbContentsPanel: React.FC<KbContentsPanelProps> = ({
             className='absolute left-3 top-1/2 -translate-y-1/2 text-sidebar-foreground'
           />
           <Input
+            size='lg'
             type='text'
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder='Search by name'
-            className='h-9 pl-9'
+            className='pl-9'
             aria-label='Search files and folders by name'
             data-track-category='knowledge-base'
             data-track-name='kb-contents-search'

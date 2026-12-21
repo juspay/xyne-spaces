@@ -1,42 +1,8 @@
-import * as React from 'react';
-import { cva, type VariantProps } from 'class-variance-authority';
-import { cn } from '../../../utils/classNames';
+import type * as React from 'react';
+import { Input } from '@xyne/ui/components/input';
 
-const inputVariants = cva(
-  cn(
-    'file:text-foreground placeholder:text-muted-foreground h-9 w-full min-w-0 border px-3 py-1 text-base text-foreground transition-[color,box-shadow] outline-hidden',
-    'file:inline-flex file:h-7 file:border-0 file:bg-transparent file:px-1.5 file:py-px file:text-sm file:font-medium',
-    'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
-    'focus-visible:border-ring focus-visible:ring-ring/10 focus-visible:ring-2',
-  ),
-  {
-    variants: {
-      variant: {
-        default: 'rounded-md border-input bg-transparent ',
-        flat: 'rounded-[10px] border-border bg-background',
-      },
-    },
-    defaultVariants: { variant: 'default' },
-  },
-);
+// The look is @xyne/ui's: this wrapper keeps the dashboard's import path, default export and InputProps, and
+// adds nothing. Heights come from the package's size prop (xs 24, sm 28, default 32, lg 36, xl 40).
+export type InputProps = React.ComponentProps<typeof Input>;
 
-export type InputProps = React.ComponentProps<'input'> & VariantProps<typeof inputVariants>;
-
-const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, variant, ...props }, ref) => {
-    return (
-      <input
-        type={type}
-        data-slot='input'
-        ref={ref}
-        className={cn(inputVariants({ variant }), className)}
-        {...props}
-      />
-    );
-  },
-);
-
-Input.displayName = 'Input';
-
-export { inputVariants };
 export default Input;

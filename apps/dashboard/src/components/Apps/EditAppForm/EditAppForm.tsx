@@ -187,7 +187,7 @@ const CommandFormInline = ({
             </span>
             <Input
               id='command-name'
-              className='pl-5 text-sm h-8'
+              className='pl-5 text-sm'
               placeholder='e.g. sell'
               value={name}
               onChange={e => {
@@ -206,7 +206,7 @@ const CommandFormInline = ({
         </label>
         <Input
           id='command-description'
-          className='text-sm h-8'
+          className='text-sm'
           placeholder='What does this command do?'
           value={desc}
           onChange={e => setDesc(e.target.value)}
@@ -418,7 +418,7 @@ const ShortcutFormInline = ({
         </label>
         <Input
           id='shortcut-command-name'
-          className='text-sm h-8 font-mono'
+          className='text-sm font-mono'
           placeholder='e.g. create_task'
           value={commandName}
           onChange={e => {
@@ -435,7 +435,7 @@ const ShortcutFormInline = ({
         </label>
         <Input
           id='shortcut-description'
-          className='text-sm h-8'
+          className='text-sm'
           placeholder='What does this shortcut do?'
           value={desc}
           onChange={e => setDesc(e.target.value)}
@@ -852,6 +852,7 @@ function WebhookNameInput({
   return (
     <div className='relative'>
       <Input
+        size='lg'
         ref={inputRef}
         id={id}
         type='text'
@@ -1391,6 +1392,7 @@ export const EditAppForm = ({
                   App Name
                 </label>
                 <Input
+                  size='lg'
                   id='appName'
                   type='text'
                   value={appName}
@@ -1447,6 +1449,7 @@ export const EditAppForm = ({
                   }}
                   render={({ field }) => (
                     <Input
+                      size='lg'
                       id='webhookUrl'
                       type='url'
                       placeholder='https://your-app.com/webhook'
@@ -1828,6 +1831,7 @@ export const EditAppForm = ({
                   )}
                   <div className='flex items-center gap-2'>
                     <Input
+                      size='lg'
                       type='text'
                       value={getFullWebhookUrl(webhook.webhookUrl)}
                       readOnly

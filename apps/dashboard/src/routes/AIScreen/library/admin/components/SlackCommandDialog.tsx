@@ -56,6 +56,7 @@ export function SlackCommandDialog({
             Command
           </label>
           <Input
+            size='lg'
             id='slack-command-name'
             value={commandName}
             onChange={event => setCommandName(event.target.value)}

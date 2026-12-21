@@ -55,6 +55,7 @@ export const CloneAgentDialog = ({
             Name
           </label>
           <Input
+            size='lg'
             id='clone-agent-name'
             autoFocus
             value={name}

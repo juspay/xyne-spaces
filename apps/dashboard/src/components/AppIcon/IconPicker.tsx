@@ -183,6 +183,7 @@ export const IconPicker = ({
         <div className='flex flex-col gap-3 px-6 py-4'>
           <div className='flex items-center gap-2'>
             <Input
+              size='lg'
               autoFocus
               value={query}
               onChange={e => setQuery(e.target.value)}

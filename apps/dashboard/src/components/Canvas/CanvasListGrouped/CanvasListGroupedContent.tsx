@@ -251,6 +251,7 @@ const FolderGroupSection: React.FC<FolderGroupSectionProps> = ({
           </button>
           {isRenaming ? (
             <Input
+              size='sm'
               value={renamingFolderName}
               onChange={event => setRenamingFolderName(event.target.value)}
               onBlur={() => onConfirmRenameFolder(folderGroup.folder)}
@@ -265,7 +266,7 @@ const FolderGroupSection: React.FC<FolderGroupSectionProps> = ({
                 }
               }}
               onClick={event => event.stopPropagation()}
-              className='h-7 flex-1 min-w-0 text-sm px-2 py-0'
+              className='flex-1 min-w-0 text-sm px-2 py-0'
             />
           ) : (
             <button

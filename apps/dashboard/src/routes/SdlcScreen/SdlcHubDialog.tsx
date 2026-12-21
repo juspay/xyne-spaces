@@ -103,6 +103,7 @@ export function SdlcHubDialog({
               Name
             </label>
             <Input
+              size='xl'
               id='sdlc-hub-name'
               autoFocus
               value={name}
@@ -110,7 +111,7 @@ export function SdlcHubDialog({
               maxLength={CHANNEL_NAME_MAX_LENGTH}
               aria-invalid={nameError !== null}
               aria-describedby='sdlc-hub-name-hint'
-              className='mt-1.5 h-10'
+              className='mt-1.5'
               placeholder='payments-platform'
             />
             <p

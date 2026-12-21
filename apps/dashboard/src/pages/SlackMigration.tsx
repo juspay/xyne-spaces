@@ -991,6 +991,7 @@ export default function SlackMigration(): React.JSX.Element {
                       </label>
                       <div className='flex flex-col gap-2 sm:flex-row'>
                         <Input
+                          size='lg'
                           id='mig-token'
                           type='password'
                           placeholder='xoxp-…'
@@ -1030,6 +1031,7 @@ export default function SlackMigration(): React.JSX.Element {
                           Slack channel ID
                         </label>
                         <Input
+                          size='lg'
                           id='mig-slack-channel'
                           placeholder='C0…'
                           value={channel.slackChannelId}
@@ -1047,6 +1049,7 @@ export default function SlackMigration(): React.JSX.Element {
                           Xyne channel ID
                         </label>
                         <Input
+                          size='lg'
                           id='mig-xyne-channel'
                           placeholder='Destination channel'
                           value={channel.xyneChannelId}

@@ -599,6 +599,7 @@ export const QueryDashboardScreen: React.FC = () => {
                     Query Name
                   </label>
                   <Input
+                    size='lg'
                     id='query-name'
                     value={queryName}
                     onChange={e => setQueryName(e.target.value)}
@@ -762,6 +763,7 @@ export const QueryDashboardScreen: React.FC = () => {
                               width='100%'
                             />
                             <Input
+                              size='lg'
                               placeholder='alias'
                               value={agg.alias || ''}
                               onChange={e =>

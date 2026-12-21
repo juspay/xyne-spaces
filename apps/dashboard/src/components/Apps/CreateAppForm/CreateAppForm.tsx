@@ -85,6 +85,7 @@ export const CreateAppForm = ({ onSuccess, onCancel }: CreateAppFormProps): Reac
             }}
             render={({ field }) => (
               <Input
+                size='lg'
                 id='name'
                 placeholder='Enter app name'
                 disabled={createAppMutation.isPending}

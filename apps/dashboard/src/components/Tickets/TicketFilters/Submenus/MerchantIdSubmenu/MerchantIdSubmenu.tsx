@@ -90,6 +90,7 @@ export const MerchantIdSubmenu = ({
         <div className='relative'>
           <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none' />
           <Input
+            size='lg'
             ref={inputRef}
             type='text'
             value={searchQuery}
@@ -101,7 +102,7 @@ export const MerchantIdSubmenu = ({
               }
             }}
             placeholder='Search merchant IDs...'
-            className='pl-9 h-9'
+            className='pl-9'
           />
         </div>
       </div>

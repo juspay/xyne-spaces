@@ -66,6 +66,7 @@ export const DashboardCreation: React.FC = () => {
                 Name *
               </label>
               <Input
+                size='lg'
                 id='name'
                 name='name'
                 type='text'

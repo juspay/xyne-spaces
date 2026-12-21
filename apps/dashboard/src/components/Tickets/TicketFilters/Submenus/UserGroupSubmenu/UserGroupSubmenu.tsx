@@ -93,12 +93,13 @@ export const UserGroupSubmenu = ({
         <div className='relative'>
           <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none' />
           <Input
+            size='lg'
             ref={searchInputRef}
             type='text'
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder='Search user groups...'
-            className='pl-9 h-9'
+            className='pl-9'
           />
         </div>
       </div>

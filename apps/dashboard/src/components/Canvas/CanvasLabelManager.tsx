@@ -298,7 +298,7 @@ export const CanvasLabelManager = ({
                 onChange={event => setSearch(event.target.value)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder='Search or create a label.'
-                className='h-8 rounded-lg bg-muted/40 pl-8 pr-2 text-xs'
+                className='rounded-lg bg-muted/40 pl-8 pr-2 text-xs'
               />
             </div>
 

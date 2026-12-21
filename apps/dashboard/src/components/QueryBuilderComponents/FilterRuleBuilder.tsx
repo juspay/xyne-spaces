@@ -115,6 +115,7 @@ const UserSelectEditor: React.FC<{
     <div className='flex-1'>
       <div className='mb-2'>
         <Input
+          size='lg'
           type='text'
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
@@ -223,6 +224,7 @@ const UserGroupSelectEditor: React.FC<{
     <div className='flex-1'>
       <div className='mb-2'>
         <Input
+          size='lg'
           type='text'
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
@@ -334,6 +336,7 @@ const BoardSelectEditor: React.FC<{
     <div className='flex-1'>
       <div className='mb-2'>
         <Input
+          size='lg'
           type='text'
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
@@ -446,6 +449,7 @@ const ProjectSelectEditor: React.FC<{
     <div className='flex-1'>
       <div className='mb-2'>
         <Input
+          size='lg'
           type='text'
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
@@ -558,6 +562,7 @@ const ChannelSelectEditor: React.FC<{
     <div className='flex-1'>
       <div className='mb-2'>
         <Input
+          size='lg'
           type='text'
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}

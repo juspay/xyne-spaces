@@ -524,6 +524,7 @@ const CanvasPanel = (): ReactElement => {
                 className='absolute left-3 top-1/2 -translate-y-1/2 text-sidebar-foreground'
               />
               <Input
+                size='lg'
                 type='text'
                 value={groupedSearchQuery}
                 onChange={(event: React.ChangeEvent<HTMLInputElement>) =>

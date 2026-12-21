@@ -302,7 +302,6 @@ export function GoogleDocPreviewModal({
         </label>
         <Input
           id='google-doc-title'
-          variant='flat'
           value={title}
           onChange={event => setTitle(event.target.value)}
           maxLength={240}

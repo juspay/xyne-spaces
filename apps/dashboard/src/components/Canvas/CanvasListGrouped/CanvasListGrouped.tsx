@@ -637,6 +637,7 @@ export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
             <div className='text-sm font-medium text-foreground'>New folder</div>
             <div className='flex items-center gap-2'>
               <Input
+                size='lg'
                 value={newChannelFolderName}
                 onChange={event => setNewChannelFolderName(event.target.value)}
                 onKeyDown={event => {
@@ -646,7 +647,7 @@ export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
                   }
                 }}
                 placeholder='Folder name'
-                className='h-9 flex-1'
+                className='flex-1'
               />
               <Button
                 variant='secondary'

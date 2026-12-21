@@ -214,6 +214,7 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
           <Search className='absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground' />
         )}
         <Input
+          size='lg'
           value={traceId}
           onChange={event => setTraceId(event.target.value)}
           placeholder='Trace a message: paste its id and press Enter'

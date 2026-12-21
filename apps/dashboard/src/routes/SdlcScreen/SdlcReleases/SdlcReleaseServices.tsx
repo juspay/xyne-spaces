@@ -279,6 +279,7 @@ function ServiceRow({
           <div className='grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3'>
             <Field label='Name' htmlFor={`service-name-${service.id}`} className='gap-1.5'>
               <Input
+                size='lg'
                 id={`service-name-${service.id}`}
                 value={service.name}
                 onChange={event => onChange({ name: event.target.value })}
@@ -296,6 +297,7 @@ function ServiceRow({
           </div>
           <Field label='Path regex' htmlFor={`service-regex-${service.id}`} className='gap-1.5'>
             <Input
+              size='lg'
               id={`service-regex-${service.id}`}
               value={service.regex}
               onChange={event => onChange({ regex: event.target.value })}

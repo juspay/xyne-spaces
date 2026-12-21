@@ -365,11 +365,12 @@ export const ResourceAccessModal = ({
           <div className='relative'>
             <Search className='absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground pointer-events-none z-10' />
             <Input
+              size='lg'
               type='text'
               placeholder='Search resources...'
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              className='w-full pl-10 pr-4 h-9 text-sm'
+              className='w-full pl-10 pr-4 text-sm'
               autoFocus={!isMobile}
             />
           </div>

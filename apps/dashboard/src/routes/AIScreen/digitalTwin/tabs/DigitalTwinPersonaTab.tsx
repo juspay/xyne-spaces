@@ -302,6 +302,7 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
                 className='flex items-center gap-1.5'
               >
                 <Input
+                  size='lg'
                   autoFocus
                   value={newName}
                   onChange={e => setNewName(e.target.value)}

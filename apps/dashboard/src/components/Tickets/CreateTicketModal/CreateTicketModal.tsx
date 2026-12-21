@@ -2567,6 +2567,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   ) : (
                     <div className='relative'>
                       <Input
+                        size='lg'
                         ref={titleInputRef}
                         value={field.state.value}
                         required={true}

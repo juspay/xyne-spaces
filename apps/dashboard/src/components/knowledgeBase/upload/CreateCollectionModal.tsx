@@ -169,6 +169,7 @@ const CreateCollectionModal = ({
               Collection name
             </label>
             <Input
+              size='lg'
               id='kb-name'
               ref={nameInputRef}
               type='text'

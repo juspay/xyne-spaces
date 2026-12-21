@@ -59,6 +59,7 @@ function AddSecretDialog(): ReactElement {
             Name
           </label>
           <Input
+            size='lg'
             id='secret-name'
             placeholder='e.g. cloudpulse-reader'
             value={name}

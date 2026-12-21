@@ -348,6 +348,7 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
               <div className='relative w-full sm:w-auto'>
                 <Search className='absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground' />
                 <Input
+                  size='lg'
                   type='text'
                   value={searchQuery}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>

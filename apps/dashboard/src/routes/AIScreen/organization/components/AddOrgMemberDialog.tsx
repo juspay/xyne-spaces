@@ -118,7 +118,7 @@ export function AddOrgMemberDialog({
             aria-label='Search people'
             data-track-category='Claw Organization'
             data-track-name='Organization: search people'
-            variant='flat'
+            size='lg'
             className='pl-9'
           />
         </div>

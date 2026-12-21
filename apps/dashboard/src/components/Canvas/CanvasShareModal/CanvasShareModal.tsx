@@ -27,7 +27,7 @@ import { useAuth } from '../../../hooks/useAuth';
 import Avatar from '../../ui/Avatar/Avatar';
 import { Button } from '../../ui/Button';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
-import * as Select from '@radix-ui/react-select';
+import * as Select from '../../ui/Select/SelectParts';
 import { mutators } from '../../../zero/mutators';
 import { useUsers, useActiveUsers, searchUsers } from '../../../hooks/useUsers';
 import { useGuestInvite } from '../../../hooks/useGuestInvite';
@@ -606,6 +606,7 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
             <div className='text-xs font-semibold text-foreground mb-1.5'>Invite External User</div>
             <div className='flex gap-2'>
               <Input
+                size='lg'
                 type='email'
                 placeholder='Enter email address...'
                 value={guestInvite.email}
@@ -781,12 +782,7 @@ const RoleSelect: React.FC<RoleSelectProps> = ({ value, allowOwner, allowRemove,
         </Select.Icon>
       </Select.Trigger>
       <Select.Portal>
-        <Select.Content
-          position='popper'
-          sideOffset={4}
-          align='end'
-          className='z-70 min-w-[180px] overflow-hidden rounded-lg border border-border bg-popover shadow-md'
-        >
+        <Select.Content position='popper' sideOffset={4} align='end' className='min-w-[180px]'>
           <Select.Viewport className='p-1'>
             {roles.map(role => (
               <Select.Item
@@ -847,12 +843,7 @@ const GeneralAccessSelect: React.FC<GeneralAccessSelectProps> = ({ value, onChan
         </Select.Icon>
       </Select.Trigger>
       <Select.Portal>
-        <Select.Content
-          position='popper'
-          sideOffset={4}
-          align='start'
-          className='z-70 min-w-[280px] overflow-hidden rounded-lg border border-border bg-popover shadow-md'
-        >
+        <Select.Content position='popper' sideOffset={4} align='start' className='min-w-[280px]'>
           <Select.Viewport className='p-1'>
             <Select.Item
               value={CanvasVisibility.PRIVATE}

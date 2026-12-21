@@ -461,7 +461,7 @@ export const AuditLogSection = ({
                 value={search}
                 onChange={event => setSearch(event.target.value)}
                 placeholder='Search by person, bot, or board…'
-                className='h-8 pl-8 text-xs'
+                className='pl-8 text-xs'
                 data-track-category='AuditTrail'
                 data-track-name='SearchAuditLogs'
               />

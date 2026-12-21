@@ -94,6 +94,7 @@ export function BackgroundsTab(): ReactElement {
           </span>
         </div>
         <Input
+          size='lg'
           value={label}
           onChange={e => setLabel(e.target.value)}
           placeholder='Label shown in the picker, e.g. Office'

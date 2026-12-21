@@ -154,6 +154,7 @@ export function ScheduleCard({
             <div className='flex flex-wrap items-end gap-2'>
               <FieldGroup label='Wait for' invalid={amountInvalid}>
                 <Input
+                  size='lg'
                   type='number'
                   min={1}
                   max={maxForUnit}
@@ -164,7 +165,7 @@ export function ScheduleCard({
                       offset: { ...sched.offset, amount: Number(e.target.value) || 0 },
                     })
                   }
-                  className='h-9 w-24'
+                  className='w-24'
                 />
               </FieldGroup>
 

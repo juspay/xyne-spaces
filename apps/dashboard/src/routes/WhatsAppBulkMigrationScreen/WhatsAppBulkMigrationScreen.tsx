@@ -606,6 +606,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
                         WhatsApp Zip Files
                       </label>
                       <Input
+                        size='lg'
                         id='whatsapp-bulk-zip-input'
                         type='file'
                         accept='.zip,application/zip'
@@ -681,6 +682,7 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
                         Mapping CSV
                       </label>
                       <Input
+                        size='lg'
                         id='whatsapp-bulk-mapping-file'
                         type='file'
                         accept='.csv,.txt,text/csv,text/plain'

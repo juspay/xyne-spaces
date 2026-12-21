@@ -1634,6 +1634,7 @@ const JiraMigrationScreen = (): ReactElement => {
                       updatedAt (optional)
                     </label>
                     <Input
+                      size='lg'
                       id='jira-move-channel-updated-at'
                       value={channelMoveUpdatedAt}
                       onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -1742,6 +1743,7 @@ const JiraMigrationScreen = (): ReactElement => {
                       Confirm
                     </label>
                     <Input
+                      size='lg'
                       id='jira-purge-confirm'
                       value={purgeConfirmText}
                       onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -1943,6 +1945,7 @@ const JiraMigrationScreen = (): ReactElement => {
                       Jira Project Key
                     </label>
                     <Input
+                      size='lg'
                       id='jira-move-channel-project-key'
                       value={moveChannelJiraProjectKey}
                       onChange={(e: ChangeEvent<HTMLInputElement>) => {
@@ -2072,6 +2075,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         Confirm
                       </label>
                       <Input
+                        size='lg'
                         id='jira-move-channel-confirm'
                         value={moveChannelConfirmText}
                         onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -2165,6 +2169,7 @@ const JiraMigrationScreen = (): ReactElement => {
                       Jira Project Key
                     </label>
                     <Input
+                      size='lg'
                       id='jira-move-project-key'
                       value={moveJiraProjectKey}
                       onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -2267,6 +2272,7 @@ const JiraMigrationScreen = (): ReactElement => {
                     Ticket Tags
                   </label>
                   <Input
+                    size='lg'
                     id='jira-move-project-tags'
                     value={moveTagNamesInput}
                     onChange={(e: ChangeEvent<HTMLInputElement>) => {
@@ -2327,6 +2333,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         Confirm
                       </label>
                       <Input
+                        size='lg'
                         id='jira-move-project-confirm'
                         value={moveConfirmText}
                         onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -2418,6 +2425,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         Jira Project Key
                       </label>
                       <Input
+                        size='lg'
                         id='jira-project-key'
                         autoFocus={!isMobile}
                         value={jiraProjectKey}
@@ -2449,6 +2457,7 @@ const JiraMigrationScreen = (): ReactElement => {
                         Issue Keys
                       </label>
                       <Input
+                        size='lg'
                         id='jira-issue-keys'
                         value={issueKeysInput}
                         onChange={(e: ChangeEvent<HTMLInputElement>) => {

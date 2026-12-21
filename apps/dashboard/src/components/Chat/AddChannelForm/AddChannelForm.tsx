@@ -778,6 +778,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 Distribution List <span className='text-muted-foreground'>*</span>
               </label>
               <Input
+                size='lg'
                 id='dl-email'
                 type='email'
                 value={dlEmailInput}
@@ -1206,6 +1207,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                         App display name
                       </label>
                       <Input
+                        size='lg'
                         id={`google-play-app-name-${index}`}
                         value={application.displayName}
                         onChange={event =>
@@ -1229,6 +1231,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                         Android package name
                       </label>
                       <Input
+                        size='lg'
                         id={`android-package-name-${index}`}
                         value={application.packageName}
                         onChange={event =>
@@ -1268,6 +1271,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                   Key ID <span className='text-muted-foreground'>*</span>
                 </label>
                 <Input
+                  size='lg'
                   id='app-store-key-id'
                   value={appStoreKeyId}
                   onChange={event => setAppStoreKeyId(event.target.value.trim().toUpperCase())}
@@ -1336,6 +1340,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                   <div key={application.id} className='flex items-start gap-2'>
                     <div className='flex-1 space-y-1'>
                       <Input
+                        size='lg'
                         id={`app-store-bundle-id-${index}`}
                         value={application.bundleId}
                         onChange={event =>
@@ -1508,6 +1513,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 )}
               </div>
               <Input
+                size='lg'
                 id='channel-name'
                 value={field.state.value}
                 onChange={handleNameChange}
@@ -1752,6 +1758,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
               </div>
             )}
             <Input
+              size='lg'
               id='topic-tags'
               type='text'
               className='text-foreground'

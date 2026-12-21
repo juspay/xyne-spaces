@@ -1099,6 +1099,7 @@ export const AssignmentConfigScreen = ({
               <>
                 <td className='px-6 py-4 whitespace-nowrap text-center'>
                   <Input
+                    size='lg'
                     type='text'
                     inputMode='numeric'
                     value={getLocalPercentage(user.id)}
@@ -1108,6 +1109,7 @@ export const AssignmentConfigScreen = ({
                 </td>
                 <td className='px-6 py-4 whitespace-nowrap text-center'>
                   <Input
+                    size='lg'
                     type='text'
                     inputMode='numeric'
                     value={getLocalMaxTickets(user.id) === -1 ? '' : getLocalMaxTickets(user.id)}
@@ -1412,6 +1414,7 @@ export const AssignmentConfigScreen = ({
                       3 of this limit.
                     </p>
                     <Input
+                      size='lg'
                       type='text'
                       inputMode='numeric'
                       id='max-workload'
@@ -1478,6 +1481,7 @@ export const AssignmentConfigScreen = ({
                       person&apos;s workload. Range: 1 to 100.
                     </p>
                     <Input
+                      size='lg'
                       type='text'
                       inputMode='numeric'
                       id='board-weight'
@@ -1564,6 +1568,7 @@ export const AssignmentConfigScreen = ({
                       </Select>
                       {shareWindowChoice === CUSTOM_SHARE_WINDOW && (
                         <Input
+                          size='lg'
                           type='text'
                           inputMode='numeric'
                           id='share-window-days'

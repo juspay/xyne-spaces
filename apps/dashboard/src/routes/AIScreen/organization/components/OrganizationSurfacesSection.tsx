@@ -114,7 +114,7 @@ export function OrganizationSurfacesSection({
                   value={accessToken}
                   onChange={event => setAccessToken(event.target.value)}
                   disabled={storeToken.isPending}
-                  variant='flat'
+                  size='lg'
                   data-track-category='Claw Organization'
                   data-track-name='Organization: enter Slack access token'
                 />
@@ -132,7 +132,7 @@ export function OrganizationSurfacesSection({
                   value={refreshToken}
                   onChange={event => setRefreshToken(event.target.value)}
                   disabled={storeToken.isPending}
-                  variant='flat'
+                  size='lg'
                   data-track-category='Claw Organization'
                   data-track-name='Organization: enter Slack refresh token'
                 />

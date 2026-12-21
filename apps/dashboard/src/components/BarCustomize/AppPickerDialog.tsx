@@ -127,6 +127,7 @@ export const AppPickerDialog = ({
           <div className='relative'>
             <Search className='pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
             <Input
+              size='lg'
               value={query}
               onChange={e => setQuery(e.target.value)}
               placeholder='Search apps'

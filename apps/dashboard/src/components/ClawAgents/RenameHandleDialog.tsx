@@ -77,6 +77,7 @@ export const RenameHandleDialog = ({
             New handle
           </label>
           <Input
+            size='lg'
             id='agent-handle'
             autoFocus
             value={draft}

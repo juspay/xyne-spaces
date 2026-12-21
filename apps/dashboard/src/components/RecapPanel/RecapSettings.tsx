@@ -406,6 +406,7 @@ const RecapSettings = ({ isOpen, onClose, onSaved }: RecapSettingsProps): ReactE
               size={16}
             />
             <Input
+              size='lg'
               type='text'
               placeholder='Search channels...'
               value={searchQuery}

@@ -251,6 +251,7 @@ export const CanvasVersionHistory = ({
             </p>
           </div>
           <Input
+            size='lg'
             ref={renameInputRef}
             value={renameValue}
             onChange={event => setRenameValue(event.target.value)}

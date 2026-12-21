@@ -399,6 +399,7 @@ const ScheduledMessageForm = ({
             }}
             render={({ field }) => (
               <Input
+                size='lg'
                 id='title-input'
                 {...field}
                 placeholder='e.g., Daily Standup Message'
@@ -711,6 +712,7 @@ const ScheduledMessageForm = ({
             }}
             render={({ field }) => (
               <Input
+                size='lg'
                 id='scheduled-time-input'
                 {...field}
                 type='time'

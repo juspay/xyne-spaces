@@ -335,7 +335,7 @@ export function OrganizationServiceTokensSection({
                 maxLength={60}
                 placeholder='Production billing worker'
                 onChange={event => setName(event.target.value)}
-                variant='flat'
+                size='lg'
                 data-track-category='Claw Organization'
                 data-track-name='Organization: service token name'
               />
@@ -376,7 +376,7 @@ export function OrganizationServiceTokensSection({
                     onChange={event => setMemberQuery(event.target.value)}
                     disabled={mintToken.isPending}
                     aria-label='Search members'
-                    variant='flat'
+                    size='lg'
                     data-track-category='Claw Organization'
                     data-track-name='Organization: service token member search'
                   />
@@ -446,7 +446,7 @@ export function OrganizationServiceTokensSection({
                 onChange={event => setAgentFilter(event.target.value)}
                 disabled={mintToken.isPending}
                 aria-label='Filter agents'
-                variant='flat'
+                size='lg'
                 data-track-category='Claw Organization'
                 data-track-name='Organization: filter service token agents'
               />
@@ -497,7 +497,7 @@ export function OrganizationServiceTokensSection({
                 value={expiry}
                 min={localDateTimeNow()}
                 onChange={event => setExpiry(event.target.value)}
-                variant='flat'
+                size='lg'
                 data-track-category='Claw Organization'
                 data-track-name='Organization: service token expiry'
               />

@@ -80,8 +80,9 @@ export function AddHubAgentDialog({
           className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground'
         />
         <Input
+          size='lg'
           autoFocus
-          className='h-9 pl-9'
+          className='pl-9'
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder='Search agents'

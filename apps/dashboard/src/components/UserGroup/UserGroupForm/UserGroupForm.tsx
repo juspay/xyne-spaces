@@ -232,6 +232,7 @@ export const UserGroupForm = ({
                 rules={{ required: 'User group name is required' }}
                 render={({ field: { onChange, value } }) => (
                   <Input
+                    size='lg'
                     id='name'
                     value={value}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
@@ -254,6 +255,7 @@ export const UserGroupForm = ({
                 control={control}
                 render={({ field: { onChange, value } }) => (
                   <Input
+                    size='lg'
                     id='alias'
                     value={value}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}

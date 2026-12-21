@@ -178,6 +178,7 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
 
                   <div className='flex w-full flex-col gap-3 lg:w-[420px]'>
                     <Input
+                      size='lg'
                       value={reviewNotes[request.id] || ''}
                       onChange={event =>
                         setReviewNotes(current => ({

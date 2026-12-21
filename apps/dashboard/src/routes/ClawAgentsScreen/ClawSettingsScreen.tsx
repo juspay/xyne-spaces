@@ -847,6 +847,7 @@ const GenericProviderConfigForm = ({
                     </a>
                   </p>
                   <Input
+                    size='lg'
                     value={claudeCode}
                     onChange={event => setClaudeCode(event.target.value)}
                     placeholder='Paste code or callback URL'
@@ -906,6 +907,7 @@ const GenericProviderConfigForm = ({
                     </a>
                   </p>
                   <Input
+                    size='lg'
                     value={codexCode}
                     onChange={event => setCodexCode(event.target.value)}
                     placeholder='Paste code or callback URL'
@@ -974,7 +976,7 @@ const GenericProviderConfigForm = ({
             </SelectContent>
           </Select>
         ) : (
-          <Input value={model} onChange={event => setModel(event.target.value)} />
+          <Input size='lg' value={model} onChange={event => setModel(event.target.value)} />
         )}
         {modelsError && (
           <p className='mt-1 line-clamp-2 text-xs text-amber-600' title={modelsError}>
@@ -1116,6 +1118,7 @@ const LabeledInputInner = ({
         {label}
       </label>
       <Input
+        size='lg'
         id={id}
         type={type}
         value={value}

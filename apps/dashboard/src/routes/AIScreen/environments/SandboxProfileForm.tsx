@@ -211,6 +211,7 @@ function Text({
 }): ReactElement {
   return (
     <Input
+      size='lg'
       value={value ?? ''}
       onChange={event => onChange(event.target.value)}
       placeholder={placeholder}
@@ -256,6 +257,7 @@ function NumberField({
 }): ReactElement {
   return (
     <Input
+      size='lg'
       type='number'
       min={0}
       value={value === undefined ? '' : value / scale}
@@ -877,6 +879,7 @@ function Form({
                 {ports.map(([name, port], index) => (
                   <div key={index} className='flex items-center gap-2'>
                     <Input
+                      size='lg'
                       value={name}
                       placeholder='name'
                       onChange={event =>
@@ -886,6 +889,7 @@ function Form({
                       }
                     />
                     <Input
+                      size='lg'
                       type='number'
                       value={port}
                       placeholder='port'

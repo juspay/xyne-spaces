@@ -89,6 +89,7 @@ export const AppFetchMapping = ({
                   Page size
                 </label>
                 <Input
+                  size='lg'
                   id='app-fetch-page-size'
                   value={pageSizeText}
                   onChange={e => {
@@ -118,6 +119,7 @@ export const AppFetchMapping = ({
                 Messages array path
               </label>
               <Input
+                size='lg'
                 id='app-fetch-messages-path'
                 value={mapping.messagesPath}
                 onChange={e => setMapping({ messagesPath: e.target.value })}
@@ -132,6 +134,7 @@ export const AppFetchMapping = ({
                   Next-cursor path
                 </label>
                 <Input
+                  size='lg'
                   id='app-fetch-cursor-path'
                   value={mapping.nextCursorPath}
                   onChange={e => setMapping({ nextCursorPath: e.target.value })}
@@ -159,7 +162,7 @@ export const AppFetchMapping = ({
                       id={`app-fetch-field-${field.key}`}
                       value={mapping.fields[field.key] ?? ''}
                       onChange={e => setField(field.key, e.target.value)}
-                      className={cn('h-8 flex-1 min-w-0 font-mono text-xs')}
+                      className={cn('flex-1 min-w-0 font-mono text-xs')}
                       disabled={readOnly}
                     />
                   </div>

@@ -126,6 +126,7 @@ export const XAppKeysFields: React.FC<XAppKeysFieldsProps> = ({
               {field.label} <span className='text-muted-foreground'>*</span>
             </span>
             <Input
+              size='lg'
               id={`${idPrefix}-${field.key}`}
               type={field.secret ? 'password' : 'text'}
               value={value[field.key]}

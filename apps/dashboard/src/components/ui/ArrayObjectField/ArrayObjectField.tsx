@@ -101,7 +101,7 @@ export const ArrayObjectField: React.FC<ArrayObjectFieldProps> = ({
                       }}
                       placeholder={nf.description || `Enter ${nf.name}`}
                       className={cn(
-                        'h-8 text-xs transition-all',
+                        'text-xs transition-all',
                         showFieldError &&
                           'border-destructive/60 focus-visible:ring-destructive/20 focus-visible:border-destructive',
                       )}

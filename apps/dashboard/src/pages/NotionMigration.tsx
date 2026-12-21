@@ -184,6 +184,7 @@ function CombinedImportCard({
         <div className='flex flex-wrap gap-2'>
           <div className='min-w-0 flex-[1_1_280px]'>
             <Input
+              size='lg'
               id='notion-combined-token'
               type='password'
               placeholder='Paste your personal access token (PAT)'

@@ -117,6 +117,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
         <div className='relative w-full rounded-lg h-9'>
           <Clock className='absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none' />
           <Input
+            size='lg'
             id={id}
             type='text'
             value={displayTime}
@@ -146,6 +147,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                 Hour
               </label>
               <Input
+                size='lg'
                 id='timepicker-hour'
                 value={hour}
                 onChange={e => handleHourChange(e.target.value)}
@@ -171,6 +173,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                 Minute
               </label>
               <Input
+                size='lg'
                 id='timepicker-minute'
                 value={minute}
                 onChange={e => handleMinuteChange(e.target.value)}

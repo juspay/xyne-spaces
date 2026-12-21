@@ -243,6 +243,7 @@ function CredentialCard(props: {
             <label htmlFor={tokenId} className='min-w-64 flex-1 text-sm font-medium'>
               New token
               <Input
+                size='lg'
                 id={tokenId}
                 className='mt-2'
                 type='password'
@@ -355,6 +356,7 @@ function AddCredentialForm(props: { onCancel: () => void; onSaved: () => void })
         <label htmlFor={`${fieldId}-name`} className='text-sm font-medium'>
           Name
           <Input
+            size='lg'
             id={`${fieldId}-name`}
             className='mt-2'
             value={name}
@@ -367,6 +369,7 @@ function AddCredentialForm(props: { onCancel: () => void; onSaved: () => void })
           <label htmlFor={`${fieldId}-host`} className='text-sm font-medium'>
             Host
             <Input
+              size='lg'
               id={`${fieldId}-host`}
               className='mt-2'
               value={host}
@@ -379,6 +382,7 @@ function AddCredentialForm(props: { onCancel: () => void; onSaved: () => void })
         <label htmlFor={`${fieldId}-token`} className='text-sm font-medium sm:col-span-2'>
           Token
           <Input
+            size='lg'
             id={`${fieldId}-token`}
             className='mt-2'
             type='password'

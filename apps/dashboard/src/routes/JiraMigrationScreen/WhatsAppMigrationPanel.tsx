@@ -393,6 +393,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
                   WhatsApp Zip
                 </label>
                 <Input
+                  size='lg'
                   id='whatsapp-zip-input'
                   type='file'
                   accept='.zip,application/zip'
@@ -474,6 +475,7 @@ const WhatsAppMigrationPanel = (): ReactElement => {
                   Mapping CSV
                 </label>
                 <Input
+                  size='lg'
                   id='whatsapp-mapping-csv-input'
                   type='file'
                   accept='.csv,text/csv,.txt,text/plain'

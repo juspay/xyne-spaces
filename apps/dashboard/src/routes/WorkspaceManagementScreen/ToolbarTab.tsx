@@ -99,6 +99,7 @@ export const ToolbarTab = ({ isActive: _isActive = false }: ToolbarTabProps): Re
           <div className='relative mb-3'>
             <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground' />
             <Input
+              size='lg'
               type='text'
               placeholder='Search toolbar items...'
               value={searchQuery}

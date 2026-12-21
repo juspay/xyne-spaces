@@ -375,6 +375,7 @@ const ConfluenceMigrationScreen = (): ReactElement => {
                   Confluence Space Key
                 </label>
                 <Input
+                  size='lg'
                   id='confluence-space-key'
                   value={spaceKey}
                   onChange={(event: ChangeEvent<HTMLInputElement>) => {

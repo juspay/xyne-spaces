@@ -339,6 +339,7 @@ const PriceDialog = ({
           <div className='grid grid-cols-2 gap-3'>
             <Field label='Provider' required htmlFor='price-provider'>
               <Input
+                size='lg'
                 id='price-provider'
                 value={form.provider}
                 disabled={form.locked}
@@ -350,6 +351,7 @@ const PriceDialog = ({
             </Field>
             <Field label='Model' required htmlFor='price-model'>
               <Input
+                size='lg'
                 id='price-model'
                 value={form.model}
                 disabled={form.locked}
@@ -362,6 +364,7 @@ const PriceDialog = ({
             {RATES.map(r => (
               <Field key={r.key} label={`${r.label} ($ / 1M)`} required htmlFor={`price-${r.key}`}>
                 <Input
+                  size='lg'
                   id={`price-${r.key}`}
                   type='number'
                   inputMode='decimal'
@@ -377,6 +380,7 @@ const PriceDialog = ({
             ))}
             <Field label='Service tier' htmlFor='price-tier'>
               <Input
+                size='lg'
                 id='price-tier'
                 value={form.serviceTier}
                 disabled={form.locked}
@@ -388,6 +392,7 @@ const PriceDialog = ({
             </Field>
             <Field label='Effective from' optional htmlFor='price-effective'>
               <Input
+                size='lg'
                 id='price-effective'
                 type='date'
                 value={form.effectiveDay}
@@ -433,6 +438,7 @@ const PriceDialog = ({
                   <div className='flex-1'>
                     <Field label='Prompts over (tokens)' required htmlFor={`slab-${sl.key}-over`}>
                       <Input
+                        size='lg'
                         id={`slab-${sl.key}-over`}
                         type='number'
                         inputMode='numeric'
@@ -468,6 +474,7 @@ const PriceDialog = ({
                       htmlFor={`slab-${sl.key}-${r.key}`}
                     >
                       <Input
+                        size='lg'
                         id={`slab-${sl.key}-${r.key}`}
                         type='number'
                         inputMode='decimal'

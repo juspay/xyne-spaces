@@ -2312,7 +2312,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
               value={searchQuery}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
               placeholder='Search canvases'
-              className='h-8 w-full rounded-md border-sidebar-border-muted bg-background pl-9 pr-14 text-[13px]'
+              className='w-full rounded-md border-sidebar-border-muted bg-background pl-9 pr-14 text-[13px]'
             />
             <DropdownMenu modal={false} open={scopeMenuOpen} onOpenChange={setScopeMenuOpen}>
               <DropdownMenuTrigger asChild>
@@ -2375,7 +2375,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
                         onClick={event => event.stopPropagation()}
                         onKeyDown={event => event.stopPropagation()}
                         placeholder='Filter channels'
-                        className='h-8 w-full rounded-lg border-sidebar-border-muted bg-muted/40 pl-8 text-[13px]'
+                        className='w-full rounded-lg border-sidebar-border-muted bg-muted/40 pl-8 text-[13px]'
                         data-testid='canvas-search-scope-channel-filter'
                       />
                     </div>
@@ -2570,7 +2570,7 @@ export const CanvasList: React.FC<CanvasListProps> = ({
                         onClick={event => event.stopPropagation()}
                         onKeyDown={event => event.stopPropagation()}
                         placeholder='Search...'
-                        className='h-8 rounded-lg border-sidebar-border-muted bg-background pl-8 text-[13px]'
+                        className='rounded-lg border-sidebar-border-muted bg-background pl-8 text-[13px]'
                         data-testid='canvas-shared-by-search'
                       />
                     </div>

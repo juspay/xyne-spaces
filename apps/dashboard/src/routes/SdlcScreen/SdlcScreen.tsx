@@ -2969,12 +2969,13 @@ export default function SdlcScreen(): ReactElement {
             Title
           </label>
           <Input
+            size={newDocDialog ? 'lg' : 'xl'}
             id='sdlc-artifact-title'
             ref={artifactTitleRef}
             autoFocus
             value={artifactTitle}
             onChange={event => setArtifactTitle(event.target.value)}
-            className={newDocDialog ? 'h-9' : 'h-[38px] text-[13.5px]'}
+            className={newDocDialog ? undefined : 'text-[13.5px]'}
             placeholder='Clear, outcome-focused title'
             aria-invalid={artifactTitleMissing}
             aria-describedby={artifactTitleMissing ? 'sdlc-artifact-title-error' : undefined}
@@ -2997,11 +2998,12 @@ export default function SdlcScreen(): ReactElement {
               <span className='text-xs text-muted-foreground'>optional</span>
             </div>
             <Input
+              size='xl'
               id='sdlc-wiki-folder-path'
               value={artifactFolderPath}
               onChange={event => setArtifactFolderPath(event.target.value)}
               maxLength={512}
-              className='h-[38px] text-[13.5px]'
+              className='text-[13.5px]'
               placeholder='e.g. services/payments'
               data-track-category='SdlcHub'
               data-track-name='WikiFolderPathChanged'
@@ -4868,11 +4870,12 @@ export default function SdlcScreen(): ReactElement {
             Name
           </label>
           <Input
+            size='xl'
             id='sdlc-type-name'
             autoFocus
             value={typeName}
             onChange={event => setTypeName(event.target.value)}
-            className='mt-2 h-10'
+            className='mt-2'
             placeholder='e.g. API Spec, RFC, Runbook'
           />
           <div className='mt-6 flex justify-end gap-2'>
@@ -5263,11 +5266,12 @@ export default function SdlcScreen(): ReactElement {
             Name
           </label>
           <Input
+            size='xl'
             id='sdlc-folder-name'
             autoFocus
             value={newFolderName}
             onChange={event => setNewFolderName(event.target.value)}
-            className='mt-2 h-10'
+            className='mt-2'
             placeholder='e.g. Hub split, Approved, Archive'
             maxLength={TRACK_NAME_LIMIT}
           />

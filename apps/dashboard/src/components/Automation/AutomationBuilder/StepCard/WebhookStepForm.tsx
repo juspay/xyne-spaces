@@ -335,6 +335,7 @@ export function WebhookStepForm({
           description='Abort the request if no response within this many ms. Max 30000.'
         >
           <Input
+            size='lg'
             type='number'
             min={100}
             max={30000}
@@ -467,6 +468,7 @@ function AuthEditor({
         <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
           <FieldGroup label='Username'>
             <Input
+              size='lg'
               value={auth.username}
               onChange={e => onChange({ ...auth, username: e.target.value })}
               autoComplete='off'
@@ -476,6 +478,7 @@ function AuthEditor({
             <div className='flex items-center gap-2'>
               <div className='flex-1'>
                 <Input
+                  size='lg'
                   type={showPassword ? 'text' : 'password'}
                   value={auth.password}
                   onChange={e => onChange({ ...auth, password: e.target.value })}
@@ -509,6 +512,7 @@ function AuthEditor({
       {auth.type === 'bearer' && (
         <FieldGroup label='Token' description='Sent as Authorization: Bearer <token>.'>
           <Input
+            size='lg'
             type={showPassword ? 'text' : 'password'}
             value={auth.token}
             onChange={e => onChange({ ...auth, token: e.target.value })}
@@ -561,6 +565,7 @@ function InlineVarInput({
   return (
     <div ref={containerRef} className='flex flex-1 items-center gap-2'>
       <Input
+        size='lg'
         value={value}
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
@@ -657,6 +662,7 @@ function HeadersEditor({
         rows.map((row, i) => (
           <div key={i} className='flex items-center gap-2'>
             <Input
+              size='lg'
               placeholder='Header'
               value={row[0]}
               onChange={e => setKey(i, e.target.value)}

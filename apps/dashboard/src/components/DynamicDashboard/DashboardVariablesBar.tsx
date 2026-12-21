@@ -344,6 +344,7 @@ const VariableEditor = ({
           Name (used as <code className='font-mono'>${'{name}'}</code>)
         </label>
         <Input
+          size='lg'
           id='var-name'
           value={name}
           onChange={e => setName(e.target.value)}
@@ -359,6 +360,7 @@ const VariableEditor = ({
           Label
         </label>
         <Input
+          size='lg'
           id='var-label'
           value={label}
           onChange={e => setLabel(e.target.value)}
@@ -373,6 +375,7 @@ const VariableEditor = ({
           Options (comma-separated)
         </label>
         <Input
+          size='lg'
           id='var-options'
           value={optionsText}
           onChange={e => setOptionsText(e.target.value)}

@@ -135,6 +135,7 @@ export const VisualBuilder = ({
       <div className='grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4'>
         <Field label='Title'>
           <Input
+            size='lg'
             value={title}
             onChange={e => setTitle(e.target.value)}
             data-track-category='COMPONENT_EDITOR'
@@ -524,6 +525,7 @@ export const VisualBuilder = ({
                   />
                   {!isUnaryOp(f.op) && (
                     <Input
+                      size='lg'
                       value={f.value}
                       onChange={e =>
                         patchById(setFilters, f.id, x => ({ ...x, value: e.target.value }))
@@ -614,6 +616,7 @@ export const VisualBuilder = ({
 
           <Section label='Limit (take)'>
             <Input
+              size='lg'
               type='number'
               value={take}
               onChange={e => {

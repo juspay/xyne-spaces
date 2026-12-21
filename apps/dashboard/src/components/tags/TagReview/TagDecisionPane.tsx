@@ -228,7 +228,7 @@ export const TagDecisionPane = ({
 
             <Field label='Label' hint='What people see on the chip'>
               <Input
-                variant='flat'
+                size='lg'
                 value={label}
                 maxLength={60}
                 onChange={event => setLabel(event.target.value)}
@@ -238,7 +238,7 @@ export const TagDecisionPane = ({
 
             <Field label='Summary' hint='One line, shown on the chip'>
               <Input
-                variant='flat'
+                size='lg'
                 value={summary}
                 maxLength={160}
                 onChange={event => setSummary(event.target.value)}

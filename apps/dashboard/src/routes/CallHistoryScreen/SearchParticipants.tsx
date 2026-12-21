@@ -505,6 +505,7 @@ export const SearchParticipants: React.FC<SearchParticipantsProps> = ({
           </span>
           <div ref={inputContainerRef} className='flex-1 pl-6'>
             <Input
+              size='lg'
               type='text'
               role='combobox'
               ref={inputRef}

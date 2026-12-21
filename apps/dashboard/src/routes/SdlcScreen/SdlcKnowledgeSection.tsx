@@ -669,9 +669,10 @@ export function SdlcKnowledgeSection(props: {
               className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground'
             />
             <Input
+              size='lg'
               value={query}
               onChange={event => setQuery(event.target.value)}
-              className='h-9 pl-9'
+              className='pl-9'
               placeholder='Search knowledge'
               aria-label='Search knowledge'
               data-track-category='SdlcHub'
@@ -800,11 +801,12 @@ export function SdlcKnowledgeSection(props: {
                 Name
               </label>
               <Input
+                size='xl'
                 id='hub-knowledge-ai-name'
                 autoFocus
                 value={aiDraft.name}
                 onChange={event => setAiDraft({ ...aiDraft, name: event.target.value })}
-                className='mt-2 h-10'
+                className='mt-2'
                 placeholder='e.g. Deploy runbook, Migration review checklist'
                 aria-invalid={aiTried && !aiDraft.name.trim()}
               />
@@ -972,9 +974,10 @@ export function SdlcKnowledgeSection(props: {
                 className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground'
               />
               <Input
+                size='lg'
                 id='hub-knowledge-skill-search'
                 autoFocus
-                className='h-9 pl-9'
+                className='pl-9'
                 placeholder='Search skills'
                 aria-label='Search skills'
                 value={pickerQuery}

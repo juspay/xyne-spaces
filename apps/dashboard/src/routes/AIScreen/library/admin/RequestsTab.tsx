@@ -874,6 +874,7 @@ export function RequestsTab({
           {rejectingKey === row.key && (
             <div className='mt-3 flex flex-wrap items-center gap-2'>
               <Input
+                size='lg'
                 value={rejectNote}
                 onChange={event => setRejectNote(event.target.value)}
                 placeholder={row.rejectPlaceholder}

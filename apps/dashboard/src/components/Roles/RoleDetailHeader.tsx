@@ -68,7 +68,7 @@ const RoleDetailHeader = ({
           maxLength={40}
           placeholder='e.g. XYNE_PM'
           aria-label='Role name'
-          className='h-8 w-52 shrink-0 text-sm font-medium'
+          className='w-52 shrink-0 text-sm font-medium'
         />
         <Input
           value={editDesc}
@@ -80,7 +80,7 @@ const RoleDetailHeader = ({
           maxLength={80}
           placeholder='What is this role for?'
           aria-label='Role description'
-          className='h-8 min-w-0 flex-1 text-sm'
+          className='min-w-0 flex-1 text-sm'
         />
         <div className='flex shrink-0 items-center gap-1.5'>
           <Button

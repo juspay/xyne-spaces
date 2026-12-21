@@ -77,17 +77,19 @@ export function BusinessHoursFields({
           </div>
           <div className='flex items-center gap-1.5'>
             <Input
+              size='sm'
               type='time'
               value={hours.startTime}
               onChange={e => setHours({ ...hours, startTime: e.target.value })}
-              className='h-7 w-36 text-xs'
+              className='w-36 text-xs'
             />
             <span className='text-xs text-muted-foreground'>to</span>
             <Input
+              size='sm'
               type='time'
               value={hours.endTime}
               onChange={e => setHours({ ...hours, endTime: e.target.value })}
-              className='h-7 w-36 text-xs'
+              className='w-36 text-xs'
             />
             <span className='text-xs text-muted-foreground'>IST</span>
           </div>
