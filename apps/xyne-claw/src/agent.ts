@@ -2317,6 +2317,17 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       baseStreamFn(streamModel, streamContext, { ...(streamOptions ?? {}), temperature });
     log.info(`[agent] Applying per-agent temperature: ${temperature}`);
   }
+  // Output limit on every call: pi-ai sends max_tokens only from the call's options, not from
+  // the model's maxTokens, and some servers (LiteLLM open-large) default to 2048 without it,
+  // cutting the reply off mid-thought. Send the model's own limit unless the call set one.
+  {
+    const baseStreamFn = session.agent.streamFn;
+    session.agent.streamFn = (streamModel, streamContext, streamOptions) =>
+      baseStreamFn(streamModel, streamContext, {
+        ...(streamOptions ?? {}),
+        maxTokens: streamOptions?.maxTokens ?? streamModel.maxTokens,
+      });
+  }
   // Provider fast mode (modelSettings.speed = "fast"): same credential, same
   // model, Anthropic's faster tier. Gated to direct-Anthropic Opus 5 / 4.8 —
   // see model-speed.ts for why it must never reach an ineligible provider.
