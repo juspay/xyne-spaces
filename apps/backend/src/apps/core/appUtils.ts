@@ -1,11 +1,11 @@
 import { isInstallWebhookHostAllowed } from './appUrlResolver';
 import { repositories } from '@/database/repositories';
-import { AuthProvider, UserType } from '@xyne/shared';
+import { AuthProvider, isHttpsWebhookUrl, UserType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { encrypt, decrypt } from '@/services/encryptionService';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { isHttpsWebhookUrl, isValidUrl } from '@/utils/urlUtils';
+import { isValidUrl } from '@/utils/urlUtils';
 import { db } from '@/database/client';
 import { findOrCreateAppBotOrgMember } from '@/bypassAcl/workspace/utils';
 import { claimAppSigningSecret } from '@/bypassAcl/appServices';

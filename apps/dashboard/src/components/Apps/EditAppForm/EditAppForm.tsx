@@ -10,7 +10,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import type { InstalledAppSummary } from '../../../services/Apps/appsService';
-import { isHttpsWebhookUrl } from '../../../utils/webhookUrl';
 import {
   Upload,
   Copy,
@@ -46,7 +45,7 @@ import {
   type AppPermission,
 } from '../../../services/Apps/appsService';
 import { APPS_PUBLIC_BASE_URL } from '../../../config';
-import { AppIncomingWebhookAction, CommandAccessibility, CommandType } from '@xyne/shared';
+import { AppIncomingWebhookAction, CommandAccessibility, CommandType, isHttpsWebhookUrl } from '@xyne/shared';
 
 // ─── Inline command row ───────────────────────────────────────────────────────
 

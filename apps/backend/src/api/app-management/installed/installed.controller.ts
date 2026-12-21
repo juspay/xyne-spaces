@@ -1,12 +1,12 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
-import { AccessType, AppPermissionStatus } from '@xyne/shared';
+import { AccessType, AppPermissionStatus, isHttpsWebhookUrl } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { CommandType } from '@/database/repositories/appCommandRepository';
 import { ContractError, controller } from '@/framework/api';
 import { appResourceAccessService } from '@/services/appResourceAccessService';
 import type { AuthenticatedUser } from '@/types/express';
-import { isHttpsWebhookUrl, isValidUrl } from '@/utils/urlUtils';
+import { isValidUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';

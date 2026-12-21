@@ -389,21 +389,6 @@ export function isValidUrl(url: string): boolean {
 }
 
 /**
- * An app webhook must be an https URL with a host. Mirrors the CHECK on apps.webhookUrl and
- * installed_apps.webhookUrl (migration 20261221140000_apps_webhook_url_https_only): keep the two in step.
- * `http://`, bare domains and other schemes are all refused.
- */
-export function isHttpsWebhookUrl(url: string): boolean {
-  if (typeof url !== 'string' || /\s/.test(url)) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' && parsed.hostname.length > 0 && /^https:\/\//i.test(url);
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Builds the external call invite URL for a given call.
  * Uses EXTERNAL_CALL_INVITE_BASE_URL from config so the path (including any
  * /external/ prefix) is driven entirely by the environment, not hardcoded.

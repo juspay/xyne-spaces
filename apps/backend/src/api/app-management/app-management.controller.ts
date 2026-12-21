@@ -1,12 +1,11 @@
 import { xyneApps } from '@/api/app-management/xyne-apps.access';
-import { AccessType } from '@xyne/shared';
+import { AccessType, isHttpsWebhookUrl } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { CreateAppInput } from '@/database/repositories/appsRepository';
 import { ContractError, controller } from '@/framework/api';
 import { findOrgNamesByIds } from '@/bypassAcl/workspace/api';
 import { vespaQueue } from '@/queues/vespaQueue';
-import { isHttpsWebhookUrl } from '@/utils/urlUtils';
 import { ClawAgentLookupError } from '@/services/clawAgentService';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
