@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { searchAnswerSchema } from '../hits.js';
 
@@ -111,6 +112,24 @@ const brainSourceFields = {
   folderIds: z.array(z.string()), ingestedAt: z.number(), channelId: z.string(),
 };
 const brainDocId = z.string().trim().min(1).max(200);
+
+// ── The knowledge base for Claw (/vespaSearch/claw/kb/...) ──
+
+/** A KB file's Vespa docId (its collection item's fileId), or a collection's id. */
+const kbId = z.string().trim().min(1).max(200);
+/**
+ * One chunk of a KB file: its index in the file and its text, which the backend carries but does
+ * not read: workspace-key ciphertext behind the encryption gateway, re-encrypted for Claw. `pages`
+ * and `labels` come from the file's chunk map, which the gateway hashes, so behind it they are absent.
+ */
+const kbChunk = z.object({
+  index: z.number().int(),
+  text: unreadableString(),
+  pages: z.array(z.number().int()).optional(),
+  labels: z.array(z.string()).optional(),
+});
+/** A kb-search hit's chunk: `index` is missing when its place in the file could not be told. */
+const kbSearchChunk = kbChunk.pick({ text: true }).extend({ index: z.number().int().optional() });
 
 // ── cmd+K search for the Claw MCP (/vespaSearch/claw) ──
 
@@ -335,6 +354,81 @@ export const claw = route('/claw', {
           })
           .partial(),
       ),
+    }),
+  },
+  /**
+   * The knowledge base (the kb-* tools): KB files are `file` documents of subApp `collections`. The
+   * backend adds the caller's workspace and access to every query, as for the areas, and answers the
+   * chunk text as Vespa holds it, re-encrypted for Claw; it reads none of it.
+   *
+   * KB files matching `query` (kb-search), each with its best term-matched chunks (at most 3), best first.
+   */
+  kbSearch: {
+    method: 'POST',
+    path: '/kb/search',
+    body: z.object({
+      query: z.string().trim().min(1).max(2000),
+      /** Root collections (OR'd). */
+      collectionIds: z.array(kbId).max(1000).optional(),
+      /** Files by docId (OR'd): a folder's search names every file under it. */
+      docIds: z.array(kbId).max(5000).optional(),
+      /** The uploader's user id. */
+      createdBy: z.string().trim().min(1).max(128).optional(),
+      /** Created before, after or on a day: YYYY-MM-DD, dd/mm/yy[yy] or "dd mon yy[yy]" (UTC). */
+      before: z.string().trim().min(1).max(32).optional(),
+      after: z.string().trim().min(1).max(32).optional(),
+      on: z.string().trim().min(1).max(32).optional(),
+      /** Created within a time keyword: today, yesterday, this week, last 7 days, last 30 days. */
+      range: z.string().trim().min(1).max(64).optional(),
+      hits: z.number().int().min(1).max(50).optional(),
+      offset: z.number().int().min(0).max(10_000).optional(),
+    }),
+    response: z.object({
+      success: z.literal(true),
+      totalCount: z.number().optional(),
+      hits: z.array(
+        z.object({
+          docId: z.string(),
+          /** The file's root collection. */
+          collectionId: z.string().optional(),
+          relevance: z.number(),
+          chunks: z.array(kbSearchChunk),
+        }),
+      ),
+    }),
+  },
+  /** One KB file's chunks that best match `query` (kb-search-within-doc), best first; none when the file does not match. */
+  kbDocSearch: {
+    method: 'POST',
+    path: '/kb/doc-search',
+    body: z.object({
+      docId: kbId,
+      query: z.string().trim().min(1).max(2000),
+      limit: z.number().int().min(1).max(30).optional(),
+    }),
+    response: z.object({
+      success: z.literal(true),
+      /** How many chunks the file has; missing when the file did not match. */
+      totalChunks: z.number().optional(),
+      hits: z.array(kbChunk.extend({ score: z.number() })),
+    }),
+  },
+  /** Chunks `start`..`end` of one KB file, in order (kb-get-chunks); 404 when the caller cannot read it. */
+  kbChunks: {
+    method: 'GET',
+    path: '/kb/chunks',
+    query: z.object({
+      docId: kbId,
+      start: z.coerce.number().int().min(0).max(100_000).optional(),
+      limit: z.coerce.number().int().min(1).max(30).optional(),
+    }),
+    response: z.object({
+      success: z.literal(true),
+      totalChunks: z.number(),
+      start: z.number(),
+      /** The last chunk index of the window asked for; `start - 1` when the file has no chunks. */
+      end: z.number(),
+      chunks: z.array(kbChunk),
     }),
   },
 });
