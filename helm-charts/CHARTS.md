@@ -40,7 +40,10 @@ The API server: REST API under `/api`, OAuth sign-in, the Zero push/query endpoi
 background queue.
 
 **Image.** `ghcr.io/juspay/xyne-spaces-backend`, release-stamped, built from
-`apps/backend/Dockerfile` (`ci/images.json`). The image runs as user `backend`, uid 1001.
+`apps/backend/Dockerfile` (`ci/images.json`). The image is distroless and runs as its built-in
+`nonroot` user, uid **65532** — there is no `backend` user in it. The chart's `runAsUser: 1001`
+overrides that; the app tree is world-readable so reads still work and `/app` becomes
+non-writable, but the two numbers are not the same identity.
 
 **Ports.** Container `http` 3001. Service `http` 80 -> 3001 and `http-app` 3001 -> 3001, so both
 `http://xyne-backend` and `http://xyne-backend:3001` work in-cluster.
@@ -220,8 +223,12 @@ Requests 250m CPU / 250 MiB, limit 1 GiB.
 
 **Storage.** None.
 
-**Security.** uid 1001, capabilities dropped. `readOnlyRootFilesystem` is deliberately not set:
-the image CMD writes `/etc/nginx/nginx.conf`, and nginx writes `/tmp` and `/var/cache/nginx`.
+**Security.** uid **101**, capabilities dropped. The image is `nginxinc/nginx-unprivileged`,
+whose nginx user is uid 101 and which owns `/var/cache/nginx`; `fsGroup` only chowns mounted
+volumes, never the image's own layers, so overriding `runAsUser` away from 101 crash-loops the
+pod with `mkdir() "/var/cache/nginx/client_temp" failed (13: Permission denied)`.
+`readOnlyRootFilesystem` is deliberately not set: nginx writes `/tmp` (where the CMD renders
+`nginx.conf` from its template) and `/var/cache/nginx`.
 
 **Networking defaults.** Ingress host `spaces.example.com`, path `/`.
 
