@@ -6,7 +6,9 @@ import { Text, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
+import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
+import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 
 import { useFabClearance } from '@/src/features/quick-actions';
 import { useScreenHeaderHeight } from '@/src/features/screen-header';
@@ -24,6 +26,7 @@ import {
   DM_TEXT_TOP,
 } from '../constants';
 import { useDmRows } from '../hooks/use-dm-rows';
+import type { DmFilter } from '../model/filter';
 import { dmFilter$ } from '../state/filter-store';
 import { dmRowOrder$ } from '../state/rows-store';
 import { DmRow } from './dm-row';
@@ -41,6 +44,33 @@ const INITIAL_SKELETON_ROWS = 10;
 /** Placeholder rows under the list while the next page loads. */
 const LOAD_MORE_SKELETON_ROWS = 2;
 
+/** What each chip shows with no conversations in it. */
+const EMPTY: Record<
+  DmFilter,
+  { illustration: EmptyIllustrationName; title: string; body: string }
+> = {
+  all: {
+    illustration: 'dms',
+    title: 'No conversations yet',
+    body: 'Start a new chat with your team members.',
+  },
+  unread: {
+    illustration: 'allCaughtUp',
+    title: 'All caught up',
+    body: 'You have no unread direct messages.',
+  },
+  starred: {
+    illustration: 'starred',
+    title: 'No starred conversations',
+    body: 'Star a direct message to keep it within reach.',
+  },
+  groups: {
+    illustration: 'groupChats',
+    title: 'No group chats',
+    body: 'Group conversations you join will appear here.',
+  },
+};
+
 const getFixedItemSize = (): number => DM_ROW_HEIGHT;
 const getItemType = (): string => 'dm';
 const keyExtractor = (id: string): string => id;
@@ -50,8 +80,7 @@ type DmsListProps = {
 };
 
 export function DmsList({ onChannelSelect }: DmsListProps = {}): ReactElement {
-  const { loadMore, hasMore, isLoading, isLoadingMore, hasLoadError, isEmpty, isFiltering } =
-    useDmRows();
+  const { loadMore, hasMore, isLoading, isLoadingMore, hasLoadError, isEmpty } = useDmRows();
 
   /**
    * Ids, not rows.
@@ -61,6 +90,7 @@ export function DmsList({ onChannelSelect }: DmsListProps = {}): ReactElement {
    * conversation already at the top does not touch it.
    */
   const order = useValue(dmRowOrder$);
+  const filter = useValue(dmFilter$);
 
   const listRef = useRef<LegendListRef>(null);
 
@@ -138,32 +168,17 @@ e
     }
     if (hasLoadError && isEmpty) {
       return (
-        <View className='flex-1 items-center justify-center px-8 py-16'>
-          <Text className='text-h4 font-spaces-medium text-spaces-foreground mb-1'>
-            Couldn&apos;t load conversations
-          </Text>
-          <Text className='text-body-sm font-spaces-normal text-spaces-muted text-center'>
-            Check your connection and try again.
-          </Text>
-        </View>
+        <ListEmpty
+          illustration='loadFailed'
+          title='Couldn’t load conversations'
+          body='Check your connection and try again.'
+        />
       );
     }
-    if (isEmpty) {
-      return (
-        <View className='flex-1 items-center justify-center px-8 py-16'>
-          <Text className='text-h4 font-spaces-medium text-spaces-foreground mb-1'>
-            {isFiltering ? 'Nothing here' : 'No conversations yet'}
-          </Text>
-          <Text className='text-body-sm font-spaces-normal text-spaces-muted text-center'>
-            {isFiltering
-              ? 'No conversations match this filter.'
-              : 'Start a new chat with your team members.'}
-          </Text>
-        </View>
-      );
-    }
-    return null;
-  }, [hasLoadError, isEmpty, isFiltering, isLoading]);
+    // The list shows this only with no rows, and `isEmpty` counts the rows
+    // before the filter: a chip with nothing in it still needs its own state.
+    return <ListEmpty {...EMPTY[filter]} />;
+  }, [filter, hasLoadError, isEmpty, isLoading]);
 
   /**
    * Below the last row: placeholders while the next page loads, and once

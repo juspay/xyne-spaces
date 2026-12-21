@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { User } from '@xyne/shared/machines';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
+import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 import { ICON_SIZE, cssVar, tileGlyph, tileGradient, type TileGradient } from '@/src/design-system';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { openCreateChannelScreen } from '@/src/features/create-channel';
@@ -232,12 +233,12 @@ const ContactRow = memo(function ContactRow({
 
 function NoOneFound(): ReactElement {
   return (
-    <View className='flex-1 items-center px-8 pt-16'>
-      <Text className='mb-1 text-h4 font-spaces-medium text-spaces-foreground'>No one found</Text>
-      <Text className='text-center text-body-sm font-spaces-normal text-spaces-muted'>
-        Try another name or email.
-      </Text>
-    </View>
+    <ListEmpty
+      placement='top'
+      illustration='searchNone'
+      title='No one found'
+      body='Try another name or email.'
+    />
   );
 }
 

@@ -1,32 +1,49 @@
 import { useObserve, useValue } from '@legendapp/state/react';
 import { useCallback, type ReactElement } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import Animated, { useAnimatedRef, useScrollOffset, useSharedValue } from 'react-native-reanimated';
 
+import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
+import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 
 import { useFabClearance } from '@/src/features/quick-actions';
 import { useScreenHeaderHeight } from '@/src/features/screen-header';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
 
 import { useChannelRows } from '../hooks/use-channel-rows';
+import type { ChannelFilter } from '../model/filter';
 import { channelFilter$ } from '../state/filter-store';
 import { channelGroups$ } from '../state/rows-store';
 import { ChannelGroupView } from './channel-group';
 import { ChannelsFilterBar } from './channels-filter-bar';
 
-function EmptyState({ isFiltering }: { isFiltering: boolean }): ReactElement {
-  return (
-    <View className='items-center justify-center px-8 py-16'>
-      <Text className='text-h4 font-spaces-medium text-spaces-foreground mb-1'>
-        {isFiltering ? 'Nothing here' : 'No channels yet'}
-      </Text>
-      <Text className='text-body-sm font-spaces-normal text-spaces-muted text-center'>
-        {isFiltering ? 'No channels match this filter.' : 'Channels you join will show up here.'}
-      </Text>
-    </View>
-  );
-}
+/** What each chip shows with no channels in it. */
+const EMPTY: Record<
+  ChannelFilter,
+  { illustration: EmptyIllustrationName; title: string; body: string }
+> = {
+  all: {
+    illustration: 'channels',
+    title: 'No channels yet',
+    body: 'Channels you join will show up here.',
+  },
+  unread: {
+    illustration: 'allCaughtUp',
+    title: 'All caught up',
+    body: 'You have no unread channels.',
+  },
+  mentions: {
+    illustration: 'activityMentions',
+    title: 'No mentions',
+    body: 'Channels where someone mentions you will appear here.',
+  },
+  starred: {
+    illustration: 'starred',
+    title: 'No starred channels',
+    body: 'Star a channel to keep it within reach.',
+  },
+};
 
 /**
  * The list is a plain scroller of groups rather than a virtualised flat list.
@@ -37,7 +54,8 @@ function EmptyState({ isFiltering }: { isFiltering: boolean }): ReactElement {
  * conversation history DMs pages through, and collapsed groups mount no rows.
  */
 export function ChannelsList(): ReactElement {
-  const { isEmpty, isFiltering } = useChannelRows();
+  const { isEmpty } = useChannelRows();
+  const filter = useValue(channelFilter$);
   const groups = useValue(channelGroups$);
   const bottomInset = useFabClearance();
   // The header floats over the list, so the first row starts below it.
@@ -61,6 +79,7 @@ export function ChannelsList(): ReactElement {
   useReportTabReady('channels', true);
 
   const hasRows = groups.some(group => group.channelIds.length > 0 || group.kind === 'section');
+  const showEmpty = isEmpty || !hasRows;
 
   return (
     <View className='flex-1 bg-spaces-background'>
@@ -70,13 +89,21 @@ export function ChannelsList(): ReactElement {
         keyboardShouldPersistTaps='handled'
         showsVerticalScrollIndicator={false}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: bottomInset }}
+        contentContainerStyle={{
+          flexGrow: showEmpty ? 1 : undefined,
+          paddingTop: headerHeight,
+          paddingBottom: bottomInset,
+        }}
       >
-        <ChannelsFilterBar />
+        {/* Held to its own height: a scroller grows by default, and the content
+            grows when empty so the empty state can centre in it. */}
+        <View>
+          <ChannelsFilterBar />
+        </View>
         {groups.map(group => (
           <ChannelGroupView key={group.id} group={group} />
         ))}
-        {isEmpty || !hasRows ? <EmptyState isFiltering={isFiltering} /> : null}
+        {showEmpty ? <ListEmpty {...EMPTY[filter]} /> : null}
       </Animated.ScrollView>
       <ScrollToTopButton offset={scrollOffset} onPress={scrollToTop} topInset={headerHeight} />
     </View>
