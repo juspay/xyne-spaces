@@ -3,6 +3,7 @@ import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
+import { mtlsCertificateService } from '@/services/mtlsCertificateService';
 import { bulkUpdateUserStatusTx } from '@/bypassAcl/transactions/userActivationService';
 import type { Db } from '@/database/db';
 
@@ -82,7 +83,7 @@ export class UserActivationService {
         // the batch, so no cross-tenant user is ever mutated below.
         const existingUsers = await this.prisma.user.findMany({
           where: { id: { in: batch }, workspaceId },
-          select: { id: true }
+          select: { id: true, email: true }
         });
 
         const existingUserIds = new Set(existingUsers.map(u => u.id));
@@ -142,6 +143,25 @@ export class UserActivationService {
         }
         for (const userGroupId of new Set(membershipsToHandOff.map(m => m.userGroupId))) {
           requestGroupDrain(userGroupId, workspaceId, 'members removed');
+        }
+
+        // Lets the user enroll mTLS devices again; mTLS deactivation blocked it.
+        if (status === UserStatus.ACTIVE) {
+          await Promise.all(existingUsers.map(u => mtlsCertificateService.reactivateUser(u.email)));
+        }
+
+        // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
+        if (status === UserStatus.INACTIVE) {
+          const stillActive = await this.prisma.user.findMany({
+            where: { email: { in: existingUsers.map(u => u.email), mode: 'insensitive' }, status: UserStatus.ACTIVE, leftAt: null },
+            select: { email: true },
+          });
+          const activeEmails = new Set(stillActive.map(u => u.email.toLowerCase()));
+          await Promise.all(
+            existingUsers
+              .filter(u => !activeEmails.has(u.email.toLowerCase()))
+              .map(u => mtlsCertificateService.deactivateUser(u.email)),
+          );
         }
 
         // Mark all as successful

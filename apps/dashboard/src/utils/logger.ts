@@ -20,6 +20,7 @@ import {
 } from '../services/clients/sessionRefresh';
 import type { WorkerMessage } from './logger.worker';
 import { v4 as uuidv4 } from 'uuid';
+import { noteCertificateMismatch } from '../stores/certificateMismatchStore';
 import {
   detectReactNativeWebView,
   reactNativeBridge,
@@ -643,6 +644,7 @@ axios.interceptors.response.use(
     if (!axios.isAxiosError(error)) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
+    noteCertificateMismatch(error.response?.status, error.response?.data);
     const config = error.config as (typeof error.config & RetryableRequestConfig) | undefined;
     if (!claimAxiosRetry(error.response?.status, config, error.response?.data) || !config) {
       return Promise.reject(error);
@@ -667,6 +669,15 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   // refresh. (A ReadableStream body in `init` cannot be replayed; those requests get no retry.)
   const retryInput = input instanceof Request ? input.clone() : input;
   const response = await nativeFetch(input, { ...init, headers });
+  if (response.status === 403) {
+    noteCertificateMismatch(
+      403,
+      await response
+        .clone()
+        .json()
+        .catch(() => null),
+    );
+  }
   if (response.status !== 401 || isRefreshSessionUrl(url) || init?.body instanceof ReadableStream) {
     return response;
   }

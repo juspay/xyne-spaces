@@ -14,6 +14,7 @@ import {
   EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE,
   isEmailDomainAllowed,
 } from '@/services/emailDomainPolicy';
+import { deviceCertificateMismatch } from './deviceCertificate';
 
 const logger = baseLogger.child({ module: 'AuthMiddleware' });
 
@@ -32,6 +33,7 @@ const logger = baseLogger.child({ module: 'AuthMiddleware' });
  * - SESSION_REVOKED — the auth session behind the token was logged out.
  * - USER_REMOVED — the user left or was deactivated in the workspace or organisation.
  * - EMAIL_DOMAIN_NOT_ALLOWED — the user's email domain is blocked by policy.
+ * - CERTIFICATE_USER_MISMATCH (403) — the request's device certificate belongs to another user.
  */
 export type AuthFailureCode =
   | 'TOKEN_MISSING'
@@ -39,7 +41,8 @@ export type AuthFailureCode =
   | 'TOKEN_INVALID'
   | 'SESSION_REVOKED'
   | 'USER_REMOVED'
-  | 'EMAIL_DOMAIN_NOT_ALLOWED';
+  | 'EMAIL_DOMAIN_NOT_ALLOWED'
+  | 'CERTIFICATE_USER_MISMATCH';
 
 /** Codes the client may answer with a `/auth/refresh-session` call; every other code is final. */
 export const REFRESHABLE_AUTH_FAILURE_CODES: ReadonlySet<AuthFailureCode> = new Set<AuthFailureCode>([
@@ -61,6 +64,8 @@ const wwwAuthenticateFor = (code: AuthFailureCode, message: string): string => {
 /** Classify a jwtService.verifyToken failure. */
 export const classifyTokenError = (error: unknown): Exclude<AuthFailureCode, 'TOKEN_MISSING'> =>
   error instanceof Error && error.message === 'JWT token has expired' ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID';
+
+const LOGOUT_PATH = /\/auth\/logout(?:[?#]|$)/;
 
 export class AuthMiddleware {
   private reject(res: Response, code: AuthFailureCode, message: string, error = 'Authentication required'): void {
@@ -171,6 +176,23 @@ export class AuthMiddleware {
       if (!isEmailDomainAllowed(user.email)) {
         logger.warn(`${logPrefix} Request rejected (reason=email_domain_not_allowed)`, { userId: user.id });
         this.reject(res, 'EMAIL_DOMAIN_NOT_ALLOWED', EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE, EMAIL_DOMAIN_NOT_ALLOWED_ERROR);
+        return;
+      }
+
+      // Logout stays open: it is how the user leaves a session their device's certificate doesn't belong to.
+      const mismatch = LOGOUT_PATH.test(req.originalUrl) ? null : deviceCertificateMismatch(req, user.email);
+      if (mismatch) {
+        logger.warn(`${logPrefix} Request rejected (reason=certificate_user_mismatch)`, {
+          userId: user.id,
+          certSerial: req.headers['x-xyne-client-cert-serial'],
+        });
+        res.status(403).json({
+          error: 'Certificate not issued to this user',
+          code: 'CERTIFICATE_USER_MISMATCH',
+          message: 'This device certificate is not issued to the signed-in user',
+          certificateEmail: mismatch.certificateEmail,
+          userEmail: user.email,
+        });
         return;
       }
 
