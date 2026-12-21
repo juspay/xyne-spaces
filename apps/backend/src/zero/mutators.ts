@@ -8172,6 +8172,7 @@ export function createMutators(
             reassignOnUnavailable,
             maxWorkload,
             capOverflowPriority,
+            easeInNewMembers,
             userResponsibilityUpdates,
             userRoleUpdates,
             timestamp,
@@ -8213,8 +8214,12 @@ export function createMutators(
             ...(description !== undefined && { description }),
             ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
             ...(maxWorkload !== undefined && { maxWorkload }),
-            ...(capOverflowPriority !== undefined && {
-              metadata: { ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+            ...((capOverflowPriority !== undefined || easeInNewMembers !== undefined) && {
+              metadata: {
+                ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}),
+                ...(capOverflowPriority !== undefined && { capOverflowPriority }),
+                ...(easeInNewMembers !== undefined && { easeInNewMembers }),
+              },
             }),
             updatedAt: timestamp,
           });
