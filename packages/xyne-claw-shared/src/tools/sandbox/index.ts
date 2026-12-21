@@ -15,6 +15,7 @@ export {
   gitRead,
   SANDBOX_CONFIG_SCHEMA,
   makeRepoSetupTool,
+  pushBranchesNote,
   getSandboxSession,
   probeSession,
   buildSandboxStoreKey,

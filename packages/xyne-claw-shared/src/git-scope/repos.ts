@@ -3,6 +3,7 @@
  * Human explanation of this file :
  *
  * gitScopeReposForProfile -> takes a profile and returns its repos (repoUrl + every auxRepos url)
+ * gitScopePushEntriesForProfile -> the same repos, each with the branches a sandbox may push
  * isCanonicalGitScopeRepo -> is this string a repo written in the standard form?
  * isCanonicalGitScopeHost -> is this string a host written in the standard form?
  * GitScopeError           -> the error thrown when a list cannot be built or signed
@@ -13,6 +14,7 @@
  * one standard way ("github.com/juspay/xyne-spaces") lets git-gateway compare by simple equality.
  */
 import { normalizeRepoUrl, repoAddressShapeProblem } from "../tools/sandbox/repo-url.js";
+import { isPushBranchPattern, matchesPushPattern, PUSH_BRANCH_PATTERN_HELP } from "./push-branches.js";
 
 /** Thrown when a list cannot be built or signed. Never thrown for a bad token: verification returns a reason instead. */
 export class GitScopeError extends Error {
@@ -65,7 +67,11 @@ export interface GitScopeProfileRepos {
   /** Used only to name the profile in an error. */
   readonly slug?: string | undefined;
   readonly repoUrl?: string | undefined;
-  readonly auxRepos?: readonly { readonly name?: string | undefined; readonly url: string }[] | undefined;
+  /** The branch pull requests go to; `pushBranches` may not cover it. */
+  readonly defaultBranch?: string | undefined;
+  /** Branches a sandbox may push, by repo (canonical `host/path`, one of this profile's); a repo not named here = DEFAULT_PUSH_BRANCHES. */
+  readonly pushBranches?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly auxRepos?: readonly { readonly name?: string | undefined; readonly url: string; readonly defaultBranch?: string | undefined }[] | undefined;
 }
 
 /**
@@ -81,13 +87,53 @@ export interface GitScopeProfileRepos {
  * because an address can carry a credential and the text ends up in logs.
  */
 export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] {
+  return gitScopePushEntriesForProfile(config).map(({ repo }) => repo);
+}
+
+/**
+ * gitScopeReposForProfile as "rw" list entries: each repo with the branches its profile lets a sandbox
+ * push (`pushBranches`), or without `push` when the profile names none. Throws also when those are not
+ * valid patterns, cover the repo's default branch, or are for a repo the profile doesn't have.
+ */
+export function gitScopePushEntriesForProfile(config: GitScopeProfileRepos): { repo: string; access: "rw"; push?: string[] }[] {
   // name used only in error messages, e.g. 'profile "lotus"'
   const profile = typeof config.slug === "string" && config.slug ? `profile "${config.slug}"` : "profile";
-  // a Set, so a repo listed twice ends up once
-  const repos = new Set<string>();
+  const defaults = defaultBranchesByRepo(config, profile);
+  const push = pushBranchesByRepo(config.pushBranches, defaults, profile);
+  return [...defaults.keys()].sort().map((repo) => {
+    const branches = push.get(repo);
+    return { repo, access: "rw", ...(branches ? { push: branches } : {}) };
+  });
+}
+
+/** The profile's `pushBranches`, checked. An error names the repo only once it is one of the profile's own. */
+function pushBranchesByRepo(value: unknown, defaults: ReadonlyMap<string, ReadonlySet<string>>, profile: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  // null counts as absent, like the other optional fields
+  if (value === undefined || value === null) return out;
+  if (typeof value !== "object" || Array.isArray(value)) throw new GitScopeError(`${profile}: pushBranches must be { "<host>/<path>": [branches] }`);
+  for (const [repo, branches] of Object.entries(value) as [string, unknown][]) {
+    const own = defaults.get(repo);
+    if (!own) throw new GitScopeError(`${profile}: pushBranches names a repository this profile does not have (write it as host/path, such as github.com/acme/app)`);
+    if (!Array.isArray(branches) || branches.length === 0 || !branches.every(isPushBranchPattern)) {
+      throw new GitScopeError(`${profile}: pushBranches["${repo}"] must be one or more of: ${PUSH_BRANCH_PATTERN_HELP}`);
+    }
+    // main and master are refused by the pattern rule; this covers a repo whose default branch has another name
+    if (branches.some((pattern) => [...own].some((branch) => matchesPushPattern(pattern, branch)))) {
+      throw new GitScopeError(`${profile}: pushBranches["${repo}"] may not cover the repository's default branch`);
+    }
+    out.set(repo, [...new Set<string>(branches)].sort());
+  }
+  return out;
+}
+
+/** Every repo of the profile, canonical, with the default branches it is listed with. */
+function defaultBranchesByRepo(config: GitScopeProfileRepos, profile: string): Map<string, Set<string>> {
+  // a Map, so a repo listed twice ends up once
+  const repos = new Map<string, Set<string>>();
 
   // add one address to the list, or throw if it cannot be written in standard form
-  const add = (address: unknown, field: string): void => {
+  const add = (address: unknown, field: string, defaultBranch: unknown): void => {
     // Printable ASCII only: lower-casing turns a few other characters (the Kelvin sign) into ASCII letters.
     const usable = typeof address === "string" && !NOT_PRINTABLE_ASCII_RE.test(address.trim());
     // not the plain address of one repository: refuse before it is cut down to something else
@@ -106,13 +152,15 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
         `${profile}: ${field} reduces to a form a git scope cannot carry (a lower-case host, then two or more path segments of a-z 0-9 . _ ~ -)`,
       );
     }
-    repos.add(repo);
+    const branches = repos.get(repo) ?? new Set<string>();
+    if (typeof defaultBranch === "string" && defaultBranch) branches.add(defaultBranch);
+    repos.set(repo, branches);
   };
 
   // the main repo, if the profile has one (no-repo profiles like "browser" have none or an empty string)
   const main: unknown = config.repoUrl;
   const noMainRepo = main === undefined || main === null || (typeof main === "string" && main.trim() === "");
-  if (!noMainRepo) add(main, "repoUrl");
+  if (!noMainRepo) add(main, "repoUrl", config.defaultBranch);
 
   // then every extra repo
   const aux: unknown = config.auxRepos;
@@ -121,10 +169,9 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
     aux.forEach((entry: unknown, index: number) => {
       const record = entry !== null && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
       // named by its place in the list only: the entry's own name is text the profile's author chose
-      add(record["url"], `auxRepos[${index}].url`);
+      add(record["url"], `auxRepos[${index}].url`, record["defaultBranch"]);
     });
   }
 
-  // sorted, so the same profile always gives the same list
-  return [...repos].sort();
+  return repos;
 }

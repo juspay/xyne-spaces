@@ -32,10 +32,11 @@ import {
   GIT_SCOPE_MAX_LIFETIME_SECONDS,
   GitScopeError,
   isSharedSandboxProfileKey,
-  gitScopeReposForProfile,
+  gitScopePushEntriesForProfile,
   isSameTemplateFamily,
   signGitScope,
   templateRuleProblem,
+  type GitScopeRepo,
   type RepoConfigMap,
 } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
@@ -181,11 +182,11 @@ export function decideGitScope(input: {
     return { ok: false, status: 400, error: `template is not the template of profile "${request.profile}"` };
   }
   // the profile's repos in standard form; a repo that cannot be read fails the profile
-  let repos: string[];
+  let repos: GitScopeRepo[];
   let templateProblem: string | null;
   try {
     // the list is the profile's repos and nothing else
-    repos = gitScopeReposForProfile({ ...config, slug: request.profile });
+    repos = gitScopePushEntriesForProfile({ ...config, slug: request.profile });
     // the template rule, the same function the save check uses: the template's contents are on
     // record, and every repo on its disk is on the profile's own list
     templateProblem = templateRuleProblem(input.diskRecord, { ...config, slug: request.profile }, request.profile);
@@ -194,7 +195,6 @@ export function decideGitScope(input: {
     throw err;
   }
   if (templateProblem) return { ok: false, status: 403, error: templateProblem };
-  const access = isSharedSandboxProfileKey(request.profile) ? ("r" as const) : ("rw" as const);
   // sign: this claim, namespace, template, profile, now, end time, and every repo with that access
   const token = signGitScope(
     {
@@ -205,8 +205,9 @@ export function decideGitScope(input: {
       profile: request.profile,
       iat: now,
       exp: request.endTime,
-      // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push.
-      repos: repos.map((repo) => ({ repo, access })),
+      // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push, the push only to
+      // the branches the profile names (none named: claw/* only).
+      repos: isSharedSandboxProfileKey(request.profile) ? repos.map(({ repo }) => ({ repo, access: "r" as const })) : repos,
     },
     key.privateKeyPem,
     key.kid,
