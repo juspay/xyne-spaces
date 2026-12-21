@@ -92,13 +92,17 @@ export interface ThreadPreference {
   at: number;
 }
 
-export type ThreadPreferenceListener = (preference: ThreadPreference) => void;
+export interface PanelFocusCommand {
+  id: string;
+  at: number;
+  target: PanelFocusTarget;
+}
 
-export type PanelFocusListener = (
-  conversationId: string,
-  target: PanelFocusTarget,
-  command: { id: string; at: number },
-) => void;
+export interface ConversationArtifactsList {
+  artifacts: ConversationArtifact[];
+  commands: PanelFocusCommand[];
+  preference: ThreadPreference | null;
+}
 
 interface ListResponse {
   success: boolean;
@@ -107,34 +111,15 @@ interface ListResponse {
   preference?: ThreadPreference;
 }
 
-const panelFocusListeners = new Set<PanelFocusListener>();
-const threadPreferenceListeners = new Set<ThreadPreferenceListener>();
-
-export function subscribeToThreadPreference(listener: ThreadPreferenceListener): () => void {
-  threadPreferenceListeners.add(listener);
-  return () => {
-    threadPreferenceListeners.delete(listener);
-  };
-}
-
-function reportThreadPreference(preference: ThreadPreference | undefined): void {
+function threadPreferenceOf(preference: ThreadPreference | undefined): ThreadPreference | null {
   if (
     !preference ||
     typeof preference.showChannelAgentThreads !== 'boolean' ||
     typeof preference.at !== 'number'
   ) {
-    return;
+    return null;
   }
-  for (const listener of threadPreferenceListeners) {
-    listener(preference);
-  }
-}
-
-export function subscribeToPanelFocus(listener: PanelFocusListener): () => void {
-  panelFocusListeners.add(listener);
-  return () => {
-    panelFocusListeners.delete(listener);
-  };
+  return { showChannelAgentThreads: preference.showChannelAgentThreads, at: preference.at };
 }
 
 function panelFocusTarget(
@@ -156,26 +141,24 @@ function panelFocusTarget(
   return artifact ? { artifact } : null;
 }
 
-function reportPanelCommands(
-  conversationId: string,
+function panelFocusCommands(
   artifacts: readonly ConversationArtifact[],
   commands: PanelCommand[] | undefined,
-): void {
+): PanelFocusCommand[] {
   if (!Array.isArray(commands)) {
-    return;
+    return [];
   }
+  const focus: PanelFocusCommand[] = [];
   for (const command of commands) {
     if (!command || typeof command.id !== 'string' || typeof command.at !== 'number') {
       continue;
     }
     const target = panelFocusTarget(artifacts, command);
-    if (!target) {
-      continue;
-    }
-    for (const listener of panelFocusListeners) {
-      listener(conversationId, target, { id: command.id, at: command.at });
+    if (target) {
+      focus.push({ id: command.id, at: command.at, target });
     }
   }
+  return focus;
 }
 
 interface SingleResponse {
@@ -185,14 +168,16 @@ interface SingleResponse {
 
 export async function listConversationArtifacts(
   conversationId: string,
-): Promise<ConversationArtifact[]> {
+): Promise<ConversationArtifactsList> {
   const response = await apiInstance.get<ListResponse>(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/artifacts`,
   );
   const artifacts = response.data?.artifacts ?? [];
-  reportPanelCommands(conversationId, artifacts, response.data?.commands);
-  reportThreadPreference(response.data?.preference);
-  return artifacts;
+  return {
+    artifacts,
+    commands: panelFocusCommands(artifacts, response.data?.commands),
+    preference: threadPreferenceOf(response.data?.preference),
+  };
 }
 
 export async function getConversationArtifact(

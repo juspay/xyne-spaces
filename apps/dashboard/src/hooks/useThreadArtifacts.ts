@@ -1,12 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useShowChannelAgentThreads } from './useShowChannelAgentThreads';
 import { useQueryClient } from '@tanstack/react-query';
-import { artifactWorkspaceTab } from '../components/AIScreen/Workspace/artifactKinds';
 import { useConversationArtifacts } from '../components/AIScreen/Workspace/useConversationArtifacts';
 import {
   conversationArtifactsQueryKey,
-  subscribeToPanelFocus,
-  subscribeToThreadPreference,
   type ConversationArtifact,
   type PanelFocusTarget,
   type ThreadPreference,
@@ -109,11 +106,7 @@ export function openPanelFocus(
   if ('browser' in target) {
     announceThreadBrowser(conversationId);
   } else if ('artifact' in target) {
-    announceNewThreadArtifact(
-      conversationId,
-      target.artifact.id,
-      artifactWorkspaceTab(target.artifact.kind),
-    );
+    announceNewThreadArtifact(conversationId, target.artifact.id);
   } else if (!('panel' in target)) {
     sendThreadPanelCommand(conversationId, target);
   }
@@ -166,7 +159,8 @@ export function useThreadArtifacts(
   const queryClient = useQueryClient();
   const agentActivityAt = lastAgentActivityAt ?? null;
   const watchedId = conversationId && agentActivityAt !== null ? conversationId : null;
-  const { artifacts, isLoading, isError } = useConversationArtifacts(watchedId);
+  const { artifacts, commands, preference, isLoading, isError } =
+    useConversationArtifacts(watchedId);
   const seenActivity = useRef<{ conversationId: string; at: number } | null>(null);
   const knownArtifacts = useRef<{ conversationId: string; ids: ReadonlySet<string> } | null>(null);
   const { showChannelAgentThreads, setShowChannelAgentThreads } = useShowChannelAgentThreads();
@@ -174,30 +168,23 @@ export function useThreadArtifacts(
   sidebarPreference.current = { showChannelAgentThreads, setShowChannelAgentThreads };
 
   useEffect(() => {
-    if (!watchedId) {
+    if (!watchedId || !preference || !takeThreadPreference(preference)) {
       return;
     }
-    return subscribeToThreadPreference(preference => {
-      if (!takeThreadPreference(preference)) {
-        return;
-      }
-      const sidebar = sidebarPreference.current;
-      if (sidebar.showChannelAgentThreads !== preference.showChannelAgentThreads) {
-        sidebar.setShowChannelAgentThreads(preference.showChannelAgentThreads);
-      }
-    });
-  }, [watchedId]);
+    const sidebar = sidebarPreference.current;
+    if (sidebar.showChannelAgentThreads !== preference.showChannelAgentThreads) {
+      sidebar.setShowChannelAgentThreads(preference.showChannelAgentThreads);
+    }
+  }, [watchedId, preference]);
 
   useEffect(() => {
     if (!watchedId) {
       return;
     }
-    return subscribeToPanelFocus((focusedId, target, command) => {
-      if (focusedId === watchedId) {
-        openPanelFocus(focusedId, target, command);
-      }
-    });
-  }, [watchedId]);
+    for (const command of commands) {
+      openPanelFocus(watchedId, command.target, command);
+    }
+  }, [watchedId, commands]);
 
   useEffect(() => {
     if (!watchedId || agentActivityAt === null) {
@@ -241,7 +228,7 @@ export function useThreadArtifacts(
     }
     const created = newestCreated(current, known.ids);
     if (created) {
-      announceNewThreadArtifact(conversationId, created.id, artifactWorkspaceTab(created.kind));
+      announceNewThreadArtifact(conversationId, created.id);
     }
   }, [conversationId, watchedId, artifacts, isLoading, isError]);
 }

@@ -3,21 +3,32 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
+import type {
+  ConversationArtifact,
+  PanelFocusCommand,
+  ThreadPreference,
+} from '../../services/XyneAI/XyneAIArtifactsService';
 
 const announce = vi.hoisted(() => vi.fn());
 const loadFailed = vi.hoisted(() => vi.fn());
+const browser = vi.hoisted(() => vi.fn());
+const setSidebar = vi.hoisted(() => vi.fn());
+
+interface ListState {
+  artifacts: ConversationArtifact[];
+  isLoading: boolean;
+  isError: boolean;
+  commands?: PanelFocusCommand[];
+  preference?: ThreadPreference | null;
+}
+
 const listState = vi.hoisted(() => ({
-  current: {
-    artifacts: [] as ConversationArtifact[],
-    isLoading: false,
-    isError: false,
-  },
+  current: { artifacts: [], isLoading: false, isError: false } as ListState,
 }));
 
 vi.mock('../useThreadArtifactsPane', () => ({
   announceNewThreadArtifact: announce,
-  announceThreadBrowser: vi.fn(),
+  announceThreadBrowser: browser,
   requestThreadPanel: vi.fn(),
   sendThreadPanelCommand: vi.fn(),
   closeThreadPanel: vi.fn(),
@@ -28,14 +39,20 @@ vi.mock('../useThreadArtifactsPane', () => ({
 vi.mock('../useShowChannelAgentThreads', () => ({
   useShowChannelAgentThreads: () => ({
     showChannelAgentThreads: true,
-    setShowChannelAgentThreads: vi.fn(),
+    setShowChannelAgentThreads: setSidebar,
   }),
 }));
 
 vi.mock('../../services/clients/apiClient', () => ({ apiInstance: { get: vi.fn() } }));
 
 vi.mock('../../components/AIScreen/Workspace/useConversationArtifacts', () => ({
-  useConversationArtifacts: () => ({ ...listState.current, retry: vi.fn(), patch: vi.fn() }),
+  useConversationArtifacts: () => ({
+    commands: [],
+    preference: null,
+    ...listState.current,
+    retry: vi.fn(),
+    patch: vi.fn(),
+  }),
 }));
 
 const { useThreadArtifacts } = await import('../useThreadArtifacts');
@@ -52,7 +69,7 @@ let container: HTMLDivElement;
 let root: Root;
 const client = new QueryClient();
 
-function render(state: typeof listState.current): void {
+function render(state: ListState): void {
   listState.current = state;
   act(() => {
     root.render(
@@ -69,6 +86,17 @@ beforeEach(() => {
   root = createRoot(container);
   announce.mockClear();
   loadFailed.mockClear();
+  browser.mockClear();
+  setSidebar.mockClear();
+  const stored = new Map<string, string>();
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    },
+  });
 });
 
 afterEach(() => {
@@ -87,7 +115,7 @@ it('treats the first good load after a failed one as a first load, then opens re
   const fresh = artifact('new', '2026-12-19T11:00:00Z');
   render({ artifacts: [existing, fresh], isLoading: false, isError: false });
   expect(announce).toHaveBeenCalledTimes(1);
-  expect(announce).toHaveBeenCalledWith('thread-1', 'new', expect.any(String));
+  expect(announce).toHaveBeenCalledWith('thread-1', 'new');
 });
 
 it('keeps what it knew when a refetch fails, so nothing reopens after it recovers', () => {
@@ -96,4 +124,22 @@ it('keeps what it knew when a refetch fails, so nothing reopens after it recover
   render({ artifacts: [], isLoading: false, isError: true });
   render({ artifacts: [existing], isLoading: false, isError: false });
   expect(announce).not.toHaveBeenCalled();
+});
+
+it('applies a panel command from the fetched data once, even when the same data comes back', () => {
+  const commands: PanelFocusCommand[] = [{ id: 'cmd-1', at: 50, target: { browser: true } }];
+  render({ artifacts: [], isLoading: false, isError: false, commands });
+  expect(browser).toHaveBeenCalledWith('thread-1');
+  render({ artifacts: [], isLoading: false, isError: false, commands: [...commands] });
+  expect(browser).toHaveBeenCalledTimes(1);
+});
+
+it('applies a newer sidebar preference from the fetched data', () => {
+  render({
+    artifacts: [],
+    isLoading: false,
+    isError: false,
+    preference: { showChannelAgentThreads: false, at: 70 },
+  });
+  expect(setSidebar).toHaveBeenCalledWith(false);
 });

@@ -1,5 +1,4 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import type { WorkspaceTabId } from '../components/AIScreen/Workspace/WorkspacePane';
 import type { PanelTabCommand } from '../services/XyneAI/XyneAIArtifactsService';
 import type { PanelFile } from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
 import type { PanelCardRef } from '../utils/threadPanelCards';
@@ -8,7 +7,6 @@ type PanePreference = 'auto' | 'open' | 'closed';
 
 export interface NewThreadArtifact {
   id: string;
-  tab: WorkspaceTabId;
   seq: number;
 }
 
@@ -135,17 +133,13 @@ export const setThreadArtifactsLoadFailed = (conversationId: string): void => {
   writeEntry(conversationId, { ...current, loadFailed: true });
 };
 
-export const announceNewThreadArtifact = (
-  conversationId: string,
-  artifactId: string,
-  tab: WorkspaceTabId,
-): void => {
+export const announceNewThreadArtifact = (conversationId: string, artifactId: string): void => {
   const current = entries.get(conversationId) ?? EMPTY_ENTRY;
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
     preference: 'open',
-    newArtifact: { id: artifactId, tab, seq: newArtifactSeq },
+    newArtifact: { id: artifactId, seq: newArtifactSeq },
   });
 };
 

@@ -42,7 +42,7 @@ describe('openPanelFocus', () => {
 
   it('opens a focus once, in its workspace tab', () => {
     expect(openPanelFocus('thread-a', { artifact: file }, sent('k1', 10))).toBe(true);
-    expect(announce).toHaveBeenCalledWith('thread-a', 'file-1', expect.any(String));
+    expect(announce).toHaveBeenCalledWith('thread-a', 'file-1');
     expect(openPanelFocus('thread-a', { artifact: file }, sent('k1', 10))).toBe(false);
     expect(announce).toHaveBeenCalledTimes(1);
   });

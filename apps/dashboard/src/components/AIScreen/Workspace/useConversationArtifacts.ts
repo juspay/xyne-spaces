@@ -9,6 +9,9 @@ import {
   patchConversationArtifact,
   type ConversationArtifact,
   type ConversationArtifactPatch,
+  type ConversationArtifactsList,
+  type PanelFocusCommand,
+  type ThreadPreference,
 } from '../../../services/XyneAI/XyneAIArtifactsService';
 import { subscribeToArtifactChanges } from './pagePanelCalls';
 
@@ -55,8 +58,20 @@ function refreshSoon(queryClient: QueryClient, conversationId: string, shown: bo
   });
 }
 
+const NO_ARTIFACTS: ConversationArtifact[] = [];
+const NO_COMMANDS: PanelFocusCommand[] = [];
+
+function withArtifacts(
+  list: ConversationArtifactsList | undefined,
+  update: (artifacts: ConversationArtifact[]) => ConversationArtifact[],
+): ConversationArtifactsList | undefined {
+  return list ? { ...list, artifacts: update(list.artifacts) } : list;
+}
+
 export interface ConversationArtifactsResult {
   artifacts: ConversationArtifact[];
+  commands: PanelFocusCommand[];
+  preference: ThreadPreference | null;
   isLoading: boolean;
   isError: boolean;
   retry: () => void;
@@ -107,15 +122,17 @@ export function useConversationArtifacts(
     onMutate: ({ id, patch }: { id: string; patch: ConversationArtifactPatch }) => {
       if (!conversationId) return { previous: undefined };
       const key = conversationArtifactsQueryKey(conversationId);
-      const previous = queryClient.getQueryData<ConversationArtifact[]>(key);
-      queryClient.setQueryData<ConversationArtifact[]>(key, prev =>
-        prev ? prev.map(a => (a.id === id ? { ...a, ...patch } : a)) : prev,
+      const previous = queryClient.getQueryData<ConversationArtifactsList>(key);
+      queryClient.setQueryData<ConversationArtifactsList>(key, prev =>
+        withArtifacts(prev, artifacts =>
+          artifacts.map(a => (a.id === id ? { ...a, ...patch } : a)),
+        ),
       );
       return { previous };
     },
     onError: (_error, _variables, context) => {
       if (conversationId && context?.previous) {
-        queryClient.setQueryData<ConversationArtifact[]>(
+        queryClient.setQueryData<ConversationArtifactsList>(
           conversationArtifactsQueryKey(conversationId),
           context.previous,
         );
@@ -124,9 +141,10 @@ export function useConversationArtifacts(
     },
     onSuccess: updated => {
       if (!conversationId || !updated) return;
-      queryClient.setQueryData<ConversationArtifact[]>(
+      queryClient.setQueryData<ConversationArtifactsList>(
         conversationArtifactsQueryKey(conversationId),
-        prev => (prev ? prev.map(a => (a.id === updated.id ? updated : a)) : prev),
+        prev =>
+          withArtifacts(prev, artifacts => artifacts.map(a => (a.id === updated.id ? updated : a))),
       );
     },
   });
@@ -134,7 +152,9 @@ export function useConversationArtifacts(
   const { mutate } = mutation;
 
   return {
-    artifacts: query.data ?? [],
+    artifacts: query.data?.artifacts ?? NO_ARTIFACTS,
+    commands: query.data?.commands ?? NO_COMMANDS,
+    preference: query.data?.preference ?? null,
     isLoading: query.isLoading,
     isError: query.isError,
     retry: () => void query.refetch(),
