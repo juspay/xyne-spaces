@@ -200,6 +200,8 @@ export type SealEventTarget =
       method?: string;
       headers?: Record<string, string>;
       timeoutSecs?: number;
+      /** The answer comes back as one encrypted string, even when it is JSON. */
+      replyAsText?: boolean;
       /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
       rawBody?: boolean;
     }
