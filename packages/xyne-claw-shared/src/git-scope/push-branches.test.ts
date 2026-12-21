@@ -62,6 +62,11 @@ describe("mayPushRef", () => {
     expect(mayPushRef("refs/heads/claw/x", patterns)).toBe(false);
   });
 
+  it("main and master are refused in any case, since some hosts ignore it", () => {
+    for (const branch of ["Main", "MASTER", "mAiN"]) expect(mayPushRef(`refs/heads/${branch}`, [branch, "*"])).toBe(false);
+    for (const pattern of ["Main", "MASTER", "M*", "Mai*"]) expect(isPushBranchPattern(pattern)).toBe(false);
+  });
+
   it("main and master are refused even if a pattern covering them got through", () => {
     for (const branch of ["main", "master"]) for (const pattern of ["*", "m*", branch]) expect(mayPushRef(`refs/heads/${branch}`, [pattern])).toBe(false);
   });
@@ -138,6 +143,7 @@ describe("gitScopePushEntriesForProfile", () => {
 
   it("refuses branches that cover the repo's default branch, whatever its name and wherever it is listed", () => {
     expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "release", pushBranches: { [APP]: ["rel*"] } })).toThrow(/may not cover the repository's default branch/);
+    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "Release", pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover the repository's default branch/);
     const aux = { repoUrl: url, defaultBranch: "release", auxRepos: [{ url, defaultBranch: "dev" }] };
     expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["dev"] } })).toThrow(/may not cover/);
     expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover/);

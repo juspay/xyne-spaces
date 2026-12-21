@@ -5,6 +5,7 @@
  * DEFAULT_PUSH_BRANCHES -> the branches a sandbox may push when its profile names none: claw/*
  * NEVER_PUSH_BRANCHES   -> main and master: no sandbox pushes them, whatever its profile says
  * matchesPushPattern    -> does one pattern cover one branch name
+ * coversBranchAnyCase   -> the same, ignoring case: what main, master and a default branch are checked with
  * isPushBranchPattern   -> is this text a pattern a profile may carry ("dev", "fix/*"; never "*" or "main")
  * mayPushRef            -> may a push touch this ref, given the repo's patterns
  *
@@ -36,6 +37,11 @@ export function matchesPushPattern(pattern: string, branch: string): boolean {
   return pattern.endsWith("*") ? branch.length >= pattern.length && branch.startsWith(pattern.slice(0, -1)) : branch === pattern;
 }
 
+/** Could this pattern reach `branch` on a host that ignores case ("Main", "M*" for main)? */
+export function coversBranchAnyCase(pattern: string, branch: string): boolean {
+  return matchesPushPattern(pattern.toLowerCase(), branch.toLowerCase());
+}
+
 /**
  * A branch name without "refs/heads/", or the start of one followed by a single "*" at the very end
  * (which stands for one or more characters, "/" included). No other wildcard, and never "*" alone:
@@ -46,7 +52,7 @@ export function isPushBranchPattern(value: unknown): value is string {
   const start = value.endsWith("*") ? value.slice(0, -1) : value;
   // an empty start ("*" alone) is not branch text; "refs/heads/main" would silently match nothing
   if (!isPlainBranchText(start) || start.startsWith("refs/") || (!value.endsWith("*") && start.endsWith("/"))) return false;
-  return !NEVER_PUSH_BRANCHES.some((branch) => matchesPushPattern(value, branch));
+  return !NEVER_PUSH_BRANCHES.some((branch) => coversBranchAnyCase(value, branch));
 }
 
 /**
@@ -56,6 +62,7 @@ export function isPushBranchPattern(value: unknown): value is string {
 export function mayPushRef(ref: string, patterns: readonly string[] = DEFAULT_PUSH_BRANCHES): boolean {
   if (!ref.startsWith(BRANCH_PREFIX)) return false;
   const branch = ref.slice(BRANCH_PREFIX.length);
-  if (!isPlainBranchText(branch) || NEVER_PUSH_BRANCHES.includes(branch)) return false;
+  // in any case: a host that ignores case would take "Main" for main
+  if (!isPlainBranchText(branch) || NEVER_PUSH_BRANCHES.includes(branch.toLowerCase())) return false;
   return patterns.some((pattern) => matchesPushPattern(pattern, branch));
 }

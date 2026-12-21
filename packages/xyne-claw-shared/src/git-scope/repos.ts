@@ -14,7 +14,7 @@
  * one standard way ("github.com/juspay/xyne-spaces") lets git-gateway compare by simple equality.
  */
 import { normalizeRepoUrl, repoAddressShapeProblem } from "../tools/sandbox/repo-url.js";
-import { isPushBranchPattern, matchesPushPattern, PUSH_BRANCH_PATTERN_HELP } from "./push-branches.js";
+import { coversBranchAnyCase, isPushBranchPattern, PUSH_BRANCH_PATTERN_HELP } from "./push-branches.js";
 
 /** Thrown when a list cannot be built or signed. Never thrown for a bad token: verification returns a reason instead. */
 export class GitScopeError extends Error {
@@ -119,7 +119,7 @@ function pushBranchesByRepo(value: unknown, defaults: ReadonlyMap<string, Readon
       throw new GitScopeError(`${profile}: pushBranches["${repo}"] must be one or more of: ${PUSH_BRANCH_PATTERN_HELP}`);
     }
     // main and master are refused by the pattern rule; this covers a repo whose default branch has another name
-    if (branches.some((pattern) => [...own].some((branch) => matchesPushPattern(pattern, branch)))) {
+    if (branches.some((pattern) => [...own].some((branch) => coversBranchAnyCase(pattern, branch)))) {
       throw new GitScopeError(`${profile}: pushBranches["${repo}"] may not cover the repository's default branch`);
     }
     out.set(repo, [...new Set<string>(branches)].sort());
