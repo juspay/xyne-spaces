@@ -2,12 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import { REQUIRED_TOKENS } from "../../tokens/contract"
+import { InputGroup, InputGroupInput } from "../input-group"
 import { Textarea } from "../textarea"
 
 import { Input, inputVariants } from "."
 
-// input.tsx is shadcn's generated file with two documented Xyne edits (a height-only size set on Button's
-// scale, and a quieter ring shared with Textarea). These tests pin the behavior hosts rely on and check its
+// input.tsx is shadcn's generated file with three documented Xyne edits (a height-only size set on Button's
+// scale, a quieter ring shared with Textarea, and a show/hide button on password fields). These tests pin the behavior hosts rely on and check its
 // colors against the token contract.
 
 const SIZES = ["xs", "sm", "default", "lg", "xl"] as const
@@ -87,5 +88,126 @@ describe("Input (shadcn base-nova)", () => {
     }
     expect([...used].filter((t) => !(t in REQUIRED_TOKENS))).toEqual([])
     expect(used.size).toBeGreaterThan(4) // sanity: the parser found the color classes
+  })
+})
+
+// The show/hide behaviour (toggle, focus and caret, submit, analytics) runs in a DOM in the dashboard's
+// ui/Input test; the package has no DOM test environment. These pin the markup.
+describe("Input type=\"password\": show/hide button", () => {
+  const count = (html: string, re: RegExp) => (html.match(re) ?? []).length
+
+  it("renders an InputGroup with the field and an end button that shows the password", () => {
+    const html = renderToStaticMarkup(<Input type="password" id="pw" placeholder="Password" />)
+    expect(html).toMatch(/^<div[^>]*data-slot="input-group"/)
+    expect(count(html, /<input/g)).toBe(1)
+    expect(html).toMatch(/<input[^>]*type="password"/)
+    expect(html).toMatch(/<input[^>]*data-password=""/)
+    expect(html).toMatch(/<input[^>]*placeholder="Password"/)
+    expect(html).toContain('data-align="inline-end"')
+    const button = html.match(/<button[^>]*>/)?.[0] ?? ""
+    expect(button).toContain('type="button"')
+    expect(button).toContain('aria-label="Show password"')
+    expect(button).toContain('aria-pressed="false"')
+    expect(button).toContain('aria-controls="pw"')
+    expect(html).toContain("<svg")
+  })
+
+  it("gives the field an id for the button to point at when the site passes none", () => {
+    const html = renderToStaticMarkup(<Input type="password" />)
+    const id = html.match(/<input[^>]*\sid="([^"]+)"/)?.[1]
+    expect(id).toBeTruthy()
+    expect(html).toContain(`aria-controls="${id}"`)
+  })
+
+  it.each([
+    ["xs", "h-6"],
+    ["sm", "h-7"],
+    ["default", "h-8"],
+    ["lg", "h-9"],
+    ["xl", "h-10"],
+  ] as const)("keeps the %s height (%s) on the group, with the button inside it", (size, h) => {
+    const html = renderToStaticMarkup(<Input type="password" size={size} />)
+    const group = classOf(html)
+    expect(group).toContain(h)
+    expect(group.filter((c) => /^h-\d/.test(c))).toEqual([h])
+    expect(html).toMatch(new RegExp(`<input[^>]*data-size="${size}"`))
+    const button = (html.match(/<button[^>]*class="([^"]*)"/)?.[1] ?? "").split(/\s+/)
+    expect(button).toContain(size === "xs" ? "size-5" : "size-6")
+  })
+
+  it("puts className on the group (the box) and every other prop on the <input>", () => {
+    const html = renderToStaticMarkup(
+      <Input type="password" className="mt-2 font-mono" name="token" aria-invalid data-track-category="Settings" />
+    )
+    expect(classOf(html)).toEqual(expect.arrayContaining(["mt-2", "font-mono"]))
+    const input = html.match(/<input[^>]*>/)?.[0] ?? ""
+    expect(input).toContain('name="token"')
+    expect(input).toContain('aria-invalid="true"')
+    expect(input).toContain('data-track-category="Settings"')
+    expect(input).not.toContain("mt-2")
+  })
+
+  it("disables the button with the field", () => {
+    const html = renderToStaticMarkup(<Input type="password" disabled />)
+    expect(html).toMatch(/<input[^>]*disabled=""/)
+    expect(html).toMatch(/<button[^>]*disabled=""/)
+  })
+
+  it("passes revealButtonProps to the button, keeping its own label and state", () => {
+    const html = renderToStaticMarkup(
+      <Input
+        type="password"
+        revealButtonProps={{ "data-track-category": "PREFERENCES", "data-track-name": "ToggleShow", "aria-label": "x" }}
+      />
+    )
+    const button = html.match(/<button[^>]*>/)?.[0] ?? ""
+    expect(button).toContain('data-track-category="PREFERENCES"')
+    expect(button).toContain('data-track-name="ToggleShow"')
+    expect(button).toContain('aria-label="Show password"')
+    expect(button).toContain('type="button"')
+  })
+
+  it("calls a revealButtonProps function with the revealed state (hidden at first)", () => {
+    const seen: boolean[] = []
+    const html = renderToStaticMarkup(
+      <Input
+        type="password"
+        revealButtonProps={(revealed) => {
+          seen.push(revealed)
+          return { "data-track-label": revealed ? "Hide password" : "Show password", className: "extra" }
+        }}
+      />
+    )
+    expect(seen).toEqual([false])
+    const button = html.match(/<button[^>]*>/)?.[0] ?? ""
+    expect(button).toContain('data-track-label="Show password"')
+    expect(button).toContain("extra")
+  })
+
+  it("draws a plain field with revealable={false}", () => {
+    const html = renderToStaticMarkup(<Input type="password" revealable={false} />)
+    expect(html).toMatch(/^<input/)
+    expect(html).toContain('data-slot="input"')
+    expect(html).not.toContain("<button")
+    expect(html).not.toContain("data-password")
+  })
+
+  it("leaves other types alone", () => {
+    for (const type of ["text", "email", "search", "number"]) {
+      const html = renderToStaticMarkup(<Input type={type} />)
+      expect(html).toMatch(/^<input/)
+      expect(html).not.toContain("<button")
+    }
+  })
+
+  it("adds no second button inside an InputGroup the site builds itself", () => {
+    const html = renderToStaticMarkup(
+      <InputGroup>
+        <InputGroupInput type="password" />
+      </InputGroup>
+    )
+    expect(count(html, /data-slot="input-group"/g)).toBe(1)
+    expect(html).not.toContain("<button")
+    expect(html).toMatch(/<input[^>]*type="password"/)
   })
 })

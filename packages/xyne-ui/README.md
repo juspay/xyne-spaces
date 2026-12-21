@@ -120,6 +120,10 @@ A variant changes only when the team decides that Xyne's most used look should b
 - **`variant`** adds a choice shadcn's Kbd doesn't have. **`default`** is shadcn's muted chip plus a `border border-border`: the look of the dashboard's bordered key caps (about 40 of its 90 key sites), for keys that are the content (menus' footers, help rows, the start page). Its tooltip rules (`in-data-[slot=tooltip-content]`) are kept and also drop the border (`border-transparent`), so a hint inside a dark tooltip stays a faint chip. **`ghost`** is no box at all: `[font-family:inherit] tabular-nums opacity-60`, the dim text of today's `ShortcutHint`, for shortcut annotations in tooltips, menu rows and buttons. Which one a site gets follows its role, not its look; the batch lists in the Kbd artifact say which.
 - The variant is also written to `data-variant`, and `kbdVariants` is exported so a host can reuse the class string.
 
+`input/index.tsx` and `input-group/index.tsx` (decided 21 Dec 2026):
+- **A show/hide button on every password field.** A `type="password"` Input renders the stock InputGroup with an end `InputGroupButton` (`EyeOn`/`EyeOff` from `@xyne/icons`). It is a `type="button"` with a fixed "Show password" label, `aria-pressed` and `aria-controls`, and it's disabled with the field. A pointer press keeps focus and the selection in the field; a revealed value turns back into a password before its form submits, so a browser never saves it as text. The `<input>` always carries `data-password`, so a host can treat it as a password whatever its current `type`. `revealable={false}` opts out, and `revealButtonProps` (an object, or a function of the revealed state) passes host attributes such as analytics to the button. A password Input placed inside a host's own InputGroup stays plain.
+- **InputGroup** takes the Input's focus ring (2px at 10%, invalid `ring-2`) and reads its corners through `--theme(--radius-lg)`.
+
 ### Xyne size edits
 
 A size is added only when the team decides Xyne needs one shadcn's scale lacks. Existing sizes stay shadcn's.
