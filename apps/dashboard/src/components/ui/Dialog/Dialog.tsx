@@ -52,6 +52,9 @@ const KeepFocusInside = (): React.ReactElement => {
   return <span ref={marker} hidden />;
 };
 
+/** This wrapper's dialogs are always modal; the root and the popup's `aria-modal` both read this. */
+const IS_MODAL = true;
+
 type ContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>;
 
 /**
@@ -245,11 +248,13 @@ export const Dialog = ({
 
   // Use Dialog for desktop screens
   return (
-    <XDialog {...(open !== undefined && { open })} modal onOpenChange={handleOpenChange}>
+    <XDialog {...(open !== undefined && { open })} modal={IS_MODAL} onOpenChange={handleOpenChange}>
       {trigger && <DialogTrigger render={trigger as ReactElement} />}
 
       <DialogContent
         showCloseButton={false}
+        // Follows the root's `modal`: tells assistive tech, and the composer's autofocus guard, that focus here is kept.
+        {...(IS_MODAL && { 'aria-modal': true })}
         {...(overlayProps !== undefined && { overlayProps })}
         {...(initialFocus !== undefined && { initialFocus })}
         data-testid={testId ?? 'dialog-content'}

@@ -283,6 +283,15 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
       const rafId = requestAnimationFrame(() => {
         const activeEl = document.activeElement;
         if (activeEl && activeEl.closest('[contenteditable="true"]')) return;
+        // Focus is inside a modal dialog or a popup list (e.g. a select portalled out of the
+        // dialog): leave it there instead of pulling it into the composer.
+        if (
+          activeEl &&
+          activeEl.closest(
+            '[role="dialog"][aria-modal="true"], [role="alertdialog"], [role="listbox"]',
+          )
+        )
+          return;
         hasAutoFocusedRef.current = true;
         inputBoxRef.current?.focus();
       });

@@ -14,6 +14,10 @@ import Highlight from '@tiptap/extension-highlight';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Extension, InputRule, textblockTypeInputRule, Mark } from '@tiptap/core';
 
+/** A focus inside one of these is in a modal layer that must keep it (see `autofocus` below). */
+const MODAL_FOCUS_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"], [role="listbox"]';
+
 const VoiceShimmerMark = Mark.create({
   name: 'voiceShimmer',
   parseHTML() {
@@ -778,7 +782,11 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
       ],
       content: value || '',
       editable: !isSending,
-      autofocus: autoFocus ? autoFocus : null,
+      // Not while focus sits in a modal dialog: a Base UI dialog does not pull focus back
+      // from the editor the way Radix's did, so a mounting editor would take it from the
+      // dialog's select or field. Side sheets and docked panels do not count.
+      autofocus:
+        autoFocus && !document.activeElement?.closest(MODAL_FOCUS_SELECTOR) ? autoFocus : null,
       onFocus: () => {
         setIsFocused(true);
       },

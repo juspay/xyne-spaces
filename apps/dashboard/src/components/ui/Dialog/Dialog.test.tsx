@@ -63,6 +63,18 @@ const addRadixPopup = (closeOn: 'keydown' | 'pointerdown'): HTMLElement => {
   return popup;
 };
 
+describe('ui/Dialog modal semantics', () => {
+  it('the popup claims aria-modal while the dialog is modal (what the composer autofocus guard reads)', async () => {
+    await mount({ open: true });
+    expect(document.querySelector('[role=dialog]')?.getAttribute('aria-modal')).toBe('true');
+  });
+
+  it('a dialog that is not open has no popup claiming aria-modal', async () => {
+    await mount({ open: false });
+    expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+  });
+});
+
 describe('ui/Dialog with a Radix popup open on top (R1)', () => {
   it('Escape closes only the popup: the popup is gone by the time the dialog decides', async () => {
     const onOpenChange = vi.fn();
@@ -228,7 +240,7 @@ describe('ui/dropdown-menu inside an open dialog (focus return kept)', () => {
   });
 });
 
-/** The reminder dialog: a real ui/Select (Radix) inside the wrapper Dialog. */
+/** The reminder dialog: a real ui/Select (Base UI) inside the wrapper Dialog. */
 const SelectInDialog = (): React.ReactElement =>
   createElement(
     Select,
@@ -276,7 +288,9 @@ describe('ui/Dialog with a real ui/Select open on top (R1)', () => {
       );
       await new Promise(resolve => setTimeout(resolve, 100));
     });
-    expect(document.querySelector('[role=listbox]')).toBeNull();
+    // Base UI keeps the popup mounted through its exit animation (jsdom never ends it), so the closed
+    // state is read off the trigger.
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
     expect(onOpenChange).not.toHaveBeenCalledWith(false, expect.anything());
     expect(document.querySelector('[role=dialog]')).not.toBeNull();
   });
