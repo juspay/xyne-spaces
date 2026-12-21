@@ -19,6 +19,7 @@ import { Link } from '../ui/WorkspaceLink';
 import { AgentGlyph } from './AIAgentSelector';
 import { useAgentDirectory } from './ConversationAgents';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 interface AboutAgentPanelProps {
   agentSlug: string;
@@ -46,12 +47,14 @@ export function AboutAgentPanel({
       collisionPadding={12}
       className='w-[340px] rounded-xl border border-border bg-popover p-0 shadow-lg'
       trigger={
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           aria-label={`About ${identity.name}`}
           title='About this agent'
           data-testid='about-agent-button'
-          className='flex h-8 min-w-0 max-w-[260px] items-center gap-2 rounded-lg px-2 text-sm font-medium text-foreground transition-colors hover:bg-secondary/60 data-[state=open]:bg-secondary/60'
+          className="justify-start [&_svg:not([class*='size-'])]:size-5 flex min-w-0 max-w-[260px] items-center gap-2"
           data-track-category='XyneAI'
           data-track-name='OPEN_ABOUT_AGENT'
         >
@@ -64,7 +67,7 @@ export function AboutAgentPanel({
           />
           <span className='truncate'>{identity.name}</span>
           <ChevronDown className='size-3.5 shrink-0 text-muted-foreground' aria-hidden />
-        </button>
+        </Button>
       }
     >
       {open && (
@@ -210,15 +213,16 @@ function UsageSummary({
     return (
       <p className='text-xs text-muted-foreground'>
         Couldn’t load usage.{' '}
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={onRetry}
-          className='font-medium text-foreground underline'
           data-track-category='XyneAI'
           data-track-name='ABOUT_AGENT_RETRY_USAGE'
         >
           Retry
-        </button>
+        </Button>
       </p>
     );
   }

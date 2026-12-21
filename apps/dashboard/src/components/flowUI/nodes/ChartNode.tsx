@@ -4,6 +4,7 @@ import type { ChartProps, FlowComponent } from '@xyne/shared';
 import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { Button } from '@/components/ui/Button';
 
 const ChartBody = React.lazy(() => import('./ChartBody'));
 
@@ -50,16 +51,18 @@ export const ChartNode: React.FC<{ node: FlowComponent; children?: React.ReactNo
           Chart
         </span>
         {!insidePreview && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setExpanded(true)}
             aria-label='Expand chart'
-            className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+            className='shrink-0 size-5'
             data-track-category='CHART_ARTIFACT'
             data-track-name='EXPAND_CHART'
           >
             <MaximizeFourArrow size={16} className='shrink-0' />
-          </button>
+          </Button>
         )}
       </div>
 

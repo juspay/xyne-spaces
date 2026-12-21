@@ -154,6 +154,7 @@ import {
   getSiblings,
   BRANCH_ROOT_KEY,
 } from '../Chat/XyneAISidebar/utils/XyneAIUtils';
+import { Button } from '@/components/ui/Button';
 
 type FeedbackValue = 'LIKE' | 'DISLIKE' | null;
 
@@ -297,33 +298,37 @@ function ChatTopbar({
     <header
       className={`ai-chat-topbar flex h-[53px] shrink-0 items-center gap-1 bg-transparent px-3 backdrop-blur-md sm:px-4`}
     >
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onOpenSidebar}
         aria-label='Open sidebar'
         aria-controls='ai-sidebar'
-        className='grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground md:hidden'
+        className='grid place-items-center md:hidden'
         data-track-category='XyneAI'
         data-track-name='OPEN_MOBILE_SIDEBAR'
       >
-        <Menu className='h-4 w-4' aria-hidden strokeWidth={1.75} />
-      </button>
+        <Menu className='size-4 h-4 w-4' aria-hidden strokeWidth={1.75} />
+      </Button>
       {/* Expand only. Collapsing is done from the sidebar's own header, the
           same split the ticket views sidebar uses — so the control always
           sits next to the thing it acts on. */}
       {onToggleSidebar && sidebarCollapsed && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onToggleSidebar}
           aria-label='Expand sidebar'
           aria-controls='ai-sidebar'
           title='Expand sidebar'
-          className='hidden h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground md:grid'
+          className='hidden shrink-0 place-items-center md:grid'
           data-track-category='XyneAI'
           data-track-name='TOGGLE_DESKTOP_SIDEBAR'
         >
           <SidebarLeftOpen size={16} aria-hidden='true' />
-        </button>
+        </Button>
       )}
       {agentInfo}
     </header>
@@ -541,29 +546,33 @@ function BranchNavigator({
 }): ReactElement {
   return (
     <div className='flex items-center gap-0.5 text-xs text-muted-foreground'>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         aria-label='Previous version'
         onClick={() => onNavigate('prev')}
-        className='rounded p-0.5 transition-colors hover:bg-muted'
+        className='size-5'
         data-track-category='XyneAI'
         data-track-name='BRANCH_NAVIGATE_PREV'
       >
-        <ChevronLeft size={14} />
-      </button>
+        <ChevronLeft className='size-3.5' size={14} />
+      </Button>
       <span className='min-w-8 text-center tabular-nums'>
         {index + 1}/{total}
       </span>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         aria-label='Next version'
         onClick={() => onNavigate('next')}
-        className='rounded p-0.5 transition-colors hover:bg-muted'
+        className='size-5'
         data-track-category='XyneAI'
         data-track-name='BRANCH_NAVIGATE_NEXT'
       >
-        <ChevronRight size={14} />
-      </button>
+        <ChevronRight className='size-3.5' size={14} />
+      </Button>
     </div>
   );
 }
@@ -1125,18 +1134,22 @@ function ChatMessageBubble({
                     data-track-name='EDIT_TEXTAREA'
                   />
                   <div className='flex justify-end gap-2'>
-                    <button
+                    <Button
                       type='button'
+                      variant='outline'
+                      size='sm'
                       onClick={() => setIsEditing(false)}
-                      className='rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent'
+                      className='text-xs h-7 rounded-full'
                       data-track-category='XyneAI'
                       data-track-name='EDIT_CANCEL'
                     >
                       Cancel
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       data-ph-capture-attribute-track-id='ai_chat_edit_submit'
                       type='button'
+                      variant='secondary'
+                      size='sm'
                       onClick={() => {
                         if (editText.trim()) {
                           onEditSubmit?.(editText.trim());
@@ -1144,12 +1157,12 @@ function ChatMessageBubble({
                         }
                       }}
                       disabled={!editText.trim()}
-                      className='rounded-full bg-foreground px-3 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50'
+                      className='transition-opacity text-xs h-7 rounded-full bg-foreground text-background hover:bg-foreground/90'
                       data-track-category='XyneAI'
                       data-track-name='EDIT_SUBMIT'
                     >
                       Send
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ) : (
@@ -1200,41 +1213,45 @@ function ChatMessageBubble({
             <div className='mt-0.5 flex items-center gap-1'>
               <div className='flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100'>
                 {hasUserContent && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='sm'
                     type='button'
                     onClick={(): void => {
                       void navigator.clipboard
                         .writeText(processTextForCopy(userStrippedContent, resolveMention))
                         .then(markCopied);
                     }}
-                    className='inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
+                    className='inline-flex items-center justify-center h-7 w-7'
                     title={copied ? 'Copied!' : 'Copy'}
                     data-track-category='XyneAI'
                     data-track-name='COPY_USER_MESSAGE'
                     data-track-metadata={JSON.stringify({ ...trackContext, messageId: message.id })}
                   >
                     {copied ? (
-                      <Check className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
+                      <Check className='size-3.5' aria-hidden strokeWidth={1.75} />
                     ) : (
-                      <Copy className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
+                      <Copy className='size-3.5' aria-hidden strokeWidth={1.75} />
                     )}
-                  </button>
+                  </Button>
                 )}
                 {onEditSubmit && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={() => {
                       setEditText(message.content);
                       setIsEditing(true);
                       setTimeout(() => editTextareaRef.current?.focus(), 0);
                     }}
-                    className='inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
+                    className='inline-flex items-center justify-center size-7'
                     title='Edit message'
                     data-track-category='XyneAI'
                     data-track-name='EDIT_MESSAGE'
                   >
-                    <Pencil className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
-                  </button>
+                    <Pencil className='size-3.5' aria-hidden strokeWidth={1.75} />
+                  </Button>
                 )}
               </div>
               <time
@@ -1384,16 +1401,18 @@ function ChatMessageBubble({
                 </time>
               )}
               {onDebug && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
                   onClick={onDebug}
-                  className='-ml-1.5 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-1 transition-colors hover:bg-muted hover:text-foreground'
+                  className='-ml-1.5 inline-flex w-fit items-center gap-1'
                   title='Debug this response'
                   data-track-category='XyneAI'
                   data-track-name='DEBUG_RESPONSE'
                 >
-                  <Bug size={12} /> Debug this response
-                </button>
+                  <Bug className='size-3' size={12} /> Debug this response
+                </Button>
               )}
             </div>
           )}
@@ -1401,24 +1420,26 @@ function ChatMessageBubble({
           {/* Hover actions — on all bot messages */}
           {!isUser && !message.isStreaming && !readOnly && (
             <div className='mt-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100'>
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 type='button'
                 onClick={(): void => {
                   onCopy?.();
                   markCopied();
                 }}
                 title={copied ? 'Copied!' : 'Copy'}
-                className='inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
+                className='inline-flex items-center justify-center h-7 w-7'
                 data-track-category='XyneAI'
                 data-track-name='COPY_MESSAGE'
                 data-track-metadata={JSON.stringify({ ...trackContext, messageId: message.id })}
               >
                 {copied ? (
-                  <Check className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
+                  <Check className='size-3.5' aria-hidden strokeWidth={1.75} />
                 ) : (
-                  <Copy className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
+                  <Copy className='size-3.5' aria-hidden strokeWidth={1.75} />
                 )}
-              </button>
+              </Button>
               {isV2 ? (
                 // v2 (claw): persist to agent_runs.rating (metrics + reload) with
                 // an optional comment on 👎.
@@ -1476,18 +1497,20 @@ function ChatMessageBubble({
               {/* Regenerate — re-runs the last user query as a new bot sibling.
                   Only wired on the latest bot message. */}
               {onRegenerate && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   data-ph-capture-attribute-track-id='ai_chat_regenerate'
                   type='button'
                   onClick={onRegenerate}
                   title='Regenerate response'
-                  className='inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
+                  className='inline-flex items-center justify-center size-7'
                   data-track-category='XyneAI'
                   data-track-name='REGENERATE_MESSAGE'
                   data-track-metadata={JSON.stringify({ ...trackContext, messageId: message.id })}
                 >
-                  <RefreshCw className='h-3.5 w-3.5' aria-hidden strokeWidth={1.75} />
-                </button>
+                  <RefreshCw className='size-3.5' aria-hidden strokeWidth={1.75} />
+                </Button>
               )}
               {/* Branch switcher for bot-response versions (created via regenerate). */}
               {branchInfo && onBranchNavigate && (

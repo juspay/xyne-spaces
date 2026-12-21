@@ -4,6 +4,7 @@ import { AlertCircle, Minus } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 import { ClawMark } from './ClawMark';
 import { useClawTabStatus } from './ClawConversationContext';
+import { Button } from '@/components/ui/Button';
 
 interface ClawPillProps {
   isOpen: boolean;
@@ -71,17 +72,19 @@ export function ClawPill({ isOpen, onOpen, onClose }: ClawPillProps): React.Reac
             className='relative z-10 flex min-w-0 flex-1 items-center justify-between gap-2'
           >
             <span className='truncate text-sm font-semibold text-foreground'>Claw</span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onClose}
               aria-label='Minimize Claw'
               title='Minimize Claw'
               data-track-category='CLAW_OVERLAY'
               data-track-name='MINIMIZE_PANEL'
-              className='flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='flex shrink-0 items-center justify-center rounded-full size-7'
             >
               <Minus className='size-4' strokeWidth={2.25} />
-            </button>
+            </Button>
           </motion.div>
         ) : (
           <motion.span

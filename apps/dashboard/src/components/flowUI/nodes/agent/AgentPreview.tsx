@@ -10,6 +10,7 @@ import type { DraftAgentEditor } from './useDraftAgentEditor';
 import { AgentPreviewTabs } from './preview/AgentPreviewTabs';
 import { IdentityEditControls } from './preview/AgentIdentityEditor';
 import { AutoWidthInput } from '../../../../routes/AIScreen/library/shared/primitives/AutoWidthInput';
+import { Button } from '@/components/ui/Button';
 
 /**
  * True inside AgentPreview's right-hand thread panel. The thread re-renders the
@@ -66,16 +67,18 @@ const PanelHeader: React.FC<{ label: string; onClose?: (() => void) | undefined 
       {label}
     </span>
     {onClose && (
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onClose}
         aria-label='Close'
-        className='rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='size-6'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='CLOSE_AGENT_PREVIEW'
       >
-        <MultipleCrossCancelDefault size={18} />
-      </button>
+        <MultipleCrossCancelDefault className='size-4.5' size={18} />
+      </Button>
     )}
   </div>
 );

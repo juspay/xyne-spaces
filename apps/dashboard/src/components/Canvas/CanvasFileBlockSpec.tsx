@@ -13,6 +13,7 @@ import axios from 'axios';
 import { Download, FileText, Loader2 } from 'lucide-react';
 import type { ComponentProps, ReactElement } from 'react';
 import { toast } from '@/utils/toast';
+import { Button } from '@/components/ui/Button';
 
 const fileConfig = defaultBlockSpecs.file.config;
 
@@ -82,11 +83,13 @@ function FileCard({ url, name }: { url: string; name: string }): ReactElement {
         </span>
         <span className='block text-xs text-muted-foreground'>{extensionOf(label)}</span>
       </span>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         title='Download'
         aria-label={`Download ${label}`}
-        className='grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground'
+        className='grid shrink-0 place-items-center'
         onMouseDown={event => {
           // The editor reclaims the selection on mouseup, so a click never lands.
           event.preventDefault();
@@ -95,7 +98,7 @@ function FileCard({ url, name }: { url: string; name: string }): ReactElement {
         }}
       >
         <Download size={16} />
-      </button>
+      </Button>
     </div>
   );
 }

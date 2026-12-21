@@ -24,6 +24,7 @@ import {
   ToolLatencyTable,
 } from '@/components/ClawAgents/metrics/MetricsTables';
 import { SentimentPanel } from '@/components/ClawAgents/metrics/SentimentPanel';
+import { Button } from '@/components/ui/Button';
 
 const DAY_OPTIONS: Array<{ label: string; value: ClawMetricsDays }> = [
   { label: '1d', value: 1 },
@@ -155,15 +156,16 @@ const ClawMetricsScreen = (): ReactElement => {
           {summary.error && (
             <p className='text-xs text-muted-foreground'>
               Success, token and tool-error figures failed to load.{' '}
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => void summary.refetch()}
                 data-track-category='Claw Agents'
                 data-track-name='Retry metrics summary'
-                className='font-medium text-foreground underline'
               >
                 Retry
-              </button>
+              </Button>
             </p>
           )}
           <MetricsCharts perDay={data.perDay} />
@@ -212,15 +214,17 @@ const ClawMetricsScreen = (): ReactElement => {
               title='Slowest sessions'
               description='Slow runs ranked by total wall-clock time. Expand a row for its tool breakdown.'
               action={
-                <button
+                <Button
+                  className='px-2.5 py-1 text-xs'
+                  variant='outline'
+                  size='inline'
                   type='button'
                   onClick={() => openDrill('slow')}
                   data-track-category='Claw Agents'
                   data-track-name='Open slow runs drill'
-                  className='rounded-md border border-border px-2.5 py-1 text-xs text-foreground hover:bg-muted'
                 >
                   View all
-                </button>
+                </Button>
               }
             >
               <SlowSessionsTable rows={data.slowSessions} showAgent={!selectedAgent} />

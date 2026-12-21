@@ -8,6 +8,7 @@ import { TICKET_PICKER_FILTERS, useVespaMatchIds } from '../../../hooks/useVespa
 import { queries } from '../../../zero/queries';
 import { Dialog } from '../../ui/Dialog';
 import type { CanvasTicketAnchor } from '../useCanvasTicketEditorBridge';
+import { Button } from '@/components/ui/Button';
 
 interface CanvasTicketLinkFlowProps {
   anchor: CanvasTicketAnchor | null;
@@ -59,16 +60,18 @@ export function CanvasTicketLinkFlow({
     >
       <div className='flex items-center justify-between border-b border-border px-4 py-3'>
         <h2 className='text-sm font-semibold'>Link existing ticket</h2>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onClose}
-          className='rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground'
+          className='size-6'
           aria-label='Close'
           data-track-category='CANVAS'
           data-track-name='Selection_Link_Ticket_Close'
         >
           <X className='size-4' aria-hidden='true' />
-        </button>
+        </Button>
       </div>
       <div className='p-3'>
         <div className='flex h-9 items-center gap-2 rounded-md border border-border bg-background px-2.5'>

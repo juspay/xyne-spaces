@@ -12,6 +12,7 @@ import { useAgentProgress } from '../../../hooks/useAgentProgress';
 import { cn } from '../../../utils/classNames';
 import { MarkdownMessageRenderer } from '../../ui/MessageBubble/MarkdownMessageRenderer';
 import { createMarkdownComponents } from '../../../utils/markdownComponents';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Plan artifact — an agent-authored, interactive plan card.
@@ -169,39 +170,35 @@ const ProposedPlan: React.FC<{
   // preview footer (submit() closes the preview on a decision).
   const actionControls = (
     <div className='flex flex-wrap items-center gap-2'>
-      <button
+      <Button
         type='button'
+        variant='outline'
+        size='sm'
         onClick={() => void submit('plan-approve')}
         disabled={includedIds.size === 0 || locked || agentRunning}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5',
-          'text-sm font-medium leading-[1.2] text-foreground',
-          'disabled:cursor-not-allowed disabled:opacity-60',
-        )}
         data-track-category='PLAN_ARTIFACT'
         data-track-name='CLICK_APPROVE'
         data-ph-capture-attribute-track-id='plan_approve'
       >
-        {(pending === 'approve' || agentRunning) && <Spinner size={14} className='animate-spin' />}
+        {(pending === 'approve' || agentRunning) && (
+          <Spinner size={14} className='animate-spin size-3.5' />
+        )}
         {approveLabel}
-      </button>
-      <button
+      </Button>
+      <Button
+        className='text-muted-foreground'
         type='button'
+        variant='ghost'
+        size='sm'
         onClick={() => void submit('plan-reject')}
         disabled={locked || agentRunning}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-lg border border-transparent px-2 py-1.5',
-          'text-sm font-medium leading-[1.2] text-muted-foreground',
-          'hover:bg-foreground/4 hover:text-foreground',
-          'disabled:cursor-not-allowed disabled:opacity-60',
-        )}
         data-track-category='PLAN_ARTIFACT'
         data-track-name='CLICK_REJECT'
         data-ph-capture-attribute-track-id='plan_reject'
       >
-        {pending === 'reject' && <Spinner size={14} className='animate-spin' />}
+        {pending === 'reject' && <Spinner size={14} className='animate-spin size-3.5' />}
         {rejectLabel}
-      </button>
+      </Button>
       {agentRunning && (
         <span className='text-xs text-muted-foreground'>Approve once it finishes.</span>
       )}
@@ -470,16 +467,18 @@ const Header: React.FC<{ chip?: React.ReactNode; onExpand?: (() => void) | undef
     {/* No Maximize when the card is rendered inside a PlanPreview's own thread
         panel (onExpand omitted) — prevents stacking a second full-screen preview. */}
     {onExpand && (
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onExpand}
         aria-label='Expand plan'
-        className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='shrink-0 size-5'
         data-track-category='PLAN_ARTIFACT'
         data-track-name='EXPAND_PLAN'
       >
         <MaximizeFourArrow size={16} className='shrink-0' />
-      </button>
+      </Button>
     )}
   </div>
 );

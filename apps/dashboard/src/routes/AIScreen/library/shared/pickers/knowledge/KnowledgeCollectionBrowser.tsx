@@ -21,6 +21,7 @@ import {
   revokeCollection,
   revokeFile,
 } from './knowledgeTree';
+import { Button } from '@/components/ui/Button';
 
 const SELECTED_FILES_HINT =
   'Everything listed here is readable by the agent. Granting a folder grants everything inside it.';
@@ -123,16 +124,18 @@ export function KnowledgeCollectionBrowser({
           </span>
           <KbCollectionMeta node={root} />
         </div>
-        <button
+        <Button
+          variant='default'
+          size='sm'
           type='button'
           onClick={onDone}
           disabled={mine.length === 0}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: add KB selection'
-          className='flex h-7 shrink-0 items-center rounded-[10px] border-[0.8px] border-transparent bg-primary px-2 text-sm font-medium leading-[1.2] text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40'
+          className='flex shrink-0 items-center transition-opacity h-7'
         >
           Add Selected
-        </button>
+        </Button>
       </div>
 
       <div className='mt-8 shrink-0 border-t border-border' />
@@ -155,7 +158,9 @@ export function KnowledgeCollectionBrowser({
           <>
             <div className='flex max-h-[88px] flex-wrap gap-2 overflow-y-auto'>
               {chips.map(chip => (
-                <button
+                <Button
+                  variant='secondary'
+                  size='sm'
                   key={chip.key}
                   type='button'
                   onClick={chip.onRemove}
@@ -163,7 +168,7 @@ export function KnowledgeCollectionBrowser({
                   aria-label={`Remove ${chip.name}`}
                   data-track-category='Claw Agents'
                   data-track-name='Create agent v2: remove KB grant'
-                  className='flex shrink-0 items-center gap-1.5 overflow-hidden rounded-[10px] border-[0.8px] border-solid border-border bg-muted py-1 pl-1 pr-2 transition-colors hover:bg-muted/70'
+                  className='overflow-hidden flex shrink-0 items-center gap-1.5'
                 >
                   {chip.tile}
                   <span className='max-w-[200px] truncate text-sm font-medium leading-5 text-foreground'>
@@ -173,18 +178,20 @@ export function KnowledgeCollectionBrowser({
                     className='size-3 shrink-0 text-muted-foreground'
                     aria-hidden
                   />
-                </button>
+                </Button>
               ))}
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={clearMine}
               data-track-category='Claw Agents'
               data-track-name='Create agent v2: remove selected KB grants'
-              className='self-end text-xs leading-4 tracking-[-0.24px] text-foreground underline underline-offset-2 transition-opacity hover:opacity-70'
+              className='text-xs self-end transition-opacity'
             >
               Remove Selected
-            </button>
+            </Button>
           </>
         )}
       </div>
@@ -384,16 +391,18 @@ function TreeRow({
       )}
     >
       {expandable ? (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onToggleExpanded}
           aria-label={expanded ? `Collapse ${label}` : `Expand ${label}`}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: expand KB folder'
-          className='flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-4'
         >
           <Chevron className='size-3.5' aria-hidden />
-        </button>
+        </Button>
       ) : (
         <span className='size-4 shrink-0' aria-hidden />
       )}

@@ -11,6 +11,7 @@ import {
   type SubagentSelection,
   type SubagentToolSectionData,
 } from './subagentToolCatalog';
+import { Button } from '@/components/ui/Button';
 
 interface SubagentToolSectionRowProps {
   section: SubagentToolSectionData;
@@ -52,16 +53,18 @@ export function SubagentToolSectionRow({
           )}
         </div>
 
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => setBrowseOpen(true)}
           aria-label={`Browse ${section.title}`}
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: browse tools'
-          className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-7'
         >
           <PlusDefault className='size-4' aria-hidden />
-        </button>
+        </Button>
       </div>
 
       <p className='text-sm leading-5 text-muted-foreground'>{section.caption}</p>

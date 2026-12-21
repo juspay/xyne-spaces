@@ -23,6 +23,7 @@ import {
   type ReviewGuide,
   type ReviewSeverity,
 } from './reviewDiff';
+import { Button } from '@/components/ui/Button';
 
 export { parseUnifiedDiff } from './reviewDiff';
 export type { DiffFile, DiffLine } from './reviewDiff';
@@ -111,30 +112,34 @@ export function LocalDiffActions({ artifact }: { artifact: ConversationArtifact 
 
   return (
     <span className='flex shrink-0 items-center gap-0.5'>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={copy}
         disabled={!patch}
         aria-label='Copy patch'
         title={copied ? 'Copied' : 'Copy patch'}
-        className='grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground disabled:opacity-40'
+        className='grid place-items-center size-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
         data-track-category='AskAI'
         data-track-name='workspace-local-diff-copy'
       >
-        <Copy className='h-4 w-4' />
-      </button>
-      <button
+        <Copy className='size-4 h-4 w-4' />
+      </Button>
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={download}
         disabled={!patch}
         aria-label='Download .patch'
         title='Download .patch'
-        className='grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground disabled:opacity-40'
+        className='grid place-items-center size-7'
         data-track-category='AskAI'
         data-track-name='workspace-local-diff-download'
       >
-        <Download className='h-4 w-4' />
-      </button>
+        <Download className='size-4 h-4 w-4' />
+      </Button>
     </span>
   );
 }
@@ -236,15 +241,17 @@ function CoverageBar({
           ) : null}
         </span>
         {report.missing.length > 0 || report.skipped.length > 0 ? (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => setOpen(value => !value)}
             data-track-category='AskAI'
             data-track-name='review-coverage-toggle'
-            className='shrink-0 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+            className='px-1.5 py-0.5 shrink-0'
           >
             {open ? 'Hide' : 'Show'}
-          </button>
+          </Button>
         ) : null}
       </div>
 
@@ -348,26 +355,30 @@ function CommentNav({ comments }: { comments: AnchoredComment[] }): ReactElement
       <span className='shrink-0 pr-1 text-[11px] text-muted-foreground'>
         {comments.length} comment{comments.length === 1 ? '' : 's'}
       </span>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={() => go(index - 1)}
         aria-label='Previous comment'
         data-track-category='AskAI'
         data-track-name='review-comment-prev'
-        className='grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+        className='grid shrink-0 place-items-center size-6'
       >
-        <ChevronLeft className='h-3.5 w-3.5' />
-      </button>
-      <button
+        <ChevronLeft className='size-3.5' />
+      </Button>
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={() => go(index + 1)}
         aria-label='Next comment'
         data-track-category='AskAI'
         data-track-name='review-comment-next'
-        className='grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+        className='grid shrink-0 place-items-center size-6'
       >
-        <ChevronRight className='h-3.5 w-3.5' />
-      </button>
+        <ChevronRight className='size-3.5' />
+      </Button>
       <div className='flex min-w-0 items-center gap-1'>
         {comments.map((comment, at) => (
           <button

@@ -1,5 +1,6 @@
 import { ReactElement } from 'react';
 import { useAuth } from '../../hooks/useAuth';
+import { Button } from '@/components/ui/Button';
 
 const AgentsScreen = (): ReactElement => {
   const { logout } = useAuth();
@@ -18,14 +19,14 @@ const AgentsScreen = (): ReactElement => {
             </div>
             <div className='flex items-center space-x-4'>
               {/* <span className='text-sm text-foreground'>Welcome, {user?.name || user?.email}</span> */}
-              <button
+              <Button
+                variant='destructive'
                 onClick={handleLogout}
-                className='bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-md text-sm font-medium transition-colors'
                 data-track-category='Auth'
                 data-track-name='Logout'
               >
                 Logout
-              </button>
+              </Button>
             </div>
           </div>
         </div>

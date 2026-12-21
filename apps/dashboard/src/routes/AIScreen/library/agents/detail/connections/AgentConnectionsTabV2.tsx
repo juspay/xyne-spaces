@@ -23,9 +23,7 @@ import { McpConnectForm } from '../../../shared/pickers/mcp/McpConnectForm';
 import { McpLogo } from '../../../shared/pickers/mcp/McpLogo';
 import { useMcpCredentialFields } from '../../../shared/pickers/mcp/useMcpCredentialFields';
 import { Pill } from '../../../shared/primitives/Pill';
-
-const CHIP_BUTTON =
-  'flex h-6 shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-60';
+import { Button } from '@/components/ui/Button';
 
 const FIELD_INPUT =
   'h-8 w-full rounded-lg border border-border bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
@@ -86,18 +84,20 @@ function ConnectionTestAction({
           </span>
         </span>
       )}
-      <button
+      <Button
         type='button'
+        variant='secondary'
+        size='sm'
         onClick={() => void run()}
         disabled={busy}
         aria-label={`Test ${connection.displayName} connection`}
         data-track-category='Claw Agents'
         data-track-name='Agent detail v2: test MCP connection'
-        className={CHIP_BUTTON}
+        className='h-6'
       >
         {busy && <Loader2 className='size-3 animate-spin' aria-hidden />}
         Test
-      </button>
+      </Button>
     </>
   );
 }
@@ -220,8 +220,10 @@ function ServerConnectionsDialog({
               <span className='ml-auto flex min-w-0 items-center gap-1.5'>
                 <ConnectionTestAction agentSlug={agentSlug} connection={connection} />
                 {fields.length > 0 && editingId !== connection.id && (
-                  <button
+                  <Button
                     type='button'
+                    variant='secondary'
+                    size='sm'
                     onClick={() => {
                       pinned.save.reset();
                       setDraft(null);
@@ -230,22 +232,24 @@ function ServerConnectionsDialog({
                     aria-label={`Edit ${connection.displayName} credentials`}
                     data-track-category='Claw Agents'
                     data-track-name='Agent detail v2: edit agent MCP connection'
-                    className={CHIP_BUTTON}
+                    className='h-6'
                   >
                     Edit
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => setRemoving(connection)}
                   aria-label={`Remove ${connection.displayName}`}
                   title={`Remove ${connection.displayName}`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: remove agent MCP connection'
-                  className='flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                  className='flex shrink-0 items-center justify-center size-6'
                 >
                   <MultipleCrossCancelDefault className='size-4' aria-hidden />
-                </button>
+                </Button>
               </span>
             </div>
             {editingId === connection.id && (
@@ -325,15 +329,17 @@ function ServerConnectionsDialog({
           </div>
         ) : (
           server && (
-            <button
+            <Button
               type='button'
+              variant='secondary'
+              size='sm'
               onClick={startDraft}
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: add another agent MCP instance'
-              className={cn(CHIP_BUTTON, 'self-start')}
+              className='h-6 self-start'
             >
               Add another
-            </button>
+            </Button>
           )
         )}
       </div>

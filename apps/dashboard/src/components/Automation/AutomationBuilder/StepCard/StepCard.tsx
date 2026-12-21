@@ -30,6 +30,7 @@ import { ApplyConversationLabelStepForm } from './ApplyConversationLabelStepForm
 import { DelayStepForm } from './DelayStepForm';
 import { ChangeStageStepForm } from './ChangeStageStepForm';
 import type { StepCardProps } from './StepCard.types';
+import { Button } from '@/components/ui/Button';
 
 export function StepCard({
   step,
@@ -93,40 +94,30 @@ export function StepCard({
         </button>
 
         <div className='flex items-center gap-1'>
-          <button
+          <Button
             type='button'
+            variant='ghost'
+            size='iconSm'
             onClick={onMoveUp}
             disabled={index === 1}
             aria-label={`Move step ${index} up`}
             data-track-category='automation-builder'
             data-track-name='step-card-move-up'
-            className={cn(
-              'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-              index === 1
-                ? 'opacity-40 cursor-not-allowed'
-                : 'hover:text-foreground hover:bg-accent/40',
-            )}
           >
             <ArrowUp className='size-4' aria-hidden='true' />
-          </button>
-          <button
+          </Button>
+          <Button
             type='button'
+            variant='ghost'
+            size='iconSm'
             onClick={onMoveDown}
             disabled={index === total}
             aria-label={`Move step ${index} down`}
             data-track-category='automation-builder'
             data-track-name='step-card-move-down'
-            className={cn(
-              'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-              index === total
-                ? 'opacity-40 cursor-not-allowed'
-                : 'hover:text-foreground hover:bg-accent/40',
-            )}
           >
             <ArrowDown className='size-4' aria-hidden='true' />
-          </button>
+          </Button>
           <Popover
             open={menuOpen}
             onOpenChange={setMenuOpen}
@@ -135,19 +126,16 @@ export function StepCard({
             sideOffset={4}
             className='w-[160px] rounded-md p-1'
             trigger={
-              <button
+              <Button
                 type='button'
+                variant='ghost'
+                size='iconSm'
                 aria-label={`Actions for step ${index}`}
                 aria-haspopup='menu'
                 aria-expanded={menuOpen}
-                className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-                  'hover:text-foreground hover:bg-accent/40',
-                  'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-                )}
               >
                 <MoreVertical className='size-4' aria-hidden='true' />
-              </button>
+              </Button>
             }
           >
             <button

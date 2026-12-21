@@ -2,6 +2,7 @@ import { type ReactElement, type ReactNode } from 'react';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
 import { Dialog } from '@/components/ui/Dialog/index';
+import { Button } from '@/components/ui/Button';
 
 const WIDTH = { form: 'max-w-[560px]', wide: 'max-w-[800px]' } as const;
 
@@ -45,16 +46,18 @@ export function V2Dialog({
         <span className='text-base font-semibold leading-6 tracking-[-0.16px] text-foreground'>
           {title}
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => onOpenChange(false)}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name={`Close dialog: ${title}`}
-          className='flex size-7 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-7'
         >
           <MultipleCrossCancelDefault className='size-4' aria-hidden />
-        </button>
+        </Button>
       </div>
 
       <div className='flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-[22px] pb-2'>

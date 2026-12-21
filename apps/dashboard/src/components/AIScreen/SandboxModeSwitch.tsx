@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, ChevronDown, Cloud, Laptop, Box } from 'lucide-react';
 import { Popover } from '../ui/Popover';
 import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export type SandboxMode = 'remote' | 'local' | 'container';
 
@@ -119,21 +120,20 @@ export function SandboxModeSwitch({
         hideTrigger ? (
           <span aria-hidden className='block h-0 w-0' />
         ) : (
-          <button
+          <Button
             type='button'
+            variant='outline'
+            size='sm'
             disabled={disabled}
             title={active.description}
             aria-label='Sandbox location'
             data-track-category='XyneAI'
             data-track-name='OPEN_SANDBOX_MODE_SELECTOR'
-            className={cn(
-              'flex h-7 items-center gap-1.5 rounded-lg border border-border px-2 text-sm transition-colors',
-              disabled ? 'cursor-not-allowed opacity-60' : 'hover:bg-accent cursor-pointer',
-            )}
+            className='h-7'
           >
             <Icon
               className={cn(
-                'h-3.5 w-3.5 shrink-0',
+                'size-3.5 h-3.5 w-3.5 shrink-0',
                 mode === 'container' && containerUnavailable ? 'text-amber-500' : 'text-primary',
               )}
               aria-hidden
@@ -143,8 +143,8 @@ export function SandboxModeSwitch({
               <span className='hidden sm:inline'>{active.label}</span>
               <span className='sm:hidden'>{active.shortLabel}</span>
             </span>
-            <ChevronDown className='h-3 w-3 shrink-0 text-muted-foreground' aria-hidden />
-          </button>
+            <ChevronDown className='shrink-0 text-muted-foreground size-3' aria-hidden />
+          </Button>
         )
       }
       className='w-72 p-0 bg-popover border border-border rounded-lg shadow-lg overflow-visible'

@@ -45,14 +45,16 @@ function UploadButton({
 
   return (
     <>
-      <button
+      <Button
+        variant='secondary'
+        size='sm'
         type='button'
         onClick={() => inputRef.current?.click()}
         disabled={busy}
         aria-label={label}
         data-track-category='Claw Agents'
         data-track-name={trackName}
-        className='flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-muted px-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-50'
+        className='flex shrink-0 items-center gap-1.5 h-6'
       >
         {busy ? (
           <Loader2 className='size-3.5 animate-spin' aria-hidden />
@@ -60,7 +62,7 @@ function UploadButton({
           <Upload className='size-3.5' aria-hidden />
         )}
         {label}
-      </button>
+      </Button>
       <input
         ref={inputRef}
         type='file'

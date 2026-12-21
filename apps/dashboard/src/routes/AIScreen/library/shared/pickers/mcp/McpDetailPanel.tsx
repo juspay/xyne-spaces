@@ -17,6 +17,7 @@ import { McpLogo } from './McpLogo';
 import { useMcpConnect } from './useMcpConnect';
 import { SectionHeading, Separator } from '../../primitives/Section';
 import { ToolRow } from '../../primitives/ToolRow';
+import { Button } from '@/components/ui/Button';
 
 const SERVER_AUTHOR_MAP: Record<string, string> = {
   github: 'GitHub',
@@ -82,21 +83,23 @@ const CopyEndpointButton = ({ value }: { value: string }): ReactElement => {
     }
   };
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={() => void copy()}
       aria-label='Copy endpoint'
       title='Copy endpoint'
       data-track-category='Claw Agents'
       data-track-name='Create agent v2: copy MCP endpoint'
-      className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+      className='flex shrink-0 items-center justify-center size-7'
     >
       {copied ? (
         <CopyCopied className='size-4' aria-hidden />
       ) : (
         <CopyDefault className='size-4' aria-hidden />
       )}
-    </button>
+    </Button>
   );
 };
 
@@ -169,8 +172,10 @@ export function McpDetailPanel({
             </div>
           </div>
           {needsConnection && !connected && (
-            <button
+            <Button
               type='button'
+              variant={orgCovered ? 'outline' : 'default'}
+              size='sm'
               onClick={() => {
                 connect.reset();
                 setAuthOpen(open => !open);
@@ -182,16 +187,10 @@ export function McpDetailPanel({
               }
               data-track-category='Claw Agents'
               data-track-name='Create agent v2: connect MCP from detail'
-              className={cn(
-                'flex h-7 shrink-0 items-center justify-center rounded-lg px-2 text-sm font-medium leading-[1.2] transition-colors',
-                orgCovered
-                  ? 'border border-border bg-card text-foreground hover:bg-muted'
-                  : 'border border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
-                authOpen && 'opacity-50',
-              )}
+              className={cn('h-7 shrink-0', authOpen && 'opacity-50')}
             >
               {authOpen ? 'Connecting' : orgCovered ? 'Use your own key' : 'Connect'}
-            </button>
+            </Button>
           )}
         </div>
 
@@ -216,25 +215,29 @@ export function McpDetailPanel({
                     <p className='text-xs leading-4 text-destructive'>{connect.error}</p>
                   )}
                   <div className='flex items-center justify-end gap-1.5'>
-                    <button
+                    <Button
+                      variant='secondary'
+                      size='sm'
                       type='button'
                       onClick={() => setAuthOpen(false)}
                       data-track-category='Claw Agents'
                       data-track-name='Create agent v2: cancel MCP oauth'
-                      className='flex h-7 items-center justify-center rounded-lg bg-card px-2 py-1.5 text-sm font-medium leading-5 text-foreground transition-colors hover:bg-muted'
+                      className='flex items-center justify-center h-7'
                     >
                       Cancel
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant='ghost'
+                      size='sm'
                       type='button'
                       disabled={connect.isPending}
                       onClick={() => connect.connect({})}
                       data-track-category='Claw Agents'
                       data-track-name='Create agent v2: start MCP oauth'
-                      className='flex h-7 items-center justify-center rounded-lg bg-foreground/6 px-2 py-1.5 text-sm font-medium leading-5 text-foreground transition-colors hover:bg-foreground/9 disabled:cursor-not-allowed disabled:opacity-50'
+                      className='flex items-center justify-center h-7'
                     >
                       {connect.isPending ? 'Redirecting…' : 'Continue'}
-                    </button>
+                    </Button>
                   </div>
                 </>
               ) : (
@@ -282,7 +285,9 @@ export function McpDetailPanel({
             info='Only the tools you select here can be called by this agent'
             {...(entry.selectable && {
               action: (
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={() =>
                     onSelectionChange(
@@ -291,10 +296,10 @@ export function McpDetailPanel({
                   }
                   data-track-category='Claw Agents'
                   data-track-name='Create agent v2: toggle all MCP tools'
-                  className='shrink-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground'
+                  className='text-xs shrink-0'
                 >
                   {allChosen ? 'Clear all' : `Select all (${chosen.length}/${entry.tools.length})`}
-                </button>
+                </Button>
               ),
             })}
           />

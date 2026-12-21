@@ -191,29 +191,33 @@ export const FlowScreenManager: React.FC<FlowScreenManagerProps> = ({
               <div className='flex items-center justify-between px-4 py-2.5 border-b border-border bg-muted'>
                 <div className='flex items-center gap-1'>
                   {hasMultiplePopups && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       onClick={goBack}
-                      className='rounded-md p-0.5 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors mr-1'
+                      className='mr-1 size-5'
                       aria-label='Back'
                       data-track-category='flow'
                       data-track-name='back-popup'
                     >
                       <ChevronLeft className='size-3.5' />
-                    </button>
+                    </Button>
                   )}
                   <span className='text-xs font-semibold text-foreground uppercase tracking-wide'>
                     {popupScreen?.title ?? 'Action'}
                   </span>
                 </div>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={closePopup}
-                  className='rounded-md p-0.5 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors'
+                  className='size-5'
                   aria-label='Close'
                   data-track-category='flow'
                   data-track-name='close-popup'
                 >
                   <X className='size-3.5' />
-                </button>
+                </Button>
               </div>
 
               {/* Content */}
@@ -242,6 +246,7 @@ export const FlowScreenManager: React.FC<FlowScreenManagerProps> = ({
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 import type { FlowComponent } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 function patchComponents(
   components: FlowComponent[],

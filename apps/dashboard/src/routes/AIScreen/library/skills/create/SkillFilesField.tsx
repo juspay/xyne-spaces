@@ -1,6 +1,7 @@
 import { useRef, type ReactElement } from 'react';
 import { FolderDefault, MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
 import type { PendingSkillFile } from '@/services/claw/clawSkillFileUtils';
+import { Button } from '@/components/ui/Button';
 
 const CAPTION = 'Scripts, templates and data that ship alongside the instructions.';
 
@@ -56,28 +57,32 @@ export function SkillFilesField({
             className='hidden'
             onChange={e => onPick(e.target.files, fileRef.current)}
           />
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => dirRef.current?.click()}
             aria-label='Upload folder'
             title='Upload folder'
             data-track-category='Claw Agents'
             data-track-name='Create skill v2: upload folder'
-            className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='flex shrink-0 items-center justify-center size-7'
           >
             <FolderDefault className='size-4' aria-hidden />
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => fileRef.current?.click()}
             aria-label='Upload files'
             title='Upload files'
             data-track-category='Claw Agents'
             data-track-name='Create skill v2: upload files'
-            className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='flex shrink-0 items-center justify-center size-7'
           >
             <PlusDefault className='size-4' aria-hidden />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -96,17 +101,19 @@ export function SkillFilesField({
               <span className='shrink-0 text-xs font-normal leading-4 tracking-[-0.24px] text-muted-foreground'>
                 {formatSize(file.sizeBytes)}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => onRemove(file.relativePath)}
                 aria-label={`Remove ${file.relativePath}`}
                 title={`Remove ${file.relativePath}`}
                 data-track-category='Claw Agents'
                 data-track-name='Create skill v2: remove file'
-                className='flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground'
+                className='flex shrink-0 items-center justify-center size-5'
               >
                 <MultipleCrossCancelDefault className='size-3' aria-hidden />
-              </button>
+              </Button>
             </div>
           ))}
         </div>

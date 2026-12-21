@@ -3,6 +3,7 @@ import { Pencil, Eraser, X } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { useDrawStore, sendDrawEvent } from '../../../hooks/useDrawStore';
 import { DRAW_COLORS } from '../../../stores/drawStore';
+import { Button } from '@/components/ui/Button';
 
 /** A horizontal rule divider sized for a vertical toolbar */
 function Divider(): React.ReactElement {
@@ -136,16 +137,18 @@ export function DrawingToolbar(): React.ReactElement {
       <Divider />
 
       {/* ── Exit ── */}
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         onClick={() => sendDrawEvent({ type: 'disableDrawMode' })}
-        className='w-8 h-8 rounded-xl flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 transition-colors'
+        className='flex items-center justify-center text-white/40 hover:bg-white/10 hover:text-white dark:hover:bg-white/10'
         title='Exit drawing mode'
         aria-label='Exit drawing mode'
         data-track-category='CALLS'
         data-track-name='Draw_Exit'
       >
-        <X className='w-4 h-4' aria-hidden />
-      </button>
+        <X className='size-4 w-4 h-4' aria-hidden />
+      </Button>
     </div>
   );
 }

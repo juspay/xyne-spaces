@@ -237,7 +237,6 @@ export function OrganizationServiceTokensSection({
                       onClick={() => setRevokeTarget(token)}
                       data-track-category='Claw Organization'
                       data-track-name='Organization: open revoke service token'
-                      className='text-muted-foreground hover:text-destructive'
                     >
                       <Trash2 className='size-4' aria-hidden />
                     </Button>
@@ -352,7 +351,9 @@ export function OrganizationServiceTokensSection({
                       ? `${boundMember.name} (${boundMember.email})`
                       : boundMember.email}
                   </span>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     disabled={mintToken.isPending}
                     onClick={() => {
@@ -360,12 +361,12 @@ export function OrganizationServiceTokensSection({
                       setBoundMember(null);
                       setMemberQuery('');
                     }}
-                    className='shrink-0 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50'
+                    className='text-xs shrink-0'
                     data-track-category='Claw Organization'
                     data-track-name='Organization: change service token member'
                   >
                     Change
-                  </button>
+                  </Button>
                 </div>
               ) : (
                 <>
@@ -424,16 +425,17 @@ export function OrganizationServiceTokensSection({
                       className='flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs font-normal text-foreground'
                     >
                       {slug}
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         onClick={() => toggleAgent(slug, false)}
                         aria-label={`Remove ${slug}`}
-                        className='text-muted-foreground transition-colors hover:text-destructive'
                         data-track-category='Claw Organization'
                         data-track-name='Organization: remove service token agent'
                       >
                         <X className='size-3' aria-hidden />
-                      </button>
+                      </Button>
                     </span>
                   ))}
                 </div>

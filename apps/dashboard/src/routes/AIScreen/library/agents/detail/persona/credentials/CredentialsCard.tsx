@@ -13,6 +13,7 @@ import { AgentKeysDialog } from './AgentKeysDialog';
 import { agentCredentialScope } from './credentialScope';
 import { useAgentCredentials } from './useAgentCredentials';
 import { useCredentialHealth } from './useCredentialHealth';
+import { Button } from '@/components/ui/Button';
 
 interface CredentialsCardProps {
   slug: string;
@@ -59,12 +60,13 @@ export function CredentialsCard({ slug, canRead, canManage }: CredentialsCardPro
           last
         >
           {canRead ? (
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={() => setKeysOpen(true)}
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: open agent keys'
-              className='flex h-9 shrink-0 items-center gap-2 rounded-[10px] border border-border bg-card px-3 text-sm font-normal leading-5 text-foreground transition-colors hover:bg-muted'
+              className='flex shrink-0 items-center gap-2'
             >
               {broken > 0
                 ? `${broken} need${broken === 1 ? 's' : ''} attention`
@@ -72,7 +74,7 @@ export function CredentialsCard({ slug, canRead, canManage }: CredentialsCardPro
                   ? `${configured} configured`
                   : 'Configure'}
               <ChevronBigDown className='size-4 shrink-0 text-muted-foreground' aria-hidden />
-            </button>
+            </Button>
           ) : (
             <DetailValue>—</DetailValue>
           )}

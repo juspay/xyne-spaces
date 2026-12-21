@@ -26,6 +26,7 @@ import { McpChip } from './McpChip';
 import { McpIdentity } from './McpIdentity';
 import { McpDetailPanel } from './McpDetailPanel';
 import type { SuggestedMcp } from './useMcpSuggestions';
+import { Button } from '@/components/ui/Button';
 
 const POPULAR_LIMIT = 4;
 
@@ -109,21 +110,23 @@ const McpCard = ({
     </button>
 
     {entry.selectable && (
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onToggle}
         aria-label={`${state.enabled ? 'Remove' : 'Add'} ${entry.label}`}
         title={state.enabled ? `Remove ${entry.label}` : `Add all ${entry.label} tools`}
         data-track-category='Claw Agents'
         data-track-name='Create agent v2: quick toggle MCP'
-        className='absolute right-4 top-4 flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100'
+        className='absolute right-4 top-4 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 size-7'
       >
         {state.enabled ? (
           <MultipleCrossCancelDefault className='size-4' aria-hidden />
         ) : (
           <PlusDefault className='size-4' aria-hidden />
         )}
-      </button>
+      </Button>
     )}
   </div>
 );

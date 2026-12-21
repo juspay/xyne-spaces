@@ -28,6 +28,7 @@ import { RotateLeft } from '@xyne/icons';
 import { AppIcon } from '../../AppIcon/AppIcon';
 import type { ReactArtifactRef } from './ReactArtifact.types';
 import { useAppCreationModeSignal } from './appCreationModeContext';
+import { Button } from '@/components/ui/Button';
 
 export const ArtifactPaneReference = ({
   artifact,
@@ -82,14 +83,16 @@ export const ArtifactPaneReference = ({
       </button>
 
       {canRestore && (
-        <button
+        <Button
+          size='sm'
+          variant='ghost'
           type='button'
           onClick={() => restoreVersion(artifact.versionId as string)}
           disabled={restoring}
           // Always rendered, never hidden behind hover: surfacing restore in the
           // transcript is the whole point — it was already buried in the pane's
           // version menu. Quiet until pointed at, not absent.
-          className='flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-50'
+          className='text-[13px] flex shrink-0 items-center gap-1.5'
           title={
             version !== undefined
               ? `Make version ${version} current — the agent's next update builds on it`
@@ -98,9 +101,9 @@ export const ArtifactPaneReference = ({
           data-track-category='AskAI'
           data-track-name='ArtifactPaneReferenceRestore'
         >
-          <RotateLeft size={14} aria-hidden='true' />
+          <RotateLeft className='size-3.5' size={14} aria-hidden='true' />
           Restore
-        </button>
+        </Button>
       )}
     </div>
   );

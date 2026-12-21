@@ -780,22 +780,19 @@ function AutomationRow({
               sideOffset={4}
               className='w-[180px] rounded-md p-1'
               trigger={
-                <button
+                <Button
                   type='button'
+                  variant='ghost'
+                  size='iconSm'
                   aria-label={`Actions for ${automation.name}`}
                   aria-haspopup='menu'
                   aria-expanded={menuOpen}
                   title='More actions'
                   data-track-category='automations-list'
                   data-track-name='row-menu-open'
-                  className={cn(
-                    'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-                    'hover:text-foreground hover:bg-accent/40',
-                    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-                  )}
                 >
                   <ThreeDotsMenuHorizontal className='size-4' aria-hidden='true' />
-                </button>
+                </Button>
               }
             >
               {/* Editable from any status except one that's actively under

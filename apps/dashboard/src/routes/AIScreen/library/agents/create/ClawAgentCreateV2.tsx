@@ -375,7 +375,7 @@ const ClawAgentCreateV2 = ({
                 disabled={busy}
                 loading={createMutation.isPending}
                 title={busy ? 'Xyne AI is still updating the form' : undefined}
-                className='shrink-0 rounded-xl'
+                className='shrink-0 rounded-xl disabled:pointer-events-auto disabled:cursor-not-allowed'
                 data-track-category='Claw Agents'
                 data-track-name='Create agent v2: create'
               >
@@ -388,16 +388,18 @@ const ClawAgentCreateV2 = ({
       <div className='min-h-0 flex-1 overflow-y-auto no-scrollbar'>
         <div className='mx-auto flex w-full max-w-[720px] flex-col px-6 pb-16'>
           {showBack && (
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={() => void navigate(leavePath)}
               data-track-category='Claw Agents'
               data-track-name='Create agent v2: back'
-              className='-ml-1.5 mt-6 flex w-fit items-center gap-1 rounded-lg px-1.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              className='-ml-1.5 mt-6 flex w-fit items-center gap-1'
             >
               <ChevronLeft className='size-4' aria-hidden />
               Back
-            </button>
+            </Button>
           )}
 
           <div className='flex w-full items-start gap-5 pt-10'>
@@ -604,15 +606,17 @@ const ClawAgentCreateV2 = ({
 
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  size='sm'
+                  variant='ghost'
                   type='button'
                   data-track-category='Claw Agents'
                   data-track-name='Create agent v2: add property'
-                  className='-ml-2 mt-1 flex w-fit items-center gap-2 rounded-lg px-2 py-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted'
+                  className='-ml-2 mt-1 flex w-fit items-center gap-2'
                 >
                   <PlusDefault className='size-4' aria-hidden />
                   {addMoreLabel}
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align='start'

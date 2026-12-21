@@ -4,6 +4,7 @@ import { Skeleton } from '@xyne/ui/components/skeleton';
 import { cn } from '@/utils/classNames';
 import { McpLogo } from '../pickers/mcp/McpLogo';
 import { DetailCard, DetailEmpty } from './DetailPrimitives';
+import { Button } from '@/components/ui/Button';
 
 const VISIBLE = 5;
 
@@ -84,17 +85,19 @@ export function DetailListRow({
         {item.actions}
 
         {canEdit && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onRemove}
             aria-label={removeLabel}
             title={removeLabel}
             data-track-category='Claw Agents'
             data-track-name='Agent detail v2: remove list item'
-            className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='flex shrink-0 items-center justify-center size-7'
           >
             <MultipleCrossCancelDefault className='size-4' aria-hidden />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -181,16 +184,18 @@ export function DetailListCard({
       )}
 
       {hidden > 0 && (
-        <button
+        <Button
+          size='inline'
+          variant='secondary'
           type='button'
           onClick={() => setExpanded(open => !open)}
           aria-expanded={expanded}
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: expand list'
-          className='flex w-full items-center border-t border-border bg-muted/40 px-4 py-3 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground'
+          className='px-4 py-3 justify-start flex w-full items-center'
         >
           {expanded ? 'Show less' : `View ${hidden} other${hidden === 1 ? '' : 's'}`}
-        </button>
+        </Button>
       )}
     </DetailCard>
   );

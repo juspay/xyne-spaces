@@ -9,6 +9,7 @@ import { Check, Copy, Trash2 } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { useClipboard } from '../../hooks/useClipboard';
 import { CANVAS_CODE_LANGUAGES } from './CanvasCodeBlockSpec';
+import { Button } from '@/components/ui/Button';
 
 interface CanvasCodeCopyButtonProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -188,33 +189,41 @@ export const CanvasCodeCopyButton = ({
           ))}
         </select>
       )}
-      <button
+      <Button
+        variant='ghost'
+        size='sm'
         type='button'
         onMouseDown={event => event.preventDefault()}
         onClick={handleCopy}
         title={copied ? 'Copied' : 'Copy'}
         aria-label={copied ? 'Copied' : 'Copy'}
-        className='flex h-[26px] w-[26px] items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='flex w-7 items-center justify-center h-7'
         data-track-category='CANVAS'
         data-track-name='Copy_Code_Block'
       >
-        {copied ? <Check size={13} /> : <Copy size={13} />}
-      </button>
+        {copied ? (
+          <Check className='size-[13px]' size={13} />
+        ) : (
+          <Copy className='size-[13px]' size={13} />
+        )}
+      </Button>
       {/* removeBlocks writes to the document whatever the editor's editable
           state, which only stops input handlers. */}
       {editor.isEditable && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onMouseDown={event => event.preventDefault()}
           onClick={handleDelete}
           title='Delete'
           aria-label='Delete'
-          className='flex h-[26px] w-[26px] items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+          className='flex w-7 items-center justify-center size-7'
           data-track-category='CANVAS'
           data-track-name='Delete_Code_Block'
         >
-          <Trash2 size={13} />
-        </button>
+          <Trash2 className='size-[13px]' size={13} />
+        </Button>
       )}
     </div>
   );

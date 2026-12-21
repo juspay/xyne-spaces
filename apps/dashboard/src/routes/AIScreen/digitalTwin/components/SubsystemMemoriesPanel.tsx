@@ -2,6 +2,7 @@ import { ReactElement } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { useClawDigitalTwinMemories } from '@/hooks/useClawDigitalTwin';
 import { MemoryCard } from './MemoryCard';
+import { Button } from '@/components/ui/Button';
 
 export const SubsystemMemoriesPanel = ({
   subsystem,
@@ -25,16 +26,18 @@ export const SubsystemMemoriesPanel = ({
             · {memories.length} {memories.length === 1 ? 'memory' : 'memories'}
           </span>
         )}
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onClose}
           data-track-category='Claw Agents'
           data-track-name='Digital Twin close subsystem panel'
           aria-label='Close subsystem panel'
-          className='ml-auto rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='ml-auto size-5'
         >
           <X className='size-3.5' />
-        </button>
+        </Button>
       </div>
       <div className='flex flex-1 flex-col gap-1.5 overflow-y-auto p-3'>
         {isLoading && (

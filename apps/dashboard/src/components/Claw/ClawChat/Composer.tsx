@@ -4,6 +4,7 @@ import { ArrowUp, Square } from 'lucide-react';
 
 import { cn } from '../../../utils/classNames';
 import { MAX_TEXTAREA_HEIGHT_PX } from './clawChat.constants';
+import { Button } from '@/components/ui/Button';
 
 interface ComposerProps {
   isStreaming: boolean;
@@ -71,34 +72,33 @@ export function Composer({ isStreaming, onSend, onStop }: ComposerProps): ReactE
           )}
         />
         {isStreaming ? (
-          <button
+          <Button
+            variant='secondary'
+            size='iconSm'
             type='button'
             onClick={onStop}
             aria-label='Stop generating'
             data-track-category='CLAW_CHAT'
             data-track-name='STOP_GENERATION'
-            className='flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-accent transition-colors'
+            className='flex shrink-0 items-center justify-center rounded-full size-7'
           >
             <Square className='size-3 fill-current' />
-          </button>
+          </Button>
         ) : (
-          <button
+          <Button
             type='button'
+            variant={canSend ? 'default' : 'secondary'}
+            size='iconSm'
             onClick={handleSubmit}
             disabled={!canSend}
             aria-label='Send message'
             data-ph-capture-attribute-track-id='claw_send_message'
             data-track-category='CLAW_CHAT'
             data-track-name='SEND_MESSAGE'
-            className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-full transition-colors',
-              canSend
-                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : 'bg-muted text-muted-foreground cursor-not-allowed',
-            )}
+            className='size-7 shrink-0 rounded-full'
           >
             <ArrowUp className='size-4' />
-          </button>
+          </Button>
         )}
       </div>
     </div>

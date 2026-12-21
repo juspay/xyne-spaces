@@ -89,11 +89,13 @@ function ItemChip({
       sideOffset={6}
       className='w-80 rounded-2xl p-0'
       trigger={
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           data-track-category='Claw Agents'
           data-track-name={`${trackName} (open item)`}
-          className='flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-border bg-card pl-1.5 pr-2.5 text-sm leading-5 transition-colors hover:bg-muted/60 data-[state=open]:bg-muted'
+          className='justify-start flex max-w-full items-center gap-1.5'
         >
           {item.iconType ? (
             <McpLogo type={item.iconType} name={item.name} size='xs' />
@@ -107,7 +109,7 @@ function ItemChip({
           )}
           <span className='truncate font-medium text-foreground'>{item.name}</span>
           {item.meta && <span className='shrink-0 text-xs text-muted-foreground'>{item.meta}</span>}
-        </button>
+        </Button>
       }
     >
       <div className='flex flex-col'>
@@ -227,27 +229,31 @@ export function CapabilitySection({
         />
       ))}
       {items.length === 0 ? (
-        <button
+        <Button
+          size='sm'
+          variant='ghost'
           type='button'
           onClick={onAdd}
           data-track-category='Claw Agents'
           data-track-name={`${trackName} (empty)`}
-          className='-ml-2 rounded-lg px-2 py-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='-ml-2 text-muted-foreground hover:text-foreground'
         >
           {emptyLabel}
-        </button>
+        </Button>
       ) : (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onAdd}
           aria-label={addLabel}
           title={addLabel}
           data-track-category='Claw Agents'
           data-track-name={trackName}
-          className='flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='flex items-center justify-center'
         >
           <PlusDefault className='size-4' aria-hidden />
-        </button>
+        </Button>
       )}
       {headerAction}
       {children}

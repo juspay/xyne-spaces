@@ -104,16 +104,18 @@ const SubagentTemplates = ({ libraryPath }: { libraryPath: string }): ReactEleme
         ))}
       </div>
       {templates.length > TEMPLATE_PREVIEW && !showAll && (
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={() => setShowAll(true)}
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: see all templates'
-          className='flex h-7 items-center gap-1 self-start rounded-md px-2 text-sm leading-5 text-muted-foreground hover:bg-muted'
+          className='flex items-center gap-1 self-start h-7'
         >
           See all ({templates.length})
           <ChevronDown className='size-3.5' aria-hidden />
-        </button>
+        </Button>
       )}
       {picked && (
         <div className='flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-3'>
@@ -354,6 +356,7 @@ const ClawSubagentCreateV2 = ({ subagent }: ClawSubagentCreateV2Props = {}): Rea
             Cancel
           </Button>
           <Button
+            variant='secondary'
             onClick={() =>
               isEdit ? void saveMutation.save(state, catalog ?? null) : void handleCreate()
             }

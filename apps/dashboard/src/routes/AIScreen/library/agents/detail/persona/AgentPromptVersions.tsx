@@ -14,6 +14,7 @@ import {
   DetailSection,
 } from '../../../shared/primitives/DetailPrimitives';
 import { Pill } from '../../../shared/primitives/Pill';
+import { Button } from '@/components/ui/Button';
 
 const PROMPT_PREVIEW_HEIGHT = 220;
 const DIFF_HEIGHT = 280;
@@ -224,15 +225,17 @@ export function AgentPromptVersions({
                 <span className='text-sm leading-5 text-muted-foreground'>
                   Couldn&apos;t load the version history.
                 </span>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={() => void refetch()}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: retry version history'
-                  className='shrink-0 text-sm font-medium text-foreground underline underline-offset-2'
+                  className='shrink-0'
                 >
                   Retry
-                </button>
+                </Button>
               </DetailCard>
             ) : versions.length === 0 ? (
               <DetailCard>
@@ -256,29 +259,33 @@ export function AgentPromptVersions({
                         <span className='shrink-0 text-xs leading-4 text-muted-foreground'>
                           {formatStamp(entry.createdAt)}
                         </span>
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='sm'
                           type='button'
                           onClick={() => setExpandedId(isExpanded ? null : entry.id)}
                           data-track-category='Claw Agents'
                           data-track-name='Agent detail v2: view prompt version'
-                          className='flex h-7 shrink-0 items-center rounded-lg px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                          className='flex shrink-0 items-center h-7'
                         >
                           {isExpanded ? 'Hide' : 'View'}
-                        </button>
+                        </Button>
                         {canRestore && !isActive && (
-                          <button
+                          <Button
+                            variant='outline'
+                            size='sm'
                             type='button'
                             onClick={() => void restore(entry.version)}
                             disabled={activate.isPending}
                             data-track-category='Claw Agents'
                             data-track-name='Agent detail v2: restore prompt version'
-                            className='flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50'
+                            className='flex shrink-0 items-center gap-1.5 h-7'
                           >
                             {restoring === entry.version && (
                               <Loader2 className='size-3.5 animate-spin' aria-hidden />
                             )}
                             Restore
-                          </button>
+                          </Button>
                         )}
                       </div>
 

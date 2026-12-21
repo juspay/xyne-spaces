@@ -1,6 +1,7 @@
 import { CalendarDays, X } from 'lucide-react';
 import { Calendar } from '../../../ui/Calendar';
 import { Popover } from '../../../ui/Popover';
+import { Button } from '@/components/ui/Button';
 
 // Holidays recur yearly and are stored without a year. A leap year keeps 29 Feb labelled correctly.
 const LEAP_YEAR = 2024;
@@ -42,15 +43,17 @@ export function HolidaysField({
         collisionPadding={8}
         className='max-h-(--radix-popover-content-available-height) w-[min(640px,calc(100vw-2rem))] overflow-y-auto p-2'
         trigger={
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             data-track-category='automation-builder'
             data-track-name='business-hours-holidays-open'
-            className='flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-muted-foreground hover:text-foreground'
+            className='text-xs flex items-center gap-1.5 h-7'
           >
             <CalendarDays className='size-3.5' />
             {keys.length === 0 ? 'Add holidays' : `Holidays · ${keys.length}`}
-          </button>
+          </Button>
         }
       >
         <p className='px-2 pb-1 text-xs text-muted-foreground'>
@@ -79,18 +82,20 @@ export function HolidaysField({
         />
       </Popover>
       {keys.map(key => (
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           key={key}
           type='button'
           aria-label={`Remove the ${holidayLabel(key)} holiday`}
           data-track-category='automation-builder'
           data-track-name='business-hours-holiday-remove'
           onClick={() => onChange(keys.filter(k => k !== key))}
-          className='flex h-7 items-center gap-1 rounded-md border border-border bg-muted px-2 text-xs text-foreground hover:bg-accent/40'
+          className='text-xs flex items-center gap-1 h-7'
         >
           {holidayLabel(key)}
           <X className='size-3 text-muted-foreground' />
-        </button>
+        </Button>
       ))}
     </div>
   );

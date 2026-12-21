@@ -11,6 +11,7 @@ import { useClawConversation } from '../ClawConversationContext';
 import { MessageList } from './MessageList';
 import { Composer } from './Composer';
 import { ClawSettings } from './ClawSettings';
+import { Button } from '@/components/ui/Button';
 
 export interface ClawChatProps {
   onRequestClose?: () => void;
@@ -77,18 +78,22 @@ function ClawChat({ onRequestClose }: ClawChatProps = {}): ReactElement {
             compact
           />
           <div className='flex shrink-0 items-center gap-1'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={newChat}
               aria-label='New chat'
               title='New chat'
               data-track-category='CLAW_CHAT'
               data-track-name='NEW_CHAT'
-              className='flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='flex shrink-0 items-center justify-center rounded-full size-7'
             >
               <SquarePen className='size-4' />
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => {
                 setShowSettings(false);
@@ -98,11 +103,13 @@ function ClawChat({ onRequestClose }: ClawChatProps = {}): ReactElement {
               title='Conversation history'
               data-track-category='CLAW_CHAT'
               data-track-name='TOGGLE_HISTORY'
-              className='flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='flex shrink-0 items-center justify-center rounded-full size-7'
             >
               <History className='size-4' />
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => {
                 setShowHistory(false);
@@ -112,10 +119,10 @@ function ClawChat({ onRequestClose }: ClawChatProps = {}): ReactElement {
               title='Settings'
               data-track-category='CLAW_CHAT'
               data-track-name='TOGGLE_SETTINGS'
-              className='flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='flex shrink-0 items-center justify-center rounded-full size-7'
             >
               <Settings className='size-4' />
-            </button>
+            </Button>
           </div>
         </div>
       </motion.div>

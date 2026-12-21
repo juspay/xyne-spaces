@@ -23,15 +23,16 @@ import {
   LibraryTabShell,
   type LibraryEmptyState,
 } from '../shared/components/LibraryTabShell';
+import { Button } from '@/components/ui/Button';
 
 /** The toolbar filter's "show archived" option; `null` (its "all") is the live list. */
 const ARCHIVED_VIEW = 'archived';
 
 /** Shared look for the small icon actions in a card's top-right corner. */
 const cardActionClass = cn(
-  'rounded-md p-1.5 transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40',
+  'size-7',
   // Dimmed until the card is hovered, never hidden, so it stays reachable on touch.
-  'text-muted-foreground/40 hover:text-foreground focus-visible:text-foreground group-hover/card:text-muted-foreground',
+  'text-muted-foreground/40 focus-visible:text-foreground group-hover/card:text-muted-foreground',
 );
 
 /**
@@ -323,8 +324,10 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                   meta={metaFor(app)}
                 />
                 <div className='absolute right-2 top-2 z-1 flex items-center'>
-                  <button
+                  <Button
                     type='button'
+                    variant='ghost'
+                    size='iconSm'
                     onClick={() => unarchive.mutate({ app })}
                     disabled={pendingIds.has(app.id)}
                     aria-label={`Unarchive ${app.title}`}
@@ -333,14 +336,15 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                     data-track-category='AskAI'
                     data-track-name='ArtifactAppUnarchive'
                   >
-                    <ArchiveRestore className='h-3.5 w-3.5' aria-hidden='true' />
-                  </button>
+                    <ArchiveRestore className='size-3.5' aria-hidden='true' />
+                  </Button>
                 </div>
               </div>
             ) : (
               <div
                 key={app.id}
                 className={cn(
+                  'size-[26px]',
                   'group/card relative',
                   // Room for the corner actions: three on my own apps, two otherwise.
                   section.key === 'mine' ? '[&>a]:pr-28' : '[&>a]:pr-20',
@@ -372,8 +376,10 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                   {/* Only the owner can archive, and "Created by me" is exactly
                     the owner's apps. */}
                   {section.key === 'mine' && (
-                    <button
+                    <Button
                       type='button'
+                      variant='ghost'
+                      size='iconSm'
                       onClick={e => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -387,11 +393,13 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                       data-track-name='ArtifactAppArchive'
                       data-track-metadata={JSON.stringify({ visibility: app.visibility })}
                     >
-                      <Archive className='h-3.5 w-3.5' aria-hidden='true' />
-                    </button>
+                      <Archive className='size-3.5' aria-hidden='true' />
+                    </Button>
                   )}
-                  <button
+                  <Button
                     type='button'
+                    variant='ghost'
+                    size='iconSm'
                     onClick={e => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -399,17 +407,13 @@ const AppsV2 = ({ query }: { query: string }): ReactElement => {
                     }}
                     aria-label={`Share ${app.title}`}
                     title='Copy a link to share this app'
-                    className={cn(
-                      'rounded-md p-1.5 transition-all hover:bg-accent',
-                      // Same dimmed-until-hovered treatment as an unpinned pin.
-                      'text-muted-foreground/40 hover:text-foreground focus-visible:text-foreground group-hover/card:text-muted-foreground',
-                    )}
+                    className={cardActionClass}
                     data-track-category='AskAI'
                     data-track-name='ArtifactAppShare'
                     data-track-metadata={JSON.stringify({ visibility: app.visibility })}
                   >
-                    <Share2 className='h-3.5 w-3.5' aria-hidden='true' />
-                  </button>
+                    <Share2 className='size-3.5' aria-hidden='true' />
+                  </Button>
                   <button
                     type='button'
                     onClick={e => {

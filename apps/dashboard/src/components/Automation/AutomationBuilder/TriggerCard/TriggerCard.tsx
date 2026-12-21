@@ -21,6 +21,7 @@ import {
 } from './TicketUpdatedFormFieldsSection';
 import type { TriggerCardProps } from './TriggerCard.types';
 import type { TriggerCatalogItem, JsonSchema } from '../../Automation.types';
+import { Button } from '@/components/ui/Button';
 
 function omitProperties(schema: JsonSchema, keys: string[]): JsonSchema {
   if (schema.properties) {
@@ -245,20 +246,18 @@ export function TriggerCard({
         sideOffset={4}
         className='w-[340px] max-h-[440px] overflow-hidden rounded-md p-0 flex flex-col'
         trigger={
-          <button
+          <Button
             type='button'
+            variant='outline'
+            size='sm'
             aria-label='Change trigger'
             aria-haspopup='listbox'
             aria-expanded={pickerOpen}
-            className={cn(
-              'flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs',
-              'text-muted-foreground hover:text-foreground hover:bg-accent/40',
-              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-            )}
+            className='text-xs h-6'
           >
             Change
             <ChevronDown className='size-3' aria-hidden='true' />
-          </button>
+          </Button>
         }
       >
         <TriggerPickerContent
@@ -297,21 +296,18 @@ function TriggerEmptyStateBody({
         sideOffset={4}
         className='w-[340px] max-h-[440px] overflow-hidden rounded-md p-0 flex flex-col'
         trigger={
-          <button
+          <Button
+            variant='secondary'
             type='button'
+            size='sm'
             aria-label='Choose a trigger'
             aria-haspopup='listbox'
             aria-expanded={open}
-            className={cn(
-              'inline-flex items-center gap-2 rounded-md bg-amber-500/10 px-3 py-1.5',
-              'text-sm font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 transition-colors',
-              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-500/40',
-            )}
           >
             <Search className='size-4' aria-hidden='true' />
             Choose a trigger
             <ChevronDown className='size-3.5' aria-hidden='true' />
-          </button>
+          </Button>
         }
       >
         <TriggerPickerContent

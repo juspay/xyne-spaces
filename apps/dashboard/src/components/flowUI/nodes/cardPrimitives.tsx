@@ -1,6 +1,7 @@
 import React from 'react';
 import { MaximizeFourArrow } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Shell + chrome for the agent artifact, and for artifact cards added after it.
@@ -48,16 +49,18 @@ export const CardHeader: React.FC<{
     {/* Omitted when the card is rendered inside its own preview panel — that
         would stack a second full-screen preview on top of the first. */}
     {onExpand && (
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onExpand}
         aria-label={expandAriaLabel}
-        className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='shrink-0 size-5'
         data-track-category={trackCategory}
         data-track-name='EXPAND_ARTIFACT'
       >
         <MaximizeFourArrow size={16} className='shrink-0' />
-      </button>
+      </Button>
     )}
   </div>
 );

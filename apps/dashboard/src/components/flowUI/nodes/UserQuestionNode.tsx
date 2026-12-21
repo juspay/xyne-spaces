@@ -7,6 +7,7 @@ import { useUser } from '../../../hooks/useUsers';
 import { cn } from '../../../utils/classNames';
 
 import type { FlowAction, FlowComponent, UserQuestionItem, UserQuestionOption } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 interface UserQuestionNodeProps {
   node: FlowComponent;
@@ -341,40 +342,46 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
       </div>
 
       <footer className='flex items-center justify-between px-3 py-2'>
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           data-track-category='USER_QUESTION_ARTIFACT'
           data-track-name='SKIP_QUESTION'
           onClick={skip}
           disabled={disabled}
-          className='flex h-7 items-center rounded-[10px] px-1.5 text-sm font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/6 disabled:cursor-not-allowed disabled:opacity-60'
+          className='font-semibold flex items-center h-7'
         >
           <span className='px-1'>Skip</span>
-        </button>
+        </Button>
         <div className='flex items-center gap-2'>
           {activeIndex > 0 && (
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               data-track-category='USER_QUESTION_ARTIFACT'
               data-track-name='PREVIOUS_QUESTION'
               onClick={() => setActiveIndex(activeIndex - 1)}
               disabled={disabled}
-              className='flex h-7 items-center rounded-[10px] px-1.5 text-sm font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/6 disabled:cursor-not-allowed disabled:opacity-60'
+              className='font-semibold flex items-center h-7'
             >
               <span className='px-1'>Back</span>
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             data-track-category='USER_QUESTION_ARTIFACT'
             data-track-name={isLast ? 'SUBMIT_ANSWERS' : 'NEXT_QUESTION'}
             onClick={advance}
             disabled={disabled}
-            className='flex h-7 items-center rounded-lg border border-foreground/10 bg-background px-1.5 text-sm font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60'
+            className='font-semibold flex items-center h-7'
             data-ph-capture-attribute-track-id='user_question_submit'
           >
             <span className='px-1'>{isLast ? 'Submit' : 'Next'}</span>
-          </button>
+          </Button>
         </div>
       </footer>
     </section>

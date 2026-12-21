@@ -8,6 +8,7 @@ import type {
 } from '@/services/claw/clawMetricsTypes';
 import { cn } from '@/utils/classNames';
 import { formatMs, formatPct } from './formatters';
+import { Button } from '@/components/ui/Button';
 
 const th = 'py-2 pr-3 text-xs font-medium uppercase tracking-wide text-muted-foreground';
 const td = 'py-2.5 pr-3 text-sm text-foreground';
@@ -112,18 +113,20 @@ export const ProviderLatencyTable = ({
     }
   };
   const Header = ({ label, value }: { label: string; value: ProviderSort }): ReactElement => (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={() => changeSort(value)}
       data-track-category='Claw Agents'
       data-track-name='Sort provider metrics'
-      className='inline-flex items-center gap-1 hover:text-foreground'
+      className='inline-flex items-center gap-1'
     >
       {label}{' '}
       <span className='text-[10px]'>
         {sort === value ? (direction === 'asc' ? '↑' : '↓') : '↕'}
       </span>
-    </button>
+    </Button>
   );
 
   return (

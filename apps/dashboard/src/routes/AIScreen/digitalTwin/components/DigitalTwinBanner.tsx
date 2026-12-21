@@ -66,16 +66,17 @@ export const DigitalTwinBanner = ({
               </p>
             </div>
           </div>
-          <button
+          <Button
+            variant='default'
             type='button'
             onClick={onEnable}
             data-track-category='Claw Agents'
             data-track-name='Digital Twin enable'
-            className='mt-3.5 flex w-full items-center justify-center gap-2 rounded-lg bg-status-success px-3.5 py-2 text-sm font-semibold text-white transition'
+            className='font-semibold mt-3.5 flex w-full items-center justify-center gap-2'
           >
             <Brain className='size-4' />
             Enable Digital Twin
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -117,15 +118,17 @@ export const DigitalTwinBanner = ({
               <span className='text-xs font-semibold text-foreground'>Backfill stalled</span>
               <span className='text-xs text-muted-foreground'>No progress in 30 s</span>
             </div>
-            <button
+            <Button
+              className='px-2.5 py-1 font-semibold text-xs'
+              variant='outline'
+              size='inline'
               type='button'
               onClick={onDisable}
               data-track-category='Claw Agents'
               data-track-name='Digital Twin disable and retry backfill'
-              className='rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-semibold text-foreground transition hover:bg-muted'
             >
               Disable &amp; retry
-            </button>
+            </Button>
           </div>
         )}
 

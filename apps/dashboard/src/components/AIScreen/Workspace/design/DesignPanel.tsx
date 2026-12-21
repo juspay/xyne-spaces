@@ -63,6 +63,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../../ui/dropdown-menu';
+import { Button } from '@/components/ui/Button';
 
 const DEVICE_PRESETS = [
   { id: 'desktop', label: 'Desktop', width: null },
@@ -431,21 +432,25 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
         </div>
         {entries.length > 1 && (
           <div className='flex items-center gap-0.5 rounded border border-border px-1'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Previous version'
               data-track-category='AskAI'
               data-track-name='design-version-prev'
               disabled={activeIndex <= 0}
               onClick={() => setPinnedIndex(Math.max(0, activeIndex - 1))}
-              className='grid h-6 w-6 place-items-center rounded text-muted-foreground hover:text-foreground disabled:opacity-40'
+              className='grid place-items-center size-6'
             >
-              <ChevronLeft className='h-3.5 w-3.5' />
-            </button>
+              <ChevronLeft className='size-3.5' />
+            </Button>
             <span className='min-w-[52px] text-center text-[11px] text-muted-foreground'>
               {active?.label ?? '—'} / {entries.length}
             </span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Next version'
               data-track-category='AskAI'
@@ -454,10 +459,10 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
               onClick={() =>
                 setPinnedIndex(activeIndex + 1 >= entries.length - 1 ? null : activeIndex + 1)
               }
-              className='grid h-6 w-6 place-items-center rounded text-muted-foreground hover:text-foreground disabled:opacity-40'
+              className='grid place-items-center size-6'
             >
-              <ChevronRight className='h-3.5 w-3.5' />
-            </button>
+              <ChevronRight className='size-3.5' />
+            </Button>
           </div>
         )}
         <DesignShareButton
@@ -467,34 +472,38 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
           hasUnsavedEdits={manualEdits.length > 0}
         />
         {fullscreen && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setFullscreen(false)}
             aria-label='Exit fullscreen'
             title='Exit fullscreen (Esc)'
-            className='grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+            className='grid place-items-center size-7'
             data-track-category='AskAI'
             data-track-name='design-fullscreen-exit'
           >
-            <Minimize2 className='h-4 w-4' />
-          </button>
+            <Minimize2 className='size-4 h-4 w-4' />
+          </Button>
         )}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='More design options'
               title='More options'
-              className='relative grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground'
+              className='relative grid place-items-center size-7'
               data-track-category='AskAI'
               data-track-name='design-more-menu'
               data-testid='design-more-menu'
             >
-              <MoreHorizontal className='h-4 w-4' />
+              <MoreHorizontal className='size-4 h-4 w-4' />
               {(inspecting || showCode) && (
-                <span className='absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary' />
+                <span className='size-1.5 absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary' />
               )}
-            </button>
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align='end' className='z-80 w-56'>
             <DropdownMenuItem
@@ -594,16 +603,18 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
           </div>
         ) : showCode ? (
           <div className='relative h-full'>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={copySource}
-              className='absolute right-3 top-3 z-10 flex h-7 items-center gap-1.5 rounded border border-border bg-background/95 px-2 text-[11px] text-foreground shadow-xs hover:bg-secondary'
+              className='text-[11px] absolute right-3 top-3 z-10 flex items-center gap-1.5 h-7'
               data-track-category='AskAI'
               data-track-name='design-copy-source'
             >
-              {copied ? <Check className='h-3.5 w-3.5' /> : <Copy className='h-3.5 w-3.5' />}
+              {copied ? <Check className='size-3.5' /> : <Copy className='size-3.5' />}
               {copied ? 'Copied' : 'Copy'}
-            </button>
+            </Button>
             <pre className='h-full overflow-auto bg-background p-3 pr-24 text-[11px] leading-relaxed text-foreground'>
               <code>{editedHtml}</code>
             </pre>
@@ -670,15 +681,17 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
               {value}
             </button>
           ))}
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             type='button'
             onClick={() => setSelection(null)}
             data-track-category='AskAI'
             data-track-name='design-selection-clear'
-            className='h-6 rounded px-1.5 text-muted-foreground hover:text-foreground'
+            className='h-6'
           >
             Clear
-          </button>
+          </Button>
         </div>
       )}
 
@@ -688,16 +701,18 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
             <span className='text-[11px] font-medium text-foreground'>
               {manualEdits.length} manual edit{manualEdits.length === 1 ? '' : 's'}
             </span>
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={() => setManualEdits([])}
-              className='ml-auto flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-muted-foreground hover:text-foreground'
+              className='text-[11px] ml-auto flex items-center gap-1 h-6'
               data-track-category='AskAI'
               data-track-name='design-edits-reset'
             >
-              <RotateCcw className='h-3 w-3' />
+              <RotateCcw className='size-3' />
               Reset
-            </button>
+            </Button>
           </div>
           <ul className='space-y-0.5'>
             {manualEdits.map((edit, index) => (
@@ -711,15 +726,17 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
                     : `${edit.selector} · "${edit.newText ?? ''}"`}
                   {edit.stale ? ' (stale)' : ''}
                 </span>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
                   onClick={() => undoEdit(index)}
                   data-track-category='AskAI'
                   data-track-name='design-edit-undo'
-                  className='h-5 rounded px-1 hover:text-foreground'
+                  className='h-5'
                 >
                   Undo
-                </button>
+                </Button>
               </li>
             ))}
           </ul>

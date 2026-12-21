@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
 import { PreviewSplitDialog, PreviewThreadPanel } from '../../ui/PreviewSplitDialog';
 import { usePlatform } from '../../../hooks/usePlatform';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Marks a flow widget rendered in its own preview's thread panel. Widgets use
@@ -70,16 +71,18 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
             {label}
           </span>
           {!hasThread && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={close}
               aria-label='Close'
-              className='rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='size-6'
               data-track-category={tracking.category}
               data-track-name={tracking.closeName}
             >
-              <MultipleCrossCancelDefault size={18} />
-            </button>
+              <MultipleCrossCancelDefault className='size-4.5' size={18} />
+            </Button>
           )}
         </div>
         <div className='flex-1 overflow-y-auto px-6 py-5'>

@@ -45,6 +45,7 @@ import type { AgentDetailActions } from '../useAgentDetailActions';
 import { AddMemberDialog } from './AddMemberDialog';
 import { PersonRow } from './PersonRow';
 import { isShareRole, ROLE_OPTIONS, roleLabel } from './roles';
+import { Button } from '@/components/ui/Button';
 
 const VISIBILITY_OPTIONS = [
   { value: 'global', label: 'Global (Anyone in the workspace)' },
@@ -64,9 +65,6 @@ function readWhitelist(config: Record<string, unknown>): string[] | null {
     ? raw.whitelist.filter((id): id is string => typeof id === 'string' && id.length > 0)
     : [];
 }
-
-const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
 
 export function AgentPeopleTabV2({
   agent,
@@ -355,35 +353,39 @@ export function AgentPeopleTabV2({
                   detail='Can run this agent'
                   trailing={
                     canEdit && (
-                      <button
+                      <Button
                         type='button'
+                        variant='ghost'
+                        size='iconSm'
                         onClick={() => void removeInvoker(id)}
                         disabled={savingPrivacy}
                         aria-label={`Remove ${whitelistName(id)} from who can use this agent`}
                         title='Remove'
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: remove invoker'
-                        className={ICON_BUTTON}
+                        className='size-7'
                       >
                         <MultipleCrossCancelDefault className='size-4' aria-hidden />
-                      </button>
+                      </Button>
                     )
                   }
                 />
               ))}
               {canEdit && (
                 <div className='p-3'>
-                  <button
+                  <Button
+                    size='sm'
+                    variant='ghost'
                     type='button'
                     onClick={() => setInvokeAddOpen(true)}
                     disabled={savingPrivacy}
                     data-track-category='Claw Agents'
                     data-track-name='Agent detail v2: open add invoker'
-                    className='flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40'
+                    className='flex items-center gap-1.5'
                   >
                     <PlusDefault className='size-4' aria-hidden />
                     Add person
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
@@ -395,28 +397,32 @@ export function AgentPeopleTabV2({
         label='Members'
         trailing={
           <span className='flex items-center gap-1'>
-            <button
+            <Button
               type='button'
+              variant='ghost'
+              size='iconSm'
               onClick={toggleSearch}
               aria-label={searchOpen ? 'Hide search' : 'Search members'}
               aria-expanded={searchOpen}
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: toggle member search'
-              className={ICON_BUTTON}
+              className='size-7'
             >
               <SearchDefault className='size-4' aria-hidden />
-            </button>
+            </Button>
             {canShare && (
-              <button
+              <Button
                 type='button'
+                variant='ghost'
+                size='iconSm'
                 onClick={() => setAddOpen(true)}
                 aria-label='Add people'
                 data-track-category='Claw Agents'
                 data-track-name='Agent detail v2: open add member'
-                className={ICON_BUTTON}
+                className='size-7'
               >
                 <PlusDefault className='size-4' aria-hidden />
-              </button>
+              </Button>
             )}
           </span>
         }
@@ -493,16 +499,18 @@ export function AgentPeopleTabV2({
                       {canShare && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <button
+                            <Button
                               type='button'
+                              variant='ghost'
+                              size='iconSm'
                               disabled={busyUserId !== null}
                               aria-label={`More actions for ${row.name}`}
                               data-track-category='Claw Agents'
                               data-track-name='Agent detail v2: open member menu'
-                              className={ICON_BUTTON}
+                              className='size-7'
                             >
                               <ThreeDotsMenuHorizontal className='size-4' aria-hidden />
-                            </button>
+                            </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end'>
                             <DropdownMenuItem
@@ -518,18 +526,20 @@ export function AgentPeopleTabV2({
                         </DropdownMenu>
                       )}
                       {canShare && (
-                        <button
+                        <Button
                           type='button'
+                          variant='ghost'
+                          size='iconSm'
                           onClick={() => void removeMember(row.userId, row.name)}
                           disabled={busyUserId !== null}
                           aria-label={`Remove ${row.name}`}
                           title={`Remove ${row.name}`}
                           data-track-category='Claw Agents'
                           data-track-name='Agent detail v2: remove member'
-                          className={ICON_BUTTON}
+                          className='size-7'
                         >
                           <MultipleCrossCancelDefault className='size-4' aria-hidden />
-                        </button>
+                        </Button>
                       )}
                     </>
                   )
@@ -556,30 +566,34 @@ export function AgentPeopleTabV2({
                   detail={request.requesterEmail ?? 'Requested a copy of this agent'}
                   trailing={
                     <>
-                      <button
+                      <Button
                         type='button'
+                        variant='ghost'
+                        size='iconSm'
                         onClick={() => cloneRequests.approve.mutate(request)}
                         disabled={resolving}
                         aria-label='Approve request'
                         title='Approve request'
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: approve clone request'
-                        className={ICON_BUTTON}
+                        className='size-7'
                       >
                         <CheckTickSingle className='size-4' aria-hidden />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type='button'
+                        variant='ghost'
+                        size='iconSm'
                         onClick={() => cloneRequests.reject.mutate(request)}
                         disabled={resolving}
                         aria-label='Reject request'
                         title='Reject request'
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: reject clone request'
-                        className={ICON_BUTTON}
+                        className='size-7'
                       >
                         <MultipleCrossCancelDefault className='size-4' aria-hidden />
-                      </button>
+                      </Button>
                     </>
                   }
                 />

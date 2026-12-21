@@ -35,6 +35,7 @@ import { AlertTriangle, Check, Copy, Loader2, Sparkles, X } from 'lucide-react';
 import { isAppArtifactMessage } from './artifactData.constants';
 import { useAppCreationModeSignal } from './appCreationModeContext';
 import type { PreviewClientRef } from './useArtifactDataBridge';
+import { Button } from '@/components/ui/Button';
 
 interface ArtifactRenderError {
   message: string;
@@ -148,21 +149,25 @@ export const ArtifactErrorOverlay = ({
               {text}
             </pre>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setDismissed(true)}
-            className='-mr-1 -mt-1 shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+            className='-mr-1 -mt-1 shrink-0 size-6'
             aria-label='Dismiss'
             title='Dismiss and show the app anyway'
             data-track-category='AskAI'
             data-track-name='ReactArtifactDismissError'
           >
-            <X className='h-4 w-4' aria-hidden='true' />
-          </button>
+            <X className='size-4 h-4 w-4' aria-hidden='true' />
+          </Button>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
           {submitPrompt && (
-            <button
+            <Button
+              variant='default'
+              size='sm'
               type='button'
               disabled={requested}
               onClick={() => {
@@ -171,39 +176,41 @@ export const ArtifactErrorOverlay = ({
                 setRequested(sent);
                 setRefused(!sent);
               }}
-              className='flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-60'
+              className='text-xs flex items-center gap-1.5'
               data-track-category='AskAI'
               data-track-name='ReactArtifactFixWithAI'
             >
               {requested ? (
                 <>
-                  <Loader2 className='h-3.5 w-3.5 animate-spin' aria-hidden='true' />
+                  <Loader2 className='animate-spin size-3.5' aria-hidden='true' />
                   Fix requested
                 </>
               ) : (
                 <>
-                  <Sparkles className='h-3.5 w-3.5' aria-hidden='true' />
+                  <Sparkles className='size-3.5' aria-hidden='true' />
                   Fix with AI
                 </>
               )}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={() => {
               void navigator.clipboard.writeText(text).then(() => setCopied(true));
             }}
-            className='flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent'
+            className='text-xs flex items-center gap-1.5'
             data-track-category='AskAI'
             data-track-name='ReactArtifactCopyError'
           >
             {copied ? (
-              <Check className='h-3.5 w-3.5 text-emerald-500' aria-hidden='true' />
+              <Check className='text-emerald-500 size-3.5' aria-hidden='true' />
             ) : (
-              <Copy className='h-3.5 w-3.5' aria-hidden='true' />
+              <Copy className='size-3.5' aria-hidden='true' />
             )}
             {copied ? 'Copied' : 'Copy error'}
-          </button>
+          </Button>
           {refused && (
             <span className='text-xs text-muted-foreground'>
               Wait for the current reply to finish, then try again.

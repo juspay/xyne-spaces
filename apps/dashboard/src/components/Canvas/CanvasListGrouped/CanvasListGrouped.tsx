@@ -15,6 +15,7 @@ import { getChannelDisplayName, nextFolderName } from './CanvasListGrouped.utils
 import { useCanvasListGroupedData } from './useCanvasListGroupedData';
 import { CanvasListGroupedContent } from './CanvasListGroupedContent';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
+import { Button } from '@/components/ui/Button';
 
 export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
   onSelect,
@@ -647,8 +648,9 @@ export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
                 placeholder='Folder name'
                 className='h-9 flex-1'
               />
-              <button
-                className='inline-flex items-center justify-center rounded-md bg-foreground px-3 py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-50'
+              <Button
+                variant='secondary'
+                className='inline-flex items-center justify-center bg-foreground text-sm text-background'
                 onClick={handleCreateChannelFolder}
                 disabled={!channelCreateTarget || !!channelCreateTarget?.isArchived}
                 data-ph-capture-attribute-track-id='create_channel_canvas_folder'
@@ -656,7 +658,7 @@ export const CanvasListGrouped: React.FC<CanvasListGroupedProps> = ({
                 data-track-name='CREATE_CHANNEL_CANVAS_FOLDER'
               >
                 Create
-              </button>
+              </Button>
             </div>
           </div>
         </div>

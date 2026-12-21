@@ -3,6 +3,7 @@ import type { SpacesMcpStatus } from '@/types/electron';
 import { cn } from '@/utils/classNames';
 import { spacesBaseUrl } from '../developerTools';
 import { Callout, CodeBlock, InlineCode, Text } from './docPrimitives';
+import { Button } from '@/components/ui/Button';
 
 const MCP_PACKAGE = '@xyne/spaces-mcp';
 
@@ -72,21 +73,18 @@ function ActionButton({
   trackName: string;
 }): ReactElement {
   return (
-    <button
+    <Button
       type='button'
+      variant={primary ? 'default' : 'outline'}
+      size='sm'
       onClick={onClick}
       disabled={busy}
       data-track-category='Developer tools'
       data-track-name={trackName}
-      className={cn(
-        'flex h-8 w-fit items-center rounded-lg px-3 text-xs font-medium transition-opacity disabled:opacity-60',
-        primary
-          ? 'bg-primary text-primary-foreground hover:opacity-90'
-          : 'border border-border text-foreground hover:bg-muted',
-      )}
+      className='text-xs w-fit'
     >
       {label}
-    </button>
+    </Button>
   );
 }
 

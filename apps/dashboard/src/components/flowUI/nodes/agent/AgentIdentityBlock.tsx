@@ -5,6 +5,7 @@ import { cn } from '../../../../utils/classNames';
 import useMeasure from '../../../../hooks/useMeasure';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CapabilityIcon } from './CapabilityIcon';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The agent identity — the INVARIANT core of every `agent` artifact variant.
@@ -185,16 +186,18 @@ const CapabilityGroup: React.FC<{
   );
 
   const toggle = (text: string): React.ReactElement => (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={(): void => setExpanded(!expanded)}
-      className='shrink-0 whitespace-nowrap text-xs font-medium leading-[1.2] text-muted-foreground underline underline-offset-2 hover:text-foreground'
+      className='text-xs shrink-0 whitespace-nowrap'
       aria-expanded={expanded}
       data-track-category='AGENT_ARTIFACT'
       data-track-name='TOGGLE_CAPABILITY_OVERFLOW'
     >
       {text}
-    </button>
+    </Button>
   );
 
   return (
@@ -312,15 +315,17 @@ export const AgentConnectPrompt: React.FC<{
 
   return (
     <div className={cn('min-w-0 shrink-0', className)}>
-      <button
+      <Button
+        variant='link'
+        size='inline'
         type='button'
         onClick={(): void => void navigate(target)}
-        className='whitespace-nowrap text-xs font-medium leading-[1.2] text-blue-500 underline underline-offset-2 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300'
+        className='text-xs whitespace-nowrap'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='CLICK_CONNECT_UNCONNECTED'
       >
         Connect {unconnected.length} unconnected {unconnected.length === 1 ? 'tool' : 'tools'}
-      </button>
+      </Button>
     </div>
   );
 };

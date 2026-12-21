@@ -21,6 +21,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Folder, FolderOpen, Hash, Library, FileText, ChevronRight, X } from 'lucide-react';
 import { useClawKnowledgeBaseTree } from '@/hooks/useClawKnowledgeBaseTree';
 import type { KbCollectionNode, KbFile, KbSelection } from '@/services/claw/clawKnowledgeBaseTypes';
+import { Button } from '@/components/ui/Button';
 
 interface Props {
   value: KbSelection[];
@@ -748,17 +749,19 @@ function SelectedPanel({
                   <div className='truncate text-[10px] text-muted-foreground'>{it.sublabel}</div>
                 )}
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={it.onRemove}
                 data-track-category='Claw Agents'
                 data-track-name='Remove knowledge base selection'
-                className='flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition hover:bg-muted hover:text-foreground'
+                className='flex shrink-0 items-center justify-center size-5'
                 aria-label={`Remove ${it.label}`}
                 title='Remove'
               >
-                <X size={12} />
-              </button>
+                <X className='size-3' size={12} />
+              </Button>
             </div>
           ))
         )}

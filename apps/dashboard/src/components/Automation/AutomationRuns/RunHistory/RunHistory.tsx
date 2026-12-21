@@ -113,19 +113,23 @@ export function RunHistory({
   return (
     <div className='flex h-full w-full flex-col bg-background'>
       <div className='flex items-center gap-3 border-b border-border px-6 py-4'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onBack}
           aria-label='Back'
           data-track-category='automation-runs'
           data-track-name='run-history-back'
-          className='flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/40'
+          className='flex items-center justify-center'
         >
           <ArrowLeft className='size-4' />
-        </button>
+        </Button>
         <h1 className='text-base font-semibold text-foreground'>Run history</h1>
         {hasActiveFilters && (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => {
               setStatusFilter('all');
@@ -133,10 +137,10 @@ export function RunHistory({
             }}
             data-track-category='automation-runs'
             data-track-name='run-history-clear-filters'
-            className='ml-auto text-[11px] text-muted-foreground hover:text-foreground hover:underline'
+            className='text-[11px] ml-auto'
           >
             Clear filters
-          </button>
+          </Button>
         )}
       </div>
 

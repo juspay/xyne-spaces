@@ -5,6 +5,7 @@ import { toast } from '@/utils/toast';
 import { useClipboard } from '../../hooks/useClipboard';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
 import { resolveVideoEmbed } from './videoEmbedUrl';
+import { Button } from '@/components/ui/Button';
 
 export const CANVAS_EMBED_TYPE = 'embed';
 
@@ -59,56 +60,60 @@ function EmbedActions({ url, onUnembed, onDelete, editable }: EmbedActionsProps)
       run();
     };
 
-  const buttonClass =
-    'grid size-6 place-items-center rounded text-muted-foreground transition-colors ' +
-    'hover:bg-muted hover:text-foreground';
-
   return (
     <div
       contentEditable={false}
       className='absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-md border border-border bg-popover/95 p-0.5 opacity-0 shadow-xs backdrop-blur-sm transition-opacity group-hover:opacity-100 focus-within:opacity-100'
     >
-      <button
+      <Button
         type='button'
+        variant='ghost'
+        size='iconSm'
         title='Open in new tab'
         aria-label='Open in new tab'
-        className={buttonClass}
+        className='size-6'
         onMouseDown={action(() => openInNewTab(url))}
       >
-        <ExternalLink size={13} />
-      </button>
-      <button
+        <ExternalLink className='size-[13px]' size={13} />
+      </Button>
+      <Button
         type='button'
+        variant='ghost'
+        size='iconSm'
         title='Copy link'
         aria-label='Copy link'
-        className={buttonClass}
+        className='size-6'
         onMouseDown={action(() => {
           void copy(url);
           toast.success('Link copied');
         })}
       >
-        <Copy size={13} />
-      </button>
+        <Copy className='size-[13px]' size={13} />
+      </Button>
       {editable && (
         <>
-          <button
+          <Button
             type='button'
+            variant='ghost'
+            size='iconSm'
             title='Convert back to link'
             aria-label='Convert back to link'
-            className={buttonClass}
+            className='size-6'
             onMouseDown={action(onUnembed)}
           >
-            <Unlink size={13} />
-          </button>
-          <button
+            <Unlink className='size-[13px]' size={13} />
+          </Button>
+          <Button
             type='button'
+            variant='ghost'
+            size='iconSm'
             title='Delete'
             aria-label='Delete'
-            className={buttonClass}
+            className='size-6'
             onMouseDown={action(onDelete)}
           >
-            <Trash2 size={13} />
-          </button>
+            <Trash2 className='size-[13px]' size={13} />
+          </Button>
         </>
       )}
     </div>

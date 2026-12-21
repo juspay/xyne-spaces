@@ -11,6 +11,7 @@ import { KnowledgeCollectionBrowser } from './KnowledgeCollectionBrowser';
 import { MatchUserAccessToggle } from './MatchUserAccessToggle';
 import type { KbScope } from './knowledgeCatalog';
 import { countGrantedFiles, grantsUnder, matchesQuery } from './knowledgeTree';
+import { Button } from '@/components/ui/Button';
 
 const USER_SCOPE_NOTE =
   'This agent reads whatever the person running it can already see in Spaces, so there are no collections to pick. Turn this off to attach a fixed set instead.';
@@ -137,29 +138,33 @@ export function BrowseKnowledgeDialog({
                           {entry.fileCount} file{entry.fileCount === 1 ? '' : 's'}
                         </span>
                       </button>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         onClick={() => removeRoot(entry.keys)}
                         title={`Remove ${entry.root.name}`}
                         aria-label={`Remove ${entry.root.name}`}
                         data-track-category='Claw Agents'
                         data-track-name='Create agent v2: remove KB collection'
-                        className='flex shrink-0 items-center rounded-md text-muted-foreground transition-colors hover:text-foreground'
+                        className='flex shrink-0 items-center'
                       >
                         <MultipleCrossCancelDefault className='size-3 shrink-0' aria-hidden />
-                      </button>
+                      </Button>
                     </span>
                   ))}
                 </div>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={() => onGrantsChange([])}
                   data-track-category='Claw Agents'
                   data-track-name='Create agent v2: remove all KB grants'
-                  className='self-end text-xs leading-4 tracking-[-0.24px] text-foreground underline underline-offset-2 transition-opacity hover:opacity-70'
+                  className='text-xs self-end transition-opacity'
                 >
                   Remove All
-                </button>
+                </Button>
               </div>
             ),
           }

@@ -9,6 +9,7 @@ import { RunDetailDialog } from '@/routes/AIScreen/library/agents/detail/activit
 import { getAgentRun } from '@/services/claw/clawRunsService';
 import type { AdminOrgScope, ClawMetricsDays, DrillKind } from '@/services/claw/clawMetricsTypes';
 import { formatMs } from './formatters';
+import { Button } from '@/components/ui/Button';
 
 const COPY: Record<DrillKind, { title: string; empty: string }> = {
   failed: { title: 'Failed and cancelled runs', empty: 'No failed runs in this period' },
@@ -59,16 +60,18 @@ export const MetricsDrillDrawer = ({
             {total ? ` · ${total.value}${total.capped ? '+' : ''} runs` : ''}
           </p>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name='Close metrics drill drawer'
-          className='rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+          className='size-6'
         >
           <MultipleCrossCancelDefault className='size-4' />
-        </button>
+        </Button>
       </div>
 
       <div className='min-h-0 flex-1 overflow-y-auto'>
@@ -131,16 +134,17 @@ export const MetricsDrillDrawer = ({
         )}
         {query.hasNextPage && (
           <div className='p-4'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               disabled={query.isFetchingNextPage}
               onClick={() => void query.fetchNextPage()}
               data-track-category='Claw Agents'
               data-track-name='Load more drilled runs'
-              className='w-full rounded-md border border-border py-2 text-sm text-foreground hover:bg-muted disabled:opacity-60'
+              className='w-full'
             >
               {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
-            </button>
+            </Button>
           </div>
         )}
       </div>

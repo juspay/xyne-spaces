@@ -28,6 +28,7 @@ import {
 } from '../../../../../routes/AIScreen/library/shared/pickers/builtin/builtinCatalog';
 import type { DraftAgentEditor } from '../useDraftAgentEditor';
 import { toolItemsForGroup } from './AgentPreviewTabs.utils';
+import { Button } from '@/components/ui/Button';
 
 type ManageSection = 'subagents' | 'mcp' | 'builtin';
 
@@ -37,16 +38,18 @@ function toolCountLabel(count: number): string {
 
 function ManageButton({ label, onClick }: { label: string; onClick: () => void }): ReactElement {
   return (
-    <button
+    <Button
+      variant='secondary'
+      size='sm'
       type='button'
       onClick={onClick}
       aria-label={label}
       data-track-category='AGENT_ARTIFACT'
       data-track-name='MANAGE_DRAFT_TOOLS'
-      className='flex h-6 shrink-0 items-center rounded-md bg-muted px-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground'
+      className='flex shrink-0 items-center h-6'
     >
       Manage
-    </button>
+    </Button>
   );
 }
 

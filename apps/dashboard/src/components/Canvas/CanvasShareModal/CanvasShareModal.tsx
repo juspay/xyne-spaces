@@ -486,16 +486,18 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
           </Tooltip>
         </h2>
         {onClose ? (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onClose}
             aria-label='Close'
-            className='shrink-0 w-8 h-8 grid place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground'
+            className='shrink-0 grid place-items-center'
             data-track-category='CANVAS'
             data-track-name='CLOSE_SHARE_MODAL'
           >
-            <X className='w-4 h-4' />
-          </button>
+            <X className='size-4 w-4 h-4' />
+          </Button>
         ) : null}
       </div>
 
@@ -516,16 +518,18 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
                     <span className='w-4 h-4 grid place-items-center'>{kindIcon(c.kind)}</span>
                   )}
                   <span className='max-w-[140px] truncate'>{c.name}</span>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={() => removePending(c)}
                     aria-label={`Remove ${c.name}`}
-                    className='opacity-70 hover:opacity-100'
+                    className='hover:opacity-100 opacity-70'
                     data-track-category='CANVAS'
                     data-track-name='REMOVE_PENDING_SHARE_ADD'
                   >
-                    <X className='w-3 h-3' />
-                  </button>
+                    <X className='size-3' />
+                  </Button>
                 </span>
               ))}
               <input
@@ -716,17 +720,19 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
 
       {/* Footer */}
       <div className='flex items-center justify-between gap-3 px-5 py-3.5 border-t border-border'>
-        <button
+        <Button
+          size='sm'
+          variant='ghost'
           type='button'
           onClick={handleCopyLink}
-          className='inline-flex items-center gap-2 text-sm font-medium text-foreground rounded-md px-2.5 py-1.5 -ml-2.5 transition-colors hover:bg-accent hover:text-primary'
+          className='inline-flex items-center gap-2 -ml-2.5'
           data-testid='canvas-copy-link-button'
           data-track-category='CANVAS'
           data-track-name='COPY_CANVAS_LINK'
         >
-          <Link2 className='w-4 h-4' />
+          <Link2 className='size-4 w-4 h-4' />
           Copy link
-        </button>
+        </Button>
         <div className='flex items-center gap-3'>
           {hasPendingChanges ? (
             <span className='text-xs italic text-muted-foreground'>Unsaved changes</span>

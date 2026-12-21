@@ -16,6 +16,7 @@ import {
   type ItemComment,
   type WorkspaceItem,
 } from '../../workspaceItems';
+import { Button } from '@/components/ui/Button';
 
 const CARD_WIDTH = 320;
 
@@ -132,16 +133,18 @@ export function InlineCommentThread({
         <span className='text-[11px] font-medium uppercase tracking-wide text-muted-foreground'>
           {thread.length === 1 ? 'Comment' : `${thread.length} comments`}
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onClose}
           aria-label='Close'
-          className='ml-auto grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+          className='ml-auto grid place-items-center size-5'
           data-track-category='AskAI'
           data-track-name='inline-comment-close'
         >
-          <X className='h-3 w-3' />
-        </button>
+          <X className='size-3' />
+        </Button>
       </div>
 
       <div className='max-h-64 overflow-y-auto px-3 py-2'>
@@ -152,17 +155,19 @@ export function InlineCommentThread({
                 {comment.byAgent ? 'Xyne' : comment.author.name || 'Someone'}
               </span>
               {index === 0 && store.resolve ? (
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => resolve(comment)}
                   title='Resolve'
                   aria-label='Resolve'
-                  className='ml-auto grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                  className='ml-auto grid place-items-center size-5'
                   data-track-category='AskAI'
                   data-track-name='inline-comment-resolve'
                 >
-                  <Check className='h-3.5 w-3.5' />
-                </button>
+                  <Check className='size-3.5' />
+                </Button>
               ) : null}
             </div>
             <p className='mt-0.5 whitespace-pre-wrap text-foreground'>{comment.body}</p>
@@ -189,17 +194,19 @@ export function InlineCommentThread({
             data-track-name='inline-comment-reply-draft'
             className='min-h-0 flex-1 resize-none rounded-md border border-border bg-transparent px-2 py-1.5 text-xs text-foreground outline-hidden focus:border-ring'
           />
-          <button
+          <Button
+            variant='default'
+            size='iconSm'
             type='button'
             onClick={reply}
             disabled={!draft.trim() || busy}
             aria-label='Reply'
-            className='grid h-7 w-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground disabled:opacity-40'
+            className='grid shrink-0 place-items-center size-7'
             data-track-category='AskAI'
             data-track-name='inline-comment-reply'
           >
-            <Send className='h-3.5 w-3.5' />
-          </button>
+            <Send className='size-3.5' />
+          </Button>
         </div>
       ) : null}
     </div>

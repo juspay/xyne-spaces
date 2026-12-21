@@ -87,16 +87,18 @@ export function ConditionEditor({
                 depth={depth + 1}
               />
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => removeItem(index)}
               data-track-category='automation-builder'
               data-track-name='condition-remove'
-              className='mt-1 flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-red-600 hover:bg-red-500/10'
+              className='mt-1 flex items-center justify-center'
               aria-label='Remove condition'
             >
               <Trash2 className='size-4' />
-            </button>
+            </Button>
           </div>
         ))}
       </div>
@@ -195,24 +197,28 @@ function LeafRow({
       </div>
       {canWrap && (
         <div className='flex gap-2'>
-          <button
+          <Button
+            className='text-[11px]'
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => wrap('all')}
             data-track-category='automation-builder'
             data-track-name='condition-wrap-and'
-            className='text-[11px] text-muted-foreground hover:text-foreground'
           >
             + Group AND
-          </button>
-          <button
+          </Button>
+          <Button
+            className='text-[11px]'
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => wrap('any')}
             data-track-category='automation-builder'
             data-track-name='condition-wrap-or'
-            className='text-[11px] text-muted-foreground hover:text-foreground'
           >
             + Group OR
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -369,7 +375,9 @@ function VariableField({ value, sources, onChange }: VariableFieldProps): React.
             <span className='truncate'>{label}</span>
           </span>
           {isRef && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={e => {
                 e.stopPropagation();
@@ -378,10 +386,10 @@ function VariableField({ value, sources, onChange }: VariableFieldProps): React.
               data-track-category='automation-builder'
               data-track-name='condition-clear-variable'
               aria-label='Clear variable'
-              className='flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-accent/60'
+              className='flex items-center justify-center size-5'
             >
               <X className='size-3' />
-            </button>
+            </Button>
           )}
         </button>
       }

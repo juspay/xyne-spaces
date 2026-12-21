@@ -1,11 +1,7 @@
 import type { ReactElement } from 'react';
 import { PencilEditLine } from '@xyne/icons';
 import type { DraftAgentEditor } from '../useDraftAgentEditor';
-
-const BUTTON =
-  'flex h-7 shrink-0 items-center justify-center rounded-lg px-2 text-sm font-medium leading-[1.2] transition-colors';
-const GHOST = `${BUTTON} border border-border bg-card text-foreground hover:bg-muted`;
-const PRIMARY = `${BUTTON} border border-transparent bg-primary text-primary-foreground hover:bg-primary/90`;
+import { Button } from '@/components/ui/Button';
 
 /**
  * Edit ⇄ Save/Cancel for the draft's identity. Nothing is persisted here — the
@@ -15,39 +11,44 @@ const PRIMARY = `${BUTTON} border border-transparent bg-primary text-primary-for
 export function IdentityEditControls({ editor }: { editor: DraftAgentEditor }): ReactElement {
   if (!editor.editingIdentity) {
     return (
-      <button
+      <Button
         type='button'
+        variant='outline'
+        size='sm'
         onClick={(): void => editor.startIdentityEdit('name')}
-        className={GHOST}
+        className='h-7 shrink-0'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='EDIT_DRAFT_IDENTITY'
       >
-        <PencilEditLine size={14} className='mr-1 shrink-0' />
+        <PencilEditLine size={14} className='shrink-0 size-3.5' />
         Edit
-      </button>
+      </Button>
     );
   }
 
   return (
     <div className='flex shrink-0 items-center gap-2'>
-      <button
+      <Button
         type='button'
+        variant='outline'
+        size='sm'
         onClick={editor.cancelIdentityEdit}
-        className={GHOST}
+        className='h-7 shrink-0'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='CANCEL_DRAFT_IDENTITY'
       >
         Cancel
-      </button>
-      <button
+      </Button>
+      <Button
         type='button'
+        size='sm'
         onClick={editor.saveIdentity}
-        className={PRIMARY}
+        className='h-7 shrink-0'
         data-track-category='AGENT_ARTIFACT'
         data-track-name='SAVE_DRAFT_IDENTITY'
       >
         Save
-      </button>
+      </Button>
     </div>
   );
 }

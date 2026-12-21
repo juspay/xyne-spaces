@@ -9,6 +9,7 @@ import { PendingActionBlock } from '../../Chat/XyneAISidebar/components/PendingA
 import { respondToPendingAction } from '../../../services/XyneAI/XyneAIPendingActionService';
 import { useClawConversation } from '../ClawConversationContext';
 import { ClawMarkdown } from './ClawMarkdown';
+import { Button } from '@/components/ui/Button';
 
 interface MessageBubbleProps {
   message: Message;
@@ -47,16 +48,18 @@ export function MessageBubble({ message, onRetry }: MessageBubbleProps): ReactEl
               <span className='font-medium'>{message.errorInfo.title}</span>
               <span className='text-destructive/90'>{message.errorInfo.message}</span>
               {onRetry && message.errorInfo.retryable !== false && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={onRetry}
                   data-ph-capture-attribute-track-id='claw_retry_message'
                   data-track-category='CLAW_CHAT'
                   data-track-name='RETRY_MESSAGE'
-                  className='self-start text-xs font-medium underline underline-offset-2 hover:opacity-80'
+                  className='text-xs self-start'
                 >
                   Try again
-                </button>
+                </Button>
               )}
             </div>
           </div>

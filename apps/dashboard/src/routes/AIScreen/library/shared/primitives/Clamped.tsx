@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { cn } from '@/utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface ClampedProps {
   maxHeight: number;
@@ -46,15 +47,17 @@ export function Clamped({
         )}
       </div>
       {clampable && (
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={() => setExpanded(value => !value)}
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: toggle clamped block'
-          className='self-start text-xs font-normal leading-4 tracking-[-0.24px] text-foreground underline underline-offset-2'
+          className='text-xs self-start'
         >
           {expanded ? 'Show less' : 'Show more'}
-        </button>
+        </Button>
       )}
     </div>
   );

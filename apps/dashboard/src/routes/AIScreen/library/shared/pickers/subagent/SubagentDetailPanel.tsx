@@ -16,6 +16,7 @@ import {
   type SubagentCatalogEntry,
   type SubagentSelection,
 } from './subagentCatalog';
+import { Button } from '@/components/ui/Button';
 
 const PROMPT_MAX_HEIGHT = 300;
 const TOOLS_MAX_HEIGHT = 175;
@@ -115,8 +116,10 @@ export function SubagentDetailPanel({
               )}
             </div>
           </div>
-          <button
+          <Button
             type='button'
+            variant={selected ? 'outline' : 'default'}
+            size='sm'
             onClick={() =>
               onSelectionChange(
                 selected ? disableSubagent(selection, entry) : enableSubagent(selection, entry),
@@ -124,15 +127,10 @@ export function SubagentDetailPanel({
             }
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: toggle subagent from detail'
-            className={cn(
-              'flex h-7 shrink-0 items-center justify-center rounded-lg border px-2 text-sm font-medium leading-[1.2] transition-colors',
-              selected
-                ? 'border-border bg-card text-foreground hover:bg-muted'
-                : 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
-            )}
+            className='h-7 shrink-0'
           >
             {selected ? 'Remove' : 'Add'}
-          </button>
+          </Button>
         </div>
 
         {description && (

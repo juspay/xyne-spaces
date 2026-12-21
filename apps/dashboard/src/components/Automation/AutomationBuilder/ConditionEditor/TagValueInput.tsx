@@ -10,6 +10,7 @@ import {
 } from '../../../ui/Select/Select';
 import { useCategoryCatalog } from '../../../../hooks/useCategoryCatalog';
 import { normalizeTagName, TAG_FORMAT_REGEX } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 // Value format stored in LeafCondition.value: "category:match:tag1,tag2"
 // e.g. "priority:any:critical,high"
@@ -126,7 +127,9 @@ export function TagValueInput({ value, onChange }: TagValueInputProps): React.Re
             className='flex items-center gap-1 rounded bg-accent px-1.5 py-0.5 text-xs font-mono text-foreground'
           >
             {tag}
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={e => {
                 e.stopPropagation();
@@ -135,10 +138,9 @@ export function TagValueInput({ value, onChange }: TagValueInputProps): React.Re
               data-track-category='automation-builder'
               data-track-name='tag-value-remove'
               aria-label={`Remove tag ${tag}`}
-              className='text-muted-foreground hover:text-foreground'
             >
               <X className='size-3' />
-            </button>
+            </Button>
           </span>
         ))}
         <Input

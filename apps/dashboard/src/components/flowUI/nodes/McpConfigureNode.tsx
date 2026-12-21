@@ -5,6 +5,7 @@ import { McpServerIcon } from '../../ClawAgents/McpServerIcon';
 import type { McpServer } from '@/services/claw/clawMcpTypes';
 import { cn } from '../../../utils/classNames';
 import { useFlow } from '../FlowContext';
+import { Button } from '@/components/ui/Button';
 
 interface McpConfigureNodeProps {
   node: FlowComponent;
@@ -146,23 +147,20 @@ export const McpConfigureNode: React.FC<McpConfigureNodeProps> = ({ node }) => {
       </div>
 
       <div className='mt-3 flex justify-end'>
-        <button
+        <Button
           type='button'
+          variant='outline'
           onClick={() => {
             void onSubmit();
           }}
           disabled={isSubmitting}
-          className={cn(
-            'inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3',
-            'text-sm font-medium leading-none text-foreground hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-          )}
           data-track-category='MCP_CONFIGURE_ARTIFACT'
           data-track-name='MCP_CONFIGURE_SUBMIT'
           data-ph-capture-attribute-track-id='mcp_configure_submit'
         >
-          <KeyRound size={14} strokeWidth={2} />
+          <KeyRound className='size-3.5' size={14} strokeWidth={2} />
           {isSubmitting ? 'Configuring' : 'Configure'}
-        </button>
+        </Button>
       </div>
     </div>
   );

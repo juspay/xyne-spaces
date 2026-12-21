@@ -11,6 +11,7 @@ import {
 } from '../../services/claw/sessionExport';
 import { agentIdentity } from '../Chat/XyneAISidebar/utils/XyneAIUtils';
 import { useAgentDirectory } from './ConversationAgents';
+import { Button } from '@/components/ui/Button';
 
 export function ExportChatDialog({
   conversationId,
@@ -65,16 +66,18 @@ export function ExportChatDialog({
             <h2 className='text-base font-semibold leading-tight text-foreground'>Export chat</h2>
             <p className='mt-1 truncate text-sm text-muted-foreground'>{title || 'Untitled'}</p>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onClose}
-            className='shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='shrink-0 size-6'
             aria-label='Close'
             data-track-category='XyneAI'
             data-track-name='CLOSE_EXPORT_SESSION_DIALOG'
           >
             <X className='size-4' aria-hidden />
-          </button>
+          </Button>
         </div>
 
         {agents.length > 1 && (

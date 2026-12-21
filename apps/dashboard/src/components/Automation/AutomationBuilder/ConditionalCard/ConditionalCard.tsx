@@ -99,38 +99,30 @@ export function ConditionalCard({
         </button>
 
         <div className='flex items-center gap-1'>
-          <button
+          <Button
             type='button'
+            variant='ghost'
+            size='iconSm'
             onClick={onMoveUp}
             disabled={index === 1}
             aria-label='Move up'
             data-track-category='automation-builder'
             data-track-name='conditional-move-up'
-            className={cn(
-              'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-              index === 1
-                ? 'opacity-40 cursor-not-allowed'
-                : 'hover:text-foreground hover:bg-accent/40',
-            )}
           >
             <ArrowUp className='size-4' />
-          </button>
-          <button
+          </Button>
+          <Button
             type='button'
+            variant='ghost'
+            size='iconSm'
             onClick={onMoveDown}
             disabled={index === total}
             aria-label='Move down'
             data-track-category='automation-builder'
             data-track-name='conditional-move-down'
-            className={cn(
-              'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-              index === total
-                ? 'opacity-40 cursor-not-allowed'
-                : 'hover:text-foreground hover:bg-accent/40',
-            )}
           >
             <ArrowDown className='size-4' />
-          </button>
+          </Button>
           <Popover
             open={menuOpen}
             onOpenChange={setMenuOpen}
@@ -139,13 +131,15 @@ export function ConditionalCard({
             sideOffset={4}
             className='w-[160px] rounded-md p-1'
             trigger={
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 aria-label='Step actions'
-                className='flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/40'
+                className='flex items-center justify-center'
               >
                 <MoreVertical className='size-4' />
-              </button>
+              </Button>
             }
           >
             <button
@@ -176,7 +170,7 @@ export function ConditionalCard({
                 onClick={() => setEditorOpen(true)}
                 data-track-category='automation-builder'
                 data-track-name='conditional-open-editor'
-                className='gap-1.5'
+                className='justify-start text-left text-xs gap-1.5'
               >
                 <Pencil className='size-3.5' />
                 {conditionUnset ? 'Set condition' : 'Edit condition'}

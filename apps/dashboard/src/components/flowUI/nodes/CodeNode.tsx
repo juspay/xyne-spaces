@@ -7,6 +7,7 @@ import { useFlow } from '../FlowContext';
 import { useDiffsTheme } from './useDiffsTheme';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { Button } from '@/components/ui/Button';
 
 export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNode }> = ({
   node,
@@ -55,11 +56,13 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
           )}
         </div>
         <div className='flex shrink-0 items-center gap-2'>
-          <button
+          <Button
+            size='inline'
+            variant='ghost'
             type='button'
             onClick={() => copy(code)}
             aria-label={copied ? 'Copied' : 'Copy code'}
-            className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+            className='p-0.5 shrink-0'
             data-track-category='CODE_ARTIFACT'
             data-track-name='COPY_CODE'
           >
@@ -68,18 +71,20 @@ export const CodeNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
             ) : (
               <CopyDefault size={16} className='shrink-0' />
             )}
-          </button>
+          </Button>
           {!insidePreview && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => setExpanded(true)}
               aria-label='Expand code'
-              className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='shrink-0 size-5'
               data-track-category='CODE_ARTIFACT'
               data-track-name='EXPAND_CODE'
             >
               <MaximizeFourArrow size={16} className='shrink-0' />
-            </button>
+            </Button>
           )}
         </div>
       </div>

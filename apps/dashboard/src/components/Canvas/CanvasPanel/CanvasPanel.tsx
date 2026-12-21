@@ -55,6 +55,7 @@ export type CanvasPanelOutletContext = {
   leftHeaderSlot?: ReactElement | null;
 };
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
+import { Button } from '@/components/ui/Button';
 
 const CanvasPanel = (): ReactElement => {
   const { isMobile } = usePlatform();
@@ -359,9 +360,11 @@ const CanvasPanel = (): ReactElement => {
     () => ({
       leftHeaderSlot: isSidebarCollapsed ? (
         <Tooltip content='Show canvases' side='bottom' delayDuration={300}>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
-            className='flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring'
+            className='flex shrink-0 items-center justify-center size-7'
             style={APP_NO_DRAG_STYLE}
             onClick={expandCanvasSidebar}
             aria-label='Show canvases panel'
@@ -369,7 +372,7 @@ const CanvasPanel = (): ReactElement => {
             data-track-name='EXPAND_CANVAS_SIDEBAR'
           >
             <PanelLeftOpenIcon className='size-4' strokeWidth={2.1} />
-          </button>
+          </Button>
         </Tooltip>
       ) : null,
     }),
@@ -392,21 +395,25 @@ const CanvasPanel = (): ReactElement => {
             </h2>
             <div className='flex shrink-0 items-center gap-1'>
               <Tooltip content='Hide canvases' side='bottom' delayDuration={300}>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
-                  className='size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40'
+                  className='dark:hover:bg-sidebar-accent size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed'
                   onClick={collapseCanvasSidebar}
                   aria-label='Hide canvases panel'
                   data-track-category='CANVAS'
                   data-track-name='COLLAPSE_CANVAS_SIDEBAR'
                 >
                   <PanelLeftCloseIcon className='size-4' strokeWidth={2.1} />
-                </button>
+                </Button>
               </Tooltip>
               <Tooltip content='New canvas' side='bottom' delayDuration={300}>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
-                  className='size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40'
+                  className='dark:hover:bg-sidebar-accent size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40 disabled:pointer-events-auto disabled:cursor-not-allowed'
                   onClick={() => void handleCreateCanvas()}
                   disabled={isCreatingCanvas}
                   aria-label='New Canvas'
@@ -418,20 +425,22 @@ const CanvasPanel = (): ReactElement => {
                   ) : (
                     <PlusDefault size={16} />
                   )}
-                </button>
+                </Button>
               </Tooltip>
               <DropdownMenu open={listOptionsOpen} onOpenChange={setListOptionsOpen}>
                 <DropdownMenuTrigger asChild>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
-                    className='size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                    className='flex items-center justify-center size-7'
                     aria-label='Canvas list options'
                     data-track-category='CANVAS'
                     data-track-name='CANVAS_LIST_OPTIONS_MENU'
                     data-testid='canvas-list-options'
                   >
                     <ThreeDotsMenuHorizontal size={16} />
-                  </button>
+                  </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align='end'

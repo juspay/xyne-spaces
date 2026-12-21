@@ -4,6 +4,7 @@ import { cn } from '../../../../utils/classNames';
 import { fetchAutomationRun } from '../../../../api/automationsApi';
 import type { AutomationRunStatus } from '../../Automation.types';
 import type { RunDetailProps } from './RunDetail.types';
+import { Button } from '@/components/ui/Button';
 
 const STATUS_CLASSES: Record<AutomationRunStatus, string> = {
   PENDING: 'bg-muted text-muted-foreground border-border',
@@ -51,16 +52,18 @@ export function RunDetail({ runId, onBack }: RunDetailProps): React.ReactElement
   return (
     <div className='flex h-full w-full flex-col bg-background'>
       <div className='flex items-center gap-3 border-b border-border px-6 py-4'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onBack}
           aria-label='Back'
           data-track-category='automation-runs'
           data-track-name='run-detail-back'
-          className='flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/40'
+          className='flex items-center justify-center'
         >
           <ArrowLeft className='size-4' />
-        </button>
+        </Button>
         <h1 className='font-mono text-sm text-foreground'>Run {runId}</h1>
         {run && (
           <span

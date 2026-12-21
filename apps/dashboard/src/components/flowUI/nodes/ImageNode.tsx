@@ -6,6 +6,7 @@ import { useClipboard } from '../../../hooks/useClipboard';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { attachmentViewerActor } from '../../../machines/attachmentViewerMachine';
+import { Button } from '@/components/ui/Button';
 
 interface ImageNodeProps {
   node: FlowComponent;
@@ -123,11 +124,11 @@ export const ImageNode: React.FC<ImageNodeProps> = ({ node }) => {
       style={{ ...widthStyle, ...heightStyle }}
     >
       {xyne_file_id ? (
-        <button
+        <Button
+          variant='outline'
           type='button'
           onClick={handleClick}
           onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && handleClick()}
-          className='p-0 border-0 bg-transparent cursor-pointer'
           data-track-category='FLOW_IMAGE'
           data-track-name='OpenImageViewer'
         >
@@ -147,7 +148,7 @@ export const ImageNode: React.FC<ImageNodeProps> = ({ node }) => {
               ...(node.style as React.CSSProperties | undefined),
             }}
           />
-        </button>
+        </Button>
       ) : (
         <img
           src={displaySrc}
@@ -170,23 +171,23 @@ export const ImageNode: React.FC<ImageNodeProps> = ({ node }) => {
         <div className='absolute top-2 right-2 z-10 opacity-0 group-hover/attachment:opacity-100 transition-opacity duration-200'>
           <div className='flex items-center gap-0.5 bg-background/90 backdrop-blur-xs rounded-lg p-1 shadow-lg border border-border'>
             {imageBlobUrl && (
-              <button
+              <Button
+                variant='ghost'
                 onClick={e => {
                   e.stopPropagation();
                   void handleCopyImage();
                 }}
-                className='p-2 rounded-md text-foreground hover:bg-muted transition-colors'
                 title='Copy Image'
                 aria-label='Copy Image'
                 data-track-category='FLOW_IMAGE'
                 data-track-name='CopyImage'
               >
                 {copied ? (
-                  <CopyCopied size={18} className='text-status-success' />
+                  <CopyCopied size={18} className='text-status-success size-4.5' />
                 ) : (
-                  <CopyDefault size={18} />
+                  <CopyDefault className='size-4.5' size={18} />
                 )}
-              </button>
+              </Button>
             )}
             <DownloadButton
               attachmentId={xyne_file_id}

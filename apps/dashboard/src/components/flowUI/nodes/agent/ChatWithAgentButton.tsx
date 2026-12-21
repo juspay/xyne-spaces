@@ -2,6 +2,7 @@ import React from 'react';
 import { MessageSquare } from 'lucide-react';
 import { cn } from '../../../../utils/classNames';
 import { useOpenAgentChat } from '../../../../hooks/useOpenAgentChat';
+import { Button } from '@/components/ui/Button';
 
 export const ChatWithAgentButton: React.FC<{
   slug: string;
@@ -15,22 +16,20 @@ export const ChatWithAgentButton: React.FC<{
   }
 
   return (
-    <button
+    <Button
       type='button'
+      variant='outline'
+      size='sm'
       onClick={(event): void => {
         event.stopPropagation();
         openAgentChat(slug);
       }}
-      className={cn(
-        'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5',
-        'text-sm font-medium leading-5 text-foreground hover:bg-foreground/4',
-        className,
-      )}
+      className={cn('h-7', 'shrink-0', className)}
       data-track-category='AGENT_ARTIFACT'
       data-track-name='CLICK_CHAT_WITH_AGENT'
     >
-      <MessageSquare size={14} className='shrink-0' aria-hidden />
+      <MessageSquare size={14} className='shrink-0 size-3.5' aria-hidden />
       {label}
-    </button>
+    </Button>
   );
 };

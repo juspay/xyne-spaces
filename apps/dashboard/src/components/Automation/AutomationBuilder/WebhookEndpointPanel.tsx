@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Copy } from 'lucide-react';
 import { issueAutomationWebhook } from '../../../api/automationsApi';
+import { Button } from '@/components/ui/Button';
 
 export function WebhookEndpointPanel({
   automationId,
@@ -64,16 +65,18 @@ function CopyRow({ label, value }: { label: string; value: string }): React.Reac
       <code className='min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 text-[11px] text-foreground'>
         {value}
       </code>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         aria-label={`Copy ${label}`}
         onClick={copy}
         data-track-category='automation-builder'
         data-track-name='CopyWebhookEndpointValue'
-        className='flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground'
+        className='flex shrink-0 items-center justify-center size-6'
       >
         {copied ? <Check className='size-3.5' /> : <Copy className='size-3.5' />}
-      </button>
+      </Button>
     </div>
   );
 }

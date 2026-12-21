@@ -7,6 +7,7 @@ import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
 import { useDiffsTheme } from './useDiffsTheme';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { Button } from '@/components/ui/Button';
 
 function diffStat(patch: string): { added: number; removed: number } {
   let added = 0;
@@ -118,16 +119,18 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
         <div className='flex shrink-0 items-center gap-2'>
           <DiffStat added={stat.added} removed={stat.removed} />
           {!insidePreview && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => setExpanded(true)}
               aria-label='Expand diff'
-              className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='shrink-0 size-5'
               data-track-category='DIFF_ARTIFACT'
               data-track-name='EXPAND_DIFF'
             >
               <MaximizeFourArrow size={16} className='shrink-0' />
-            </button>
+            </Button>
           )}
         </div>
       </div>

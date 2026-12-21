@@ -35,6 +35,7 @@ import {
   SUBAGENT_OPTIONS,
   type ModelCardDraft,
 } from './modelConfig';
+import { Button } from '@/components/ui/Button';
 
 const RowSelect = <T extends string>({
   value,
@@ -174,16 +175,18 @@ export function ModelCard({ agent, canEdit }: { agent: Agent; canEdit: boolean }
           )}
           <DetailValue>{providerLabel}</DetailValue>
           {canEdit && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => setOrderOpen(true)}
               aria-label='Edit provider order'
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: edit provider order'
-              className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              className='flex shrink-0 items-center justify-center size-7'
             >
               <PencilEditLine className='size-4' aria-hidden />
-            </button>
+            </Button>
           )}
         </DetailRow>
 

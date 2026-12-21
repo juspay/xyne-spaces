@@ -16,6 +16,7 @@ import {
   normalizeCanvasLabelName,
 } from './canvasLabelUtils';
 import { notifyCanvasLabelsChanged } from './useCanvasLabels';
+import { Button } from '@/components/ui/Button';
 
 interface CanvasLabelManagerProps {
   canvas: Canvas;
@@ -227,9 +228,11 @@ export const CanvasLabelManager = ({
             />
             <span className='truncate'>{label.name}</span>
             {canEdit && (
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 type='button'
-                className='ml-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-background hover:text-foreground'
+                className='ml-0.5 flex shrink-0 items-center justify-center h-5 size-4'
                 title='Remove label'
                 aria-label={`Remove ${label.name}`}
                 disabled={isRemoving}
@@ -242,8 +245,12 @@ export const CanvasLabelManager = ({
                   label: label.name,
                 })}
               >
-                {isRemoving ? <Loader2 size={11} className='animate-spin' /> : <X size={11} />}
-              </button>
+                {isRemoving ? (
+                  <Loader2 size={11} className='animate-spin size-[11px]' />
+                ) : (
+                  <X className='size-[11px]' size={11} />
+                )}
+              </Button>
             )}
           </span>
         );
@@ -258,10 +265,13 @@ export const CanvasLabelManager = ({
           sideOffset={6}
           className='w-[262px] rounded-xl p-2 shadow-xl'
           trigger={
-            <button
+            <Button
               type='button'
+              variant='outline'
+              size='sm'
               className={cn(
-                'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-dashed border-border bg-background px-2 text-xs font-medium text-muted-foreground transition-all duration-150 hover:border-muted-foreground/40 hover:bg-accent hover:text-foreground',
+                'text-xs',
+                'h-6 shrink-0',
                 revealTriggerOnParentHover &&
                   !pickerOpen &&
                   'pointer-events-none opacity-0 group-hover/canvas-editor-title:pointer-events-auto group-hover/canvas-editor-title:opacity-100',
@@ -271,9 +281,9 @@ export const CanvasLabelManager = ({
               tabIndex={revealTriggerOnParentHover && !pickerOpen ? -1 : undefined}
               data-testid='canvas-label-manager-trigger'
             >
-              <Plus size={12} />
+              <Plus className='size-3' size={12} />
               <span>Add label</span>
-            </button>
+            </Button>
           }
         >
           <div className='flex max-h-[320px] flex-col'>
@@ -294,9 +304,11 @@ export const CanvasLabelManager = ({
 
             <div className='mt-2 flex max-h-[260px] flex-col gap-0.5 overflow-y-auto pr-1'>
               {canCreateLabel && normalizedSearch && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
-                  className='flex h-8 min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-accent'
+                  className='justify-start flex min-w-0 items-center gap-2 text-left'
                   disabled={Boolean(pendingLabelKey)}
                   onClick={() => void handleAddLabel(normalizedSearch)}
                   data-track-category='CANVAS'
@@ -306,11 +318,11 @@ export const CanvasLabelManager = ({
                     label: normalizedSearch,
                   })}
                 >
-                  <Plus size={14} className='shrink-0 text-muted-foreground' />
+                  <Plus size={14} className='shrink-0 text-muted-foreground size-3.5' />
                   <span className='min-w-0 flex-1 truncate'>
                     Create &quot;{normalizedSearch}&quot;
                   </span>
-                </button>
+                </Button>
               )}
 
               {filteredLabelOptionNames.map(name => {

@@ -17,6 +17,7 @@ import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { RenameHandleDialog } from '@/components/ClawAgents/RenameHandleDialog';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import type { AgentDetailActions } from './useAgentDetailActions';
+import { Button } from '@/components/ui/Button';
 
 const Action = ({
   label,
@@ -36,22 +37,19 @@ const Action = ({
   onClick: () => void;
 }): ReactElement => {
   const button = (
-    <button
+    <Button
       type='button'
+      variant={primary ? 'default' : 'ghost'}
+      size='sm'
       onClick={onClick}
       disabled={disabled || busy}
       data-track-category='Claw Agents'
       data-track-name={`Agent detail v2: ${label}`}
-      className={cn(
-        'flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-sm font-medium leading-[1.2] transition-colors disabled:pointer-events-none disabled:opacity-50',
-        primary
-          ? 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90'
-          : 'border-transparent text-foreground hover:bg-muted',
-      )}
+      className='h-7 shrink-0'
     >
       {busy ? <Loader2 className='size-3.5 animate-spin' aria-hidden /> : icon}
       {label}
-    </button>
+    </Button>
   );
 
   return hint === undefined ? (
@@ -127,12 +125,14 @@ export function AgentDetailHeaderV2({
 
   return (
     <div className='flex w-full items-center justify-between gap-4'>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={onBack}
         data-track-category='Claw Agents'
         data-track-name='Agent detail v2: back'
-        className='flex h-7 shrink-0 items-center rounded-[10px] pr-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+        className='flex shrink-0 items-center h-7 pr-2 gap-0 text-muted-foreground hover:text-foreground'
       >
         <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
           <ChevronBigLeft className='size-4' aria-hidden />
@@ -140,7 +140,7 @@ export function AgentDetailHeaderV2({
         <span className='text-base font-semibold leading-6 tracking-[-0.32px] text-foreground'>
           Agents
         </span>
-      </button>
+      </Button>
 
       <div className='flex shrink-0 items-center gap-1.5'>
         {showModerate && (
@@ -207,15 +207,17 @@ export function AgentDetailHeaderV2({
             align='end'
             sideOffset={4}
             trigger={
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 aria-label='More actions'
                 data-track-category='Claw Agents'
                 data-track-name='Agent detail v2: more actions'
-                className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                className='flex shrink-0 items-center justify-center size-7'
               >
                 <ThreeDotsMenuHorizontal className='size-4' aria-hidden />
-              </button>
+              </Button>
             }
             className='w-52 rounded-xl border border-border bg-popover p-1 shadow-md'
           >

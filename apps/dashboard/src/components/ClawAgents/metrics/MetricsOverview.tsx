@@ -13,6 +13,7 @@ import {
   formatSignedPct,
   type MetricDelta,
 } from './formatters';
+import { Button } from '@/components/ui/Button';
 
 const toneClass = (tone: MetricDelta['tone']): string => {
   if (tone === 'good') return 'text-emerald-600 dark:text-emerald-400';
@@ -133,15 +134,17 @@ const SummaryTiles = ({
         tone={toolErr?.tone ?? 'flat'}
       />
       {(cur.failed > 0 || cur.cancelled > 0) && (
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           onClick={() => onDrill('failed')}
           data-track-category='Claw Agents'
           data-track-name='Open failed runs drill'
-          className='rounded-lg border border-border px-3 py-2 text-left text-xs text-foreground hover:bg-muted lg:col-span-3'
+          className='justify-start text-xs text-left lg:col-span-3'
         >
           View {cur.failed} failed · {cur.cancelled} cancelled runs
-        </button>
+        </Button>
       )}
     </div>
   );

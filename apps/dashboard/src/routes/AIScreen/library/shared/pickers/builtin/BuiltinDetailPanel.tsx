@@ -1,6 +1,5 @@
 import { type ReactElement } from 'react';
 import { Grid01 } from '@xyne/icons';
-import { cn } from '@/utils/classNames';
 import { Pill } from '../../primitives/Pill';
 import { SectionHeading, Separator } from '../../primitives/Section';
 import { ToolRow } from '../../primitives/ToolRow';
@@ -14,6 +13,7 @@ import {
   type BuiltinCatalogEntry,
   type BuiltinSelection,
 } from './builtinCatalog';
+import { Button } from '@/components/ui/Button';
 
 const RISK_LABEL = { read: 'Read', write: 'Write', destructive: 'Destructive' } as const;
 const RISK_TONE = { read: 'success', write: 'warning', destructive: 'danger' } as const;
@@ -55,8 +55,10 @@ export function BuiltinDetailPanel({
               </span>
             </div>
           </div>
-          <button
+          <Button
             type='button'
+            variant={enabled ? 'outline' : 'default'}
+            size='sm'
             onClick={() =>
               onSelectionChange(
                 enabled ? disableEntry(selection, entry) : enableEntry(selection, entry),
@@ -64,15 +66,10 @@ export function BuiltinDetailPanel({
             }
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: toggle built-in group from detail'
-            className={cn(
-              'flex h-7 shrink-0 items-center justify-center rounded-lg border px-2 text-sm font-medium leading-[1.2] transition-colors',
-              enabled
-                ? 'border-border bg-card text-foreground hover:bg-muted'
-                : 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
-            )}
+            className='h-7 shrink-0'
           >
             {enabled ? 'Remove' : 'Add'}
-          </button>
+          </Button>
         </div>
         <Separator />
       </div>
@@ -83,17 +80,19 @@ export function BuiltinDetailPanel({
             label='Tools'
             info='Only the tools you select here can be called by this agent'
             action={
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() =>
                   onSelectionChange(setToolsSelected(selection, entry.tools, !allChosen))
                 }
                 data-track-category='Claw Agents'
                 data-track-name='Create agent v2: toggle all built-in tools'
-                className='shrink-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground'
+                className='text-xs shrink-0'
               >
                 {allChosen ? 'Clear all' : `Select all (${chosen.length}/${entry.tools.length})`}
-              </button>
+              </Button>
             }
           />
           <div className='grid w-full grid-cols-1 gap-x-12 gap-y-4 sm:grid-cols-2'>

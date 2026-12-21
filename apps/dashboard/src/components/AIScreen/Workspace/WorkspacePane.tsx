@@ -47,6 +47,7 @@ import { isLocalDiffArtifact } from './LocalDiffView';
 import { attachedLocalFolder } from './localFolderContext';
 import { useDesignStudio } from './design/designStudioContext';
 import { htmlFromMessage } from './design/designDocument';
+import { Button } from '@/components/ui/Button';
 
 export type WorkspaceTabId = 'artifacts' | 'sources' | 'preview' | 'files';
 
@@ -504,17 +505,19 @@ function WorkspacePaneInner({
       <div className='flex h-11 shrink-0 items-center gap-2 border-b border-border px-2'>
         {showDetail ? (
           <>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={goBack}
               aria-label='Back'
               title='Back'
-              className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+              className='grid shrink-0 place-items-center size-7'
               data-track-category='AskAI'
               data-track-name='workspace-artifact-back'
             >
-              <ArrowLeft className='h-4 w-4' />
-            </button>
+              <ArrowLeft className='size-4 h-4 w-4' />
+            </Button>
             <span className='flex min-w-0 flex-1 items-center gap-1.5'>
               {artifactKindIcon(selected.kind, 'h-3.5 w-3.5 shrink-0 text-muted-foreground')}
               <span className='truncate text-sm font-medium text-foreground' title={selected.title}>
@@ -551,30 +554,38 @@ function WorkspacePaneInner({
           </button>
         )}
         {
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onToggleMaximize}
             aria-label={maximized ? 'Restore workspace width' : 'Maximise workspace'}
             title={maximized ? 'Restore workspace width' : 'Maximise workspace'}
-            className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+            className='grid shrink-0 place-items-center size-7'
             data-track-category='AskAI'
             data-track-name='workspace-maximize'
           >
-            {maximized ? <Minimize2 className='h-4 w-4' /> : <Maximize2 className='h-4 w-4' />}
-          </button>
+            {maximized ? (
+              <Minimize2 className='size-4 h-4 w-4' />
+            ) : (
+              <Maximize2 className='size-4 h-4 w-4' />
+            )}
+          </Button>
         }
         {onCollapse && !maximized && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onCollapse}
             aria-label='Collapse workspace'
             title='Collapse workspace'
-            className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+            className='grid shrink-0 place-items-center size-7'
             data-track-category='AskAI'
             data-track-name='workspace-collapse'
           >
-            <PanelRightClose className='h-4 w-4' />
-          </button>
+            <PanelRightClose className='size-4 h-4 w-4' />
+          </Button>
         )}
       </div>
 

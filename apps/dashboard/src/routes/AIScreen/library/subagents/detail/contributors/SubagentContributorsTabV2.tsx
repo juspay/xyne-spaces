@@ -16,14 +16,12 @@ import {
 } from '../../../shared/primitives/DetailPrimitives';
 import { PersonRow } from '../../../agents/detail/people/PersonRow';
 import { AddContributorDialog } from './AddContributorDialog';
+import { Button } from '@/components/ui/Button';
 
 const LOCK_NOTE =
   'Only the person who created this subagent, an editor, or an admin can change who contributes.';
 const BUILT_IN_NOTE =
   'This is a built-in subagent. It ships with the platform, so it has no contributors to manage.';
-
-const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
 
 export function SubagentContributorsTabV2({
   subagent,
@@ -128,28 +126,32 @@ export function SubagentContributorsTabV2({
         info='People who can edit this subagent'
         trailing={
           <span className='flex items-center gap-1'>
-            <button
+            <Button
               type='button'
+              variant='ghost'
+              size='iconSm'
               onClick={toggleSearch}
               aria-label={searchOpen ? 'Hide search' : 'Search contributors'}
               aria-expanded={searchOpen}
               data-track-category='Claw Agents'
               data-track-name='Subagent detail v2: toggle contributor search'
-              className={ICON_BUTTON}
+              className='size-7'
             >
               <SearchDefault className='size-4' aria-hidden />
-            </button>
+            </Button>
             {canShare ? (
-              <button
+              <Button
                 type='button'
+                variant='ghost'
+                size='iconSm'
                 onClick={() => setAddOpen(true)}
                 aria-label='Add contributors'
                 data-track-category='Claw Agents'
                 data-track-name='Subagent detail v2: open add contributor'
-                className={ICON_BUTTON}
+                className='size-7'
               >
                 <PlusDefault className='size-4' aria-hidden />
-              </button>
+              </Button>
             ) : (
               <ReadOnlyBadge />
             )}
@@ -200,18 +202,20 @@ export function SubagentContributorsTabV2({
                         />
                       )}
                       {canShare && (
-                        <button
+                        <Button
                           type='button'
+                          variant='ghost'
+                          size='iconSm'
                           onClick={() => void removeContributor(row.userId, row.name)}
                           disabled={busyUserId !== null}
                           aria-label={`Remove ${row.name}`}
                           title={`Remove ${row.name}`}
                           data-track-category='Claw Agents'
                           data-track-name='Subagent detail v2: remove contributor'
-                          className={ICON_BUTTON}
+                          className='size-7'
                         >
                           <MultipleCrossCancelDefault className='size-4' aria-hidden />
-                        </button>
+                        </Button>
                       )}
                     </>
                   )

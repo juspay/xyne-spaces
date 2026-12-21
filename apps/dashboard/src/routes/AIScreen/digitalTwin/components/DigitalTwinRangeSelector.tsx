@@ -7,6 +7,7 @@ import {
   type DigitalTwinRange,
 } from '@/components/ClawAgents/digitalTwin/useDigitalTwinRange';
 import { DateRangeInputs } from './DateRangeInputs';
+import { Button } from '@/components/ui/Button';
 
 export type { DigitalTwinRange } from '@/components/ClawAgents/digitalTwin/useDigitalTwinRange';
 
@@ -104,16 +105,18 @@ export const DigitalTwinRangeSelector = ({
                 <DateRangeInputs range={r} trackName='Digital Twin backfill' showDayCount />
                 <div className='mt-2 flex flex-wrap gap-1.5'>
                   {QUICK_DAYS.map(n => (
-                    <button
+                    <Button
+                      className='px-2.5 py-0.5 text-xs'
+                      variant='outline'
+                      size='inline'
                       key={n}
                       type='button'
                       onClick={() => r.applyQuickDays(n)}
                       data-track-category='Claw Agents'
                       data-track-name='Digital Twin backfill quick days'
-                      className='rounded-lg border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground'
                     >
                       last {n}d
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>

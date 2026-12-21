@@ -6,6 +6,7 @@ import { WidgetPreview, InsideWidgetPreviewContext } from './WidgetPreview';
 import { cn } from '../../../utils/classNames';
 import { MarkdownMessageRenderer } from '../../ui/MessageBubble/MarkdownMessageRenderer';
 import { createMarkdownComponents } from '../../../utils/markdownComponents';
+import { Button } from '@/components/ui/Button';
 
 /**
  * PR artifact — an agent-authored, read-only status card for a pull request.
@@ -146,15 +147,15 @@ export const PrNode: React.FC<PrNodeProps> = ({ node }) => {
 
       <div className='flex items-center gap-2 border-t border-border bg-foreground/3 px-4 py-3'>
         {!insidePreview && (
-          <button
+          <Button
+            variant='outline'
             type='button'
             onClick={() => setDetailsOpen(true)}
-            className='rounded-lg border border-border bg-background px-2 py-1.5 text-sm font-medium leading-[1.2] text-foreground'
             data-track-category='PR_ARTIFACT'
             data-track-name='OPEN_DETAILS_PREVIEW'
           >
             View Details
-          </button>
+          </Button>
         )}
         {prUrl && <FooterLink href={prUrl}>{providerOpenLabel(props.provider)}</FooterLink>}
       </div>

@@ -8,6 +8,7 @@ import { CliDoc } from './CliDoc';
 import { McpDoc } from './McpDoc';
 import { SdkDoc } from './SdkDoc';
 import { StorageDoc } from './StorageDoc';
+import { Button } from '@/components/ui/Button';
 
 function Header({ tool }: { tool: DeveloperTool }): ReactElement {
   return (
@@ -48,12 +49,14 @@ const DeveloperToolDetailV2 = (): ReactElement => {
     <div className='h-full overflow-y-auto no-scrollbar' data-component='DeveloperToolDetailV2'>
       <div className='mx-auto flex w-full max-w-[800px] flex-col gap-10 px-6 pb-12'>
         <div className='bg-background sticky top-0 z-10 flex flex-col gap-6 pb-3 pt-6'>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => void navigate(`${libraryPath}?tab=developers`)}
             data-track-category='Developer tools'
             data-track-name='Developer tool detail: back'
-            className='flex h-7 w-fit shrink-0 items-center rounded-[10px] pr-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='flex w-fit shrink-0 items-center h-7 pr-2 gap-0 text-muted-foreground hover:text-foreground'
           >
             <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
               <ChevronBigLeft className='size-4' aria-hidden />
@@ -61,7 +64,7 @@ const DeveloperToolDetailV2 = (): ReactElement => {
             <span className='text-base font-semibold leading-6 tracking-[-0.32px] text-foreground'>
               Developers
             </span>
-          </button>
+          </Button>
         </div>
 
         {tool ? (

@@ -17,6 +17,7 @@ import { formatRelativeTime } from '../../utils/dateUtils';
 import { Popover } from '../ui/Popover';
 import { Tooltip } from '../ui/Tooltip';
 import { AgentGlyph } from './AIAgentSelector';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Agents in the chat UI: who a conversation was with (history rows and their
@@ -236,16 +237,18 @@ export function ConversationAgentFilter({
       <span className='truncate'>{active.name}</span>
     </button>
   ) : (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       aria-label='Filter chats by agent'
       title='Filter by agent'
-      className='flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+      className='flex items-center justify-center size-6'
       data-track-category='XyneAI'
       data-track-name='OPEN_AGENT_FILTER'
     >
       <ListFilter className='size-3.5' aria-hidden />
-    </button>
+    </Button>
   );
 
   return (
@@ -281,16 +284,18 @@ export function ConversationAgentFilter({
         </div>
       </Popover>
       {active && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => onChange(null)}
           aria-label='Clear agent filter'
-          className='absolute right-1 flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='absolute right-1 flex items-center justify-center rounded-full size-4'
           data-track-category='XyneAI'
           data-track-name='CLEAR_AGENT_FILTER'
         >
           <X className='size-3' aria-hidden />
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -14,9 +14,7 @@ import {
   type DesignShare,
 } from '../../../../services/XyneAI/designShareService';
 import { Skeleton } from '@xyne/ui/components/skeleton';
-
-const ACTION =
-  'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50';
+import { Button } from '@/components/ui/Button';
 
 export function DesignShareButton({
   conversationId,
@@ -33,19 +31,21 @@ export function DesignShareButton({
   const shareable = Boolean(conversationId && attachmentId);
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='sm'
       type='button'
       disabled={!shareable}
       aria-label='Share design'
       title={shareable ? 'Share a public link' : 'Only saved versions can be shared'}
-      className='inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:bg-secondary/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-secondary data-[state=open]:text-foreground'
+      className='text-xs inline-flex items-center gap-1 h-7 disabled:pointer-events-auto disabled:cursor-not-allowed'
       data-track-category='AskAI'
       data-track-name='design-share-open'
       data-testid='design-share'
     >
-      <Link2 className='h-3.5 w-3.5' />
+      <Link2 className='size-3.5' />
       Share
-    </button>
+    </Button>
   );
 
   if (!shareable) return trigger;
@@ -154,15 +154,16 @@ function DesignSharePanel({
       ) : shareQuery.isError ? (
         <p className='text-xs text-muted-foreground'>
           Couldn’t load the link.{' '}
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => void shareQuery.refetch()}
-            className='font-medium text-foreground underline'
             data-track-category='AskAI'
             data-track-name='design-share-retry'
           >
             Retry
-          </button>
+          </Button>
         </p>
       ) : share ? (
         <>
@@ -177,17 +178,19 @@ function DesignSharePanel({
               data-track-category='AskAI'
               data-track-name='design-share-select-link'
             />
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={copy}
-              className={`${ACTION} border border-border text-foreground hover:bg-secondary/60`}
+              className='text-xs h-7'
               data-track-category='AskAI'
               data-track-name='design-share-copy'
               data-testid='design-share-copy'
             >
-              {copied ? <Check className='h-3.5 w-3.5' /> : <Copy className='h-3.5 w-3.5' />}
+              {copied ? <Check className='size-3.5' /> : <Copy className='size-3.5' />}
               {copied ? 'Copied' : 'Copy'}
-            </button>
+            </Button>
             <a
               href={url}
               target='_blank'
@@ -207,77 +210,87 @@ function DesignSharePanel({
           {outdated && (
             <div className='flex items-center justify-between gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground'>
               <span>The link shows an earlier version.</span>
-              <button
+              <Button
+                variant='secondary'
+                size='sm'
                 type='button'
                 disabled={busy !== null}
                 onClick={() => void publish()}
-                className={`${ACTION} bg-foreground text-background hover:bg-foreground/90`}
+                className='text-xs h-7 bg-foreground text-background hover:bg-foreground/90'
                 data-track-category='AskAI'
                 data-track-name='design-share-update'
                 data-testid='design-share-update'
               >
-                {busy === 'publish' && <Loader2 className='h-3.5 w-3.5 animate-spin' />}
+                {busy === 'publish' && <Loader2 className='animate-spin size-3.5' />}
                 Update link
-              </button>
+              </Button>
             </div>
           )}
           {confirmRevoke ? (
             <div className='flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-foreground'>
               <span>Anyone with the link loses access.</span>
               <span className='flex gap-1'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
                   onClick={() => setConfirmRevoke(false)}
-                  className={`${ACTION} text-muted-foreground hover:bg-secondary/60`}
+                  className='text-xs h-7'
                   data-track-category='AskAI'
                   data-track-name='design-share-revoke-cancel'
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='destructive'
+                  size='sm'
                   type='button'
                   disabled={busy !== null}
                   onClick={() => void revoke()}
-                  className={`${ACTION} bg-destructive text-destructive-foreground hover:bg-destructive/90`}
+                  className='text-xs h-7'
                   data-track-category='AskAI'
                   data-track-name='design-share-revoke-confirm'
                   data-testid='design-share-revoke-confirm'
                 >
-                  {busy === 'revoke' && <Loader2 className='h-3.5 w-3.5 animate-spin' />}
+                  {busy === 'revoke' && <Loader2 className='animate-spin size-3.5' />}
                   Revoke
-                </button>
+                </Button>
               </span>
             </div>
           ) : (
-            <button
+            <Button
+              variant='destructive'
+              size='sm'
               type='button'
               onClick={() => setConfirmRevoke(true)}
-              className={`${ACTION} w-fit px-0 text-destructive hover:underline`}
+              className='text-xs h-7 w-fit'
               data-track-category='AskAI'
               data-track-name='design-share-revoke'
               data-testid='design-share-revoke'
             >
               Revoke link
-            </button>
+            </Button>
           )}
         </>
       ) : (
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           type='button'
           disabled={busy !== null}
           onClick={() => void publish()}
-          className={`${ACTION} h-8 w-fit bg-foreground text-background hover:bg-foreground/90`}
+          className='h-7 text-xs w-fit bg-foreground text-background hover:bg-foreground/90'
           data-track-category='AskAI'
           data-track-name='design-share-publish'
           data-testid='design-share-publish'
         >
           {busy === 'publish' ? (
-            <Loader2 className='h-3.5 w-3.5 animate-spin' />
+            <Loader2 className='animate-spin size-3.5' />
           ) : (
-            <Link2 className='h-3.5 w-3.5' />
+            <Link2 className='size-3.5' />
           )}
           Create link
-        </button>
+        </Button>
       )}
 
       {hasUnsavedEdits && (

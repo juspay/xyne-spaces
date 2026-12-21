@@ -3,6 +3,7 @@ import { ChevronBigLeft, FilterLines, MultipleCrossCancelDefault, SearchBig } fr
 import { cn } from '@/utils/classNames';
 import { Dialog } from '@/components/ui/Dialog/index';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 export interface FilterOption {
   id: string | null;
@@ -162,35 +163,39 @@ export function BrowseDialog({
         )}
       >
         {detail ? (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={detail.onBack}
             title={`Back to ${title}`}
             aria-label={`Back to ${title}`}
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: browse back'
-            className='flex h-7 shrink-0 items-center rounded-[10px] pr-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='flex shrink-0 items-center h-7 pr-2 gap-0 text-muted-foreground hover:text-foreground'
           >
             <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
               <ChevronBigLeft className='size-4' aria-hidden />
             </span>
             <span className='text-sm font-normal leading-5 tracking-[-0.28px]'>Back</span>
-          </button>
+          </Button>
         ) : (
           <span className='text-base font-semibold leading-6 tracking-[-0.16px] text-foreground'>
             {title}
           </span>
         )}
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => onOpenChange(false)}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name='Create agent v2: close browse dialog'
-          className='flex size-7 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='flex shrink-0 items-center justify-center size-7'
         >
           <MultipleCrossCancelDefault className='size-4' aria-hidden />
-        </button>
+        </Button>
       </div>
 
       {detail ? (
@@ -240,15 +245,17 @@ export function BrowseDialog({
                 <p className='text-sm font-normal text-muted-foreground'>
                   Couldn&apos;t load this list.
                 </p>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={onRetry}
                   data-track-category='Claw Agents'
                   data-track-name='Create agent v2: browse retry'
-                  className='text-sm font-medium text-(--mention-color) underline underline-offset-2'
+                  className='border-0 rounded-none hover:bg-transparent dark:hover:bg-transparent hover:text-(--mention-color) text-sm font-medium text-(--mention-color) underline underline-offset-2'
                 >
                   Retry
-                </button>
+                </Button>
               </div>
             ) : emptyMessage ? (
               <div className='flex flex-1 items-center justify-center px-6'>

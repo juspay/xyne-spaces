@@ -4,6 +4,7 @@ import { downloadFile } from '../../../services/clients/fileFetchService';
 import type { ConversationArtifact } from '../../../services/XyneAI/XyneAIArtifactsService';
 import { previewerFor } from '../../FilePreview/registry';
 import { artifactKindIcon, artifactKindLabel } from './artifactKinds';
+import { Button } from '@/components/ui/Button';
 
 const DELIVERED_KINDS = new Set<ConversationArtifact['kind']>([
   'FILE',
@@ -97,7 +98,9 @@ export function DeliveredArtifactChip({
         </span>
       </button>
       {attachmentId && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => {
             void downloadFile(
@@ -107,12 +110,12 @@ export function DeliveredArtifactChip({
           }}
           aria-label='Download'
           title='Download'
-          className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+          className='grid shrink-0 place-items-center size-7'
           data-track-category='AskAI'
           data-track-name='DeliveredArtifactDownload'
         >
-          <Download className='h-4 w-4' />
-        </button>
+          <Download className='size-4 h-4 w-4' />
+        </Button>
       )}
     </div>
   );

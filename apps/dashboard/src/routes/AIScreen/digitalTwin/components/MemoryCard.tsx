@@ -38,7 +38,7 @@ export const MemoryCard = ({
               aria-label='Delete memory'
               data-track-category='Claw Agents'
               data-track-name='Digital Twin delete memory'
-              className='shrink-0 text-muted-foreground hover:text-destructive focus-visible:bg-muted focus-visible:ring-0'
+              className='shrink-0 focus-visible:ring-0'
             >
               <DeleteDustbin01 className='size-4' aria-hidden />
             </Button>
@@ -61,16 +61,17 @@ export const MemoryCard = ({
             </span>
           ),
           memory.curatorReasoning && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               key='curator'
               type='button'
               onClick={() => setShowReasoning(s => !s)}
               data-track-category='Claw Agents'
               data-track-name='Digital Twin memory curator reasoning'
-              className='underline-offset-2 hover:text-foreground hover:underline'
             >
               {showReasoning ? 'hide curator' : 'why?'}
-            </button>
+            </Button>
           ),
         ]}
       />

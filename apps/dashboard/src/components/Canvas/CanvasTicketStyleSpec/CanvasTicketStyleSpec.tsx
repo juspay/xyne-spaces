@@ -8,6 +8,7 @@ import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { queries } from '../../../zero/queries';
 import Avatar from '../../ui/Avatar/Avatar';
 import { HoverCard } from '../../ui/HoverCard/HoverCard';
+import { Button } from '@/components/ui/Button';
 
 export const CANVAS_TICKET_ATTR = 'data-canvas-ticket-id';
 export const CANVAS_TICKET_SELECTOR = `[${CANVAS_TICKET_ATTR}]`;
@@ -169,9 +170,11 @@ function CanvasTicketAnchor({ ticketId, contentRef }: CanvasTicketAnchorProps): 
               <span className='max-w-24 truncate'>{priorityLabel}</span>
             </span>
 
-            <button
+            <Button
+              variant='outline'
+              size='inline'
               type='button'
-              className='ml-auto shrink-0 rounded-md border border-border bg-background px-3 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent'
+              className='px-3 py-1 text-xs ml-auto shrink-0'
               data-track-category='CANVAS'
               data-track-name='OPEN_CANVAS_TICKET_PREVIEW'
               onClick={event => {
@@ -181,7 +184,7 @@ function CanvasTicketAnchor({ ticketId, contentRef }: CanvasTicketAnchorProps): 
               }}
             >
               Open
-            </button>
+            </Button>
           </div>
         </div>
       ) : (

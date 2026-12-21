@@ -819,20 +819,17 @@ export function AutomationBuilder({
         <div className='flex items-center gap-3'>
           {!readOnlyPreview && (
             <Tooltip content='Back to automations' side='bottom'>
-              <button
+              <Button
                 type='button'
+                variant='ghost'
+                size='iconSm'
                 onClick={onBack}
                 aria-label='Back to automations list'
                 data-track-category='automation-builder'
                 data-track-name='back-to-list'
-                className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-                  'hover:text-foreground hover:bg-accent/40',
-                  'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-                )}
               >
                 <ArrowLeft className='size-4' aria-hidden='true' />
-              </button>
+              </Button>
             </Tooltip>
           )}
           <InlineEditableText
@@ -867,17 +864,19 @@ export function AutomationBuilder({
               }
               side='bottom'
             >
-              <button
+              <Button
                 type='button'
+                variant='outline'
+                size='sm'
                 onClick={() => savedId && onShowVersionHistory?.(savedId)}
                 disabled={!onShowVersionHistory}
                 data-track-category='automation-builder'
                 data-track-name='header-version-indicator'
-                className='rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent/40 disabled:pointer-events-none'
+                className='text-[11px] h-5 rounded-full'
               >
                 v{versionPosition.number}
                 {versionPosition.total > 1 ? ` / ${versionPosition.total}` : ''}
-              </button>
+              </Button>
             </Tooltip>
           )}
           {!editMode &&
@@ -885,20 +884,17 @@ export function AutomationBuilder({
           savedId &&
           savedStatus === AutomationStatusValues.DRAFT ? (
             <Tooltip content='Delete draft' side='bottom'>
-              <button
+              <Button
                 type='button'
+                variant='ghost'
+                size='iconSm'
                 onClick={() => setDeleteDialogOpen(true)}
                 aria-label={`Delete draft automation ${name || 'Untitled automation'}`}
                 data-track-category='automation-builder'
                 data-track-name='header-delete-draft'
-                className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-                  'hover:bg-red-500/10 hover:text-red-600',
-                  'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-500/40',
-                )}
               >
                 <Trash2 className='size-4' aria-hidden='true' />
-              </button>
+              </Button>
             </Tooltip>
           ) : null}
 

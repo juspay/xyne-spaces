@@ -87,20 +87,22 @@ function DisclosureButton({
   children: ReactNode;
 }): ReactElement {
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={onClick}
       aria-expanded={open}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className='flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground'
+      className='text-xs flex items-center gap-1'
     >
       {children}
       <ChevronDown
         className={cn('size-4 transition-transform', open && 'rotate-180')}
         aria-hidden
       />
-    </button>
+    </Button>
   );
 }
 
@@ -515,6 +517,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
                     Use the written scope
                   </Button>
                   <Button
+                    variant='secondary'
                     onClick={() => saveOwn(draft)}
                     disabled={busy || draft.trim() === own}
                     loading={busy}

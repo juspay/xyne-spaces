@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FC, type RefOb
 import { createRoot, type Root } from 'react-dom/client';
 import { ChevronDown, Filter, Plus, Search, X } from 'lucide-react';
 import { Input } from '../ui/Input';
+import { Button } from '@/components/ui/Button';
 
 const TABLE_FILTER_ID_ATTR = 'data-canvas-table-filter-id';
 const TABLE_FILTER_HIGHLIGHT_NAME = 'canvas-table-filter-match';
@@ -774,9 +775,11 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
               className='inline-flex shrink-0'
               title={hasMaxFilters ? 'Capped at 6 max filters' : undefined}
             >
-              <button
+              <Button
+                variant='outline'
+                size='iconSm'
                 type='button'
-                className='inline-flex size-6 cursor-pointer items-center justify-center rounded-md border bg-popover text-muted-foreground shadow-none transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:cursor-default disabled:opacity-[0.45]'
+                className='inline-flex items-center justify-center shadow-none size-6 disabled:pointer-events-auto disabled:cursor-not-allowed'
                 data-track-category='CANVAS'
                 data-track-name='table_filter_add'
                 aria-label='Add table filter'
@@ -785,12 +788,14 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                 onMouseDown={event => event.preventDefault()}
                 onClick={addFilter}
               >
-                <Plus size={14} strokeWidth={2} />
-              </button>
+                <Plus className='size-3.5' size={14} strokeWidth={2} />
+              </Button>
             </span>
-            <button
+            <Button
+              variant='outline'
+              size='iconSm'
               type='button'
-              className='inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border bg-popover text-muted-foreground shadow-none transition-colors hover:bg-accent hover:text-foreground'
+              className='inline-flex shrink-0 items-center justify-center shadow-none size-6'
               data-track-category='CANVAS'
               data-track-name='table_filter_close'
               aria-label={
@@ -806,8 +811,8 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                 setIsOpen(false);
               }}
             >
-              <X size={14} strokeWidth={2} />
-            </button>
+              <X className='size-3.5' size={14} strokeWidth={2} />
+            </Button>
           </div>
           <div className='flex w-full flex-col gap-1.5 overflow-visible'>
             {filterRows.map((rowFilters, rowIndex) => (
@@ -839,9 +844,11 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                       {columnIndex > 0 && renderFilterConnector()}
                       <div className='relative flex h-8 min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 p-[3px]'>
                         <div className='relative flex-none'>
-                          <button
+                          <Button
+                            variant='outline'
+                            size='sm'
                             type='button'
-                            className='inline-flex h-[26px] w-36 min-w-36 max-w-36 cursor-pointer items-center justify-between gap-1 rounded-md border-0 bg-popover px-2 text-left text-xs leading-4 tracking-normal text-popover-foreground shadow-none transition-colors hover:bg-accent hover:text-accent-foreground'
+                            className='text-xs inline-flex min-w-36 max-w-36 items-center justify-between gap-1 text-left shadow-none h-7'
                             data-track-category='CANVAS'
                             data-track-name='table_filter_column_menu_open'
                             aria-label='Filter table column'
@@ -859,9 +866,9 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                             <ChevronDown
                               size={14}
                               strokeWidth={2}
-                              className='shrink-0 text-muted-foreground'
+                              className='shrink-0 text-muted-foreground size-3.5'
                             />
-                          </button>
+                          </Button>
                           {openColumnFilterId === filter.id && (
                             <div
                               className='absolute left-0 top-8 z-110 max-h-44 w-44 overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-popover-foreground shadow-md'
@@ -925,9 +932,11 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                               }
                             />
                           </div>
-                          <button
+                          <Button
+                            variant='outline'
+                            size='iconSm'
                             type='button'
-                            className='inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-accent hover:text-foreground'
+                            className='inline-flex shrink-0 items-center justify-center shadow-none size-6'
                             data-track-category='CANVAS'
                             data-track-name='table_filter_remove'
                             aria-label='Remove table filter'
@@ -935,8 +944,8 @@ const CanvasTableFilterWidget: FC<TableFilterWidgetProps> = ({ blockContent, tab
                             onMouseDown={event => event.preventDefault()}
                             onClick={() => removeFilter(filter.id)}
                           >
-                            <X size={14} strokeWidth={2} />
-                          </button>
+                            <X className='size-3.5' size={14} strokeWidth={2} />
+                          </Button>
                           {showAutocomplete && (
                             <div className='absolute left-0 top-8 z-100 max-h-44 w-full overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-popover-foreground shadow-md'>
                               {autocompleteOptions.map(option => (

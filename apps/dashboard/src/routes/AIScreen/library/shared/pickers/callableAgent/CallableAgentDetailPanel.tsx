@@ -1,6 +1,5 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { Staroflife, Tools, UserBot } from '@xyne/icons';
-import { cn } from '@/utils/classNames';
 import { Textarea } from '@/components/ui/Textarea';
 import { useClawAgentDetail } from '@/hooks/useClawAgentDetail';
 import { ScrollFadeBox } from '../../primitives/ProseBox';
@@ -22,6 +21,7 @@ import { isSubagentSelected } from '../subagent/subagentCatalog';
 import { useSubagentCatalog } from '../subagent/useSubagentCatalog';
 import type { ToolboxSelection } from '@/services/claw/clawToolsTypes';
 import { statusPill, type CallableAgentEntry } from './callableAgentCatalog';
+import { Button } from '@/components/ui/Button';
 
 const REASON_MIN = 3;
 const REASON_MAX = 1000;
@@ -182,22 +182,18 @@ export function CallableAgentDetailPanel({
             </div>
           </div>
 
-          <button
+          <Button
             type='button'
+            variant={added ? 'outline' : 'default'}
+            size='sm'
             onClick={() => (added ? onRemove() : onAdd(reason.trim()))}
             disabled={busy || (!added && reasonTooShort)}
             data-track-category='Claw Agents'
             data-track-name={added ? 'RemoveCallableAgent' : 'RequestDelegation'}
-            className={cn(
-              'flex h-7 shrink-0 items-center justify-center rounded-lg border px-2 text-sm font-medium leading-[1.2] transition-colors',
-              'disabled:cursor-not-allowed disabled:opacity-50',
-              added
-                ? 'border-border bg-card text-foreground hover:bg-muted'
-                : 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
-            )}
+            className='h-7 shrink-0'
           >
             {added ? 'Remove' : entry.needsApproval ? 'Request access' : 'Add'}
-          </button>
+          </Button>
         </div>
 
         {description && (

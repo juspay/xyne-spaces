@@ -63,15 +63,17 @@ function StepRow({
       {isActive && (
         <div className='flex shrink-0 items-center gap-3'>
           {onSkip && (
-            <button
+            <Button
+              className='text-xs'
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={onSkip}
               data-track-category='Claw Admin'
               data-track-name={`Skip ${label}`}
-              className='text-xs text-muted-foreground transition-colors hover:text-foreground'
             >
               Skip
-            </button>
+            </Button>
           )}
           <Button
             type='button'

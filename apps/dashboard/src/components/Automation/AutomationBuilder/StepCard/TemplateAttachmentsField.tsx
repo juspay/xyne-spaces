@@ -28,6 +28,7 @@ import {
 import { VariablePicker } from '../VariablePicker/VariablePicker';
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
 import { inlineAuthenticatedImages } from '../../../../utils/inlineAuthenticatedImages';
+import { Button } from '@/components/ui/Button';
 
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -255,19 +256,20 @@ export function TemplateAttachmentsField({
 
       {!readOnly && value.length < MAX_FILES ? (
         <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
-          <button
+          <Button
+            variant='outline'
             type='button'
             data-track-category='automation-builder'
             data-track-name='send-message-create-template'
             onClick={openNewFileEditor}
-            className='flex min-h-20 items-center justify-center gap-3 rounded-md border border-border px-4 py-3 text-left text-muted-foreground hover:border-foreground/30 hover:bg-accent/30 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40'
+            className='flex items-center justify-center gap-3 text-left'
           >
             <FileCode2 className='size-4' />
             <span className='flex flex-col'>
               <span className='text-sm font-medium text-foreground'>Create a file</span>
               <span className='text-[11px]'>Start a new text template</span>
             </span>
-          </button>
+          </Button>
           <button
             type='button'
             data-track-category='automation-builder'
@@ -409,16 +411,18 @@ export function TemplateAttachmentsField({
               sideOffset={4}
               className='overflow-hidden rounded-xl p-0'
               trigger={
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   type='button'
                   data-track-category='automation-builder'
                   data-track-name='template-editor-insert-variable'
                   disabled={editorLoading}
-                  className='flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs text-foreground hover:bg-accent'
+                  className='text-xs flex items-center gap-1.5'
                 >
                   <Variable className='size-3.5' />
                   Insert variable
-                </button>
+                </Button>
               }
             >
               <VariablePicker
@@ -465,28 +469,29 @@ export function TemplateAttachmentsField({
             )}
           </div>
           <div className='flex items-center justify-end gap-2 border-t border-border px-5 py-3'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               data-track-category='automation-builder'
               data-track-name='template-editor-cancel'
               disabled={editorSaving}
               onClick={() => setEditorSession(null)}
-              className='h-9 rounded-md border border-border px-3 text-sm text-foreground hover:bg-accent disabled:opacity-50'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='secondary'
               type='button'
               data-track-category='automation-builder'
               data-track-name='template-editor-apply'
               data-ph-capture-attribute-track-id='automation_template_save'
               disabled={editorLoading || editorSaving}
               onClick={() => void saveEditor()}
-              className='flex h-9 items-center gap-2 rounded-md bg-foreground px-3 text-sm text-background hover:opacity-90 disabled:opacity-50'
+              className='flex items-center gap-2 bg-foreground text-sm text-background'
             >
               {editorSaving ? <Loader2 className='size-3.5 animate-spin' /> : null}
               {editorSession?.kind === 'new' ? 'Create and attach' : 'Apply changes'}
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>
@@ -630,21 +635,20 @@ function IconButton({
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <button
+    <Button
       type='button'
+      variant='ghost'
+      size='iconSm'
       data-track-category='automation-builder'
       data-track-name='template-attachment-action'
       aria-label={label}
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className={cn(
-        'flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40',
-        forceInteractive && 'pointer-events-auto',
-      )}
+      className={cn(forceInteractive && 'pointer-events-auto')}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

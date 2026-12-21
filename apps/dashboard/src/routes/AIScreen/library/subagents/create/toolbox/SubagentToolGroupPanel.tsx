@@ -1,6 +1,5 @@
 import { type ReactElement } from 'react';
 import { CheckTickSquare, Grid01, Square } from '@xyne/icons';
-import { cn } from '@/utils/classNames';
 import { SectionHeading, Separator } from '../../../shared/primitives/Section';
 import { humanizeToolName } from '../../../shared/primitives/ToolRow';
 import {
@@ -13,6 +12,7 @@ import {
   type SubagentToolGroup,
   type SubagentToolKind,
 } from './subagentToolCatalog';
+import { Button } from '@/components/ui/Button';
 
 interface SubagentToolGroupPanelProps {
   group: SubagentToolGroup;
@@ -47,22 +47,19 @@ export function SubagentToolGroupPanel({
             </span>
           </div>
         </div>
-        <button
+        <Button
           type='button'
+          variant={enabled ? 'outline' : 'default'}
+          size='sm'
           onClick={() =>
             onSelectionChange(setToolsSelected(selection, kind, group.tools, !enabled))
           }
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: toggle tool group from detail'
-          className={cn(
-            'flex h-7 shrink-0 items-center justify-center rounded-lg border px-2 text-sm font-medium leading-[1.2] transition-colors',
-            enabled
-              ? 'border-border bg-card text-foreground hover:bg-muted'
-              : 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
-          )}
+          className='h-7 shrink-0'
         >
           {enabled ? 'Remove' : 'Add'}
-        </button>
+        </Button>
       </div>
 
       <Separator />
@@ -72,17 +69,19 @@ export function SubagentToolGroupPanel({
           label='Tools'
           info='Only the tools you select here can be called by this subagent'
           action={
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() =>
                 onSelectionChange(setToolsSelected(selection, kind, group.tools, !allChosen))
               }
               data-track-category='Claw Agents'
               data-track-name='Create subagent v2: toggle all tools in group'
-              className='shrink-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground'
+              className='text-xs shrink-0'
             >
               {allChosen ? 'Clear all' : `Select all (${chosen.length}/${group.tools.length})`}
-            </button>
+            </Button>
           }
         />
         <div className='grid w-full grid-cols-1 gap-x-12 gap-y-4 sm:grid-cols-2'>

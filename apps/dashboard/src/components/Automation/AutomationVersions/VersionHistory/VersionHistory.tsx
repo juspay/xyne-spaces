@@ -40,16 +40,18 @@ export function VersionHistory({
   return (
     <div className='flex h-full w-full flex-col bg-background'>
       <div className='flex items-center gap-3 border-b border-border px-6 py-4'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onBack}
           aria-label='Back'
           data-track-category='automation-versions'
           data-track-name='version-history-back'
-          className='flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/40'
+          className='flex items-center justify-center'
         >
           <ArrowLeft className='size-4' />
-        </button>
+        </Button>
         <h1 className='flex-1 text-base font-semibold text-foreground'>Version history</h1>
         {versions.length > 1 && (
           <Button

@@ -30,6 +30,7 @@ import {
   defaultRange,
   type ControlPanel,
 } from './controlPanelShared';
+import { Button } from '@/components/ui/Button';
 
 const ANY = '__any__';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -82,7 +83,9 @@ const SessionId = ({ id }: { id: string }): ReactElement => {
   const [copied, setCopied] = useState(false);
   const Icon = copied ? CopyCopied : CopyDefault;
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       aria-label='Copy session id'
       title={id}
@@ -95,11 +98,11 @@ const SessionId = ({ id }: { id: string }): ReactElement => {
       }}
       data-track-category={TRACK}
       data-track-name='copy-run-session-id'
-      className='inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+      className='px-1 py-0.5 text-[11px] inline-flex items-center gap-1'
     >
       {id.slice(0, 8)}
       <Icon className='size-3' aria-hidden />
-    </button>
+    </Button>
   );
 };
 

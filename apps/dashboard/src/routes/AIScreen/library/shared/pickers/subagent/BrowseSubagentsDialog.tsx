@@ -18,6 +18,7 @@ import {
   type SubagentCatalogEntry,
   type SubagentSelection,
 } from './subagentCatalog';
+import { Button } from '@/components/ui/Button';
 
 const FILTER_OPTIONS: readonly FilterOption[] = [
   { id: null, label: 'All' },
@@ -72,21 +73,23 @@ const SubagentCard = ({
       </span>
     </button>
 
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={onToggle}
       aria-label={`${selected ? 'Remove' : 'Add'} ${entry.name}`}
       title={`${selected ? 'Remove' : 'Add'} ${entry.name}`}
       data-track-category='Claw Agents'
       data-track-name='Create agent v2: quick toggle subagent'
-      className='absolute right-4 top-4 flex size-7 items-center justify-center rounded-lg text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100'
+      className='absolute right-4 top-4 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 size-7'
     >
       {selected ? (
         <MultipleCrossCancelDefault className='size-4' aria-hidden />
       ) : (
         <PlusDefault className='size-4' aria-hidden />
       )}
-    </button>
+    </Button>
   </div>
 );
 

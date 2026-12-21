@@ -17,6 +17,7 @@ import {
 } from '../../workspaceItems/primitives';
 import { itemFromArtifact } from '../../workspaceItems';
 import { AiBrowserItemView } from './AiBrowserItemView';
+import { Button } from '@/components/ui/Button';
 
 function attachmentDownloadUrl(refId: string): string {
   return `/xyne-ai/v2/attachments/${encodeURIComponent(refId)}/download`;
@@ -27,19 +28,21 @@ export function artifactInlineActions(artifact: ConversationArtifact): ReactElem
 
   if (artifact.kind === 'SPEC') {
     return (
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={() => {
           void downloadFile(attachmentDownloadUrl(artifact.openRef.refId), artifact.title);
         }}
         aria-label='Download'
         title='Download'
-        className='grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+        className='grid place-items-center size-7'
         data-track-category='AskAI'
         data-track-name='workspace-artifact-download'
       >
-        <Download className='h-4 w-4' />
-      </button>
+        <Download className='size-4 h-4 w-4' />
+      </Button>
     );
   }
 
@@ -59,17 +62,19 @@ export function artifactInlineActions(artifact: ConversationArtifact): ReactElem
 
   if (url && linkable) {
     return (
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={event => openLink(url, event, { force: 'external' })}
         aria-label='Open in a new tab'
         title='Open in a new tab'
-        className='grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+        className='grid place-items-center size-7'
         data-track-category='AskAI'
         data-track-name='workspace-artifact-open-tab'
       >
-        <ExternalLink className='h-4 w-4' />
-      </button>
+        <ExternalLink className='size-4 h-4 w-4' />
+      </Button>
     );
   }
 

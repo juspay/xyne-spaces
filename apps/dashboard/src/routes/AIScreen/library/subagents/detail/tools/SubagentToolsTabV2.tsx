@@ -21,6 +21,7 @@ import {
 } from '../../create/toolbox/subagentToolCatalog';
 import { useOptimisticSave } from '../../../shared/hooks/useOptimisticSave';
 import { useSaveSubagent } from '../knowledge/subagentUpdate';
+import { Button } from '@/components/ui/Button';
 
 const LOCK_NOTE =
   'Only the person who created this subagent, an editor, or an admin can change it.';
@@ -32,16 +33,18 @@ const withIcon = (kind: SubagentToolKind, source: string): { iconType?: string }
 
 function ManageButton({ label, onClick }: { label: string; onClick: () => void }): ReactElement {
   return (
-    <button
+    <Button
+      variant='secondary'
+      size='sm'
       type='button'
       onClick={onClick}
       aria-label={label}
       data-track-category='Claw Agents'
       data-track-name='Subagent detail v2: manage tools'
-      className='flex h-6 shrink-0 items-center rounded-md bg-muted px-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground'
+      className='flex shrink-0 items-center h-6'
     >
       Manage
-    </button>
+    </Button>
   );
 }
 

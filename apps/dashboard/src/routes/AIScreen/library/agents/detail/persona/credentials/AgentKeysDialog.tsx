@@ -27,9 +27,6 @@ import {
 import { credentialHealthKey, useCredentialHealth } from './useCredentialHealth';
 import type { CredentialHealth } from '@/services/claw/clawSettingsService';
 
-const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
-
 const SECTION_LABEL = 'text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground';
 
 interface AgentKeysDialogProps {
@@ -191,6 +188,7 @@ export function AgentKeysDialog({
               Cancel
             </Button>
             <Button
+              variant='secondary'
               onClick={() => void submit()}
               loading={saving}
               disabled={!canSubmit}
@@ -244,8 +242,10 @@ export function AgentKeysDialog({
                   )}
                   {canManage && (
                     <>
-                      <button
+                      <Button
                         type='button'
+                        variant='ghost'
+                        size='iconSm'
                         onClick={() => {
                           setEditingProvider(entry.provider);
                           setForm(formFromCredential(entry));
@@ -253,25 +253,27 @@ export function AgentKeysDialog({
                         aria-label={`Edit ${label(entry.provider)} credential`}
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: edit agent key'
-                        className={ICON_BUTTON}
+                        className='size-7'
                       >
                         <PencilEditLine className='size-4' aria-hidden />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type='button'
+                        variant='ghost'
+                        size='iconSm'
                         onClick={() => void remove(entry.provider)}
                         disabled={removing}
                         aria-label={`Remove ${label(entry.provider)} credential`}
                         data-track-category='Claw Agents'
                         data-track-name='Agent detail v2: remove agent key'
-                        className={ICON_BUTTON}
+                        className='size-7'
                       >
                         {removing ? (
                           <Loader2 className='size-4 animate-spin' aria-hidden />
                         ) : (
                           <MultipleCrossCancelDefault className='size-4' aria-hidden />
                         )}
-                      </button>
+                      </Button>
                     </>
                   )}
                 </div>
@@ -286,7 +288,9 @@ export function AgentKeysDialog({
           <span className={SECTION_LABEL}>Add a key</span>
           <div className='flex flex-wrap items-start gap-2'>
             {available.map((provider: CredentialProvider) => (
-              <button
+              <Button
+                variant='secondary'
+                size='sm'
                 key={provider}
                 type='button'
                 onClick={() => {
@@ -295,13 +299,13 @@ export function AgentKeysDialog({
                 }}
                 data-track-category='Claw Agents'
                 data-track-name='Agent detail v2: add agent key'
-                className='flex h-7 shrink-0 items-center gap-1.5 overflow-hidden rounded-[10px] border-[0.8px] border-dashed border-border bg-card px-2 transition-colors hover:bg-muted/50'
+                className='overflow-hidden flex shrink-0 items-center gap-1.5 h-7'
               >
                 <span className='max-w-[200px] truncate text-sm font-medium leading-5 text-foreground/80'>
                   {label(provider)}
                 </span>
                 <PlusDefault className='size-3 shrink-0 text-muted-foreground' aria-hidden />
-              </button>
+              </Button>
             ))}
           </div>
         </section>

@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 import { DelayedSpinner } from '../ui/DelayedSpinner';
+import { Button } from '@/components/ui/Button';
 
 const PdfViewer = lazy(() => import('../FileViewer/PdfViewer'));
 const ReadmeViewer = lazy(() => import('../FileViewer/ReadmeViewer'));
@@ -390,17 +391,19 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
   if (collapsed && !embedded) {
     return (
       <div className='flex h-full w-full flex-col items-center border-l border-border bg-background pt-2'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => setCollapsed(false)}
           aria-label='Expand documents panel'
           title='Expand'
-          className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+          className='grid shrink-0 place-items-center size-7'
           data-track-category='AskAI'
           data-track-name='citation-docs-expand'
         >
-          <PanelRightOpen className='h-4 w-4' />
-        </button>
+          <PanelRightOpen className='size-4 h-4 w-4' />
+        </Button>
         <span className='mt-1.5 text-[11px] font-medium text-muted-foreground'>{docs.length}</span>
       </div>
     );
@@ -412,16 +415,18 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
       <div className='flex h-9 shrink-0 items-center gap-1 border-b border-border pl-2 pr-1'>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
-              className='flex h-7 shrink-0 items-center gap-0.5 rounded px-1.5 text-[12px] font-medium text-foreground hover:bg-secondary/60'
+              className='text-[12px] flex shrink-0 items-center gap-0.5 h-7'
               aria-label='List open documents'
               data-track-category='AskAI'
               data-track-name='citation-docs-list-open'
             >
               {docs.length}
-              <ChevronDown className='h-3.5 w-3.5 text-muted-foreground' />
-            </button>
+              <ChevronDown className='text-muted-foreground size-3.5' />
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align='start' className='w-64'>
             {docs.map(doc => (
@@ -471,16 +476,18 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
                   {iconForSource(doc.source)}
                   <span className='truncate'>{doc.title}</span>
                 </button>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   aria-label={`Close ${doc.title}`}
                   onClick={() => closeDoc(doc.id)}
-                  className='grid h-4 w-4 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/10'
+                  className='grid shrink-0 place-items-center size-4'
                   data-track-category='AskAI'
                   data-track-name='citation-doc-tab-close'
                 >
-                  <X className='h-3 w-3' strokeWidth={2} />
-                </button>
+                  <X className='size-3' strokeWidth={2} />
+                </Button>
               </div>
             );
           })}
@@ -488,42 +495,48 @@ export function CitationDocsPanel({ embedded }: { embedded?: boolean } = {}): Re
 
         <div className='flex shrink-0 items-center gap-0.5 pl-1'>
           {activeDoc?.sourceUrl && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={openActiveSource}
               aria-label='Jump to Source'
               title='Jump to Source'
-              className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+              className='grid shrink-0 place-items-center size-7'
               data-track-category='AskAI'
               data-track-name='citation-docs-open-source'
             >
-              <SquareArrowOutUpRight className='h-4 w-4' />
-            </button>
+              <SquareArrowOutUpRight className='size-4 h-4 w-4' />
+            </Button>
           )}
           {!embedded && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => setCollapsed(true)}
               aria-label='Collapse panel'
               title='Collapse'
-              className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+              className='grid shrink-0 place-items-center size-7'
               data-track-category='AskAI'
               data-track-name='citation-docs-collapse'
             >
-              <PanelRightClose className='h-4 w-4' />
-            </button>
+              <PanelRightClose className='size-4 h-4 w-4' />
+            </Button>
           )}
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={closeAll}
             aria-label='Close all documents'
             title='Close all'
-            className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+            className='grid shrink-0 place-items-center size-7'
             data-track-category='AskAI'
             data-track-name='citation-docs-close-all'
           >
-            <X className='h-4 w-4' />
-          </button>
+            <X className='size-4 h-4 w-4' />
+          </Button>
         </div>
       </div>
 

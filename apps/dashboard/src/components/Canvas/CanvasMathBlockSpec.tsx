@@ -11,6 +11,7 @@ import { createReactBlockSpec } from '@blocknote/react';
 import { Check, Pencil, Trash2 } from 'lucide-react';
 import { useCallback, useRef, useState, type ReactElement, type Ref } from 'react';
 import { useCollapseWhenLeft, useRemoveWhenAbandoned } from './useRemoveWhenAbandoned';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The packaged math block edits through a floating source popup with its own
@@ -66,28 +67,32 @@ function CanvasMathBlock(props: {
               {/* One bar of icon actions, shaped like the diagram block's, so an
                   equation and a diagram are operated the same way. */}
               <div className='flex items-center gap-1 rounded-lg border border-border bg-background/90 p-1 shadow-xs backdrop-blur-xs'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={toggleEditing}
-                  className='flex items-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent'
+                  className='flex items-center size-7'
                   title='Edit source'
                   aria-label='Edit source'
                   data-track-category='CANVAS'
                   data-track-name='Edit_Math_Block'
                 >
-                  <Pencil className='h-3 w-3' />
-                </button>
-                <button
+                  <Pencil className='size-3' />
+                </Button>
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={props.onRemove}
-                  className='flex items-center rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent'
+                  className='flex items-center size-7'
                   title='Delete'
                   aria-label='Delete'
                   data-track-category='CANVAS'
                   data-track-name='Delete_Math_Block'
                 >
-                  <Trash2 className='h-3 w-3' />
-                </button>
+                  <Trash2 className='size-3' />
+                </Button>
               </div>
             </div>
           )}
@@ -107,17 +112,19 @@ function CanvasMathBlock(props: {
         }
       >
         {renderable && (
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             onClick={() => setEditing(false)}
-            className='absolute right-2 top-2 z-10 flex items-center rounded border border-border bg-background/90 p-1 text-muted-foreground shadow-xs transition-colors hover:bg-accent'
+            className='absolute right-2 top-2 z-10 flex items-center size-6'
             title='Done editing'
             aria-label='Done editing'
             data-track-category='CANVAS'
             data-track-name='Done_Editing_Math_Block'
           >
-            <Check className='h-3 w-3' />
-          </button>
+            <Check className='size-3' />
+          </Button>
         )}
         <pre className='bn-code-block m-0 rounded-lg border border-border bg-background p-4'>
           <code ref={props.contentRef} className='canvas-code-editor block' spellCheck={false} />

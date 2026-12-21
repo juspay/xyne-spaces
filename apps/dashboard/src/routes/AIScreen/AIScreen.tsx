@@ -56,6 +56,7 @@ import { useAssistantActions } from '../../components/Assistant/useAssistantActi
 import type { AssistantRouting } from '../../components/Assistant/useRoutedSubmit';
 import { useUserPreference } from '../../machines/userPreferencesMachine';
 import { AI_ACTIVE_SESSION_KEY, AI_SHOW_CHAT_VIEW_KEY } from './aiSessionStorage';
+import { Button } from '@/components/ui/Button';
 
 function CitationWorkspaceOpener({
   onOpenSources,
@@ -884,18 +885,20 @@ const AIScreen = (): ReactElement => {
                       sidebar's own collapse button would strand the user with
                       no way to bring it back. */}
                   {sidebarCollapsed && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='iconSm'
                       type='button'
                       onClick={handleToggleSidebar}
                       aria-label='Expand sidebar'
                       aria-controls='ai-sidebar'
                       title='Expand sidebar'
-                      className='absolute left-3 top-3 hidden size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground sm:left-4 md:grid'
+                      className='absolute left-3 top-3 hidden place-items-center sm:left-4 md:grid'
                       data-track-category='XyneAI'
                       data-track-name='TOGGLE_DESKTOP_SIDEBAR'
                     >
                       <SidebarLeftOpen size={16} aria-hidden='true' />
-                    </button>
+                    </Button>
                   )}
                   <div
                     {...{ [ASSISTANT_PANEL_ATTR]: '' }}

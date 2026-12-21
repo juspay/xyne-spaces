@@ -34,6 +34,7 @@ import {
 } from './agentMemoryService';
 import { MemoryManageDialog } from './MemoryManageDialog';
 import { useAgentKnowledge } from './useAgentKnowledge';
+import { Button } from '@/components/ui/Button';
 
 const LOCK_NOTE = 'Only the owner, a contributor, or an admin can change what this agent knows.';
 
@@ -58,16 +59,18 @@ function formatAdded(value: string | null): string {
 
 function ManageButton({ label, onClick }: { label: string; onClick: () => void }): ReactElement {
   return (
-    <button
+    <Button
+      variant='secondary'
+      size='sm'
       type='button'
       onClick={onClick}
       aria-label={label}
       data-track-category='Claw Agents'
       data-track-name='Agent detail v2: manage knowledge'
-      className='flex h-6 shrink-0 items-center rounded-md bg-muted px-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground'
+      className='flex shrink-0 items-center h-6'
     >
       Manage
-    </button>
+    </Button>
   );
 }
 
@@ -219,16 +222,17 @@ export function AgentKnowledgeTabV2({
             {knowledge.scope === 'USER' ? (
               <DetailValue>Not used</DetailValue>
             ) : canEdit ? (
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={() => knowledge.openBrowse('documents')}
                 data-track-category='Claw Agents'
                 data-track-name='Agent detail v2: add collections'
-                className='flex h-9 shrink-0 items-center gap-2 rounded-[10px] border border-border bg-card px-3 text-sm leading-5 text-foreground transition-colors hover:bg-muted/50'
+                className='flex shrink-0 items-center gap-2'
               >
                 <PlusDefault className='size-4 shrink-0 text-muted-foreground' aria-hidden />
                 Add
-              </button>
+              </Button>
             ) : (
               <DetailValue>{knowledge.grants.length} attached</DetailValue>
             )}

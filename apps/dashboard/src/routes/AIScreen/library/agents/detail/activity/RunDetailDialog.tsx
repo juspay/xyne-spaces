@@ -18,6 +18,7 @@ import {
 } from '@/services/claw/runDetail';
 import { cn } from '@/utils/classNames';
 import { Pill, type PillTone } from '../../../shared/primitives/Pill';
+import { Button } from '@/components/ui/Button';
 
 const POLL_MS = 4000;
 const VISIBLE_TOOL_CALLS = 50;
@@ -107,16 +108,18 @@ export function RunDetailDialog({
           </p>
           <p className='truncate font-mono text-xs text-muted-foreground'>{run.sessionId}</p>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: close run detail'
-          className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='grid shrink-0 place-items-center size-7'
         >
           <X className='size-4' aria-hidden />
-        </button>
+        </Button>
       </div>
       <div className='flex max-h-[75vh] flex-col gap-5 overflow-y-auto px-5 py-4'>
         <div className='flex flex-wrap items-center gap-2 text-sm text-muted-foreground'>
@@ -140,18 +143,20 @@ export function RunDetailDialog({
               Stuck: no claw pod holds this run and nothing has happened for{' '}
               {formatRunDuration(inflight.idleMs)}. It will not finish.
             </span>
-            <button
+            <Button
+              variant='destructive'
+              size='sm'
               type='button'
               disabled={closing}
               onClick={() => void closeAsFailed()}
               data-testid='run-close-as-failed'
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: close run as failed'
-              className='flex items-center gap-1.5 rounded-md border border-destructive/40 bg-background px-3 py-1 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50'
+              className='flex items-center gap-1.5'
             >
               {closing && <Loader2 className='size-3.5 animate-spin' aria-hidden />}
               {closing ? 'Closing…' : 'Close as failed'}
-            </button>
+            </Button>
           </div>
         )}
 

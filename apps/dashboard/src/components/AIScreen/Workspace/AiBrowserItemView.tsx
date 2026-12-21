@@ -20,6 +20,7 @@ import { UnmountWhenCovered } from '../../../hooks/usePageCoverage';
 import { usePublishViewerAction } from './viewerActions';
 import { InlineCommentThread, type InlineCommentTarget } from './InlineCommentThread';
 import { DownloadsButton } from '../../InAppBrowser';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Providers the agent can actually write back to. Everywhere else the passage
@@ -147,34 +148,34 @@ function AiBrowserItem({ item, shown = true }: AiBrowserItemViewProps): ReactEle
           {isLink ? `${providerLabel(item.provider)}${host ? ` · ${host}` : ''}` : url}
         </span>
         {isLink ? (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={copy}
-            className='ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary/60 hover:text-foreground'
+            className='px-1.5 py-0.5 ml-auto flex items-center gap-1'
             title='Copy link'
             data-track-category='AskAI'
             data-track-name='workspace-artifact-link-copy'
           >
-            <Copy className='h-3.5 w-3.5' aria-hidden='true' />
+            <Copy className='size-3.5' aria-hidden='true' />
             {copied ? 'Copied' : null}
-          </button>
+          </Button>
         ) : null}
         {/* The browser's downloads, as its other browsers show them. */}
         <DownloadsButton compact />
-        <button
+        <Button
           type='button'
+          variant='ghost'
+          size='iconSm'
           onClick={event => openLink(url, event, { force: 'external' })}
-          className={
-            isLink
-              ? 'flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary/60 hover:text-foreground'
-              : 'ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-secondary/60 hover:text-foreground'
-          }
+          className={isLink ? 'size-6' : 'ml-auto size-6'}
           title='Open in browser'
           data-track-category='AskAI'
           data-track-name='workspace-page-open-external'
         >
-          <ExternalLink className='h-3.5 w-3.5' aria-hidden='true' />
-        </button>
+          <ExternalLink className='size-3.5' aria-hidden='true' />
+        </Button>
       </div>
 
       <div className='min-h-0 flex-1'>

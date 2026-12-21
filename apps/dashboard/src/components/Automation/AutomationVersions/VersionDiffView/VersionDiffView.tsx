@@ -13,6 +13,7 @@ import { useUsersById } from '../../../../hooks/useUsers';
 import { fetchAutomationVersions } from '../../../../api/automationsApi';
 import { AutomationBuilder } from '../../AutomationBuilder/AutomationBuilder';
 import type { Automation } from '../../Automation.types';
+import { Button } from '@/components/ui/Button';
 
 interface VersionDiffViewProps {
   automationId: string;
@@ -92,16 +93,18 @@ export function VersionDiffView({
     <div className='flex h-full w-full flex-col bg-background'>
       <div className='flex flex-wrap items-center gap-2 border-b border-border px-6 py-3'>
         <Tooltip content='Back to version history' side='bottom'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={onClose}
             aria-label='Back to version history'
             data-track-category='automation-versions'
             data-track-name='version-diff-back'
-            className='flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/40'
+            className='flex items-center justify-center'
           >
             <ArrowLeft className='size-4' />
-          </button>
+          </Button>
         </Tooltip>
         <span className='text-xs font-medium text-muted-foreground'>Compare</span>
         <VersionPicker

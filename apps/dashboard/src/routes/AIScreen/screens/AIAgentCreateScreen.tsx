@@ -15,6 +15,7 @@ import { useClawAgentDetail } from '../../../hooks/useClawAgentDetail';
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue';
 import { linkAgentToHub } from '../../../hooks/useCreateClawAgent';
 import { wizardStateFromAgent } from '../library/agents/create/agentDraft';
+import { Button } from '@/components/ui/Button';
 
 const AUTOSAVE_DELAY_MS = 1200;
 
@@ -132,15 +133,17 @@ const AIAgentCreateScreen = (): ReactElement => {
               <span className='font-medium text-foreground'>{createdSlug}</span> was created, but
               loading it back failed, so it can&apos;t be edited here yet.
             </p>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={() => void refetchCreatedAgent()}
-              className='shrink-0 rounded-lg border border-border px-2.5 py-1 text-sm font-medium transition-colors hover:bg-accent'
+              className='shrink-0'
               data-track-category='Claw Agents'
               data-track-name='Create agent v2: retry loading created agent'
             >
               Retry
-            </button>
+            </Button>
           </div>
         )}
         <ClawAgentCreateV2

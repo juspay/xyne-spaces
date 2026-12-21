@@ -2,6 +2,7 @@ import React from 'react';
 import { FileText, X } from 'lucide-react';
 import type { Canvas } from '../Canvas.types';
 import { CanvasRole } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 export interface CanvasLinkPreviewProps {
   /** The canvas to display */
@@ -39,16 +40,18 @@ export const CanvasLinkPreview: React.FC<CanvasLinkPreviewProps> = ({ canvas, on
       </div>
 
       {/* Remove Button */}
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         onClick={onRemove}
-        className='shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors rounded hover:bg-accent'
+        className='shrink-0 size-6'
         aria-label='Remove canvas attachment'
         data-testid='canvas-link-preview-remove'
         data-track-category='CANVAS'
         data-track-name='Remove_Attached_Canvas'
       >
-        <X className='w-4 h-4' />
-      </button>
+        <X className='size-4 w-4 h-4' />
+      </Button>
     </div>
   );
 };

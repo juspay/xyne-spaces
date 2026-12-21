@@ -5,6 +5,7 @@ import { cn } from '../../../../utils/classNames';
 import { Popover } from '../../../ui/Popover/Popover';
 import type { StepCatalogItem } from '../../Automation.types';
 import type { AddStepRowProps } from './AddStepRow.types';
+import { Button } from '@/components/ui/Button';
 
 export function AddStepRow({
   catalog,
@@ -51,22 +52,19 @@ export function AddStepRow({
         sideOffset={4}
         className='w-[340px] max-h-[440px] overflow-hidden rounded-xl p-0 flex flex-col'
         trigger={
-          <button
+          <Button
             type='button'
+            variant='outline'
+            size='iconSm'
             aria-label='Add step'
             aria-haspopup='listbox'
             aria-expanded={open}
             data-track-category='automation-builder'
             data-track-name='add-step-open'
-            className={cn(
-              'flex items-center justify-center rounded-full border border-border bg-background',
-              'text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors',
-              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-              variant === 'full' ? 'size-8' : 'size-6',
-            )}
+            className={cn('rounded-full', variant === 'full' ? 'size-8' : 'size-6')}
           >
             <Plus className={variant === 'full' ? 'size-4' : 'size-3'} aria-hidden='true' />
-          </button>
+          </Button>
         }
       >
         <div className='flex items-center gap-2 border-b border-border px-3 py-2'>

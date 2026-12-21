@@ -442,14 +442,16 @@ function SessionHistory({
                     renamingId === session.id && 'invisible pointer-events-none',
                   )}
                 >
-                  <button
+                  <Button
                     type='button'
+                    variant='ghost'
+                    size='iconSm'
                     onClick={e => {
                       e.stopPropagation();
                       void onTogglePin(session, !session.isStarred);
                     }}
                     className={cn(
-                      'flex shrink-0 items-center justify-center rounded-md p-1 opacity-0 transition-opacity hover:bg-sidebar-accent focus-visible:opacity-100 group-hover:opacity-100',
+                      'size-[22px] opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
                       openDropdownId === session.id && 'opacity-100',
                     )}
                     aria-label={session.isStarred ? 'Unpin chat' : 'Pin chat'}
@@ -463,11 +465,11 @@ function SessionHistory({
                     })}
                   >
                     {session.isStarred ? (
-                      <UnpinIcon className='h-3.5 w-3.5 shrink-0' />
+                      <UnpinIcon className='shrink-0 size-3.5' />
                     ) : (
-                      <PinSlant size={14} className='shrink-0' aria-hidden />
+                      <PinSlant size={14} className='shrink-0 size-3.5' aria-hidden />
                     )}
-                  </button>
+                  </Button>
                   {/* DropdownMenu rather than Popover, so "Move to project" is a
                       hover submenu — the same interaction as "Move to section"
                       on a channel row. */}
@@ -476,18 +478,24 @@ function SessionHistory({
                     onOpenChange={(open: boolean) => setOpenDropdownId(open ? session.id : null)}
                   >
                     <DropdownMenuTrigger asChild>
-                      <button
+                      <Button
                         type='button'
+                        variant='ghost'
+                        size='iconSm'
                         className={cn(
-                          'flex shrink-0 items-center justify-center rounded-md p-1 opacity-0 transition-opacity hover:bg-sidebar-accent focus-visible:opacity-100 group-hover:opacity-100',
+                          'size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
                           openDropdownId === session.id && 'opacity-100',
                         )}
                         aria-label='Chat options'
                         data-track-category='XyneAI'
                         data-track-name='OPEN_SESSION_MENU'
                       >
-                        <ThreeDotsMenuVertical size={14} className='shrink-0' aria-hidden />
-                      </button>
+                        <ThreeDotsMenuVertical
+                          size={14}
+                          className='shrink-0 size-3.5'
+                          aria-hidden
+                        />
+                      </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align='end'
@@ -641,16 +649,18 @@ function SessionHistory({
               <h2 className='pr-2 text-base font-semibold leading-tight text-foreground'>
                 Delete chat?
               </h2>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={closeDeleteDialog}
-                className='shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                className='shrink-0 size-6'
                 aria-label='Close'
                 data-track-category='XyneAI'
                 data-track-name='CLOSE_DELETE_SESSION_DIALOG'
               >
                 <X className='size-4' aria-hidden />
-              </button>
+              </Button>
             </div>
             <p className='px-5 pb-5 text-sm leading-relaxed text-foreground'>
               <span className='font-semibold'>{pendingSession.title || 'Untitled'}</span> will be
@@ -822,18 +832,20 @@ export function AISidebar({
             Xyne AI
           </h2>
           {onToggleCollapse && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={onToggleCollapse}
               aria-label='Collapse sidebar'
               aria-controls='ai-sidebar'
               title='Collapse sidebar'
-              className='hidden size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:grid'
+              className='hidden shrink-0 place-items-center md:grid size-7'
               data-track-category='XyneAI'
               data-track-name='TOGGLE_DESKTOP_SIDEBAR'
             >
               <SidebarLeftClose className='size-4' />
-            </button>
+            </Button>
           )}
         </div>
 
@@ -1004,17 +1016,19 @@ export function AISidebar({
                 />
               </button>
               <div className='flex shrink-0 items-center gap-0.5'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={() => onCreateChat()}
                   aria-label='New chat'
                   title='New chat'
-                  className='flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+                  className='flex items-center justify-center size-6'
                   data-track-category='XyneAI'
                   data-track-name='NEW_CHAT_FROM_RECENTS'
                 >
                   <ChatPlus className='size-3.5' aria-hidden />
-                </button>
+                </Button>
                 <ConversationAgentFilter
                   options={agents}
                   value={agentFilter}
@@ -1030,15 +1044,17 @@ export function AISidebar({
                     <p className='text-sm text-sidebar-accent-foreground'>
                       No chats with {agentIdentity(directory, agentFilter).name}
                     </p>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => setAgentFilter(null)}
                       data-track-category='XyneAI'
                       data-track-name='CLEAR_AGENT_FILTER_EMPTY'
-                      className='mt-1 text-xs font-medium text-sidebar-primary hover:underline'
+                      className='text-xs mt-1'
                     >
                       Show all agents
-                    </button>
+                    </Button>
                   </div>
                 ) : recentGroups.length === 0 ? (
                   <SessionHistory

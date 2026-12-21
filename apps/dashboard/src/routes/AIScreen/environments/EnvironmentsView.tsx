@@ -144,15 +144,17 @@ function ClampText({
         {text}
       </span>
       {(overflows || expanded) && (
-        <button
+        <Button
+          variant='link'
+          size='inline'
           type='button'
           onClick={() => setExpanded(value => !value)}
-          className='mt-0.5 text-xs font-medium text-primary hover:underline'
+          className='text-xs mt-0.5'
           data-track-category='Environments'
           data-track-name={trackName}
         >
           {expanded ? 'Show less' : 'Show more'}
-        </button>
+        </Button>
       )}
     </span>
   );
@@ -330,7 +332,7 @@ function RawConfig({ config }: { config: ProfileConfig }): ReactElement {
   return (
     <div className='relative'>
       <Button
-        variant='ghost'
+        variant='outline'
         size='sm'
         className='absolute right-3 top-3 text-zinc-300 hover:bg-white/10 hover:text-white border-transparent bg-transparent dark:bg-transparent dark:border-transparent dark:hover:bg-white/10'
         onClick={() => {

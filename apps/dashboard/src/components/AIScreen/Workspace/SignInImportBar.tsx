@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useUserPreference } from '../../../machines/userPreferencesMachine';
 import { listImportBrowsers } from '../../../utils/browserSessions';
+import { Button } from '@/components/ui/Button';
 
 const AUTH_HOST_PATTERNS = [
   /^accounts\.google\.com$/,
@@ -59,28 +60,32 @@ export function SignInImportBar({ onImported }: { onImported: () => void }): Rea
       <span className='min-w-0 flex-1 truncate'>
         Signed out here. Bring your sign-ins from another browser?
       </span>
-      <button
+      <Button
+        variant='default'
+        size='sm'
         type='button'
         onClick={() =>
           window.dispatchEvent(
             new CustomEvent('xyne-open-preferences', { detail: { section: 'browser' } }),
           )
         }
-        className='shrink-0 rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground transition-opacity hover:opacity-90'
+        className='shrink-0 transition-opacity'
         data-track-category='AskAI'
         data-track-name='workspace-import-chrome-sessions'
       >
         Import sign-ins…
-      </button>
-      <button
+      </Button>
+      <Button
+        variant='ghost'
+        size='sm'
         type='button'
         onClick={() => setDismissed(true)}
         data-track-category='AskAI'
         data-track-name='workspace-import-dismiss'
-        className='shrink-0 rounded-md px-2 py-1 text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+        className='shrink-0'
       >
         Not now
-      </button>
+      </Button>
     </div>
   );
 }

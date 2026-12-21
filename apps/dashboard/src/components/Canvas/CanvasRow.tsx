@@ -25,6 +25,7 @@ import { CanvasShareModal } from './CanvasShareModal';
 import { cn } from '../../utils/classNames';
 import { getCanvasLabelDotClassName, getCanvasLabels } from './canvasLabelUtils';
 import { useStoredCanvasLabels } from './useCanvasLabels';
+import { Button } from '@/components/ui/Button';
 
 interface CanvasRowTrackNames {
   canvasOpen: string;
@@ -179,9 +180,13 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
           </button>
 
           {canToggleStar && (
-            <button
+            <Button
+              type='button'
+              variant='ghost'
+              size='iconSm'
               className={cn(
-                'items-center justify-center p-1 rounded-md shrink-0 hover:bg-sidebar-accent',
+                "[&_svg:not([class*='size-'])]:size-3.5",
+                'size-6 shrink-0',
                 // Display (not opacity) so a hidden control reserves no width and
                 // the title truncates only when it genuinely runs out of room.
                 canvas.isStarred ? 'flex' : 'hidden group-hover:flex',
@@ -201,23 +206,23 @@ export const CanvasRow: React.FC<CanvasRowProps> = ({
                 variant={canvas.isStarred ? 'Solid' : 'Stroke'}
                 {...(canvas.isStarred ? { className: 'text-status-pending' } : {})}
               />
-            </button>
+            </Button>
           )}
 
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
-              <button
-                className={cn(
-                  'items-center justify-center p-1 rounded-md shrink-0 hover:bg-sidebar-accent',
-                  menuOpen ? 'flex' : 'hidden group-hover:flex',
-                )}
+              <Button
+                type='button'
+                variant='ghost'
+                size='iconSm'
+                className={cn('size-6 shrink-0', menuOpen ? 'flex' : 'hidden group-hover:flex')}
                 onClick={event => event.stopPropagation()}
                 aria-label={`More actions for ${canvas.title || 'Untitled'}`}
                 data-track-category='CANVAS'
                 data-track-name={trackNames.actionsMenu}
               >
-                <ThreeDotsMenuHorizontal size={14} />
-              </button>
+                <ThreeDotsMenuHorizontal className='size-3.5' size={14} />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end' className='w-44'>
               {onDuplicate && (

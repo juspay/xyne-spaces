@@ -40,6 +40,7 @@ import {
   matchesGroupedCanvasSearch,
 } from './CanvasListGrouped.utils';
 import { mergeCanvasRestLabels, useCanvasLabelMapResult } from '../useCanvasLabels';
+import { Button } from '@/components/ui/Button';
 
 const groupedCanvasRowTrackNames = {
   canvasOpen: 'Open_Canvas_Grouped',
@@ -64,11 +65,9 @@ const ROW_CLASS =
   'group flex items-center gap-3 h-9 px-3 rounded-[10px] border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground';
 
 /** Hover-revealed control: `display`, not `opacity`, so it reserves no width. */
-const HOVER_ACTION_CLASS =
-  'hidden group-hover:flex items-center justify-center p-1 rounded-md shrink-0 hover:bg-sidebar-accent disabled:opacity-40';
+const HOVER_ACTION_CLASS = 'hidden size-6 shrink-0 group-hover:flex';
 
-const FOLDER_CREATE_ACTION_CLASS =
-  'flex items-center justify-center p-1 rounded-md shrink-0 hover:bg-sidebar-accent disabled:opacity-40';
+const FOLDER_CREATE_ACTION_CLASS = 'size-6 shrink-0';
 
 const SearchLoadingRow: React.FC<{ indentClassName?: string }> = ({ indentClassName = 'pl-2' }) => (
   <div
@@ -282,7 +281,9 @@ const FolderGroupSection: React.FC<FolderGroupSectionProps> = ({
               </span>
             </button>
           )}
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             className={FOLDER_CREATE_ACTION_CLASS}
             onClick={() => void onCreateCanvasInFolder(folderGroup.folder)}
             disabled={isCreatingCanvas}
@@ -292,12 +293,14 @@ const FolderGroupSection: React.FC<FolderGroupSectionProps> = ({
             data-track-category='CANVAS'
             data-track-name='CREATE_CANVAS_IN_FOLDER'
           >
-            <PlusDefault size={14} />
-          </button>
+            <PlusDefault className='size-3.5' size={14} />
+          </Button>
           {canRenameFolder && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   className={HOVER_ACTION_CLASS}
                   onClick={event => event.stopPropagation()}
                   title='Folder actions'
@@ -305,8 +308,8 @@ const FolderGroupSection: React.FC<FolderGroupSectionProps> = ({
                   data-track-category='CANVAS'
                   data-track-name='CANVAS_FOLDER_ACTIONS_MENU'
                 >
-                  <ThreeDotsMenuHorizontal size={14} />
-                </button>
+                  <ThreeDotsMenuHorizontal className='size-3.5' size={14} />
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end' className='w-40'>
                 <DropdownMenuItem
@@ -534,7 +537,9 @@ const ChannelSection: React.FC<ChannelSectionProps> = ({
               <HighlightedText text={channelName} query={searchQuery} />
             </span>
           </button>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             className={HOVER_ACTION_CLASS}
             onClick={() => onOpenChannelCreateDialog(channelGroup.channel, channelFolders)}
             disabled={isCreatingCanvas || !!channelGroup.channel.isArchived}
@@ -547,8 +552,8 @@ const ChannelSection: React.FC<ChannelSectionProps> = ({
             data-track-category='CANVAS'
             data-track-name='OPEN_CHANNEL_CANVAS_CREATE'
           >
-            <PlusDefault size={14} />
-          </button>
+            <PlusDefault className='size-3.5' size={14} />
+          </Button>
         </div>
       )}
       {!isCollapsed && (
@@ -753,7 +758,9 @@ const ProjectSection: React.FC<ProjectSectionProps> = ({
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 className={HOVER_ACTION_CLASS}
                 onClick={event => event.stopPropagation()}
                 title='Create canvas or folder'
@@ -762,8 +769,8 @@ const ProjectSection: React.FC<ProjectSectionProps> = ({
                 data-track-category='CANVAS'
                 data-track-name='OPEN_PROJECT_CANVAS_CREATE'
               >
-                <PlusDefault size={14} />
-              </button>
+                <PlusDefault className='size-3.5' size={14} />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end' className='w-44'>
               <DropdownMenuItem
@@ -1183,7 +1190,9 @@ export const CanvasListGroupedContent: React.FC<CanvasListGroupedContentProps> =
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 className={HOVER_ACTION_CLASS}
                 onClick={event => event.stopPropagation()}
                 title='Create personal canvas or folder'
@@ -1192,8 +1201,8 @@ export const CanvasListGroupedContent: React.FC<CanvasListGroupedContentProps> =
                 data-track-category='CANVAS'
                 data-track-name='OPEN_PERSONAL_CANVAS_CREATE'
               >
-                <PlusDefault size={14} />
-              </button>
+                <PlusDefault className='size-3.5' size={14} />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end' className='w-44'>
               <DropdownMenuItem

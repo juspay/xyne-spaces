@@ -9,6 +9,7 @@ import {
   SelectValue,
 } from '@/components/ui/Select/index';
 import { DetailValue } from '../../../shared/primitives/DetailPrimitives';
+import { Button } from '@/components/ui/Button';
 
 export function BehaviourRow({
   title,
@@ -147,16 +148,18 @@ export function BehaviourEditButton({
   onClick: () => void;
 }): ReactElement {
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+      className='flex shrink-0 items-center justify-center size-7'
     >
       <PencilEditLine className='size-4' aria-hidden />
-    </button>
+    </Button>
   );
 }

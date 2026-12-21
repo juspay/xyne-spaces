@@ -1,6 +1,7 @@
 import { type ReactElement, type ReactNode } from 'react';
 import { MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface CapabilityChipProps {
   label: string;
@@ -78,17 +79,19 @@ export function CapabilityChip({
       >
         {body}
       </button>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={onToggle}
         title={`Remove ${label}`}
         aria-label={`Remove ${label}`}
         data-track-category='Claw Agents'
         data-track-name={`${trackName} (remove)`}
-        className='flex shrink-0 items-center rounded-md text-muted-foreground transition-colors hover:text-foreground'
+        className='flex shrink-0 items-center'
       >
         <MultipleCrossCancelDefault className='size-3 shrink-0' aria-hidden />
-      </button>
+      </Button>
     </span>
   );
 }

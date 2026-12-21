@@ -5,12 +5,12 @@ import { MaximizeTwoArrow, Spinner } from '@xyne/icons';
 import type { AgentDraftProps, FlowComponent } from '@xyne/shared';
 import { CLAW_AUTH_AGENTS_KEY } from '../../../../hooks/useClawAuthAgents';
 import { useFlow, useFlowDraftScope } from '../../FlowContext';
-import { cn } from '../../../../utils/classNames';
 import { AuditLine, CardShell, Mention, StatusChip } from '../cardPrimitives';
 import Avatar from '../../../ui/Avatar/Avatar';
 import { AgentPreview, InsideAgentPreviewContext } from './AgentPreview';
 import { ChatWithAgentButton } from './ChatWithAgentButton';
 import { useDraftAgentEditor } from './useDraftAgentEditor';
+import { Button } from '@/components/ui/Button';
 
 /**
  * The `agent` artifact's DRAFT variant — an agent an agent proposed, awaiting
@@ -130,48 +130,39 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
 
   const approveLabel = pending === 'approve' ? 'Creating…' : 'Create Agent';
 
-  // Footer button shapes from the frame: text-only for the secondary actions, a
-  // bordered surface for the primary one.
-  const ghostButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-[10px] px-1.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-  );
-  const primaryButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-1.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-  );
-
   // Decline / Edit / Create Agent — shared by the compact footer AND the
   // expanded preview footer (submit() closes the preview on a decision).
   const actionControls = (
     <div className='flex w-full items-center justify-end gap-3'>
       <div className='flex shrink-0 items-center gap-2'>
-        <button
+        <Button
           type='button'
+          variant='ghost'
+          size='sm'
           onClick={() => void submit('agent-draft-decline')}
           disabled={locked}
-          className={cn(ghostButton, 'px-2.5')}
+          className='h-7 font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_DECLINE'
           data-ph-capture-attribute-track-id='agent_draft_decline'
         >
-          {pending === 'reject' && <Spinner size={14} className='animate-spin' />}
+          {pending === 'reject' && <Spinner size={14} className='animate-spin size-3.5' />}
           {pending === 'reject' ? 'Declining…' : 'Decline'}
-        </button>
-        <button
+        </Button>
+        <Button
           type='button'
+          variant='outline'
+          size='sm'
           onClick={() => void submit('agent-draft-approve')}
           disabled={locked}
-          className={cn(primaryButton, 'px-2.5')}
+          className='h-7 font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_APPROVE'
           data-ph-capture-attribute-track-id='agent_draft_approve'
         >
-          {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
+          {pending === 'approve' && <Spinner size={14} className='animate-spin size-3.5' />}
           {approveLabel}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -209,16 +200,18 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
                 View
               </Link>
             ) : (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={(): void => setExpanded(true)}
                 aria-label='Expand agent'
-                className='shrink-0 rounded-[10px] p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+                className='shrink-0 size-6'
                 data-track-category='AGENT_ARTIFACT'
                 data-track-name='EXPAND_ARTIFACT'
               >
                 <MaximizeTwoArrow size={16} className='shrink-0' />
-              </button>
+              </Button>
             ))}
         </div>
 

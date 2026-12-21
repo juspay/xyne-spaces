@@ -313,7 +313,9 @@ export const PersonLabel = ({
 export const CopyableId = ({ id, what }: { id: string; what: string }): ReactElement => (
   <span className='flex min-w-0 items-center gap-0.5'>
     <span className='truncate font-mono text-[11px] text-muted-foreground'>{id}</span>
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       aria-label={`Copy ${what}`}
       title={`Copy ${what}`}
@@ -326,10 +328,10 @@ export const CopyableId = ({ id, what }: { id: string; what: string }): ReactEle
       }}
       data-track-category={TRACK}
       data-track-name='copy-id'
-      className='-my-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/name:opacity-100'
+      className='-my-1 inline-flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/name:opacity-100 focus-visible:opacity-100 size-6'
     >
       <CopyDefault className='size-3' aria-hidden />
-    </button>
+    </Button>
   </span>
 );
 

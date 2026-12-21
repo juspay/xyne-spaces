@@ -1,6 +1,5 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Staroflife } from '@xyne/icons';
-import { cn } from '@/utils/classNames';
 import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawSkillFiles } from '@/hooks/useClawSkills';
 import { ScrollFadeBox } from '../../primitives/ProseBox';
@@ -14,6 +13,7 @@ import {
 } from './skillFileNodes';
 import { useSkillFileContent } from './useSkillFileContent';
 import { disableSkill, enableSkill, isSkillSelected, type SkillCatalogEntry } from './skillCatalog';
+import { Button } from '@/components/ui/Button';
 
 const PANE_HEIGHT = 298;
 
@@ -105,8 +105,10 @@ export function SkillDetailPanel({
               </span>
             </div>
           </div>
-          <button
+          <Button
             type='button'
+            variant={selected ? 'outline' : 'default'}
+            size='sm'
             onClick={() =>
               onChange(
                 selected ? disableSkill(selectedIds, entry) : enableSkill(selectedIds, entry),
@@ -114,15 +116,10 @@ export function SkillDetailPanel({
             }
             data-track-category='Claw Agents'
             data-track-name='Create agent v2: toggle skill from detail'
-            className={cn(
-              'flex h-7 shrink-0 items-center justify-center rounded-lg border px-2 text-sm font-medium leading-[1.2] transition-colors',
-              selected
-                ? 'border-border bg-card text-foreground hover:bg-muted'
-                : 'border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
-            )}
+            className='h-7 shrink-0'
           >
             {selected ? 'Remove' : 'Add'}
-          </button>
+          </Button>
         </div>
 
         {entry.description && (

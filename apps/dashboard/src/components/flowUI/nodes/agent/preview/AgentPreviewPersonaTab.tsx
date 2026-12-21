@@ -40,6 +40,7 @@ import {
   providerDisplayName,
   useDraftModelOptions,
 } from './useDraftModelOptions';
+import { Button } from '@/components/ui/Button';
 
 const PLATFORM_DEFAULT_VALUE = '__platform_default__';
 
@@ -186,16 +187,18 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
           >
             <DetailValue>{providerLine({ ...agent, providerOrder })}</DetailValue>
             {editable && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={(): void => setOrderOpen(true)}
                 aria-label='Edit provider order'
                 data-track-category='AGENT_ARTIFACT'
                 data-track-name='EDIT_DRAFT_PROVIDER_ORDER'
-                className='flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                className='flex shrink-0 items-center justify-center size-7'
               >
                 <PencilEditLine className='size-4' aria-hidden />
-              </button>
+              </Button>
             )}
           </DetailRow>
           {hasProviders && (
@@ -211,16 +214,18 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
                 ? `Your ${providerDisplayName(primaryProvider)} key was rejected, so this agent falls back to the platform default.`
                 : `${providerDisplayName(primaryProvider)} isn't connected, so this agent falls back to the platform default.`}
             </p>
-            <button
+            <Button
+              className='text-xs'
+              variant='link'
+              size='inline'
               type='button'
               onClick={(): void => setConnectOpen(true)}
               data-track-category='AGENT_ARTIFACT'
               data-track-name='CONNECT_DRAFT_PROVIDER'
-              className='text-xs font-medium leading-4 text-blue-500 underline underline-offset-2 hover:text-blue-600 dark:text-blue-400'
             >
               {providerStatus === 'invalid' ? 'Reconnect' : 'Connect'}{' '}
               {providerDisplayName(primaryProvider)}
-            </button>
+            </Button>
           </div>
         )}
         {!providerNotReady && editable && models.hint && (

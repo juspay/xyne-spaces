@@ -1,9 +1,9 @@
 import { type ReactElement } from 'react';
 import { ArrowDown, Sparkles } from 'lucide-react';
-import { cn } from '../../../utils/classNames';
 import type { Message } from '../../Chat/XyneAISidebar/utils/XyneAITypes';
 import { MessageBubble } from './MessageBubble';
 import { useStickyScroll } from './useStickyScroll';
+import { Button } from '@/components/ui/Button';
 
 interface MessageListProps {
   messages: Message[];
@@ -43,19 +43,18 @@ export function MessageList({ messages, onRetry }: MessageListProps): ReactEleme
         })}
       </div>
       {!isAtBottom && (
-        <button
+        <Button
           type='button'
+          variant='outline'
+          size='iconSm'
           onClick={scrollToBottom}
           aria-label='Scroll to latest message'
           data-track-category='CLAW_CHAT'
           data-track-name='SCROLL_TO_BOTTOM'
-          className={cn(
-            'absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border',
-            'bg-popover text-popover-foreground shadow-xs p-1.5 hover:bg-accent transition-colors',
-          )}
+          className='absolute bottom-3 left-1/2 size-7 -translate-x-1/2 rounded-full shadow-xs'
         >
           <ArrowDown className='size-3.5' />
-        </button>
+        </Button>
       )}
     </div>
   );

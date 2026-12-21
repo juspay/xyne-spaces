@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Switch } from '../../ui/Switch';
 import { useClawOverlaySettings } from '../../../hooks/useClawOverlaySettings';
+import { Button } from '@/components/ui/Button';
 
 interface ClawSettingsProps {
   onBack: () => void;
@@ -13,16 +14,18 @@ export function ClawSettings({ onBack }: ClawSettingsProps): ReactElement {
   return (
     <div className='flex h-full min-h-0 flex-col'>
       <div className='flex shrink-0 items-center gap-2 px-3 py-2.5'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onBack}
           aria-label='Back'
           data-track-category='CLAW_CHAT'
           data-track-name='SETTINGS_BACK'
-          className='flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+          className='flex shrink-0 items-center justify-center rounded-full size-7'
         >
           <ArrowLeft className='size-4' />
-        </button>
+        </Button>
         <span className='text-sm font-semibold text-foreground'>Settings</span>
       </div>
 

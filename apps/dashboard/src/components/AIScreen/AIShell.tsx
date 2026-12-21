@@ -24,6 +24,7 @@ import {
   CHAT_SIDEBAR_MAX_WIDTH,
   CHAT_SIDEBAR_MIN_WIDTH,
 } from '../../routes/ChatScreen/chatSidebarWidth';
+import { Button } from '@/components/ui/Button';
 
 const WORKSPACE_PANE_SIZE_KEY = 'xyne:ai-workspace-pane-size';
 const LEGACY_CHAT_PANE_SIZE_KEY = 'xyne:ai-chat-pane-size';
@@ -412,7 +413,9 @@ export function AIShell({
               aria-label='Workspace'
               className='absolute inset-y-0 right-0 z-50 flex w-full max-w-[min(100%,28rem)] flex-col border-l border-border bg-background shadow-2xl'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => {
                   setDrawerOpen(false);
@@ -420,12 +423,12 @@ export function AIShell({
                 }}
                 aria-label='Close workspace'
                 title='Close workspace'
-                className='absolute right-2 top-2 z-10 grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                className='absolute right-2 top-2 z-10 grid place-items-center size-7'
                 data-track-category='AskAI'
                 data-track-name='workspace-drawer-close'
               >
-                <X className='h-4 w-4' />
-              </button>
+                <X className='size-4 h-4 w-4' />
+              </Button>
               <div className='flex h-full min-h-0 flex-1 flex-col'>{workspacePanel}</div>
             </div>
           )}

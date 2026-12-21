@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { MultipleCrossCancelDefault, SearchDefault } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export function AdminSearchField({
   value,
@@ -47,16 +48,18 @@ export function AdminSearchField({
         className='h-7 w-full border-0 bg-transparent p-0 text-sm text-foreground outline-hidden placeholder:text-muted-foreground'
       />
       {value && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => onChange('')}
           aria-label={`Clear ${ariaLabel.toLowerCase()}`}
           data-track-category={trackCategory}
           data-track-name={`${trackName}: clear`}
-          className='flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground'
+          className='flex shrink-0 items-center justify-center rounded-full size-5'
         >
           <MultipleCrossCancelDefault className='size-3.5' aria-hidden />
-        </button>
+        </Button>
       )}
     </div>
   );

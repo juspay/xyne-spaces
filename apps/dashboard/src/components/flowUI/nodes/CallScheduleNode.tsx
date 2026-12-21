@@ -12,6 +12,7 @@ import {
 import { formatTimeAmPm } from '../../../utils/dateUtils';
 import type { FlowComponent, CallScheduleProps, CallSlot, DurationMinutes } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Call-schedule artifact — an interactive scheduling proposal.
@@ -163,31 +164,29 @@ const ProposedCall: React.FC<{
       </div>
 
       <div className='flex items-center gap-2 border-t border-border bg-foreground/3 px-4 py-3'>
-        <button
+        <Button
           type='button'
+          variant='outline'
+          size='sm'
           disabled={state.submitting}
           onClick={() => void approve()}
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5',
-            'text-sm font-medium leading-[1.2] text-foreground',
-            'disabled:cursor-not-allowed disabled:opacity-60',
-          )}
           data-track-category='CALL_SCHEDULE_ARTIFACT'
           data-track-name='CLICK_APPROVE'
           data-ph-capture-attribute-track-id='call_schedule_approve'
         >
-          {inFlight && <Spinner size={14} className='animate-spin' />}
+          {inFlight && <Spinner size={14} className='animate-spin size-3.5' />}
           Approve
-        </button>
+        </Button>
         {/* v1: inert placeholder — no backend manual-scheduler yet. */}
-        <button
+        <Button
+          size='sm'
+          variant='ghost'
           type='button'
-          className='rounded-lg px-3 py-1.5 text-sm font-medium leading-[1.2] text-foreground/80'
           data-track-category='CALL_SCHEDULE_ARTIFACT'
           data-track-name='CLICK_SET_MANUALLY'
         >
           Set manually
-        </button>
+        </Button>
       </div>
     </CardShell>
   );
@@ -257,19 +256,17 @@ const DurationSwitcher: React.FC<{
 }> = ({ value, disabled, onChange }) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild disabled={disabled}>
-      <button
+      <Button
         type='button'
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-md text-sm font-medium leading-[1.2] text-muted-foreground',
-          'hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60',
-        )}
+        variant='ghost'
+        size='inline'
         data-track-category='CALL_SCHEDULE_ARTIFACT'
         data-track-name='OPEN_DURATION_SWITCHER'
       >
         <ClockDefault size={16} className='shrink-0' />
         <span className='tabular-nums'>{durationLabel(value)}</span>
         <ChevronDown size={16} className='shrink-0' />
-      </button>
+      </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align='end' className='min-w-28'>
       {DURATION_OPTIONS.map(d => (

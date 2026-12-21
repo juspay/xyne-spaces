@@ -5,6 +5,7 @@ import { useFlow } from '../../FlowContext';
 import { cn } from '../../../../utils/classNames';
 import { computeLineDiff, lineDiffStats } from '../../../../utils/lineDiff';
 import { CardShell, StatusChip } from '../cardPrimitives';
+import { Button } from '@/components/ui/Button';
 
 const PromptDiff: React.FC<{ before: string; after: string }> = ({ before, after }) => {
   const rows = useMemo(() => computeLineDiff(before, after), [before, after]);
@@ -105,17 +106,6 @@ export const UpdateAgentCard: React.FC<{ node: FlowComponent; props: AgentUpdate
     }
   };
 
-  const ghostButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-[10px] px-2.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-  );
-  const primaryButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-  );
-
   return (
     <CardShell style={node.style}>
       <div className='flex flex-col gap-4 rounded-b-[11px] border-b border-border bg-card/80 p-3'>
@@ -162,30 +152,34 @@ export const UpdateAgentCard: React.FC<{ node: FlowComponent; props: AgentUpdate
       </div>
 
       <div className='flex min-h-[44px] items-center justify-end gap-2 px-3 py-2'>
-        <button
+        <Button
           type='button'
+          variant='ghost'
+          size='sm'
           onClick={() => void submit('decline-write')}
           disabled={locked}
-          className={ghostButton}
+          className='h-7 font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_DECLINE_UPDATE'
           data-ph-capture-attribute-track-id='agent_update_decline'
         >
-          {pending === 'decline' && <Spinner size={14} className='animate-spin' />}
+          {pending === 'decline' && <Spinner size={14} className='animate-spin size-3.5' />}
           {pending === 'decline' ? 'Declining…' : 'Decline'}
-        </button>
-        <button
+        </Button>
+        <Button
           type='button'
+          variant='outline'
+          size='sm'
           onClick={() => void submit('approve-write')}
           disabled={locked}
-          className={primaryButton}
+          className='h-7 font-semibold'
           data-track-category='AGENT_ARTIFACT'
           data-track-name='CLICK_APPROVE_UPDATE'
           data-ph-capture-attribute-track-id='agent_update_approve'
         >
-          {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
+          {pending === 'approve' && <Spinner size={14} className='animate-spin size-3.5' />}
           {pending === 'approve' ? 'Applying…' : 'Apply changes'}
-        </button>
+        </Button>
       </div>
     </CardShell>
   );
