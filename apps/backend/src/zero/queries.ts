@@ -3317,18 +3317,13 @@ export const queries: AnyQueryRegistry = defineQueries({
         );
     },
   ),
-  channelHasAgentThreads: defineQuery(
-    z.object({ channelId: z.string() }),
-    ({ ctx, args: { channelId } }) => {
-      return zql.conversations
-        .where('channelId', channelId)
-        .where('lastAgentActivityAt', 'IS NOT', null)
-        .whereExists('participants', (participants) =>
-          participants.where('userId', ctx.userID).where('isSubscribed', true)
-        )
-        .one();
-    }
-  ),
+  myAgentThreadParticipations: defineQuery(z.object({}), ({ ctx }) => {
+    return zql.conversation_participants
+      .where('userId', ctx.userID)
+      .where('isSubscribed', true)
+      .where('channelId', 'IS NOT', null)
+      .whereExists('conversation', (conversation) => conversation.where('lastAgentActivityAt', 'IS NOT', null));
+  }),
   userConversationsPaginatedV2: defineQuery(
     z.object({
       userId: z.string(),

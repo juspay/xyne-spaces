@@ -21,6 +21,9 @@ export const useChannelAgentThreadRows = (
 };
 
 export const useChannelHasAgentThreads = (channelId: string, enabled: boolean): boolean => {
-  const [thread] = useQuery(queries.channelHasAgentThreads({ channelId }), { enabled });
-  return enabled && thread !== undefined && thread !== null;
+  const [participations] = useQuery(queries.myAgentThreadParticipations({}), { enabled });
+  return useMemo(
+    () => enabled && participations.some(participation => participation.channelId === channelId),
+    [enabled, participations, channelId],
+  );
 };
