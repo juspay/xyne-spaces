@@ -16,6 +16,9 @@ from config import get_logger
 
 logger = get_logger(__name__)
 
+# A full reconnect reports everyone as gone just before or while the room is reconnecting.
+ROOM_EMPTY_CONFIRM_S = 2.0
+
 
 class RoomLifecycle:
     """
@@ -39,7 +42,27 @@ class RoomLifecycle:
         self._call_id = call_context.call_id
         self.multi_user_transcriber = multi_user_transcriber
 
+    def _finish_if_empty(self):
+        """End the call's transcript, unless the agent only lost its own connection: everyone then
+        comes back with "reconnected", or the SDK gives up with "disconnected"."""
+        if not self.tracker.is_empty():
+            return
+        if self.ctx.room.connection_state == rtc.ConnectionState.CONN_RECONNECTING:
+            logger.info("room_empty_ignored | reason=agent_reconnecting")
+            return
+        logger.info(f"room_empty | trigger_reason=all_participants_left")
+        asyncio.create_task(self.cleanup_manager.run(reason="room_empty"))
+
     def register_handlers(self):
+        @self.ctx.room.on("reconnected")
+        def on_reconnected():  # pyright: ignore[reportUnusedFunction]
+            logger.info(f"room_reconnected | participants={len(self.tracker.active_participants)}")
+            self._finish_if_empty()
+
+        @self.ctx.room.on("disconnected")
+        def on_disconnected(*_):  # pyright: ignore[reportUnusedFunction]
+            self._finish_if_empty()
+
         @self.ctx.room.on("participant_connected")
         def on_participant_connected(participant: rtc.RemoteParticipant):  # pyright: ignore[reportUnusedFunction]
             self.tracker.add(participant)
@@ -69,8 +92,7 @@ class RoomLifecycle:
                     asyncio.create_task(self.ai_manager.release_control())
 
             if self.tracker.is_empty():
-                logger.info(f"room_empty | trigger_reason=all_participants_left")
-                asyncio.create_task(self.cleanup_manager.run(reason="room_empty"))
+                asyncio.get_running_loop().call_later(ROOM_EMPTY_CONFIRM_S, self._finish_if_empty)
 
         # MultiUserTranscriber subscribes to tracks itself.
         # MultiUserTranscriber event handlers will be registered in main.py after agent is fully ready

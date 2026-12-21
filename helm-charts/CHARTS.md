@@ -606,6 +606,11 @@ shows the process is up, not that the worker registered with LiveKit.
 `AWS_SECRET_ACCESS_KEY`. No STT key: STT goes through the STT gateway (`STT_GATEWAY_URL`, egress
 proxy port 3022) with tickets from the backend; provider keys are in the encryption service's `STT_PROVIDERS`.
 
+**Speech to text needs two services that are not in these charts**: the encryption service, which
+issues the tickets, and the egress transit proxy, which takes them. `STT_GATEWAY_URL` is empty by
+default; set it to the proxy (`http://<egress proxy>:3022`, `http` only). Without both, the agent
+joins calls but transcribes nothing (`transcription_unavailable` in its log). It takes no provider key of its own.
+
 **Environment.** `HEALTH_PORT` (`"8080"`), `LIVEKIT_URL` (`ws://livekit:7880`, a placeholder),
 `LIVEKIT_TRANSCRIPTION_AGENT_NAME` (`xyne-automatic`; must match the name the backend dispatches
 to), `BACKEND_URL` (`http://xyne-backend`), `REDIS_HOST` / `REDIS_PORT` / `REDIS_TLS`, the

@@ -34,6 +34,9 @@ class ParticipantTracker:
             participant.identity,
         )
 
+    def get_all(self) -> Set[str]:
+        return self.active_participants
+
     def is_empty(self) -> bool:
         return not self.active_participants
 

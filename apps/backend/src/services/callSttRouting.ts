@@ -32,11 +32,6 @@ const ALLOWED_URL_PROTOCOLS = new Set(['https:', 'wss:']);
 const NEUROLINK_MODEL = 'neurolink';
 /** In `sttShadowModel`: the agent's own STT_MODEL, which the backend doesn't know here. */
 export const AGENT_STT_MODEL = 'env';
-// The agent's STT_MODEL env picks the provider now, not the caller or a default here.
-// /** The provider calls used before NeuroLink, when the caller doesn't pick one. */
-// const DEFAULT_STT_MODEL = 'google';
-// /** Providers a caller may pick; anything else gets the default. */
-// const EXISTING_STT_MODELS = new Set(['google', 'azure', 'deepgram']);
 const FLAG_READ_TIMEOUT_MS = 1500;
 
 export interface CallSttRouting {
@@ -100,7 +95,6 @@ async function resolveNeuroLinkBaseUrl(params: {
 }
 
 export async function resolveCallSttRouting(params: {
-  // requestedModel?: string | null;
   workspaceId?: string | null;
   email?: string | null;
 }): Promise<CallSttRouting> {
@@ -112,11 +106,6 @@ export async function resolveCallSttRouting(params: {
     readFlag(NEUROLINK_ENABLED_KEY, context),
     readFlag(EVAL_ENABLED_KEY, context),
   ]);
-
-  // // The existing provider: what the caller asked for when it is one, else the long-standing default
-  // const requested = params.requestedModel?.toLowerCase();
-  // const existingModel =
-  //   requested && EXISTING_STT_MODELS.has(requested) ? requested : DEFAULT_STT_MODEL;
 
   const routing: CallSttRouting = neuroLinkEnabled
     ? { sttModel: NEUROLINK_MODEL, ...(evalEnabled && { sttShadowModel: AGENT_STT_MODEL }) }

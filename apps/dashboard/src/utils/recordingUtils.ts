@@ -258,15 +258,6 @@ export const getRecordingSharePost = (metadata: unknown): RecordingSharePost | n
 };
 
 /**
- * STT model labels for display
- */
-export const STT_MODEL_LABELS: Record<string, string> = {
-  google: 'Google',
-  azure: 'Azure',
-  deepgram: 'Deepgram',
-};
-
-/**
  * Available STT models
  */
 export const STT_MODELS = ['google', 'azure', 'deepgram'] as const;

@@ -58,8 +58,9 @@ class SttGateway:
         url = (url or "").strip().rstrip("/")
         if not url:
             raise SttGatewayError("STT_GATEWAY_URL is not configured")
-        if urlparse(url).scheme not in ("http", "https"):
-            raise SttGatewayError("STT_GATEWAY_URL must be an http(s) URL")
+        # Plain http only: the mesh's mTLS encrypts it, and the gRPC channel has no TLS of its own.
+        if urlparse(url).scheme != "http":
+            raise SttGatewayError("STT_GATEWAY_URL must be an http:// URL")
         clean = {
             str(p): t
             for p, t in (tickets or {}).items()

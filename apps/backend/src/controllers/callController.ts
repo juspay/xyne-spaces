@@ -204,7 +204,6 @@ export class CallController {
         channelId,
         invitedUserIds,
         isHeadless,
-        // sttModel, // ignored: the agent's STT_MODEL env picks the provider
         conversationId,
         artifactMessageId,
         sdlcLink,
@@ -310,7 +309,6 @@ export class CallController {
 
         const roomLink = buildCallInviteUrl(callExternalId);
         const sttRouting = await resolveCallSttRouting({
-          // requestedModel: sttModel,
           workspaceId: input.user!.workspaceId,
           email: userEmail,
         });
@@ -621,7 +619,6 @@ export class CallController {
       // Create LiveKit room with metadata
       // The webhook will create all DB records when first participant joins
       const sttRouting = await resolveCallSttRouting({
-        // requestedModel: sttModel,
         workspaceId: input.user!.workspaceId,
         email: userEmail,
       });

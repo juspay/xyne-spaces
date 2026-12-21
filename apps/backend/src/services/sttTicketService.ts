@@ -36,45 +36,31 @@ function isProvider(name: string): name is SttProviderName {
   return (PROVIDERS as readonly string[]).includes(name);
 }
 
-async function issueSttTicket(
-  provider: SttProviderName,
-  scope: SttTicketScope,
-  options: { host?: string; ttlSecs?: number } = {}
-): Promise<string> {
-  const { ticket } = await getEncryptionProvider().issueSttTicket({
-    proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-    provider,
-    // The encryption service takes 1-128 of letters, digits, `-`, `_`, `.`, `:`.
-    scope: { type: scope.type, id: scope.id.replace(/[^A-Za-z0-9._:-]/g, '_').slice(0, 128) || 'unknown' },
-    ...(options.host && { host: options.host }),
-    ttlSecs: options.ttlSecs ?? SHORT_TICKET_TTL_SECS,
-  });
-  return ticket;
-}
-
-/** `{ provider: ticket }`; a provider the encryption service doesn't have is skipped. */
-async function issueMany(
+/** `{ provider: ticket }` for those the encryption service has. A failure is logged, not thrown. */
+async function issueSttTickets(
   providers: Iterable<string>,
   scope: SttTicketScope,
   ttlSecs: number,
-  hostFor: (provider: SttProviderName) => string | undefined = () => undefined
+  hosts?: Partial<Record<SttProviderName, string>>
 ): Promise<Record<string, string>> {
   const wanted = [...new Set([...providers].map(p => p.toLowerCase()))].filter(isProvider);
-  const issued = await Promise.all(
-    wanted.map(async provider => {
-      try {
-        return [provider, await issueSttTicket(provider, scope, { host: hostFor(provider), ttlSecs })] as const;
-      } catch (error) {
-        const code = (error as { body?: { code?: unknown } })?.body?.code;
-        if (code !== 'ENC_STT_PROVIDER_UNKNOWN') {
-          const message = error instanceof Error ? error.message : String(error);
-          logger.error(`stt_ticket_failed | provider=${provider}, scope=${scope.type}`, { error: message });
-        }
-        return null;
-      }
-    })
-  );
-  return Object.fromEntries(issued.filter((e): e is readonly [SttProviderName, string] => e !== null));
+  if (wanted.length === 0) return {};
+  try {
+    const { tickets } = await getEncryptionProvider().issueSttTickets({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      providers: wanted,
+      // The encryption service takes 1-128 of letters, digits, `-`, `_`, `.`, `:`.
+      scope: { type: scope.type, id: scope.id.replace(/[^A-Za-z0-9._:-]/g, '_').slice(0, 128) || 'unknown' },
+      ...(hosts && { hosts }),
+      ttlSecs,
+    });
+    return tickets;
+  } catch (error) {
+    logger.error(`stt_tickets_failed | providers=${wanted.join(',')}, scope=${scope.type}`, {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return {};
+  }
 }
 
 /** What replaces the agent's own STT for a call, from its room metadata (callSttRouting.ts). */
@@ -94,11 +80,11 @@ export async function issueCallSttTickets(
   } catch {
     neurolinkHost = undefined;
   }
-  return issueMany(
+  return issueSttTickets(
     [...chosen, ...CALL_FALLBACK_PROVIDERS],
     { type: 'call', id: callId },
     CALL_TICKET_TTL_SECS,
-    p => (p === 'neurolink' ? neurolinkHost : undefined)
+    neurolinkHost ? { neurolink: neurolinkHost } : undefined
   );
 }
 
@@ -109,7 +95,7 @@ export async function restSttTicketsHeader(
   providers: readonly SttProviderName[] = REST_PROVIDERS
 ): Promise<Record<string, string>> {
   if (!sttGatewayConfigured()) return {};
-  const tickets = await issueMany(providers, scope, ttlSecs);
+  const tickets = await issueSttTickets(providers, scope, ttlSecs);
   if (Object.keys(tickets).length === 0) return {};
   return { [STT_TICKETS_HEADER]: Buffer.from(JSON.stringify(tickets), 'utf8').toString('base64') };
 }

@@ -29,7 +29,8 @@ def test_gateway_url_is_required():
     with pytest.raises(SttGatewayError):
         SttGateway.from_session_answer("", {"stt": {"tickets": {"google": T}}})
     with pytest.raises(SttGatewayError):
-        SttGateway.create("ftp://gw", {})
+        # https too: gRPC would go to port 80 without TLS.
+        SttGateway.create("https://gw", {})
 
 
 def test_tickets_header():

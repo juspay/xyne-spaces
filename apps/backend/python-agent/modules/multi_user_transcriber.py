@@ -823,6 +823,7 @@ class MultiUserTranscriber:
             
             # Use track_subscribed: only fires when an actual audio track arrives
             # This means participants without mics (listeners) never get a session
+            self.ctx.room.on("reconnected", self._on_reconnected)
             self.ctx.room.on("track_subscribed", self._on_track_subscribed)
             self.ctx.room.on("track_unsubscribed", self._on_track_unsubscribed)
             self.ctx.room.on("participant_disconnected", self._on_participant_disconnected)
@@ -1363,6 +1364,12 @@ class MultiUserTranscriber:
             # Re-subscribe; track_subscribed rebuilds sessions for unmuted publishers.
             self._set_all_audio_subscribed(True)
             logger.info("transcription_enabled | audio_resubscribed")
+
+    def _on_reconnected(self):
+        """Ask for the audio again: after a full reconnect the AUDIO_ONLY subscription is requested
+        before the room is connected, and gets lost. Each track then fires track_subscribed."""
+        if self._enabled:
+            self._set_all_audio_subscribed(True)
 
     def _set_all_audio_subscribed(self, subscribed: bool):
         """(Un)subscribe the agent from every remote participant's audio track."""

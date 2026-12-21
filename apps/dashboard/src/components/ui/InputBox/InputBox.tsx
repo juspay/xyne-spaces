@@ -1861,8 +1861,6 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                 onEmojiSelect={handleEmojiSelect}
                 hideSendButton={hideSendButton}
                 showAttachButton={!!features.fileAttachments}
-                // Mic icon off: live voice input is switched off in the backend (XYNE-67709).
-                // showVoiceInput={!hideVoiceInput}
                 isVoiceRecording={isVoiceRecording}
                 isVoiceTranscribing={isVoiceTranscribing}
                 onVoiceToggle={() => voiceInputRef.current?.toggle()}
@@ -2239,20 +2237,6 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
                       </button>
                     </Tooltip>
                   )}
-
-                  {/* Mic icon off: live voice input is switched off in the backend (XYNE-67709).
-                  !hideVoiceInput && (
-                    <VoiceInput
-                      ref={voiceInputRef}
-                      editor={editor}
-                      mentionItems={mentionItems}
-                      voiceMentionItems={voiceMentionItems}
-                      disabled={disabled}
-                      isSending={isSending}
-                      onStateChange={handleVoiceStateChange}
-                    />
-                  )
-                  */}
 
                   {!hideSendButton && (
                     <div className='relative flex items-center'>

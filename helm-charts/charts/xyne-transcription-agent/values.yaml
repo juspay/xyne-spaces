@@ -56,8 +56,8 @@ env:
   STT_PROVIDER: azure
   STT_MODEL: azure
   VOICE_INPUT_STT_MODEL: google
-  # No STT keys: STT goes through the gateway with tickets from the backend.
-  STT_GATEWAY_URL: http://xyne-transit-proxy-egress:3022
+  # Required for STT, which needs services these charts don't deploy (CHARTS.md).
+  STT_GATEWAY_URL: ""
   # Project whose Speech recognizers are used.
   GOOGLE_STT_PROJECT_ID: ""
   AZURE_OPENAI_STT_API_VERSION: 2025-03-01-preview

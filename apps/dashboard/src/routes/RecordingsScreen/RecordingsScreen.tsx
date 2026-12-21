@@ -18,15 +18,7 @@ import { recordingService } from '../../services/Recording/recordingService';
 import { canvasService } from '../../services/Canvas/canvasService';
 import { useZero } from '../../hooks/useZero';
 import { mutators } from '../../zero/mutators';
-import {
-  AudioLines,
-  Clock,
-  FileText,
-  Loader2,
-  AlertCircle,
-  ChevronDown,
-  Layers,
-} from 'lucide-react';
+import { AudioLines, Clock, FileText, Loader2, AlertCircle, Layers } from 'lucide-react';
 import { ConnectionState } from 'livekit-client';
 import { formatDistanceToNow } from 'date-fns';
 import {
@@ -47,7 +39,6 @@ import {
   formatRecordingDuration,
   generateRecordingTitle,
   logRecordingError,
-  STT_MODEL_LABELS,
 } from '../../utils/recordingUtils';
 import { logger, Event as LoggerEvent } from '../../utils/logger';
 import {
@@ -141,8 +132,6 @@ export default function RecordingsScreen(): ReactElement {
   // True when the title modal was opened because the agent dropped (auto-end),
   // not by a user-initiated stop. Drives the warning banner in SaveTitleModal.
   const [endedByAgentDrop, setEndedByAgentDrop] = useState(false);
-  const [showSttPicker, setShowSttPicker] = useState(false);
-  const [sttModel, setSttModel] = useState<'google' | 'azure' | 'deepgram'>('google');
   // Multi-select for bulk actions (delete / ask AI)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBulkDelete, setShowBulkDelete] = useState(false);
@@ -218,7 +207,6 @@ export default function RecordingsScreen(): ReactElement {
     sendRecordingEvent({ type: 'clearTranscripts' });
     sendRecordingEvent({
       type: 'startRecording',
-      sttModel,
       defaultLayout,
       ...(pendingConversationId && { conversationId: pendingConversationId }),
       ...(pendingChannelId && { channelId: pendingChannelId }),
@@ -327,8 +315,6 @@ export default function RecordingsScreen(): ReactElement {
       void handleCreateCanvas();
     }
   }, [recordingStatus, activeLayout, hasCanvas, isCreatingCanvas]);
-
-  const sttModelLabels = STT_MODEL_LABELS;
 
   // Keep a ref so we can save the title after stopRecording resets the store
   const lastExternalIdRef = useRef<string | null>(null);
@@ -548,60 +534,6 @@ export default function RecordingsScreen(): ReactElement {
             <div className='mb-8'>
               <div className='flex items-center justify-between mb-2'>
                 <h1 className='text-2xl font-bold text-foreground '>Recordings</h1>
-
-                {/* STT Model Picker */}
-                <div className='relative'>
-                  <button
-                    onClick={() => !isActive && setShowSttPicker(!showSttPicker)}
-                    disabled={isActive}
-                    className='flex items-center gap-2 px-3 py-1.5 text-sm bg-background border border-border rounded-lg hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-                    data-track-category='RecordingsScreen'
-                    data-track-name='open_stt_picker'
-                  >
-                    <span className='text-muted-foreground'>STT:</span>
-                    <span className='font-medium text-foreground'>{sttModelLabels[sttModel]}</span>
-                    <ChevronDown className='w-4 h-4 text-muted-foreground' />
-                  </button>
-
-                  {/* Dropdown */}
-                  {showSttPicker && (
-                    <>
-                      <button
-                        type='button'
-                        className='fixed inset-0 z-40 bg-transparent'
-                        onClick={() => setShowSttPicker(false)}
-                        aria-label='Close STT picker'
-                        data-track-category='RecordingsScreen'
-                        data-track-name='close_stt_picker'
-                      />
-                      <div className='absolute right-0 top-full mt-1 w-40 bg-background rounded-lg shadow-lg border border-border py-1 z-50'>
-                        {(['google', 'azure', 'deepgram'] as const).map(model => (
-                          <button
-                            key={model}
-                            onClick={() => {
-                              setSttModel(model);
-                              setShowSttPicker(false);
-                            }}
-                            className='w-full px-4 py-2 text-left text-sm hover:bg-muted flex items-center justify-between'
-                            data-track-category='RecordingsScreen'
-                            data-track-name={`select_stt_model_${model}`}
-                          >
-                            <span
-                              className={
-                                sttModel === model
-                                  ? 'font-medium text-blue-600 '
-                                  : 'text-foreground '
-                              }
-                            >
-                              {sttModelLabels[model]}
-                            </span>
-                            {sttModel === model && <span className='text-blue-600'>✓</span>}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
               </div>
               <p className='text-sm text-muted-foreground '>
                 Your screen and audio recordings with automatic transcription

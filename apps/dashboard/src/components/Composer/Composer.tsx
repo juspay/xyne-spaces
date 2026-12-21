@@ -11,7 +11,7 @@ import {
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import LinkExtension from '@tiptap/extension-link';
-import { ArrowUp, AudioLines, /* Loader2, Mic, */ Square } from 'lucide-react';
+import { ArrowUp, AudioLines, Square } from 'lucide-react';
 import type { CommandDef } from '@xyne/shared/commands';
 import { cn } from '../../utils/classNames';
 import useMeasure from '../../hooks/useMeasure';
@@ -45,7 +45,6 @@ import {
   ModeChips,
   ModelMenu,
   PlusMenu,
-  // ToolbarIconButton, // the mic icon's
 } from './ComposerControls';
 import { CollectionsSubmenu } from './ComposerCollections';
 import { ComposerGlow } from './ComposerGlow';
@@ -803,30 +802,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <div className='flex shrink-0 items-center gap-1.5'>
                 {fast && <FastModeToggle fast={fast} />}
                 {model && <ModelMenu model={model} returnFocus={returnFocus} side={menuSide} />}
-                {/* Mic icon off: live voice input is switched off in the backend (XYNE-67709).
-                <ToolbarIconButton
-                  label={
-                    voice.isTranscribing
-                      ? 'Transcribing…'
-                      : voice.isRecording
-                        ? 'Stop dictation'
-                        : 'Dictate'
-                  }
-                  onClick={() => voiceRef.current?.toggle()}
-                  disabled={isStreaming || voice.isTranscribing}
-                  trackName={voice.isRecording ? 'STOP_VOICE_INPUT' : 'START_VOICE_INPUT'}
-                  className={cn(
-                    voice.isRecording &&
-                      'bg-red-100 text-red-600 hover:bg-red-100 hover:text-red-600 dark:bg-red-900/30 dark:text-red-400',
-                  )}
-                >
-                  {voice.isTranscribing ? (
-                    <Loader2 className='size-[18px] animate-spin' aria-hidden />
-                  ) : (
-                    <Mic className='size-[18px]' aria-hidden strokeWidth={1.75} />
-                  )}
-                </ToolbarIconButton>
-                */}
                 {/* Voice mode and send share one slot: an empty box offers to talk,
                   anything typed turns it into send, a running reply into stop. */}
                 <div className='relative size-8 shrink-0'>
