@@ -17,6 +17,8 @@ import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
+import { enterAs } from "../acl/principal.js";
+import { servicePrincipal } from "../acl/identity.js";
 
 const log = createLogger("service-assertion");
 
@@ -271,7 +273,7 @@ export function requireService(...allow: ServiceName[]) {
       res.status(401).json({ success: false, error: "Unauthorized" });
       return;
     }
-    next();
+    enterAs(req, servicePrincipal(caller), next);
   };
 }
 

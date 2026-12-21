@@ -13,6 +13,7 @@ import { EventEmitter } from "node:events";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { boundToCaller, inRootContext } from "./root-context.js";
 
 const log = createLogger("panel-signals");
 
@@ -24,8 +25,13 @@ const local = new EventEmitter();
 local.setMaxListeners(0);
 let subscriberReady = false;
 
+// Created in the root context (lib/root-context.ts): the connection serves every request on the pod.
 function ensureSubscriber(): void {
   if (subscriberReady) return;
+  inRootContext(openSubscriber);
+}
+
+function openSubscriber(): void {
   subscriberReady = true;
   const sub = redisService.getConnection().duplicate();
   sub
@@ -52,7 +58,8 @@ function publish(channel: string): void {
 
 function listen(channel: string, handler: () => void): () => void {
   ensureSubscriber();
-  const listener = (): void => handler();
+  // Runs as the request that listens (its principal), not as the subscriber.
+  const listener = boundToCaller((): void => handler());
   local.on(channel, listener);
   return () => local.off(channel, listener);
 }
