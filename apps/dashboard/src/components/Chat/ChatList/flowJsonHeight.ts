@@ -19,13 +19,14 @@
  */
 
 import type { FlowComponent, FlowComponentStyle, FlowDefinition } from '@xyne/shared';
+import { countActionBarComponents, isFormScreen } from '../../flowUI/formScreen';
 
 // Layout (FlowRenderer, ContainerNodes, RenderMessageWithHTML)
 const FLOW_WRAPPER_MARGIN = 6; // mt-1.5 on the wrapper around FlowScreenManager
 const CONTAINER_GAP = 16; // FlowRenderer: gap-4 between top-level components
 const COLUMN_GAP = 8; // ColumnNode: gap-2
 const ROW_GAP_PX = 12; // RowNode: gap-3
-const CARD_CHROME = 16 + 16 + 1 + 1; // CardNode: p-4 top + bottom, 1px border top + bottom
+const CARD_CHROME = 8 + 8 + 1 + 1; // CardNode: py-2 top + bottom, 1px border top + bottom
 const CONTAINER_WIDTH_DESKTOP = 640; // FlowRenderer: max-w-chat-card
 const CONTAINER_WIDTH_MOBILE = 320; // estimate: phone width minus message padding
 
@@ -78,17 +79,20 @@ const headingLine = (level: number): number => {
 // LinkNode: inline text, inherits .jp-message-html leading-6.
 const LINK_LINE = 24;
 
-// ButtonNode: wrapper pt-2 + Button height (size 'lg' → default h-9, otherwise sm h-8).
-const BUTTON_HEIGHT_SM = 8 + 32;
-const BUTTON_HEIGHT_DEFAULT = 8 + 36;
+// ButtonNode: CARD_*_BUTTON py-1.5 + text-sm leading-[1.2] (16.8) + 1px border top + bottom.
+const BUTTON_HEIGHT = 6 + 16.8 + 6 + 1 + 1;
 
 // DividerNode: <hr> 1px border + default margin '16px 0'.
 const DIVIDER_HEIGHT = 16 + 1 + 16;
 
-// Form fields: label (text-sm leading-none = 14) + space-y-1.5 (6) + control.
-const FIELD_LABEL = 14 + 6;
+// Form fields: inline label in the message's line box (measured 25) + space-y-1.5 (6) + control.
+const FIELD_LABEL = 25 + 6;
 const INPUT_CONTROL = 36; // Input: h-9
-const TEXTAREA_CONTROL = 80; // Textarea: min-h-[80px]
+const TEXTAREA_MIN = 80;
+const TEXTAREA_MAX = 320;
+const TEXTAREA_LINE = 20;
+const TEXTAREA_CHROME_Y = 8 + 8 + 1 + 1;
+const TEXTAREA_CHROME_X = 12 + 12 + 1 + 1;
 const SELECT_CONTROL = 36; // SelectTrigger: h-9
 
 // 'select' → RadioNode, 'multiselect' → CheckboxNode: option lists, not dropdowns.
@@ -103,11 +107,19 @@ const OPTION_COUNT_FALLBACK = 3; // estimate: options given as a "$key" referenc
 // collapsed <details> — my-1, 1px border, py-2, one text-xs (16) summary line.
 const UNREGISTERED_FALLBACK = 4 + 1 + 8 + 16 + 8 + 1 + 4;
 
-// TableNode: wrapper my-1; each row th/td py-1.5 + text-sm (20) + border-b 1px;
-// the last body row drops its border (last:border-0).
+// TableNode: CardShell my-1; each row th/td py-2.5 + inline TextNode text-sm
+// leading-relaxed (22.75) + border-b 1px; the last body row drops its border.
 const TABLE_MARGIN = 4 + 4;
-const TABLE_ROW_HEIGHT = 6 + 20 + 6 + 1;
-const TABLE_CARD_CHROME = 1 + 1 + (10 + 24 + 10) + 1;
+const TABLE_ROW_HEIGHT = 10 + 14 * LEADING_RELAXED + 10 + 1;
+const TABLE_CARD_CHROME = 1 + 1 + (10 + 20 + 10) + 1;
+
+const FORM_SHELL_BORDER = 1 + 1;
+const FORM_HEADER = 10 + 20 + 10;
+const FORM_BODY_GAP = 12;
+const FORM_BODY_PADDING_X = 16 + 16;
+const FORM_BODY_PADDING_BOTTOM = 12;
+const FORM_BODY_PADDING_TOP_UNTITLED = 12;
+const FORM_FOOTER = 1 + 10 + BUTTON_HEIGHT + 10;
 
 // TextNode codeBlock: <pre> my-1 + py-2, lines at the text's leading-relaxed height.
 const CODE_BLOCK_CHROME = 4 + 4 + 8 + 8;
@@ -174,10 +186,17 @@ const horizontalPadding = (style: FlowComponentStyle | undefined): number => {
 // against form state at render time — assume visible.
 const isHidden = (node: FlowComponent): boolean => node.hidden === true;
 
-const stackHeight = (children: FlowComponent[], widthPx: number, gap: number): number => {
+type FieldValues = Readonly<Record<string, unknown>>;
+
+const stackHeight = (
+  children: FlowComponent[],
+  widthPx: number,
+  gap: number,
+  values: FieldValues,
+): number => {
   const heights = children
     .filter(c => !isHidden(c))
-    .map(c => nodeHeight(c, widthPx))
+    .map(c => nodeHeight(c, widthPx, values))
     .filter(h => h > 0);
   if (heights.length === 0) return 0;
   return heights.reduce((a, b) => a + b, 0) + gap * (heights.length - 1);
@@ -191,7 +210,7 @@ const optionGroupHeight = (props: Record<string, unknown>): number => {
   );
 };
 
-function nodeHeight(node: FlowComponent, widthPx: number): number {
+function nodeHeight(node: FlowComponent, widthPx: number, values: FieldValues): number {
   if (isHidden(node)) return 0;
   const props = node.props ?? {};
   const children = node.children ?? [];
@@ -218,7 +237,7 @@ function nodeHeight(node: FlowComponent, widthPx: number): number {
     case 'link':
       return LINK_LINE + padY;
     case 'button':
-      return props['size'] === 'lg' ? BUTTON_HEIGHT_DEFAULT : BUTTON_HEIGHT_SM;
+      return BUTTON_HEIGHT;
     case 'divider':
       return typeof node.style?.margin === 'string'
         ? 1 + verticalPadding({ padding: node.style.margin })
@@ -233,22 +252,26 @@ function nodeHeight(node: FlowComponent, widthPx: number): number {
     }
     case 'input':
       return (props['label'] ? FIELD_LABEL : 0) + INPUT_CONTROL;
-    case 'textarea':
-      return (props['label'] ? FIELD_LABEL : 0) + TEXTAREA_CONTROL;
+    case 'textarea': {
+      const name = typeof props['name'] === 'string' ? props['name'] : '';
+      const value = values[name] ?? props['defaultValue'];
+      const text = typeof value === 'string' ? value : '';
+      const lines = text ? textLines(text, innerWidth - TEXTAREA_CHROME_X, 14) : 0;
+      const control = Math.min(
+        TEXTAREA_MAX,
+        Math.max(TEXTAREA_MIN, lines * TEXTAREA_LINE + TEXTAREA_CHROME_Y),
+      );
+      return (props['label'] ? FIELD_LABEL : 0) + control;
+    }
     case 'dropdown':
       return (props['label'] ? FIELD_LABEL : 0) + SELECT_CONTROL;
     case 'select':
     case 'multiselect':
       return optionGroupHeight(props);
     case 'table': {
-      const bodyRows = Array.isArray(props['rows']) ? props['rows'].length : 3;
-      // header row + body rows, minus the last row's removed border
-      return (
-        TABLE_MARGIN +
-        TABLE_CARD_CHROME +
-        (bodyRows + 1) * TABLE_ROW_HEIGHT -
-        (bodyRows > 0 ? 1 : 0)
-      );
+      const rows = Array.isArray(props['rows']) ? props['rows'].length : 4;
+      const hasBody = props['hasHeader'] === true ? rows > 1 : rows > 0;
+      return TABLE_MARGIN + TABLE_CARD_CHROME + rows * TABLE_ROW_HEIGHT - (hasBody ? 1 : 0);
     }
     case 'code': {
       const code = typeof props['code'] === 'string' ? props['code'] : '';
@@ -259,14 +282,16 @@ function nodeHeight(node: FlowComponent, widthPx: number): number {
       return CODE_NODE_CHROME + lines * CODE_NODE_LINE + CODE_NODE_BODY_PADDING;
     }
     case 'column':
-      return stackHeight(children, innerWidth, COLUMN_GAP) + padY;
+      return stackHeight(children, innerWidth, COLUMN_GAP, values) + padY;
     case 'card':
-      return stackHeight(children, innerWidth - CARD_CHROME, COLUMN_GAP) + CARD_CHROME + padY;
+      return (
+        stackHeight(children, innerWidth - CARD_CHROME, COLUMN_GAP, values) + CARD_CHROME + padY
+      );
     case 'row': {
       const visible = children.filter(c => !isHidden(c));
       if (visible.length === 0) return 0;
       const cellWidth = (innerWidth - ROW_GAP_PX * (visible.length - 1)) / visible.length;
-      return Math.max(...visible.map(c => nodeHeight(c, cellWidth))) + padY;
+      return Math.max(...visible.map(c => nodeHeight(c, cellWidth, values))) + padY;
     }
     case 'date':
       // In FlowComponentType but not registered in NodeRegistry → FlowRenderer's
@@ -299,6 +324,25 @@ function nodeHeight(node: FlowComponent, widthPx: number): number {
   }
 }
 
+const formScreenHeight = (
+  components: FlowComponent[],
+  titled: boolean,
+  width: number,
+  values: FieldValues,
+): number | null => {
+  if (!isFormScreen(components, titled)) return null;
+  const barSize = countActionBarComponents(components);
+  const body = components.slice(0, components.length - barSize);
+  const showsFooter = components.slice(body.length).some(component => !isHidden(component));
+  return (
+    FORM_SHELL_BORDER +
+    (titled ? FORM_HEADER : FORM_BODY_PADDING_TOP_UNTITLED) +
+    stackHeight(body, width - FORM_BODY_PADDING_X, FORM_BODY_GAP, values) +
+    FORM_BODY_PADDING_BOTTOM +
+    (showsFooter ? FORM_FOOTER : 0)
+  );
+};
+
 /**
  * Estimated px height of the FlowJSON block in `content`, or null when the content
  * holds no parseable FlowJSON (callers fall back to the HTML estimate).
@@ -311,8 +355,11 @@ export function estimateFlowJsonHeight(content: string, isMobile: boolean): numb
     const flow = JSON.parse(decodeAttr(match[1])) as Partial<FlowDefinition>;
     const width = isMobile ? CONTAINER_WIDTH_MOBILE : CONTAINER_WIDTH_DESKTOP;
     const components = flow.components ?? [];
+    const values = (flow.state?.values ?? {}) as FieldValues;
+    const form = formScreenHeight(components, Boolean(flow.title), width, values);
+    if (form !== null) return FLOW_WRAPPER_MARGIN + form;
     const title = flow.title ? FLOW_TITLE_LINE : 0;
-    const body = stackHeight(components, width, CONTAINER_GAP);
+    const body = stackHeight(components, width, CONTAINER_GAP, values);
     const gaps = title && body ? CONTAINER_GAP : 0;
     return FLOW_WRAPPER_MARGIN + title + gaps + body;
   } catch {

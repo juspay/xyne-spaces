@@ -33,6 +33,7 @@ import {
   presentThrownFlowActionError,
   type PresentedFlowActionError,
 } from './flowActionErrorPresenter';
+import { countActionBarComponents, isFormScreen } from './formScreen';
 
 interface FlowRendererProps {
   flow: FlowDefinition;
@@ -530,13 +531,10 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 
   const components = validatedFlow.components;
   const actionBarSize = countActionBarComponents(components);
-  const isActionBar = actionBarSize > 0;
   const bodyComponents = components.slice(0, components.length - actionBarSize);
   const actionBar = orderActionBar(components.slice(bodyComponents.length).filter(isVisible));
   const showActionBar = actionBar.length > 0;
-  const isFormScreen =
-    Boolean(validatedFlow.title || isActionBar) &&
-    components.every(component => FORM_NODE_TYPES.has(component.type));
+  const showsFormShell = isFormScreen(components, Boolean(validatedFlow.title));
 
   const title = validatedFlow.title && (
     <h2 className={compact ? 'text-sm font-semibold' : 'text-base font-semibold'}>
@@ -579,7 +577,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     );
   }
 
-  if (isFormScreen) {
+  if (showsFormShell) {
     return (
       <FlowContext.Provider value={contextValue}>
         <CardShell className='flow-ui-container'>
@@ -615,23 +613,6 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-const FORM_NODE_TYPES = new Set([
-  'text',
-  'heading',
-  'button',
-  'input',
-  'textarea',
-  'dropdown',
-  'select',
-  'multiselect',
-  'row',
-  'column',
-  'card',
-  'divider',
-  'image',
-  'link',
-]);
-
 const isDangerText = (component: FlowComponent): boolean =>
   component.type === 'text' &&
   (component.props as { variant?: string } | undefined)?.variant === 'danger';
@@ -639,16 +620,6 @@ const isDangerText = (component: FlowComponent): boolean =>
 const isPrimaryButton = (component: FlowComponent): boolean =>
   component.type === 'button' &&
   (component.props as { variant?: string } | undefined)?.variant === 'primary';
-
-function countActionBarComponents(components: FlowComponent[]): number {
-  const last = components[components.length - 1];
-  if (last?.type === 'row') {
-    return (last.children ?? []).some(child => child.type === 'button') ? 1 : 0;
-  }
-  let count = 0;
-  while (components[components.length - 1 - count]?.type === 'button') count += 1;
-  return count;
-}
 
 function orderActionBar(bar: FlowComponent[]): FlowComponent[] {
   const items = bar.flatMap(item => (item.type === 'button' ? [item] : (item.children ?? [])));

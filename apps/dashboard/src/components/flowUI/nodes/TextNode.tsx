@@ -513,58 +513,72 @@ export const TextNode: React.FC<TextNodeProps> = ({ node, children, inline = fal
     );
   }
 
+  const blocks = segments.map((seg, segIdx) => {
+    if (seg.type === 'codeblock') {
+      return (
+        <pre
+          key={segIdx}
+          className='code-mention bg-muted text-foreground rounded p-2 text-xs font-mono overflow-x-auto whitespace-pre-wrap [font-variant-ligatures:none]'
+        >
+          <code>{renderCodeMentions(seg.code)}</code>
+        </pre>
+      );
+    }
+    if (seg.type === 'bullets') {
+      return (
+        <ul key={segIdx} className='list-disc pl-6 my-2'>
+          {seg.items.map((item, itemIdx) => (
+            <li key={itemIdx} className='my-1'>
+              {parseInlineContent(item).map((part, partIndex) => renderPart(part, partIndex))}
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    if (seg.type === 'blockquote') {
+      return (
+        <blockquote
+          key={segIdx}
+          className='border-l-2 border-muted-foreground/30 pl-3 my-1 text-muted-foreground'
+        >
+          {renderParagraphLines(seg.lines, `quote${segIdx}`)}
+        </blockquote>
+      );
+    }
+    if (seg.type === 'ordered') {
+      return (
+        <ol
+          key={segIdx}
+          start={seg.start !== 1 ? seg.start : undefined}
+          className='list-decimal pl-6 my-2'
+        >
+          {seg.items.map((item, itemIdx) => (
+            <li key={itemIdx} className='my-1'>
+              {parseInlineContent(item).map((part, partIndex) => renderPart(part, partIndex))}
+            </li>
+          ))}
+        </ol>
+      );
+    }
+    // paragraph
+    return <p key={segIdx}>{renderParagraphLines(seg.lines, `seg${segIdx}`)}</p>;
+  });
+
+  if (statusIcon) {
+    return (
+      <div className={cn(textClasses, 'flex items-start gap-1.5')} style={node.style}>
+        <span className='flex h-[1.625em] shrink-0 items-center'>{statusIcon}</span>
+        <div className='flex min-w-0 flex-col gap-1'>
+          {blocks}
+          {children}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={cn(textClasses, 'flex flex-col gap-1')} style={node.style}>
-      {segments.map((seg, segIdx) => {
-        if (seg.type === 'codeblock') {
-          return (
-            <pre
-              key={segIdx}
-              className='code-mention bg-muted text-foreground rounded p-2 text-xs font-mono overflow-x-auto whitespace-pre-wrap [font-variant-ligatures:none]'
-            >
-              <code>{renderCodeMentions(seg.code)}</code>
-            </pre>
-          );
-        }
-        if (seg.type === 'bullets') {
-          return (
-            <ul key={segIdx} className='list-disc pl-6 my-2'>
-              {seg.items.map((item, itemIdx) => (
-                <li key={itemIdx} className='my-1'>
-                  {parseInlineContent(item).map((part, partIndex) => renderPart(part, partIndex))}
-                </li>
-              ))}
-            </ul>
-          );
-        }
-        if (seg.type === 'blockquote') {
-          return (
-            <blockquote
-              key={segIdx}
-              className='border-l-2 border-muted-foreground/30 pl-3 my-1 text-muted-foreground'
-            >
-              {renderParagraphLines(seg.lines, `quote${segIdx}`)}
-            </blockquote>
-          );
-        }
-        if (seg.type === 'ordered') {
-          return (
-            <ol
-              key={segIdx}
-              start={seg.start !== 1 ? seg.start : undefined}
-              className='list-decimal pl-6 my-2'
-            >
-              {seg.items.map((item, itemIdx) => (
-                <li key={itemIdx} className='my-1'>
-                  {parseInlineContent(item).map((part, partIndex) => renderPart(part, partIndex))}
-                </li>
-              ))}
-            </ol>
-          );
-        }
-        // paragraph
-        return <p key={segIdx}>{renderParagraphLines(seg.lines, `seg${segIdx}`)}</p>;
-      })}
+      {blocks}
       {children}
     </div>
   );

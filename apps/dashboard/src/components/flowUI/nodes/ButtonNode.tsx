@@ -2,6 +2,7 @@ import React from 'react';
 import { Spinner } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
 import { toast } from 'sonner';
+import { cn } from '../../../utils/classNames';
 import { CARD_PRIMARY_BUTTON, CARD_SECONDARY_BUTTON } from './cardPrimitives';
 import type { FlowComponent } from '@xyne/shared';
 
@@ -69,7 +70,7 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
       data-track-category='flowUI'
       data-track-name='CLICK_FLOW_BUTTON'
       disabled={isDisabled()}
-      className={className}
+      className={cn(className, 'self-start')}
     >
       {isSubmitting && <Spinner size={14} className='animate-spin' />}
       {buttonLabel(props?.label)}

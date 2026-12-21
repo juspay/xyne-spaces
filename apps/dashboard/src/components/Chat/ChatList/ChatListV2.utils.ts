@@ -42,9 +42,8 @@ const AVATAR_HEADER_HEIGHT = 22;
 /** Vertical padding when avatar is shown.
  * ChatListItem: pt-4 (16) + pb-1 (4) = 20px; MessageBubble: py-1 = 8px total → 28px */
 const WITH_AVATAR_PADDING = 28;
-/** Vertical padding when no avatar.
- * ChatListItem: pt-1 (4) + pb-1 (4) = 8px; MessageBubble: py-1 = 8px total → 16px */
-const WITHOUT_AVATAR_PADDING = 16;
+/** Vertical padding when no avatar, measured: a one-line follow-on message is 32px. */
+const WITHOUT_AVATAR_PADDING = 8;
 
 const ATTACHMENT_TOP_GAP = 4;
 const ATTACHMENT_CHROME = 16;
