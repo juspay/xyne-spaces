@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { toast } from '@/utils/toast';
 import { DashboardRole, DashboardVisibility } from '@xyne/shared';
 import type { User } from '@xyne/shared';
-import * as Select from '@radix-ui/react-select';
+import * as Select from '../ui/Select/SelectParts';
 import { Crown, Shield, Eye, X, ChevronDown, Check, Globe } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useUsers } from '../../hooks/useUsers';
@@ -311,7 +311,7 @@ export const DashboardShareModal = ({
                         </Select.Icon>
                       </Select.Trigger>
                       <Select.Portal>
-                        <Select.Content className='bg-background rounded border border-border shadow-md z-60 overflow-hidden'>
+                        <Select.Content>
                           <Select.Viewport className='p-1'>
                             {[
                               DashboardRole.VIEWER,

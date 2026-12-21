@@ -5,7 +5,7 @@ import { useBoardSlaPolicies, useUpsertBoardSlaPolicy } from '../../../hooks/use
 import type { BoardSlaPolicy } from '../../../hooks/useChannelSlaPolicy';
 import { getPriorityIcon } from '../../Tickets/TicketCard/TicketCard.utils';
 import { TicketPriority } from '@xyne/shared';
-import * as Select from '@radix-ui/react-select';
+import * as Select from '../../ui/Select/SelectParts';
 import { Button } from '@/components/ui/Button';
 
 const PRIORITIES = [
@@ -475,10 +475,7 @@ export const SlaSettings: React.FC<SlaSettingsProps> = ({ boardId, disabled = fa
                             </Select.Icon>
                           </Select.Trigger>
                           <Select.Portal>
-                            <Select.Content
-                              position='popper'
-                              className='z-100 w-44 rounded-md border border-border bg-background shadow-md'
-                            >
+                            <Select.Content position='popper' className='w-44'>
                               <Select.Viewport className='p-1 max-h-56 overflow-y-auto'>
                                 {COMMON_TIMEZONES.map(tz => (
                                   <Select.Item

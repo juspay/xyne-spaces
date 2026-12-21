@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useRef, useState, type ReactNode } from 'r
 import { toast } from '@/utils/toast';
 import { Link } from 'react-router-dom';
 import { Check, ChevronDown, Hash, Users, X } from 'lucide-react';
-import * as Select from '@radix-ui/react-select';
+import * as Select from '../ui/Select/SelectParts';
 import { LinkChainSlant } from '@xyne/icons';
 import type { GrantableEntityUserAccess, MentionResult } from '@xyne/shared';
 import { ChannelVisibility, EntityUserAccess } from '@xyne/shared';
@@ -541,12 +541,7 @@ const ShareRoleSelect: React.FC<ShareRoleSelectProps> = ({
       </Select.Icon>
     </Select.Trigger>
     <Select.Portal>
-      <Select.Content
-        position='popper'
-        sideOffset={4}
-        align='end'
-        className='z-70 min-w-[160px] overflow-hidden rounded-lg border border-border bg-popover shadow-md'
-      >
+      <Select.Content position='popper' sideOffset={4} align='end' className='min-w-[160px]'>
         <Select.Viewport className='p-1'>
           {[EntityUserAccess.VIEW, EntityUserAccess.EDIT].map(level => (
             <Select.Item
