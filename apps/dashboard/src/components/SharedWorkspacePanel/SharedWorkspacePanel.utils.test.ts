@@ -722,33 +722,16 @@ describe('card thumbnails', () => {
     expect(cardThumbnail(artifact('s', 'SPEC', { status: 'DELETED' }))).toBeNull();
   });
 
-  it('shows a site tile for links and pages, from the saved url', () => {
+  it('leaves links and pages without a tile, since they are listed as rows', () => {
     expect(
       cardThumbnail(
-        artifact('l', 'LINK', {
-          refService: 'EXTERNAL',
-          refId: 'https://www.react.dev/learn/?a=1',
-        }),
+        artifact('l', 'LINK', { refService: 'EXTERNAL', refId: 'https://www.react.dev/learn' }),
       ),
-    ).toEqual({ kind: 'link', host: 'react.dev', path: '/learn/?a=1' });
+    ).toBeNull();
     expect(
       cardThumbnail(
         artifact('p', 'PAGE', { refService: 'EXTERNAL', refId: 'https://example.com/' }),
       ),
-    ).toEqual({ kind: 'link', host: 'example.com', path: '' });
-    const at = Date.UTC(2026, 11, 18, 9, 0, 0);
-    expect(
-      cardThumbnail(
-        channelLinkItem({ id: 'l1', url: 'https://github.com/x/y', title: 'y', createdAt: at }),
-      ),
-    ).toEqual({ kind: 'link', host: 'github.com', path: '/x/y' });
-    expect(
-      cardThumbnail(
-        artifact('j', 'LINK', { refService: 'EXTERNAL', refId: 'javascript:alert(1)' }),
-      ),
-    ).toBeNull();
-    expect(
-      cardThumbnail(artifact('n', 'LINK', { refService: 'EXTERNAL', refId: 'not a url' })),
     ).toBeNull();
   });
 

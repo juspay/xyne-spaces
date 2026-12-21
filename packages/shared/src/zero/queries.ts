@@ -2711,7 +2711,7 @@ export const queries = defineQueries({
   }),
 
   channelAgentThreads: defineQuery(
-    z.object({ channelId: z.string(), isMember: z.boolean() }),
+    z.object({ channelId: z.string() }),
     ({ ctx, args: { channelId } }) => {
       return zql.conversations
         .where('channelId', channelId)

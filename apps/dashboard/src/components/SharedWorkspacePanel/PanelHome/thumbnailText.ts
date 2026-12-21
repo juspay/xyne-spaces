@@ -1,6 +1,4 @@
 import type { CanvasPreviewLine } from '../../Canvas/CanvasPreview/canvasPreviewLines';
-import { parseUnifiedDiff } from '../../AIScreen/Workspace/reviewDiff';
-import type { DiffLine } from '../../AIScreen/Workspace/reviewDiff';
 
 export const PREVIEW_TEXT_BYTES = 256 * 1024;
 
@@ -79,24 +77,4 @@ export function markdownPreviewLines(markdown: string, limit: number): CanvasPre
     if (text) result.push({ kind: 'text', text, depth: 0 });
   }
   return result;
-}
-
-export interface DiffPreview {
-  files: number;
-  added: number;
-  removed: number;
-  lines: DiffLine[];
-}
-
-export function diffPreview(patch: string, lineLimit: number): DiffPreview | null {
-  const files = parseUnifiedDiff(patch);
-  if (files.length === 0) return null;
-  return {
-    files: files.length,
-    added: files.reduce((sum, file) => sum + file.added, 0),
-    removed: files.reduce((sum, file) => sum + file.removed, 0),
-    lines: files
-      .flatMap(file => file.lines.filter(line => line.kind !== 'meta'))
-      .slice(0, lineLimit),
-  };
 }

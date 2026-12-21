@@ -83,5 +83,4 @@ export type CardThumbnail =
   | { kind: 'canvas'; canvasId: string }
   | { kind: 'markdown'; source: string }
   | { kind: 'diff'; source: string }
-  | { kind: 'link'; host: string; path: string }
   | { kind: 'page'; source: string };

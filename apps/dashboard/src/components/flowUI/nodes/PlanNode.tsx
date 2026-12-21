@@ -6,11 +6,13 @@ import { WidgetPreview, InsideWidgetPreviewContext } from './WidgetPreview';
 import {
   CARD_PRIMARY_BUTTON,
   CARD_SECONDARY_BUTTON,
+  AuditLine,
   CardActions,
   CardFoldButton,
   CardFooter,
   CardHeader,
   CardShell,
+  withDecisionTime,
 } from './cardPrimitives';
 import { useAgentProgress } from '../../../hooks/useAgentProgress';
 import { cn } from '../../../utils/classNames';
@@ -283,7 +285,7 @@ const ProposedPlan: React.FC<{
         </div>
       </div>
 
-      <CardFooter>{terminal ? <AuditLine text={auditText} /> : actionControls}</CardFooter>
+      <CardFooter>{terminal ? <AuditLine>{auditText}</AuditLine> : actionControls}</CardFooter>
 
       <WidgetPreview
         open={expanded}
@@ -293,7 +295,7 @@ const ProposedPlan: React.FC<{
         title={props.title}
         description={props.desc}
         conversationId={conversationId ?? undefined}
-        footer={terminal ? <AuditLine text={auditText} /> : actionControls}
+        footer={terminal ? <AuditLine>{auditText}</AuditLine> : actionControls}
         tracking={{ category: 'PLAN_ARTIFACT', closeName: 'CLOSE_PLAN_PREVIEW' }}
       >
         <PlanPreviewContent
@@ -372,7 +374,7 @@ const ExecutingPlan: React.FC<{
       <span className='text-sm font-medium leading-[1.2] text-muted-foreground tabular-nums'>
         {progressText}
       </span>
-      {auditText && <AuditLine text={auditText} />}
+      {auditText && <AuditLine>{auditText}</AuditLine>}
     </div>
   );
 
@@ -411,7 +413,7 @@ const ExecutingPlan: React.FC<{
 
       {auditText && (
         <CardFooter>
-          <AuditLine text={auditText} />
+          <AuditLine>{auditText}</AuditLine>
         </CardFooter>
       )}
 
@@ -486,48 +488,6 @@ const PlanHeader: React.FC<{
 const PlanDesc: React.FC<{ text: string }> = ({ text }) => (
   <p className='line-clamp-2 text-xs leading-4 text-muted-foreground'>{text}</p>
 );
-
-// Small muted audit line shown in a card footer — "Approved by <name>",
-// "Auto-approved by the agent", or "Rejected by <name>", each optionally suffixed
-// with the decision time.
-const AuditLine: React.FC<{ text: string }> = ({ text }) => (
-  <span className='text-xs leading-[1.2] text-muted-foreground'>{text}</span>
-);
-
-// Format an ISO decision timestamp for the audit footer. Relative within the
-// first day ("just now", "5 mins ago", "1 hr ago"); absolute after 24h, e.g.
-// "Jul 26, 2:34 PM". Returns null for a missing/invalid value so callers omit
-// the "· <time>" suffix.
-const formatDecisionTime = (iso?: string): string | null => {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-
-  // Relative for the first day; a future timestamp (clock skew) falls through
-  // to the absolute format rather than showing a negative "ago".
-  const diffMs = Date.now() - d.getTime();
-  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-  if (diffMs >= 0 && diffMs < ONE_DAY_MS) {
-    const mins = Math.floor(diffMs / 60000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins} ${mins === 1 ? 'min' : 'mins'} ago`;
-    const hrs = Math.floor(mins / 60);
-    return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} ago`;
-  }
-
-  return d.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-};
-
-// Join an audit label with its (optional) decision time: "Approved by X · 2:34 PM".
-const withDecisionTime = (label: string, iso?: string): string => {
-  const t = formatDecisionTime(iso);
-  return t ? `${label} · ${t}` : label;
-};
 
 const DotSlot: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <span className='relative flex size-5 shrink-0 items-center justify-center'>{children}</span>

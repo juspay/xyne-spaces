@@ -191,16 +191,6 @@ export const Mention: React.FC<{ handle: string }> = ({ handle }) => (
   <span className='text-blue-500 dark:text-blue-400'>@{handle.replace(/^@+/, '')}</span>
 );
 
-export const TitleBlock: React.FC<{ title: string; desc?: string | undefined }> = ({
-  title,
-  desc,
-}) => (
-  <div className='flex flex-col'>
-    <p className='text-lg font-medium leading-[1.2] text-foreground'>{title}</p>
-    {desc && <p className='text-sm leading-normal tracking-[-0.15px] text-foreground/80'>{desc}</p>}
-  </div>
-);
-
 /**
  * Format an ISO decision timestamp for an audit footer. Relative within the
  * first day ("just now", "5 mins ago", "1 hr ago"); absolute after 24h, e.g.

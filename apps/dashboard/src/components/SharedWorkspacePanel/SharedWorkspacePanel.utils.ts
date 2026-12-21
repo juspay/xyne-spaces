@@ -590,25 +590,9 @@ function fileThumbnail(artifact: ConversationArtifact): CardThumbnail | null {
   return null;
 }
 
-function linkThumbnail(url: string): CardThumbnail | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const path = `${parsed.pathname}${parsed.search}`.replace(/\/$/, '');
-    return { kind: 'link', host: parsed.hostname.replace(/^www\./, ''), path };
-  } catch {
-    return null;
-  }
-}
-
 export function cardThumbnail(artifact: ConversationArtifact): CardThumbnail | null {
   if (artifact.status !== 'ACTIVE') return null;
   switch (artifact.kind) {
-    case 'LINK':
-    case 'PAGE':
-      return artifact.refService === 'EXTERNAL'
-        ? linkThumbnail(artifact.openRef.url ?? artifact.refId)
-        : null;
     case 'CANVAS':
       return artifact.refService === 'SPACES' ? { kind: 'canvas', canvasId: artifact.refId } : null;
     case 'SPEC':

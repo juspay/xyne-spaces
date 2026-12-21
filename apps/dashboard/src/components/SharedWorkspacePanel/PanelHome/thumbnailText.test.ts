@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffPreview, markdownPreviewLines } from './thumbnailText';
+import { markdownPreviewLines } from './thumbnailText';
 
 describe('markdownPreviewLines', () => {
   it('keeps headings, lists, quotes and text in order without markdown marks', () => {
@@ -48,36 +48,5 @@ describe('markdownPreviewLines', () => {
 
   it('returns nothing for blank text', () => {
     expect(markdownPreviewLines('\n\n  \n', 5)).toEqual([]);
-  });
-});
-
-describe('diffPreview', () => {
-  const patch = [
-    'diff --git a/a.ts b/a.ts',
-    '--- a/a.ts',
-    '+++ b/a.ts',
-    '@@ -1,2 +1,2 @@',
-    ' keep',
-    '-old',
-    '+new',
-    'diff --git a/b.ts b/b.ts',
-    '--- a/b.ts',
-    '+++ b/b.ts',
-    '@@ -1 +1,2 @@',
-    '+added',
-  ].join('\n');
-
-  it('counts files and changed lines and keeps the first lines without hunk headers', () => {
-    const preview = diffPreview(patch, 3);
-    expect(preview).toMatchObject({ files: 2, added: 2, removed: 1 });
-    expect(preview?.lines.map(line => [line.kind, line.text])).toEqual([
-      ['context', 'keep'],
-      ['remove', 'old'],
-      ['add', 'new'],
-    ]);
-  });
-
-  it('returns null for text that is not a patch', () => {
-    expect(diffPreview('hello', 5)).toBeNull();
   });
 });

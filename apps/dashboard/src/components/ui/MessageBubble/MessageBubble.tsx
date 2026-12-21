@@ -21,14 +21,11 @@ import {
   formatTime12HourNoAmPm,
   formatRelativeTimestamp,
 } from '../../../utils/dateUtils';
-import { QueryResultType } from '@rocicorp/zero';
 import { queries } from '../../../zero/queries';
 import { useQuery } from '../../../hooks/useQuery';
 import UserAvatar from '../../UserAvatar/UserAvatar';
 import { UserHoverWrapper } from '../UserMentionPopover/UserMentionPopover';
 import MessageAttachment from '../../Chat/MessageAttachment/MessageAttachment';
-import { FilePill } from '../files';
-import { AudioAttachmentCard } from '../files/AudioAttachmentCard';
 import { useReactions } from '../../../hooks/useReaction';
 import { MessageBubbleProps } from './MessageBubble.types';
 import { useAuth } from '../../../hooks/useAuth';
@@ -42,15 +39,7 @@ import ChatLock from '../../icons/ChatLock';
 import { useDebugSettings } from '../../../hooks/useDebugSettings';
 import { PinnedIcon } from '../../../assets/icons/PinnedIcon';
 import { usePlatform } from '../../../hooks/usePlatform';
-import {
-  AlertCircle,
-  AudioLines,
-  Bookmark,
-  ChevronDown,
-  ChevronRight,
-  Hash,
-  Trash2,
-} from 'lucide-react';
+import { AlertCircle, AudioLines, Bookmark, Hash, Trash2 } from 'lucide-react';
 import { MobileMessageMyBubble } from './MobileMessageMyBubble';
 import { Button } from '../Button/Button';
 import EmojiPicker, { EmojiStyle, Theme as EmojiTheme } from 'emoji-picker-react';
@@ -84,8 +73,6 @@ import { PostedInLink } from './PostedInLink';
 import { MessageHeader } from './MessageHeader';
 import { RunOriginChip } from './RunOriginChip';
 import { PhoneDefault } from '@xyne/icons';
-import { downloadAttachment } from '../../Chat/MessageAttachment/utils';
-import { getVideoRowLayout } from '../../Chat/MessageAttachment/videoRowLayout';
 import { PendingIcon } from '../../../assets/icons/PendingIcon';
 import { useIsCallActive } from '../../../hooks/useCalls';
 import { useUsers, useUser } from '../../../hooks/useUsers';
@@ -113,315 +100,18 @@ import { hasMessageContent } from '../../../utils/chatUtils';
 import MobileReactionDrawer from './MobileReactionDrawer';
 import { MobileAttachmentsGrid } from './MobileAttachmentsGrid';
 import AddReactionDrawerMobile from '../../Chat/AddReactionDrawerMobile/AddReactionDrawerMobile';
-import { AttachmentRef, attachmentViewerActor } from '../../../machines/attachmentViewerMachine';
-import { liveArtifactsByFileName, type LiveArtifactLink } from '../../../utils/clawLiveArtifacts';
-import { useZero } from '../../../hooks/useZero';
-import { mutators } from '../../../zero/mutators';
-import { toast } from 'sonner';
+import { liveArtifactsByFileName } from '../../../utils/clawLiveArtifacts';
 import { ChannelEmailCard } from './ChannelEmailCard';
 import { AudioPlayer } from '../AudioPlayer/AudioPlayer';
 import { recordingService } from '../../../services/Recording/recordingService';
 import { InlineVideoPreview } from './InlineVideoPreview';
 import { loadEmojiData } from '../../../utils/emojiLookup';
 import { RecordingShareContent } from './RecordingShareContent';
+import { AttachmentsBlock } from './AttachmentsBlock';
 import { useRecordingShareMessage } from './recordingShareMessage';
 
-// ================== ATTACHMENTS BLOCK ==================
-type AttachmentType = QueryResultType<
-  typeof queries.conversationMessagesV2
->[number]['attachments'][number];
-
-interface AttachmentsBlockProps {
-  attachments: readonly AttachmentType[];
-  isMobile: boolean;
-  className?: string;
-  conversationId?: string;
-  channelId?: string;
-  replyCount?: number;
-  allThreadAttachments?: AttachmentRef[];
-  parentMessage?: AttachmentRef['parentMessage'];
-  sharedByAgent?: boolean;
-  liveArtifacts?: ReadonlyMap<string, LiveArtifactLink>;
-}
-
-const FILE_CHIP_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(200px, 100%), 1fr))';
-
-/**
- * AttachmentsBlock renders message attachments with expand/collapse functionality.
- * Videos are rendered in separate rows first, then images, then every other file as a FilePill chip.
- *
- * @param attachments - Array of attachment objects
- * @param isMobile - Whether the view is mobile
- * @param className - Optional wrapper class name
- */
 const LEAD_GAP =
   '[&>:first-child:not(.jp-message-html,.expandable-message):not(:has(>.jp-message-html:first-child))]:mt-1.5';
-
-const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
-  attachments,
-  isMobile,
-  className = '',
-  conversationId,
-  channelId,
-  replyCount,
-  allThreadAttachments,
-  parentMessage,
-  sharedByAgent = false,
-  liveArtifacts,
-}) => {
-  const zero = useZero();
-  const [isExpanded, setIsExpanded] = useState(true);
-
-  if (attachments.length === 0) {
-    return null;
-  }
-
-  const orderedAttachments = [...attachments].sort(
-    (a, b) =>
-      (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER) ||
-      a.createdAt - b.createdAt ||
-      a.id.localeCompare(b.id),
-  );
-
-  // Separate attachments by deleted status first
-  const activeAttachments = orderedAttachments.filter(
-    a => !(a as { isDeleted?: boolean }).isDeleted,
-  );
-  const deletedAttachments = orderedAttachments.filter(
-    a => (a as { isDeleted?: boolean }).isDeleted,
-  );
-
-  // Separate active attachments by type
-  const videoAttachments = activeAttachments.filter(a => a.mimetype.startsWith('video/'));
-  const videoRow = getVideoRowLayout(videoAttachments);
-  const imageAttachments = activeAttachments.filter(a => a.mimetype.startsWith('image/'));
-  const audioAttachments = isMobile
-    ? []
-    : activeAttachments.filter(a => a.mimetype.startsWith('audio/'));
-  const fileAttachments = activeAttachments.filter(
-    a =>
-      !a.mimetype.startsWith('image/') &&
-      !a.mimetype.startsWith('video/') &&
-      !(audioAttachments.length > 0 && a.mimetype.startsWith('audio/')),
-  );
-  const startsWithMedia = videoAttachments.length > 0 || imageAttachments.length > 0;
-  const showHeader =
-    activeAttachments.length > 1 ||
-    (activeAttachments.length === 1 && fileAttachments.length === 0);
-
-  const handleFileClick = (attachment: AttachmentType) => {
-    // Build attachment refs for the viewer (same order as rendered)
-    const allRefs: AttachmentRef[] = orderedAttachments.map(att => {
-      const liveArtifact = sharedByAgent ? liveArtifacts?.get(att.originalFilename) : undefined;
-      return {
-        attachmentId: att.id,
-        fileName: att.originalFilename,
-        fileUrl: `/attachments/${att.id}/download`,
-        mimeType: att.mimetype,
-        fileSize: att.size,
-        thumbnailUrl: att.thumbnailUrl,
-        ...(sharedByAgent && { sharedByAgent }),
-        ...(liveArtifact && { liveArtifact }),
-        ...(conversationId && { conversationId }),
-        ...(channelId && { channelId }),
-        ...(replyCount !== undefined && { replyCount }),
-      };
-    });
-
-    const startIndex = allRefs.findIndex(ref => ref.attachmentId === attachment.id);
-
-    attachmentViewerActor.send({
-      type: attachmentViewerActor.getSnapshot().value === 'closed' ? 'OPEN' : 'UPDATE',
-      attachments: allRefs,
-      startIndex: startIndex >= 0 ? startIndex : 0,
-    });
-  };
-
-  const handleDelete = (attachmentId: string, fileName: string) => {
-    try {
-      zero.mutate(mutators.messageAttachment.delete({ attachmentId }));
-      toast.success('Attachment deleted', {
-        description: `${fileName} has been deleted successfully.`,
-      });
-    } catch (error) {
-      toast.error(`Failed to delete ${fileName}`, {
-        description: error instanceof Error ? error.message : 'Please try again later.',
-      });
-    }
-  };
-
-  return (
-    <div className={className}>
-      {/* Header row — only shown when there are active (non-deleted) attachments */}
-      {showHeader && (
-        <div className='flex items-center gap-3 text-xs font-medium'>
-          <div className='flex items-center gap-1'>
-            <span className='text-muted-foreground'>
-              {activeAttachments.length > 1
-                ? `${activeAttachments.length} files`
-                : activeAttachments[0]?.originalFilename}
-            </span>
-            <button
-              type='button'
-              aria-label={isExpanded ? 'Collapse attachment list' : 'Expand attachment list'}
-              aria-expanded={isExpanded}
-              onClick={() => setIsExpanded(!isExpanded)}
-              data-track-category='MESSAGE'
-              data-track-name='TOGGLE_ATTACHMENT_LIST'
-            >
-              {isExpanded ? (
-                <ChevronDown className='w-4 h-4 text-muted-foreground' />
-              ) : (
-                <ChevronRight className='w-4 h-4 text-muted-foreground' />
-              )}
-            </button>
-          </div>
-
-          {activeAttachments.length > 1 && (
-            <>
-              <span className='text-muted-foreground'>|</span>
-              <button
-                type='button'
-                onClick={() => {
-                  activeAttachments.forEach(attachment => {
-                    void downloadAttachment(attachment.id, attachment.originalFilename);
-                  });
-                }}
-                data-track-category='MESSAGE'
-                data-track-name='DOWNLOAD_ALL_ATTACHMENTS'
-                className='flex items-center gap-2 text-muted-foreground hover:text-foreground'
-              >
-                <span>Download all</span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {isExpanded && activeAttachments.length > 0 && (
-        <div
-          className={`flex flex-col gap-2 ${showHeader && (!startsWithMedia || !isMobile) ? 'mt-2' : ''}`}
-        >
-          {isMobile
-            ? videoAttachments.map(attachment => (
-                <div key={attachment.id} className='flex items-center gap-2 text-sm py-2'>
-                  <MessageAttachment
-                    attachment={attachment}
-                    allAttachments={orderedAttachments}
-                    {...(conversationId && { conversationId })}
-                    {...(channelId && { channelId })}
-                    {...(replyCount !== undefined && { replyCount })}
-                    {...(allThreadAttachments && { allThreadAttachments })}
-                    {...(parentMessage && { parentMessage })}
-                  />
-                </div>
-              ))
-            : videoAttachments.length > 0 && (
-                <div
-                  className='flex w-full flex-wrap gap-2'
-                  style={{ maxWidth: videoRow.maxWidth }}
-                >
-                  {videoRow.items.map(({ video: attachment, ratio, minWidth, maxWidth }) => (
-                    <div
-                      key={attachment.id}
-                      className='min-w-0'
-                      style={{ flex: `${ratio} 1 ${minWidth}px`, maxWidth }}
-                    >
-                      <MessageAttachment
-                        attachment={attachment}
-                        allAttachments={orderedAttachments}
-                        inVideoRow
-                        {...(conversationId && { conversationId })}
-                        {...(channelId && { channelId })}
-                        {...(replyCount !== undefined && { replyCount })}
-                        {...(allThreadAttachments && { allThreadAttachments })}
-                        {...(parentMessage && { parentMessage })}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-          {/* Images - use MessageAttachment with grid layout */}
-          {imageAttachments.length > 0 && (
-            <div
-              className={`flex ${isMobile ? 'gap-3 overflow-x-auto flex-nowrap no-scrollbar' : 'gap-2 flex-wrap'}`}
-            >
-              {imageAttachments.map(attachment => (
-                <div
-                  key={attachment.id}
-                  className={`flex items-center gap-2 text-sm ${isMobile ? 'shrink-0 py-2' : ''}`}
-                >
-                  <MessageAttachment
-                    attachment={attachment}
-                    allAttachments={orderedAttachments}
-                    isInMultiImageGroup={imageAttachments.length > 1}
-                    {...(conversationId && { conversationId })}
-                    {...(channelId && { channelId })}
-                    {...(replyCount !== undefined && { replyCount })}
-                    {...(allThreadAttachments && { allThreadAttachments })}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {audioAttachments.length > 0 && (
-            <div className='flex flex-col gap-2'>
-              {audioAttachments.map(attachment => (
-                <AudioAttachmentCard
-                  key={attachment.id}
-                  attachmentId={attachment.id}
-                  fileName={attachment.originalFilename}
-                  fileSize={attachment.size}
-                  onOpen={() => handleFileClick(attachment)}
-                  onDownload={() => {
-                    void downloadAttachment(attachment.id, attachment.originalFilename);
-                  }}
-                />
-              ))}
-            </div>
-          )}
-
-          {fileAttachments.length > 0 && (
-            <div
-              className='grid max-w-[720px] gap-2'
-              style={{ gridTemplateColumns: FILE_CHIP_GRID_COLUMNS }}
-            >
-              {fileAttachments.map(attachment => (
-                <FilePill
-                  key={attachment.id}
-                  fileName={attachment.originalFilename}
-                  mimeType={attachment.mimetype}
-                  fileSize={attachment.size}
-                  fileId={attachment.id}
-                  uploadedByUserId={attachment.uploadedByUserId}
-                  onClick={() => handleFileClick(attachment)}
-                  onDownload={() => {
-                    void downloadAttachment(attachment.id, attachment.originalFilename);
-                  }}
-                  onDelete={() => handleDelete(attachment.id, attachment.originalFilename)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Single deleted attachment tombstone — shown only when ALL attachments in the message are deleted */}
-      {deletedAttachments.length > 0 && activeAttachments.length === 0 && (
-        <div className='mt-2'>
-          <div className='flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2 w-fit'>
-            <div className='flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted'>
-              <Trash2 className='h-4 w-4 text-muted-foreground' />
-            </div>
-            <span className='text-sm text-muted-foreground'>This file was deleted.</span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
 
 const getMessageBubbleClassName = (
   shouldShowPending: boolean,
@@ -1607,7 +1297,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         ) : (
                           <AttachmentsBlock
                             attachments={attachments}
-                            isMobile={isMobile}
                             className='mt-2'
                             {...(message.conversationId && {
                               conversationId: message.conversationId,
@@ -1723,8 +1412,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           ? attachments.filter(a => !a.mimetype.startsWith('video/'))
                           : attachments
                       }
-                      isMobile={isMobile}
-                      {...(isMobile ? { className: 'mt-1' } : {})}
                       {...(message.conversationId && { conversationId: message.conversationId })}
                       {...(channelId && { channelId })}
                       {...(conversation?.replyCount !== undefined && {

@@ -5,7 +5,7 @@ import type { AgentThreadRow } from '../components/Chat/ChannelAgentThreads/Chan
 import { useQuery } from './useQuery';
 
 export const useChannelAgentThreads = (channelId: string, enabled: boolean) => {
-  const [threads] = useQuery(queries.channelAgentThreads({ channelId, isMember: true }), {
+  const [threads] = useQuery(queries.channelAgentThreads({ channelId }), {
     enabled,
   });
   return threads;
