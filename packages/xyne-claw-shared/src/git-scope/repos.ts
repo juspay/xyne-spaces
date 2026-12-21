@@ -14,7 +14,7 @@
  * one standard way ("github.com/juspay/xyne-spaces") lets git-gateway compare by simple equality.
  */
 import { normalizeRepoUrl, repoAddressShapeProblem } from "../tools/sandbox/repo-url.js";
-import { coversBranchAnyCase, isPushBranchPattern, PUSH_BRANCH_PATTERN_HELP } from "./push-branches.js";
+import { coversBranchAnyCase, isPushBranchPattern, MAX_PUSH_PATTERNS, PUSH_BRANCH_PATTERN_HELP } from "./push-branches.js";
 
 /** Thrown when a list cannot be built or signed. Never thrown for a bad token: verification returns a reason instead. */
 export class GitScopeError extends Error {
@@ -113,6 +113,9 @@ function pushBranchesByRepo(value: unknown, defaults: ReadonlyMap<string, Readon
   // null counts as absent, like the other optional fields
   if (value === undefined || value === null) return out;
   if (typeof value !== "object" || Array.isArray(value)) throw new GitScopeError(`${profile}: pushBranches must be { "<host>/<path>": [branches] }`);
+  if (Object.values(value).reduce((n: number, branches) => n + (Array.isArray(branches) ? branches.length : 0), 0) > MAX_PUSH_PATTERNS) {
+    throw new GitScopeError(`${profile}: pushBranches may list at most ${MAX_PUSH_PATTERNS} branches in all`);
+  }
   for (const [repo, branches] of Object.entries(value) as [string, unknown][]) {
     const own = defaults.get(repo);
     if (!own) throw new GitScopeError(`${profile}: pushBranches names a repository this profile does not have (write it as host/path, such as github.com/acme/app)`);

@@ -39,9 +39,12 @@ const MAX_PATTERN_LENGTH = 200;
 const BRANCH_PREFIX = "refs/heads/";
 const BRANCH_CHARS_RE = /^[A-Za-z0-9._/@+#=-]+$/;
 
+/** At most this many patterns on one profile: the signed list has to stay under GIT_SCOPE_MAX_TOKEN_LENGTH. */
+export const MAX_PUSH_PATTERNS = 32;
+
 /** Characters and shapes git itself takes in a branch name; anything else is simply not allowed. */
 function isPlainBranchText(text: string): boolean {
-  return BRANCH_CHARS_RE.test(text) && !/^[/-]/.test(text) && !text.includes("//") && !text.includes("..") && !text.includes("/.");
+  return BRANCH_CHARS_RE.test(text) && !/^[/-]/.test(text) && !text.includes("//") && !text.includes("..") && !text.includes("/.") && !/\.lock(\/|$)/.test(text);
 }
 
 /** Does this pattern cover this branch (its name without "refs/heads/")? */
