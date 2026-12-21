@@ -3,6 +3,7 @@ import { useStopWhenCovered } from '../../../hooks/usePageCoverage';
 import { ExternalLink, Play, X, Copy } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { SiYoutube } from 'react-icons/si';
+import { Button } from '@/components/ui/Button';
 
 const YOUTUBE_HOME = 'https://www.youtube.com';
 
@@ -46,9 +47,11 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
       aria-label='YouTube video'
     >
       <div className='absolute top-0 right-0 z-10 flex items-center gap-1 bg-card/80 backdrop-blur-xs rounded-full p-0.5'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
-          className='p-1 text-muted-foreground hover:text-foreground focus:outline-hidden focus:ring-0'
+          className='size-6'
           onClick={handleCopy}
           aria-label='Copy link'
           title='Copy link'
@@ -56,12 +59,14 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
           data-track-name='CopyYouTubeLink'
           data-track-metadata={JSON.stringify({ title, watchUrl })}
         >
-          <Copy size={14} className='text-current' />
-        </button>
+          <Copy size={14} className='text-current size-3.5' />
+        </Button>
         {onClose && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
-            className='p-1 text-muted-foreground hover:text-foreground focus:outline-hidden focus:ring-0'
+            className='size-6'
             onClick={e => {
               e.stopPropagation();
               onClose();
@@ -71,8 +76,8 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
             data-track-name='CloseYouTubeThumbnail'
             data-track-metadata={JSON.stringify({ title, watchUrl })}
           >
-            <X size={14} className='text-current' />
-          </button>
+            <X size={14} className='text-current size-3.5' />
+          </Button>
         )}
       </div>
       <a
@@ -118,17 +123,19 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
 
             <div className='absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-1'>
               <div className='flex items-center gap-1 md:gap-1.5 lg:gap-2 rounded-xl md:rounded-2xl lg:rounded-3xl bg-black/40 shadow-lg p-1.5 md:p-2 lg:py-3 lg:px-6'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconLg'
                   type='button'
                   onClick={() => setShowPlayer(true)}
                   aria-label='Play video'
-                  className='group flex items-center justify-center h-12 w-12 md:h-14 md:w-14 lg:h-20 lg:w-20 rounded-lg md:rounded-xl lg:rounded-2xl text-muted hover:text-white focus:outline-hidden focus:ring-0 transition-colors'
+                  className='group flex items-center justify-center md:w-14 lg:w-20 h-12 md:h-14 lg:h-20 w-12'
                   data-track-category='LINK_PREVIEW'
                   data-track-name='PlayYouTubeVideo'
                   data-track-metadata={JSON.stringify({ title, watchUrl })}
                 >
-                  <Play className='text-current w-6 h-6 md:w-7 md:h-7 lg:w-10 lg:h-10' />
-                </button>
+                  <Play className='text-current md:w-7 md:h-7 lg:w-10 lg:h-10 size-6' />
+                </Button>
                 <a
                   href={watchUrl}
                   target='_blank'

@@ -323,16 +323,18 @@ const Info = ({
             </div>
           </div>
         </div>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           aria-label='Close channel info'
           onClick={onClose}
-          className='w-7 h-7 flex items-center justify-center border border-border rounded-[8px] cursor-pointer'
+          className='flex items-center justify-center size-7'
           data-track-category='CHAT_INFO'
           data-track-name='CLOSE_INFO'
           data-track-metadata={JSON.stringify({ channelId: channel.id })}
         >
           <LucideX className='text-muted-foreground' size={16} />
-        </button>
+        </Button>
       </div>
 
       {/* HeaderLinkItems */}

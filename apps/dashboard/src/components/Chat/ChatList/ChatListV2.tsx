@@ -22,6 +22,7 @@ import { findLastEditableMessage, isEventFromEmptyInput } from '../../../utils/c
 import { standaloneNavigate } from '../../../utils/electronApp';
 import { queryCacheActor } from '../../../machines/queryCacheMachine';
 import { getInitialMessageFromConversation } from '../../../utils/conversationMessageHelpers';
+import { Button } from '@/components/ui/Button';
 
 export type ChatListProps = {
   channelId: string;
@@ -586,9 +587,11 @@ const ChatListV2: React.FC<ChatListProps> = ({
 
       {/* Scroll to bottom button */}
       {showScrollButton && (
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           onClick={scrollToBottom}
-          className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
+          className='text-inherit dark:hover:bg-accent hover:text-inherit absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
           aria-label='Scroll to bottom'
           data-track-category='CHAT_LIST'
           data-track-name='SCROLL_TO_BOTTOM'
@@ -597,8 +600,8 @@ const ChatListV2: React.FC<ChatListProps> = ({
             currentLatestConversationId: latestConversation.conversationId,
           })}
         >
-          <ArrowDown className='w-5 h-5 text-foreground' />
-        </button>
+          <ArrowDown className='text-foreground size-5' />
+        </Button>
       )}
     </div>
   );

@@ -17,6 +17,7 @@ import type {
   DeskTicketPanelState,
   RecordingPanelState,
 } from './PanelTypes';
+import { Button } from '@/components/ui/Button';
 
 const CanvasScreen = lazy(() => import('../../../Canvas/CanvasScreen/CanvasScreen'));
 const ActivitySupportTicket = lazy(
@@ -122,15 +123,17 @@ function PanelCloseHeader({
       ) : (
         <span />
       )}
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         onClick={onClose}
-        className='p-2 rounded-md hover:bg-accent shrink-0'
+        className='shrink-0'
         aria-label={label}
         data-track-category='SEARCH_RESULTS'
         data-track-name={trackName}
       >
-        <X size={18} />
-      </button>
+        <X className='size-4.5' size={18} />
+      </Button>
     </div>
   );
 }

@@ -25,6 +25,7 @@ import {
 } from '../../../services/Chat/conversationService';
 import { useUnreadThreadConversationIds } from '../../../hooks/useUnreadThreadsCount';
 import { TwinDraftIndicator } from '../TwinReplyDraft/TwinDraftIndicator';
+import { Button } from '@/components/ui/Button';
 
 const PAGE_SIZE = 10;
 const THREAD_LIST_SORT_STORAGE_PREFIX = 'xyne:user-threads-sort';
@@ -90,17 +91,19 @@ const ThreadRow = memo(
         <div className='flex flex-col gap-1'>
           <div className='flex items-center gap-2'>
             <span className='opacity-70'>{getIcon()}</span>
-            <button
+            <Button
+              className='font-semibold text-base'
+              variant='ghost'
+              size='inline'
               onClick={() =>
                 void navigate(`/chat/dir/${channelId}/${conversationId}#origin=${conversationId}`)
               }
-              className='text-base font-semibold text-foreground hover:underline'
               data-track-category='USER_THREADS'
               data-track-name='OPEN_USER_THREAD'
               data-track-metadata={JSON.stringify({ channelId, conversationId })}
             >
               {displayName}
-            </button>
+            </Button>
             <TwinDraftIndicator conversationId={conversationId} />
           </div>
         </div>
@@ -332,15 +335,16 @@ const UserThreads = (): ReactElement => {
         <div className='flex min-h-10 justify-center py-4'>
           {isLoadingMore && <Loader2 className='animate-spin text-muted-foreground' />}
           {loadError && hasConversations && (
-            <button
-              className='text-sm text-primary hover:underline'
+            <Button
+              variant='link'
+              size='inline'
               onClick={retryLoad}
               data-ph-capture-attribute-track-id='retry_thread_list_page'
               data-track-category='USER_THREADS'
               data-track-name='RETRY_THREAD_LIST_PAGE'
             >
               Try loading more again
-            </button>
+            </Button>
           )}
         </div>
       ),
@@ -399,15 +403,16 @@ const UserThreads = (): ReactElement => {
           ) : loadError && !hasConversations ? (
             <div className='flex h-full flex-col items-center justify-center gap-3 p-8 text-center'>
               <p className='text-muted-foreground'>{loadError}</p>
-              <button
-                className='text-sm text-primary hover:underline'
+              <Button
+                variant='link'
+                size='inline'
                 onClick={retryLoad}
                 data-ph-capture-attribute-track-id='retry_thread_list'
                 data-track-category='USER_THREADS'
                 data-track-name='RETRY_THREAD_LIST'
               >
                 Try again
-              </button>
+              </Button>
             </div>
           ) : !hasConversations ? (
             <div className='flex flex-col items-center justify-center h-full p-8 text-center'>

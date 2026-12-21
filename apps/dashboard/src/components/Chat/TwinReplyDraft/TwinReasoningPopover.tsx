@@ -13,6 +13,7 @@ import { registerClawIcons } from '../XyneAISidebar/utils/clawCitationUrl';
 import type { ToolInvocation } from '../XyneAISidebar/utils/XyneAITypes';
 import { AskAIDebugPanel } from '../XyneAISidebar/components/AskAIDebugPanel';
 import type { TwinReplyDraftView } from './twinReplyDraftApi';
+import { Button } from '@/components/ui/Button';
 
 const DIGITAL_TWIN_SLUG = 'digital-twin';
 
@@ -115,15 +116,17 @@ export function TwinReasoningPopover({
               label='Debug'
             />
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={() => onOpenChange(false)}
             aria-label='Close'
             data-track-category='twin-reasoning'
             data-track-name='close'
-            className='flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='flex shrink-0 items-center justify-center size-7'
           >
             <MultipleCrossCancelDefault size={16} />
-          </button>
+          </Button>
         </div>
 
         {tab === 'reasoning' ? (

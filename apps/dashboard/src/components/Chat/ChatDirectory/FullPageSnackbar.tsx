@@ -1,5 +1,6 @@
 import { ReactElement, useEffect, useRef } from 'react';
 import { Minimize2, X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 // Long enough to read the sentence and find the icon it points at (the design allows 6–8s).
 const AUTO_DISMISS_MS = 7000;
@@ -41,25 +42,29 @@ export function FullPageSnackbar({ onUndo, onDismiss }: FullPageSnackbarProps): 
         to switch back to the modal.
       </span>
       <span className='flex items-center gap-1 shrink-0'>
-        <button
+        <Button
+          className='px-1.5 py-0.5 font-semibold'
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={onUndo}
-          className='px-1.5 py-0.5 rounded-md font-semibold text-background hover:bg-background/15'
           data-track-category='SEARCH_RESULTS'
           data-track-name='FULL_PAGE_SNACKBAR_UNDO'
         >
           Undo
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Dismiss'
           onClick={onDismiss}
-          className='p-0.5 rounded-md text-background/60 hover:text-background'
+          className='size-5'
           data-track-category='SEARCH_RESULTS'
           data-track-name='FULL_PAGE_SNACKBAR_DISMISS'
         >
-          <X size={14} />
-        </button>
+          <X className='size-3.5' size={14} />
+        </Button>
       </span>
     </div>
   );

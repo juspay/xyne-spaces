@@ -151,7 +151,9 @@ const UnpublishTabButton = ({
   const label = tab.label.trim();
   return (
     <Tooltip content='Unpublish — remove from everyone’s tabs' side='bottom'>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         aria-label={`Unpublish ${label} from everyone's tabs`}
         onPointerDown={event => event.stopPropagation()}
@@ -161,13 +163,13 @@ const UnpublishTabButton = ({
           const appId = appIdOf(tab.value);
           if (appId) publish.setPublished(appId, false, label);
         }}
-        className='absolute right-1.5 top-1/2 z-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary'
+        className='absolute right-1.5 top-1/2 z-1 flex items-center justify-center rounded-full size-5'
         data-track-category='CHANNELS'
         data-track-name='UnpublishChannelAppFromTab'
         data-track-metadata={JSON.stringify({ tab: tab.value })}
       >
-        <Globe data-tab-badge='' size={12} className='shrink-0' aria-hidden='true' />
-      </button>
+        <Globe data-tab-badge='' size={12} className='shrink-0 size-3' aria-hidden='true' />
+      </Button>
     </Tooltip>
   );
 };
@@ -487,12 +489,14 @@ const ConversationHeader = ({
             delayDuration={500}
             {...(isChannelDM ? { open: false } : {})}
           >
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               onClick={() => {
                 setInfoDefaultTab('about');
                 setIsInfoOpen(true);
               }}
-              className='text-base font-semibold tracking-[-0.32px] flex items-center gap-2 min-w-0 h-7 px-1.5 rounded-md hover:bg-muted transition-colors duration-100'
+              className="duration-100 justify-start font-semibold text-base tracking-[-0.32px] flex items-center gap-2 min-w-0 h-7 px-1.5 [&_svg:not([class*='size-'])]:size-auto"
               style={APP_NO_DRAG_STYLE}
               data-testid='channel-info-trigger'
               data-track-category='CHANNELS'
@@ -513,7 +517,7 @@ const ConversationHeader = ({
                   showOnHover={true}
                 />
               )}
-            </button>
+            </Button>
           </Tooltip>
         </div>
         <div

@@ -6,6 +6,7 @@ import { useAgentProgress } from '../../../hooks/useAgentProgress';
 import { useAuth } from '../../../hooks/useAuth';
 import { apiInstance } from '../../../services/clients/apiClient';
 import Avatar from '../../ui/Avatar/Avatar';
+import { Button } from '@/components/ui/Button';
 
 const rowStyle: CSSProperties = {
   display: 'inline-flex',
@@ -134,17 +135,19 @@ export function AgentProgressIndicator({
         })}
       </div>
       {myAgent && (
-        <button
+        <Button
+          variant='destructive'
+          size='iconSm'
           type='button'
           onClick={() => void handleAbortAgent()}
-          className='p-1 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors shrink-0'
+          className='rounded-full shrink-0 size-6'
           aria-label='Stop agent'
           data-ph-capture-attribute-track-id='stop_agent'
           data-track-category='CHAT_INPUT'
           data-track-name='STOP_AGENT'
         >
-          <Square className='h-3 w-3 fill-current' />
-        </button>
+          <Square className='fill-current size-3' />
+        </Button>
       )}
     </div>
   );

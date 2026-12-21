@@ -62,6 +62,7 @@ import {
   AttachmentViewerState,
 } from '../../../machines/attachmentViewerMachine';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 interface MessageAttachmentProps {
   attachment: QueryResultType<typeof queries.conversationMessagesV2>[number]['attachments'][number];
@@ -485,23 +486,25 @@ const ActionTray: React.FC<{
       {!isMobile && (
         <div className='flex items-center justify-between bg-background/90 backdrop-blur-xs rounded-lg p-1 shadow-lg border border-border'>
           {imageBlob && (
-            <button
+            <Button
+              variant='outline'
+              size='iconSm'
+              className='size-[34px] text-foreground hover:bg-muted border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted'
               onClick={e => {
                 e.stopPropagation();
                 void handleCopyImage();
               }}
-              className='p-2 rounded-md text-foreground hover:bg-muted transition-colors'
               title='Copy Image'
               aria-label='Copy Image'
               data-track-category='MESSAGE_ATTACHMENT'
               data-track-name='CopyImage'
             >
               {copied ? (
-                <CopyCopied size={18} className='text-status-success' />
+                <CopyCopied size={18} className='text-status-success size-4.5' />
               ) : (
-                <CopyDefault size={18} />
+                <CopyDefault className='size-4.5' size={18} />
               )}
-            </button>
+            </Button>
           )}
           <DownloadButton attachmentId={attachmentId} fileName={fileName} variant='overlay' />
           {canDelete && <DeleteButton fileName={fileName} variant='overlay' onDelete={onDelete} />}
@@ -642,34 +645,36 @@ const InlineTextFile: React.FC<{
     return (
       <div className='w-full max-w-2xl'>
         <div className='flex items-center gap-2'>
-          <button
+          <Button
+            variant='ghost'
             type='button'
             onClick={openLargeTextFile}
-            className='flex items-center gap-2 p-2 rounded-md transition-colors duration-150 text-muted-foreground hover:bg-accent hover:text-foreground'
+            className='duration-150 flex items-center gap-2'
             data-track-category='MESSAGE'
             data-track-name='OPEN_TEXT_FILE'
             data-track-metadata={JSON.stringify({ fileName, attachmentId })}
           >
-            <FileText className='h-4 w-4' />
+            <FileText className='size-4 h-4 w-4' />
             <span className='truncate max-w-md'>{formatFileName(fileName)}</span>
             <span className='ml-1 text-xs text-muted-foreground'>(click to view)</span>
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={e => {
               e.stopPropagation();
               void downloadAttachment(attachmentId, fileName);
             }}
             data-ph-capture-attribute-track-id='download_text_file'
-            className='p-2 hover:bg-accent rounded-lg transition-colors'
             title='Download file'
             aria-label='Download file'
             data-track-category='MESSAGE'
             data-track-name='DOWNLOAD_TEXT_FILE'
             data-track-metadata={JSON.stringify({ fileName, attachmentId })}
           >
-            <Download className='h-4 w-4 text-muted-foreground' />
-          </button>
+            <Download className='size-4 h-4 w-4 text-muted-foreground' />
+          </Button>
           {extraActions}
         </div>
       </div>
@@ -680,36 +685,38 @@ const InlineTextFile: React.FC<{
     <div className='w-full max-w-2xl'>
       {/* Collapsible Header */}
       <div className='flex items-center gap-2 mb-2'>
-        <button
+        <Button
+          variant='ghost'
           type='button'
           onClick={() => setIsExpanded(!isExpanded)}
-          className='flex items-center gap-1 p-2 rounded-md transition-colors duration-150 text-muted-foreground hover:bg-accent hover:text-foreground'
+          className='duration-150 flex items-center gap-1'
           data-track-category='MESSAGE'
           data-track-name='TOGGLE_TEXT_PREVIEW'
           data-track-metadata={JSON.stringify({ fileName, attachmentId, isExpanded })}
         >
-          <FileText className='h-4 w-4' />
+          <FileText className='size-4 h-4 w-4' />
           <span className='truncate max-w-md'>{formatFileName(fileName)}</span>
           <span className='ml-1 text-xs text-muted-foreground'>
             {isExpanded ? '[Hide]' : '[View]'}
           </span>
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={e => {
             e.stopPropagation();
             void downloadAttachment(attachmentId, fileName);
           }}
           data-ph-capture-attribute-track-id='download_text_file_inline'
-          className='p-2 hover:bg-accent rounded-lg transition-colors'
           title='Download file'
           aria-label='Download file'
           data-track-category='MESSAGE'
           data-track-name='DOWNLOAD_TEXT_FILE_INLINE'
           data-track-metadata={JSON.stringify({ fileName, attachmentId })}
         >
-          <Download className='h-4 w-4 text-muted-foreground' />
-        </button>
+          <Download className='size-4 h-4 w-4 text-muted-foreground' />
+        </Button>
         {extraActions}
       </div>
 
@@ -808,34 +815,36 @@ const InlineCodeFile: React.FC<{
   return (
     <div className='w-full max-w-2xl'>
       <div className='flex items-center gap-2'>
-        <button
+        <Button
+          variant='ghost'
           type='button'
           onClick={openCodeFile}
-          className='flex items-center gap-2 p-2 rounded-md transition-colors duration-150 text-muted-foreground hover:bg-accent hover:text-foreground'
+          className='duration-150 flex items-center gap-2'
           data-track-category='MESSAGE'
           data-track-name='OPEN_CODE_FILE'
           data-track-metadata={JSON.stringify({ fileName, attachmentId })}
         >
-          <FileCode className='h-4 w-4' />
+          <FileCode className='size-4 h-4 w-4' />
           <span className='truncate max-w-md'>{formatFileName(fileName)}</span>
           <span className='ml-1 text-xs text-muted-foreground'>[View]</span>
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={e => {
             e.stopPropagation();
             void downloadAttachment(attachmentId, fileName);
           }}
           data-ph-capture-attribute-track-id='download_code_file'
-          className='p-2 hover:bg-accent rounded-lg transition-colors'
           title='Download file'
           aria-label='Download file'
           data-track-category='MESSAGE'
           data-track-name='DOWNLOAD_CODE_FILE'
           data-track-metadata={JSON.stringify({ fileName, attachmentId })}
         >
-          <Download className='h-4 w-4 text-muted-foreground' />
-        </button>
+          <Download className='size-4 h-4 w-4 text-muted-foreground' />
+        </Button>
       </div>
     </div>
   );
@@ -1032,14 +1041,16 @@ const InlineVideoPlayer: React.FC<{
   const inlineMenuContent = (
     <Menu.Root>
       <Menu.Trigger>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
-          className='p-1.5 rounded-md bg-background/90 backdrop-blur-xs text-foreground transition-colors opacity-0 group-hover:opacity-100 border border-border'
+          className='opacity-0 group-hover:opacity-100 size-7'
           title='More options'
           aria-label={`More options for ${fileName}`}
         >
-          <MoreVertical className='h-4 w-4' />
-        </button>
+          <MoreVertical className='size-4 h-4 w-4' />
+        </Button>
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner
@@ -1171,7 +1182,9 @@ const InlineVideoPlayer: React.FC<{
                 )}
                 onTouchStart={e => e.stopPropagation()}
               >
-                <button
+                <Button
+                  size='inline'
+                  variant='outline'
                   onClick={e => {
                     e.stopPropagation();
                     if (isMobile) {
@@ -1182,36 +1195,38 @@ const InlineVideoPlayer: React.FC<{
                     }
                   }}
                   onTouchStart={e => e.stopPropagation()}
-                  className='p-1 flex items-center justify-center gap-1 rounded-md bg-black/60 backdrop-blur-xs text-white hover:bg-black/80 transition-colors'
+                  className='p-1 flex items-center justify-center gap-1 bg-black/60 backdrop-blur-xs text-white hover:bg-black/80'
                   title='Play video'
                   aria-label='Play video'
                   data-track-category='MESSAGE_ATTACHMENT'
                   data-track-name='PlayVideoAttachment'
                   data-track-metadata={JSON.stringify({ attachmentId, fileName })}
                 >
-                  <Play className='h-4 w-4 fill-white' />
+                  <Play className='size-4 h-4 w-4 fill-white' />
                   <span className='font-semibold'>
                     {duration ? formatDuration(duration) : 'VIDEO'}
                   </span>
-                </button>
+                </Button>
               </div>
               {/* Expand button for desktop */}
               {!isMobile && (
                 <div className='absolute bottom-4 right-3 opacity-0 group-hover:opacity-100 transition-opacity'>
-                  <button
+                  <Button
+                    variant='outline'
+                    size='iconSm'
                     onClick={e => {
                       e.stopPropagation();
                       openModal();
                     }}
-                    className='p-1.5 rounded-md bg-black/60 backdrop-blur-xs text-white hover:bg-black/80 transition-colors'
+                    className='bg-black/60 backdrop-blur-xs text-white hover:bg-black/80 size-7'
                     title='Expand video'
                     aria-label='Expand video'
                     data-track-category='MESSAGE_ATTACHMENT'
                     data-track-name='ExpandVideoAttachment'
                     data-track-metadata={JSON.stringify({ attachmentId, fileName })}
                   >
-                    <Maximize2 className='h-4 w-4' />
-                  </button>
+                    <Maximize2 className='size-4 h-4 w-4' />
+                  </Button>
                 </div>
               )}
             </div>

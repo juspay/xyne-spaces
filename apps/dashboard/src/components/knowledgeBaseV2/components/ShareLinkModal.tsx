@@ -46,15 +46,17 @@ export const ShareLinkModal = ({
       <div className='p-6'>
         <div className='flex items-center justify-between mb-6'>
           <h2 className='text-lg font-semibold text-foreground truncate pr-4'>Share {title}</h2>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Close share link dialog'
             onClick={onClose}
-            className='p-1 hover:bg-muted rounded transition-colors shrink-0'
+            className='shrink-0 size-6'
             data-track-category='knowledge-base'
             data-track-name='close-share-link-modal'
           >
-            <X size={20} className='text-muted-foreground' />
-          </button>
+            <X size={20} className='text-muted-foreground size-5' />
+          </Button>
         </div>
 
         <div className='mb-6'>
@@ -73,16 +75,18 @@ export const ShareLinkModal = ({
         </div>
 
         <div className='flex items-center justify-between gap-3 border-t border-border pt-4'>
-          <button
+          <Button
+            size='sm'
+            variant='ghost'
             type='button'
             onClick={handleCopyLink}
             data-track-category='knowledge-base'
             data-track-name='share-link-modal-copy'
-            className='inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 -ml-2.5 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-primary'
+            className='inline-flex items-center gap-2 -ml-2.5'
           >
             <Link2 size={16} />
             Copy link
-          </button>
+          </Button>
           <Button
             onClick={onClose}
             data-track-category='knowledge-base'

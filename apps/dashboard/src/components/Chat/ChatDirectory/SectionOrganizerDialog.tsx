@@ -369,16 +369,18 @@ export const SectionOrganizerDialog = ({
           </div>
           <div className='mt-1 text-xs text-muted-foreground'>See how your sidebar could look.</div>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onCancel}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_SECTION_ORGANIZER'
-          className='-mr-1 -mt-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='-mr-1 -mt-1 shrink-0 size-6'
         >
-          <MultipleCrossCancelDefault size={20} />
-        </button>
+          <MultipleCrossCancelDefault className='size-5' size={20} />
+        </Button>
       </div>
 
       <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -535,15 +537,17 @@ export const SectionOrganizerDialog = ({
               : SECTION_TIPS[tipIndex]}
           </span>
           {onOptOut && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={onOptOut}
               data-track-category='CHAT_SIDEBAR'
               data-track-name='ORGANIZER_OPT_OUT'
-              className='w-fit text-left underline-offset-2 transition-colors hover:text-foreground hover:underline'
+              className='justify-start w-fit text-left'
             >
               Don&apos;t suggest this again
-            </button>
+            </Button>
           )}
         </span>
         <span className={cn('inline-flex', !canConfirm && 'cursor-not-allowed')}>

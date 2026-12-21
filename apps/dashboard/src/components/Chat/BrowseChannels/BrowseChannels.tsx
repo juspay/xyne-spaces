@@ -17,6 +17,7 @@ import { useBrowsableChannels, searchChannels } from '../../../hooks/useChannels
 import { useUsers } from '../../../hooks/useUsers';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { channelService } from '../../../services/Chat/channelService';
+import { Button } from '@/components/ui/Button';
 
 const PAGE_SIZE = 10;
 
@@ -135,15 +136,16 @@ const BrowseChannels = (): ReactElement => {
     <div data-testid='browse-channels-page' className='h-full flex flex-col bg-background'>
       {/* Header */}
       <div className='flex items-center gap-3 p-4 border-b border-border'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           onClick={handleBack}
-          className='p-2 rounded-md text-muted-foreground hover:bg-accent transition-colors'
           aria-label='Back to chat'
           data-track-category='CHANNEL_SEARCH'
           data-track-name='BACK_FROM_BROWSE_CHANNELS'
         >
-          <ArrowLeft size={20} />
-        </button>
+          <ArrowLeft className='size-5' size={20} />
+        </Button>
         <h2 className='text-lg font-semibold text-foreground'>Browse Channels</h2>
       </div>
 
@@ -165,20 +167,22 @@ const BrowseChannels = (): ReactElement => {
                 autoFocus={!isMobile}
               />
             </div>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={() =>
                 handleSortChange(sortBy === 'alphabetical' ? 'memberCount' : 'alphabetical')
               }
-              className='inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs text-foreground hover:bg-accent transition-colors'
+              className='text-xs inline-flex shrink-0 items-center gap-1.5'
               aria-label={`Sort by ${sortBy === 'alphabetical' ? 'alphabetical' : 'member count'}, click to change`}
               data-track-category='CHANNEL_SEARCH'
               data-track-name='TOGGLE_CHANNEL_SORT'
               data-track-metadata={JSON.stringify({ sortBy })}
             >
-              <ArrowUpDown size={12} className='text-muted-foreground' />
+              <ArrowUpDown size={12} className='text-muted-foreground size-3' />
               {sortBy === 'alphabetical' ? 'Alphabetical' : 'Member count'}
-            </button>
+            </Button>
           </div>
 
           {/* Channel List */}
@@ -249,31 +253,35 @@ const BrowseChannels = (): ReactElement => {
                 of {filteredChannels.length} channels
               </span>
               <div className='flex items-center gap-2'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   aria-label='Previous page'
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                   disabled={currentPage === 1}
-                  className='p-1 rounded hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed'
+                  className='size-6'
                   data-track-category='CHANNEL_SEARCH'
                   data-track-name='CHANNELS_PREV_PAGE'
                   data-track-metadata={JSON.stringify({ currentPage })}
                 >
                   <ChevronLeft size={16} className='text-muted-foreground' />
-                </button>
+                </Button>
                 <span className='text-sm text-foreground'>
                   {currentPage} / {totalPages}
                 </span>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   aria-label='Next page'
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                   disabled={currentPage === totalPages}
-                  className='p-1 rounded hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed'
+                  className='size-6'
                   data-track-category='CHANNEL_SEARCH'
                   data-track-name='CHANNELS_NEXT_PAGE'
                   data-track-metadata={JSON.stringify({ currentPage })}
                 >
                   <ChevronRight size={16} className='text-muted-foreground' />
-                </button>
+                </Button>
               </div>
             </div>
           )}

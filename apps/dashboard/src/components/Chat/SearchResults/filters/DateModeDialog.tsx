@@ -130,16 +130,18 @@ export function DateModeDialog({
     >
       <div className='flex items-center justify-between px-5 pb-2 pt-4'>
         <h3 className='text-base font-bold'>{title}</h3>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onCancel}
-          className='rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+          className='size-6'
           aria-label='Close date picker'
           data-track-category='SEARCH_FILTERS'
           data-track-name='CLOSE_DATE_MODE'
         >
           <X className='size-4' />
-        </button>
+        </Button>
       </div>
 
       <div className='px-5'>

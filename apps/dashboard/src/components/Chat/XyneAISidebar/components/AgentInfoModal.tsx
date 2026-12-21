@@ -2,6 +2,7 @@ import { ReactElement, useEffect } from 'react';
 import { X, Wrench, Sparkles, Bot } from 'lucide-react';
 import type { AccessibleClawAgent } from '../../../../services/clawAgentListService';
 import { AgentGlyph } from '../../../AIScreen/AIAgentSelector';
+import { Button } from '@/components/ui/Button';
 
 interface AgentInfoModalProps {
   isOpen: boolean;
@@ -84,15 +85,16 @@ export const AgentInfoModal = ({
             />
             <h2 className='text-lg font-semibold text-foreground'>{agent.name}</h2>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Close agent info'
             onClick={onClose}
-            className='p-2 rounded-lg hover:bg-accent transition-colors'
             data-track-category='XyneAI'
             data-track-name='CloseAgentInfoModal'
           >
             <X size={16} className='text-current' />
-          </button>
+          </Button>
         </div>
 
         {/* Content */}

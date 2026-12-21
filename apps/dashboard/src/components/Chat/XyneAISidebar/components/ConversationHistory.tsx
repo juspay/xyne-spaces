@@ -16,6 +16,7 @@ import {
 import { agentIdentity, groupByRecency } from '../utils/XyneAIUtils';
 import { useV2SessionsList } from '../../../../hooks/useAskAISessionsV2';
 import { useDebouncedValue } from '../../../../hooks/useDebouncedValue';
+import { Button } from '@/components/ui/Button';
 
 interface ConversationHistoryProps {
   conversationId: string;
@@ -73,25 +74,23 @@ export const ConversationHistory = ({
       <div className='p-4 flex items-center justify-between gap-2 self-stretch border-border shrink-0'>
         {isSearchExpanded ? (
           <>
-            <button
+            <Button
+              variant={isMobile ? 'outline' : 'ghost'}
+              size='iconSm'
               aria-label='Close search'
               onClick={() => {
                 setIsSearchExpanded(false);
                 setSearchQuery('');
               }}
-              className={
-                isMobile
-                  ? 'flex w-8 h-8 justify-center items-center rounded-full border border-white bg-[linear-gradient(180deg,#FFF_0%,#FAFAFA_100%)] shadow-[inset_0_4px_6px_0_#F5F5F5,0_0_12px_0_#E5E5E5] shrink-0'
-                  : 'p-1 hover:bg-accent rounded transition-colors shrink-0'
-              }
+              className={isMobile ? 'shrink-0 rounded-full' : 'size-6 shrink-0'}
               data-track-category='XyneAI'
               data-track-name='CloseSearch'
               data-track-metadata={JSON.stringify({ conversationId })}
             >
               <ArrowLeft
-                className={isMobile ? 'w-4 h-4 text-foreground' : 'w-4 h-4 text-foreground'}
+                className={isMobile ? 'size-4 w-4 h-4 text-foreground' : 'w-4 h-4 text-foreground'}
               />
-            </button>
+            </Button>
             <div className='flex-1 flex items-center gap-2 bg-popover rounded-lg h-8 border border-border px-3 py-2'>
               <input
                 type='text'
@@ -106,33 +105,33 @@ export const ConversationHistory = ({
               <Search className='w-4 h-4 text-muted-foreground' />
             </div>
             {!isMobile && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 aria-label='Close chat history'
                 onClick={handleClose}
-                className='p-2 rounded-lg outline-solid outline-1 -outline-offset-1 outline-border flex justify-center items-center gap-2.5 overflow-hidden hover:bg-accent transition-colors'
+                className='overflow-hidden flex justify-center items-center gap-2.5'
                 data-track-category='XyneAI'
                 data-track-name='CloseHistory'
               >
-                <X className='w-4 h-4 text-muted-foreground' />
-              </button>
+                <X className='size-4 w-4 h-4 text-muted-foreground' />
+              </Button>
             )}
           </>
         ) : (
           <>
             <div className='flex items-center gap-2'>
-              <button
+              <Button
+                variant={isMobile ? 'outline' : 'ghost'}
+                size='iconSm'
                 aria-label='Back to chat'
                 onClick={onBack}
-                className={
-                  isMobile
-                    ? 'flex w-8 h-8 justify-center items-center rounded-full border border-white bg-[linear-gradient(180deg,#FFF_0%,#FAFAFA_100%)] shadow-[inset_0_4px_6px_0_#F5F5F5,0_0_12px_0_#E5E5E5] shrink-0'
-                    : 'p-1 hover:bg-accent rounded transition-colors'
-                }
+                className={isMobile ? 'shrink-0 rounded-full' : 'size-6'}
                 data-track-category='XyneAI'
                 data-track-name='BackFromHistory'
               >
-                <ArrowLeft className='w-4 h-4 text-foreground' />
-              </button>
+                <ArrowLeft className='size-4 w-4 h-4 text-foreground' />
+              </Button>
               <span className="text-foreground text-base font-semibold font-['Inter']">Chats</span>
             </div>
             <div className='flex items-center gap-2'>
@@ -143,33 +142,35 @@ export const ConversationHistory = ({
                   onChange={setAgentFilter}
                 />
               )}
-              <button
+              <Button
+                variant='outline'
+                size='iconSm'
                 aria-label='Search chats'
                 onClick={() => setIsSearchExpanded(true)}
-                className={
-                  isMobile
-                    ? 'flex w-8 h-8 justify-center items-center rounded-full border border-white bg-[linear-gradient(180deg,#FFF_0%,#FAFAFA_100%)] shadow-[inset_0_4px_6px_0_#F5F5F5,0_0_12px_0_#E5E5E5] shrink-0'
-                    : 'p-2 rounded-lg outline-solid outline-1 -outline-offset-1 outline-border flex justify-center items-center gap-2.5 overflow-hidden hover:bg-accent transition-colors'
-                }
+                className={isMobile ? 'shrink-0 rounded-full' : undefined}
                 data-track-category='XyneAI'
                 data-track-name='OpenSearch'
               >
                 <Search
                   className={
-                    isMobile ? 'w-4 h-4 text-muted-foreground' : 'w-4 h-4 text-muted-foreground'
+                    isMobile
+                      ? 'size-4 w-4 h-4 text-muted-foreground'
+                      : 'w-4 h-4 text-muted-foreground'
                   }
                 />
-              </button>
+              </Button>
               {!isMobile && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   aria-label='Close chat history'
                   onClick={handleClose}
-                  className='p-2 rounded-lg outline-solid outline-1 -outline-offset-1 outline-border flex justify-center items-center gap-2.5 overflow-hidden hover:bg-accent transition-colors'
+                  className='overflow-hidden flex justify-center items-center gap-2.5'
                   data-track-category='XyneAI'
                   data-track-name='CloseHistory'
                 >
-                  <X className='w-4 h-4 text-muted-foreground' />
-                </button>
+                  <X className='size-4 w-4 h-4 text-muted-foreground' />
+                </Button>
               )}
             </div>
           </>
@@ -189,15 +190,17 @@ export const ConversationHistory = ({
           <div className='px-4 py-8 text-center text-sm text-muted-foreground'>
             <p>{emptyMessage}</p>
             {agentFilter && !query && (
-              <button
+              <Button
+                variant='link'
+                size='inline'
                 type='button'
                 onClick={() => setAgentFilter(null)}
                 data-track-category='XyneAI'
                 data-track-name='CLEAR_AGENT_FILTER_EMPTY'
-                className='mt-1 text-xs font-medium text-primary hover:underline'
+                className='text-xs mt-1'
               >
                 Show all agents
-              </button>
+              </Button>
             )}
           </div>
         ) : (
@@ -515,15 +518,17 @@ const ConversationItem = ({
           align='end'
           sideOffset={4}
           trigger={
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label={`More actions for ${conversation.title}`}
               onClick={e => e.stopPropagation()}
-              className='opacity-0 group-hover:opacity-100 p-1 hover:bg-accent rounded'
+              className='opacity-0 group-hover:opacity-100 size-6'
               data-track-category='XyneAI'
               data-track-name='OPEN_CONVERSATION_MENU'
             >
-              <MoreVertical className='w-4 h-4 text-muted-foreground' />
-            </button>
+              <MoreVertical className='size-4 w-4 h-4 text-muted-foreground' />
+            </Button>
           }
           className='w-48 p-0 bg-popover border border-border rounded-lg shadow-lg'
         >

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 interface XyneAIOnboardingHeaderProps {
   onClose: () => void;
@@ -11,16 +12,18 @@ export const XyneAIOnboardingHeader = ({ onClose }: XyneAIOnboardingHeaderProps)
       <div className="text-foreground text-base font-semibold font-['Inter']">
         Explore Xyne Spaces
       </div>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         onClick={onClose}
-        className='p-2 rounded-lg outline-solid outline-1 -outline-offset-1 outline-input flex justify-center items-center gap-2.5 overflow-hidden hover:bg-accent transition-colors'
+        className='overflow-hidden flex justify-center items-center gap-2.5'
         title='Skip onboarding'
         aria-label='Skip onboarding'
         data-track-category='AIOnboarding'
         data-track-name='SkipOnboarding'
       >
         <X size={16} className='text-current' />
-      </button>
+      </Button>
     </div>
   );
 };

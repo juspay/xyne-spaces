@@ -197,7 +197,7 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
           data-track-category='workspace-management'
           data-track-name='RELOAD_AGENT_ACTIVITY'
         >
-          <RefreshCw className={cn('h-4 w-4', isLoading && 'animate-spin')} />
+          <RefreshCw className={cn('size-4 h-4 w-4', isLoading && 'animate-spin')} />
         </Button>
       </div>
 
@@ -221,18 +221,20 @@ export const AgentActivityTab = ({ isActive }: { isActive: boolean }): ReactElem
           className='pl-9 pr-16'
         />
         {trace ? (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => {
               setTrace(null);
               setTraceId('');
             }}
-            className='absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground'
+            className='text-xs absolute right-3 top-1/2'
             data-track-category='workspace-management'
             data-track-name='AGENT_ACTIVITY_TRACE_CLEAR'
           >
             Clear
-          </button>
+          </Button>
         ) : null}
       </form>
       {trace ? <AgentTrace trace={trace} /> : null}

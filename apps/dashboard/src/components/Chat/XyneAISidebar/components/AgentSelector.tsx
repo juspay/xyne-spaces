@@ -6,6 +6,7 @@ import { cn } from '../../../../utils/classNames';
 import { usePlatform } from '../../../../hooks/usePlatform';
 import { SELECTOR_ROW_CLASS, SELECTOR_ROW_SELECTED_CLASS } from '../../../AIScreen/selectorStyles';
 import { AutoAgentRow } from '../../../AIScreen/AutoAgentRow';
+import { Button } from '@/components/ui/Button';
 
 /** Get initials from a name (e.g., "Xyne Grafana" -> "XG", "Assistant" -> "As") */
 const getInitials = (name: string): string => {
@@ -86,14 +87,11 @@ export const AgentSelector = ({
   const displayLabel = isMobileCompact ? getInitials(displayText) : displayText;
 
   const trigger = (
-    <button
+    <Button
+      variant='secondary'
+      size={isMobileCompact || compact ? 'sm' : null}
       disabled={disabled}
-      className={cn(
-        // Borderless surface/primary pill — see Figma node 1655:24608.
-        'flex items-center gap-1 rounded-lg transition-colors bg-card',
-        isMobileCompact ? 'h-7 px-1.5 text-sm' : compact ? 'h-7 px-1.5 text-sm' : 'px-3 py-2',
-        disabled ? 'cursor-not-allowed opacity-60' : 'hover:bg-accent cursor-pointer',
-      )}
+      className={cn('gap-1', (isMobileCompact || compact) && 'h-7')}
       data-track-category='XyneAI'
       data-track-name='OPEN_AGENT_SELECTOR'
     >
@@ -116,11 +114,11 @@ export const AgentSelector = ({
       <span className='text-muted-foreground font-medium'>{displayLabel}</span>
       <ChevronDown
         className={cn(
-          'text-muted-foreground transition-transform shrink-0 w-4 h-4',
+          'size-4 text-muted-foreground transition-transform shrink-0 w-4 h-4',
           open && 'rotate-180',
         )}
       />
-    </button>
+    </Button>
   );
 
   return (
@@ -151,15 +149,17 @@ export const AgentSelector = ({
               data-track-name='SearchAgentSelector'
             />
             {query && (
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => setQuery('')}
-                className='text-muted-foreground hover:text-foreground text-xs shrink-0'
+                className='text-xs shrink-0'
                 data-track-category='XyneAI'
                 data-track-name='ClearAgentSearch'
               >
                 Clear
-              </button>
+              </Button>
             )}
           </div>
         </div>

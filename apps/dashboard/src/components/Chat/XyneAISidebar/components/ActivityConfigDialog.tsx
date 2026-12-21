@@ -1,6 +1,7 @@
 /* eslint-disable local-rules/require-tracking-on-click */
 import { ReactElement, useState, useCallback, useEffect } from 'react';
 import { X, AlertTriangle, Pencil } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 interface ActivityConfigDialogProps {
   isOpen: boolean;
@@ -88,16 +89,18 @@ export const ActivityConfigDialog = ({
           <h2 className='text-lg font-semibold text-foreground'>
             {hasExistingAlias ? 'Edit Activity Alias' : 'Create Activity Alias'}
           </h2>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Close activity alias dialog'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CLOSE_ACTIVITY_CONFIG'
-            className='p-1 hover:bg-accent rounded transition-colors'
+            className='size-6'
             type='button'
           >
-            <X className='w-5 h-5 text-muted-foreground' />
-          </button>
+            <X className='text-muted-foreground size-5' />
+          </Button>
         </div>
 
         {/* Body */}
@@ -213,25 +216,25 @@ export const ActivityConfigDialog = ({
 
         {/* Footer */}
         <div className='flex justify-end gap-2 px-4 py-3 border-t border-border bg-muted'>
-          <button
+          <Button
+            variant='outline'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CANCEL_ACTIVITY_CONFIG'
-            className='px-4 py-2 text-sm font-medium text-muted-foreground bg-background border border-border rounded-md hover:bg-muted transition-colors'
             type='button'
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='default'
             onClick={handleSave}
             data-ph-capture-attribute-track-id='save_activity_config'
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='SAVE_ACTIVITY_CONFIG'
-            className='px-4 py-2 text-sm font-medium text-action-primary-foreground bg-action-primary rounded-md transition-colors'
             type='button'
           >
             {hasExistingAlias ? 'Update' : 'Save'}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

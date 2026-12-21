@@ -27,6 +27,7 @@ import {
   SUGGESTIONS,
   TOKEN,
 } from './styles';
+import { Button } from '@/components/ui/Button';
 
 /** Toggle a value in/out of a list — the checkbox grids' write helper. */
 export function toggleIn(list: string[], value: string): string[] {
@@ -144,16 +145,18 @@ export function TokenBox({
             {kind === 'user' && <Avatar userId={id} size='xs' showActiveStatus={false} />}
             {kind === 'channel' && <Hash className='size-3 shrink-0 text-muted-foreground' />}
             <span className='truncate'>{labelFor(id)}</span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={() => onChange(selected.filter(s => s !== id))}
-              className='shrink-0 text-muted-foreground hover:text-foreground'
+              className='shrink-0'
               aria-label={`Remove ${labelFor(id)}`}
               data-track-category='SEARCH_FILTERS'
               data-track-name={`REMOVE_${track}`}
             >
               <X className='size-3' />
-            </button>
+            </Button>
           </span>
         ))}
         <input

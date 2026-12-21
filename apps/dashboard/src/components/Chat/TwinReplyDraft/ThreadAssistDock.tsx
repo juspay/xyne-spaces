@@ -421,12 +421,13 @@ function Pager({
   total: number;
   onGoTo: (index: number) => void;
 }): ReactElement {
-  const btn =
-    'pointer-events-auto flex h-4 w-4 items-center justify-center text-muted-foreground transition-colors hover:text-foreground';
+  const btn = 'pointer-events-auto size-4';
   return (
     <div className='flex items-center gap-1.5'>
       <Tooltip content='Previous draft' side='top'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           onClick={() => onGoTo((active - 1 + total) % total)}
           aria-label='Previous draft'
           data-track-category='twin-dock'
@@ -434,7 +435,7 @@ function Pager({
           className={btn}
         >
           <ChevronBigLeft size={16} />
-        </button>
+        </Button>
       </Tooltip>
       <span
         role='status'
@@ -444,7 +445,9 @@ function Pager({
         {active + 1}/{total}
       </span>
       <Tooltip content='Next draft' side='top'>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           onClick={() => onGoTo((active + 1) % total)}
           aria-label='Next draft'
           data-track-category='twin-dock'
@@ -452,7 +455,7 @@ function Pager({
           className={btn}
         >
           <ChevronBigRight size={16} />
-        </button>
+        </Button>
       </Tooltip>
     </div>
   );
@@ -821,26 +824,25 @@ function ReplyCard({
                 draft={draft}
                 conversationId={conversationId}
                 trigger={
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='sm'
                     aria-label='See why this reply was drafted'
                     aria-haspopup='dialog'
                     aria-expanded={reasoningOpen}
                     data-track-category='twin-dock'
                     data-track-name='open-reasoning'
-                    // Same px-[9px] py-1.5 band as the icon buttons beside it, so
-                    // the four controls read as one row.
-                    className={cn(
-                      'flex items-center justify-center px-[9px] py-1.5 text-xs font-medium transition-colors hover:text-foreground',
-                      reasoningOpen ? 'text-foreground' : 'text-muted-foreground',
-                    )}
+                    className='text-xs h-7'
                   >
                     Why?
-                  </button>
+                  </Button>
                 }
               />
             )}
             <Tooltip content='Discard draft' side='top'>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={() => void decline()}
                 disabled={loading}
                 data-ph-capture-attribute-track-id='twin_decline_draft'
@@ -848,24 +850,26 @@ function ReplyCard({
                 data-track-category='twin-dock'
                 data-track-name='decline'
                 data-track-metadata={draftTrackMetadata}
-                className='flex items-center justify-center px-[9px] py-1.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50'
+                className='h-[26px] w-[32px] flex items-center justify-center'
               >
-                <ChatCancel size={14} />
-              </button>
+                <ChatCancel className='size-3.5' size={14} />
+              </Button>
             </Tooltip>
             {hasReply && (
               <Tooltip content={editing ? 'Cancel edit' : 'Edit draft'} side='top'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   onClick={editing ? () => setEditing(false) : beginEdit}
                   disabled={loading}
                   aria-label={editing ? 'Cancel edit' : 'Edit draft'}
                   data-track-category='twin-dock'
                   data-track-name='edit'
                   data-track-metadata={draftTrackMetadata}
-                  className='flex items-center justify-center px-[9px] py-1.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50'
+                  className='h-[26px] w-[32px] flex items-center justify-center'
                 >
-                  <PencilEraserEditLine size={14} />
-                </button>
+                  <PencilEraserEditLine className='size-3.5' size={14} />
+                </Button>
               </Tooltip>
             )}
           </div>

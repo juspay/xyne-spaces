@@ -608,14 +608,16 @@ export function SearchFilterBar({
               </div>
               {isFromActive && (
                 <div className='border-t border-border p-1'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     onClick={() => onFiltersChange({ ...filters, fromUserIds: [] })}
-                    className='flex w-full items-center gap-1.5 px-3 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted rounded'
+                    className='px-3 py-1 justify-start text-xs flex w-full items-center gap-1.5'
                     data-track-category='SEARCH_FILTERS'
                     data-track-name='CLEAR_FROM'
                   >
                     <X className='size-3' /> Clear
-                  </button>
+                  </Button>
                 </div>
               )}
             </Popover.Content>
@@ -691,14 +693,16 @@ export function SearchFilterBar({
               </div>
               {isInActive && (
                 <div className='border-t border-border p-1'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     onClick={() => onFiltersChange({ ...filters, inChannelIds: [] })}
-                    className='flex w-full items-center gap-1.5 px-3 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted rounded'
+                    className='px-3 py-1 justify-start text-xs flex w-full items-center gap-1.5'
                     data-track-category='SEARCH_FILTERS'
                     data-track-name='CLEAR_IN'
                   >
                     <X className='size-3' /> Clear
-                  </button>
+                  </Button>
                 </div>
               )}
             </Popover.Content>

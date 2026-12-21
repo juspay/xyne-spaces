@@ -2,6 +2,7 @@
 import { ReactElement, useState, useCallback } from 'react';
 import { X, Trash2, Edit2, Ban } from 'lucide-react';
 import type { ActivityAlias } from '../../../../hooks/useActivityAliases';
+import { Button } from '@/components/ui/Button';
 
 interface AliasManagerProps {
   isOpen: boolean;
@@ -49,16 +50,18 @@ export const AliasManager = ({
               Manage how activity events are displayed and filtered
             </p>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Close alias manager'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CLOSE_ALIAS_MANAGER'
-            className='p-1 hover:bg-accent rounded transition-colors'
+            className='size-6'
             type='button'
           >
-            <X className='w-5 h-5 text-muted-foreground' />
-          </button>
+            <X className='text-muted-foreground size-5' />
+          </Button>
         </div>
 
         {/* Body */}
@@ -124,51 +127,59 @@ export const AliasManager = ({
                       </td>
                       <td className='px-4 py-3 text-right'>
                         <div className='flex items-center justify-end gap-2'>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='iconSm'
                             onClick={() => onEdit(alias)}
                             data-track-category='XYNE_AI_SIDEBAR'
                             data-track-name='EDIT_ACTIVITY_ALIAS'
-                            className='p-1.5 text-muted-foreground hover:text-primary hover:bg-muted rounded transition-colors'
+                            className='size-7'
                             title='Edit alias'
                             aria-label='Edit alias'
                             type='button'
                           >
-                            <Edit2 className='w-4 h-4' />
-                          </button>
+                            <Edit2 className='size-4 w-4 h-4' />
+                          </Button>
                           {confirmDeleteId === alias.id ? (
                             <div className='flex items-center gap-1'>
-                              <button
+                              <Button
+                                className='px-2 py-1 text-xs'
+                                variant='destructive'
+                                size='inline'
                                 onClick={() => handleConfirmDelete(alias.id)}
                                 data-ph-capture-attribute-track-id='confirm_delete_alias'
                                 data-track-category='XYNE_AI_SIDEBAR'
                                 data-track-name='CONFIRM_DELETE_ALIAS'
-                                className='px-2 py-1 text-xs font-medium text-destructive-foreground bg-destructive rounded hover:bg-destructive/90 transition-colors'
                                 type='button'
                               >
                                 Confirm
-                              </button>
-                              <button
+                              </Button>
+                              <Button
+                                className='px-2 py-1 text-xs'
+                                variant='secondary'
+                                size='inline'
                                 onClick={handleCancelDelete}
                                 data-track-category='XYNE_AI_SIDEBAR'
                                 data-track-name='CANCEL_DELETE_ALIAS'
-                                className='px-2 py-1 text-xs font-medium text-muted-foreground bg-muted rounded hover:bg-accent transition-colors'
                                 type='button'
                               >
                                 Cancel
-                              </button>
+                              </Button>
                             </div>
                           ) : (
-                            <button
+                            <Button
+                              variant='ghost'
+                              size='iconSm'
                               onClick={() => handleDeleteClick(alias.id)}
                               data-track-category='XYNE_AI_SIDEBAR'
                               data-track-name='START_DELETE_ALIAS'
-                              className='p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded transition-colors'
+                              className='size-7'
                               title='Delete alias'
                               aria-label='Delete alias'
                               type='button'
                             >
-                              <Trash2 className='w-4 h-4' />
-                            </button>
+                              <Trash2 className='size-4 w-4 h-4' />
+                            </Button>
                           )}
                         </div>
                       </td>
@@ -182,15 +193,15 @@ export const AliasManager = ({
 
         {/* Footer */}
         <div className='flex justify-end px-4 py-3 border-t border-border bg-muted shrink-0'>
-          <button
+          <Button
+            variant='outline'
             onClick={onClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CLOSE_ALIAS_MANAGER'
-            className='px-4 py-2 text-sm font-medium text-muted-foreground bg-background border border-border rounded-md hover:bg-muted transition-colors'
             type='button'
           >
             Close
-          </button>
+          </Button>
         </div>
       </div>
     </div>

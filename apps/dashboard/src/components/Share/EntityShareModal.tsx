@@ -329,16 +329,18 @@ export const EntityShareModal: React.FC<EntityShareModalProps> = ({
                           {accessLabel(share.access)}
                         </span>
                       )}
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='iconSm'
                         type='button'
                         onClick={() => void onRevoke(share.target)}
-                        className='shrink-0 rounded p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground group-hover:opacity-100'
+                        className='shrink-0 opacity-0 group-hover:opacity-100 size-6'
                         aria-label='Remove access'
                         data-track-category={trackCategory}
                         data-track-name={`revoke_${subject}_share`}
                       >
                         <X className='size-3.5' />
-                      </button>
+                      </Button>
                     </div>
                   ) : canManage ? (
                     <ShareRoleSelect
@@ -356,15 +358,16 @@ export const EntityShareModal: React.FC<EntityShareModalProps> = ({
                       </span>
                       {/* A viewer's one control: removing their own access. */}
                       {roles.onLeave && share.id === roles.ownShareId && (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='sm'
                           type='button'
                           onClick={() => void roles.onLeave?.()}
-                          className='rounded px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground'
                           data-track-category={trackCategory}
                           data-track-name={`leave_${subject}_share`}
                         >
                           Leave
-                        </button>
+                        </Button>
                       )}
                     </div>
                   )}

@@ -4,6 +4,7 @@ import EmojiPicker, { EmojiStyle, Theme } from 'emoji-picker-react';
 import { useTheme } from '../../hooks/useTheme';
 import { useCustomEmojis } from '../../hooks/useCustomEmojis';
 import { renderEmoji } from '../../utils/customEmojiUtils';
+import { Button } from '@/components/ui/Button';
 
 interface SectionEmojiPickerProps {
   value: string;
@@ -36,16 +37,18 @@ export const SectionEmojiPicker = ({
 
   return (
     <div ref={ref} className='relative shrink-0'>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={() => setOpen(o => !o)}
         aria-label='Section emoji'
         data-track-category='CHAT_SIDEBAR'
         data-track-name={trackName}
-        className='flex w-7 items-center justify-center rounded text-base text-muted-foreground outline-hidden hover:text-foreground'
+        className='text-base flex items-center justify-center'
       >
         {value ? renderEmoji(value) : <Smile className='size-4' />}
-      </button>
+      </Button>
       {open && (
         <div className='absolute left-0 top-full z-60 mt-1 overflow-hidden rounded-lg shadow-lg'>
           <EmojiPicker

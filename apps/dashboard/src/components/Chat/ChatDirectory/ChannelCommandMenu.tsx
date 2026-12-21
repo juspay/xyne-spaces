@@ -4765,15 +4765,17 @@ const ChannelCommandMenuContent = ({
           `/call` channel-confirm so the modal overlays the picker. */}
       <div className={cn('flex items-center shrink-0', (isComposing || feedbackOpen) && 'hidden')}>
         <div className='relative flex-1 flex items-center gap-2 p-3'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={() => onOpenChange(false)}
-            className='p-1 rounded-md text-foreground hover:text-muted-foreground hover:bg-accent transition-colors duration-200 sm:hidden focus-visible:outline-hidden focus-visible:ring-0'
+            className='duration-200 sm:hidden size-6'
             aria-label='Go back'
             data-track-category='CHANNEL_SEARCH'
             data-track-name='CLOSE_SEARCH_MENU`'
           >
-            <ArrowLeft size={20} />
-          </button>
+            <ArrowLeft className='size-5' size={20} />
+          </Button>
           <LexicalSearchInput
             value={searchText}
             placeholder={
@@ -4832,7 +4834,9 @@ const ChannelCommandMenuContent = ({
           />
           {/* Search/Close Icon */}
           {isMobile && (
-            <button
+            <Button
+              size='sm'
+              variant='ghost'
               onClick={() => {
                 if (search.trim() || searchText.trim() || selectedMentions.length > 0) {
                   setSearch('');
@@ -4844,7 +4848,7 @@ const ChannelCommandMenuContent = ({
                   }
                 }
               }}
-              className='p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors shrink-0 flex items-center justify-center focus-visible:outline-hidden focus-visible:ring-0'
+              className='shrink-0 flex items-center justify-center'
               aria-label={search.trim() || searchText.trim() ? 'Clear search' : 'Search'}
               data-track-category='CHANNEL_SEARCH'
               data-track-name={search.trim() || searchText.trim() ? 'ClearSearch' : 'OpenSearch'}
@@ -4856,11 +4860,11 @@ const ChannelCommandMenuContent = ({
               })}
             >
               {search.trim() || searchText.trim() ? (
-                <X className='w-4 h-4' />
+                <X className='size-4 w-4 h-4' />
               ) : (
-                <SearchDefault className='w-4 h-4' />
+                <SearchDefault className='size-4 w-4 h-4' />
               )}
-            </button>
+            </Button>
           )}
           {/* Three inline toggles instead of a filters popover (design 5a): every other
               filter is reachable by typing its prefix, and these three have no syntax —
@@ -4901,17 +4905,19 @@ const ChannelCommandMenuContent = ({
             <>
               <span className='w-px h-5 bg-border mx-1 shrink-0' />
               <div className='relative group/expandtip shrink-0'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   aria-label='Expand to full page'
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => goToSearchResults('click', 'header')}
-                  className='size-8 grid place-items-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors focus-visible:outline-hidden focus-visible:ring-0'
+                  className='grid place-items-center'
                   data-track-category='SEARCH'
                   data-track-name='EXPAND_TO_FULL_PAGE'
                 >
                   <Maximize2 size={16} />
-                </button>
+                </Button>
                 <div className='pointer-events-none absolute top-full right-0 mt-1.5 px-2 py-1 rounded text-xs bg-foreground text-background whitespace-nowrap opacity-0 group-hover/expandtip:opacity-100 transition-opacity z-10001'>
                   Expand to full page
                 </div>
@@ -4991,18 +4997,20 @@ const ChannelCommandMenuContent = ({
                 <span className='text-muted-foreground'>View · </span>
                 <span className='font-medium text-foreground'>{ticketViewName}</span>
               </span>
-              <button
+              <Button
+                variant='secondary'
+                size='iconSm'
                 type='button'
                 onMouseDown={event => event.preventDefault()}
                 onClick={onRemoveTicketView}
                 aria-label='Remove view'
                 title='Remove view'
-                className='flex size-4 shrink-0 items-center justify-center rounded-full bg-muted-foreground/15 text-muted-foreground transition-colors hover:bg-muted-foreground/30 hover:text-foreground'
+                className='flex shrink-0 items-center justify-center rounded-full size-4'
                 data-track-category='SEARCH'
                 data-track-name='REMOVE_TICKET_VIEW'
               >
-                <X size={10} strokeWidth={2.5} />
-              </button>
+                <X className='size-2.5' size={10} strokeWidth={2.5} />
+              </Button>
             </div>
           )}
           {/* Tabs - hidden when bot is selected or hideTabs is true */}
@@ -6007,17 +6015,19 @@ const ChannelCommandMenuContent = ({
               <span>Ask AI</span>
             </span>
             {canPostFeedback && (
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => setFeedbackOpen(true)}
                 title='Tell the search team about these results'
                 data-track-category='COMMAND_MENU'
                 data-track-name='OPEN_SEARCH_FEEDBACK'
-                className='flex items-center gap-2.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-0'
+                className='flex items-center gap-2.5'
               >
-                <MessageSquare size={14} />
+                <MessageSquare className='size-3.5' size={14} />
                 <span>Feedback</span>
-              </button>
+              </Button>
             )}
           </span>
           <div className='flex items-center gap-6'>
@@ -6025,14 +6035,16 @@ const ChannelCommandMenuContent = ({
               activeTab === TabType.DESK &&
               !deskMergeMode &&
               hasDeskChannelFilter && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   onClick={toggleDeskMergeMode}
-                  className='flex gap-2 items-center text-muted-foreground hover:text-foreground transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-0'
+                  className='flex gap-2 items-center'
                   data-track-category='COMMAND_MENU'
                   data-track-name='TOGGLE_DESK_MERGE_MODE'
                 >
                   <span>Select & Merge</span>
-                </button>
+                </Button>
               )}
             <span className='flex gap-2.5 items-center'>
               <span>Open</span>

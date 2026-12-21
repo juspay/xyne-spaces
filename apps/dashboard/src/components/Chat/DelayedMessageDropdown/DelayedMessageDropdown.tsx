@@ -3,6 +3,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { HandoffPopoverContent } from '../../ui/Popover/Popover';
 import { Pencil, Clock, Send, MoreVertical, Loader2 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 import type { DelayedMessage } from '@xyne/shared';
 import { DelayedMessageStatus } from '@xyne/shared';
 
@@ -45,66 +46,66 @@ export const DelayedMessageDropdown = ({
 
   return (
     <div className={cn('flex items-center gap-0.5', className)}>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         disabled={isDisabled}
         onClick={() => onEdit?.()}
-        className={cn(
-          'p-1.5 rounded hover:bg-accent hover:text-foreground transition-all',
-          isDisabled && 'opacity-50 cursor-not-allowed',
-        )}
+        className='size-7'
         aria-label='Edit scheduled message'
         data-track-category='delayed-messages'
         data-track-name='edit-scheduled-message'
       >
-        <Pencil size={14} />
-      </button>
+        <Pencil className='size-3.5' size={14} />
+      </Button>
 
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         disabled={isDisabled}
         onClick={() => onReschedule?.()}
-        className={cn(
-          'p-1.5 rounded hover:bg-accent hover:text-foreground transition-all',
-          isDisabled && 'opacity-50 cursor-not-allowed',
-        )}
+        className='size-7'
         aria-label='Reschedule message'
         data-track-category='delayed-messages'
         data-track-name='reschedule-scheduled-message'
       >
-        <Clock size={14} />
-      </button>
+        <Clock className='size-3.5' size={14} />
+      </Button>
 
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         disabled={isDisabled}
         onClick={() => onSendNow?.()}
-        className={cn(
-          'p-1.5 rounded hover:bg-primary/10 hover:text-primary transition-all',
-          isDisabled && 'opacity-50 cursor-not-allowed',
-        )}
+        className='size-7'
         aria-label='Send message now'
         data-track-category='delayed-messages'
         data-track-name='send-now-scheduled-message'
       >
-        {loading ? <Loader2 size={14} className='animate-spin' /> : <Send size={14} />}
-      </button>
+        {loading ? (
+          <Loader2 size={14} className='animate-spin size-3.5' />
+        ) : (
+          <Send className='size-3.5' size={14} />
+        )}
+      </Button>
 
       <Popover.Root open={isMoreMenuOpen} onOpenChange={setIsMoreMenuOpen}>
         <Popover.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             disabled={isDisabled}
-            className={cn(
-              'p-1.5 rounded hover:bg-accent hover:text-foreground transition-all',
-              isDisabled && 'opacity-50 cursor-not-allowed',
-            )}
+            className='size-7'
             aria-label='More scheduled message actions'
             data-track-category='delayed-messages'
             data-track-name='more-options-scheduled-message'
           >
-            <MoreVertical size={14} />
-          </button>
+            <MoreVertical className='size-3.5' size={14} />
+          </Button>
         </Popover.Trigger>
         <HandoffPopoverContent
           side='bottom'

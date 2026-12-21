@@ -120,16 +120,18 @@ export const ManageSectionChannelsDialog = ({
             <span>{section.name}</span>
           </div>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_MANAGE_SECTION'
-          className='-mr-1 -mt-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='-mr-1 -mt-1 shrink-0 size-6'
         >
           <X className='size-5' />
-        </button>
+        </Button>
       </div>
 
       <div className='flex items-center gap-2 rounded-md border border-border bg-background px-2 focus-within:ring-2 focus-within:ring-ring'>
@@ -144,16 +146,18 @@ export const ManageSectionChannelsDialog = ({
           className='flex-1 border-0 bg-transparent py-2 text-sm text-foreground outline-hidden placeholder:text-muted-foreground'
         />
         {filter && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => setFilter('')}
-            className='shrink-0 text-muted-foreground hover:text-foreground transition-colors'
+            className='shrink-0'
             aria-label='Clear search'
             data-track-category='CHAT_SIDEBAR'
             data-track-name='MANAGE_SECTION_CLEAR_FILTER'
           >
             <X className='size-4' />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -208,7 +212,6 @@ export const ManageSectionChannelsDialog = ({
           onClick={handleSave}
           data-track-category='CHAT_SIDEBAR'
           data-track-name='SAVE_MANAGE_SECTION_CHANNELS'
-          className='bg-action-primary text-action-primary-foreground'
         >
           Save
         </Button>

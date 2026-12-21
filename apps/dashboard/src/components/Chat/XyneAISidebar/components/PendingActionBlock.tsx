@@ -7,6 +7,7 @@ import {
   getStoredPendingActionResolution,
   subscribeToPendingActionResolutions,
 } from '../../../../services/XyneAI/XyneAIPendingActionStore';
+import { Button } from '@/components/ui/Button';
 
 interface PendingActionBlockProps {
   actions: PendingAction[];
@@ -149,29 +150,33 @@ function PendingActionItem({
 
       {/* Action buttons */}
       <div className='flex items-center gap-2'>
-        <button
+        <Button
+          variant='default'
+          size='sm'
           onClick={() => void handleApprove()}
           data-ph-capture-attribute-track-id='approve_pending_action'
           disabled={busy}
-          className='inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[10px] font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50'
+          className='text-[10px] inline-flex items-center gap-1'
           type='button'
           data-track-category='XyneAI'
           data-track-name='approve-action'
           data-track-metadata={JSON.stringify({ tool: action.tool, serverType: action.serverType })}
         >
           {state === 'running' ? (
-            <Loader2 size={10} className='animate-spin' />
+            <Loader2 size={10} className='animate-spin size-2.5' />
           ) : (
-            <Check size={10} />
+            <Check className='size-2.5' size={10} />
           )}
           Approve
-        </button>
+        </Button>
         {onApproveAndContinue && (
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             onClick={() => void handleApproveAndContinue()}
             data-ph-capture-attribute-track-id='approve_continue_pending_action'
             disabled={busy}
-            className='inline-flex items-center gap-1 rounded border border-emerald-600/40 px-2.5 py-1 text-[10px] font-medium text-emerald-700 transition hover:bg-emerald-600/10 disabled:opacity-50 dark:text-emerald-400'
+            className='text-[10px] inline-flex items-center gap-1'
             type='button'
             data-track-category='XyneAI'
             data-track-name='approve-continue-action'
@@ -182,26 +187,28 @@ function PendingActionItem({
             data-testid='approve-continue-action'
           >
             {state === 'continuing' ? (
-              <Loader2 size={10} className='animate-spin' />
+              <Loader2 size={10} className='animate-spin size-2.5' />
             ) : (
-              <CheckCheck size={10} />
+              <CheckCheck className='size-2.5' size={10} />
             )}
             Approve and continue
-          </button>
+          </Button>
         )}
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           onClick={() => void handleDecline()}
           data-ph-capture-attribute-track-id='decline_pending_action'
           disabled={busy}
-          className='inline-flex items-center gap-1 rounded bg-secondary px-2.5 py-1 text-[10px] text-secondary-foreground transition hover:bg-secondary/80 disabled:opacity-50'
+          className='text-[10px] inline-flex items-center gap-1'
           type='button'
           data-track-category='XyneAI'
           data-track-name='decline-action'
           data-track-metadata={JSON.stringify({ tool: action.tool, serverType: action.serverType })}
         >
-          <X size={10} />
+          <X className='size-2.5' size={10} />
           Decline
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import { ReactElement, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText } from '@xyne/icons';
 import { readFormEntityValue, type TypedFormEntityValueRow } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Shared form-submission rendering + matching used by BOTH the Details activity timeline
@@ -114,15 +115,21 @@ export const FormSubmissionBlock = ({
 
   return (
     <div className='mt-2'>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={() => setFormExpanded(prev => !prev)}
         data-track-category='ticket_activity'
         data-track-name='toggle_form_submission'
-        className='inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors'
+        className='text-[11px] inline-flex items-center gap-1'
       >
-        {formExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-        <FileText size={11} />
+        {formExpanded ? (
+          <ChevronDown className='size-[11px]' size={11} />
+        ) : (
+          <ChevronRight className='size-[11px]' size={11} />
+        )}
+        <FileText className='size-[11px]' size={11} />
         <span>
           Form submission
           {version > 1 && ` (visit #${version})`}
@@ -130,7 +137,7 @@ export const FormSubmissionBlock = ({
           {formValues.length} field
           {formValues.length !== 1 ? 's' : ''}
         </span>
-      </button>
+      </Button>
       {formExpanded && (
         <div className='mt-1.5 rounded-md border border-border bg-muted/30 divide-y divide-border overflow-hidden'>
           {formValues.map(fv => (

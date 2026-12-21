@@ -33,6 +33,7 @@ import { useAuthContextValues } from '../../../hooks/useAuth';
 import type { SearchResultsFilters } from '../../../hooks/useSearchResultsScreen';
 import { useQuerySuggestions } from './filters/useQuerySuggestions';
 import { FULL_PAGE_QUERY_INPUT_ID, isDialogOpenOverPage } from '../ChatDirectory/cmdkFullPage';
+import { Button } from '@/components/ui/Button';
 
 /** An applied filter, shown as a token inside the box the way Slack shows them. */ // HMRPROBE2
 export interface QueryToken {
@@ -325,7 +326,9 @@ export function SearchQueryInput({
           {token.prefix && <span>{token.prefix}</span>}
           <TokenGlyph icon={token.icon} />
           <span className='max-w-[160px] truncate'>{token.label}</span>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             // Keep the caret in the box: without this the button takes focus on mousedown
             // and the next prefix can't be typed without clicking back in.
@@ -335,12 +338,11 @@ export function SearchQueryInput({
               inputRef.current?.focus();
             }}
             aria-label={`Remove ${token.label}`}
-            className='text-muted-foreground hover:text-foreground'
             data-track-category='SEARCH_RESULTS'
             data-track-name='REMOVE_QUERY_TOKEN'
           >
-            <X size={11} />
-          </button>
+            <X className='size-[11px]' size={11} />
+          </Button>
         </span>
       ))}
       <input
@@ -361,17 +363,19 @@ export function SearchQueryInput({
         data-track-name='EDIT_QUERY'
       />
       {value.length > 0 && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={handleClear}
           aria-label='Clear search'
           title='Clear search'
-          className='shrink-0 rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted transition'
+          className='shrink-0 size-6'
           data-track-category='SEARCH_RESULTS'
           data-track-name='CLEAR_QUERY'
         >
-          <X size={14} />
-        </button>
+          <X className='size-3.5' size={14} />
+        </Button>
       )}
       {suggestions.length > 0 && (
         <div

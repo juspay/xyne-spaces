@@ -10,6 +10,7 @@ import {
   type CsvPreview,
 } from './csvPreview';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 const useNearViewport = <T extends Element>(): [React.RefObject<T | null>, boolean] => {
   const ref = useRef<T | null>(null);
@@ -77,48 +78,51 @@ export const InlineCsvFile: React.FC<{
   return (
     <div ref={containerRef} className='w-full max-w-2xl' data-testid='inline-csv-preview'>
       <div className='flex items-center gap-2 mb-1'>
-        <button
+        <Button
+          variant='ghost'
           type='button'
           onClick={() => setIsExpanded(v => !v)}
-          className='flex items-center gap-1 p-2 rounded-md transition-colors duration-150 text-muted-foreground hover:bg-accent hover:text-foreground min-w-0'
+          className='duration-150 justify-start flex items-center gap-1 min-w-0'
           aria-expanded={isExpanded}
           data-track-category='MESSAGE'
           data-track-name='TOGGLE_CSV_PREVIEW'
           data-track-metadata={JSON.stringify({ fileName, attachmentId, isExpanded })}
         >
-          <Sheet className='h-4 w-4 shrink-0' />
+          <Sheet className='size-4 h-4 w-4 shrink-0' />
           <span className='truncate max-w-md'>{displayName}</span>
           <span className='ml-1 text-xs text-muted-foreground shrink-0'>
             {isExpanded ? '[Hide]' : '[View]'}
           </span>
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onOpen}
-          className='p-2 hover:bg-accent rounded-lg transition-colors'
           title='Open full view'
           aria-label='Open full view'
           data-track-category='MESSAGE'
           data-track-name='OPEN_CSV_FILE'
           data-track-metadata={JSON.stringify({ fileName, attachmentId })}
         >
-          <Maximize2 className='h-4 w-4 text-muted-foreground' />
-        </button>
-        <button
+          <Maximize2 className='size-4 h-4 w-4 text-muted-foreground' />
+        </Button>
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={e => {
             e.stopPropagation();
             void downloadAttachment(attachmentId, fileName);
           }}
-          className='p-2 hover:bg-accent rounded-lg transition-colors'
           title='Download file'
           aria-label='Download file'
           data-track-category='MESSAGE'
           data-track-name='DOWNLOAD_CSV_FILE_INLINE'
           data-track-metadata={JSON.stringify({ fileName, attachmentId, fileSize })}
         >
-          <Download className='h-4 w-4 text-muted-foreground' />
-        </button>
+          <Download className='size-4 h-4 w-4 text-muted-foreground' />
+        </Button>
         {extraActions}
       </div>
 

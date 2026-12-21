@@ -15,6 +15,7 @@ import { useRouteContext } from '../../../hooks/useRouteContext';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { isElectronApp } from '../../../utils/electronApp';
 import { openLink, getLinkOpenExternalDefault } from '../../../utils/openLink';
+import { Button } from '@/components/ui/Button';
 
 interface LinksTabProps {
   channelId: string;
@@ -182,9 +183,11 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
 
         {isOwner && (
           <div className='flex items-center gap-1 opacity-0 group-hover:opacity-100'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               onClick={e => handleEditLink(link, e)}
-              className='p-1.5 rounded-md hover:bg-blue-100 text-blue-600 transition-opacity'
+              className='transition-opacity size-7'
               title='Edit link'
               aria-label='Edit link'
               data-track-category='CHANNEL_LINKS'
@@ -195,14 +198,16 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                 url: link.url,
               })}
             >
-              <Pencil size={14} />
-            </button>
-            <button
+              <Pencil className='size-3.5' size={14} />
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               onClick={e => {
                 e.stopPropagation();
                 handleDeleteLink(link);
               }}
-              className='p-1.5 rounded-md hover:bg-red-100 text-red-600 transition-opacity'
+              className='transition-opacity size-7'
               title='Delete link'
               aria-label='Delete link'
               data-track-category='CHANNEL_LINKS'
@@ -213,8 +218,8 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                 url: link.url,
               })}
             >
-              <Trash2 size={14} />
-            </button>
+              <Trash2 className='size-3.5' size={14} />
+            </Button>
           </div>
         )}
       </div>
@@ -239,14 +244,15 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
             }
           }}
           trigger={
-            <button
-              className='flex items-center gap-2 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium shadow-xs'
+            <Button
+              variant='default'
+              className='flex items-center gap-2'
               data-track-category='CHANNEL_LINKS'
               data-track-name='OpenAddLinkDialog'
             >
               <Plus size={16} />
               Add Link
-            </button>
+            </Button>
           }
         >
           <div className='p-6'>
@@ -381,29 +387,31 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                 </div>
               </fieldset>
               <div className='flex gap-3 pt-2'>
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={() => {
                     setIsDialogOpen(false);
                     setLinkToEdit(null);
                     setFormData({ url: '', title: '', description: '', visibility: 'DEFAULT' });
                   }}
-                  className='flex-1 px-4 py-2 border border-border text-foreground rounded-lg hover:bg-accent transition-colors text-sm font-medium'
+                  className='flex-1'
                   data-track-category='CHANNEL_LINKS'
                   data-track-name='CancelAddLink'
                   data-track-metadata={JSON.stringify({ linkId: linkToEdit?.id })}
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='default'
                   type='submit'
-                  className='flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium'
+                  className='flex-1'
                   data-ph-capture-attribute-track-id={
                     linkToEdit ? 'update_channel_link' : 'create_channel_link'
                   }
                 >
                   {linkToEdit ? 'Update Link' : 'Add Link'}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
@@ -506,25 +514,27 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
           </p>
 
           <div className='flex gap-3'>
-            <button
+            <Button
+              variant='outline'
               type='button'
               onClick={() => setIsDeleteDialogOpen(false)}
-              className='flex-1 px-4 py-2 border border-border text-foreground rounded-lg hover:bg-accent transition-colors text-sm font-medium'
+              className='flex-1'
               data-track-category='CHANNEL_LINKS'
               data-track-name='CancelDeleteLink'
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='destructive'
               type='button'
               onClick={confirmDelete}
-              className='flex-1 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm font-medium'
+              className='flex-1'
               data-track-category='CHANNEL_LINKS'
               data-track-name='ConfirmDeleteLink'
               data-ph-capture-attribute-track-id='delete_channel_link'
             >
               Delete Link
-            </button>
+            </Button>
           </div>
         </div>
       </Dialog>

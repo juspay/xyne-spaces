@@ -5,6 +5,7 @@ import { getYoutubeEmbedUrl, getYoutubeVideoId, isYoutubeUrl } from './youtubeUt
 import { usePlatform } from '../../../hooks/usePlatform';
 import { YouTubeThumbnail } from './YouTubeThumbnail';
 import type { TicketPreviewSnapshot } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 // Feature toggle: suppress the OG image card under external link previews.
 // Set to true to render scraped images again. YouTube thumbnails are unaffected.
@@ -180,9 +181,11 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
       aria-label={`Link preview: ${displayTitle}`}
     >
       <div className='absolute top-1 right-1 z-10 flex items-center gap-1'>
-        <button
+        <Button
+          variant='secondary'
+          size='iconSm'
           type='button'
-          className='link-preview__copy-button p-0.5 rounded-full bg-muted hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+          className='rounded-full size-5'
           onClick={handleCopy}
           aria-label='Copy link'
           title='Copy link'
@@ -190,20 +193,22 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
           data-track-name='COPY_LINK_PREVIEW'
           data-track-metadata={JSON.stringify({ url })}
         >
-          <Copy size={12} className='text-muted-foreground' />
-        </button>
+          <Copy size={12} className='text-muted-foreground size-3' />
+        </Button>
         {onClose && (
-          <button
+          <Button
+            variant='secondary'
+            size='iconSm'
             type='button'
-            className='link-preview__close-button p-0.5 rounded-full bg-muted hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+            className='rounded-full size-5'
             onClick={handleClose}
             aria-label='Close link preview'
             data-track-category='MESSAGE'
             data-track-name='CLOSE_LINK_PREVIEW'
             data-track-metadata={JSON.stringify({ url })}
           >
-            <X size={12} className='text-muted-foreground' />
-          </button>
+            <X size={12} className='text-muted-foreground size-3' />
+          </Button>
         )}
       </div>
 

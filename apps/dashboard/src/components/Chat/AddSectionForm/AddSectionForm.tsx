@@ -64,16 +64,18 @@ export const AddSectionForm = ({
     <form onSubmit={handleSubmit} className='space-y-4' data-testid='add-section-form'>
       <div className='flex items-start justify-between gap-2'>
         <div className='text-xl font-medium text-foreground'>{title}</div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onCancel}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_RENAME_SECTION'
-          className='-mr-1 -mt-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='-mr-1 -mt-1 shrink-0 size-6'
         >
           <X className='size-5' />
-        </button>
+        </Button>
       </div>
       <div className='space-y-1.5'>
         <label htmlFor='section-name' className='block text-sm font-medium text-foreground'>
@@ -138,10 +140,7 @@ export const AddSectionForm = ({
               loading={loading}
               trackId='save_section'
               disabled={!!nameError}
-              className={cn(
-                'bg-action-primary text-action-primary-foreground ',
-                !!nameError && 'pointer-events-none',
-              )}
+              className={cn(!!nameError && 'pointer-events-none')}
             >
               {submitLabel}
             </Button>

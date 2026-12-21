@@ -14,6 +14,7 @@ import { sendConversationWithAttachments } from '../../AddDmForm/useExistingDmCh
 import Avatar from '../../../ui/Avatar/Avatar';
 import { OverlayZIndexContext } from '../../../../contexts/OverlayZIndexContext';
 import { getUserDisplayName, userToMentionResult } from '../../../../utils/userDisplayName';
+import { Button } from '@/components/ui/Button';
 
 /**
  * A slash-command target: a 1:1 user or an existing channel. Shared with ChannelCommandMenu.
@@ -137,16 +138,18 @@ export const QuickDmComposer: React.FC<QuickDmComposerProps> = ({ target, onSent
             {targetName}
           </span>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onBack}
-          className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-hidden focus-visible:ring-0'
+          className='size-6'
           aria-label='Change target'
           data-track-category='CHANNEL_SEARCH'
           data-track-name='QUICK_DM_CHANGE_RECIPIENT'
         >
           <X className='size-4' />
-        </button>
+        </Button>
       </div>
 
       {/* Real composer. This lives inside the Cmd+K dialog (z-[9999]), and the mention/

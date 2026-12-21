@@ -18,6 +18,7 @@ import { Virtuoso } from 'react-virtuoso';
 import { usePaginatedCalls } from '../../../hooks/usePaginatedCalls';
 import { type Call } from '../../../routes/CallHistoryScreen/callHistoryItem.utils';
 import { PhoneDefault } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 
 // TODO: TranscriptEntry interface for future transcript display
 // interface TranscriptEntry {
@@ -225,7 +226,8 @@ export const CallTranscriptSelector: React.FC<CallTranscriptSelectorProps> = ({
               </div>
               <div className='flex items-center gap-2 shrink-0'>
                 {/* Message Button */}
-                <button
+                <Button
+                  variant='outline'
                   onClick={() => {
                     const content = getCallContent();
                     if (content) {
@@ -233,16 +235,16 @@ export const CallTranscriptSelector: React.FC<CallTranscriptSelectorProps> = ({
                       onClose();
                     }
                   }}
-                  className='flex items-center gap-2 border border-border bg-card hover:bg-accent text-foreground px-4 py-2 rounded-lg text-sm font-medium transition-all active:scale-95'
+                  className='flex items-center gap-2'
                   data-track-category='CALLS'
                   data-track-name='SEND_CALL_AS_MESSAGE'
                   data-track-metadata={JSON.stringify({ callId: selectedCall?.id })}
                 >
-                  <MessageSquare size={14} />
+                  <MessageSquare className='size-3.5' size={14} />
                   <span>Message</span>
-                </button>
+                </Button>
                 {/* Attachment Button */}
-                <button
+                <Button
                   onClick={() => {
                     if (!onAttach || !selectedCall) return;
                     const content = getCallContent();
@@ -254,14 +256,13 @@ export const CallTranscriptSelector: React.FC<CallTranscriptSelectorProps> = ({
                     onClose();
                   }}
                   disabled={!onAttach}
-                  className={`flex items-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground px-4 py-2 rounded-lg text-sm font-semibold transition-all active:scale-95 ${!onAttach ? 'opacity-50 cursor-not-allowed' : ''}`}
                   data-track-category='CALLS'
                   data-track-name='ATTACH_CALL_SUMMARY'
                   data-track-metadata={JSON.stringify({ callId: selectedCall?.id })}
                 >
-                  <Paperclip size={14} />
+                  <Paperclip className='size-3.5' size={14} />
                   <span>Attachment</span>
-                </button>
+                </Button>
               </div>
             </div>
 

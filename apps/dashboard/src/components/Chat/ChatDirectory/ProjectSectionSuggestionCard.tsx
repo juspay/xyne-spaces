@@ -21,17 +21,19 @@ export const ProjectSectionSuggestionCard = ({
           <FolderAi size={14} className='shrink-0 text-sidebar-primary' />
           <span>Organize your sidebar</span>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onDismiss}
           aria-label='Dismiss — you can still find this under New section'
           title='Dismiss — you can still find this under New section'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='DISMISS_SECTION_SUGGESTION'
-          className='-mr-1 -mt-1 shrink-0 rounded p-0.5 transition-colors hover:bg-sidebar-item-hover hover:text-sidebar-foreground'
+          className='-mr-1 -mt-1 shrink-0 size-5'
         >
-          <MultipleCrossCancelDefault size={14} />
-        </button>
+          <MultipleCrossCancelDefault className='size-3.5' size={14} />
+        </Button>
       </div>
 
       <p className='mt-1.5 text-xs leading-relaxed'>Keep everything easier to find.</p>

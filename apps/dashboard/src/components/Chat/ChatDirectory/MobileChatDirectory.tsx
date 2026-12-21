@@ -39,6 +39,7 @@ import { ChannelSortOrder } from '@xyne/shared';
 import { Accordion } from 'radix-ui';
 import MobileChannelItem from './MobileChannelItem';
 import Tooltip from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 const MobileChatDirectory = ({
   channelData,
@@ -189,9 +190,11 @@ const MobileChatDirectory = ({
                   <DropdownMenu>
                     <Tooltip content='Sort channels' side='top' sideOffset={0} delayDuration={500}>
                       <DropdownMenuTrigger asChild>
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='inline'
                           aria-label='Sort channels'
-                          className='text-muted-foreground hover:text-foreground transition-colors focus:outline-hidden'
+                          className='border-0 rounded-none hover:bg-transparent dark:hover:bg-transparent text-muted-foreground hover:text-foreground transition-colors focus:outline-hidden'
                           onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -199,8 +202,8 @@ const MobileChatDirectory = ({
                           data-track-category='MOBILE_CHAT_DIRECTORY'
                           data-track-name='SORT_CHANNELS_MOBILE'
                         >
-                          <ChevronSortVertical size={20} />
-                        </button>
+                          <ChevronSortVertical className='size-5' size={20} />
+                        </Button>
                       </DropdownMenuTrigger>
                     </Tooltip>
                     <DropdownMenuContent
@@ -256,9 +259,11 @@ const MobileChatDirectory = ({
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <Tooltip content='Add channel' side='top' sideOffset={0} delayDuration={500}>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       aria-label='Add channel'
-                      className='text-muted-foreground hover:text-foreground transition-colors'
+                      className='border-0 rounded-none hover:bg-transparent dark:hover:bg-transparent text-muted-foreground hover:text-foreground transition-colors'
                       onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -267,8 +272,8 @@ const MobileChatDirectory = ({
                       data-track-category='MOBILE_CHAT_DIRECTORY'
                       data-track-name='ADD_CHANNEL_MOBILE'
                     >
-                      <PlusDefault size={20} />
-                    </button>
+                      <PlusDefault className='size-5' size={20} />
+                    </Button>
                   </Tooltip>
                 </div>
               </div>
@@ -299,9 +304,11 @@ const MobileChatDirectory = ({
                   </span>
                 </button>
                 <Tooltip content='Add direct message' side='top' sideOffset={0} delayDuration={500}>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     aria-label='Add direct message'
-                    className='text-muted-foreground hover:text-foreground transition-colors'
+                    className='border-0 rounded-none hover:bg-transparent dark:hover:bg-transparent text-muted-foreground hover:text-foreground transition-colors'
                     onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -311,8 +318,8 @@ const MobileChatDirectory = ({
                     data-track-name='ADD_DM_MOBILE'
                     data-track-metadata={JSON.stringify({ source: 'mobile_directory' })}
                   >
-                    <PlusDefault size={20} />
-                  </button>
+                    <PlusDefault className='size-5' size={20} />
+                  </Button>
                 </Tooltip>
               </div>
             </Accordion.Trigger>

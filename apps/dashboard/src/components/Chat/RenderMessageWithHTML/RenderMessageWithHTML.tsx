@@ -71,6 +71,7 @@ import { withWorkspacePrefix } from '../../../hooks/useShareableOrigin';
 import { formatChannelLabel } from '../ChatDirectory/ChatDirectory.utils';
 import { useReportExpandedToMessage } from '../ExpandableMessage/ExpandableMessageContext';
 import { discussionTitleOfBody } from '../ChatInput/ChatInput.utils';
+import { Button } from '@/components/ui/Button';
 
 const ToolOutputRenderer = lazy(() => import('../../Charts/ToolOutputRenderer'));
 
@@ -273,10 +274,12 @@ export const InternalXyneLink = ({
           {linkContent}
         </a>
       )}
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={handleCopy}
-        className='inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-muted group-hover/internal-link:opacity-100 focus-visible:opacity-100'
+        className='inline-flex shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/internal-link:opacity-100 focus-visible:opacity-100 size-5'
         aria-label='Copy original link'
         title='Copy original link'
         data-track-category='MESSAGE'
@@ -284,11 +287,11 @@ export const InternalXyneLink = ({
         data-track-metadata={JSON.stringify({ href: resolvedHref, kind: parsedLink.kind })}
       >
         {copied ? (
-          <Check className='h-3 w-3 text-green-600' />
+          <Check className='text-green-600 size-3' />
         ) : (
-          <Copy className='h-3 w-3 text-muted-foreground' />
+          <Copy className='text-muted-foreground size-3' />
         )}
-      </button>
+      </Button>
     </span>
   );
 };
@@ -485,16 +488,18 @@ export function ChannelMentionRenderer({
       metaContent = (
         <div className='space-y-3'>
           {metaParts.length > 0 && <div className='space-y-1'>{metaParts}</div>}
-          <button
+          <Button
+            variant='outline'
+            size='inline'
             type='button'
             onClick={handleChannelClick}
-            className='text-xs cursor-pointer bg-none border border-border px-2 py-1 rounded-md text-muted-foreground hover:bg-accent w-full'
+            className='px-2 py-1 text-xs w-full'
             data-track-category='MESSAGE'
             data-track-name='VIEW_CHANNEL_MENTION'
             data-track-metadata={JSON.stringify({ channelId })}
           >
             View Channel
-          </button>
+          </Button>
         </div>
       );
     }
@@ -592,16 +597,17 @@ function CollapsibleConversationHistory({
 
   return (
     <div className='conversation-history-container' key={`${keyPrefix}-conversation-history`}>
-      <button
+      <Button
+        variant='link'
         type='button'
         onClick={toggleExpanded}
-        className='see-more-btn text-primary hover:text-primary/80 font-medium text-sm underline cursor-pointer bg-none border-none p-0 mb-2'
+        className='mb-2'
         data-track-category='MESSAGE'
         data-track-name='TOGGLE_CONVERSATION_HISTORY'
         data-track-metadata={JSON.stringify({ isExpanded })}
       >
         {isExpanded ? 'See less' : 'See more'}
-      </button>
+      </Button>
       <div
         className={`conversation-history-content transition-all duration-200 ${
           isExpanded ? 'block' : 'hidden'
@@ -685,25 +691,29 @@ function MessageCodeBlock({
                   }
             }
           >
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => setIsExpanded(prev => !prev)}
-              className='expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
+              className='border-0 dark:hover:bg-muted hover:text-foreground expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
               data-track-category='MESSAGE'
               data-track-name='TOGGLE_CODE_BLOCK'
               data-track-metadata={JSON.stringify({ isExpanded, lineCount: lines })}
             >
               <MaximizeTwoArrow size={16} className={isExpanded ? 'rotate-180' : undefined} />
               <span>{isExpanded ? 'Show less' : `Show more (${lines} lines)`}</span>
-            </button>
+            </Button>
           </div>
         )}
       </div>
 
-      <button
+      <Button
+        size='inline'
+        variant='outline'
         type='button'
         onClick={handleCopy}
-        className='absolute right-2 top-2 z-10 flex items-center rounded-md border border-border bg-background p-0.5 text-muted-foreground opacity-100 shadow-xs transition-opacity hover:text-foreground md:opacity-0 group-hover/code-block:opacity-100 focus-visible:opacity-100'
+        className='p-0.5 absolute right-2 top-2 z-10 flex items-center opacity-100 transition-opacity md:opacity-0 group-hover/code-block:opacity-100 focus-visible:opacity-100'
         aria-label='Copy code snippet'
         title='Copy code snippet'
         data-track-category='MESSAGE'
@@ -716,7 +726,7 @@ function MessageCodeBlock({
             <CopyDefault size={16} />
           )}
         </span>
-      </button>
+      </Button>
       <span aria-live='polite' className='sr-only'>
         {copied ? 'Code snippet copied to clipboard' : ''}
       </span>

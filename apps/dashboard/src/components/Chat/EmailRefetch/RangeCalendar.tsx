@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 const MONTH_NAMES = [
   'January',
@@ -98,37 +99,43 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
       <div className='w-[300px] h-[372px] p-3'>
         {/* Header */}
         <div className='flex items-center justify-between mb-3'>
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             type='button'
             onClick={() => setView('months')}
-            className='flex items-center gap-1 text-sm font-medium text-foreground hover:bg-muted px-2 py-1 rounded-md transition-colors'
+            className='flex items-center gap-1'
             data-track-category='Support'
             data-track-name='RefetchCalendarOpenMonths'
           >
             {MONTH_NAMES[month]}, {year}
             <ChevronDown className='size-3.5 text-muted-foreground' />
-          </button>
+          </Button>
           <div className='flex items-center gap-1'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Previous month'
               onClick={() => setDisplayDate(new Date(year, month - 1, 1))}
-              className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarPrev'
             >
               <ChevronLeft className='size-4' />
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Next month'
               onClick={() => setDisplayDate(new Date(year, month + 1, 1))}
-              className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarNext'
             >
               <ChevronRight className='size-4' />
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -217,37 +224,43 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
   const renderMonthsView = (): React.ReactElement => (
     <div className='w-[300px] p-3'>
       <div className='flex items-center justify-between mb-3'>
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={() => setView('years')}
-          className='flex items-center gap-1 text-sm font-medium text-foreground hover:bg-muted px-2 py-1 rounded-md transition-colors'
+          className='flex items-center gap-1'
           data-track-category='Support'
           data-track-name='RefetchCalendarOpenYears'
         >
           {year}
           <ChevronDown className='size-3.5 text-muted-foreground' />
-        </button>
+        </Button>
         <div className='flex items-center gap-1'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Previous year'
             onClick={() => setDisplayDate(new Date(year - 1, month, 1))}
-            className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+            className='size-6'
             data-track-category='Support'
             data-track-name='RefetchCalendarPrevYear'
           >
             <ChevronLeft className='size-4' />
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             aria-label='Next year'
             onClick={() => setDisplayDate(new Date(year + 1, month, 1))}
-            className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+            className='size-6'
             data-track-category='Support'
             data-track-name='RefetchCalendarNextYear'
           >
             <ChevronRight className='size-4' />
-          </button>
+          </Button>
         </div>
       </div>
       <div className='grid grid-cols-3 gap-1'>
@@ -288,30 +301,34 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
             {years[0]}–{years[years.length - 1]}
           </span>
           <div className='flex items-center gap-1'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Previous 12 years'
               onClick={() =>
                 setDisplayDate(new Date(baseStart - 12 + (year - baseStart), month, 1))
               }
-              className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarPrevDecade'
             >
               <ChevronLeft className='size-4' />
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Next 12 years'
               onClick={() =>
                 setDisplayDate(new Date(baseStart + 12 + (year - baseStart), month, 1))
               }
-              className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+              className='size-6'
               data-track-category='Support'
               data-track-name='RefetchCalendarNextDecade'
             >
               <ChevronRight className='size-4' />
-            </button>
+            </Button>
           </div>
         </div>
         <div className='grid grid-cols-3 gap-1'>

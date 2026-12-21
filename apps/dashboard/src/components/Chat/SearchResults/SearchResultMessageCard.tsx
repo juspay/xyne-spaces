@@ -23,6 +23,7 @@ import type {
   ConversationWithTicket,
   MessageWithOptionalNudgeCounts,
 } from '../../ui/MessageBubble/MessageBubble.types';
+import { Button } from '@/components/ui/Button';
 
 const WORD_LIMIT = 30;
 
@@ -322,13 +323,15 @@ export const SearchResultMessageCard = memo(function SearchResultMessageCard({
       })}
     >
       <div className='relative py-1'>
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           data-prevent-thread
           onClick={e => {
             e.stopPropagation();
             navigateToMessage();
           }}
-          className='absolute top-1 right-2 z-20 opacity-0 group-hover:opacity-100 p-1.5 rounded-md bg-card border border-border shadow-xs text-muted-foreground hover:bg-muted transition-opacity'
+          className='absolute top-1 right-2 z-20 opacity-0 group-hover:opacity-100 transition-opacity size-7'
           title='Open in home'
           aria-label='Open in home'
           data-track-category='SEARCH_RESULTS'
@@ -340,8 +343,8 @@ export const SearchResultMessageCard = memo(function SearchResultMessageCard({
             source: 'search_result',
           })}
         >
-          <Home size={14} />
-        </button>
+          <Home className='size-3.5' size={14} />
+        </Button>
         {!targetMessage ? (
           <div className='px-4 py-3 text-sm text-muted-foreground'>Message no longer available</div>
         ) : (
@@ -359,19 +362,21 @@ export const SearchResultMessageCard = memo(function SearchResultMessageCard({
                 {...(canExpand &&
                   isExpanded && {
                     afterTextContent: (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='inline'
                         data-prevent-thread
                         onClick={e => {
                           e.stopPropagation();
                           setIsExpanded(false);
                         }}
-                        className='block text-muted-foreground hover:underline mt-1'
+                        className='block mt-1'
                         style={{ fontSize: '0.75rem' }}
                         data-track-category='SEARCH_RESULTS'
                         data-track-name='COLLAPSE_MESSAGE'
                       >
                         Show less
-                      </button>
+                      </Button>
                     ),
                   })}
               />

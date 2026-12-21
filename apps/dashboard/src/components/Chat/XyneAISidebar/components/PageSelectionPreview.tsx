@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { ChevronDown, ChevronRight, TextQuote } from 'lucide-react';
 import { openLink } from '../../../../utils/openLink';
+import { Button } from '@/components/ui/Button';
 
 export interface PageSelectionPreviewProps {
   selection: { text: string; url: string; title: string; provider?: string };
@@ -33,16 +34,18 @@ export function PageSelectionPreview({ selection }: PageSelectionPreviewProps): 
             · {words} words, {characters} characters
           </span>
         </button>
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={event => openLink(selection.url, event)}
           data-track-category='AskAI'
           data-track-name='page-selection-open'
-          className='shrink-0 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+          className='px-1.5 py-0.5 shrink-0'
           title={selection.url}
         >
           Open
-        </button>
+        </Button>
       </div>
       {open ? (
         <pre className='max-h-64 overflow-auto whitespace-pre-wrap wrap-break-word border-t border-border px-2.5 py-2 font-sans text-xs text-foreground'>

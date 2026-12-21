@@ -220,16 +220,18 @@ export const CreateSectionDialog = ({
     <form onSubmit={handleSubmit} className='space-y-4 p-4' data-testid='create-section-dialog'>
       <div className='flex items-start justify-between gap-2'>
         <div className='text-xl font-medium text-foreground'>Create a section</div>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_CREATE_SECTION'
-          className='-mr-1 -mt-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='-mr-1 -mt-1 shrink-0 size-6'
         >
           <X className='size-5' />
-        </button>
+        </Button>
       </div>
 
       {onUseSuggestions && (

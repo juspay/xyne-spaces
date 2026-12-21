@@ -30,16 +30,18 @@ const ContextItemRow = ({
   <div className='flex items-center gap-1.5 px-3 py-1.5 group hover:bg-accent rounded-sm'>
     {entityIcon(item.type)}
     <span className='flex-1 min-w-0 text-xs text-foreground truncate'>{item.title}</span>
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       onClick={() => onRemove(item.id)}
-      className='shrink-0 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-foreground rounded'
+      className='shrink-0 opacity-0 group-hover:opacity-100 transition-opacity'
       aria-label={`Remove ${item.title}`}
       data-track-category='THREAD_CONTEXT'
       data-track-name='REMOVE_CONTEXT_ITEM'
       data-track-metdata={JSON.stringify({ itemId: item.id, itemType: item.type })}
     >
-      <X size={12} />
-    </button>
+      <X className='size-3' size={12} />
+    </Button>
   </div>
 );
 
@@ -63,15 +65,17 @@ const ThreadContextPanel = ({
           </span>
         </div>
         {items.length > 0 && (
-          <button
+          <Button
+            className='text-[10px]'
+            variant='ghost'
+            size='inline'
             onClick={handleClearAll}
-            className='text-[10px] text-muted-foreground hover:text-foreground transition-colors'
             data-track-category='THREAD_CONTEXT'
             data-track-name='CLEAR_ALL_CONTEXT_ITEMS'
             data-track-metdata={JSON.stringify({ itemCount: items.length })}
           >
             Clear all
-          </button>
+          </Button>
         )}
       </div>
 

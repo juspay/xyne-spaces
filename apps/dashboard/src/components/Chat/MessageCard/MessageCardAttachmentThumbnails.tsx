@@ -9,6 +9,7 @@ import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { isHeicAttachment } from '../../../services/heicAttachmentService';
 import { getFileExtension } from '../../Chat/MessageAttachment/utils';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 export type PanelAttachmentRow = {
   id: string;
@@ -247,11 +248,13 @@ export function MessageCardAttachmentThumbnails({
       {attachments.map(att => {
         if (isImageMime(att.mimetype) || isHeicAttachment(att.mimetype, att.originalFilename)) {
           return (
-            <button
+            <Button
+              variant='secondary'
+              size='iconSm'
               key={att.id}
               type='button'
               onClick={openViewer(att.id)}
-              className='h-8 w-8 overflow-hidden rounded border border-border bg-muted shrink-0 focus-visible:outline-solid focus-visible:ring-2 focus-visible:ring-ring'
+              className='overflow-hidden shrink-0'
               aria-label={`View attachment ${att.originalFilename}`}
               data-track-category={trackCategory}
               data-track-name='MESSAGE_CARD_ATTACHMENT_OPEN_IMAGE'
@@ -269,16 +272,18 @@ export function MessageCardAttachmentThumbnails({
                 thumbnailUrl={att.thumbnailUrl ?? null}
                 className='h-full w-full'
               />
-            </button>
+            </Button>
           );
         }
         if (isVideoMime(att.mimetype)) {
           return (
-            <button
+            <Button
+              variant='secondary'
+              size='sm'
               key={att.id}
               type='button'
               onClick={openViewer(att.id)}
-              className='relative h-8 w-8 overflow-hidden rounded border border-border bg-muted shrink-0 flex items-center justify-center focus-visible:outline-solid focus-visible:ring-2 focus-visible:ring-ring'
+              className='overflow-hidden relative shrink-0 flex items-center justify-center w-8'
               aria-label={`View video ${att.originalFilename}`}
               data-track-category={trackCategory}
               data-track-name='MESSAGE_CARD_ATTACHMENT_OPEN_VIDEO'
@@ -298,19 +303,20 @@ export function MessageCardAttachmentThumbnails({
                   className='absolute inset-0 h-full w-full'
                 />
               ) : (
-                <Video className='h-4 w-4 text-muted-foreground' />
+                <Video className='size-4 h-4 w-4 text-muted-foreground' />
               )}
-              <Play className='relative h-3 w-3 text-white drop-shadow-md' fill='currentColor' />
-            </button>
+              <Play className='relative text-white drop-shadow-md size-3' fill='currentColor' />
+            </Button>
           );
         }
         const { extension, label, badgeClassName, iconSrc } = getFileThumbMeta(att.mimetype);
         return (
-          <button
+          <Button
+            variant='outline'
             key={att.id}
             type='button'
             onClick={openViewer(att.id)}
-            className='h-9 max-w-[150px] flex items-center gap-2 rounded-lg border border-border bg-background pl-1.5 pr-2.5 shrink-0 text-left hover:bg-muted/40 transition-colors focus-visible:outline-solid focus-visible:ring-2 focus-visible:ring-ring'
+            className='justify-start max-w-[150px] flex items-center gap-2 shrink-0 text-left'
             aria-label={`View file ${att.originalFilename}`}
             data-track-category={trackCategory}
             data-track-name='MESSAGE_CARD_ATTACHMENT_OPEN_FILE'
@@ -322,13 +328,13 @@ export function MessageCardAttachmentThumbnails({
             })}
           >
             {iconSrc ? (
-              <span className='h-5 w-5 shrink-0'>
+              <span className='size-5 h-5 w-5 shrink-0'>
                 <img src={iconSrc} alt={label} className='h-full w-full object-contain' />
               </span>
             ) : (
               <span
                 className={cn(
-                  'h-5 w-5 rounded-md flex items-center justify-center shrink-0 text-[9px] font-bold',
+                  'size-5 h-5 w-5 rounded-md flex items-center justify-center shrink-0 text-[9px] font-bold',
                   badgeClassName,
                 )}
               >
@@ -338,7 +344,7 @@ export function MessageCardAttachmentThumbnails({
             <span className='text-xs text-foreground/85 truncate max-w-[120px]'>
               {att.originalFilename}
             </span>
-          </button>
+          </Button>
         );
       })}
     </div>

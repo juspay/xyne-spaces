@@ -21,6 +21,7 @@ import {
   turnOffOverlay,
 } from './surfacesStore';
 import { useSurfaceApp } from './useSurfaceApp';
+import { Button } from '@/components/ui/Button';
 
 const TRACK = 'ARTIFACT_SURFACES';
 
@@ -71,24 +72,25 @@ export const OverlayConfirm = ({ appId }: { appId: string }): ReactElement => {
           Reverting in {left}s
         </p>
       </div>
-      <button
+      <Button
+        variant='outline'
         type='button'
         onClick={revertOverlay}
-        className='rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent'
         data-track-category={TRACK}
         data-track-name='RevertOverlay'
       >
         Revert
-      </button>
-      <button
+      </Button>
+      <Button
+        size='sm'
+        variant='default'
         type='button'
         onClick={keepOverlay}
-        className='rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90'
         data-track-category={TRACK}
         data-track-name='KeepOverlay'
       >
         Keep
-      </button>
+      </Button>
     </div>
   );
 };
@@ -117,18 +119,18 @@ export const OverlayControl = ({
     >
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
-            className={`flex size-8 items-center justify-center rounded-full border border-border bg-popover text-popover-foreground shadow-md hover:bg-accent ${
-              running ? '' : 'opacity-60'
-            }`}
+            className={`rounded-full shadow-md ${running ? '' : 'opacity-60'}`}
             aria-label={`Overlay controls: ${title}${running ? '' : ' (paused)'}`}
             title={`Overlay: ${title}`}
             data-track-category={TRACK}
             data-track-name='OpenOverlayControls'
           >
             <Layers className='size-4' aria-hidden='true' />
-          </button>
+          </Button>
         </DropdownMenuTrigger>
         {/* Above the trigger's own layer, so the menu is never under the overlay. */}
         <DropdownMenuContent side='top' align='start' className={`min-w-52 ${CONTROL_Z}`}>

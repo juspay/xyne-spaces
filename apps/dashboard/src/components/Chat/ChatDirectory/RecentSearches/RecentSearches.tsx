@@ -5,6 +5,7 @@ import { usePlatform } from '../../../../hooks/usePlatform';
 import { TabType } from '../ChannelCommandMenu.types';
 import { QueryFilterChips } from '../QueryFilterChips';
 import { identityKeyFor, recentSearchLabel, type RecentSearchEntry } from './storage';
+import { Button } from '@/components/ui/Button';
 
 /** Props for the empty-state recents list: the entries plus row select / remove / mouse-down handlers. */
 export interface RecentSearchesProps {
@@ -70,17 +71,19 @@ export function RecentSearches(props: RecentSearchesProps): ReactElement | null 
                   {getTabLabel(entry.tab)}
                 </span>
               )}
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 aria-label='Remove recent search'
                 onClick={event => handleRemove(event, identityKey, onRemove)}
                 onMouseDown={event => event.stopPropagation()}
-                className='shrink-0 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground'
+                className='shrink-0 opacity-0 group-hover:opacity-100'
                 data-track-category='SEARCH'
                 data-track-name='RECENT_SEARCH_REMOVE'
               >
-                <X size={14} />
-              </button>
+                <X className='size-3.5' size={14} />
+              </Button>
             </Command.Item>
           );
         })}

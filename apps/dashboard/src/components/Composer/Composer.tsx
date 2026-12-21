@@ -49,6 +49,7 @@ import {
 } from './ComposerControls';
 import { CollectionsSubmenu } from './ComposerCollections';
 import { ComposerGlow } from './ComposerGlow';
+import { Button } from '@/components/ui/Button';
 
 /** Pasted text longer than this becomes an attached file instead of a wall of text. */
 const LARGE_PASTE_THRESHOLD = 11_500;
@@ -828,7 +829,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 {/* Voice mode and send share one slot: an empty box offers to talk,
                   anything typed turns it into send, a running reply into stop. */}
                 <div className='relative size-8 shrink-0'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={onEnterVoiceMode}
                     aria-label='Voice mode'
@@ -836,7 +839,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     tabIndex={showVoiceMode ? 0 : -1}
                     aria-hidden={!showVoiceMode}
                     className={cn(
-                      'absolute inset-0 grid place-items-center rounded-[10px] text-muted-foreground transition-[opacity,transform,background-color,color] duration-150 hover:bg-secondary hover:text-foreground',
+                      'absolute inset-0 transition-[opacity,transform] duration-150',
                       showVoiceMode
                         ? 'scale-100 opacity-100'
                         : 'pointer-events-none scale-75 opacity-0',
@@ -845,8 +848,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     data-track-name='ENTER_VOICE_MODE'
                   >
                     <AudioLines className='size-[18px]' aria-hidden strokeWidth={1.75} />
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant={isStreaming || canSend ? 'default' : 'secondary'}
+                    size='iconSm'
                     type='button'
                     onClick={isStreaming ? onStop : (): void => submit('button')}
                     disabled={!isStreaming && !canSend}
@@ -855,13 +860,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     tabIndex={showVoiceMode ? -1 : 0}
                     aria-hidden={showVoiceMode}
                     className={cn(
-                      'absolute inset-0 grid place-items-center rounded-full transition-[opacity,transform,background-color] duration-150',
+                      'absolute inset-0 rounded-full transition-[opacity,transform] duration-150',
                       showVoiceMode
                         ? 'pointer-events-none scale-75 opacity-0'
                         : 'scale-100 opacity-100',
-                      isStreaming || canSend
-                        ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                        : 'cursor-not-allowed bg-secondary text-muted-foreground',
                     )}
                     data-ph-capture-attribute-track-id={
                       isStreaming ? 'abort_message' : 'ai_composer_send'
@@ -876,7 +878,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     ) : (
                       <ArrowUp className='size-4' aria-hidden strokeWidth={2.25} />
                     )}
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>

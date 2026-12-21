@@ -28,6 +28,7 @@ import {
   focusFirstMenuItem,
   usePlusSubmenu,
 } from './ComposerControls';
+import { Button } from '@/components/ui/Button';
 
 type AgentGrant = NonNullable<AccessibleClawAgent['collections']>[number];
 
@@ -348,7 +349,9 @@ function CollectionBrowser({
       <span className='min-w-0 flex-1 truncate'>{item.name}</span>
       {selected && <Check className='size-4 shrink-0' aria-hidden />}
       {onOpen && (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           tabIndex={-1}
           aria-label={`Open ${item.name}`}
@@ -359,12 +362,12 @@ function CollectionBrowser({
             e.stopPropagation();
             onOpen();
           }}
-          className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground'
+          className='grid shrink-0 place-items-center size-7'
           data-track-category='XyneAI'
           data-track-name='OPEN_KB_FOLDER'
         >
           <ChevronRight className='size-4' aria-hidden />
-        </button>
+        </Button>
       )}
     </Menu.Item>
   );
@@ -430,17 +433,19 @@ function CollectionBrowser({
       <div className={cn('flex items-center gap-1.5 px-2.5', inFolder && 'pl-1')}>
         {/* Inside a collection, back sits where the search field starts. */}
         {inFolder && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={back}
             aria-label='Back'
             title='Back'
-            className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+            className='grid shrink-0 place-items-center size-7'
             data-track-category='XyneAI'
             data-track-name='KB_FOLDER_BACK'
           >
             <ArrowLeft className='size-4' aria-hidden strokeWidth={1.75} />
-          </button>
+          </Button>
         )}
         <input
           ref={inputRef}

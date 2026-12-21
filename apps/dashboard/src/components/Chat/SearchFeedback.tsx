@@ -8,6 +8,7 @@ import { cn } from '../../utils/classNames';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { useAuth, useAuthContextValues } from '../../hooks/useAuth';
 import { apiInstance } from '../../services/clients/apiClient';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Search feedback UI: a view inside the Cmd+K palette and a popover on the search results
@@ -185,21 +186,15 @@ const SearchFeedbackForm = ({
   );
 
   const postButton = (
-    <button
+    <Button
       type='button'
       onClick={post}
       disabled={!canPost}
-      className={cn(
-        'inline-flex items-center gap-2 rounded-full px-5 py-2 font-medium transition-colors',
-        canPost
-          ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-          : 'bg-muted text-muted-foreground cursor-not-allowed',
-        postButtonClassName,
-      )}
+      className={cn('rounded-full', postButtonClassName)}
       data-track-category={trackCategory}
       data-track-name='SEARCH_FEEDBACK_POST'
     >
-      {isPosting && <Loader2 size={14} className='animate-spin' />}
+      {isPosting && <Loader2 size={14} className='animate-spin size-3.5' />}
       <span>Post</span>
       <span
         className={cn(
@@ -209,7 +204,7 @@ const SearchFeedbackForm = ({
       >
         ⌘↵
       </span>
-    </button>
+    </Button>
   );
 
   return children({ body, postButton });
@@ -268,32 +263,36 @@ export const CmdkFeedbackView = ({
           data-testid='cmdk-feedback-view'
         >
           <div className='flex items-center gap-3 px-6 py-4 border-b border-border shrink-0'>
-            <button
+            <Button
+              variant='secondary'
+              size='iconSm'
               type='button'
               onClick={onBack}
               aria-label='Back to results'
-              className='p-1.5 rounded-lg text-foreground bg-muted hover:bg-accent transition-colors focus-visible:outline-hidden focus-visible:ring-0'
+              className='size-7'
               data-track-category='COMMAND_MENU'
               data-track-name='SEARCH_FEEDBACK_BACK'
             >
               <ArrowLeft size={16} />
-            </button>
+            </Button>
             <h2 className='text-base font-semibold text-foreground'>Feedback on search</h2>
           </div>
 
           <div className='flex-1 min-h-0 flex flex-col px-6 py-5'>{body}</div>
 
           <div className='flex items-center justify-between px-6 py-4 border-t border-border shrink-0 text-sm'>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={onBack}
-              className='flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-hidden focus-visible:ring-0'
+              className='flex items-center gap-2'
               data-track-category='COMMAND_MENU'
               data-track-name='SEARCH_FEEDBACK_CANCEL'
             >
               <span>Back</span>
               <span className='px-1.5 py-0.5 bg-muted rounded text-xs leading-none'>esc</span>
-            </button>
+            </Button>
             {postButton}
           </div>
         </div>

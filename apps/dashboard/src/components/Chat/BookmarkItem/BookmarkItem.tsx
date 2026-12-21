@@ -276,10 +276,12 @@ export const BookmarkItem = ({
       {isActionToolbarVisible && (
         <div className='absolute top-2 right-2 z-10 flex items-center gap-1 bg-card border border-border rounded-md shadow-xs p-1'>
           <Tooltip content='Mark as done'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={handleRemoveBookmark}
-              className='p-1.5 rounded hover:bg-accent transition-colors duration-150'
+              className='duration-150 size-7'
               aria-label='Mark as done'
               data-testid='bookmark-mark-as-done-btn'
               data-ph-capture-attribute-track-id='mark_bookmark_done'
@@ -288,23 +290,25 @@ export const BookmarkItem = ({
               data-track-metadata={JSON.stringify({ entityId })}
             >
               <Check size={16} className='text-muted-foreground' strokeWidth={1.33} />
-            </button>
+            </Button>
           </Tooltip>
           <Tooltip content={reminderActionLabel}>
             <div>
               <DropdownMenu open={isReminderDropdownOpen} onOpenChange={setIsReminderDropdownOpen}>
                 <DropdownMenuTrigger asChild>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={handleReminderClick}
-                    className='p-1.5 rounded hover:bg-accent transition-colors duration-150'
+                    className='duration-150 size-7'
                     aria-label={reminderActionLabel}
                     data-track-category='CHAT_BOOKMARK'
                     data-track-name='Open_Reminder_Menu'
                     data-track-metadata={JSON.stringify({ entityId })}
                   >
                     <Clock size={16} className='text-foreground' strokeWidth={1.33} />
-                  </button>
+                  </Button>
                 </DropdownMenuTrigger>
 
                 <DropdownMenuContent align='end' side='bottom' className='w-[200px]'>

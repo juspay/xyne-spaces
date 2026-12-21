@@ -71,6 +71,7 @@ import {
 } from '@xyne/icons';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Button } from '@/components/ui/Button';
 
 type ActivityTab =
   | 'all'
@@ -1091,12 +1092,14 @@ const ActivityListView = (): ReactElement => {
 
             {/* 3-dot menu with Actionable Toggle and View Toggle (Desktop & Mobile) */}
             <div className='relative' ref={mobileMenuRef}>
-              <button
+              <Button
+                variant='outline'
+                size='inline'
                 onClick={() => {
                   setShowMobileMenu(!showMobileMenu);
                   setShowChannelMenu(false);
                 }}
-                className='relative p-2 flex items-center justify-center rounded-lg border border-transparent transition-colors text-muted-foreground hover:text-foreground hover:bg-accent hover:border-border'
+                className='p-2 relative flex items-center justify-center'
                 aria-label={
                   channelFilter.length > 0 ? 'More options, channel filter on' : 'More options'
                 }
@@ -1115,7 +1118,7 @@ const ActivityListView = (): ReactElement => {
                       : 'scale-[0.25] opacity-0 blur-xs',
                   )}
                 />
-              </button>
+              </Button>
 
               {showMobileMenu && showChannelMenu && (
                 <div className='absolute right-0 top-full mt-1 w-[280px] overflow-hidden bg-popover border border-border rounded-lg shadow-lg z-50'>
@@ -1184,9 +1187,10 @@ const ActivityListView = (): ReactElement => {
 
                   <div className='border-t border-border my-1'></div>
 
-                  <button
+                  <Button
+                    variant='ghost'
                     onClick={() => setShowChannelMenu(true)}
-                    className='w-full px-4 py-2 flex items-center gap-2 text-sm text-muted-foreground hover:bg-accent transition-colors'
+                    className='justify-start w-full flex items-center gap-2'
                     data-track-category='ACTIVITY'
                     data-track-name='OPEN_CHANNEL_FILTER'
                     data-track-metadata={JSON.stringify({ selected_count: channelFilter.length })}
@@ -1201,8 +1205,8 @@ const ActivityListView = (): ReactElement => {
                     ) : (
                       <span className='text-xs'>All</span>
                     )}
-                    <ChevronRight size={14} className='-mr-1' />
-                  </button>
+                    <ChevronRight size={14} className='-mr-1 size-3.5' />
+                  </Button>
 
                   {/* Divider */}
                   <div className='border-t border-border my-1'></div>

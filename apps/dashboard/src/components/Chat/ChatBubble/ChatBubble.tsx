@@ -1766,16 +1766,18 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             {/* Header with title and close button */}
             <div className='flex items-center justify-between px-6 pt-6 pb-4 border-b border-border'>
               <h2 className='text-lg font-semibold text-foreground'>Delete message</h2>
-              <button
-                className='rounded-sm text-foreground opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-ring/40 focus:ring-offset-2 disabled:pointer-events-none'
+              <Button
+                variant='ghost'
+                size='inline'
+                className='hover:opacity-100 opacity-70 transition-opacity'
                 onClick={() => setShowDeleteConfirm(false)}
                 data-track-category='CHAT_BUBBLE'
                 data-track-name='CLOSE_DELETE_CONFIRM_DIALOG'
                 data-track-metadata={JSON.stringify({ messageId: message?.messageId })}
               >
-                <X className='h-4 w-4' />
+                <X className='size-4 h-4 w-4' />
                 <span className='sr-only'>Close</span>
-              </button>
+              </Button>
             </div>
 
             <div className='px-6 py-4 space-y-4'>

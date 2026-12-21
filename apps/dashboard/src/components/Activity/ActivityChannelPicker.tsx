@@ -8,6 +8,7 @@ import { stateMachineActor } from '../../machines/stateMachine';
 import { isAllVisibleActivity } from '../../utils/activityVisibility';
 import { isDMChannel } from '../Chat/ChatDirectory/ChatDirectory.utils';
 import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface ActivityChannelPickerProps {
   selectedChannelIds: string[];
@@ -75,10 +76,12 @@ export const ActivityChannelPicker = ({
       data-testid='activity-channel-picker'
     >
       <div className='flex items-center justify-between gap-2'>
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={onBack}
-          className='flex h-8 items-center gap-1 rounded-sm pl-1 pr-2 text-sm font-medium text-foreground transition-colors hover:bg-foreground/6 focus-visible:bg-foreground/6 focus-visible:outline-hidden'
+          className='flex items-center gap-1'
           aria-label='Back to activity options'
           data-track-category='ACTIVITY'
           data-track-name='CHANNEL_FILTER_BACK'
@@ -86,14 +89,17 @@ export const ActivityChannelPicker = ({
         >
           <ChevronLeft size={16} className='text-muted-foreground' />
           Channels
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={() => onChange([])}
           tabIndex={selectedChannelIds.length > 0 ? 0 : -1}
           aria-hidden={selectedChannelIds.length === 0}
           className={cn(
-            'h-8 rounded-sm px-2 text-xs font-medium text-muted-foreground transition-[color,background-color,opacity] duration-150 hover:bg-foreground/6 hover:text-foreground focus-visible:bg-foreground/6 focus-visible:outline-hidden',
+            'text-xs',
+            'transition-opacity duration-150',
             selectedChannelIds.length === 0 && 'pointer-events-none opacity-0',
           )}
           data-track-category='ACTIVITY'
@@ -101,7 +107,7 @@ export const ActivityChannelPicker = ({
           data-testid='activity-channel-picker-clear'
         >
           Clear
-        </button>
+        </Button>
       </div>
 
       <div className='mt-1 flex h-8 items-center gap-2 rounded-sm bg-foreground/6 px-2.5'>

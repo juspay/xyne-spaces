@@ -1,6 +1,7 @@
 import { ReactElement, ReactNode, useEffect, useRef } from 'react';
 import { Command } from 'cmdk';
 import { Maximize2, X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 interface ReturnBannerProps {
   /** The filter chips of the restored query, rendered the way the expand row renders them. */
@@ -62,7 +63,9 @@ export function ReturnBanner({
           {chips}
           {queryText && <span className='font-semibold'>{queryText}</span>}
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Dismiss'
           // The row is a cmdk item: keep the press from also selecting (expanding) it.
@@ -71,12 +74,12 @@ export function ReturnBanner({
             e.stopPropagation();
             onDismiss();
           }}
-          className='shrink-0 p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted'
+          className='shrink-0 size-6'
           data-track-category='SEARCH'
           data-track-name='RETURN_BANNER_DISMISS'
         >
-          <X size={14} />
-        </button>
+          <X className='size-3.5' size={14} />
+        </Button>
       </Command.Item>
     </div>
   );

@@ -396,15 +396,17 @@ const AboutChannel = ({
                 <p className='text-sm text-foreground'>{dmUser.email}</p>
               </div>
             )}
-            <button
+            <Button
+              variant='link'
+              size='inline'
               onClick={handleViewProfile}
-              className={`px-[12px] pb-[10px] ${dmUser?.email ? '' : 'pt-[10px] '}text-xs font-sans font-semibold text-muted-foreground underline text-left hover:text-foreground transition-colors`}
+              className={`px-[12px] pb-[10px] ${dmUser?.email ? '' : 'pt-[10px]'}`}
               data-track-category='ABOUT_CHANNEL_FORM'
               data-track-name='View_Full_Profile'
               data-track-metadata={JSON.stringify({ channelId: channel?.id, userId: dmUserId })}
             >
               View full profile
-            </button>
+            </Button>
           </div>
         )}
 

@@ -20,6 +20,7 @@ import { useUser } from '../../../hooks/useUsers';
 import { isUserDeactivated, getUserDisplayName } from '../../../utils/userDisplayName';
 import { StatusIndicator } from '../../ui/StatusIndicator';
 import { TicketPriority } from '@xyne/shared';
+import { Button } from '@/components/ui/Button';
 
 interface SearchResultItemProps {
   result: DisplaySearchResult;
@@ -275,12 +276,14 @@ const AttachmentSearchResultItem = ({
             onPreview &&
             result.searchContext?.internalUrl &&
             result.searchContext?.subApp?.toUpperCase() !== 'TRANSCRIPT' && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={e => {
                   e.stopPropagation();
                   onPreview(result);
                 }}
-                className='p-1 text-muted-foreground hover:text-accent-foreground hover:bg-accent rounded transition-colors focus-visible:outline-hidden focus-visible:ring-0'
+                className='size-6'
                 title='Preview file'
                 aria-label='Preview file'
                 data-track-category='GLOBAL_SEARCH'
@@ -290,8 +293,8 @@ const AttachmentSearchResultItem = ({
                   resultType: result.type,
                 })}
               >
-                <Eye size={14} />
-              </button>
+                <Eye className='size-3.5' size={14} />
+              </Button>
             )
           )}
         </span>

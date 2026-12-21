@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useRef, useState, type ReactElement } from 'react';
 import { DragableSixDots, Grid02, PlusDefault } from '@xyne/icons';
 import { Popover } from '../../ui/Popover/Popover';
+import { Button } from '@/components/ui/Button';
 import { AppPickerDialog, type AppPublishOptions, type BarBuiltIn } from '../../BarCustomize';
 import {
   appIdOf,
@@ -97,24 +98,22 @@ export const ChannelTabsMenu = ({
           collisionPadding={12}
           className='w-60 rounded-xl p-1.5'
           trigger={
-            <button
+            <Button
               ref={buttonRef}
+              variant='ghost'
+              size='iconSm'
               type='button'
               aria-label='Add a tab'
               data-testid='channel-tab-add'
               data-track-category='CHANNELS'
               data-track-name='OPEN_ADD_TAB_MENU'
-              className={cn(
-                'flex size-7 items-center justify-center rounded-lg text-muted-foreground transition-[color,background-color,transform] duration-150 ease-out hover:bg-muted/60 hover:text-foreground active:scale-[0.96] motion-reduce:transition-none',
-                'group-data-drop-target/add:scale-105 group-data-drop-target/add:bg-muted group-data-drop-target/add:text-foreground',
-                open && 'bg-muted text-foreground',
-              )}
+              className='size-7 group-data-drop-target/add:scale-105 group-data-drop-target/add:bg-muted group-data-drop-target/add:text-foreground'
             >
               <PlusDefault
                 size={14}
-                className='transition-transform duration-200 motion-reduce:transition-none [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] group-data-drop-target/add:rotate-45'
+                className='transition-transform duration-200 motion-reduce:transition-none [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] group-data-drop-target/add:rotate-45 size-3.5'
               />
-            </button>
+            </Button>
           }
         >
           <div ref={drag.panelRef} className='flex flex-col'>

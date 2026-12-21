@@ -26,6 +26,7 @@ import { xyneAIActor, type ThreadInfo } from '../../machines/xyneAIMachine';
 import { XyneAIStar } from '../icons/xyne-ai';
 import { Tooltip } from '../ui/Tooltip';
 import { globalClickTracker } from '../../services/Analytics/globalClickTracker';
+import { Button } from '@/components/ui/Button';
 
 // Random greetings for the recap header
 const RECAP_GREETINGS = [
@@ -527,7 +528,9 @@ const RecapPanel = (): ReactElement => {
                         ),
                       }}
                     />
-                    <button
+                    <Button
+                      variant='secondary'
+                      size='sm'
                       onClick={() =>
                         handleCitationClick(
                           card.channelId,
@@ -536,13 +539,13 @@ const RecapPanel = (): ReactElement => {
                           displayDrilldown,
                         )
                       }
-                      className="ml-1 inline-flex h-[17px] px-1 justify-center items-center rounded-[3px] bg-muted text-muted-foreground font-['Inter'] text-[10px] font-normal leading-[18px] hover:bg-accent transition-colors cursor-pointer align-middle"
+                      className='text-[10px] ml-1 inline-flex justify-center items-center h-5'
                       title={`View source for point ${idx + 1}`}
                       data-track-category='RECAP_PANEL'
                       data-track-name='CLICK_CITATION'
                     >
                       {idx + 1}
-                    </button>
+                    </Button>
                   </span>
                 </li>
               ))}
@@ -557,28 +560,28 @@ const RecapPanel = (): ReactElement => {
             <div className='flex items-center gap-2'>
               {buildAskAIThreadInfo(card, displayPointCitations, displayDrilldown) && (
                 <Tooltip content='Ask AI about the referenced thread'>
-                  <button
+                  <Button
+                    variant='outline'
+                    size='inline'
                     type='button'
                     onClick={() =>
                       handleAskAIAboutRecapReference(card, displayPointCitations, displayDrilldown)
                     }
-                    className='flex items-center gap-1.5 text-xs font-medium transition-colors px-2.5 py-1 rounded-md border border-blue-500/30 text-blue-600 hover:bg-blue-500/10'
+                    className="px-2.5 py-1 text-xs [&_svg:not([class*='size-'])]:size-[13px] flex items-center gap-1.5"
                     data-track-category='RECAP_PANEL'
                     data-track-name='ASK_AI_RECAP_REFERENCE'
                   >
                     <XyneAIStar size={13} />
                     <span>Ask AI</span>
-                  </button>
+                  </Button>
                 </Tooltip>
               )}
               {!isHistoricalView && (
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   onClick={() => void handleToggleRead(card.channelId, isRead)}
-                  className={`flex items-center gap-1.5 text-xs font-medium transition-colors px-2.5 py-1 rounded-md border ${
-                    isRead
-                      ? 'border-blue-500/30 text-blue-600 hover:bg-blue-500/10'
-                      : 'border-green-500/30 text-green-600 hover:bg-green-500/10'
-                  }`}
+                  className='h-7'
                   data-track-category='RECAP_PANEL'
                   data-track-name={isRead ? 'MARK_AS_UNREAD' : 'MARK_AS_READ'}
                   data-ph-capture-attribute-track-id={
@@ -587,16 +590,16 @@ const RecapPanel = (): ReactElement => {
                 >
                   {isRead ? (
                     <>
-                      <MailOpen size={13} />
+                      <MailOpen className='size-[13px]' size={13} />
                       <span>Mark as unread</span>
                     </>
                   ) : (
                     <>
-                      <CheckCircle size={13} />
+                      <CheckCircle className='size-[13px]' size={13} />
                       <span>Mark as read</span>
                     </>
                   )}
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -650,17 +653,19 @@ const RecapPanel = (): ReactElement => {
                   </span>
                 </div>
                 {!isHistoricalView && (
-                  <button
+                  <Button
+                    variant='secondary'
+                    size='inline'
                     onClick={handleMarkAllAsRead}
-                    className='flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-green-600 bg-green-500/10 hover:bg-green-500/20 rounded-md border border-green-500/30 transition-colors'
+                    className='px-2.5 py-1 text-xs flex items-center gap-1.5'
                     title='Mark all as read'
                     data-track-category='RECAP_PANEL'
                     data-track-name='MARK_ALL_AS_READ'
                     data-ph-capture-attribute-track-id='mark_all_recap_read'
                   >
-                    <CheckCheck size={12} />
+                    <CheckCheck className='size-3' size={12} />
                     <span>Mark all as read</span>
-                  </button>
+                  </Button>
                 )}
               </div>
               {unreadCards.map(card => (
@@ -720,15 +725,16 @@ const RecapPanel = (): ReactElement => {
             Get daily AI-powered summaries of conversations across your selected channels,
             highlighting key discussions, decisions, and important information.
           </p>
-          <button
+          <Button
+            className='duration-200'
+            variant='default'
             onClick={handleOpenSettings}
-            className='px-6 py-2.5 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors duration-200 font-medium cursor-pointer'
             data-track-category='RECAP_PANEL'
             data-track-name='OPEN_CHANNEL_SELECTION_FIRST_TIME'
             type='button'
           >
             Choose Channels
-          </button>
+          </Button>
         </div>
       );
     }
@@ -751,16 +757,18 @@ const RecapPanel = (): ReactElement => {
             <div className='flex items-center justify-between'>
               <div className='flex items-center gap-2'>
                 {selectedDate && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     onClick={handleBackToCurrent}
-                    className='p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors'
+                    className='size-7'
                     title='Back to today'
                     aria-label='Back to today'
                     data-track-category='RECAP_PANEL'
                     data-track-name='BACK_TO_TODAY'
                   >
-                    <ChevronLeft size={18} />
-                  </button>
+                    <ChevronLeft className='size-4.5' size={18} />
+                  </Button>
                 )}
                 <h3 className='font-bold text-foreground text-xl'>Recap</h3>
                 <Sparkles size={20} className='text-blue-500' />
@@ -806,16 +814,18 @@ const RecapPanel = (): ReactElement => {
                     )}
                   </div>
 
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     onClick={handleOpenSettings}
-                    className='p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors duration-200'
+                    className='duration-200 size-7'
                     aria-label='Settings'
                     title='Manage channels'
                     data-track-category='RECAP_PANEL'
                     data-track-name='OPEN_SETTINGS'
                   >
-                    <Settings size={18} />
-                  </button>
+                    <Settings className='size-4.5' size={18} />
+                  </Button>
                 </div>
               )}
             </div>

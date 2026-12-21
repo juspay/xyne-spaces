@@ -27,6 +27,7 @@ import { findLastEditableMessage, isEventFromEmptyInput } from '../../../utils/c
 import { ArrowDown, ArrowUp, ChevronUp } from 'lucide-react';
 import { AttachmentRef } from '../../../machines/attachmentViewerMachine';
 import { useThreadReadTracking } from '../../../hooks/useThreadReadTracking';
+import { Button } from '@/components/ui/Button';
 
 type ThreadListProps = {
   channelId: string;
@@ -714,26 +715,30 @@ const ThreadList = ({
           </div>
         </div>
         {showFab && (
-          <button
+          <Button
+            variant='outline'
+            size='inline'
             onClick={handleJumpToLatest}
-            className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
+            className='duration-200 p-3 absolute bottom-6 right-6 rounded-full shadow-lg z-50'
             aria-label='Scroll to bottom'
             data-track-category='THREAD_PANEL'
             data-track-name='THREAD_SCROLL_TO_BOTTOM'
           >
-            <ArrowDown className='w-5 h-5 text-foreground' />
-          </button>
+            <ArrowDown className='text-foreground size-5' />
+          </Button>
         )}
         {showScrollToTopFab && (
-          <button
+          <Button
+            variant='outline'
+            size='iconLg'
             onClick={handleScrollToTop}
-            className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50`}
+            className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 z-50 rounded-full shadow-lg transition-all duration-200 hover:shadow-xl`}
             aria-label='Scroll to top'
             data-track-category='THREAD_PANEL'
             data-track-name='THREAD_SCROLL_TO_TOP'
           >
-            <ArrowUp className='w-5 h-5 text-foreground' />
-          </button>
+            <ArrowUp className='text-foreground size-5' />
+          </Button>
         )}
       </div>
     );
@@ -821,9 +826,11 @@ const ThreadList = ({
                 {/* Show collapse/expand button after first message when in collapsed mode */}
                 {shouldShowCollapseButton && (
                   <div className='flex items-center my-1 px-2 gap-2'>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       onClick={() => setIsExpanded(true)}
-                      className='flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors'
+                      className='text-xs flex items-center gap-1'
                       data-track-category='THREAD_PANEL'
                       data-track-name='EXPAND_THREAD'
                       data-track-metadata={JSON.stringify({ hiddenCount })}
@@ -832,7 +839,7 @@ const ThreadList = ({
                       <span>
                         Show {hiddenCount} older {hiddenCount === 1 ? 'reply' : 'replies'}
                       </span>
-                    </button>
+                    </Button>
                     <div className='flex-1 bg-border h-px'></div>
                   </div>
                 )}
@@ -841,41 +848,47 @@ const ThreadList = ({
           })}
           {isExpanded && isThreadsRoute && (
             <div className='flex items-center my-1.5 px-2 gap-2'>
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 onClick={() => setIsExpanded(false)}
-                className='flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent rounded-md transition-colors group'
+                className='text-xs flex items-center gap-1.5 group'
                 data-track-category='THREAD_PANEL'
                 data-track-name='COLLAPSE_THREAD'
               >
-                <ChevronUp className='w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground' />
+                <ChevronUp className='text-muted-foreground group-hover:text-foreground size-3.5' />
                 <span>Collapse thread</span>
-              </button>
+              </Button>
               <div className='flex-1 bg-border h-px'></div>
             </div>
           )}
         </div>
       </div>
       {showFab && (
-        <button
+        <Button
+          variant='outline'
+          size='inline'
           onClick={handleJumpToLatest}
-          className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
+          className='duration-200 p-3 absolute bottom-6 right-6 rounded-full shadow-lg z-50'
           aria-label='Scroll to bottom'
           data-track-category='THREAD_PANEL'
           data-track-name='THREAD_SCROLL_TO_BOTTOM'
         >
-          <ArrowDown className='w-5 h-5 text-foreground' />
-        </button>
+          <ArrowDown className='text-foreground size-5' />
+        </Button>
       )}
       {showScrollToTopFab && (
-        <button
+        <Button
+          variant='outline'
+          size='iconLg'
           onClick={handleScrollToTop}
-          className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50`}
+          className={`absolute ${showFab ? 'bottom-20' : 'bottom-6'} right-6 z-50 rounded-full shadow-lg transition-all duration-200 hover:shadow-xl`}
           aria-label='Scroll to top'
           data-track-category='THREAD_PANEL'
           data-track-name='THREAD_SCROLL_TO_TOP'
         >
-          <ArrowUp className='w-5 h-5 text-foreground' />
-        </button>
+          <ArrowUp className='text-foreground size-5' />
+        </Button>
       )}
     </div>
   );

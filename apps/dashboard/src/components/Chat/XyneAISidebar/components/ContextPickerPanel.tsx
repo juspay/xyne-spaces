@@ -426,6 +426,7 @@ export function attachedContextToSelections(items: AttachedContextItem[]): Reusa
 }
 import { saveRecents } from '../../../../utils/contextPickerRecents';
 import { toast } from '@/utils/toast';
+import { Button } from '@/components/ui/Button';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -805,16 +806,18 @@ export const ContextPickerPanel = ({
             <span className='text-[11px] font-medium uppercase tracking-wide text-muted-foreground'>
               Local folder
             </span>
-            <button
+            <Button
+              variant='outline'
+              size='sm'
               type='button'
               onClick={chooseFolder}
-              className='flex h-6 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='text-xs flex shrink-0 items-center gap-1 h-6'
               data-track-category='XyneAI'
               data-track-name='CONTEXT_PICKER_CHOOSE_LOCAL_FOLDER'
             >
-              <FolderPlus className='h-3.5 w-3.5 shrink-0' aria-hidden />
+              <FolderPlus className='shrink-0 size-3.5' aria-hidden />
               Choose folder…
-            </button>
+            </Button>
           </div>
           {selectedLocalFolder && (
             <div
@@ -830,34 +833,38 @@ export const ContextPickerPanel = ({
                   {selectedLocalFolder.branch}
                 </span>
               )}
-              <button
+              <Button
+                variant='ghost'
+                size='sm'
                 type='button'
                 onClick={() => setSelectedLocalFolder(null)}
-                className='ml-auto shrink-0 rounded px-1 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground'
+                className='text-[11px] ml-auto shrink-0'
                 aria-label='Remove local folder'
                 data-track-category='XyneAI'
                 data-track-name='CONTEXT_PICKER_REMOVE_LOCAL_FOLDER'
               >
                 Remove
-              </button>
+              </Button>
             </div>
           )}
           {recentFolders.length > 0 && (
             <div className='mt-1.5 flex max-h-20 flex-col gap-0.5 overflow-y-auto'>
               {recentFolders.map(folder => (
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   key={folder.path}
                   type='button'
                   onClick={() => setSelectedLocalFolder({ path: folder.path, name: folder.name })}
                   title={folder.path}
-                  className='flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-accent'
+                  className='justify-start flex items-center gap-1.5 text-left'
                   data-track-category='XyneAI'
                   data-track-name='CONTEXT_PICKER_RECENT_LOCAL_FOLDER'
                 >
-                  <FolderGit2 className='h-3.5 w-3.5 shrink-0 text-muted-foreground' aria-hidden />
+                  <FolderGit2 className='shrink-0 text-muted-foreground size-3.5' aria-hidden />
                   <span className='truncate text-xs text-foreground'>{folder.name}</span>
                   <span className='truncate text-[11px] text-muted-foreground'>{folder.path}</span>
-                </button>
+                </Button>
               ))}
             </div>
           )}
@@ -872,24 +879,28 @@ export const ContextPickerPanel = ({
             : 'Select items to add to context'}
         </span>
         <div className='flex items-center gap-2'>
-          <button
+          <Button
+            className='text-xs'
+            variant='ghost'
+            size='sm'
             onClick={onClose}
-            className='px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent rounded-lg transition-colors'
             data-track-category='XyneAI'
             data-track-name='CONTEXT_PICKER_CANCEL'
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            className='text-xs'
+            variant='default'
+            size='sm'
             onClick={handleConfirm}
             disabled={totalSelected === 0}
-            className='px-3 py-1.5 text-xs font-medium bg-action-primary text-action-primary-foreground rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
             data-track-category='XyneAI'
             data-track-name='CONTEXT_PICKER_CONFIRM'
             data-track-metadata={JSON.stringify({ itemCount: totalSelected })}
           >
             Add to context
-          </button>
+          </Button>
         </div>
       </div>
     </div>

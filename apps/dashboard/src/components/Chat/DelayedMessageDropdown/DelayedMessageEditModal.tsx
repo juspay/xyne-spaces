@@ -10,6 +10,7 @@ import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { sanitizeHtmlContent } from '../ChatInput/ChatInput.utils';
 import type { InputBoxHandle } from '../../../hooks/useDragAndDropAreaRef';
+import { Button } from '@/components/ui/Button';
 
 interface DelayedMessageEditModalProps {
   isOpen: boolean;
@@ -126,28 +127,29 @@ export const DelayedMessageEditModal = ({
 
         {/* Action buttons */}
         <div className='flex justify-end gap-3 pt-2'>
-          <button
+          <Button
+            variant='secondary'
             type='button'
             onClick={handleCancel}
             disabled={isSaving}
-            className='text-sm font-medium px-4 py-2 rounded-md bg-secondary text-secondary-foreground hover:bg-secondary/80 disabled:opacity-50 transition-colors'
             data-track-category='delayed-messages'
             data-track-name='cancel-edit'
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='default'
             type='button'
             onClick={() => void handleSave()}
             data-ph-capture-attribute-track-id='edit_scheduled_message'
             disabled={isSaving || !hasContent}
-            className='text-sm font-medium px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors inline-flex items-center gap-2'
+            className='inline-flex items-center gap-2'
             data-track-category='delayed-messages'
             data-track-name='save-edit'
           >
-            {isSaving && <Loader2 size={14} className='animate-spin' />}
+            {isSaving && <Loader2 size={14} className='animate-spin size-3.5' />}
             Save
-          </button>
+          </Button>
         </div>
       </div>
     </Dialog>

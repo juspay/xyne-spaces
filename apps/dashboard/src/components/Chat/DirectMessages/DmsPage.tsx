@@ -44,6 +44,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/ta
 import { cn } from '../../../utils/classNames';
 import { ShortcutTooltip } from '../../ui/ShortcutTooltip';
 import { DmSearchBox } from './DmSearchBox';
+import { Button } from '@/components/ui/Button';
 
 // Hardcoded item heights derived from CSS (avoids DOM measurement via ref)
 // Desktop: py-2 (16px) + 19px title + 1px + 20px preview + 2px border
@@ -345,16 +346,18 @@ const DmsPage = (): ReactElement => {
               <img src='/svgs/xyne.svg' alt='Xyne Logo' className='h-5 w-auto' />
             </div>
             <div className='flex items-center gap-3'>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={() => startWalkthrough(true)}
-                className='p-1.5 rounded-full text-muted-foreground/60 hover:text-foreground hover:bg-accent transition-colors'
+                className='rounded-full size-7'
                 aria-label='Replay Tour'
                 title='Replay Tour'
                 data-track-category='DM'
                 data-track-name='REPLAY_TOUR_MOBILE'
               >
-                <QuestionMarkCircle size={20} />
-              </button>
+                <QuestionMarkCircle className='size-5' size={20} />
+              </Button>
               <MobileProfileMenu userId={context.userID} />
             </div>
           </div>
@@ -420,9 +423,11 @@ const DmsPage = (): ReactElement => {
         </div>
 
         {/* Floating Create DM Button */}
-        <button
+        <Button
+          variant='default'
+          size='iconLg'
           id='dm-create-btn'
-          className='fixed bottom-[85px] right-4 z-40 flex items-center justify-center size-14 rounded-full bg-action-primary border border-border backdrop-blur-[10px] shadow-lg'
+          className='fixed bottom-[85px] right-4 z-40 flex items-center justify-center rounded-full shadow-lg size-14'
           onClick={handleAddDirectMessage}
           aria-label='Create new message'
           data-testid='create-new-message-btn'
@@ -431,7 +436,7 @@ const DmsPage = (): ReactElement => {
           data-track-metadata={JSON.stringify({ source: 'dms_page_mobile' })}
         >
           <PenBox className='size-5 text-action-primary-foreground' />
-        </button>
+        </Button>
 
         {/* Render the Dialog and AddDmForm component */}
         <Dialog open={showAddDmForm} onOpenChange={setShowAddDmForm}>
@@ -478,24 +483,28 @@ const DmsPage = (): ReactElement => {
                   </h2>
                 </div>
                 <div className='flex items-center gap-1'>
-                  <button
+                  <Button
+                    variant='outline'
+                    size='inline'
                     onClick={() => startWalkthrough(true)}
-                    className='p-2 flex items-center justify-center rounded-lg border border-transparent transition-colors text-muted-foreground hover:text-foreground hover:bg-accent hover:border-border'
+                    className='p-2 flex items-center justify-center'
                     aria-label='Replay Tour'
                     title='Replay Tour'
                     data-track-category='DM'
                     data-track-name='REPLAY_TOUR_DESKTOP'
                   >
                     <QuestionMarkCircle size={16} />
-                  </button>
+                  </Button>
                   <ShortcutTooltip
                     label='New message'
                     shortcut='global.composeMessage'
                     side='bottom'
                   >
-                    <button
+                    <Button
+                      variant='outline'
+                      size='inline'
                       id='dm-create-btn'
-                      className='p-2 flex items-center justify-center rounded-lg border border-transparent transition-colors text-muted-foreground hover:text-foreground hover:bg-accent hover:border-border'
+                      className='p-2 flex items-center justify-center'
                       onClick={handleAddDirectMessage}
                       aria-label='Create new message'
                       data-testid='create-new-message-btn'
@@ -504,7 +513,7 @@ const DmsPage = (): ReactElement => {
                       data-track-metadata={JSON.stringify({ source: 'dms_page_desktop' })}
                     >
                       <PencilEditBox size={16} />
-                    </button>
+                    </Button>
                   </ShortcutTooltip>
                 </div>
               </div>

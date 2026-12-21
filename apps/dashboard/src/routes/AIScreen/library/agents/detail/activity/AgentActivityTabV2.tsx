@@ -34,9 +34,7 @@ import { useAgentChainWorkflows } from './chainWorkflowsService';
 import { createScheduledJob, type NewScheduledJob } from './createScheduledJob';
 import { CreateScheduleDialog } from './CreateScheduleDialog';
 import { RunDetailDialog } from './RunDetailDialog';
-
-const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
+import { Button } from '@/components/ui/Button';
 
 const STATUS_OPTIONS: ReadonlyArray<{ value: AgentRunStatusFilter; label: string }> = [
   { value: 'all', label: 'All runs' },
@@ -120,16 +118,18 @@ function AgentHealthStrip({
     return (
       <div className='flex items-center gap-2 text-sm text-muted-foreground'>
         Run health unavailable.
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={() => void health.refetch()}
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: retry run health'
-          className='flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground'
+          className='px-1.5 py-0.5 flex items-center gap-1'
         >
           <Refresh className='size-3.5' aria-hidden />
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -216,17 +216,19 @@ function AgentHealthStrip({
       {health.data.reasons.length > 0 && (
         <div className='flex flex-col gap-0.5'>
           {health.data.reasons.slice(0, 3).map(reason => (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               key={reason.error}
               onClick={onPickFailed}
               data-track-category='Claw Agents'
               data-track-name='Agent detail v2: filter failed runs'
-              className='flex items-center gap-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground'
+              className='justify-start text-xs flex items-center gap-2 text-left'
             >
               <span className='shrink-0 tabular-nums'>{reason.count}x</span>
               <span className='truncate'>{reason.error}</span>
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -448,17 +450,19 @@ export function AgentActivityTabV2({
     label: string,
     trackName: string,
   ): ReactElement => (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={onClick}
       aria-label={label}
       aria-expanded={open}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className={ICON_BUTTON}
+      className='size-7 shrink-0'
     >
       <SearchDefault className='size-4' aria-hidden />
-    </button>
+    </Button>
   );
 
   return (
@@ -514,16 +518,18 @@ export function AgentActivityTabV2({
               description='This agent only runs when someone asks it to'
               action={
                 canEdit ? (
-                  <button
+                  <Button
+                    size='sm'
+                    variant='secondary'
                     type='button'
                     onClick={() => setScheduleOpen(true)}
                     data-track-category='Claw Agents'
                     data-track-name='Agent detail v2: open create schedule'
-                    className='flex items-center gap-1.5 rounded-md bg-muted px-2 py-1.5 text-sm leading-5 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground'
+                    className='flex items-center gap-1.5'
                   >
                     <PlusDefault className='size-4' aria-hidden />
                     Create Schedule
-                  </button>
+                  </Button>
                 ) : undefined
               }
             />
@@ -618,7 +624,9 @@ export function AgentActivityTabV2({
               {runQuery.trim() || filtered ? (
                 <span className='flex flex-col items-center gap-2'>
                   No runs match these filters
-                  <button
+                  <Button
+                    variant='secondary'
+                    size='sm'
                     type='button'
                     onClick={() => {
                       clearFilters();
@@ -626,10 +634,9 @@ export function AgentActivityTabV2({
                     }}
                     data-track-category='Claw Agents'
                     data-track-name='Agent detail v2: clear run filters'
-                    className='rounded-md bg-muted px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground'
                   >
                     Clear filters
-                  </button>
+                  </Button>
                 </span>
               ) : (
                 'This agent hasn’t run yet.'

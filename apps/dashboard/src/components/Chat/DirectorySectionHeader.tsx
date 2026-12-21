@@ -1,5 +1,6 @@
 import { ReactElement } from 'react';
 import { ChevronRight, Plus } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 interface DirectorySectionHeaderProps {
   title: string;
@@ -51,16 +52,18 @@ const DirectorySectionHeader = ({
       {renderAddButton ? (
         renderAddButton()
       ) : onAdd ? (
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           aria-label={`Add to ${title}`}
           onClick={onAdd}
-          className='text-sidebar-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent p-1 rounded transition-colors'
+          className='size-6'
           data-track-category='CHAT_DIRECTORY'
           data-track-name='Add_Section'
           data-track-metadata={JSON.stringify({ section: title })}
         >
-          <Plus size={14} />
-        </button>
+          <Plus className='size-3.5' size={14} />
+        </Button>
       ) : null}
     </div>
   );

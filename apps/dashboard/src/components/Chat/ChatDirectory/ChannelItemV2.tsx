@@ -53,6 +53,7 @@ import { standaloneNavigate } from '../../../utils/electronApp';
 import { SupportChannelBadge } from '../SupportChannelBadge';
 import { useChannelHasSlashCommandArtifactSideEffect } from '../SlashCommandArtifactSideEffects';
 import { channelTrackingMetadata } from '../../../services/Analytics/channelTracking';
+import { Button } from '@/components/ui/Button';
 
 interface ChannelItemV2Props {
   channel: VisibleChannel;
@@ -184,7 +185,6 @@ const ChannelItemV2 = memo(
 
     return (
       <Link
-        className=''
         draggable={false}
         to={`/chat/dir/${channel.id}`}
         onClick={handleChannelClick}
@@ -249,10 +249,12 @@ const ChannelItemV2 = memo(
           {showSectionMenu && (
             <DropdownMenu open={sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   className={cn(
-                    'items-center justify-center p-1 rounded-md hover:bg-sidebar-accent shrink-0',
+                    'size-6 shrink-0',
                     // Use display (not opacity) so the hidden trigger reserves no
                     // width — otherwise it shrinks the name and truncates early.
                     sectionMenuOpen ? 'flex' : 'hidden group-hover:flex',
@@ -266,8 +268,8 @@ const ChannelItemV2 = memo(
                   data-track-category='CHAT_SIDEBAR'
                   data-track-name='CHANNEL_SECTION_MENU'
                 >
-                  <ThreeDotsMenuVertical size={14} className='shrink-0' />
-                </button>
+                  <ThreeDotsMenuVertical size={14} className='shrink-0 size-3.5' />
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align='end'
@@ -330,9 +332,11 @@ const ChannelItemV2 = memo(
             </DropdownMenu>
           )}
           {shouldShowCloseButton && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
-              className='group-hover:block hidden p-1 rounded-md -blue'
+              className='hidden size-6 group-hover:flex'
               onClick={handleCloseDm}
               aria-label={`Close ${displayName}`}
               data-ph-capture-attribute-track-id='close_dm_channel'
@@ -343,8 +347,8 @@ const ChannelItemV2 = memo(
                 ...channelTrackingMetadata(channel),
               })}
             >
-              <MultipleCrossCancelDefault size={14} className='shrink-0' />
-            </button>
+              <MultipleCrossCancelDefault size={14} className='shrink-0 size-3.5' />
+            </Button>
           )}
         </div>
       </Link>

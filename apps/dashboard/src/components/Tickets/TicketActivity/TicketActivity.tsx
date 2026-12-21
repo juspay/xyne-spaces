@@ -44,6 +44,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { FormSubmissionBlock, matchFormVisit, type StageVisitFormValues } from './formSubmission';
+import { Button } from '@/components/ui/Button';
 
 interface TicketActivityProps {
   activities: TicketActivityType[] | undefined;
@@ -878,20 +879,22 @@ export const TicketActivity = ({
               label='Exact time'
               title='Show exact timestamps'
             />
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={toggleSort}
-              className='flex h-[26px] items-center gap-1.5 rounded-lg px-1.5 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+              className='text-[12.5px] flex items-center gap-1.5 h-7'
               title={sortOrder === 'newest' ? 'Newest to oldest' : 'Oldest to newest'}
               data-track-category='Tickets'
               data-track-name='ToggleActivitySort'
               data-track-metadata={JSON.stringify({ sortOrder })}
             >
-              <ArrowUpDown size={14} />
+              <ArrowUpDown className='size-3.5' size={14} />
               <span className='whitespace-nowrap'>
                 {sortOrder === 'newest' ? 'Newest first' : 'Oldest first'}
               </span>
-            </button>
+            </Button>
           </>
         )}
       </div>

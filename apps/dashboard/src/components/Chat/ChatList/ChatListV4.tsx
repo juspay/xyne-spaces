@@ -46,6 +46,7 @@ import { usePendingForChannel, buildPendingChannelConversation } from '@xyne/sha
 import { useEphemeralChannelConversations } from '../../../hooks/useEphemeralMessages';
 import { MessageHoverToolbar } from '../HoverActionsToolbar/MessageHoverToolbar';
 import { afterReturn, markWhenLeft, usePageCoverage } from '../../../hooks/usePageCoverage';
+import { Button } from '@/components/ui/Button';
 
 export type ChatListProps = {
   channelId: string;
@@ -2150,43 +2151,47 @@ const ChatListV4: React.FC<ChatListProps> = ({
 
       {/* New messages pill */}
       {newConversationBoundary !== null && newConversationBoundary.seenConvId === null && (
-        <button
+        <Button
+          variant='default'
           data-track-category='CHAT_LIST'
           data-track-name='CLICK_NEW_MESSAGES_PILL'
           onClick={handleNewMessagesScroll}
-          className='cursor-pointer absolute top-6 left-1/2 -translate-x-1/2 bg-primary text-primary-foreground px-2 py-2 rounded-full flex items-center gap-1 shadow-lg z-50'
+          className='absolute top-6 left-1/2 rounded-full flex items-center gap-1 shadow-lg z-50'
         >
-          <ArrowDown className='w-3 h-3' />
+          <ArrowDown className='size-3' />
           <span className='text-xs font-medium'>
             {`New messages (${combinedMessages.length - newConversationBoundary.index})`}
           </span>
-        </button>
+        </Button>
       )}
 
       {/* Latest messages floating pill */}
       {latestConversationsList.length > 0 && (
-        <button
+        <Button
+          variant='default'
           data-track-category='CHAT_LIST'
           data-track-name='CLICK_LATEST_MESSAGES_PILL'
           onClick={() => handleLatestMessagesScroll()}
-          className='cursor-pointer absolute bottom-6 left-1/2 -translate-x-1/2 bg-primary text-primary-foreground px-2 py-2 rounded-full flex items-center gap-1 shadow-lg z-50'
+          className='absolute bottom-6 left-1/2 rounded-full flex items-center gap-1 shadow-lg z-50'
         >
-          <ArrowDown className='w-3 h-3' />
+          <ArrowDown className='size-3' />
           <span className='text-xs font-medium'>Latest messages</span>
-        </button>
+        </Button>
       )}
 
       {/* Scroll to bottom button */}
       {showScrollButton && (
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           onClick={scrollToBottom}
-          className='absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
+          className='text-inherit dark:hover:bg-accent hover:text-inherit absolute bottom-6 right-6 bg-background border border-border rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-200 hover:bg-accent z-50'
           aria-label='Scroll to bottom'
           data-track-category='CHAT_LIST'
           data-track-name='SCROLL_TO_BOTTOM'
         >
-          <ArrowDown className='w-5 h-5 text-foreground' />
-        </button>
+          <ArrowDown className='text-foreground size-5' />
+        </Button>
       )}
     </div>
   );

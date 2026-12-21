@@ -15,6 +15,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import type { UserActivity } from '../../../../hooks/useUserActivity';
 import { RenderMessageWithHTML } from '../../../Chat/RenderMessageWithHTML/RenderMessageWithHTML';
+import { Button } from '@/components/ui/Button';
 
 interface UserActivityItemProps {
   activity: UserActivity;
@@ -171,17 +172,19 @@ const getRedirection = (
     };
 
     return (
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={handleClick}
         data-track-category='XYNE_AI_SIDEBAR'
         data-track-name='OPEN_ACTIVITY_ITEM'
-        className='shrink-0 p-1 hover:bg-accent rounded transition-colors cursor-pointer'
+        className='shrink-0 size-6'
         title={`Go to ${url}`}
         aria-label={`Go to ${url}`}
       >
         <ExternalLink className='w-4 h-3.5 text-muted-foreground' />
-      </button>
+      </Button>
     );
   }
   return null;
@@ -321,17 +324,18 @@ export const UserActivityItem = ({
         {isSelected && <Check className='w-4 h-4 text-primary shrink-0' aria-hidden='true' />}
 
         {onConfigure && canConfigure && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={handleConfigure}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CONFIGURE_ACTIVITY'
-            className='rounded'
             title='Configure activity'
             aria-label='Configure activity'
             type='button'
           >
-            <Settings className='w-3.5 h-3.5 text-muted-foreground hover:text-muted-foreground' />
-          </button>
+            <Settings className='text-muted-foreground hover:text-muted-foreground size-3.5' />
+          </Button>
         )}
 
         {/* Timestamp (when not selected, or always visible) */}

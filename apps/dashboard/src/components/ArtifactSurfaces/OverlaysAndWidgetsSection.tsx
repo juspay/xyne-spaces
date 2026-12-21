@@ -17,6 +17,7 @@ import {
   useSurfaces,
 } from './surfacesStore';
 import { useSurfaceApp } from './useSurfaceApp';
+import { Button } from '@/components/ui/Button';
 
 const TRACK = 'PREFERENCES';
 
@@ -45,9 +46,6 @@ const AppRow = ({
     </div>
   );
 };
-
-const smallButton =
-  'rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent';
 
 /**
  * Preferences → Overlays & widgets.
@@ -101,48 +99,56 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
               action={
                 <div className='flex gap-1'>
                   {!overlayRunning && !surfaces.pending && !plain && (
-                    <button
+                    <Button
+                      variant='outline'
+                      size='sm'
                       type='button'
                       onClick={resumeOverlay}
-                      className={smallButton}
+                      className='text-xs h-6'
                       data-track-category={TRACK}
                       data-track-name='ResumeOverlay'
                     >
                       Resume
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button
+                    variant='outline'
+                    size='sm'
                     type='button'
                     onClick={() => setPicking('overlay')}
-                    className={smallButton}
+                    className='text-xs h-6'
                     data-track-category={TRACK}
                     data-track-name='ChangeOverlay'
                   >
                     Change
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant='outline'
+                    size='sm'
                     type='button'
                     onClick={turnOffOverlay}
-                    className={smallButton}
+                    className='text-xs h-6'
                     data-track-category={TRACK}
                     data-track-name='TurnOffOverlay'
                   >
                     Turn off
-                  </button>
+                  </Button>
                 </div>
               }
             />
           ) : (
-            <button
+            <Button
+              variant='ghost'
+              size='lg'
               type='button'
               onClick={() => setPicking('overlay')}
-              className='flex w-full items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground'
+              className='justify-start flex w-full items-center gap-2 text-muted-foreground hover:text-foreground'
               data-track-category={TRACK}
               data-track-name='ChooseOverlay'
             >
               <Plus className='size-4' aria-hidden='true' />
               Choose an overlay
-            </button>
+            </Button>
           )}
         </div>
       </section>
@@ -161,41 +167,47 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
               key={appId}
               appId={appId}
               action={
-                <button
+                <Button
+                  variant='outline'
+                  size='sm'
                   type='button'
                   onClick={() => removeWidget(appId)}
-                  className={smallButton}
+                  className='text-xs h-6'
                   data-track-category={TRACK}
                   data-track-name='RemoveWidget'
                 >
                   Remove
-                </button>
+                </Button>
               }
             />
           ))}
           {surfaces.widgets.length < MAX_WIDGETS && (
-            <button
+            <Button
+              variant='ghost'
+              size='lg'
               type='button'
               onClick={() => setPicking('widgets')}
-              className='flex w-full items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground'
+              className='justify-start flex w-full items-center gap-2 text-muted-foreground hover:text-foreground'
               data-track-category={TRACK}
               data-track-name='AddWidgets'
             >
               <Plus className='size-4' aria-hidden='true' />
               Add widgets
-            </button>
+            </Button>
           )}
         </div>
         {surfaces.widgets.length > 0 && (
-          <button
+          <Button
+            className='text-xs'
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={resetWidgetLayouts}
-            className='text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline'
             data-track-category={TRACK}
             data-track-name='ResetWidgetPositions'
           >
             Reset widget positions
-          </button>
+          </Button>
         )}
       </section>
 

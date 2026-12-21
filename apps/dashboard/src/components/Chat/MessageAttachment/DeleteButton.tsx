@@ -18,8 +18,14 @@ interface DeleteButtonProps {
 }
 
 const VARIANT_STYLES: Record<DeleteButtonVariant, string> = {
-  default: 'shrink-0 text-muted-foreground hover:text-destructive',
-  overlay: 'hover:bg-muted text-background hover:text-destructive',
+  default: 'shrink-0',
+  overlay:
+    'size-[34px] text-foreground hover:bg-muted hover:text-destructive border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted',
+} as const;
+
+const ICON_CLASSES: Record<DeleteButtonVariant, string> = {
+  default: 'size-[15px]',
+  overlay: 'size-[18px]',
 } as const;
 
 const ICON_SIZES: Record<DeleteButtonVariant, number> = {
@@ -67,14 +73,13 @@ export const DeleteButton = memo<DeleteButtonProps>(
 
     return (
       <>
-        <button
+        <Button
+          variant={variant === 'overlay' ? 'outline' : showLabel ? 'destructive' : 'ghost'}
+          size={showLabel ? 'sm' : 'iconSm'}
           type='button'
           onClick={handleDelete}
           disabled={isDeleting}
-          className={cn(
-            'p-2 rounded-md text-foreground transition-colors duration-200 disabled:opacity-50 flex items-center gap-2',
-            VARIANT_STYLES[variant],
-          )}
+          className={VARIANT_STYLES[variant]}
           title={buttonLabel}
           aria-label={buttonLabel}
           aria-busy={isDeleting}
@@ -85,18 +90,22 @@ export const DeleteButton = memo<DeleteButtonProps>(
           {isDeleting ? (
             <Loader2
               size={ICON_SIZES[variant]}
-              className='animate-spin text-foreground'
+              className={`animate-spin text-foreground ${ICON_CLASSES[variant]}`}
               aria-hidden='true'
             />
           ) : (
-            <Trash2 size={ICON_SIZES[variant]} className='text-destructive' aria-hidden='true' />
+            <Trash2
+              size={ICON_SIZES[variant]}
+              className={`text-destructive ${ICON_CLASSES[variant]}`}
+              aria-hidden='true'
+            />
           )}
           {showLabel && (
             <span className={cn('ml-2 text-sm', className)}>
               {isDeleting ? 'Deleting...' : 'Delete'}
             </span>
           )}
-        </button>
+        </Button>
 
         <Dialog
           open={showDeleteConfirm}

@@ -14,6 +14,7 @@ import { Dialog } from '../../ui/Dialog/Dialog';
 
 import { MessageCard, RecipientAvatar, useRecipientName } from '../MessageCard';
 import { ScheduleMessageDialog } from '../../ui/ScheduleMessageDialog/ScheduleMessageDialog';
+import { Button } from '@/components/ui/Button';
 
 type DraftWithAttachments = DraftMessageDB & {
   attachments?: readonly MessageAttachment[] | undefined;
@@ -121,50 +122,58 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
 
   const actions = (
     <>
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={e => {
           e.preventDefault();
           e.stopPropagation();
           handleClick();
         }}
-        className='p-1.5 rounded hover:bg-accent hover:text-foreground transition-all'
+        className='size-7'
         aria-label='Edit draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='EDIT_DRAFT'
       >
-        <Pencil size={14} />
-      </button>
-      <button
+        <Pencil className='size-3.5' size={14} />
+      </Button>
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={handleSend}
-        className='p-1.5 rounded hover:bg-primary/10 hover:text-primary transition-all'
+        className='size-7'
         aria-label='Send draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='SEND_DRAFT'
       >
-        <Send size={14} />
-      </button>
-      <button
+        <Send className='size-3.5' size={14} />
+      </Button>
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={handleSchedule}
-        className='p-1.5 rounded hover:bg-accent hover:text-foreground transition-all'
+        className='size-7'
         aria-label='Schedule draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='SCHEDULE_DRAFT'
       >
-        <Clock size={14} />
-      </button>
-      <button
+        <Clock className='size-3.5' size={14} />
+      </Button>
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
         onClick={handleDelete}
-        className='p-1.5 rounded hover:bg-destructive/10 hover:text-destructive transition-all'
+        className='size-7'
         aria-label='Delete draft'
         data-track-category='DRAFTS_PANEL'
         data-track-name='DELETE_DRAFT'
       >
-        <Trash2 size={14} />
-      </button>
+        <Trash2 className='size-3.5' size={14} />
+      </Button>
     </>
   );
 
@@ -207,42 +216,45 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
               <h2 className='text-base font-semibold text-foreground leading-tight pr-2'>
                 Delete draft?
               </h2>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
-                className='rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+                className='shrink-0 size-6'
                 aria-label='Close'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='close-delete-draft-dialog'
               >
                 <X className='size-4' />
-              </button>
+              </Button>
             </div>
             <p className='px-5 py-5 text-sm text-foreground leading-relaxed'>
               Are you sure you want to delete this draft to{' '}
               <span className='font-semibold'>{displayName}</span>?
             </p>
             <div className='flex justify-end gap-2 px-5 py-4'>
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
-                className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='cancel-delete-draft'
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
+                className='font-bold'
+                variant='destructive'
                 type='button'
                 onClick={() => void performDelete()}
                 data-testid='confirm-delete-draft'
-                className='text-sm font-bold px-4 py-2 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='confirm-delete-draft'
                 data-ph-capture-attribute-track-id='delete_draft'
               >
                 Delete Draft
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>
@@ -263,42 +275,44 @@ const DraftRow = ({ draft }: { draft: DraftWithAttachments }): ReactElement => {
               <h2 className='text-base font-semibold text-foreground leading-tight pr-2'>
                 Send now?
               </h2>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
-                className='rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+                className='shrink-0 size-6'
                 aria-label='Close'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='close-send-draft-dialog'
               >
                 <X className='size-4' />
-              </button>
+              </Button>
             </div>
             <p className='px-5 py-5 text-sm text-foreground leading-relaxed'>
               Are you sure you want to send this message to{' '}
               <span className='font-semibold'>{displayName}</span> now?
             </p>
             <div className='flex justify-end gap-2 px-5 py-4 bg-muted/20'>
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={() => setConfirmDialog(null)}
-                className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='cancel-send-draft'
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
+                variant='default'
                 type='button'
                 onClick={() => void performSend()}
                 data-testid='confirm-send-draft'
-                className='text-sm font-medium px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors'
                 data-track-category='DRAFTS_PANEL'
                 data-track-name='confirm-send-draft'
                 data-ph-capture-attribute-track-id='send_draft'
               >
                 Send now
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>

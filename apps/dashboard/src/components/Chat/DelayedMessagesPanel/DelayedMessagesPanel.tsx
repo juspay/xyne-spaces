@@ -17,6 +17,7 @@ import { MessageCard } from '../MessageCard';
 import { RecipientAvatar, useRecipientName } from '../MessageCard/avatarHelpers';
 import { ScheduleMessageDialog } from '../../ui/ScheduleMessageDialog/ScheduleMessageDialog';
 import { useUserDelayedMessages } from '../../../hooks/useUserDelayedMessages';
+import { Button } from '@/components/ui/Button';
 
 type DelayedMessageWithAttachments = DelayedMessage & {
   attachments?: readonly MessageAttachment[] | undefined;
@@ -210,43 +211,46 @@ const DelayedMessageRow = ({
               <h2 className='text-base font-semibold text-foreground leading-tight pr-2'>
                 Send now?
               </h2>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setShowSendNowConfirm(false)}
-                className='rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+                className='shrink-0 size-6'
                 aria-label='Close'
                 data-track-category='delayed-messages'
                 data-track-name='close-send-now-dialog'
               >
                 <X className='size-4' />
-              </button>
+              </Button>
             </div>
             <p className='px-5 py-5 text-sm text-foreground leading-relaxed'>
               Are you sure you want to send this message to{' '}
               <span className='font-semibold'>{displayName}</span> now?
             </p>
             <div className='flex justify-end gap-2 px-5 py-4 bg-muted/20'>
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={() => setShowSendNowConfirm(false)}
-                className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
                 data-track-category='delayed-messages'
                 data-track-name='cancel-send-now'
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
+                variant='default'
                 type='button'
                 onClick={() => void performSendNow()}
                 data-ph-capture-attribute-track-id='send_now_scheduled_message'
                 disabled={isSendNowLoading}
-                className='text-sm font-medium px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-2'
+                className='inline-flex items-center justify-center gap-2'
                 data-track-category='delayed-messages'
                 data-track-name='confirm-send-now'
               >
-                {isSendNowLoading ? <Loader2 size={14} className='animate-spin' /> : null}
+                {isSendNowLoading ? <Loader2 size={14} className='animate-spin size-3.5' /> : null}
                 Send now
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>
@@ -268,41 +272,44 @@ const DelayedMessageRow = ({
               <h2 className='text-base font-semibold text-foreground leading-tight pr-2'>
                 Delete message?
               </h2>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setShowDeleteConfirm(false)}
-                className='rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0'
+                className='shrink-0 size-6'
                 aria-label='Close'
                 data-track-category='delayed-messages'
                 data-track-name='close-delete-scheduled-dialog'
               >
                 <X className='size-4' />
-              </button>
+              </Button>
             </div>
             <p className='px-5 py-5 text-sm text-foreground leading-relaxed'>
               Are you sure you want to delete this scheduled message to{' '}
               <span className='font-semibold'>{displayName}</span>?
             </p>
             <div className='flex justify-end gap-2 px-5 py-4'>
-              <button
+              <Button
+                variant='outline'
                 type='button'
                 onClick={() => setShowDeleteConfirm(false)}
-                className='text-sm font-medium px-4 py-2 rounded-md border border-border bg-background text-foreground hover:bg-muted/60 transition-colors'
                 data-track-category='delayed-messages'
                 data-track-name='cancel-delete-scheduled'
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
+                className='font-bold'
+                variant='destructive'
                 type='button'
                 onClick={() => void handleConfirmDelete()}
                 data-ph-capture-attribute-track-id='delete_scheduled_message'
-                className='text-sm font-bold px-4 py-2 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors'
                 data-track-category='delayed-messages'
                 data-track-name='confirm-delete-scheduled'
               >
                 Delete message
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>

@@ -3,6 +3,7 @@ import { Download, Loader2 } from 'lucide-react';
 import { downloadAttachment } from './utils';
 import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 type DownloadButtonVariant = 'default' | 'overlay';
 
@@ -18,8 +19,14 @@ interface DownloadButtonProps {
 }
 
 const VARIANT_STYLES: Record<DownloadButtonVariant, string> = {
-  default: 'text-muted-foreground shrink-0 disabled:cursor-not-allowed',
-  overlay: 'hover:bg-muted text-background',
+  default: 'shrink-0',
+  overlay:
+    'size-[34px] text-foreground hover:bg-muted border-transparent bg-transparent shadow-none dark:border-transparent dark:bg-transparent dark:hover:bg-muted',
+} as const;
+
+const ICON_CLASSES: Record<DownloadButtonVariant, string> = {
+  default: 'size-[15px]',
+  overlay: 'size-[18px]',
 } as const;
 
 const ICON_SIZES: Record<DownloadButtonVariant, number> = {
@@ -67,12 +74,14 @@ export const DownloadButton = memo<DownloadButtonProps>(
     const buttonLabel = isDownloading ? 'Downloading...' : `Download ${fileName}`;
 
     return (
-      <button
+      <Button
+        variant={variant === 'overlay' ? 'outline' : 'ghost'}
+        size={showLabel ? 'sm' : 'iconSm'}
         type='button'
         onClick={e => void handleDownload(e)}
         disabled={isDownloading}
         data-ph-capture-attribute-track-id='download_attachment'
-        className={`p-2 rounded-md text-foreground transition-colors duration-200 disabled:opacity-50 ${VARIANT_STYLES[variant]}`}
+        className={`duration-200 ${VARIANT_STYLES[variant]}`}
         title={buttonLabel}
         aria-label={buttonLabel}
         aria-busy={isDownloading}
@@ -82,16 +91,24 @@ export const DownloadButton = memo<DownloadButtonProps>(
       >
         {isDownloading ? (
           <div className='flex items-center gap-2'>
-            <Loader2 size={ICON_SIZES[variant]} className='animate-spin' aria-hidden='true' />
+            <Loader2
+              size={ICON_SIZES[variant]}
+              className={`animate-spin ${ICON_CLASSES[variant]}`}
+              aria-hidden='true'
+            />
             {showLabel && <span className={cn('ml-2 text-sm', className)}>Downloading...</span>}
           </div>
         ) : (
           <div className='flex items-center gap-2'>
-            <Download size={ICON_SIZES[variant]} aria-hidden='true' />
+            <Download
+              size={ICON_SIZES[variant]}
+              className={ICON_CLASSES[variant]}
+              aria-hidden='true'
+            />
             {showLabel && <span className={cn('ml-2 text-sm', className)}>Download</span>}
           </div>
         )}
-      </button>
+      </Button>
     );
   },
 );

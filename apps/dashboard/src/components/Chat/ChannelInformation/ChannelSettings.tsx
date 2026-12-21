@@ -411,17 +411,18 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                     <p className='text-sm text-muted-foreground'>
                       Anyone in your workspace will be able to find and join this channel.
                     </p>
-                    <button
+                    <Button
+                      variant='outline'
                       type='button'
                       onClick={handleMakePublic}
                       data-ph-capture-attribute-track-id='make_channel_public'
-                      className='mt-1 inline-flex items-center self-start rounded-[8px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent'
+                      className='mt-1 inline-flex items-center self-start'
                       data-track-category='CHANNEL_SETTINGS'
                       data-track-name='MakeChannelPublic'
                       data-track-metadata={JSON.stringify({ channelId: channel.id })}
                     >
                       Change to public
-                    </button>
+                    </Button>
                   </>
                 ) : (
                   <p className='text-sm text-muted-foreground'>
@@ -443,16 +444,17 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                 <p className='text-sm text-muted-foreground'>
                   This will restore the channel to the sidebar and allow new messages to be sent.
                 </p>
-                <button
+                <Button
+                  variant='outline'
                   type='button'
                   onClick={() => setShowUnarchiveDialog(true)}
-                  className='mt-1 inline-flex items-center self-start rounded-[8px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent'
+                  className='mt-1 inline-flex items-center self-start'
                   data-track-category='CHANNEL_SETTINGS'
                   data-track-name='UnarchiveChannel'
                   data-track-metadata={JSON.stringify({ channelId: channel.id })}
                 >
                   Unarchive channel
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -469,16 +471,17 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                   Archived channels are hidden from the channel list but remain browsable and
                   searchable. You can unarchive it later.
                 </p>
-                <button
+                <Button
+                  variant='destructive'
                   type='button'
                   onClick={() => setShowArchiveDialog(true)}
-                  className='mt-1 inline-flex items-center self-start rounded-[8px] border border-red-300 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-100 dark:bg-red-950 dark:border-red-800 dark:text-red-400'
+                  className='mt-1 inline-flex items-center self-start'
                   data-track-category='CHANNEL_SETTINGS'
                   data-track-name='ArchiveChannel'
                   data-track-metadata={JSON.stringify({ channelId: channel.id })}
                 >
                   Archive channel
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -513,10 +516,10 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                 Cancel
               </Button>
               <Button
+                variant='default'
                 onClick={handleUnarchiveChannel}
                 data-track-category='CHANNEL_SETTINGS'
                 data-track-name='CONFIRM_UNARCHIVE_CHANNEL'
-                className='bg-green-600 text-white hover:bg-green-700'
               >
                 Unarchive Channel
               </Button>
@@ -553,10 +556,10 @@ export const ChannelSettings: React.FC<ChannelSettingsProps> = ({
                 Cancel
               </Button>
               <Button
+                variant='default'
                 onClick={handleArchiveChannel}
                 data-track-category='CHANNEL_SETTINGS'
                 data-track-name='CONFIRM_ARCHIVE_CHANNEL'
-                className='bg-amber-600 text-white hover:bg-amber-700'
               >
                 Archive Channel
               </Button>

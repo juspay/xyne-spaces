@@ -13,6 +13,7 @@ import { useIntersectionObserver } from '../../../../hooks/useIntersectionObserv
 import { usePlatform } from '../../../../hooks/usePlatform';
 import { xyneAIActor } from '../../../../machines/xyneAIMachine';
 import { Skeleton } from '@xyne/ui/components/skeleton';
+import { Button } from '@/components/ui/Button';
 
 interface UserActivityPanelProps {
   isOpen: boolean;
@@ -44,8 +45,6 @@ export const UserActivityPanel = ({
   onAddToChat,
 }: UserActivityPanelProps): ReactElement | null => {
   const { isMobile } = usePlatform();
-  const mobileActionButtonClass =
-    'flex p-4 justify-center items-center gap-2 rounded-full border border-border bg-background text-foreground shadow-xs transition-colors hover:bg-accent aspect-square';
   const { activities, isLoading, hasMore, loadMore, refresh } = useUserActivity();
   const {
     aliases,
@@ -240,47 +239,51 @@ export const UserActivityPanel = ({
       {/* Header */}
       <div className='h-14 p-4 flex items-center justify-between gap-2 self-stretch border-b border-border shrink-0'>
         <div className='flex items-center gap-2'>
-          <button
+          <Button
+            variant={isMobile ? 'outline' : 'ghost'}
+            size='iconSm'
             aria-label='Close activity panel'
             onClick={handleClose}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='CLOSE_ACTIVITY_PANEL'
-            className={
-              isMobile ? mobileActionButtonClass : 'p-1 hover:bg-accent rounded transition-colors'
-            }
+            className={isMobile ? 'size-12 rounded-full' : 'size-6'}
           >
             <ArrowLeft
-              className={isMobile ? 'w-4 h-4 text-foreground' : 'w-4 h-4 text-foreground'}
+              className={isMobile ? 'size-4 w-4 h-4 text-foreground' : 'w-4 h-4 text-foreground'}
             />
-          </button>
+          </Button>
           <span className="text-foreground text-base font-semibold font-['Inter']">
             Your Activity
           </span>
         </div>
         <div className='flex items-center gap-2'>
           {canManageUserActivity && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               onClick={() => setAliasManagerOpen(true)}
               data-track-category='XYNE_AI_SIDEBAR'
               data-track-name='OPEN_ALIAS_MANAGER'
-              className='p-2 rounded-lg outline-solid outline-1 -outline-offset-1 outline-border flex justify-center items-center gap-2 overflow-hidden hover:bg-accent transition-colors'
+              className='overflow-hidden flex justify-center items-center gap-2'
               title='Manage activity aliases'
               aria-label='Manage activity aliases'
               type='button'
             >
-              <Settings className='w-4 h-4 text-muted-foreground' />
-            </button>
+              <Settings className='size-4 w-4 h-4 text-muted-foreground' />
+            </Button>
           )}
           {!isMobile && (
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               aria-label='Close Xyne AI'
               onClick={handleXyneAIClose}
               data-track-category='XYNE_AI_SIDEBAR'
               data-track-name='CLOSE_XYNE_AI'
-              className='p-2 rounded-lg outline-solid outline-1 -outline-offset-1 outline-border flex justify-center items-center gap-2.5 overflow-hidden hover:bg-accent transition-colors'
+              className='overflow-hidden flex justify-center items-center gap-2.5'
             >
-              <X className='w-4 h-4 text-muted-foreground' />
-            </button>
+              <X className='size-4 w-4 h-4 text-muted-foreground' />
+            </Button>
           )}
         </div>
       </div>
@@ -342,14 +345,15 @@ export const UserActivityPanel = ({
       {/* Footer with Add to Chat button */}
       {selectedCount > 0 && (
         <div className='p-4 border-t border-border shrink-0'>
-          <button
+          <Button
+            variant='default'
             onClick={handleAddToChat}
             data-track-category='XYNE_AI_SIDEBAR'
             data-track-name='ADD_ACTIVITY_TO_CHAT'
-            className='w-full py-2.5 px-4 bg-action-primary text-action-primary-foreground text-sm font-medium rounded-lg transition-colors'
+            className='w-full'
           >
             Add {selectedCount} {selectedCount === 1 ? 'activity' : 'activities'} to chat
-          </button>
+          </Button>
         </div>
       )}
 

@@ -30,6 +30,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useMeasure } from 'react-use';
 import AddReactionActionView from '../AddReactionActionView/AddReactionActionView';
 import { PhoneDefault } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 
 type DrawerView = 'default' | 'emoji';
 
@@ -186,15 +187,17 @@ export const MessageActionsDrawer: React.FC<MessageActionsDrawerProps> = ({
             >
               {view === 'emoji' ? (
                 <div className='h-[75dvh]'>
-                  <button
-                    className='ml-3 text-muted-foreground flex items-center gap-1 py-1 px-3 transition-colors active:bg-muted rounded-md'
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='ml-3 flex items-center gap-1'
                     onClick={() => setView('default')}
                     data-track-category='MESSAGE'
                     data-track-name='BACK_TO_MESSAGE_ACTIONS'
                   >
                     <ArrowLeft className='size-5' />
                     <span>Back</span>
-                  </button>
+                  </Button>
                   <AddReactionActionView
                     handleEmojiSelect={handleEmojiSelect}
                     messageId={messageId}

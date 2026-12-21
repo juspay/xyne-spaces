@@ -25,6 +25,7 @@ import {
   getMessageHoverActions,
   subscribeMessageHoverActions,
 } from '../HoverActionsToolbar/messageHoverActionsRegistry';
+import { Button } from '@/components/ui/Button';
 
 /**
  * A discussion card's footer actions: React, and More with the rest. The message
@@ -190,15 +191,17 @@ const ChatListItemComponent = ({
               own that starts the conversation, so the actions never cover the message. */}
           {conversation.replyCount === 0 && (
             <div className='flex h-8 items-center pl-13'>
-              <button
+              <Button
+                className='px-1.5 py-0.5 text-[12px]'
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={event => handleOpenThread(conversation.conversationId, event)}
-                className='rounded-md px-1.5 py-0.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
                 data-track-category='SdlcHub'
                 data-track-name='DiscussionReplyStarted'
               >
                 Reply
-              </button>
+              </Button>
             </div>
           )}
           <div className='absolute bottom-3.5 right-2.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/card:opacity-100 has-data-[state=open]:opacity-100'>

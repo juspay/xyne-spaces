@@ -113,6 +113,7 @@ import { openSearchResult } from '../../../utils/searchNavigation';
 import { isElectronApp } from '../../../utils/electronApp';
 import type { RelatedItem } from '../../../types/search';
 import { Kbd } from '@xyne/ui/components/kbd';
+import { Button } from '@/components/ui/Button';
 
 const RelatedContextDialog = lazyComponent(async () => ({
   default: (await import('./RelatedContextDialog')).RelatedContextDialog,
@@ -1471,21 +1472,19 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                       : "You're offline. Messages will be saved as drafts until you reconnect."}
                   </span>
                 </div>
-                <button
+                <Button
+                  variant='secondary'
+                  size='sm'
                   type='button'
                   onClick={refreshConnection}
                   disabled={isReconnecting}
-                  className={`ml-2 shrink-0 px-2 py-0.5 text-xs font-medium rounded transition-colors ${
-                    isReconnecting
-                      ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950 cursor-wait'
-                      : 'text-amber-800 dark:text-amber-200 bg-amber-100 dark:bg-amber-900 hover:bg-amber-200 dark:hover:bg-amber-800'
-                  }`}
+                  className='ml-2 h-6 shrink-0'
                   data-ph-capture-attribute-track-id='reconnect_zero'
                   data-track-category='CHAT_INPUT'
                   data-track-name='RECONNECT_ZERO'
                 >
                   {isReconnecting ? 'Reconnecting...' : 'Reconnect'}
-                </button>
+                </Button>
               </div>
             )}
             {isReconnected && (
@@ -1500,15 +1499,17 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                 <span className='min-w-0'>
                   Your message will be sent at {format(new Date(bannerScheduledFor), 'h:mm a')} on{' '}
                   {format(new Date(bannerScheduledFor), 'MMM d')}.{' '}
-                  <button
+                  <Button
+                    className='font-semibold'
+                    variant='link'
+                    size='inline'
                     type='button'
                     onClick={() => void navigate('/chat/scheduled')}
-                    className='font-semibold text-primary hover:underline'
                     data-track-category='CHAT_INPUT'
                     data-track-name='open-delayed-messages-from-banner'
                   >
                     See all scheduled messages
-                  </button>
+                  </Button>
                 </span>
               </div>
             )}
@@ -1719,16 +1720,18 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                     {titleButton}
                     {globalShortcuts.length > 0 && (
                       <Tooltip content='Shortcuts' side='top'>
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='iconSm'
                           type='button'
                           onClick={() => setShortcutModalOpen(true)}
-                          className='p-1.5 rounded hover:bg-accent transition duration-200 ease-in-out'
+                          className='duration-200 ease-in-out size-7'
                           aria-label='Open shortcuts'
                           data-track-category='CHAT_INPUT'
                           data-track-name='open-global-shortcuts'
                         >
-                          <Zap className='h-4 w-4 text-muted-foreground' />
-                        </button>
+                          <Zap className='size-4 h-4 w-4 text-muted-foreground' />
+                        </Button>
                       </Tooltip>
                     )}
                     {shortcutModalOpen && (

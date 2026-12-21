@@ -58,6 +58,7 @@ import { pickFromChannel, pickFromResult, refKey } from './Composer.utils';
 import { useArtifactAppOptions } from './useArtifactAppOptions';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Kbd } from '@xyne/ui/components/kbd';
+import { Button } from '@/components/ui/Button';
 
 /** Lets the editor drive a menu it doesn't own focus for. */
 export interface ComposerMenuHandle {
@@ -452,17 +453,19 @@ export const MentionPicker = forwardRef<
           </TabsList>
         </Tabs>
       </div>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={onDismiss}
         aria-label='Close'
         title='Close (Esc)'
-        className='flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground'
+        className='px-1.5 py-1 text-xs flex shrink-0 items-center gap-1'
         data-track-category='XyneAI'
         data-track-name='COMPOSER_MENTION_CLOSE'
       >
         <X className='size-3.5' aria-hidden strokeWidth={2} />
-      </button>
+      </Button>
     </div>
   );
 
@@ -481,15 +484,17 @@ export const MentionPicker = forwardRef<
             No {label ?? 'results'} match “{query}”
             {/* Opening on People shouldn't strand a search for a channel or a message. */}
             {!isAll && !appsOpen && (
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => chooseTab(TabType.ALL)}
-                className='ml-1.5 font-medium text-foreground underline-offset-2 hover:underline'
+                className='ml-1.5'
                 data-track-category='XyneAI'
                 data-track-name='COMPOSER_MENTION_SEARCH_ALL'
               >
                 Search everything
-              </button>
+              </Button>
             )}
           </>
         ) : appsOpen ? (

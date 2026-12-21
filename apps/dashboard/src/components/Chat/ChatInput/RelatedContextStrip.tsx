@@ -35,6 +35,7 @@ import { globalClickTracker } from '../../../services/Analytics/globalClickTrack
 import type { RelatedItem } from '../../../types/search';
 import { KINDS, LABELS, snippetOf } from './relatedContextDisplay';
 import { useWhereOf } from './useRelatedWhere';
+import { Button } from '@/components/ui/Button';
 
 /** Out-quint: quick to arrive, long soft landing. */
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -261,10 +262,12 @@ export function RelatedContextStrip({
                             closeDelay={80}
                             className='w-72 rounded-lg p-3'
                             trigger={
-                              <button
+                              <Button
+                                variant='secondary'
+                                size='sm'
                                 type='button'
                                 onClick={event => onOpen(item, event)}
-                                className='group flex h-6 max-w-[20rem] items-center gap-1 rounded-[6px] bg-activity-chip px-1.5 text-xs leading-none text-muted-foreground transition-colors duration-150 hover:bg-activity-chip-hover hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]'
+                                className='duration-150 justify-start text-xs group flex max-w-[20rem] items-center gap-1 h-6'
                                 data-track-category='CHAT_INPUT'
                                 data-track-name='RELATED_CONTEXT_OPEN'
                                 data-track-label={item.label}
@@ -286,7 +289,7 @@ export function RelatedContextStrip({
                                   ·
                                 </span>
                                 <ChipWhere item={item} />
-                              </button>
+                              </Button>
                             }
                           >
                             <Preview item={item} />
@@ -299,17 +302,19 @@ export function RelatedContextStrip({
               </div>
 
               <Tooltip content='Hide for this message' side='top' delayDuration={350}>
-                <button
+                <Button
+                  variant='ghost'
+                  size='iconSm'
                   type='button'
                   onClick={onDismiss}
-                  className='shrink-0 rounded-[6px] p-1 text-muted-foreground transition-colors duration-150 hover:bg-activity-chip-hover hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                  className='duration-150 shrink-0 size-6'
                   aria-label='Hide related conversations'
                   data-track-category='CHAT_INPUT'
                   data-track-name='RELATED_CONTEXT_DISMISS'
                   data-track-label='dismiss'
                 >
                   <X className='size-3' strokeWidth={2.25} />
-                </button>
+                </Button>
               </Tooltip>
             </div>
           </div>

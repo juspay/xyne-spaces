@@ -41,6 +41,7 @@ import {
 import { navigateFromApp } from './surfaceRegistry';
 import { useSurfaceApp } from './useSurfaceApp';
 import { useDeclaredSurface } from './useDeclaredSurface';
+import { Button } from '@/components/ui/Button';
 
 const TRACK = 'ARTIFACT_SURFACES';
 
@@ -218,9 +219,11 @@ export const FloatingWidget = ({
       )}
       style={{ ...APP_NO_DRAG_STYLE, top: -TOOLBAR_HEIGHT - 4, height: TOOLBAR_HEIGHT }}
     >
-      <button
+      <Button
+        variant='ghost'
+        size='iconSm'
         type='button'
-        className='flex h-6 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing'
+        className='flex shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing size-6'
         aria-label={`Move ${title}. Arrow keys move it up, down or to the other side.`}
         title='Drag to move'
         onPointerDown={onGripPointerDown}
@@ -232,19 +235,21 @@ export const FloatingWidget = ({
         data-track-name='MoveWidget'
       >
         <GripHorizontal className='size-3.5' aria-hidden='true' />
-      </button>
+      </Button>
       <span className='min-w-0 flex-1 truncate text-xs font-medium'>{title}</span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
-            className='flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground'
+            className='flex shrink-0 items-center justify-center size-6'
             aria-label={`${title} widget actions`}
             data-track-category={TRACK}
             data-track-name='OpenWidgetMenu'
           >
             <MoreHorizontal className='size-3.5' aria-hidden='true' />
-          </button>
+          </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='min-w-40'>
           <DropdownMenuItem
@@ -302,33 +307,39 @@ export const FloatingWidget = ({
         <AlertTriangle className='size-4 text-destructive' aria-hidden='true' />
         <p className='text-xs text-muted-foreground'>Couldn&apos;t load {title}.</p>
         <div className='flex flex-wrap justify-center gap-1'>
-          <button
+          <Button
+            className='px-2 py-1 text-xs'
+            variant='outline'
+            size='inline'
             type='button'
             onClick={retry}
-            className='rounded-md border border-border px-2 py-1 text-xs hover:bg-accent'
             data-track-category={TRACK}
             data-track-name='RetryWidget'
           >
             Retry
-          </button>
-          <button
+          </Button>
+          <Button
+            className='px-2 py-1 text-xs'
+            variant='outline'
+            size='inline'
             type='button'
             onClick={() => navigateFromApp({ kind: 'libraryApp', appId })}
-            className='rounded-md border border-border px-2 py-1 text-xs hover:bg-accent'
             data-track-category={TRACK}
             data-track-name='OpenFailedWidgetApp'
           >
             Open app
-          </button>
-          <button
+          </Button>
+          <Button
+            className='px-2 py-1 text-xs'
+            variant='outline'
+            size='inline'
             type='button'
             onClick={() => removeWidget(appId)}
-            className='rounded-md border border-border px-2 py-1 text-xs hover:bg-accent'
             data-track-category={TRACK}
             data-track-name='HideFailedWidget'
           >
             Hide
-          </button>
+          </Button>
         </div>
       </div>
     );

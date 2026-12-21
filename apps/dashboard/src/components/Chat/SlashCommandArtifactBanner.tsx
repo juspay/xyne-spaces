@@ -23,6 +23,7 @@ import { isDMChannel } from './ChatDirectory/ChatDirectory.utils';
 import { PhoneDefault } from '@xyne/icons';
 import { Popover } from '../ui/Popover/Popover';
 import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 export const getVisibleSlashCommandArtifactBanners = (
   items: readonly SlashCommandArtifactBannerItem[],
@@ -183,16 +184,18 @@ export const SlashCommandArtifactBanner = ({
         <span className='shrink-0 text-xs text-muted-foreground'>
           {formatMessageAge(item.messageCreatedAt)}
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           onClick={() => setIsOpen(false)}
-          className='-mr-1 flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+          className='-mr-1 flex shrink-0 items-center justify-center size-5'
           aria-label='Close slash command artifact alerts'
           data-track-category='SLASH_COMMAND_ARTIFACT'
           data-track-name='CLOSE_BANNER_POPOVER'
         >
           <X className='size-3' />
-        </button>
+        </Button>
       </div>
 
       <p className='min-w-0 truncate text-sm' title={messagePreview}>
@@ -201,20 +204,24 @@ export const SlashCommandArtifactBanner = ({
 
       <div className='flex items-end justify-between gap-2'>
         <div className='flex min-w-0 items-center gap-2'>
-          <button
+          <Button
+            variant='outline'
+            size='sm'
             type='button'
             onClick={viewArtifact}
-            className='flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-accent hover:text-accent-foreground'
+            className='h-[30px] font-semibold text-xs flex shrink-0 items-center gap-1.5'
             data-track-category='SLASH_COMMAND_ARTIFACT'
             data-track-name='VIEW_FROM_BANNER'
             data-track-metadata={trackingMetadata}
           >
             {item.definition.viewActionLabel}
             <ArrowRight className='size-3' />
-          </button>
+          </Button>
 
           {item.activeCallExternalId && (
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={() => {
                 if (!isInThisCall) {
@@ -229,7 +236,7 @@ export const SlashCommandArtifactBanner = ({
               }}
               disabled={isInThisCall}
               data-ph-capture-attribute-track-id='join_call_from_banner'
-              className='flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg bg-warning px-2.5 text-xs font-semibold text-warning-foreground hover:bg-warning/90 disabled:cursor-default disabled:opacity-70'
+              className='h-[30px] font-semibold text-xs flex shrink-0 items-center gap-1.5'
               data-track-category='SLASH_COMMAND_ARTIFACT'
               data-track-name='JOIN_CALL_FROM_BANNER'
               data-track-metadata={JSON.stringify({
@@ -240,35 +247,39 @@ export const SlashCommandArtifactBanner = ({
             >
               <PhoneDefault className='size-3' />
               {isInThisCall ? 'In call' : 'Join call'}
-            </button>
+            </Button>
           )}
         </div>
 
         {showPagination && (
           <div className='flex h-[30px] shrink-0 items-center overflow-hidden rounded-lg border border-border bg-background'>
-            <button
+            <Button
+              variant='ghost'
+              size='iconLg'
               type='button'
               onClick={() => paginate(-1)}
-              className='flex h-full w-7 items-center justify-center hover:bg-accent'
+              className='flex items-center justify-center h-full w-7'
               aria-label='Previous slash command artifact banner'
               data-track-category='SLASH_COMMAND_ARTIFACT'
               data-track-name='PREVIOUS_BANNER'
             >
               <ChevronLeft className='size-3' />
-            </button>
+            </Button>
             <span className='min-w-8 text-center text-xs font-medium'>
               {currentIndex + 1} / {visibleItems.length}
             </span>
-            <button
+            <Button
+              variant='ghost'
+              size='iconLg'
               type='button'
               onClick={() => paginate(1)}
-              className='flex h-full w-7 items-center justify-center hover:bg-accent'
+              className='flex items-center justify-center h-full w-7'
               aria-label='Next slash command artifact banner'
               data-track-category='SLASH_COMMAND_ARTIFACT'
               data-track-name='NEXT_BANNER'
             >
               <ChevronRight className='size-3' />
-            </button>
+            </Button>
           </div>
         )}
       </div>

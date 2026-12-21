@@ -33,6 +33,7 @@ import { isOneToOneDMChannel } from '../ChatDirectory/ChatDirectory.utils';
 import { resolveUserStatus } from '../../../utils/statusUtils';
 import { StatusIndicator } from '../../ui/StatusIndicator';
 import { XyneAIStar } from '../../icons/xyne-ai';
+import { Button } from '@/components/ui/Button';
 
 interface ConversationHeaderMobileProps {
   channelId: string;
@@ -104,12 +105,18 @@ const ConversationHeaderMobile = ({
     <div className='relative w-full p-2 bg-transparent z-10'>
       <div className='absolute top-0 left-0 right-0 z-0 h-16 bg-linear-to-b from-background to-transparent touch-none' />
       <div className='relative flex items-center gap-x-2'>
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           aria-label='Back to chat directory'
           onClick={() => {
             void navigate(baseRoute);
           }}
-          className={cn('flex items-center justify-center rounded-full', floatingButtonClass)}
+          className={cn(
+            "border-0 text-inherit hover:text-inherit dark:hover:bg-accent [&_svg:not([class*='size-'])]:size-auto",
+            'flex items-center justify-center rounded-full',
+            floatingButtonClass,
+          )}
           style={{
             width: ROOT_SIZE,
             height: ROOT_SIZE,
@@ -133,7 +140,7 @@ const ConversationHeaderMobile = ({
               strokeLinejoin='round'
             />
           </svg>
-        </button>
+        </Button>
         <motion.div
           ref={containerRef}
           data-id='conversation-header-mobile-container'
@@ -179,16 +186,18 @@ const ConversationHeaderMobile = ({
 
           <div className='p-2'>
             <div className='flex items-center justify-between gap-2'>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 onClick={() => setIsAddPeopleDrawerOpen(true)}
-                className='w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2  h-[34px]'
+                className='text-inherit hover:bg-transparent dark:hover:bg-transparent hover:text-inherit shrink w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2  h-[34px]'
                 data-track-category='CHANNELS_MOBILE_VIEW'
                 data-track-name='ADD_PEOPLE_MOBILE'
                 data-track-metadata={JSON.stringify({ channelId: channel.id })}
               >
                 <UserPlus size={16} />
                 <span className='text-sm font-medium text-foreground'>Add</span>
-              </button>
+              </Button>
               <button
                 onClick={handleStarToggle}
                 data-ph-capture-attribute-track-id='toggle_star_channel'
@@ -212,17 +221,19 @@ const ConversationHeaderMobile = ({
                   {isStarred ? 'Unstar' : 'Star'}
                 </span>
               </button>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 onClick={(): void => void navigate('/chat/search')}
                 disabled={true}
-                className='w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2 h-[34px] disabled:opacity-50 disabled:cursor-not-allowed'
+                className='text-inherit hover:bg-transparent dark:hover:bg-transparent hover:text-inherit shrink w-full border border-border flex items-center justify-center gap-2 rounded-lg py-1.5 px-2 h-[34px] disabled:opacity-50 disabled:cursor-not-allowed'
                 data-track-category='CHANNELS_MOBILE_VIEW'
                 data-track-name='SEARCH_MOBILE'
                 data-track-metadata={JSON.stringify({ channelId: channel.id })}
               >
                 <SearchDefault size={16} />
                 <span className='text-sm font-medium text-foreground'>Search</span>
-              </button>
+              </Button>
             </div>
             <div className='space-y-1 pt-2'>
               {channelTabs?.map((tab: ConversationTabListType) => (
@@ -308,7 +319,9 @@ const ConversationHeaderMobile = ({
             />
           </div>
         </div>
-        <button
+        <Button
+          variant='outline'
+          size='iconLg'
           aria-label='Ask AI'
           onClick={() => {
             xyneAIActor.send({
@@ -318,16 +331,13 @@ const ConversationHeaderMobile = ({
             });
           }}
           style={{ width: ROOT_SIZE, height: ROOT_SIZE }}
-          className={cn(
-            'absolute right-0 top-0 flex items-center justify-center rounded-full',
-            floatingButtonClass,
-          )}
+          className="[&_svg:not([class*='size-'])]:size-[17px] absolute right-0 top-0 rounded-full"
           data-track-category='CHANNELS_MOBILE_VIEW'
           data-track-name='OPEN_XYNE_AI_MOBILE'
           data-track-metadata={JSON.stringify({ channelId: channel.id })}
         >
           <XyneAIStar size={17} />
-        </button>
+        </Button>
       </div>
       <Drawer
         open={isInfoDrawerOpen}

@@ -29,6 +29,7 @@ import AvatarGroup from '../../ui/Avatar/AvatarGroup';
 import Tooltip from '../../ui/Tooltip/Tooltip';
 import { CallJoinButton } from '../../Call/CallJoinButton/CallJoinButton';
 import { CallConfirmationModal } from '../../Call/CallConfirmationModal';
+import { Button } from '@/components/ui/Button';
 
 interface CallLinkPreviewProps {
   metadata: CallPreviewData;
@@ -201,28 +202,32 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
   // callLinkCardShown).
   const rowActions = (
     <div className='absolute -right-2 -top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity group-hover/call-card:opacity-100 group-focus-within/call-card:opacity-100'>
-      <button
+      <Button
+        variant='outline'
+        size='iconSm'
         type='button'
-        className='call-link-preview__copy-button rounded-full border border-border bg-card p-0.5 shadow-xs hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+        className='rounded-full size-5'
         onClick={handleCopy}
         aria-label='Copy call link'
         title='Copy call link'
         data-track-category='MESSAGE'
         data-track-name='COPY_CALL_LINK_PREVIEW'
       >
-        <Copy size={12} className='text-muted-foreground' />
-      </button>
+        <Copy size={12} className='text-muted-foreground size-3' />
+      </Button>
       {onClose && (
-        <button
+        <Button
+          variant='outline'
+          size='iconSm'
           type='button'
-          className='call-link-preview__close-button rounded-full border border-border bg-card p-0.5 shadow-xs hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+          className='rounded-full size-5'
           onClick={handleClose}
           aria-label='Close call preview'
           data-track-category='MESSAGE'
           data-track-name='CLOSE_CALL_LINK_PREVIEW'
         >
-          <X size={12} className='text-muted-foreground' />
-        </button>
+          <X size={12} className='text-muted-foreground size-3' />
+        </Button>
       )}
     </div>
   );
@@ -349,16 +354,18 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
         )}
 
         {isEnded && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={openDetail}
-            className='shrink-0 rounded text-muted-foreground hover:text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
+            className='shrink-0'
             aria-label={`Open call ${title}`}
             data-track-category='MESSAGE'
             data-track-name='OPEN_ENDED_CALL_LINK_PREVIEW'
           >
             <ChevronRight size={16} strokeWidth={2.5} aria-hidden='true' />
-          </button>
+          </Button>
         )}
 
         {rowActions}

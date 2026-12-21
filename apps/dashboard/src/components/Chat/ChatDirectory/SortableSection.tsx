@@ -23,6 +23,7 @@ import {
 } from '../../ui/dropdown-menu';
 import { cn } from '../../../utils/classNames';
 import Badge from '../../ui/Badge';
+import { Button } from '@/components/ui/Button';
 import SortableChannelItem from './SortableChannelItem';
 import SectionSettingsMenu, { MENU_ROW } from './SectionSettingsMenu';
 import { DEFAULT_FILTER_MODE } from './ChatDirectory.utils';
@@ -118,17 +119,19 @@ const SortableSection = ({
         )}
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               className={cn(
-                'flex items-center justify-center p-1 mr-0.5 rounded-md hover:bg-sidebar-accent shrink-0 text-sidebar-foreground hover:text-sidebar-accent-foreground transition-opacity ease-in-out duration-300',
+                'mr-0.5 size-6 shrink-0 transition-opacity ease-in-out duration-300',
                 menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
               )}
               aria-label={`${section.name} section options`}
               data-track-category='CHAT_SIDEBAR'
               data-track-name='SECTION_OPTIONS_MENU'
             >
-              <ThreeDotsMenuVertical strokeWidth={2.33} size={14} className='shrink-0' />
-            </button>
+              <ThreeDotsMenuVertical strokeWidth={2.33} size={14} className='shrink-0 size-3.5' />
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
             side='right'

@@ -199,18 +199,14 @@ const XyneCalendarSidebarComponent = (): ReactElement => {
         onToday={handleToday}
       />
       {calendarProvider && (
-        <button
+        <Button
+          variant={syncMessage?.reauth ? 'destructive' : 'ghost'}
           onClick={syncCalendar}
           disabled={isSyncing}
           data-track-category='Calendar'
           data-track-name='CALENDAR_SYNC'
           title={`Sync ${calendarProvider === 'GOOGLE' ? 'Google' : 'Microsoft'} Calendar`}
-          className={cn(
-            'flex shrink-0 items-center gap-2 border-t border-border px-3 py-2.5 text-left text-sm transition-colors disabled:opacity-60',
-            syncMessage?.reauth
-              ? 'text-destructive hover:bg-destructive/10'
-              : 'text-muted-foreground hover:bg-muted',
-          )}
+          className="text-left [&_svg:not([class*='size-'])]:size-3.5 w-full shrink-0 justify-start rounded-none border-t border-border"
         >
           {isSyncing ? (
             <Refresh className='size-3.5 shrink-0 animate-spin' aria-hidden='true' />
@@ -228,7 +224,7 @@ const XyneCalendarSidebarComponent = (): ReactElement => {
                   ? 'Syncing…'
                   : `Sync ${calendarProvider === 'GOOGLE' ? 'Google' : 'Microsoft'} Calendar`}
           </span>
-        </button>
+        </Button>
       )}
     </aside>
   );

@@ -8,6 +8,7 @@ import { queries } from '../../../zero/queries';
 import { v4 as uuidv4 } from 'uuid';
 import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.types';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface ParticipantData {
   id: string;
@@ -136,10 +137,12 @@ export const ConversationSubscription = React.forwardRef<
       };
 
       return (
-        <button
+        <Button
           ref={ref}
+          variant='ghost'
+          size='iconSm'
           onClick={handleClick}
-          className={`text-foreground ${className}`}
+          className={className}
           title={
             isSubscribed
               ? 'Subscribed • Click to unsubscribe from notifications'
@@ -154,7 +157,7 @@ export const ConversationSubscription = React.forwardRef<
           ) : (
             <NotificationBellOff size={16} className='text-muted-foreground' />
           )}
-        </button>
+        </Button>
       );
     }
 

@@ -67,6 +67,7 @@ import type {
   ThinkingLevel,
 } from './Composer.types';
 import { AUTO_MODEL_DESCRIPTION, fitCount } from './Composer.utils';
+import { Button } from '@/components/ui/Button';
 
 // ── Shared chrome ───────────────────────────────────────────────────────────
 
@@ -107,24 +108,21 @@ export function ToolbarIconButton({
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>): ReactElement {
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='iconSm'
       type='button'
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
       title={label}
-      className={cn(
-        'inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors',
-        'hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent',
-        active && 'bg-secondary text-foreground',
-        className,
-      )}
+      className={cn('shrink-0', active && 'bg-secondary text-foreground', className)}
       data-track-category='XyneAI'
       data-track-name={trackName}
       {...rest}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -210,28 +208,32 @@ function TrayPill({ item }: { item: ComposerTrayItem }): ReactElement {
           {item.icon}
         </span>
         {item.onRemove && (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={item.onRemove}
             aria-label={`Remove ${item.label}`}
-            className='absolute inset-0 grid place-items-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/pill:opacity-100'
+            className='absolute inset-0 grid place-items-center rounded border-0 text-muted-foreground opacity-0 transition-opacity hover:bg-transparent hover:text-foreground focus-visible:opacity-100 group-hover/pill:opacity-100 dark:hover:bg-transparent'
             data-track-category='XyneAI'
             data-track-name='REMOVE_CONTEXT_PILL'
           >
             <X className='size-3.5' aria-hidden strokeWidth={2} />
-          </button>
+          </Button>
         )}
       </span>
       {item.onClick ? (
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={item.onClick}
-          className='min-w-0 text-left'
+          className='justify-start min-w-0 text-left'
           data-track-category='XyneAI'
           data-track-name='OPEN_CONTEXT_PILL'
         >
           {label}
-        </button>
+        </Button>
       ) : (
         label
       )}
@@ -279,15 +281,17 @@ export function ContextTray({
   const shown = expanded ? items.length : Math.min(visibleCount, items.length);
   const hidden = items.length - shown;
   const more = (count: number): ReactElement => (
-    <button
+    <Button
+      variant='ghost'
+      size='sm'
       type='button'
       onClick={() => setExpanded(true)}
-      className='h-7 shrink-0 rounded-lg px-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground'
+      className='shrink-0 h-7'
       data-track-category='XyneAI'
       data-track-name='EXPAND_CONTEXT_PILLS'
     >
       +{count} more
-    </button>
+    </Button>
   );
 
   return (
@@ -333,12 +337,14 @@ export function ContextTray({
               {hidden > 0 && more(hidden)}
             </div>
             {(hidden > 0 || expanded) && (
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setExpanded(v => !v)}
                 aria-label={expanded ? 'Show less context' : 'Show all context'}
                 aria-expanded={expanded}
-                className='grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:text-foreground'
+                className='grid shrink-0 place-items-center size-7'
                 data-track-category='XyneAI'
                 data-track-name={expanded ? 'COLLAPSE_CONTEXT_PILLS' : 'EXPAND_CONTEXT_PILLS'}
               >
@@ -346,7 +352,7 @@ export function ContextTray({
                   className={cn('size-4 transition-transform', expanded && 'rotate-180')}
                   aria-hidden
                 />
-              </button>
+              </Button>
             )}
           </div>
         </motion.div>
@@ -560,19 +566,18 @@ export function PlusMenu({
       }}
     >
       <Menu.Trigger asChild disabled={disabled}>
-        <button
+        <Button
+          variant='ghost'
+          size='iconSm'
           type='button'
           aria-label='Add to message'
           title='Add to message'
-          className={cn(
-            'inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
-            'data-[state=open]:bg-secondary data-[state=open]:text-foreground',
-          )}
+          className='shrink-0'
           data-track-category='XyneAI'
           data-track-name='OPEN_PLUS_MENU'
         >
           <Plus className='size-[18px]' aria-hidden strokeWidth={1.75} />
-        </button>
+        </Button>
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Content
@@ -1095,16 +1100,18 @@ export function ModelMenu({
   return (
     <Menu.Root onOpenChange={open => !open && setQuery('')}>
       <Menu.Trigger asChild disabled={model.disabled}>
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           title={selected ? selected.id : (model.defaultModel ?? 'Auto')}
-          className='inline-flex h-8 min-w-0 shrink items-center rounded-full px-3 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:bg-secondary data-[state=open]:text-foreground'
+          className='justify-start inline-flex min-w-0 shrink items-center rounded-full'
           data-track-category='XyneAI'
           data-track-name='OPEN_MODEL_SELECTOR'
           data-testid='composer-model'
         >
           <span className='truncate'>{pillLabel}</span>
-        </button>
+        </Button>
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Content

@@ -38,6 +38,7 @@ import { cn } from '../../../utils/classNames';
 import type { RelatedItem, RelatedLabel } from '../../../types/search';
 import { KINDS, LABELS, LABEL_ORDER, plain, snippetOf, whereOf } from './relatedContextDisplay';
 import { useChannelLabel } from './useRelatedWhere';
+import { Button } from '@/components/ui/Button';
 
 /** The DOM id of an item's row, for the list's aria-activedescendant. */
 const rowId = (item: RelatedItem): string => `related-row-${item.id.replace(/[^\w-]/g, '-')}`;
@@ -206,20 +207,22 @@ function Row({ item, selected, onSelect, onJump }: RowProps): ReactElement {
             </span>
           )}
           <Tooltip content='Open where it is' side='top' delayDuration={400}>
-            <button
+            <Button
+              variant='ghost'
+              size='iconSm'
               type='button'
               onClick={event => {
                 event.stopPropagation();
                 onJump(event);
               }}
-              className='-my-1 hidden size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-activity-chip-hover hover:text-foreground focus-visible:flex focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover:flex group-data-selected:flex'
+              className='focus-visible:flex group-hover:flex group-data-selected:flex -my-1 hidden shrink-0 items-center justify-center size-6'
               aria-label={`Open ${title} where it is`}
               data-track-category='CHAT_INPUT'
               data-track-name='RELATED_CONTEXT_JUMP'
               data-track-label={item.label}
             >
               <ArrowUpRight className='size-3.5' aria-hidden />
-            </button>
+            </Button>
           </Tooltip>
         </div>
         <div className='mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-muted-foreground'>
@@ -251,17 +254,19 @@ function NoPreview({
   return (
     <div className='flex h-full flex-col items-center justify-center gap-3 p-8 text-center'>
       <p className='text-sm text-muted-foreground'>This one can’t be shown here.</p>
-      <button
+      <Button
+        size='sm'
+        variant='secondary'
         type='button'
         onClick={onJump}
-        className='flex items-center gap-1.5 rounded-[6px] bg-activity-chip px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-activity-chip-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+        className='flex items-center gap-1.5'
         data-track-category='CHAT_INPUT'
         data-track-name='RELATED_CONTEXT_JUMP'
         data-track-label={item.label}
       >
         Open where it is
         <ArrowUpRight className='size-3.5' aria-hidden />
-      </button>
+      </Button>
     </div>
   );
 }

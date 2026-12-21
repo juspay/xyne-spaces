@@ -6,6 +6,7 @@ import { X, Star, CheckCircle2, TriangleAlert, Sparkles } from 'lucide-react';
 import { cn } from '../../../../utils/classNames';
 import type { DisplaySearchResult } from '../../../../types/search';
 import { buildFeatureSections, buildVerdict, formatValue, barFraction } from './rankingFeatures';
+import { Button } from '@/components/ui/Button';
 
 interface SearchCompareDialogProps {
   open: boolean;
@@ -102,16 +103,18 @@ export function SearchCompareDialog({
                   {' · why the ranker ordered them this way'}
                 </p>
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={onClose}
                 data-track-category='SEARCH_COMPARE'
                 data-track-name='CLOSE_COMPARE_DIALOG'
                 title='Close'
                 aria-label='Close'
-                className='ml-auto shrink-0 p-2 rounded-md text-muted-foreground hover:bg-muted active:scale-[0.96] transition'
+                className='ml-auto shrink-0'
               >
                 <X size={16} />
-              </button>
+              </Button>
             </div>
 
             {/* Verdict */}
@@ -165,7 +168,9 @@ export function SearchCompareDialog({
                           <span className='text-[11px] font-semibold tabular-nums px-1.5 py-0.5 rounded bg-muted text-muted-foreground'>
                             #{i + 1}
                           </span>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='iconSm'
                             onClick={() => onToggleRelevant(r.id)}
                             data-track-category='SEARCH_COMPARE'
                             data-track-name='TOGGLE_RESULT_RELEVANT'
@@ -175,27 +180,30 @@ export function SearchCompareDialog({
                             aria-label={
                               isRelevant ? 'Unmark relevant' : 'Mark as a correct / relevant result'
                             }
-                            className='shrink-0 p-1 rounded hover:bg-muted active:scale-[0.96] transition'
+                            className='shrink-0 size-6'
                           >
                             <Star
                               size={14}
                               className={cn(
+                                'size-3.5',
                                 isRelevant
                                   ? 'fill-amber-400 text-amber-400'
                                   : 'text-muted-foreground',
                               )}
                             />
-                          </button>
-                          <button
+                          </Button>
+                          <Button
+                            variant='ghost'
+                            size='iconSm'
                             onClick={() => onRemove(r.id)}
                             data-track-category='SEARCH_COMPARE'
                             data-track-name='REMOVE_FROM_COMPARISON'
                             title='Remove from comparison'
                             aria-label='Remove from comparison'
-                            className='ml-auto shrink-0 p-1 rounded text-muted-foreground hover:bg-muted hover:text-foreground active:scale-[0.96] transition'
+                            className='ml-auto shrink-0 size-6'
                           >
-                            <X size={13} />
-                          </button>
+                            <X className='size-[13px]' size={13} />
+                          </Button>
                         </div>
                         <p
                           className='mt-1.5 text-[13px] font-medium text-foreground truncate'

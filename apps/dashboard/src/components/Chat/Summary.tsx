@@ -814,15 +814,17 @@ export const Summary = (props: SummaryProps): ReactElement => {
           )}
         </div>
         <div className='flex justify-start items-center gap-2'>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             aria-label='Close summary'
             onClick={onClose}
-            className='p-2 rounded-lg outline-solid outline-1 -outline-offset-1 outline-input flex justify-center items-center gap-2.5 overflow-hidden hover:bg-accent transition-colors'
+            className='overflow-hidden flex justify-center items-center gap-2.5'
             data-track-category='CHAT_SUMMARY'
             data-track-name='Close_Summary'
           >
-            <X className='w-4 h-4 text-foreground' />
-          </button>
+            <X className='size-4 w-4 h-4 text-foreground' />
+          </Button>
         </div>
       </div>
 
@@ -930,17 +932,19 @@ export const Summary = (props: SummaryProps): ReactElement => {
                           <span className='text-foreground'>
                             <span dangerouslySetInnerHTML={{ __html: formattedPoint }} />
                             {hasValidCitation && messageNumber && (
-                              <button
+                              <Button
+                                variant='secondary'
+                                size='sm'
                                 type='button'
                                 onClick={(): void => handleCitationClick(messageNumber)}
-                                className="ml-1 inline-flex h-[17px] px-1 justify-center items-center rounded-[3px] bg-muted-foreground/20 text-foreground font-['Inter'] text-[10px] font-normal leading-[18px] hover:bg-muted-foreground/30 transition-colors cursor-pointer align-middle"
+                                className='text-[10px] ml-1 inline-flex justify-center items-center h-5'
                                 title={`Jump to message ${keypointNum}`}
                                 data-track-category='CHAT_SUMMARY'
                                 data-track-name='Jump_To_Citation'
                                 data-track-metadata={JSON.stringify({ messageNumber })}
                               >
                                 {keypointNum}
-                              </button>
+                              </Button>
                             )}
                           </span>
                         </li>
@@ -953,17 +957,18 @@ export const Summary = (props: SummaryProps): ReactElement => {
 
             <div className='flex items-center justify-between pt-4 border-t border-border'>
               <p className='text-xs text-muted-foreground'>AI-generated messages may be wrong.</p>
-              <button
+              <Button
+                size='sm'
+                variant='ghost'
                 type='button'
                 onClick={handleCopy}
-                className='p-1.5 rounded hover:bg-muted-foreground/20 transition-colors cursor-pointer'
                 title={copied ? 'Copied!' : 'Copy summary'}
                 aria-label={copied ? 'Copied!' : 'Copy summary'}
                 data-track-category='CHAT_SUMMARY'
                 data-track-name='Copy_Summary'
               >
-                {copied ? <Check className='w-3.5 h-3.5 text-green-600' /> : <CopyIcon />}
-              </button>
+                {copied ? <Check className='text-green-600 size-3.5' /> : <CopyIcon />}
+              </Button>
             </div>
           </div>
         )}

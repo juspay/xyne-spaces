@@ -1067,10 +1067,12 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
                   ) : (
                     <span className='text-xs'>{target.name}</span>
                   )}
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='iconSm'
                     type='button'
                     onClick={() => handleRemoveTarget(target.id)}
-                    className='rounded-full p-0.5 transition-colors'
+                    className='rounded-full size-5'
                     aria-label={`Remove ${target.name}`}
                     data-track-category='FORWARD_MESSAGE_MODAL'
                     data-track-name='REMOVE_FORWARD_TARGET'
@@ -1079,8 +1081,8 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
                       targetName: target.name,
                     })}
                   >
-                    <X className='h-3 w-3' />
-                  </button>
+                    <X className='size-3' />
+                  </Button>
                 </Badge>
               );
             })}

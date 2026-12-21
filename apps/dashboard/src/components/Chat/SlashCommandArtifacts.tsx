@@ -29,6 +29,7 @@ import { mutators } from '../../zero/mutators';
 import { useFlow } from '../flowUI/FlowContext';
 import { useActiveSlashCommandArtifact } from './SlashCommandArtifactSideEffects';
 import { PhoneDefault } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Composer entry for a slash-command artifact. Presentation and side-effect
@@ -444,7 +445,9 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
           </span>
         )}
         {canCloseArtifact && (
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={event => {
               event.preventDefault();
@@ -453,7 +456,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             }}
             disabled={isClosing}
             data-ph-capture-attribute-track-id='close_slash_command_artifact'
-            className='-mr-1 ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60'
+            className='-mr-1 ml-auto flex shrink-0 items-center justify-center size-6'
             aria-label={`Close this ${definition.bodyNoun}`}
             title={`Close this ${definition.bodyNoun}`}
             data-prevent-thread
@@ -462,7 +465,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             data-track-metadata={trackingMetadata}
           >
             <X className='size-4' />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -482,7 +485,9 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
                 Call ended{endedDuration ? ` · lasted ${endedDuration}` : ''} · {joinedCount} joined
               </span>
             </div>
-            <button
+            <Button
+              variant='outline'
+              size='lg'
               type='button'
               onClick={event => {
                 event.preventDefault();
@@ -491,7 +496,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
               }}
               disabled={isInCall || !canActOnArtifact}
               data-ph-capture-attribute-track-id='start_new_call_from_artifact'
-              className='inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60'
+              className='font-semibold inline-flex items-center gap-2'
               data-prevent-thread
               data-track-category='SLASH_COMMAND_ARTIFACT'
               data-track-name='START_NEW_CALL'
@@ -499,7 +504,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             >
               <PhoneDefault className='size-4' />
               Start a new call
-            </button>
+            </Button>
           </>
         ) : resolvedState === 'active' ? (
           <>
@@ -514,7 +519,9 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
               <PhoneDefault className='size-4' />
               <span>Call live{activeDuration ? ` · ${activeDuration}` : ''}</span>
             </div>
-            <button
+            <Button
+              variant='outline'
+              size='lg'
               type='button'
               onClick={event => {
                 event.preventDefault();
@@ -522,7 +529,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
                 void handleCopyCallLink();
               }}
               disabled={!linkedCall?.roomLink || isCopying}
-              className='inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60'
+              className='font-semibold inline-flex items-center gap-2'
               data-prevent-thread
               data-track-category='SLASH_COMMAND_ARTIFACT'
               data-track-name='COPY_CALL_LINK'
@@ -530,10 +537,12 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             >
               <Copy className='size-4' />
               Copy link
-            </button>
+            </Button>
           </>
         ) : (
-          <button
+          <Button
+            variant='secondary'
+            size='lg'
             type='button'
             onClick={event => {
               event.preventDefault();
@@ -542,7 +551,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
             }}
             disabled={!canActOnArtifact || isInCall}
             data-ph-capture-attribute-track-id='start_call_from_artifact'
-            className='inline-flex h-10 items-center gap-2 rounded-lg bg-foreground px-4 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60'
+            className='font-semibold inline-flex items-center gap-2 transition-opacity bg-foreground text-sm text-background'
             data-prevent-thread
             data-track-category='SLASH_COMMAND_ARTIFACT'
             data-track-name='START_CALL'
@@ -550,7 +559,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
           >
             <PhoneDefault className='size-4' />
             Start call
-          </button>
+          </Button>
         )}
       </div>
 

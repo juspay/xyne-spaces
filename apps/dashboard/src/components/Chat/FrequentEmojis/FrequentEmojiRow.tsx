@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { useFrequentEmojis } from '../../../hooks/useFrequentEmojis';
 import { getEmojiDisplayName, renderEmoji } from '../../../utils/customEmojiUtils';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 interface FrequentEmojiRowProps {
   /** Receives the stored reaction token — unicode char, or `custom:<emojiId>:<name>`. */
@@ -35,8 +36,10 @@ export const FrequentEmojiRow = ({
       </span>
       <div className='flex flex-wrap items-center gap-1'>
         {frequentEmojis.map(emoji => (
-          <button
+          <Button
             key={emoji}
+            variant='ghost'
+            size='iconSm'
             type='button'
             onClick={() => onSelect(emoji)}
             title={getEmojiDisplayName(emoji)}
@@ -44,13 +47,10 @@ export const FrequentEmojiRow = ({
             data-track-category='HOVER_ACTIONS_TOOLBAR'
             data-track-name='FREQUENT_EMOJI_SELECTED'
             data-track-metadata={trackMetadata}
-            className={cn(
-              'flex size-7 items-center justify-center rounded',
-              'hover:bg-accent focus-visible:bg-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring',
-            )}
+            className='size-7'
           >
             {renderEmoji(emoji, 'w-5 h-5', 'text-lg')}
-          </button>
+          </Button>
         ))}
       </div>
     </div>

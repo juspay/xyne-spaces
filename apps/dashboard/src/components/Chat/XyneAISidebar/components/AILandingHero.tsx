@@ -27,6 +27,7 @@ import { RecapPanel } from '../../../RecapPanel';
 import type { RecapCard } from '../../../RecapPanel/RecapPanel.types';
 import { xyneAIActor, type ThreadInfo } from '../../../../machines/xyneAIMachine';
 import { XyneAIStar } from '../../../icons/xyne-ai';
+import { Button } from '@/components/ui/Button';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -280,15 +281,17 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
                       <>Yesterday&apos;s recaps &mdash; all caught up</>
                     )}
                   </p>
-                  <button
+                  <Button
+                    variant='link'
+                    size='inline'
                     type='button'
                     onClick={() => void navigate('/chat/dir/recap')}
-                    className='self-start text-xs text-primary hover:underline sm:ml-4 sm:shrink-0'
+                    className='text-xs self-start sm:ml-4 sm:shrink-0'
                     data-track-category='AILanding'
                     data-track-name='ViewAllRecaps'
                   >
                     View all
-                  </button>
+                  </Button>
                 </div>
 
                 {/* Section label */}
@@ -376,16 +379,18 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
                   {selectedCard.channelName}
                 </h2>
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 type='button'
                 onClick={() => setSelectedCard(null)}
-                className='flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground/50 transition-colors hover:bg-accent hover:text-foreground'
+                className='flex items-center justify-center rounded-full size-6'
                 aria-label='Close'
                 data-track-category='AILanding'
                 data-track-name='CloseRecapPreview'
               >
-                <X className='h-3.5 w-3.5' />
-              </button>
+                <X className='size-3.5' />
+              </Button>
             </div>
 
             {/* Bullet points with inline citation badges */}
@@ -403,7 +408,9 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
                         ),
                       }}
                     />
-                    <button
+                    <Button
+                      variant='secondary'
+                      size='sm'
                       type='button'
                       onClick={() =>
                         handleRecapCitationClick(
@@ -413,13 +420,13 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
                           selectedCard.drilldown,
                         )
                       }
-                      className="ml-1 inline-flex h-[17px] px-1 justify-center items-center rounded-[3px] bg-muted text-muted-foreground font-['Inter'] text-[10px] font-normal leading-[18px] hover:bg-accent transition-colors cursor-pointer align-middle"
+                      className='text-[10px] ml-1 inline-flex justify-center items-center h-5'
                       title={`View source for point ${idx + 1}`}
                       data-track-category='AILanding'
                       data-track-name='ViewRecapCitation'
                     >
                       {selectedCard.citationIndices?.[`${idx + 1}`] ?? idx + 1}
-                    </button>
+                    </Button>
                   </span>
                 </li>
               ))}
@@ -432,29 +439,33 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
               </span>
               <div className='flex items-center gap-3'>
                 {buildAskAIThreadInfo(selectedCard) && (
-                  <button
+                  <Button
+                    variant='link'
+                    size='inline'
                     type='button'
                     onClick={() => handleAskAIAboutRecapReference(selectedCard)}
-                    className='inline-flex items-center gap-1 text-xs text-primary transition-colors hover:underline'
+                    className="text-xs [&_svg:not([class*='size-'])]:size-[13px] inline-flex items-center gap-1"
                     data-track-category='AILanding'
                     data-track-name='AskAIRecapReference'
                   >
                     <XyneAIStar size={13} />
                     Ask AI
-                  </button>
+                  </Button>
                 )}
-                <button
+                <Button
+                  className='text-xs'
+                  variant='link'
+                  size='inline'
                   type='button'
                   onClick={() => {
                     setSelectedCard(null);
                     void navigate('/chat/dir/recap');
                   }}
-                  className='text-xs text-primary transition-colors hover:underline'
                   data-track-category='AILanding'
                   data-track-name='ViewAllFromRecapPreview'
                 >
                   View all recaps
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -511,15 +522,17 @@ export class AILandingHeroErrorBoundary extends Component<
           <p className='text-sm text-muted-foreground'>
             Something went wrong loading the AI assistant.
           </p>
-          <button
+          <Button
+            className='text-xs'
+            variant='link'
+            size='inline'
             type='button'
             onClick={() => this.setState({ hasError: false })}
-            className='text-xs text-primary underline underline-offset-2 hover:text-primary/80 transition-colors'
             data-track-category='AILanding'
             data-track-name='RetryAfterError'
           >
             Try again
-          </button>
+          </Button>
         </div>
       );
     }

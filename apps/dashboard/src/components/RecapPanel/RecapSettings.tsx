@@ -128,16 +128,18 @@ const ChannelListItem = ({
         {isSelected && (
           <Popover
             trigger={
-              <button
+              <Button
+                variant='ghost'
+                size='iconLg'
                 type='button'
-                className='p-3 rounded transition-colors shrink-0 text-muted-foreground hover:text-foreground hover:bg-accent'
+                className='shrink-0'
                 title={customPrompt ? 'Edit custom recap prompt' : 'Add custom recap prompt'}
                 aria-label={customPrompt ? 'Edit custom recap prompt' : 'Add custom recap prompt'}
                 data-track-category='RECAP_SETTINGS'
                 data-track-name='OPEN_CUSTOM_PROMPT_POPOVER'
               >
                 <Pencil size={14} className={customPrompt ? 'text-blue-500' : ''} />
-              </button>
+              </Button>
             }
             open={isPopoverOpen}
             onOpenChange={setIsPopoverOpen}
@@ -171,30 +173,34 @@ const ChannelListItem = ({
               <div className='flex items-center justify-between mt-3'>
                 <p className='text-xs text-muted-foreground'>Guides your personalized recap.</p>
                 <div className='flex gap-2'>
-                  <button
+                  <Button
+                    className='px-2.5 py-1 text-xs'
+                    variant='outline'
+                    size='inline'
                     type='button'
                     onClick={() => {
                       setLocalDraft('');
                       onCustomPromptChange('');
                     }}
-                    className='px-2.5 py-1 text-xs rounded border border-input text-muted-foreground hover:text-foreground hover:bg-accent transition-colors'
                     data-track-category='RECAP_SETTINGS'
                     data-track-name='CLEAR_CUSTOM_PROMPT'
                   >
                     Clear
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    className='px-2.5 py-1 text-xs'
+                    variant='default'
+                    size='inline'
                     type='button'
                     onClick={() => {
                       onCustomPromptChange(localDraft);
                       setIsPopoverOpen(false);
                     }}
-                    className='px-2.5 py-1 text-xs rounded bg-blue-500 text-white hover:bg-blue-600 transition-colors font-medium'
                     data-track-category='RECAP_SETTINGS'
                     data-track-name='SAVE_CUSTOM_PROMPT'
                   >
                     Save
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
@@ -372,16 +378,18 @@ const RecapSettings = ({ isOpen, onClose, onSaved }: RecapSettingsProps): ReactE
         {/* Header */}
         <div className='p-4 border-b border-border flex items-center justify-between'>
           <h3 className='font-bold text-foreground text-xl'>Choose your channels</h3>
-          <button
+          <Button
+            variant='ghost'
+            size='iconSm'
             onClick={handleCancel}
-            className='p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors duration-200'
+            className='duration-200 size-7'
             aria-label='Close'
             title='Close'
             data-track-category='RECAP_SETTINGS'
             data-track-name='CLOSE_MODAL'
           >
-            <X size={20} />
-          </button>
+            <X className='size-5' size={20} />
+          </Button>
         </div>
 
         {/* Content */}

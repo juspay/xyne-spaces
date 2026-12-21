@@ -157,6 +157,7 @@ import type { SidePanelState } from './SidePanel/PanelTypes';
 import { SearchResultsSidePanel } from './SidePanel/SidePanel';
 import { resolveResultClick } from './SidePanel/ResultClickResolver';
 import ChannelIcon from '../ChannelIcon/ChannelIcon';
+import { Button } from '@/components/ui/Button';
 
 function parseDocTypeParam(value: string | null): SearchResultsFilters['docType'] | null {
   return value && (VALID_DOC_TYPES as string[]).includes(value)
@@ -1412,30 +1413,34 @@ const SearchResults = (): ReactElement => {
               link out of it — and it is the one screen that renders no AppNavigator, so it
               had no in-app way back at all. Going back lands on the palette's own history
               entry, which reopens cmd+K with the search still in it. */}
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             aria-label='Back'
             onClick={() => void navigate(-1)}
-            className='size-7 shrink-0 flex items-center justify-center rounded-[10px] border border-transparent transition-colors text-sidebar-secondary-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent'
+            className='shrink-0 flex items-center justify-center size-7'
             data-track-category='SEARCH_RESULTS'
             data-track-name='GO_BACK'
           >
             <ArrowLeft size={16} />
-          </button>
+          </Button>
           {/* Paired with Back so a step backwards is undoable — refining a query pushes
               history entries, and without this the only way forward is retyping. Mirrors
               Back exactly, including staying enabled: forward past the end of the stack
               is a harmless no-op. */}
-          <button
+          <Button
+            variant='outline'
+            size='iconSm'
             type='button'
             aria-label='Forward'
             onClick={() => void navigate(1)}
-            className='size-7 shrink-0 flex items-center justify-center rounded-[10px] border border-transparent transition-colors text-sidebar-secondary-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent'
+            className='shrink-0 flex items-center justify-center size-7'
             data-track-category='SEARCH_RESULTS'
             data-track-name='GO_FORWARD'
           >
             <ArrowRight size={16} />
-          </button>
+          </Button>
           <div ref={queryBoxRef} className='flex-1 min-w-0'>
             <SearchQueryInput
               query={query}
@@ -1452,17 +1457,19 @@ const SearchResults = (): ReactElement => {
           {!isMobile && (
             <div className='relative shrink-0'>
               <Tooltip content={<span>Collapse to modal</span>} side='bottom'>
-                <button
+                <Button
+                  variant='outline'
+                  size='iconSm'
                   type='button'
                   aria-label='Collapse to modal'
                   onPointerEnter={drawPageUnderFullPage}
                   onClick={handleCollapseToModal}
-                  className='size-7 shrink-0 flex items-center justify-center rounded-[10px] border border-border transition-colors text-sidebar-secondary-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent'
+                  className='shrink-0 flex items-center justify-center size-7'
                   data-track-category='SEARCH_RESULTS'
                   data-track-name='COLLAPSE_TO_MODAL'
                 >
-                  <Minimize2 size={14} />
-                </button>
+                  <Minimize2 className='size-3.5' size={14} />
+                </Button>
               </Tooltip>
               {announcingFullPage && (
                 <FullPageSnackbar
@@ -1611,14 +1618,16 @@ const SearchResults = (): ReactElement => {
               <span className='text-xs text-foreground'>
                 <span className='font-semibold tabular-nums'>{selected.length}</span> selected
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 onClick={clearSelection}
                 data-track-category='SEARCH_RESULTS'
                 data-track-name='CLEAR_COMPARE'
-                className='text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-full hover:bg-muted active:scale-[0.96] transition'
+                className='px-2 py-1 text-xs rounded-full'
               >
                 Clear
-              </button>
+              </Button>
               <button
                 onClick={() => setCompareOpen(true)}
                 disabled={selected.length < 2}
@@ -2294,14 +2303,16 @@ function ResultsBody({
             )}
           </div>
           {hasMore && (
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               onClick={() => toggleSection(sectionKey, isExpanded)}
-              className='mt-2 px-1 text-xs text-muted-foreground hover:text-foreground hover:underline'
+              className='text-xs mt-2'
               data-track-category='SEARCH_RESULTS'
               data-track-name='TOGGLE_LOCAL_SECTION'
             >
               {isExpanded ? 'See less' : `See ${hiddenCount} more`}
-            </button>
+            </Button>
           )}
         </div>
       );
@@ -2326,14 +2337,16 @@ function ResultsBody({
           </p>
           <div className='space-y-2'>{displayItems.map((result, i) => renderCard(result, i))}</div>
           {hasMore && (
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               onClick={() => toggleSection('user', isExpanded)}
-              className='mt-2 px-1 text-xs text-muted-foreground hover:text-foreground hover:underline'
+              className='text-xs mt-2'
               data-track-category='SEARCH_RESULTS'
               data-track-name='TOGGLE_USERS_SECTION'
             >
               {isExpanded ? 'See less' : `See ${hiddenCount} more`}
-            </button>
+            </Button>
           )}
         </div>
       );
@@ -2569,15 +2582,16 @@ function MobileLayout({ selectedPanel, onClose, resultsColumn }: LayoutProps): R
         >
           {selectedPanel.kind === 'thread' && (
             <div className='flex items-center justify-end p-2 border-b border-border'>
-              <button
+              <Button
+                variant='ghost'
+                size='iconSm'
                 onClick={onClose}
-                className='p-2 rounded-md hover:bg-accent'
                 aria-label='Close thread'
                 data-track-category='SEARCH_RESULTS'
                 data-track-name='CLOSE_THREAD_PANEL'
               >
-                <X size={18} />
-              </button>
+                <X className='size-4.5' size={18} />
+              </Button>
             </div>
           )}
           <div className='flex-1 min-h-0'>
