@@ -21,7 +21,8 @@ const MAX_LISTED_TITLES = 10;
 const XYNE_AI_TRIGGER = "chat";
 
 const commandsKey = (conversationId: string): string => `claw:panel-commands:${conversationId}`;
-const preferenceKey = (conversationId: string): string => `claw:thread-preference:${conversationId}`;
+const preferenceKey = (conversationId: string, userId: string): string =>
+  `claw:thread-preference:${conversationId}:${userId}`;
 
 type PanelTarget =
   | { artifactId: string }
@@ -34,6 +35,8 @@ type PanelTarget =
   | { closePanel: true };
 
 export type PanelCommand = PanelTarget & { id: string; at: number };
+
+type OwnedPanelCommand = PanelCommand & { ownerId: string };
 
 export interface ThreadPreference {
   showChannelAgentThreads: boolean;
@@ -92,13 +95,14 @@ function parseTarget(parsed: Record<string, unknown>): PanelTarget | null {
   return typeof artifactId === "string" && artifactId ? { artifactId } : null;
 }
 
-export function parsePanelCommand(raw: string | null): PanelCommand | null {
+export function parsePanelCommand(raw: string | null): OwnedPanelCommand | null {
   const parsed = parseJson(raw);
   if (!parsed || !validTime(parsed["at"])) return null;
   const id = parsed["id"];
-  if (typeof id !== "string" || !id) return null;
+  const ownerId = parsed["ownerId"];
+  if (typeof id !== "string" || !id || typeof ownerId !== "string" || !ownerId) return null;
   const target = parseTarget(parsed);
-  return target ? { ...target, id, at: parsed["at"] } : null;
+  return target ? { ...target, id, at: parsed["at"], ownerId } : null;
 }
 
 export function parseThreadPreference(raw: string | null): ThreadPreference | null {
@@ -109,13 +113,34 @@ export function parseThreadPreference(raw: string | null): ThreadPreference | nu
   return { showChannelAgentThreads: show, at: parsed["at"] };
 }
 
-export async function readPanelCommands(conversationId: string): Promise<PanelCommand[]> {
+export async function readPanelCommands(
+  conversationId: string,
+  requesterAliases: readonly string[],
+): Promise<PanelCommand[]> {
   const raws = await redisService.getConnection().lrange(commandsKey(conversationId), 0, -1);
-  return raws.map(parsePanelCommand).filter((command): command is PanelCommand => command !== null);
+  const commands: PanelCommand[] = [];
+  for (const raw of raws) {
+    const parsed = parsePanelCommand(raw);
+    if (!parsed || !requesterAliases.includes(parsed.ownerId)) continue;
+    const { ownerId: _ownerId, ...command } = parsed;
+    commands.push(command);
+  }
+  return commands;
 }
 
-export async function readThreadPreference(conversationId: string): Promise<ThreadPreference | null> {
-  return parseThreadPreference(await redisService.getConnection().get(preferenceKey(conversationId)));
+export async function readThreadPreference(
+  conversationId: string,
+  requesterAliases: readonly string[],
+): Promise<ThreadPreference | null> {
+  const ids = [...new Set(requesterAliases)].filter(Boolean);
+  if (ids.length === 0) return null;
+  const raws = await redisService.getConnection().mget(ids.map((id) => preferenceKey(conversationId, id)));
+  let latest: ThreadPreference | null = null;
+  for (const raw of raws) {
+    const preference = parseThreadPreference(raw);
+    if (preference && (!latest || preference.at > latest.at)) latest = preference;
+  }
+  return latest;
 }
 
 async function store(key: string, conversationId: string, value: object): Promise<void> {
@@ -123,9 +148,9 @@ async function store(key: string, conversationId: string, value: object): Promis
   signalArtifacts(conversationId);
 }
 
-async function sendCommand(conversationId: string, target: PanelTarget): Promise<void> {
+async function sendCommand(conversationId: string, ownerId: string, target: PanelTarget): Promise<void> {
   const key = commandsKey(conversationId);
-  const command: PanelCommand = { ...target, id: randomUUID(), at: Date.now() };
+  const command: OwnedPanelCommand = { ...target, id: randomUUID(), at: Date.now(), ownerId };
   await redisService
     .getConnection()
     .multi()
@@ -242,7 +267,7 @@ export async function openInThreadPanel(input: {
   try {
     const resolved = await resolveTarget({ url, file, browser, title: text(input.args["title"]) }, run);
     if (!("target" in resolved)) return resolved;
-    await sendCommand(run.conversationId, resolved.target);
+    await sendCommand(run.conversationId, run.userId, resolved.target);
     log.info(`[panel-focus] open run=${run.runId} conversation=${run.conversationId} kind=${Object.keys(resolved.target)[0]}`);
     return {
       ok: true,
@@ -269,7 +294,7 @@ export async function setThreadAgentThreadsPreference(input: {
   if (!("runId" in run)) return run;
 
   try {
-    await store(preferenceKey(run.conversationId), run.conversationId, { showChannelAgentThreads: show });
+    await store(preferenceKey(run.conversationId, run.userId), run.conversationId, { showChannelAgentThreads: show });
     log.info(`[panel-focus] sidebar agent threads run=${run.runId} show=${show}`);
     return {
       ok: true,
@@ -317,7 +342,7 @@ export async function controlThreadPanel(input: {
   if (!("runId" in run)) return run;
 
   try {
-    await sendCommand(run.conversationId, wanted.target);
+    await sendCommand(run.conversationId, run.userId, wanted.target);
     log.info(`[panel-focus] control run=${run.runId} conversation=${run.conversationId} kind=${Object.keys(wanted.target)[0]}`);
     return { ok: true, content: `${wanted.done} It applies when the user has the thread open.` };
   } catch (err) {

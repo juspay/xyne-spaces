@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   attachments: [] as Array<{ id: string; metadata: unknown; mimeType: string; size: number; thumbnailUrl: string | null }>,
   panelCommands: [] as Array<Record<string, unknown>>,
   preference: null as string | null,
+  readAliases: [] as readonly string[],
 }));
 
 // Keep the suite hermetic: these modules pull in the generated Prisma client
@@ -17,7 +18,10 @@ const state = vi.hoisted(() => ({
 vi.mock("../lib/users-jit.js", () => ({ orgIdForSpacesUser: vi.fn(async () => null) }));
 vi.mock("../lib/panel-signals.js", () => ({ signalArtifacts: vi.fn() }));
 vi.mock("../lib/panel-focus.js", () => ({
-  readPanelCommands: vi.fn(async () => state.panelCommands),
+  readPanelCommands: vi.fn(async (_conversationId: string, aliases: readonly string[]) => {
+    state.readAliases = aliases;
+    return state.panelCommands;
+  }),
   readThreadPreference: vi.fn(async () => state.preference),
 }));
 vi.mock("../lib/conversation-access.js", () => ({
@@ -244,6 +248,7 @@ describe("conversation artifact route authorization", () => {
       const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-d", spacesUserId: "spaces-d" });
       expect(listed.body["commands"]).toEqual([{ home: true }, { closeTab: "Plan" }]);
       expect(listed.body["preference"]).toBe("open");
+      expect(state.readAliases).toEqual(expect.arrayContaining(["user-d"]));
     });
 
     it("keeps the thread's panel commands and preference from a user Spaces denies", async () => {

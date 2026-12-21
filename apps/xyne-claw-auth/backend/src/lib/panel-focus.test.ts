@@ -4,6 +4,7 @@ const findRun = vi.fn();
 const findArtifacts = vi.fn();
 const redisSet = vi.fn(async (..._args: unknown[]) => "OK");
 const redisGet = vi.fn(async (): Promise<string | null> => null);
+const redisMget = vi.fn(async (..._args: unknown[]): Promise<(string | null)[]> => []);
 const redisRange = vi.fn(async (..._args: unknown[]): Promise<string[]> => []);
 const pushed = vi.fn();
 const trimmed = vi.fn();
@@ -25,7 +26,7 @@ vi.mock("../db.js", () => ({
 }));
 vi.mock("../redis.js", () => ({
   redisService: {
-    getConnection: () => ({ set: redisSet, get: redisGet, lrange: redisRange, multi: () => transaction }),
+    getConnection: () => ({ set: redisSet, get: redisGet, mget: redisMget, lrange: redisRange, multi: () => transaction }),
   },
 }));
 vi.mock("./panel-signals.js", () => ({ signalArtifacts }));
@@ -45,6 +46,7 @@ const {
   parsePanelCommand,
   parseThreadPreference,
   readPanelCommands,
+  readThreadPreference,
   setThreadAgentThreadsPreference,
 } = await import("./panel-focus.js");
 
@@ -89,17 +91,17 @@ describe("matchArtifactByTitle", () => {
 });
 
 describe("parsePanelCommand", () => {
-  const saved = (value: object) => JSON.stringify({ id: "c1", at: 5, ...value });
+  const saved = (value: object) => JSON.stringify({ id: "c1", at: 5, ownerId: "u1", ...value });
 
   it("reads each kind of saved command", () => {
-    expect(parsePanelCommand(saved({ artifactId: "a" }))).toEqual({ artifactId: "a", id: "c1", at: 5 });
-    expect(parsePanelCommand(saved({ panel: true }))).toEqual({ panel: true, id: "c1", at: 5 });
-    expect(parsePanelCommand(saved({ browser: true }))).toEqual({ browser: true, id: "c1", at: 5 });
-    expect(parsePanelCommand(saved({ home: true }))).toEqual({ home: true, id: "c1", at: 5 });
-    expect(parsePanelCommand(saved({ newTab: true }))).toEqual({ newTab: true, id: "c1", at: 5 });
-    expect(parsePanelCommand(saved({ closePanel: true }))).toEqual({ closePanel: true, id: "c1", at: 5 });
-    expect(parsePanelCommand(saved({ section: "files" }))).toEqual({ section: "files", id: "c1", at: 5 });
-    expect(parsePanelCommand(saved({ closeTab: "" }))).toEqual({ closeTab: "", id: "c1", at: 5 });
+    expect(parsePanelCommand(saved({ artifactId: "a" }))).toEqual({ artifactId: "a", id: "c1", at: 5, ownerId: "u1" });
+    expect(parsePanelCommand(saved({ panel: true }))).toEqual({ panel: true, id: "c1", at: 5, ownerId: "u1" });
+    expect(parsePanelCommand(saved({ browser: true }))).toEqual({ browser: true, id: "c1", at: 5, ownerId: "u1" });
+    expect(parsePanelCommand(saved({ home: true }))).toEqual({ home: true, id: "c1", at: 5, ownerId: "u1" });
+    expect(parsePanelCommand(saved({ newTab: true }))).toEqual({ newTab: true, id: "c1", at: 5, ownerId: "u1" });
+    expect(parsePanelCommand(saved({ closePanel: true }))).toEqual({ closePanel: true, id: "c1", at: 5, ownerId: "u1" });
+    expect(parsePanelCommand(saved({ section: "files" }))).toEqual({ section: "files", id: "c1", at: 5, ownerId: "u1" });
+    expect(parsePanelCommand(saved({ closeTab: "" }))).toEqual({ closeTab: "", id: "c1", at: 5, ownerId: "u1" });
   });
 
   it("drops anything malformed", () => {
@@ -110,15 +112,34 @@ describe("parsePanelCommand", () => {
     expect(parsePanelCommand(saved({ browser: "yes" }))).toBeNull();
     expect(parsePanelCommand(JSON.stringify({ browser: true, at: 3 }))).toBeNull();
     expect(parsePanelCommand(JSON.stringify({ browser: true, id: "c1" }))).toBeNull();
+    expect(parsePanelCommand(JSON.stringify({ browser: true, id: "c1", at: 3 }))).toBeNull();
   });
 
   it("reads the conversation's commands in order, skipping bad ones", async () => {
-    redisRange.mockResolvedValueOnce([saved({ home: true }), "junk", JSON.stringify({ id: "c2", at: 6, closePanel: true })]);
-    expect(await readPanelCommands("thread-1")).toEqual([
+    redisRange.mockResolvedValueOnce([
+      saved({ home: true }),
+      "junk",
+      JSON.stringify({ id: "c2", at: 6, ownerId: "u1", closePanel: true }),
+    ]);
+    expect(await readPanelCommands("thread-1", ["u1"])).toEqual([
       { home: true, id: "c1", at: 5 },
       { closePanel: true, id: "c2", at: 6 },
     ]);
     expect(redisRange).toHaveBeenCalledWith("claw:panel-commands:thread-1", 0, -1);
+  });
+
+  it("returns only the requester's own commands, matching any of their ids", async () => {
+    redisRange.mockResolvedValueOnce([
+      saved({ home: true }),
+      JSON.stringify({ id: "c2", at: 6, ownerId: "someone-else", closePanel: true }),
+      JSON.stringify({ id: "c3", at: 7, ownerId: "spaces-u1", browser: true }),
+    ]);
+    expect(await readPanelCommands("thread-1", ["u1", "spaces-u1"])).toEqual([
+      { home: true, id: "c1", at: 5 },
+      { browser: true, id: "c3", at: 7 },
+    ]);
+    redisRange.mockResolvedValueOnce([saved({ home: true })]);
+    expect(await readPanelCommands("thread-1", ["someone-else"])).toEqual([]);
   });
 });
 
@@ -140,7 +161,7 @@ describe("openInThreadPanel", () => {
       expect.objectContaining({ conversationId: "thread-1", kind: "PAGE", refId: "https://example.com", title: "example.com" }),
     );
     expect(pushed.mock.calls[0]?.[0]).toBe("claw:panel-commands:thread-1");
-    expect(focusWritten()).toMatchObject({ artifactId: "page-1", id: expect.any(String), at: expect.any(Number) });
+    expect(focusWritten()).toMatchObject({ artifactId: "page-1", id: expect.any(String), at: expect.any(Number), ownerId: "u1" });
     expect(trimmed).toHaveBeenCalledWith("claw:panel-commands:thread-1", -20, -1);
     expect(expired).toHaveBeenCalledWith("claw:panel-commands:thread-1", 600);
     expect(signalArtifacts).toHaveBeenCalledWith("thread-1");
@@ -247,6 +268,21 @@ describe("parseThreadPreference", () => {
     expect(parseThreadPreference(JSON.stringify({ showChannelAgentThreads: "no", at: 2 }))).toBeNull();
     expect(parseThreadPreference(JSON.stringify({ showChannelAgentThreads: true }))).toBeNull();
   });
+
+  it("reads only the requester's own preference, newest across their ids", async () => {
+    redisMget.mockResolvedValueOnce([
+      JSON.stringify({ showChannelAgentThreads: false, at: 2 }),
+      JSON.stringify({ showChannelAgentThreads: true, at: 9 }),
+    ]);
+    expect(await readThreadPreference("thread-1", ["u1", "spaces-u1"])).toEqual({ showChannelAgentThreads: true, at: 9 });
+    expect(redisMget).toHaveBeenCalledWith(["claw:thread-preference:thread-1:u1", "claw:thread-preference:thread-1:spaces-u1"]);
+  });
+
+  it("reads nothing without a requester", async () => {
+    redisMget.mockClear();
+    expect(await readThreadPreference("thread-1", [])).toBeNull();
+    expect(redisMget).not.toHaveBeenCalled();
+  });
 });
 
 describe("setThreadAgentThreadsPreference", () => {
@@ -263,7 +299,7 @@ describe("setThreadAgentThreadsPreference", () => {
 
     expect(result.ok).toBe(true);
     expect(result.content).toContain("Turned off");
-    expect(redisSet.mock.calls[0]?.[0]).toBe("claw:thread-preference:thread-1");
+    expect(redisSet.mock.calls[0]?.[0]).toBe("claw:thread-preference:thread-1:u1");
     expect(preferenceWritten()).toMatchObject({ showChannelAgentThreads: false });
     expect(signalArtifacts).toHaveBeenCalledWith("thread-1");
   });

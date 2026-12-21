@@ -120,8 +120,8 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
         log.warn("file details lookup failed", err);
         return new Map<string, ClawFileDetails>();
       }),
-      canReadThread ? readPanelCommands(conversationId).catch(() => []) : [],
-      canReadThread ? readThreadPreference(conversationId).catch(() => null) : null,
+      canReadThread ? readPanelCommands(conversationId, requesterAliases).catch(() => []) : [],
+      canReadThread ? readThreadPreference(conversationId, requesterAliases).catch(() => null) : null,
     ]);
     const visibleCommands = commands.filter(
       (command) => !("artifactId" in command) || rows.some((row) => row.id === command.artifactId),
