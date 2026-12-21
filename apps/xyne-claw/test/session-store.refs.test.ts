@@ -17,14 +17,12 @@ afterAll(async () => {
 });
 
 describe("sessionRefIds", () => {
-  it("lists each reference a session's history points at, once", async () => {
+  it("reads no references from plaintext files: every transcript is sealed", async () => {
     const dir = store.sessionDir("conv-refs");
     await mkdir(dir, { recursive: true });
-    const a = "r_00000000000000000000000a";
-    const b = "r_00000000000000000000000b";
-    await writeFile(path.join(dir, "s.jsonl"), `{"content":"⟦ref:${a}⟧ and ⟦ref:${b}⟧"}\n{"content":"⟦ref:${a}⟧"}\n`);
+    await writeFile(path.join(dir, "s.jsonl"), `{"content":"⟦ref:r_00000000000000000000000a⟧"}\n`);
     await writeFile(path.join(dir, "notes.txt"), `⟦ref:r_00000000000000000000000c⟧`);
-    expect((await store.sessionRefIds("conv-refs")).sort()).toEqual([a, b]);
+    expect(await store.sessionRefIds("conv-refs")).toEqual([]);
     expect(await store.sessionRefIds("conv-none")).toEqual([]);
   });
 

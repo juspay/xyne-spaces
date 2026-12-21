@@ -18,7 +18,6 @@ import { cp, mkdir, readdir, readFile, rename, stat, statfs, rm, writeFile } fro
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { PATHS, SERVER } from "./config.js";
 import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, type SessionDiskFile } from "./storage.js";
 import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, runFileNameFor, toV1Snapshot, type RunHeader } from "./debug/index.js";
@@ -29,7 +28,6 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceSigningConfigured } from "./service-assertion.js";
 import { branchSealedSession, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
 import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
-import { MARKER_RE } from "./markers.js";
 const log = createLogger("session-store");
 
 // Local session dirs are a CACHE, not the system of record: every run flushes
@@ -945,11 +943,9 @@ export async function flushAllActiveSessions(budgetMs: number): Promise<void> {
 }
 
 /**
- * Branch a session from sourceConversationId to targetConversationId using
- * PI's native tree branching. Opens the source session, finds the relevant
- * branch point (last user entry, or the entry before it for edit-user), calls
- * SessionManager.createBranchedSession, and moves the resulting file into the
- * target session directory.
+ * Branch a session from sourceConversationId to targetConversationId: the sealed transcript's
+ * lines up to the branch point (last user entry, or the entry before it for edit-user) are
+ * copied into the target session directory without being opened (sealed-session.ts).
  *
  * Modes:
  *   - "lastUser"       — branch AT the last user entry → cloned session ends on
@@ -1057,74 +1053,9 @@ export async function branchSession(
     }
   }
 
-  let files: string[];
-  try {
-    files = await readdir(sourceDir);
-  } catch (err) {
-    log.warn(`[session-store] Branch readdir failed for ${sourceConversationId}: ${err instanceof Error ? err.message : String(err)}`);
-    return false;
-  }
-  const jsonlFile = files.find((f) => f.endsWith(".jsonl"));
-  if (!jsonlFile) {
-    log.warn(`[session-store] Cannot branch: no .jsonl file in ${sourceConversationId}`);
-    return false;
-  }
-
-  const sourcePath = path.join(sourceDir, jsonlFile);
-
-  try {
-    const sm = SessionManager.open(sourcePath);
-    const entries = sm.getEntries();
-    log.info(
-      `[session-store] Source session entries loaded ${sourceConversationId} count=${entries.length} leaf=${sm.getLeafId() ?? "null"}`,
-    );
-
-    let lastUserMsgId: string | null = null;
-    let beforeLastUserEntryId: string | null = null;
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i] as { type: string; id: string; message?: { role?: string } };
-      if (entry.type === "message" && entry.message?.role === "user") {
-        lastUserMsgId = entry.id;
-        beforeLastUserEntryId = i > 0 ? (entries[i - 1] as { id: string }).id : null;
-        break;
-      }
-    }
-
-    const branchFromId = mode === "beforeLastUser" ? beforeLastUserEntryId : lastUserMsgId;
-    if (!branchFromId) {
-      log.warn(
-        `[session-store] Cannot branch: no user message found ${sourceConversationId} mode=${mode} lastUser=${lastUserMsgId} beforeLastUser=${beforeLastUserEntryId}`,
-      );
-      return false;
-    }
-
-    const branchedPath = sm.createBranchedSession(branchFromId);
-    if (!branchedPath) {
-      log.warn(`[session-store] createBranchedSession returned undefined for ${sourceConversationId}`);
-      return false;
-    }
-
-    // PI defers the write to disk if the branch contains no assistant
-    // messages — force a rewrite so the file actually exists on disk before
-    // we try to rename it into the target dir.
-    if (!existsSync(branchedPath)) {
-      log.info(`[session-store] Branched path missing on disk; forcing rewrite for ${sourceConversationId}`);
-      (sm as unknown as { _rewriteFile(): void })._rewriteFile();
-    }
-
-    await mkdir(targetDir, { recursive: true });
-    const targetPath = path.join(targetDir, path.basename(branchedPath));
-    await rename(branchedPath, targetPath);
-    log.info(
-      `[session-store] Branched session complete ${sourceConversationId} → ${targetConversationId} at ${targetPath}`,
-    );
-    return true;
-  } catch (err) {
-    log.error(
-      `[session-store] Branch failed ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
-    );
-    return false;
-  }
+  // Every transcript is sealed: a session without one has nothing to branch.
+  log.warn(`[session-store] Cannot branch: no sealed transcript in ${sourceConversationId}`);
+  return false;
 }
 
 /**
@@ -1139,7 +1070,6 @@ export async function sessionRefIds(conversationId: string): Promise<string[]> {
     const file = path.join(dir, name);
     // A sealed transcript lists each line's reference ids beside it (sealed-session.ts).
     if (name.endsWith(SEALED_SESSION_EXT)) for (const line of await readSealedLines(file)) line.meta.f?.forEach((id) => ids.add(id));
-    else if (name.endsWith(".jsonl")) for (const m of (await readFile(file, "utf8")).matchAll(MARKER_RE)) ids.add(m[1]!);
   }
   return [...ids];
 }

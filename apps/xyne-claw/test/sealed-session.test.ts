@@ -125,18 +125,18 @@ describe("sealed transcripts", () => {
     expect((await readdir(dir)).filter((n) => n.endsWith(".jsonl.enc"))).toHaveLength(1);
   });
 
-  it("reseals a plaintext transcript from before encryption, then deletes it", async () => {
+  it("never loads a plaintext transcript: one in the session dir was put there, not written by a run", async () => {
     const plain = SessionManager.create(dir, dir);
-    plain.appendMessage(user("legacy question about ACME"));
-    plain.appendMessage(assistant("legacy answer"));
+    plain.appendMessage(user("planted question about ACME"));
+    plain.appendMessage(assistant("planted answer"));
     expect((await readdir(dir)).some((n) => n.endsWith(".jsonl"))).toBe(true);
 
     const { sessionManager: sm, transcript } = await openSealedSession(dir, dir, true, "run-1");
-    expect(texts(sm)).toEqual(["legacy question about ACME", "legacy answer"]);
+    expect(texts(sm)).toEqual([]);
+    sm.appendMessage(user("a real question"));
     await transcript.flush();
-    const names = await readdir(dir);
-    expect(names.filter((n) => n.endsWith(".jsonl"))).toEqual([]);
-    expect(await readFile(join(dir, names.find((n) => n.endsWith(".jsonl.enc"))!), "utf8")).not.toContain("ACME");
+    const sealed = (await readdir(dir)).find((n) => n.endsWith(".jsonl.enc"))!;
+    expect(await readFile(join(dir, sealed), "utf8")).not.toContain("ACME");
   });
 });
 

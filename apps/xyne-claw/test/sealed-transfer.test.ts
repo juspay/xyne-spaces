@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -133,6 +133,15 @@ describe("full clone of a sealed session into another conversation", () => {
     expect(await branchSession(srcKey, dstKey, "full", wrong, SIGNED)).toBe(false);
     expect(existsSync(sessionDir(dstKey))).toBe(false);
     expect((await readdir(join(dataDir, "sessions"))).filter((d) => d.includes("resealing"))).toEqual([]);
+  });
+});
+
+describe("branching a session with no sealed transcript", () => {
+  it("fails, and never branches a plaintext file left in its dir", async () => {
+    await mkdir(sessionDir("conv-plain-only"), { recursive: true });
+    await writeFile(join(sessionDir("conv-plain-only"), "planted.jsonl"), '{"type":"session","id":"s1"}\n');
+    expect(await branchSession("conv-plain-only", "conv-plain-branch", "lastUser")).toBe(false);
+    expect(existsSync(sessionDir("conv-plain-branch"))).toBe(false);
   });
 });
 

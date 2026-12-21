@@ -1326,8 +1326,8 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
   return true;
 });
 
-// POST /clone-session — branch a persistent session to a new conversationId
-// using PI's native createBranchedSession. Used by claw-auth to set up a
+// POST /clone-session — branch a persistent session's sealed transcript to a new
+// conversationId (session-store.ts branchSession). Used by claw-auth to set up a
 // branched session BEFORE /run dispatches so the regenerate / edit-user turn
 // runs on a sibling subtree rather than appending to the original history.
 //
