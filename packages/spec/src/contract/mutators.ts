@@ -441,6 +441,7 @@ export const mutatorContracts = {
       entityId: z.string(),
       entityType: z.nativeEnum(BookmarkEntityType),
       metadata: z.any(),
+      timestamp: z.number(),
     }),
   }),
 
@@ -1990,6 +1991,7 @@ export const mutatorContracts = {
       entityType: z.nativeEnum(FormEntityType).optional(),
       targetEntity: z.string().optional(),
       visualType: z.string().optional(),
+      position: z.string().optional(),
       dashboardId: z.string().optional(),
       createdBy: z.string(),
       timestamp: z.number(),
