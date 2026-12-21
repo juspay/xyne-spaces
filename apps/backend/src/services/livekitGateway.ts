@@ -61,11 +61,16 @@ function toTwirpError(status: number, text: string): TwirpError {
   return new TwirpError('TwirpError', error.msg ?? `LiveKit answered ${status}`, status, error.code, error.meta);
 }
 
-/** `client` (a livekit-server-sdk one) with its calls sent through the egress gateway when `livekitUrl` needs it. */
-export function viaEgressGateway<T extends object>(client: T, livekitUrl: string): T {
-  if (!usesGateway(livekitUrl)) return client;
+/**
+ * A livekit-server-sdk client (RoomServiceClient, AgentDispatchClient, EgressClient) for our LiveKit,
+ * with its calls sent through the egress gateway when LiveKit is reached that way.
+ */
+export function createLiveKitClient<T extends object>(Client: new (host: string, apiKey: string, secret: string) => T): T {
+  const { url, apiKey, apiSecret } = config.livekit;
+  const client = new Client(url, apiKey, apiSecret);
+  if (!usesGateway(url)) return client;
   // The SDK takes no transport of its own, so its private one is replaced.
   if (!('rpc' in client)) throw new Error('livekit-server-sdk client has no rpc transport to replace');
-  (client as { rpc: LiveKitRpc }).rpc = new GatewayRpc(livekitUrl);
+  (client as { rpc: LiveKitRpc }).rpc = new GatewayRpc(url);
   return client;
 }
