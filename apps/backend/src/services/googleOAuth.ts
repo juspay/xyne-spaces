@@ -7,7 +7,7 @@
 import { config } from '@/config/env';
 import type { ExtractorParams, UnreadableString, VerifiedIdToken } from '@xyne/spec';
 import { sendExternal } from '@/services/encryption/egress';
-import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import { gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
@@ -94,6 +94,40 @@ export function exchangeGoogleCode(params: {
     params.audience,
     'google.oauth.code',
   );
+}
+
+/**
+ * A Google sign-in's code for the user's checked identity, through the gateway: the ID token is checked by the
+ * transformer (signature, issuer, audience, expiry) and every token is dropped (`googleSignInToken`, factsOnly), so
+ * a sign-in keeps no Google token. Null when Google sends no ID token or it does not check out.
+ */
+export async function signInWithGoogleCode(params: {
+  code: string;
+  /** '' for a mobile app's serverAuthCode. */
+  redirectUri: string;
+  codeVerifier?: string;
+  /** The client ids the ID token may be for (web, and iOS for the mobile app). */
+  audience: readonly string[];
+}): Promise<VerifiedIdToken | null> {
+  const response = await sendExternal({
+    direct: { url: GOOGLE_TOKEN_URL, method: 'POST' },
+    body: {
+      grant_type: 'authorization_code',
+      code: params.code,
+      client_id: config.email.clientId,
+      client_secret: config.email.clientSecret,
+      redirect_uri: params.redirectUri,
+      ...(params.codeVerifier ? { code_verifier: params.codeVerifier } : {}),
+    },
+    timeoutMs: 15_000,
+    operation: 'google.oauth.sign-in',
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`Google token endpoint answered ${response.status} (google.oauth.sign-in)`);
+  }
+  // factsOnly: no workspace key is used, so none is named.
+  const facts = await gatewayAnswerFacts('googleSignInToken', response, '', await googleIdTokenParams(params.audience));
+  return facts.id_token?.verifiedIdToken ?? null;
 }
 
 /**

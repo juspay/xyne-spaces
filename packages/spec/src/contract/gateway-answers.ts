@@ -578,6 +578,18 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
+  /**
+   * `POST https://oauth2.googleapis.com/token` for a sign-in: only the ID token's checked identity, as facts
+   * (verifiedIdToken). The manifest rule is `factsOnly`: every token in the answer is dropped after its facts, so
+   * nothing of it comes back, and no workspace key is needed (a sign-in has no workspace yet).
+   */
+  googleSignInToken: {
+    path: '/internal/gateway-answers/google-sign-in-token',
+    contract: defineRequestContract({
+      schema: z.object({ id_token: unreadableString().optional() }),
+      sourceToDerived: { id_token: { verifiedIdToken: derive.verifiedIdToken } },
+    }),
+  },
   /** A watch channel (`POST …/events/watch`): its id, resource id and expiry (ms since 1970, as text). */
   googleCalendarChannel: {
     path: '/internal/gateway-answers/google-calendar-channel',
