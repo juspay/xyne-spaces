@@ -889,6 +889,16 @@ export const gmailMessageTextTemplate = declareComposeTemplate({
   }),
 });
 
+/**
+ * A sealed JSON object with the backend's own keys set over it (`{ ...json, ...patch }`): LiveKit room
+ * metadata updated without the backend reading it. A `json` that is null, not JSON or not an object
+ * counts as `{}` (as parseRoomMetadata did).
+ */
+export const jsonMergeTemplate = declareComposeTemplate({
+  name: 'jsonMerge',
+  inputs: z.object({ json: unreadableString().nullable(), patch: z.record(z.string(), z.json()) }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   linkPreview: linkPreviewTemplate,
@@ -946,6 +956,7 @@ export const COMPOSE_TEMPLATES = {
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
   gmailMessageText: gmailMessageTextTemplate,
+  jsonMerge: jsonMergeTemplate,
   // the indexing orchestrator's search documents (indexingTemplates.ts)
   vespaMessageText: vespaMessageTextTemplate,
   vespaMessageLinks: vespaMessageLinksTemplate,

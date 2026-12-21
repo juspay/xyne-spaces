@@ -639,6 +639,114 @@ export const GATEWAY_ANSWERS = {
   tags: aiAnswer('/internal/gateway-answers/tags', { tagPicks: derive.tagPicks }),
   /** A ticket title and type: the type as a fact; the title is sealed (compose replyJsonText). */
   ticketTitle: aiAnswer('/internal/gateway-answers/ticket-title', { ticketTitleReply: derive.ticketTitleReply }),
+  // ── LiveKit's server API (livekitGateway.ts), all factsOnly but the room metadata: the backend reads
+  // ids, statuses and counts it or LiveKit made; names, metadata and messages are dropped. Enums come as
+  // their names (`externalId` shape).
+  /** RoomService ListRooms: each room's name (the call id). `numParticipants` is a number (not encrypted). */
+  livekitRooms: {
+    path: '/internal/gateway-answers/livekit-rooms',
+    contract: defineRequestContract({
+      schema: z.object({
+        rooms: z.array(z.object({ name: unreadableString().optional(), sid: unreadableString().optional(), numParticipants: z.number().optional() })).optional(),
+      }),
+      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId }, 'rooms[].sid': { externalId: derive.externalId } },
+    }),
+  },
+  /** One room's metadata, sealed for the call's workspace: merged by compose jsonMerge, never read. */
+  livekitRoomMetadata: {
+    path: '/internal/gateway-answers/livekit-room-metadata',
+    contract: defineRequestContract({
+      schema: z.object({ rooms: z.array(z.object({ name: unreadableString().optional(), metadata: unreadableString().optional() })).optional() }),
+      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId } },
+    }),
+  },
+  /** RoomService ListParticipants: identity (user, agent or bot id), kind, and each track's sid, source and mute (a boolean). */
+  livekitParticipants: {
+    path: '/internal/gateway-answers/livekit-participants',
+    contract: defineRequestContract({
+      schema: z.object({
+        participants: z
+          .array(
+            z.object({
+              identity: unreadableString().optional(),
+              kind: unreadableString().optional(),
+              tracks: z.array(z.object({ sid: unreadableString().optional(), source: unreadableString().optional(), muted: z.boolean().optional() })).optional(),
+            }),
+          )
+          .optional(),
+      }),
+      sourceToDerived: {
+        'participants[].identity': { externalId: derive.externalId },
+        'participants[].kind': { externalId: derive.externalId },
+        'participants[].tracks[].sid': { externalId: derive.externalId },
+        'participants[].tracks[].source': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** AgentDispatchService CreateDispatch: the dispatch's id, agent, and its jobs' worker and participant. */
+  livekitDispatch: {
+    path: '/internal/gateway-answers/livekit-dispatch',
+    contract: defineRequestContract({
+      schema: z.object({
+        id: unreadableString().optional(),
+        agentName: unreadableString().optional(),
+        state: z.object({ jobs: z.array(z.object({ state: z.object({ workerId: unreadableString().optional(), participantIdentity: unreadableString().optional() }).optional() })).optional() }).optional(),
+      }),
+      sourceToDerived: {
+        id: { externalId: derive.externalId },
+        agentName: { externalId: derive.externalId },
+        'state.jobs[].state.workerId': { externalId: derive.externalId },
+        'state.jobs[].state.participantIdentity': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** AgentDispatchService ListDispatch (also behind getDispatch): each dispatch, as livekitDispatch. */
+  livekitDispatches: {
+    path: '/internal/gateway-answers/livekit-dispatches',
+    contract: defineRequestContract({
+      schema: z.object({
+        agentDispatches: z
+          .array(
+            z.object({
+              id: unreadableString().optional(),
+              agentName: unreadableString().optional(),
+              state: z.object({ jobs: z.array(z.object({ state: z.object({ workerId: unreadableString().optional(), participantIdentity: unreadableString().optional() }).optional() })).optional() }).optional(),
+            }),
+          )
+          .optional(),
+      }),
+      sourceToDerived: {
+        'agentDispatches[].id': { externalId: derive.externalId },
+        'agentDispatches[].agentName': { externalId: derive.externalId },
+        'agentDispatches[].state.jobs[].state.workerId': { externalId: derive.externalId },
+        'agentDispatches[].state.jobs[].state.participantIdentity': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** Egress StartRoomCompositeEgress: the egress id and status. */
+  livekitEgress: {
+    path: '/internal/gateway-answers/livekit-egress',
+    contract: defineRequestContract({
+      schema: z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() }),
+      sourceToDerived: { egressId: { externalId: derive.externalId }, status: { externalId: derive.externalId } },
+    }),
+  },
+  /** Egress ListEgress: each egress's id and status. */
+  livekitEgressList: {
+    path: '/internal/gateway-answers/livekit-egress-list',
+    contract: defineRequestContract({
+      schema: z.object({ items: z.array(z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() })).optional() }),
+      sourceToDerived: { 'items[].egressId': { externalId: derive.externalId }, 'items[].status': { externalId: derive.externalId } },
+    }),
+  },
+  /** A Twirp error answer: its code (not_found, …), for isLiveKitNotFoundError. The message is dropped. */
+  livekitError: {
+    path: '/internal/gateway-answers/livekit-error',
+    contract: defineRequestContract({
+      schema: z.object({ code: unreadableString().optional() }),
+      sourceToDerived: { code: { externalId: derive.externalId } },
+    }),
+  },
 } as const;
 
 export type GatewayAnswerName = keyof typeof GATEWAY_ANSWERS;

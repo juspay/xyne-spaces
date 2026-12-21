@@ -387,6 +387,12 @@ export async function gatewayAnswerFacts(
   return (await gatewayAnswerUnreadable(name, response, workspaceId, extractorParams)).facts;
 }
 
+/** A shaped string fact of one answer field (`items[2].name`): undefined when absent or not a string. */
+export function answerFact(facts: Record<string, FieldFacts>, path: string, name: 'externalId' | 'resourceName' | 'isoDateTime' | 'pageToken'): string | undefined {
+  const value = (facts[path] as Record<string, unknown> | undefined)?.[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
 /**
  * gatewayAnswerFacts, plus the answer's fields as the workspace stores them: each a box holding
  * workspace-DEK ciphertext (the same transform-request call turns the lane's ciphertext into it),

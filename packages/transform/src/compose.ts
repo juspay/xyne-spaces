@@ -164,6 +164,16 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     return md;
   },
   gmailMessageText: ({ message, part, index }) => gmailMessageText(parseGmailMessage(message as unknown as string), part, index),
+  jsonMerge: ({ json, patch }) => {
+    let base: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = json === null ? null : JSON.parse(json as unknown as string);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed as Record<string, unknown>;
+    } catch {
+      // not JSON: counts as {}
+    }
+    return JSON.stringify({ ...base, ...patch });
+  },
   jsonText: ({ json, key }) => {
     const texts = JSON.parse(json) as Record<string, unknown>;
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
