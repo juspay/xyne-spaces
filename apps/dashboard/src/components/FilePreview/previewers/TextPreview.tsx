@@ -25,6 +25,7 @@ export default function TextPreview(props: PreviewerProps): ReactElement {
         <CodeFontSizeControls />
         <PreviewButton
           title={wrap ? "Don't wrap long lines" : 'Wrap long lines'}
+          label='Wrap long lines'
           pressed={wrap}
           onClick={() => setWrap(current => !current)}
           trackName='PreviewWrapToggled'

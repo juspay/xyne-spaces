@@ -6,6 +6,7 @@ import type { FindProvider } from './find';
 import type { PreviewSkeleton } from './types';
 import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 /**
  * What the frame lends the previewer inside it: two places on its toolbar, the
@@ -80,29 +81,45 @@ export function PreviewMeta(props: { children: ReactNode }): ReactElement | null
 
 export const usePreviewDownload = (): (() => void) => useContext(PreviewFrame).download;
 
-/** A toolbar button: an icon, named by its title. */
+/** A toolbar button: an icon, named by its title. With `pressed` it is an on/off Toggle. */
 export function PreviewButton(props: {
   title: string;
+  /** An on/off button's one accessible name, when its title flips with the state. */
+  label?: string;
   onClick: () => void;
   pressed?: boolean;
   disabled?: boolean;
   trackName: string;
   children: ReactNode;
 }): ReactElement {
+  if (props.pressed !== undefined) {
+    return (
+      <Toggle
+        pressed={props.pressed}
+        onClick={props.onClick}
+        disabled={props.disabled}
+        size='icon-sm'
+        label={props.label ?? props.title}
+        title={props.title}
+        track={{
+          category: 'FilePreview',
+          name: props.trackName,
+          ...(props.label !== undefined && { label: props.title }),
+        }}
+        className='shrink-0'
+      >
+        {props.children}
+      </Toggle>
+    );
+  }
   return (
     <button
       type='button'
       title={props.title}
       aria-label={props.title}
-      {...(props.pressed !== undefined && { 'aria-pressed': props.pressed })}
       disabled={props.disabled}
       onClick={props.onClick}
-      className={cn(
-        'outline-hidden flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40',
-        props.pressed
-          ? 'bg-muted text-foreground'
-          : 'text-muted-foreground hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground',
-      )}
+      className='outline-hidden flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40 text-muted-foreground hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground'
       data-track-category='FilePreview'
       data-track-name={props.trackName}
     >

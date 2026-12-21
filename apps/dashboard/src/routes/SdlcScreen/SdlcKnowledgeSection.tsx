@@ -20,6 +20,7 @@ import type { SdlcHubKnowledgeLinks, SdlcHubPin } from '@xyne/shared';
 import { isAxiosError } from 'axios';
 import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button';
+import { Toggle } from '../../components/ui/Toggle';
 import { Checkbox } from '../../components/ui/Checkbox/Checkbox';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
 import {
@@ -74,21 +75,25 @@ const menuSlot = 'flex w-7 shrink-0 justify-end';
 
 function PinButton(props: { pinned: boolean; label: string; onToggle: () => void }): ReactElement {
   return (
-    <button
-      type='button'
-      aria-pressed={props.pinned}
-      aria-label={`${props.pinned ? 'Unpin' : 'Pin'} ${props.label}`}
+    <Toggle
+      pressed={props.pinned}
       onClick={event => {
         event.stopPropagation();
         props.onToggle();
       }}
-      data-track-category='SdlcHub'
-      data-track-name={props.pinned ? 'HubKnowledgeUnpinned' : 'HubKnowledgePinned'}
-      className={pinClass}
+      variant='outline'
+      size='sm'
+      label={`Pin ${props.label}`}
+      track={{
+        category: 'SdlcHub',
+        name: props.pinned ? 'HubKnowledgeUnpinned' : 'HubKnowledgePinned',
+        label: `${props.pinned ? 'Unpin' : 'Pin'} ${props.label}`,
+      }}
+      className='shrink-0'
     >
       <Pin size={13} />
       {props.pinned ? 'Unpin' : 'Pin'}
-    </button>
+    </Toggle>
   );
 }
 

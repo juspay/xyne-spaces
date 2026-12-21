@@ -5,6 +5,7 @@ import { Dialog } from '../ui/Dialog/Dialog';
 import Input from '../ui/Input/Input';
 import { AppIcon } from '../AppIcon/AppIcon';
 import { ToggleGlyph } from './ToggleGlyph';
+import { Toggle } from '../ui/Toggle';
 import { listArtifactApps, type ArtifactAppSummary } from '../../services/claw/artifactAppsService';
 import { MAX_APPS_PER_BAR } from '../../hooks/barItems';
 import { cn } from '../../utils/classNames';
@@ -238,25 +239,24 @@ const PublishButton = ({
         ? `This ${publish.audience} already has the maximum number of published apps`
         : `Add to the tabs of everyone in this ${publish.audience}`;
   return (
-    <button
-      type='button'
+    <Toggle
+      pressed={published}
       disabled={blocked}
       onClick={() => publish.onToggle(app, !published)}
+      variant='outline'
+      size='icon-sm'
+      label={`Publish to this ${publish.audience}`}
       title={title}
-      aria-label={title}
-      aria-pressed={published}
-      className={cn(
-        'mr-3 grid size-7 shrink-0 place-items-center rounded-md border transition-colors',
-        published
-          ? 'border-primary/30 bg-primary/10 text-primary hover:bg-primary/15'
-          : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
-        blocked && 'cursor-not-allowed opacity-50 hover:bg-transparent',
-      )}
-      data-track-category='CHANNELS'
-      data-track-name={published ? 'UnpublishChannelApp' : 'PublishChannelApp'}
-      data-track-metadata={JSON.stringify({ appId: app.id })}
+      track={{
+        category: 'CHANNELS',
+        name: published ? 'UnpublishChannelApp' : 'PublishChannelApp',
+        label: title,
+        metadata: JSON.stringify({ appId: app.id }),
+      }}
+      // A blocked button keeps its title, which says why it is blocked.
+      className='mr-3 shrink-0 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-transparent'
     >
       <Globe className='size-3.5' aria-hidden='true' />
-    </button>
+    </Toggle>
   );
 };

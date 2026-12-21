@@ -1,7 +1,7 @@
 import { forwardRef, useRef, type ReactElement } from 'react';
 import { AlertTriangle, Spinner } from '@xyne/icons';
 import { Video, VideoOff } from 'lucide-react';
-import { Button } from '../../../components/ui/Button/Button';
+import { Toggle } from '../../../components/ui/Toggle';
 import { Dialog } from '../../../components/ui/Dialog';
 import VideoViewer from '../../../components/FileViewer/VideoViewer';
 import useMeasure from '../../../hooks/useMeasure';
@@ -50,20 +50,22 @@ export const RecordingVideoToggle = ({
   const label = isOpen ? 'Hide video' : 'Show video';
 
   return (
-    <Button
-      type='button'
+    <Toggle
+      pressed={isOpen}
+      onClick={onToggle}
       variant='outline'
       size='icon'
-      onClick={onToggle}
-      className='size-8 shrink-0 rounded-full border-border bg-card text-muted-foreground hover:text-foreground'
-      aria-label={label}
-      aria-pressed={isOpen}
+      label='Show video'
       title={label}
-      data-track-category='RecordingDetailV2'
-      data-track-name={isOpen ? 'hide_recording_video' : 'show_recording_video'}
+      track={{
+        category: 'RecordingDetailV2',
+        name: isOpen ? 'hide_recording_video' : 'show_recording_video',
+        label,
+      }}
+      className='shrink-0 rounded-full bg-card'
     >
       {isOpen ? <VideoOff size={14} /> : <Video size={14} />}
-    </Button>
+    </Toggle>
   );
 };
 

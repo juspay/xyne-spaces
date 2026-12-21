@@ -502,6 +502,7 @@ export function PdfDocumentView({ source }: { source: PdfSource }): ReactElement
               <span aria-hidden='true' className='mx-1 h-4 w-px shrink-0 bg-border' />
               <PreviewButton
                 title={thumbnailsOpen ? 'Hide pages' : 'Show pages'}
+                label='Pages'
                 pressed={thumbnailsOpen}
                 onClick={toggleThumbnails}
                 disabled={paneWidth < THUMBNAILS_MIN_WIDTH}

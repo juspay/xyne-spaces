@@ -13,6 +13,7 @@ import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
+import { Toggle } from '../ui/Toggle';
 import Textarea from '../ui/Textarea';
 import { AttachmentPreview } from '../ui/files/AttachmentPreview';
 import { getFileCategory, getFilesDimensions, validateFile } from '../ui/utils/files';
@@ -472,18 +473,18 @@ export const ErrorReportModal = ({
                         Select a screen to record
                       </p>
                       <div className='flex items-center gap-2'>
-                        <button
-                          type='button'
-                          onClick={() => setMicEnabled(prev => !prev)}
-                          className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
-                            micEnabled
-                              ? 'border-action-primary text-action-primary'
-                              : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                          }`}
-                          aria-label={micEnabled ? 'Disable microphone' : 'Enable microphone'}
+                        <Toggle
+                          pressed={micEnabled}
+                          onPressedChange={setMicEnabled}
+                          variant='outline'
+                          size='sm'
+                          label='Microphone'
+                          track={{
+                            category: 'ERROR_REPORT',
+                            name: micEnabled ? 'MicOff' : 'MicOn',
+                            label: micEnabled ? 'Disable microphone' : 'Enable microphone',
+                          }}
                           title={micEnabled ? 'Microphone on' : 'Microphone off'}
-                          data-track-category='ERROR_REPORT'
-                          data-track-name={micEnabled ? 'MicOff' : 'MicOn'}
                         >
                           {micEnabled ? (
                             <Mic className='size-3.5' />
@@ -491,7 +492,7 @@ export const ErrorReportModal = ({
                             <MicOff className='size-3.5' />
                           )}
                           <span>{micEnabled ? 'Mic on' : 'Mic off'}</span>
-                        </button>
+                        </Toggle>
                         <Button
                           variant='ghost'
                           size='iconSm'

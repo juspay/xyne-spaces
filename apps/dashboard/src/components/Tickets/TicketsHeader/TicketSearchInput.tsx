@@ -3,6 +3,7 @@ import { SearchDefault as Search } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
 import { Tooltip } from '../../ui/Tooltip';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 const TURN_ON_EXACT_SEARCH = 'Match the exact phrase';
 const TURN_OFF_EXACT_SEARCH = 'Match every word, any order';
@@ -66,28 +67,26 @@ export const TicketSearchInput = ({
         </Button>
       )}
       <Tooltip content={isExactSearch ? TURN_OFF_EXACT_SEARCH : TURN_ON_EXACT_SEARCH}>
-        <button
-          type='button'
+        <Toggle
+          pressed={isExactSearch}
           onClick={() => {
             const next = !isExactSearch;
             pendingCaretRef.current = next && !value.trim();
             onExactSearchChange(next);
             searchRef.current?.focus();
           }}
-          aria-pressed={isExactSearch}
-          aria-label={isExactSearch ? TURN_OFF_EXACT_SEARCH : TURN_ON_EXACT_SEARCH}
-          className={cn(
-            'shrink-0 rounded px-1 text-[11px] font-semibold leading-[18px] transition-colors',
-            isExactSearch
-              ? 'bg-(--desk-accent-badge-bg) text-(--ticket-accent)'
-              : 'text-muted-foreground/60 hover:text-foreground',
-          )}
-          data-track-category='Tickets'
-          data-track-name='ToggleExactTicketSearch'
-          data-track-metadata={JSON.stringify({ exact: !isExactSearch })}
+          size='xs'
+          label='Exact search'
+          track={{
+            category: 'Tickets',
+            name: 'ToggleExactTicketSearch',
+            label: isExactSearch ? TURN_OFF_EXACT_SEARCH : TURN_ON_EXACT_SEARCH,
+            metadata: JSON.stringify({ exact: !isExactSearch }),
+          }}
+          className='shrink-0'
         >
           &quot;ab&quot;
-        </button>
+        </Toggle>
       </Tooltip>
     </div>
   );

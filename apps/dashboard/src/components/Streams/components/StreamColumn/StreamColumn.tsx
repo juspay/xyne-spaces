@@ -42,6 +42,7 @@ import {
 } from '../Streams/Streams.types';
 import type { Column, ColumnSeed } from '../Streams/Streams.types';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 /**
  * The focus ring, as a box-shadow that changes *spread* rather than opacity.
@@ -492,12 +493,6 @@ const StreamColumn = ({
   // A row of controls is a group; showing one member of it is worse than showing
   // none.
   const controlsShown = focused || column.pinned === true;
-  const controls = cn(
-    STREAM_PRESS,
-    'shrink-0 rounded-md p-1.5 text-muted-foreground',
-    'hover:bg-accent hover:text-foreground focus-visible:opacity-100',
-    controlsShown ? 'opacity-100' : 'opacity-0 group-hover/column:opacity-100',
-  );
   // The same header controls as `Button`s: the package carries the look, this only places them
   // and shows them with the row.
   const controlButton = cn(
@@ -527,27 +522,29 @@ const StreamColumn = ({
         className='pointer-events-none'
         sideOffset={6}
       >
-        <button
-          type='button'
+        <Toggle
+          pressed={held}
           onClick={onToggleFocus}
           onPointerDown={stopDrag}
-          aria-label={held ? 'Exit focus mode' : 'Enter focus mode'}
-          aria-pressed={held}
+          size='icon-sm'
+          label='Focus mode'
+          track={{
+            category: 'Streams',
+            name: 'FocusColumn',
+            label: held ? 'Exit focus mode' : 'Enter focus mode',
+          }}
           className={cn(
-            STREAM_PRESS,
-            'shrink-0 rounded-md p-1.5',
-            held ? 'text-primary opacity-100 hover:bg-primary/10' : controls,
+            'shrink-0 focus-visible:opacity-100',
+            !held && (controlsShown ? 'opacity-100' : 'opacity-0 group-hover/column:opacity-100'),
             // On the left it is one of a pair with the button before it, not a third
             // item in the row: the header's own `gap-2` reads as a separator between
             // unrelated things, and two adjacent icon buttons should sit at the
             // `gap-1` the group on the right already uses. -4px on top of 8 is that.
             dev.focusSide === 'left' && '-ml-1',
           )}
-          data-track-category='Streams'
-          data-track-name='FocusColumn'
         >
-          <FocusTarget size={14} />
-        </button>
+          <FocusTarget size={14} className='size-3.5' />
+        </Toggle>
       </Tooltip>
     );
 
@@ -899,29 +896,27 @@ const StreamColumn = ({
               className='pointer-events-none'
               sideOffset={6}
             >
-              <button
-                type='button'
+              <Toggle
+                pressed={column.pinned ?? false}
                 onClick={onTogglePin}
                 onPointerDown={stopDrag}
-                aria-label={column.pinned ? 'Unpin column' : 'Pin column'}
-                aria-pressed={column.pinned ?? false}
+                size='icon-sm'
+                label='Pin column'
+                track={{
+                  category: 'Streams',
+                  name: 'ToggleColumnPin',
+                  label: column.pinned ? 'Unpin column' : 'Pin column',
+                }}
                 className={cn(
-                  STREAM_PRESS,
-                  'shrink-0 rounded-md p-1.5 hover:bg-accent',
+                  'shrink-0 focus-visible:opacity-100',
                   // Pinned is a *state*, so its control stays lit even unhovered —
                   // otherwise the only way to tell a column is pinned is to hover it.
-                  column.pinned
-                    ? 'text-primary opacity-100 hover:bg-primary/10'
-                    : cn(
-                        'text-muted-foreground hover:text-foreground focus-visible:opacity-100',
-                        focused ? 'opacity-100' : 'opacity-0 group-hover/column:opacity-100',
-                      ),
+                  !column.pinned &&
+                    (focused ? 'opacity-100' : 'opacity-0 group-hover/column:opacity-100'),
                 )}
-                data-track-category='Streams'
-                data-track-name='ToggleColumnPin'
               >
                 <PinDefault className={cn('size-3.5', column.pinned && 'fill-current')} />
-              </button>
+              </Toggle>
             </Tooltip>
           )}
 
