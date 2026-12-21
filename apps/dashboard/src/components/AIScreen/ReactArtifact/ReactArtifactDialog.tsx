@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import { Dialog } from '../../ui/Dialog/Dialog';
 import { ReactArtifactView } from './ReactArtifactView';
 import type { ReactArtifactRef } from './ReactArtifact.types';
 
@@ -21,24 +21,19 @@ export function ReactArtifactDialog({
   if (!artifact) return null;
 
   return (
-    <Dialog.Root
+    <Dialog
       open
       onOpenChange={open => {
         if (!open) onClose();
       }}
+      // Screen-reader title only; the visible one lives in the view's own header.
+      title={artifact.manifest.title}
+      // Keep the centred 95vw/95vh card on small screens too, as before.
+      mobileVariant='dialog'
+      zIndexClassName='z-56'
+      className='flex h-[95vh] w-[95vw] max-w-none flex-col overflow-hidden rounded-2xl border border-border bg-card'
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className='fixed inset-0 z-56 bg-black/50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0' />
-        <Dialog.Content
-          className='fixed left-1/2 top-1/2 z-56 flex h-[95vh] w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card focus:outline-hidden data-[state=open]:fade-in data-[state=closed]:fade-out'
-          aria-describedby={undefined}
-        >
-          {/* Radix requires a title for accessibility; the visible one lives in
-              the view's own header, so this is screen-reader only. */}
-          <Dialog.Title className='sr-only'>{artifact.manifest.title}</Dialog.Title>
-          <ReactArtifactView artifact={artifact} fill onClose={onClose} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      <ReactArtifactView artifact={artifact} fill onClose={onClose} />
+    </Dialog>
   );
 }
