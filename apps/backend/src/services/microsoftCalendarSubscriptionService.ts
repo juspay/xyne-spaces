@@ -14,7 +14,7 @@ import { logger } from '@/utils/logger';
 import { findMicrosoftCalendarSubscriptionInWorkspace, findWorkspaceByMsSubscriptionIdData } from '@/bypassAcl/serviceLayerServices';
 import { AuthProvider } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
-import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
+import { getCalendarCredentialsBySourceId, textToken } from '@/services/calendarTokenRefresh';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
 import { v4 as uuidv4 } from 'uuid';
 import { config } from '@/config/env';
@@ -73,7 +73,7 @@ export class MicrosoftCalendarSubscriptionService {
     const response = await fetch('https://graph.microsoft.com/v1.0/subscriptions', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${credentials.accessToken}`,
+        Authorization: `Bearer ${textToken(credentials.accessToken)}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -106,7 +106,7 @@ export class MicrosoftCalendarSubscriptionService {
     if (existing) {
       if (existing.externalIdentifier) {
         try {
-          await deleteSubscriptionApi(credentials.accessToken, existing.externalIdentifier);
+          await deleteSubscriptionApi(textToken(credentials.accessToken), existing.externalIdentifier);
         } catch (err) {
           logger.warn(`${TAG} Failed to delete old subscription during setup`, {
             sourceId,
@@ -124,8 +124,8 @@ export class MicrosoftCalendarSubscriptionService {
       subscriptionId,
       expiration: actualExpiration,
       clientState,
-      refreshToken: credentials.refreshToken,
-      accessToken: credentials.accessToken,
+      refreshToken: textToken(credentials.refreshToken),
+      accessToken: textToken(credentials.accessToken),
     });
 
     logger.info(`${TAG} Subscription created`, {
@@ -165,7 +165,7 @@ export class MicrosoftCalendarSubscriptionService {
       {
         method: 'PATCH',
         headers: {
-          Authorization: `Bearer ${credentials.accessToken}`,
+          Authorization: `Bearer ${textToken(credentials.accessToken)}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
@@ -224,7 +224,7 @@ export class MicrosoftCalendarSubscriptionService {
     const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.MICROSOFT);
     if (credentials) {
       try {
-        await deleteSubscriptionApi(credentials.accessToken, subscription.externalIdentifier);
+        await deleteSubscriptionApi(textToken(credentials.accessToken), subscription.externalIdentifier);
       } catch (err) {
         logger.warn(`${TAG} Failed to delete subscription via API`, {
           sourceId,

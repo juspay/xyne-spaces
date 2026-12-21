@@ -2,7 +2,7 @@
  * Google Gmail fetch.
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { GoogleService } from '@/services/googleService';
 import { BaseRefetch, RefetchOptions, RefetchResult } from '../../core/baseRefetch';
 import { GoogleTransformer } from './transformer';
@@ -36,7 +36,7 @@ const emailRepo = new EmailRepository();
 const externalMessageRepo = new ExternalMessageRepository();
 
 export class GoogleRefetch extends BaseRefetch {
-  async refetch(source: ExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
+  async refetch(source: DbExternalSource, options?: RefetchOptions): Promise<RefetchResult> {
     if (!options?.startDate || !options?.endDate) {
       throw new Error(
         '[GoogleRefetch] startDate and endDate are required — manual refetch is range-only',
@@ -281,7 +281,7 @@ export class GoogleRefetch extends BaseRefetch {
 }
 
 export async function catchUpFromCursor(
-  source: ExternalSource,
+  source: DbExternalSource,
   adapter: ExternalSourceAdapter,
   startHistoryId: string,
   options: CatchUpOptions = {},

@@ -5,7 +5,7 @@
  * gmailPollWorker passes the real lookups in as deps.
  */
 
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import type { RefetchResult } from '../../core/baseRefetch';
 import type { GmailMessageData } from './types';
 
@@ -42,7 +42,7 @@ const TEMPORARY_SOURCE = /^google-dl-sync/;
 export const GMAIL_SOURCE_TYPES = ['google', 'google-channel-email'];
 
 export function isPollableSource(
-  source: Pick<ExternalSource, 'name' | 'sourceType' | 'credentials' | 'workspaceId'>,
+  source: Pick<DbExternalSource, 'name' | 'sourceType' | 'credentials' | 'workspaceId'>,
 ): boolean {
   if (!GMAIL_SOURCE_TYPES.includes(source.sourceType)) return false;
   return !TEMPORARY_SOURCE.test(source.name) && !!source.credentials && !!source.workspaceId;
@@ -73,10 +73,10 @@ export type PollOutcome =
 
 export interface PollDeps {
   /** Read after the mailbox lock is held, so the cursor is current. */
-  loadSource(sourceId: string): Promise<ExternalSource | null>;
-  currentHistoryId(source: ExternalSource): Promise<string>;
-  catchUp(source: ExternalSource, cursor: string): Promise<CatchUpResult>;
-  seedCursor(source: ExternalSource, historyId: string, reason: 'no-cursor' | 'cursor-expired'): Promise<void>;
+  loadSource(sourceId: string): Promise<DbExternalSource | null>;
+  currentHistoryId(source: DbExternalSource): Promise<string>;
+  catchUp(source: DbExternalSource, cursor: string): Promise<CatchUpResult>;
+  seedCursor(source: DbExternalSource, historyId: string, reason: 'no-cursor' | 'cursor-expired'): Promise<void>;
   isCursorExpired(error: unknown): boolean;
   isPermanentAuthError(error: Error): boolean;
   disconnect(sourceId: string, error: string): Promise<void>;

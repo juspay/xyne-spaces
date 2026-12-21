@@ -16,16 +16,8 @@ import {
   platformNoun,
   type HarnessProvider,
 } from './LocalHarnessStep';
-import { InviteContactsStepPanel, InviteContactsPreview } from './InviteContactsStep';
-import { getUserContacts } from '../../services/clients/userContactsApi';
-import type { UserContact, UserContactsProvider } from '../../services/clients/userContactsApi';
 
-type StepKey = 'invite' | 'harness';
-
-type ContactsStepState =
-  | { status: 'loading' }
-  | { status: 'skipped' }
-  | { status: 'ready'; contacts: UserContact[]; provider: UserContactsProvider };
+type StepKey = 'harness';
 
 const getInitialStepIndex = (): number => {
   try {
@@ -50,15 +42,13 @@ const QuestionnaireScreen = (): ReactElement | null => {
   currentStepRef.current = currentStep;
 
   const createdOrgName = getCreatedOrgName(user?.email);
-  // Steps fetched async (invite, harness) slot in after this index; skip them once the user is past it
+  // Steps fetched async (harness) slot in after this index; skip them once the user is past it
   const lastFixedStepIndexRef = useRef(0);
 
   const [harnesses, setHarnesses] = useState<LocalHarnessInstallation[]>([]);
   const [harnessDevice, setHarnessDevice] = useState({ name: 'This machine', platform: '' });
   const [selectedHarness, setSelectedHarness] = useState<HarnessProvider | null>(null);
   const [connectedHarness, setConnectedHarness] = useState<HarnessProvider | null>(null);
-  const [contactsState, setContactsState] = useState<ContactsStepState>({ status: 'loading' });
-  const [invitedContactEmails, setInvitedContactEmails] = useState<Set<string>>(new Set());
   // In the browser there is nothing to detect; in Electron the harness step may still be
   // appended after the last fixed step, so don't finish onboarding until detection settles.
   const [isDetectingHarness, setIsDetectingHarness] = useState(
@@ -66,7 +56,6 @@ const QuestionnaireScreen = (): ReactElement | null => {
   );
 
   const steps: StepKey[] = [
-    ...(contactsState.status === 'ready' ? (['invite'] as StepKey[]) : []),
     ...(harnesses.length > 0 ? (['harness'] as StepKey[]) : []),
   ];
   const clampedStep = Math.min(currentStep, steps.length - 1);
@@ -99,38 +88,6 @@ const QuestionnaireScreen = (): ReactElement | null => {
       .catch(() => {})
       .finally(() => {
         if (!cancelled) setIsDetectingHarness(false);
-      });
-    return (): void => {
-      cancelled = true;
-    };
-  }, []);
-
-  /**
-   * Prefetch the user's contacts on mount so the invite step is ready by the time
-   * onboarding opens.
-   */
-  useEffect(() => {
-    let cancelled = false;
-    void getUserContacts()
-      .then(result => {
-        if (cancelled) return;
-        if (
-          result.connected &&
-          result.provider &&
-          result.contacts.length > 0 &&
-          currentStepRef.current <= lastFixedStepIndexRef.current
-        ) {
-          setContactsState({
-            status: 'ready',
-            contacts: result.contacts,
-            provider: result.provider,
-          });
-        } else {
-          setContactsState({ status: 'skipped' });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setContactsState({ status: 'skipped' });
       });
     return (): void => {
       cancelled = true;
@@ -171,10 +128,9 @@ const QuestionnaireScreen = (): ReactElement | null => {
     }
   };
 
-  // While contacts are loading or Electron is still detecting harnesses, the current last step may
-  // not really be last (invite/harness can still be appended), so hold off completing onboarding.
-  const isWaitingForSteps =
-    (contactsState.status === 'loading' || isDetectingHarness) && clampedStep >= steps.length - 1;
+  // While Electron is still detecting harnesses, the current last step may not really be last
+  // (the harness step can still be appended), so hold off completing onboarding.
+  const isWaitingForSteps = isDetectingHarness && clampedStep >= steps.length - 1;
 
   const canAdvance = (): boolean => {
     if (isWaitingForSteps) return false;
@@ -190,8 +146,7 @@ const QuestionnaireScreen = (): ReactElement | null => {
     void handleComplete();
   };
 
-  const hasNoSteps =
-    steps.length === 0 && contactsState.status !== 'loading' && !isDetectingHarness;
+  const hasNoSteps = steps.length === 0 && !isDetectingHarness;
 
   useEffect(() => {
     if (hasNoSteps) void handleComplete();
@@ -218,26 +173,6 @@ const QuestionnaireScreen = (): ReactElement | null => {
           className='h-7 w-auto self-start md:absolute md:left-12 lg:left-16 md:top-[34px] md:h-[30px]'
         />
 
-        {step === 'invite' && contactsState.status === 'ready' && (
-          <InviteContactsStepPanel
-            contacts={contactsState.contacts}
-            provider={contactsState.provider}
-            workspaceId={user?.workspaceId || ''}
-            invitedEmails={invitedContactEmails}
-            onInvited={emails =>
-              setInvitedContactEmails(previous => {
-                const next = new Set(previous);
-                for (const email of emails) {
-                  next.add(email);
-                }
-                return next;
-              })
-            }
-            onBack={clampedStep > 0 ? (): void => setCurrentStep(currentStep - 1) : undefined}
-            onNext={handleNext}
-          />
-        )}
-
         {step === 'harness' && (
           <LocalHarnessStepPanel
             installations={harnesses}
@@ -254,13 +189,6 @@ const QuestionnaireScreen = (): ReactElement | null => {
 
       {/* Right panel */}
       <div className='hidden md:flex items-center justify-center bg-muted border-l border-border'>
-        {step === 'invite' && contactsState.status === 'ready' && (
-          <InviteContactsPreview
-            contacts={contactsState.contacts}
-            invitedEmails={invitedContactEmails}
-          />
-        )}
-
         {step === 'harness' && (
           <LocalHarnessStepPreview
             installations={harnesses}

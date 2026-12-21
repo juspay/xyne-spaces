@@ -12,9 +12,12 @@
 
 import { type GCalEvent } from '@/services/googleCalendarCallStore';
 import { logger } from '@/utils/logger';
-import { sendExternal } from '@/services/encryption/egress';
+import { sendExternal, unreadableText } from '@/services/encryption/egress';
 import { gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 import type { FieldFacts, UnreadableString } from '@xyne/spec';
+
+/** A Google access token: sealed (ExternalSource.accessToken, through the gateway) or a legacy one still in `credentials`. */
+export type GoogleAccessToken = string | UnreadableString;
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][API]';
 const API = 'https://www.googleapis.com/calendar/v3/calendars/primary';
@@ -152,7 +155,7 @@ function eventFromAnswer(facts: Facts, sealed: Sealed, raw: unknown, prefix: str
 /** One Calendar API call through sendExternal; a non-2xx answer is the status only (its body may echo the event). */
 async function calendarCall(params: {
   url: string;
-  accessToken: string;
+  accessToken: GoogleAccessToken;
   workspaceId: string;
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: Record<string, unknown>;
@@ -163,7 +166,7 @@ async function calendarCall(params: {
     direct: {
       url: params.url,
       method: params.method ?? 'GET',
-      headers: { Authorization: `Bearer ${params.accessToken}`, ...params.headers },
+      headers: { Authorization: unreadableText`Bearer ${params.accessToken}`, ...params.headers },
     },
     // A GET sends none; the seal takes JSON.
     body: params.body ?? {},
@@ -191,7 +194,7 @@ async function readEvent(response: Awaited<ReturnType<typeof sendExternal>>, wor
   return eventFromAnswer(facts, sealed, response.body ?? {}, '');
 }
 
-export async function getGoogleEventById(accessToken: string, eventId: string, workspaceId: string): Promise<GCalEvent> {
+export async function getGoogleEventById(accessToken: GoogleAccessToken, eventId: string, workspaceId: string): Promise<GCalEvent> {
   const res = await calendarCall({
     url: `${API}/events/${encodeURIComponent(eventId)}`,
     accessToken,
@@ -215,7 +218,7 @@ export async function getGoogleEventById(accessToken: string, eventId: string, w
  * attendees — Xyne owns participant notification. Callers may still opt in explicitly.
  */
 export async function patchGoogleEvent(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   eventId: string,
   body: Record<string, unknown>,
   options: { workspaceId: string; conferenceDataVersion?: boolean; etag?: string; sendUpdates?: GoogleSendUpdates }
@@ -258,7 +261,7 @@ export async function patchGoogleEvent(
  * are asked for.
  */
 export async function writeGoogleEventSealed(params: {
-  accessToken: string;
+  accessToken: GoogleAccessToken;
   body: Record<string, unknown>;
   eventId?: string;
   sendUpdates?: GoogleSendUpdates;
@@ -267,7 +270,7 @@ export async function writeGoogleEventSealed(params: {
   const query = new URLSearchParams({ sendUpdates: params.sendUpdates ?? 'none', fields: 'id,htmlLink' });
   const path = `/calendar/v3/calendars/primary/events${params.eventId ? `/${encodeURIComponent(params.eventId)}` : ''}?${query.toString()}`;
   const method = params.eventId ? 'PATCH' : 'POST';
-  const authorization = `Bearer ${params.accessToken}`;
+  const authorization = unreadableText`Bearer ${params.accessToken}`;
   const res = await sendExternal({
     direct: { url: `https://www.googleapis.com${path}`, method, headers: { Authorization: authorization } },
     body: params.body,
@@ -297,19 +300,20 @@ export async function writeGoogleEventSealed(params: {
  * resolves instead of throwing. Only the status is read.
  */
 export async function deleteGoogleEvent(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   eventId: string,
-  options?: { sendUpdates?: GoogleSendUpdates }
+  options: { sendUpdates?: GoogleSendUpdates; workspaceId: string }
 ): Promise<void> {
-  const params = new URLSearchParams({ sendUpdates: options?.sendUpdates ?? 'none' });
+  const params = new URLSearchParams({ sendUpdates: options.sendUpdates ?? 'none' });
 
   const res = await sendExternal({
     direct: {
       url: `${API}/events/${encodeURIComponent(eventId)}?${params.toString()}`,
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { Authorization: unreadableText`Bearer ${accessToken}` },
     },
     body: {},
+    workspaceId: options.workspaceId,
     timeoutMs: 30_000,
     operation: 'google-calendar.events.delete',
   });
@@ -348,7 +352,7 @@ function appendWithLimit<T>(target: T[], items: T[], maxEvents?: number): boolea
 }
 
 /** One page of the primary calendar's events. */
-async function fetchEventPage(accessToken: string, workspaceId: string, params: URLSearchParams) {
+async function fetchEventPage(accessToken: GoogleAccessToken, workspaceId: string, params: URLSearchParams) {
   const res = await calendarCall({
     url: `${API}/events?${params.toString()}`,
     accessToken,
@@ -359,7 +363,7 @@ async function fetchEventPage(accessToken: string, workspaceId: string, params: 
 }
 
 export async function fetchGoogleEventsInRange(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   workspaceId: string,
   timeMin: Date,
   timeMax: Date,
@@ -394,7 +398,7 @@ export async function fetchGoogleEventsInRange(
 }
 
 export async function fetchGoogleIncrementalChanges(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   workspaceId: string,
   syncToken: string,
   options?: { maxEvents?: number; pageToken?: string }
@@ -423,7 +427,7 @@ export async function fetchGoogleIncrementalChanges(
 }
 
 export async function fetchAllGoogleEventsForBaseline(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   workspaceId: string,
   maxEvents?: number
 ): Promise<{ events: GCalEvent[]; nextSyncToken: string; truncated: boolean }> {
@@ -476,7 +480,7 @@ export async function fetchAllGoogleEventsForBaseline(
 
 /** A watch channel on the primary calendar's events (`events.watch`): its id, resource id and expiry. */
 export async function watchGoogleCalendarEvents(params: {
-  accessToken: string;
+  accessToken: GoogleAccessToken;
   workspaceId: string;
   channelId: string;
   address: string;
@@ -501,14 +505,15 @@ export async function watchGoogleCalendarEvents(params: {
 }
 
 /** Stops a watch channel (`channels.stop`); only the status is read. */
-export async function stopGoogleCalendarChannel(accessToken: string, channelId: string, resourceId: string): Promise<void> {
+export async function stopGoogleCalendarChannel(accessToken: GoogleAccessToken, channelId: string, resourceId: string, workspaceId: string): Promise<void> {
   const res = await sendExternal({
     direct: {
       url: 'https://www.googleapis.com/calendar/v3/channels/stop',
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { Authorization: unreadableText`Bearer ${accessToken}` },
     },
     body: { id: channelId, resourceId },
+    workspaceId,
     timeoutMs: 30_000,
     operation: 'google-calendar.channels.stop',
   });

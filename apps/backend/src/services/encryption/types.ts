@@ -1,5 +1,5 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
-import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import type { DerivedFacts, FieldFacts, ExtractorParams } from '@xyne/spec';
 import type { ProcessingResult } from '@/services/fileProcessor/types';
 import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 
@@ -219,7 +219,8 @@ export type SealEventTarget =
       type: 'request';
       url: string;
       method?: string;
-      headers?: Record<string, string>;
+      /** `Authorization` may be parts (stored values: a sealed token among them), opened inside the seal. */
+      headers?: Record<string, string | readonly string[]>;
       timeoutSecs?: number;
       /** The answer comes back as one encrypted string, even when it is JSON. */
       replyAsText?: boolean;
@@ -509,6 +510,8 @@ export type TransformRequestInput<T> = TransitCaller & {
   mutator?: string;
   /** `{ <field>: [<fact names>] }` from the contract's sourceToDerived. */
   contractDerived?: Record<string, string[]>;
+  /** Public inputs a fact needs besides the text, by fact name (verifiedIdToken's keys, audience and issuers). */
+  extractorParams?: ExtractorParams;
   /** Owner of the row the request writes: the workspace whose DEK its fields go under. */
   entityId?: string;
   entityType?: string;

@@ -65,6 +65,21 @@ function joinForDirect(text: UnreadableText): string {
   return text.map((part) => (part instanceof UnreadableString ? openForEgress(part) : part)).join('');
 }
 
+/**
+ * A request's headers for the way it goes: an `Authorization` given as a UnreadableText stays parts (stored values,
+ * a sealed token among them) through the gateway, which opens them inside the seal, and is joined direct.
+ */
+function requestHeaders(headers: ExternalRequest['direct']['headers'], viaGateway: boolean): Record<string, string | readonly string[]> {
+  const out: Record<string, string | readonly string[]> = {};
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (typeof value === 'string') out[name] = value;
+    else if (Array.isArray(value) && name === 'Authorization') {
+      out[name] = viaGateway ? (withStoredValues(value) as readonly string[]) : joinForDirect(value as UnreadableText);
+    } else throw new Error(`Header ${name} must be a string: only Authorization may carry sealed parts`);
+  }
+  return out;
+}
+
 export type ChatRole = 'system' | 'user' | 'assistant';
 export type UnreadableChatMessage = { role: ChatRole; content: UnreadableText | UnreadablePart };
 
@@ -101,8 +116,10 @@ export interface ExternalRequest {
   /**
    * The request: its URL, method and headers (keys included) are the caller's, whether it goes
    * through the gateway or direct. The gateway is generic: nothing in it is per feature.
+   * `Authorization` may be a UnreadableText (unreadableText`Bearer ${token}`): a token stored sealed, opened only
+   * inside the seal (through the gateway) or joined as it is (direct, nothing encrypted). No other header may.
    */
-  direct: { url: string; method?: string; headers?: Record<string, string> };
+  direct: { url: string; method?: string; headers?: Record<string, string | UnreadableText> };
   /**
    * One of our own in-cluster services (Claw): always sent direct, never through the gateway,
    * which only delivers to public https hosts. The body's boxes go as the values they hold, as
@@ -166,7 +183,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       type: 'request',
       url: request.direct.url,
       method: request.direct.method ?? 'POST',
-      headers: { 'Content-Type': 'application/json', ...request.direct.headers },
+      headers: { 'Content-Type': 'application/json', ...requestHeaders(request.direct.headers, true) },
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
       ...(request.rawBody && { rawBody: true }),
     };
@@ -202,7 +219,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const response = await fetch(request.direct.url, {
     method,
-    headers: { ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...request.direct.headers },
+    headers: { ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...(requestHeaders(request.direct.headers, false) as Record<string, string>) },
     ...(hasBody ? { body } : {}),
     redirect: 'manual',
     signal: timeout,

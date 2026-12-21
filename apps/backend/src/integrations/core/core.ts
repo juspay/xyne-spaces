@@ -20,7 +20,8 @@ import { ConversationRepository } from '../../database/repositories/conversation
 import { MessageRepository } from '../../database/repositories/messageRepository';
 import { ChannelRepository } from '../../database/repositories/channelRepository';
 import { EmailChannelPreferenceRepository } from '../../database/repositories/emailChannelPreferenceRepository';
-import { ExternalSource, ExternalMessage } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
+import { ExternalMessage } from '@prisma/client';
 import { isDeskChannelType, ExternalEntityType, EmailType, EmailMergeMode, ChannelType, MessageDirection, MessageType, DeskType } from '@xyne/shared';
 import { logger } from '../../utils/logger';
 import { conversationService } from '../../services/conversationService';
@@ -65,7 +66,7 @@ export class ExternalSourceCore {
     this.channelEmailAliasService = new ChannelEmailAliasService();
   }
 
-  private async resolveChannelMessageSenderId(source: ExternalSource): Promise<string> {
+  private async resolveChannelMessageSenderId(source: DbExternalSource): Promise<string> {
     if (this.channelEmailAliasService.isChannelEmailSourceType(source.sourceType)) {
       let botUser = await unifiedBotUserService.getBotByBotId(XYNE_MAIL_BOT_ID, source.workspaceId);
       if (!botUser) {
@@ -92,7 +93,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     rawPayload: any,
-    source?: ExternalSource,
+    source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<IngestionResult[]> {
     // Everything an ingest writes (and every postprocessor after it) belongs to the source's workspace.
@@ -106,7 +107,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     rawPayload: any,
-    source?: ExternalSource,
+    source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<IngestionResult[]> {
     logger.info(`Ingesting data from ${sourceName} using ${adapter.name} adapter`);
@@ -191,7 +192,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     normalizedData: NormalizedData,
-    resolvedSource?: ExternalSource,
+    resolvedSource?: DbExternalSource,
   ): Promise<IngestionResult[]> {
     logger.info(`Syncing ${sourceName}`, {
       externalId: normalizedData.externalId,
@@ -226,7 +227,7 @@ export class ExternalSourceCore {
     adapter: ExternalSourceAdapter,
     sourceName: string,
     normalizedData: NormalizedData,
-    source: ExternalSource,
+    source: DbExternalSource,
   ): Promise<IngestionResult> {
     if (!source.channelId) {
        throw new Error(`External source ${sourceName} does not have a channel binding`);
@@ -452,7 +453,7 @@ export class ExternalSourceCore {
   }
 
   private async resolveDlChannels(
-    source: ExternalSource,
+    source: DbExternalSource,
     normalizedData: NormalizedData,
   ): Promise<string[]> {
     const workspaceId = source.workspaceId;
@@ -550,7 +551,7 @@ export class ExternalSourceCore {
    * Find existing conversation or create new one with initial message
    */
   private async findOrCreateConversation(
-    source: ExternalSource,
+    source: DbExternalSource,
     normalizedData: NormalizedData,
     downloadedAttachments: DownloadedAttachment[],
     isDeskChannel: boolean
@@ -1000,7 +1001,7 @@ export class ExternalSourceCore {
    * Handle update for existing message
    */
   private async handleUpdate(
-    source: ExternalSource,
+    source: DbExternalSource,
     normalizedData: NormalizedData,
     existingExtMsg: ExternalMessage,
     downloadedAttachments: DownloadedAttachment[]

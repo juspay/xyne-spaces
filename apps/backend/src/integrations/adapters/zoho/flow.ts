@@ -3,7 +3,7 @@
  * Zoho stopped sending to/fromEmailAddress in webhooks, so we fetch them here
  */
 
-import { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '../../core/baseFlow';
 import { logger } from '../../../utils/logger';
 import { ZohoService } from '@/services/zohoService';
@@ -12,7 +12,7 @@ export class ZohoFlow extends BaseFlow {
   /**
    * Preprocess Zoho payload to fetch missing email fields from Zoho API
    */
-  async preprocess(rawPayload: any, source?: ExternalSource): Promise<any> {
+  async preprocess(rawPayload: any, source?: DbExternalSource): Promise<any> {
     try {
       // Extract payload from array wrapper (Zoho sends array)
       const zohoEvent = Array.isArray(rawPayload)

@@ -1,7 +1,7 @@
 // Every extractor: plaintext -> facts. runExtractors runs the ones a request names; the fact names
 // and output types are in @xyne/spec (core/extractors.ts). Helpers shared with compose and the
 // clients are in utils/.
-import { type ExtractorGroups, EXTRACTORS, TAG_FORMAT_REGEX, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts, parseRequestPath } from '@xyne/spec';
+import { type ExtractorGroups, EXTRACTORS, TAG_FORMAT_REGEX, type DerivedFacts, type ExtractorName, type ExtractorOutput, type ExtractorParams, type FieldFacts, parseRequestPath } from '@xyne/spec';
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
@@ -19,6 +19,7 @@ import { collectShortcodeNames } from './utils/customEmoji.js';
 import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
 import { imgCids, isXChatPlaceholder, stripReplyPrefix, subjectPriority, telephonyCallState } from './utils/deskEmail.js';
 import { gmailMessageBody, parseGmailMessage, senderAddress } from './utils/gmailMessage.js';
+import { verifyIdToken } from './utils/idToken.js';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
 
@@ -46,7 +47,7 @@ function groupsFor(text: string): Groups {
  * One function per fact, typed against ExtractorOutput: a name in EXTRACTORS without a
  * function here, or a function returning the wrong type, does not compile.
  */
-const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] } = {
+const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams) => ExtractorOutput[K] } = {
   userIds: g => g.mentions().userIds,
   groupIds: g => g.mentions().groupIds,
   handles: g => g.mentions().handles,
@@ -123,6 +124,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   isoDateTime: g => extractIsoDateTime(g.raw),
   httpEtag: g => extractHttpEtag(g.raw),
   pageToken: g => extractPageToken(g.raw),
+  verifiedIdToken: (g, params) => (params.verifiedIdToken ? verifyIdToken(g.raw, params.verifiedIdToken) : null),
 };
 
 /**
@@ -154,11 +156,11 @@ function forwardedOptionalTextOf(text: string): string {
  * can run it next to the plaintext and hand the backend only the facts. Each underlying parser
  * runs once however many of its facts are asked for.
  */
-export function runExtractors(text: string, names: readonly ExtractorName[]): FieldFacts {
+export function runExtractors(text: string, names: readonly ExtractorName[], params: ExtractorParams = {}): FieldFacts {
   const groups = groupsFor(text);
   const facts: FieldFacts = {};
   for (const name of names) {
-    (facts as Record<string, unknown>)[name] = EXTRACTOR_FNS[name](groups);
+    (facts as Record<string, unknown>)[name] = EXTRACTOR_FNS[name](groups, params);
   }
   return facts;
 }
@@ -175,6 +177,7 @@ export function runExtractors(text: string, names: readonly ExtractorName[]): Fi
 export function deriveFactsFromPlaintext(
   body: Record<string, unknown>,
   selection: Readonly<Record<string, readonly string[] | undefined>>,
+  params: ExtractorParams = {},
 ): DerivedFacts | undefined {
   const fields: Record<string, FieldFacts> = {};
   for (const field of Object.keys(selection).sort()) {
@@ -184,7 +187,7 @@ export function deriveFactsFromPlaintext(
       // An unreadableJson() field sent as the value itself (no client encryption): its JSON text.
       const value = found !== null && typeof found === 'object' ? JSON.stringify(found) : found;
       if (typeof value !== 'string' || value.length === 0 || value.startsWith('ENC:')) continue;
-      fields[key] = runExtractors(value, names);
+      fields[key] = runExtractors(value, names, params);
     }
   }
   return Object.keys(fields).length === 0 ? undefined : { version: 2, fields };

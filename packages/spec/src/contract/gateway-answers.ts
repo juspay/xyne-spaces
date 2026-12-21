@@ -557,6 +557,39 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
+  // ── Google's OAuth token endpoint: tokens stored sealed, the ID token read only as checked facts ──
+  /**
+   * `POST https://oauth2.googleapis.com/token` (an authorization code, or a refresh): the access, refresh and ID
+   * tokens come back as the workspace stores them (ExternalSource's sealed columns), never as text; the ID token's
+   * identity is a fact only when its signature, issuer, audience and expiry check out (verifiedIdToken, with Google's
+   * keys as extractorParams). `expires_in` is a number, plain.
+   */
+  googleOAuthToken: {
+    path: '/internal/gateway-answers/google-oauth-token',
+    contract: defineRequestContract({
+      schema: z.object({
+        access_token: unreadableString().optional(),
+        refresh_token: unreadableString().optional(),
+        id_token: unreadableString().optional(),
+        expires_in: z.number().optional(),
+      }),
+      sourceToDerived: {
+        id_token: { verifiedIdToken: derive.verifiedIdToken },
+      },
+    }),
+  },
+  /**
+   * `POST https://oauth2.googleapis.com/token` for a sign-in: only the ID token's checked identity, as facts
+   * (verifiedIdToken). The manifest rule is `factsOnly`: every token in the answer is dropped after its facts, so
+   * nothing of it comes back, and no workspace key is needed (a sign-in has no workspace yet).
+   */
+  googleSignInToken: {
+    path: '/internal/gateway-answers/google-sign-in-token',
+    contract: defineRequestContract({
+      schema: z.object({ id_token: unreadableString().optional() }),
+      sourceToDerived: { id_token: { verifiedIdToken: derive.verifiedIdToken } },
+    }),
+  },
   /** A watch channel (`POST …/events/watch`): its id, resource id and expiry (ms since 1970, as text). */
   googleCalendarChannel: {
     path: '/internal/gateway-answers/google-calendar-channel',
