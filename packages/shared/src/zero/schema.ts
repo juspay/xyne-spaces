@@ -2231,39 +2231,6 @@ export const recapsTable = table('recaps')
   })
   .primaryKey('id');
 
-export const appsTable = table('apps')
-  .columns({
-    workspaceId: string(), // denormalized tenant key (stamped on insert)
-    id: string(),
-    name: string(),
-    description: string().optional(),
-    createdBy: string(),
-    orgId: string(),
-    scope: string(),
-    version: number(),
-    webhookUrl: string().optional(),
-    // signingSecret intentionally NOT synced to clients (XYNE-56394): the app HMAC secret
-    // is read server-side via Prisma; the client never needs it. Kept in Postgres/Prisma only.
-    createdAt: number(),
-    updatedAt: number(),
-  })
-  .primaryKey('id');
-
-export const installedAppsTable = table('installed_apps')
-  .columns({
-    workspaceId: string(), // denormalized tenant key (stamped on insert)
-    id: string(),
-    appId: string(),
-    userId: string(),
-    webhookUrl: string().optional(),
-    // @deprecated — signing secret is app-level now; kept (nullable) for gradual migration.
-    signingSecret: string().optional(),
-    version: number().optional(),
-    createdAt: number(),
-    updatedAt: number(),
-  })
-
-  .primaryKey('id');
 // Saved Views Tables
 export const savedUserConfigurationTable = table('saved_user_configurations')
   .columns({
@@ -3178,16 +3145,6 @@ export const userTableRelationships = relationships(userTable, ({ one, many }) =
     destField: ['userId'],
     destSchema: activityTable,
   }),
-  appsCreated: many({
-    sourceField: ['id'],
-    destField: ['createdBy'],
-    destSchema: appsTable,
-  }),
-  installedAppsFor: many({
-    sourceField: ['id'],
-    destField: ['userId'],
-    destSchema: installedAppsTable,
-  }),
   collectionPermissions: many({
     sourceField: ['id'],
     destField: ['userId'],
@@ -3911,37 +3868,6 @@ export const surfaceLinkTableRelationships = relationships(surfaceLinkTable, ({ 
     sourceField: ['sourceId'],
     destField: ['messageId'],
     destSchema: messageTable,
-  }),
-}));
-
-export const appsTableRelationships = relationships(appsTable, ({ one, many }) => ({
-  createdByUser: one({
-    sourceField: ['createdBy'],
-    destField: ['id'],
-    destSchema: userTable,
-  }),
-  installations: many({
-    sourceField: ['id'],
-    destField: ['appId'],
-    destSchema: installedAppsTable,
-  }),
-  orgWorkspaces: many({
-    sourceField: ['orgId'],
-    destField: ['orgId'],
-    destSchema: workspaceTable,
-  }),
-}));
-
-export const installedAppsTableRelationships = relationships(installedAppsTable, ({ one }) => ({
-  app: one({
-    sourceField: ['appId'],
-    destField: ['id'],
-    destSchema: appsTable,
-  }),
-  user: one({
-    sourceField: ['userId'],
-    destField: ['id'],
-    destSchema: userTable,
   }),
 }));
 
@@ -5192,8 +5118,6 @@ export const schema = createSchema({
     // Recaps
     recapsTable,
     // Apps
-    appsTable,
-    installedAppsTable,
     // Saved Views
     savedUserConfigurationTable,
     savedUserConfigurationValueTable,
@@ -5329,8 +5253,6 @@ export const schema = createSchema({
     // Recaps
     recapsTableRelationships,
     // Apps
-    appsTableRelationships,
-    installedAppsTableRelationships,
     // Saved Views
     savedUserConfigurationTableRelationships,
     savedUserConfigurationValueTableRelationships,
@@ -5477,8 +5399,6 @@ export type ChannelRecap = Row<typeof schema.tables.channel_recaps>;
 export type Recap = Row<typeof schema.tables.recaps>;
 
 // Apps Types
-export type Apps = Row<typeof schema.tables.apps>;
-export type InstalledApps = Row<typeof schema.tables.installed_apps>;
 // Saved Views Types
 export type SavedUserConfiguration = Row<typeof schema.tables.saved_user_configurations>;
 export type SavedUserConfigurationValue = Row<typeof schema.tables.saved_user_configuration_values>;

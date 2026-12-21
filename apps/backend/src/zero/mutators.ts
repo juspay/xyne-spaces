@@ -14998,37 +14998,6 @@ export function createMutators(
         }
       ),
     },
-    apps: {
-      update: defineContractMutator('apps.update',
-        async ({ tx, args: { appId, name, description, webhookUrl, timestamp } }) => {
-          const app = await tx.run(zql.apps.where('id', appId).one());
-          if (!app) {
-            throw new Error('App not found');
-          }
-
-          // Creator editing the template: webhook is written to the APP (template) and version
-          // is bumped so installs see an Update prompt. (Per-install webhook edits go via REST.)
-          const updateData: { id: string; updatedAt: number; version: number; name?: string; description?: string | null; webhookUrl?: string | null } = {
-            id: appId,
-            updatedAt: timestamp,
-            version: (app.version ?? 0) + 1,
-          };
-
-          if (name !== undefined) {
-            updateData.name = name.trim();
-          }
-          if (description !== undefined) {
-            updateData.description = description.trim() || null;
-          }
-          if (webhookUrl !== undefined) {
-            updateData.webhookUrl = webhookUrl.trim() || null;
-          }
-
-          await tx.mutate.apps.update(updateData);
-        },
-      ),
-    },
-
     emailSignature: {
       create: defineContractMutator(
         'emailSignature.create',

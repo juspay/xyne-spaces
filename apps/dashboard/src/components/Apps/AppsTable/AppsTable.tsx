@@ -3,7 +3,7 @@ import { Table } from '../../ui/Table/Table';
 import { Button } from '../../ui/Button/Button';
 import UserAvatar from '../../UserAvatar/UserAvatar';
 import type { ColumnDef } from '../../ui/Table/Table.types';
-import type { InstalledApps } from '@xyne/shared';
+import type { InstalledAppSummary } from '../../../services/Apps/appsService';
 import { Download, Pencil, Copy, RefreshCw, Globe } from 'lucide-react';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { toast } from 'sonner';
@@ -23,7 +23,7 @@ interface AppRow extends Record<string, unknown> {
   updatedAt: number;
   version?: number;
   scope?: string;
-  installations?: readonly InstalledApps[] | undefined;
+  installations?: readonly InstalledAppSummary[] | undefined;
   webhookUrl?: string;
   status?: string;
   actions?: unknown;
@@ -63,6 +63,9 @@ interface AppsTableProps {
   isUpdatingApp?: boolean;
   // Promote ORG -> GLOBAL (marketplace). Shown on org-view apps when the user is a XYNE-APPS admin.
   onPromote?: (appId: string) => void;
+  // The edit dialog closed: permissions, commands and shortcuts save over REST from inside it and
+  // bump the app's version, so the lists have to be fetched again to show the Update prompt.
+  onEditClosed?: () => void;
   canPromote?: boolean;
   isPromoting?: boolean;
   // Where row fields come from: 'install' = installed_apps (Installed view), 'app' = apps template (Org/Marketplace).
@@ -88,6 +91,7 @@ export const AppsTable = ({
   isInstalling = false,
   isUpdatingApp = false,
   onPromote,
+  onEditClosed,
   canPromote = false,
   isPromoting = false,
   dataSource = 'app',
@@ -182,6 +186,7 @@ export const AppsTable = ({
     }
     setEditingAppId(null);
     setEditingApp(null);
+    onEditClosed?.();
   };
 
   const handleCopyToken = async (appId: string) => {
@@ -479,6 +484,7 @@ export const AppsTable = ({
             if (!open) {
               setEditingAppId(null);
               setEditingApp(null);
+              onEditClosed?.();
             }
           }}
           title={`Edit App: ${editingApp.name}`}

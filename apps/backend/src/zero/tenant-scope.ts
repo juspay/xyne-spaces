@@ -45,16 +45,9 @@ const CUSTOM_SCOPES: Record<string, OrgScopeRule> = {
     ),
 };
 
-// apps.workspaceId is only the creating workspace; visibility is org/GLOBAL (mirrors AppsACL).
-const CROSS_WORKSPACE_SCOPES: Record<string, OrgScopeRule> = {
-  apps: (query, ctx) =>
-    query.where(({ or, cmp, exists }: any) =>
-      or(
-        cmp('scope', '=', 'GLOBAL'),
-        exists('orgWorkspaces', (w: ScopableQuery) => w.where('id', ctx.workspaceId)),
-      ),
-    ),
-};
+// Tables whose rows are visible beyond the caller's workspace, keyed by table name. Empty: the
+// only one (apps) moved to non_zero and is served over REST.
+const CROSS_WORKSPACE_SCOPES: Record<string, OrgScopeRule> = {};
 
 /** Reference data that is the same for every tenant. */
 const GLOBAL_REFERENCE_TABLES = new Set(['lookup_values', 'merchants', 'resources']);

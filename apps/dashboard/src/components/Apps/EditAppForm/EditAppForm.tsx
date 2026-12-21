@@ -9,7 +9,8 @@ import Textarea from '../../ui/Textarea/Textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
-import type { InstalledApps } from '@xyne/shared';
+import type { InstalledAppSummary } from '../../../services/Apps/appsService';
+import { isHttpsWebhookUrl } from '../../../utils/webhookUrl';
 import {
   Upload,
   Copy,
@@ -795,7 +796,7 @@ export interface EditAppFormProps {
   appDescription: string | null;
   // App-level (template) webhook URL — editable by the creator regardless of install state.
   appWebhookUrl?: string | null;
-  appInstallations?: readonly InstalledApps[] | undefined;
+  appInstallations?: readonly InstalledAppSummary[] | undefined;
   // 'template' = Org/Marketplace edit (creator; edits the app). 'install' = Installed edit
   // (admin; edits this workspace's install — webhook + permissions, commands read-only).
   editMode?: 'template' | 'install';
@@ -1429,13 +1430,15 @@ export const EditAppForm = ({
                   control={control}
                   rules={{
                     validate: value => {
-                      if (!value || value.trim() === '') return true;
+                      const trimmed = (value ?? '').trim();
+                      if (trimmed === '') return true;
                       try {
-                        new URL(value);
-                        return true;
+                        new URL(trimmed);
                       } catch {
                         return 'Please enter a valid URL';
                       }
+                      // Same rule as the server and the database: https only, no spaces.
+                      return isHttpsWebhookUrl(trimmed) || 'Webhook URL must start with https://';
                     },
                   }}
                   render={({ field }) => (

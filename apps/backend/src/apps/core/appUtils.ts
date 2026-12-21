@@ -5,7 +5,7 @@ import { logger } from '@/utils/logger';
 import { encrypt, decrypt } from '@/services/encryptionService';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { isValidUrl } from '@/utils/urlUtils';
+import { isHttpsWebhookUrl, isValidUrl } from '@/utils/urlUtils';
 import { db } from '@/database/client';
 import { findOrCreateAppBotOrgMember } from '@/bypassAcl/workspace/utils';
 import { claimAppSigningSecret } from '@/bypassAcl/appServices';
@@ -28,6 +28,17 @@ async function syncInstalledCommands(installedAppId: string, appId: string, work
   // One transaction so the install never ends up with a half-synced command snapshot if the
   // process dies mid-loop (partial create/update/delete).
   await syncInstalledCommandsTx(appId, installedAppId, workspaceId);
+}
+
+/**
+ * A stored webhook URL as an install may carry it. A URL that is not https (saved before the
+ * https-only rule, which the database now enforces on every write) is dropped instead of being
+ * written back: re-writing it would fail the CHECK and make the app impossible to update.
+ */
+function httpsOrDropped(url: string | null | undefined, appId: string, source: 'install' | 'app'): string | null | undefined {
+  if (url == null || url === '' || isHttpsWebhookUrl(url)) return url;
+  logger.warn(`[INSTALL-APP] Dropping the non-https ${source} webhook URL of app ${appId}; set an https URL to receive events again`);
+  return null;
 }
 
 /**
@@ -66,7 +77,8 @@ export async function installApp(appId: string, workspaceId: string) {
       await syncInstalledCommands(existingInstallation.id, appId, workspaceId);
       await repositories.installedApps.update(existingInstallation.id, {
         version: app.version,
-        webhookUrl: existingInstallation.webhookUrl ?? app.webhookUrl ?? null,
+        webhookUrl:
+          httpsOrDropped(existingInstallation.webhookUrl, appId, 'install') ?? httpsOrDropped(app.webhookUrl, appId, 'app') ?? null,
         updatedAt: new Date(),
       });
       logger.info(`[INSTALL-APP] App ${appId} updated in workspace ${workspaceId}`);
@@ -115,7 +127,7 @@ export async function installApp(appId: string, workspaceId: string) {
       appId,
       userId: appUser.id,
       workspaceId,
-      webhookUrl: app.webhookUrl ?? null,
+      webhookUrl: httpsOrDropped(app.webhookUrl, appId, 'app') ?? null,
       version: app.version,
       createdAt: now,
       updatedAt: now,
@@ -143,6 +155,9 @@ export async function configureWebhook(appId: string, webhookUrl: string, worksp
   try {
     if (!isValidUrl(webhookUrl)) {
       throw new Error('Invalid webhook URL format');
+    }
+    if (!isHttpsWebhookUrl(webhookUrl)) {
+      throw new Error('Invalid webhook URL: it must start with https://');
     }
 
     const installedApp = await repositories.installedApps.findFirst({

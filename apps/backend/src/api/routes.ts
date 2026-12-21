@@ -198,6 +198,10 @@ import {
   convertOfficeToPdf,
   createAlias,
   createApp,
+  listInstalledApps,
+  listMarketplaceApps,
+  listOrgApps,
+  updateApp,
   createAppCommand,
   createAutomation,
   createBoard,
@@ -1008,6 +1012,10 @@ export const routes = implement(api, {
   // The dashboard side of Xyne Apps (a user's login), out of /apps: that path goes through the ingress transit proxy.
   appManagement: {
     create: createApp,
+    listOrg: listOrgApps,
+    listMarketplace: listMarketplaceApps,
+    listInstalled: listInstalledApps,
+    update: updateApp,
     install: installAppHandler,
     promote: promoteApp,
     configureWebhook: configureAppWebhook,

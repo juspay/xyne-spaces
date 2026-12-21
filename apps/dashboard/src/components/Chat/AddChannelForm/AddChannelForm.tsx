@@ -44,6 +44,7 @@ import Textarea from '../../ui/Textarea';
 import RadioGroup, { Radio } from '../../ui/RadioGroup';
 import { Badge } from '../../ui/Badge';
 import { queries } from '../../../zero/queries';
+import { appsService } from '../../../services/Apps/appsService';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { cn } from '../../../utils/classNames';
 import { useOAuthProviders } from '../../../hooks/useOAuthProviders';
@@ -300,12 +301,11 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
     enabled: requireConnector && deskType === DeskType.APP,
   });
 
-  const [channelsDeskInstalledApps, channelsDeskInstalledAppsDetails] = useCachedQuery(
-    queries.getWorkspaceInstalledApps({ limit: 100, start: null }),
-    { enabled: requireConnector && deskType === DeskType.CHANNELS },
-  );
-  const isLoadingChannelsDeskApps =
-    channelsDeskInstalledAppsDetails.type !== 'complete' && !channelsDeskInstalledApps?.length;
+  const { data: channelsDeskInstalledApps, isLoading: isLoadingChannelsDeskApps } = useQuery({
+    queryKey: ['apps-list', 'installed-channels-desk'],
+    queryFn: () => appsService.listInstalledApps(100, null),
+    enabled: requireConnector && deskType === DeskType.CHANNELS,
+  });
 
   const { data: workspaceMailbox } = useQuery({
     queryKey: ['workspace-shared-mailbox-status'],

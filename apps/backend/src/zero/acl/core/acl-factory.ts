@@ -67,7 +67,6 @@ import { SurfaceLinksACL } from '../tables/surface-links-acl';
 import { SavedUserConfigurationsACL } from '../tables/saved-user-configurations-acl';
 import { SavedUserConfigurationValuesACL } from '../tables/saved-user-configuration-values-acl';
 import { ViewAccessACL } from '../tables/view-access-acl';
-import { AppsACL } from '../tables/apps-acl';
 import { TicketAssignmentsACL } from '../tables/ticket-assignments-acl';
 import { TicketStageEtaACL } from '../tables/ticket-stage-eta-acl';
 import { UserProfilesACL } from '../tables/user-profiles-acl';
@@ -103,7 +102,6 @@ import { DashboardsACL } from '../tables/dashboards-acl';
 import { EmailDraftsACL } from '../tables/email-drafts-acl';
 import { EmailsACL } from '../tables/emails-acl';
 import { ImpactsACL } from '../tables/impacts-acl';
-import { InstalledAppsACL } from '../tables/installed-apps-acl';
 import { InvitationsACL } from '../tables/invitations-acl';
 import { LinkAccessACL } from '../tables/link-access-acl';
 import { LinksACL } from '../tables/links-acl';
@@ -198,8 +196,6 @@ export class ACLFactory {
     switch (table) {
       case 'activities':
         return new ActivitiesACL(ctx);
-      case 'apps':
-        return new AppsACL(ctx);
       case 'agent_tools_mappings':
         return new AgentToolsMappingsACL(ctx);
       case 'agents':
@@ -400,8 +396,6 @@ export class ACLFactory {
         return new EmailDraftsACL(ctx);
       case 'emails':
         return new EmailsACL(ctx);
-      case 'installed_apps':
-        return new InstalledAppsACL(ctx);
       case 'invitations':
         return new InvitationsACL(ctx);
       case 'link_access':

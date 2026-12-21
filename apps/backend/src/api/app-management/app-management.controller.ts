@@ -6,6 +6,7 @@ import { CreateAppInput } from '@/database/repositories/appsRepository';
 import { ContractError, controller } from '@/framework/api';
 import { findOrgNamesByIds } from '@/bypassAcl/workspace/api';
 import { vespaQueue } from '@/queues/vespaQueue';
+import { isHttpsWebhookUrl } from '@/utils/urlUtils';
 import { ClawAgentLookupError } from '@/services/clawAgentService';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -31,6 +32,135 @@ async function isAclAdmin(userId: string): Promise<boolean> {
   if (!resource) return false;
   return await repositories.resourceAccess.hasAccess(userId, resource.id, AccessType.ADMIN);
 }
+
+// ─── Listings and edit (replace the Zero apps / installed_apps queries and the apps.update mutator) ───
+
+type AppRecord = NonNullable<Awaited<ReturnType<typeof repositories.apps.findById>>>;
+
+/** The listing shape: epoch-ms times, and never the signing secret. */
+function toAppListItem(app: AppRecord) {
+  return {
+    id: app.id,
+    name: app.name,
+    description: app.description ?? null,
+    createdBy: app.createdBy,
+    workspaceId: app.workspaceId,
+    orgId: app.orgId,
+    scope: app.scope,
+    version: app.version,
+    webhookUrl: app.webhookUrl ?? null,
+    createdAt: app.createdAt.getTime(),
+    updatedAt: app.updatedAt.getTime(),
+  };
+}
+
+/** Rows strictly after the cursor in (createdAt desc, id desc) order. */
+function afterCursor(cursorCreatedAt: number | undefined, cursorId: string | undefined) {
+  if (cursorCreatedAt === undefined || cursorId === undefined) return {};
+  const at = new Date(cursorCreatedAt);
+  return { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: cursorId } }] };
+}
+
+const NEWEST_FIRST = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+
+/** GET /app-management/list/org: ORG-scoped apps of the caller's own org. */
+export const listOrgApps = controller(api.appManagement.listOrg, async (input) => {
+  try {
+    const user = requireUser(input.user);
+    const workspace = await repositories.workspaces.findById(user.workspaceId);
+    // No org, no org apps: never fall back to an unscoped listing.
+    if (!workspace?.orgId) return { apps: [] };
+    const { limit, cursorCreatedAt, cursorId } = input.query;
+    const apps = await repositories.apps.findMany({
+      where: { AND: [{ scope: 'ORG', orgId: workspace.orgId }, afterCursor(cursorCreatedAt, cursorId)] },
+      orderBy: NEWEST_FIRST,
+      take: limit,
+    });
+    return { apps: apps.map(toAppListItem) };
+  } catch (error) {
+    throw internal(error, 'Error listing org apps:');
+  }
+});
+
+/** GET /app-management/list/marketplace: GLOBAL apps of every org. */
+export const listMarketplaceApps = controller(api.appManagement.listMarketplace, async (input) => {
+  try {
+    requireUser(input.user);
+    const { limit, cursorCreatedAt, cursorId } = input.query;
+    const apps = await repositories.apps.findMany({
+      where: { AND: [{ scope: 'GLOBAL' }, afterCursor(cursorCreatedAt, cursorId)] },
+      orderBy: NEWEST_FIRST,
+      take: limit,
+    });
+    return { apps: apps.map(toAppListItem) };
+  } catch (error) {
+    throw internal(error, 'Error listing marketplace apps:');
+  }
+});
+
+/** GET /app-management/list/installed: the installs in the caller's workspace (workspace via the app's bot user). */
+export const listInstalledApps = controller(api.appManagement.listInstalled, async (input) => {
+  try {
+    const user = requireUser(input.user);
+    const { limit, cursorCreatedAt, cursorId } = input.query;
+    const installs = await repositories.installedApps.findMany({
+      where: { AND: [{ user: { workspaceId: user.workspaceId } }, afterCursor(cursorCreatedAt, cursorId)] },
+      orderBy: NEWEST_FIRST,
+      take: limit,
+    });
+    const apps = await repositories.apps.findMany({ where: { id: { in: Array.from(new Set(installs.map((i) => i.appId))) } } });
+    const appById = new Map(apps.map((a) => [a.id, a]));
+    return {
+      installedApps: installs.map((i) => {
+        const app = appById.get(i.appId);
+        return {
+          id: i.id,
+          workspaceId: i.workspaceId,
+          appId: i.appId,
+          userId: i.userId,
+          webhookUrl: i.webhookUrl ?? null,
+          version: i.version ?? null,
+          createdAt: i.createdAt.getTime(),
+          updatedAt: i.updatedAt.getTime(),
+          app: app ? toAppListItem(app) : null,
+        };
+      }),
+    };
+  } catch (error) {
+    throw internal(error, 'Error listing installed apps:');
+  }
+});
+
+/** POST /app-management/update/:appId: edit the app template. Only the creator may; the version is bumped so installs see an Update prompt. */
+export const updateApp = controller(api.appManagement.update, async (input) => {
+  try {
+    const user = requireUser(input.user);
+    const { appId } = input.params;
+    const { name, description, webhookUrl } = input.body;
+    const app = await repositories.apps.findById(appId);
+    if (!app) throw new ContractError(404, { error: 'App not found', code: 'APP_NOT_FOUND' });
+    if (app.createdBy !== user.id) {
+      throw new ContractError(403, { error: 'Only the app creator can modify this app', code: 'FORBIDDEN' });
+    }
+    if (webhookUrl?.trim() && !isHttpsWebhookUrl(webhookUrl.trim())) {
+      throw new ContractError(400, { error: 'Webhook URL must start with https://', code: 'INVALID_WEBHOOK_URL' });
+    }
+    // The per-install webhook is edited through /installed/:installedAppId; this one is the template's.
+    const updated = await repositories.apps.update(appId, {
+      version: { increment: 1 },
+      ...(name !== undefined && { name: name.trim() }),
+      ...(description !== undefined && { description: description.trim() || null }),
+      ...(webhookUrl !== undefined && { webhookUrl: webhookUrl.trim() || null }),
+    });
+    // The Zero mutator's Vespa side effect: re-feed the app (worker fetches + maps by docId).
+    vespaQueue
+      .addJob({ schema: appSchema, jobType: 'feed', docId: appId })
+      .catch((err) => logger.error(`Failed to queue Vespa feed for app ${appId}:`, err));
+    return toAppListItem(updated);
+  } catch (error) {
+    throw internal(error, 'Error updating app:');
+  }
+});
 
 // ─── App setup ──────────────────────────────────────────────────────────────
 

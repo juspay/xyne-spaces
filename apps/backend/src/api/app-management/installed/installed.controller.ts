@@ -6,7 +6,7 @@ import { CommandType } from '@/database/repositories/appCommandRepository';
 import { ContractError, controller } from '@/framework/api';
 import { appResourceAccessService } from '@/services/appResourceAccessService';
 import type { AuthenticatedUser } from '@/types/express';
-import { isValidUrl } from '@/utils/urlUtils';
+import { isHttpsWebhookUrl, isValidUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
@@ -49,6 +49,9 @@ export const updateInstalledApp = controller(api.appManagement.installed.update,
     const { webhookUrl } = input.body;
     if (webhookUrl !== undefined && webhookUrl !== '' && !isValidUrl(webhookUrl)) {
       throw new ContractError(400, { error: 'Invalid webhook URL format', code: 'INVALID_WEBHOOK_URL' });
+    }
+    if (webhookUrl && !isHttpsWebhookUrl(webhookUrl.trim())) {
+      throw new ContractError(400, { error: 'Webhook URL must start with https://', code: 'INVALID_WEBHOOK_URL' });
     }
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
     if (!install) {

@@ -41,6 +41,39 @@ const appRow = z.object({
   scope: z.string(),
 });
 
+/** An app as the listings show it: the stored row without its signing secret (that is only returned on create). Times are epoch ms. */
+const appListItem = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  createdBy: z.string(),
+  workspaceId: z.string(),
+  orgId: z.string(),
+  scope: z.string(),
+  version: z.number(),
+  webhookUrl: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+/** One of the caller's workspace installs, with its app. The install's own signing secret is never returned. */
+const installedAppListItem = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  appId: z.string(),
+  userId: z.string(),
+  webhookUrl: z.string().nullable(),
+  version: z.number().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  app: appListItem.nullable(),
+});
+/** Newest first; a page starts after the (createdAt, id) of the last row of the previous one. */
+const listQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(1000).default(50),
+  cursorCreatedAt: z.coerce.number().int().optional(),
+  cursorId: z.string().optional(),
+});
+
 // ── App setup ───────────────────────────────────────────────────────────────
 
 // ── Lookups ─────────────────────────────────────────────────────────────────
@@ -72,6 +105,24 @@ export const appManagement = route('/app-management', {
       description: z.string().trim().optional(),
     }),
     response: appRow,
+  },
+  /** Apps of the caller's own org (scope ORG), newest first. */
+  listOrg: { method: 'GET', path: '/list/org', query: listQuery, response: z.object({ apps: z.array(appListItem) }) },
+  /** GLOBAL (marketplace) apps of every org, newest first. */
+  listMarketplace: { method: 'GET', path: '/list/marketplace', query: listQuery, response: z.object({ apps: z.array(appListItem) }) },
+  /** The installs in the caller's workspace, newest first, each with its app. */
+  listInstalled: { method: 'GET', path: '/list/installed', query: listQuery, response: z.object({ installedApps: z.array(installedAppListItem) }) },
+  /** Edit the app template: its creator only. Bumps the version so installs see an Update prompt. */
+  update: {
+    method: 'POST',
+    path: '/update/:appId',
+    params: appId,
+    body: z.object({
+      name: z.string().optional(),
+      description: z.string().optional(),
+      webhookUrl: z.string().optional(),
+    }),
+    response: appListItem,
   },
   install: { method: 'POST', path: '/install/:appId', params: appId, response: z.object({ jwtToken: z.string() }) },
   promote: { method: 'POST', path: '/promote/:appId', params: appId, response: appRow },
