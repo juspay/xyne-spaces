@@ -9,11 +9,11 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/80",
         outline:
-          "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+          "border-border bg-background text-foreground hover:bg-muted hover:text-foreground aria-expanded:[&[aria-haspopup]]:bg-muted aria-expanded:[&[aria-haspopup]]:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,--theme(--color-secondary),--theme(--color-foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+          "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,--theme(--color-secondary),--theme(--color-foreground)_5%)] aria-expanded:[&[aria-haspopup]]:bg-secondary aria-expanded:[&[aria-haspopup]]:text-secondary-foreground",
         ghost:
-          "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
+          "text-foreground hover:bg-muted hover:text-foreground aria-expanded:[&[aria-haspopup]]:bg-muted aria-expanded:[&[aria-haspopup]]:text-foreground dark:hover:bg-muted/50",
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
@@ -32,6 +32,7 @@ const buttonVariants = cva(
           "size-7 rounded-[min(--theme(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg",
         "icon-lg": "size-9",
         "icon-xl": "size-10 [&_svg:not([class*='size-'])]:size-5",
+        inline: "h-auto justify-start gap-1.5 p-0 text-[length:inherit] font-[inherit]",
       },
     },
     defaultVariants: {

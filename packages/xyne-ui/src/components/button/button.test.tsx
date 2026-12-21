@@ -10,7 +10,7 @@ import { Button, buttonVariants } from "."
 // hosts rely on and check its colors against the token contract.
 
 const VARIANTS = ["default", "outline", "secondary", "ghost", "destructive", "link"] as const
-const SIZES = ["default", "xs", "sm", "lg", "xl", "icon", "icon-xs", "icon-sm", "icon-lg", "icon-xl"] as const
+const SIZES = ["default", "xs", "sm", "lg", "xl", "icon", "icon-xs", "icon-sm", "icon-lg", "icon-xl", "inline"] as const
 
 const allClasses = (): string[] => {
   const out = new Set<string>()
@@ -74,3 +74,36 @@ describe("Button (shadcn base-nova)", () => {
     expect(used.size).toBeGreaterThan(8) // sanity: the parser found the color classes
   })
 })
+
+// Xyne variant edit: the open fill belongs to popup triggers only. A collapsible section header also sets
+// aria-expanded, and must stay flat while it is open. Radix and Base UI popup triggers both set aria-haspopup.
+describe("Button open fill", () => {
+  it.each(["outline", "secondary", "ghost"] as const)("%s fills only an expanded popup trigger", variant => {
+    const classes = buttonVariants({ variant }).split(/\s+/)
+    expect(classes.some(c => c.startsWith("aria-expanded:[&[aria-haspopup]]:bg-"))).toBe(true)
+    expect(classes.filter(c => /^aria-expanded:(bg|text)-/.test(c))).toEqual([])
+  })
+})
+
+// Xyne variant edit: outline and ghost set text-foreground at rest, so a button keeps its colour under a muted
+// parent. A site class still overrides it through cn (tailwind-merge).
+describe("Button rest text colour", () => {
+  it.each(["outline", "ghost"] as const)("%s sets text-foreground at rest", variant => {
+    expect(buttonVariants({ variant }).split(/\s+/)).toContain("text-foreground")
+  })
+  it("lets a site class override it", async () => {
+    const { cn } = await import("cn")
+    expect(cn(buttonVariants({ variant: "ghost" }), "text-muted-foreground")).toContain("text-muted-foreground")
+    expect(cn(buttonVariants({ variant: "ghost" }), "text-muted-foreground").split(/\s+/)).not.toContain("text-foreground")
+  })
+})
+
+// Xyne size edit: `inline` is a button inside running text, so it has no height or padding and takes its
+// context's text size and weight instead of the stock text-sm.
+describe("Button inline size", () => {
+  it("has no box of its own and inherits the text", () => {
+    const cls = buttonVariants({ size: "inline" }).split(/\s+/)
+    expect(cls).toEqual(expect.arrayContaining(["h-auto", "p-0", "text-[length:inherit]", "font-[inherit]"]))
+  })
+})
+
