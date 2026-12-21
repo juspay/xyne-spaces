@@ -20,10 +20,15 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("service-assertion");
 
-export type ServiceName = "xyne-spaces" | "xyne-claw-auth" | "xyne-claw" | "xyne-claw-data-plane" | "xyne-claw-mcp";
+/**
+ * The other services claw-auth talks to. Never claw-auth itself: it calls its own callbacks as
+ * functions (lib/run-callbacks.ts), so it neither signs for nor accepts itself.
+ */
+export type ServiceName = "xyne-spaces" | "xyne-claw" | "xyne-claw-data-plane" | "xyne-claw-mcp";
 /** Services claw-auth may sign for. The vault only receives from it. */
 export type Audience = ServiceName | "xyne-claw-encryption";
-export const SELF: ServiceName = "xyne-claw-auth";
+/** claw-auth's own name: the issuer of what it signs, the audience of what it accepts. */
+export const SELF = "xyne-claw-auth";
 export const SERVICE_ASSERTION_HEADER = "x-service-assertion";
 export const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
 
@@ -141,10 +146,7 @@ function issuerKey(iss: ServiceName, kid: string): KeyObject | null {
     return pem ? toPublicKey(pem) : null;
   }
   // The MCP service only receives from claw-auth.
-  if (iss === "xyne-claw-mcp") return null;
-  // claw-auth calling itself (callbacks it hands to the runtime come back elsewhere).
-  const own = signingKey();
-  return own && kid === CONFIG.clawServiceKeyId ? createPublicKey(own) : null;
+  return null;
 }
 
 function decodePart(part: string | undefined): Record<string, unknown> | null {
@@ -273,9 +275,9 @@ export function requireService(...allow: ServiceName[]) {
   };
 }
 
-/** Routes the xyne-claw runtime calls (and claw-auth itself, for callbacks it hands out). */
-export const requireRuntime = requireService("xyne-claw", "xyne-claw-auth");
+/** Routes the xyne-claw runtime calls. */
+export const requireRuntime = requireService("xyne-claw");
 /** Routes the Spaces backend calls. */
 export const requireSpacesService = requireService("xyne-spaces");
 /** Routes more than one service calls (e.g. /internal/run/:id/cancel from Spaces, the runtime's /internal routes). */
-export const requireAnyService = requireService("xyne-spaces", "xyne-claw", "xyne-claw-auth");
+export const requireAnyService = requireService("xyne-spaces", "xyne-claw");

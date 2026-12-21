@@ -6,7 +6,7 @@ import type { FlowDefinition } from "xyne-claw-shared";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftCardForTurn } from "../lib/agent-draft-card.js";
 import { requireAuth, requireResultToken, resultRun } from "../middleware/require-auth.js";
-import { bindRun, boundRun } from "../lib/callback-binding.js";
+import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
@@ -68,7 +68,7 @@ import {
 import { buildCallbackBodyFromDone } from "./lib/sse-done-callback.js";
 
 import { createLogger } from "../logger.js";
-import { runCallbackHeaders } from "../lib/internal-service-auth.js";
+import { runStreamCallback, type CallbackOutcome } from "../lib/run-callbacks.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
@@ -77,7 +77,6 @@ import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
 import { browserRunFromRequest, type BrowserRun } from "../lib/transit.js";
 import { transitCitationTokens } from "../lib/data-plane.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 const log = createLogger("run-stream");
 const SESSION_LOCKED_MESSAGE = "Still finishing your previous answer - try again in a few seconds.";
 
@@ -1933,7 +1932,6 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         runRequestBody,
         resolveSpacesAuth,
         browser,
-        internalCallbackUrl,
         res,
         upstreamSignal: upstreamAbort.signal,
         ...(assistantMsg ? { assistantMessageId: assistantMsg.id } : {}),
@@ -2140,20 +2138,23 @@ publicRouter.post("/cancel", requireAuth, async (req: Request, res: Response): P
  * regardless — they're keyed on sessionId.
  */
 internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request<{ streamId: string }>, res: Response) => {
-  const { streamId } = req.params;
+  const out = await handleRunStreamProgress(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>);
+  res.status(out.status).json(out.body);
+  await out.after?.();
+});
+
+/** A run's progress on its stream (/:streamId/progress): refused unless it is the stream's run, else acked, then sent on. */
+export async function handleRunStreamProgress(sid: string, streamId: string, body: Record<string, unknown>): Promise<CallbackOutcome> {
   // Only the stream of the run its token names (requireResultToken): its own pod's map says so
   // itself, another pod reads the run bound to it (lib/callback-binding.ts).
-  const sid = resultRun(res).sid;
   const local = streamMeta.get(streamId);
   const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId, sid).catch(() => null);
-  if (run?.sid !== sid) {
-    res.status(run ? 403 : 503).json({ success: false, error: run ? "not this stream's run" : "try again" });
-    return;
-  }
-  res.json({ success: true });
+  if (run?.sid !== sid) return { status: run ? 403 : 503, body: { success: false, error: run ? "not this stream's run" : "try again" } };
+  return { status: 200, body: { success: true }, after: () => sendRunStreamProgress(streamId, run, body) };
+}
 
+async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid">, body: Record<string, unknown>): Promise<void> {
   try {
-    const body = req.body as Record<string, unknown>;
     const sessionId = body.sessionId as string | undefined;
     const toolLabel = body.toolLabel as string | undefined;
 
@@ -2246,7 +2247,7 @@ internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?
   } catch (err) {
     log.error("[run-stream] progress error:", err);
   }
-});
+}
 
 /**
  * POST /claw/api/v1/internal/run-stream/:streamId/callback
@@ -2260,38 +2261,43 @@ internalRouter.post("/:streamId/progress", requireResultToken((req) => req.body?
  * across claw's 3 callback retries.
  */
 internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
-  const { streamId } = req.params;
+  const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
+  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, hint);
+  res.status(out.status).json(out.body);
+  await out.after?.();
+});
+
+/**
+ * A run's result on its stream (/:streamId/callback): refused unless it is the stream's run, else
+ * acked, then persisted, finalized and sent to the stream. `hint` is the placeholder the URL names.
+ */
+export async function handleRunStreamCallback(sessionId: string, streamId: string, body: Record<string, unknown>, hint?: string): Promise<CallbackOutcome> {
   // Only the stream of the run its token names (requireResultToken): the local
-  // map on its own pod (SSE pod, SSE transport's localhost callback replay),
+  // map on its own pod (SSE pod, SSE transport's in-process callback replay),
   // else the run bound to it (lib/callback-binding.ts). Checked before the ack:
   // Redis failing or a stream not bound yet is a 503, which claw retries.
-  const sessionId = resultRun(res).sid;
   let meta = streamMeta.get(streamId);
   if (meta?.sessionId !== sessionId) {
-    const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
     const run = await boundRun(streamId, sessionId, hint).catch((err) => {
       log.warn(`[run-stream] callback lookup failed for sessionId=${sessionId}:`, errMsg(err));
       return null;
     });
     if (run && run.sid !== sessionId) {
       log.warn(`[run-stream] session ${sessionId} is not stream ${streamId}'s run; result refused`);
-      res.status(403).json({ success: false, error: "not this stream's run" });
-      return;
+      return { status: 403, body: { success: false, error: "not this stream's run" } };
     }
     // The task isn't kept with the binding (the runtime shares that Redis); its row has it.
     meta = run ? { ...run, task: (await agentRunRepository.findBySessionId(sessionId).catch(() => null))?.task ?? "" } : undefined;
   }
-  if (!meta) {
-    res.status(503).json({ success: false, error: "try again" });
-    return;
-  }
+  if (!meta) return { status: 503, body: { success: false, error: "try again" } };
   // Ack before the slow part — claw's sendCallback retries on 5xx/429/408 so we
   // want to avoid double-persist races when our handler is slow.
-  res.json({ success: true });
+  const found = meta;
+  return { status: 200, body: { success: true }, after: () => deliverRunStreamCallback(sessionId, streamId, found, body) };
+}
 
+async function deliverRunStreamCallback(sessionId: string, streamId: string, meta: StreamMeta, body: Record<string, unknown>): Promise<void> {
   try {
-    const body = req.body as Record<string, unknown>;
-
     const rawError = typeof body.error === "string" ? body.error : undefined;
     const errorCode = rawError;
     const rawResult = (body.result as string) || rawError || "";
@@ -2730,7 +2736,7 @@ internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?
   } catch (err) {
     log.error("[run-stream] callback error:", err);
   }
-});
+}
 
 /**
  * Persists contextual follow-ups that finish after the main answer callback,
@@ -2807,10 +2813,6 @@ internalRouter.post(
 // HTTP handlers run. Downstream (frontend SSE) sees the same events in the
 // same order — only the wire to claw changes.
 
-// The /callback replay finalizes and persists the run before it answers, so it
-// gets far longer than safeFetch's 15 s default.
-const CALLBACK_TIMEOUT_MS = 120_000;
-
 interface RunViaSseOpts {
   streamId: string;
   convId: string;
@@ -2822,7 +2824,6 @@ interface RunViaSseOpts {
   /** The user's own Spaces credentials from this request, for the run's calls to Spaces. */
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
-  internalCallbackUrl: string;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-
@@ -2832,7 +2833,7 @@ interface RunViaSseOpts {
 
 
 async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
-  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, internalCallbackUrl, res, upstreamSignal, assistantMessageId } = opts;
+  const { streamId, convId, slug, userId, orgId, runRequestBody, resolveSpacesAuth, browser, res, upstreamSignal, assistantMessageId } = opts;
   const stream = pendingStreams.get(streamId);
   if (!stream) {
     throw new Error(`pendingStream ${streamId} missing before SSE consume started`);
@@ -3015,22 +3016,17 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     );
 
     try {
-      const cbRes = await internalFetch(internalCallbackUrl, {
-        method: "POST",
-        headers: runCallbackHeaders({ sessionId, userId, agentSlug: slug }, internalCallbackUrl),
-        body: JSON.stringify({
-          sessionId,
-          userId,
-          conversationId: convId,
-          agentSlug: slug,
-          orgId,
-          status: terminalStatus,
-          error: userFacingError,
-        }),
-      }, { timeoutMs: CALLBACK_TIMEOUT_MS });
-      if (!cbRes.ok) {
-        const text = await cbRes.text().catch(() => "");
-        log.warn(`[run-stream/sse] failed-callback returned ${cbRes.status}: ${text.slice(0, 300)}`);
+      const cb = await runStreamCallback({ sessionId, userId, agentSlug: slug }, streamId, {
+        sessionId,
+        userId,
+        conversationId: convId,
+        agentSlug: slug,
+        orgId,
+        status: terminalStatus,
+        error: userFacingError,
+      });
+      if (cb.status !== 200) {
+        log.warn(`[run-stream/sse] failed-callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
       }
     } catch (err) {
       log.error(`[run-stream/sse] failed-callback POST threw (stream=${streamId}): ${errMsg(err)}`);
@@ -3038,24 +3034,19 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     return;
   }
 
-  // Replay the final payload into the existing /callback endpoint so all the
-  // citation appending, attachment persistence, AgentRun finalize, and
+  // Replay the final payload into the existing /callback's function, as the run, so all
+  // the citation appending, attachment persistence, AgentRun finalize, and
   // stream.resolve(...) wiring runs in exactly the same place it always has.
   // The outer await resultPromise then unblocks naturally.
   const r = consumeResult.result as Record<string, unknown>;
-  const cbRes = await internalFetch(internalCallbackUrl, {
-    method: "POST",
-    headers: runCallbackHeaders({ sessionId, userId, agentSlug: slug }, internalCallbackUrl),
-    body: JSON.stringify(buildCallbackBodyFromDone(r, {
-      sessionId,
-      userId,
-      conversationId: convId,
-      agentSlug: slug,
-    })),
-  }, { timeoutMs: CALLBACK_TIMEOUT_MS });
-  if (!cbRes.ok) {
-    const text = await cbRes.text().catch(() => "");
-    log.warn(`[run-stream/sse] /callback returned ${cbRes.status}: ${text.slice(0, 300)}`);
+  const cb = await runStreamCallback({ sessionId, userId, agentSlug: slug }, streamId, buildCallbackBodyFromDone(r, {
+    sessionId,
+    userId,
+    conversationId: convId,
+    agentSlug: slug,
+  }));
+  if (cb.status !== 200) {
+    log.warn(`[run-stream/sse] /callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
   }
 }
 

@@ -336,14 +336,19 @@ export async function handleAgentConversationCancel(req: Request, res: Response)
   res.json({ cancelled: results.filter((r) => r.status === 200 && !notRunning(r)).length });
 }
 
-/** The run's progress target: the reply's text (not its thinking) to the turn's stream, on whichever pod holds it. */
+/** The run's progress target (POST /webhook/agent-conversation/:sessionId/progress). */
 export async function handleAgentConversationProgress(req: Request<{ sessionId: string }>, res: Response): Promise<void> {
-  const delta = (req.body as { textDelta?: unknown } | undefined)?.textDelta;
+  await relayAgentConversationProgress(req.params.sessionId, req.body);
+  res.json({ success: true });
+}
+
+/** The reply's text (not its thinking) to the turn's stream, on whichever pod holds it. */
+export async function relayAgentConversationProgress(sessionId: string, body: unknown): Promise<void> {
+  const delta = (body as { textDelta?: unknown } | undefined)?.textDelta;
   if (typeof delta === "string" && delta) {
     // Awaited, so the data plane's next post can't overtake this one through another pod.
     await redis()
-      .publish(progressChannel(req.params.sessionId), delta)
-      .catch((err) => log.warn(`[agent-conversation] relay publish failed session=${req.params.sessionId}: ${errMsg(err)}`));
+      .publish(progressChannel(sessionId), delta)
+      .catch((err) => log.warn(`[agent-conversation] relay publish failed session=${sessionId}: ${errMsg(err)}`));
   }
-  res.json({ success: true });
 }
