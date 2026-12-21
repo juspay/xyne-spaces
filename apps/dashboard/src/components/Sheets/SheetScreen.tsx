@@ -123,6 +123,21 @@ const SheetEditor = ({ sheetId }: { sheetId: string }): ReactElement => {
   if (!workbook) {
     if (!connectionFailed && (details.type !== 'complete' || sheet))
       return <DelayedSpinner className='h-full bg-background' label='Opening sheet' />;
+    // The row is visible, so the failure is the connection, not access.
+    if (sheet)
+      return (
+        <div className='flex h-full w-full flex-col items-center justify-center gap-4 bg-muted text-center'>
+          <p className='text-muted-foreground'>Could not open the sheet.</p>
+          <Button
+            variant='secondary'
+            onClick={reconnect}
+            data-track-category='SHEET'
+            data-track-name='Reconnect_Sheet_Open'
+          >
+            Reconnect
+          </Button>
+        </div>
+      );
     return (
       <div className='flex h-full w-full items-center justify-center bg-muted'>
         <div className='mx-auto flex max-w-md flex-col items-center text-center'>

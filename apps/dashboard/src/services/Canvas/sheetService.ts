@@ -19,7 +19,7 @@ interface SheetOpenResponse {
   sheetContentKey: string;
 }
 
-/** `POST /api/sheets/open`: a single-use ticket for the sheet's opaque Y-Sweet id, and its key. */
+/** `POST /api/sheets/open`: a single-use ticket for the sheet's Y-Sweet doc, and its key. */
 export async function openSheetSession(request: SheetOpenRequest): Promise<CanvasSession> {
   await encryptionReady();
   const { data } = await apiInstance.post<SheetOpenResponse>('/sheets/open', request);
