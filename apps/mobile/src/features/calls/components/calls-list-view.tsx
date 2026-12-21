@@ -3,7 +3,7 @@ import { type LegendListRef } from '@legendapp/list/react-native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Text, View, useWindowDimensions } from 'react-native';
-import { useSharedValue } from 'react-native-reanimated';
+import { useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
 import { ListEmptyState } from '@/src/components/ui/empty-state';
@@ -56,14 +56,33 @@ const EMPTY_CONTENT = {
 /**
  * The empty state, centred in the room left between the filter above it and
  * the tab bar: a list row has no height of its own to centre in, so it takes
- * what is left of the window below where it starts.
+ * what is left of the window below where it starts. Where it starts is read in
+ * the list's content, not the window (the window position moves with the
+ * scroll), and read again whenever the rows above it change (`above`), which
+ * moves it without resizing it. The list pads its end by the tab bar while
+ * this shows, so the two add up to the window and nothing scrolls.
  */
-function CallsEmpty({ filter }: { filter: CallsFilter }): ReactElement {
+function CallsEmpty({
+  filter,
+  above,
+  scrollOffset,
+}: {
+  filter: CallsFilter;
+  above: string;
+  scrollOffset: SharedValue<number>;
+}): ReactElement {
   const { height } = useWindowDimensions();
   const tabBarHeight = useSpacesTabBarHeight();
   const ref = useRef<View>(null);
   const [top, setTop] = useState<number | null>(null);
-  const measure = useCallback(() => ref.current?.measureInWindow((_x, y) => setTop(y)), []);
+  const measure = useCallback(
+    () => ref.current?.measureInWindow((_x, y) => setTop(y + scrollOffset.get())),
+    [scrollOffset],
+  );
+  useEffect(() => {
+    const frame = requestAnimationFrame(measure);
+    return (): void => cancelAnimationFrame(frame);
+  }, [above, measure]);
   return (
     <View
       ref={ref}
@@ -120,6 +139,18 @@ export function CallsListView(): ReactElement {
     () => buildCallsList({ calls, upcoming: upcomingCalls, filter, now }),
     [calls, upcomingCalls, filter, now],
   );
+
+  /** The rows over the empty state, if one shows: when they change, it has moved. */
+  const isEmpty = items.some(item => item.type === 'empty');
+  const rowsAbove = useMemo(
+    () =>
+      items
+        .filter(item => item.type !== 'empty')
+        .map(item => item.key)
+        .join('|'),
+    [items],
+  );
+  const tabBarHeight = useSpacesTabBarHeight();
 
   const [selectedCall, setSelectedCall] = useState<CallDisplayData | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
@@ -214,7 +245,7 @@ export function CallsListView(): ReactElement {
               <ActivityIndicator size='large' />
             </View>
           ) : (
-            <CallsEmpty filter={item.filter} />
+            <CallsEmpty filter={item.filter} above={rowsAbove} scrollOffset={scrollOffset} />
           );
       }
     },
@@ -228,6 +259,8 @@ export function CallsListView(): ReactElement {
       openCall,
       openNewCall,
       openSchedule,
+      rowsAbove,
+      scrollOffset,
     ],
   );
 
@@ -261,7 +294,10 @@ export function CallsListView(): ReactElement {
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: bottomInset }}
+        contentContainerStyle={{
+          paddingTop: headerHeight,
+          paddingBottom: isEmpty ? tabBarHeight : bottomInset,
+        }}
       />
       <ScrollToTopButton offset={scrollOffset} onPress={scrollToTop} topInset={headerHeight} />
 
