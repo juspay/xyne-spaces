@@ -1,8 +1,4 @@
 node_modules
-dist
 *.tsbuildinfo
-.vite
-test-results
-playwright-report
 /packages/engine-wasm/pkg/
 /crates/engine/target/
