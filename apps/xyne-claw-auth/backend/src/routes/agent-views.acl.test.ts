@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response, Router } from "express";
 
 /**
- * Agent views that name an agent (runs export, awakening metrics, the agent index, the Spaces
+ * Agent views that name an agent (runs export, the agent index, the Spaces
  * channel picker) and run delivery targets, against an in-memory prisma running the real
  * backstop. Org 1: A owns private agent "helper" (id ag-1); B is another member; M is an agent
  * admin. C is in org 2. Only A is in Spaces channel "chan-a".
@@ -12,9 +12,7 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, Array<Record<string, any>>>,
   agentAdmins: new Set<string>(),
   members: new Map<string, string[]>(),
-  raw: [] as Array<{ text: string; values: unknown[] }>,
   /** Rows a raw read answers, by a fragment of its SQL. */
-  rawRows: [] as Array<{ match: string; rows: unknown[] }>,
   posted: [] as unknown[],
   usagePatterns: vi.fn(async () => ({ content: "patterns" })),
   detail: vi.fn(async () => ({ status: { agentId: "ag-1" } })),
@@ -125,15 +123,10 @@ vi.mock("../db.js", async () => {
     get: (_t, model: string) => state.tables[model],
     set: (_t, model: string, rows) => { state.tables[model] = rows; return true; },
   }) as never);
-  // Raw reads (tagged template): record each query's values (nested Sql flattened) for the asserts.
-  const { Prisma } = await import("@prisma/client");
+  // Raw reads answer no rows: these routes' raw rollups aren't under test here.
   const prisma = new Proxy(db.client, {
     get: (target, name) => typeof name === "string" && name.startsWith("$query")
-      ? async (strings: TemplateStringsArray, ...values: unknown[]) => {
-          const sql = Prisma.sql(strings, ...values);
-          state.raw.push({ text: sql.sql, values: sql.values });
-          return state.rawRows.find((r) => sql.sql.includes(r.match))?.rows ?? [];
-        }
+      ? async () => []
       : (target as Record<string | symbol, unknown>)[name],
   });
   return { prisma };
@@ -185,8 +178,6 @@ async function call(
 beforeEach(() => {
   state.agentAdmins = new Set([`${ORG1}|user-m`]);
   state.members = new Map([["chan-a", ["spaces-a"]]]);
-  state.raw = [];
-  state.rawRows = [];
   state.posted = [];
   state.usagePatterns.mockClear();
   state.tables = {
@@ -231,37 +222,6 @@ describe("POST /runs/:sessionId/share (runs.ts:550)", () => {
     expect(state.posted).toEqual([]);
     expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a" }, session)).status).toBe(200);
     expect(state.posted).toHaveLength(1);
-  });
-});
-
-describe("awakening metrics (metrics.ts:760, 909)", () => {
-  it("rolls up only the agents the caller may see", async () => {
-    await call(metricsRouter, B, "GET", "/awakening");
-    expect(state.raw.length).toBeGreaterThan(0);
-    for (const q of state.raw) expect(q.values).toContainEqual(["ag-2"]);
-    state.raw = [];
-    await call(metricsRouter, M, "GET", "/awakening");
-    for (const q of state.raw) expect(q.values).toContainEqual(["ag-1", "ag-2"]);
-  });
-
-  it("pages a private agent's wake history only for those who may see it", async () => {
-    expect((await call(metricsRouter, B, "GET", "/awakening/ag-1/runs")).status).toBe(404);
-    expect((await call(metricsRouter, C, "GET", "/awakening/ag-1/runs")).status).toBe(404);
-    expect(state.raw).toEqual([]);
-    expect((await call(metricsRouter, A, "GET", "/awakening/ag-1/runs")).status).toBe(200);
-  });
-
-  it("links a wake's transcript to the chat page only when its conversation is a chat", async () => {
-    const wake = (id: string, conversationId: string | null) => ({
-      id, kind: "heartbeat", outcome: "completed", skip_reason: null, event_count: 1, injections_used: 0, session_id: `s-${id}`,
-      conversation_id: conversationId, run_status: "completed", window_start_ms: 0n, window_end_ms: 1n, started_at: new Date(), completed_at: null,
-    });
-    state.rawRows = [
-      { match: "LIMIT", rows: [wake("w-1", "awaken_ag-1_1"), wake("w-2", "chat-1"), wake("w-3", null)] },
-      { match: "COUNT(*)", rows: [{ count: 3n }] },
-    ];
-    const res = await call(metricsRouter, A, "GET", "/awakening/ag-1/runs");
-    expect(res.body["runs"].map((r: { opensInChat: boolean }) => r.opensInChat)).toEqual([false, true, false]);
   });
 });
 

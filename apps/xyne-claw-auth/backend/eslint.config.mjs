@@ -119,7 +119,6 @@ export default [
           "src/routes/admin-sandbox-repos.ts#adminSandboxReposRouter",
           "src/routes/gateway-registry-ui.ts#router",
           "src/routes/artifact-app-storage.ts#artifactAppStorageRouter",
-          "src/routes/awakening.ts#awakeningRouter",
           "src/mcpgateway/routes/index.ts#router",
           "src/routes/xyne-colleague-config.ts#adminXyneColleagueRouter",
           "src/surfaces/messaging/connect.ts#connectRouter",
