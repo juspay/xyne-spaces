@@ -9,7 +9,6 @@ cut off from the cluster and reaching the internet only through an allow-listed 
 - [What a sandbox is](#what-a-sandbox-is)
 - [The workspace image](#the-workspace-image)
 - [Network isolation](#network-isolation)
-- [Live preview](#live-preview)
 - [Kata runtime settings](#kata-runtime-settings)
 - [Check it works](#check-it-works)
 
@@ -90,7 +89,7 @@ The addon installs, in wave order:
 |---|---|---|
 | Kata Containers | `kata-deploy` (DaemonSet on the sandbox pool) | installs the runtime and the `kata-qemu` and `kata-qemu-runtime-rs` RuntimeClasses |
 | agent-sandbox controller | `agent-sandbox-controller` | upstream `kubernetes-sigs/agent-sandbox` v0.4.5 with its CRDs: `Sandbox`, `SandboxTemplate`, `SandboxWarmPool`, `SandboxClaim` |
-| router | `xyne-sandbox-router` | forwards claw's HTTP and WebSocket calls, and the browser preview, to a sandbox by name |
+| router | `xyne-sandbox-router` | forwards claw's HTTP and WebSocket calls to a sandbox by name; not exposed outside the cluster |
 | egress proxy | `xyne-egress-proxy` | Squid; the only way out of a sandbox |
 | template, warm pool, policy | `sandbox` | the `SandboxTemplate`, a warm pool of ready sandboxes (1 by default), the NetworkPolicy, the `xyne-sandbox` ServiceAccount and claw's RBAC |
 
@@ -106,7 +105,7 @@ The same image runs on every cloud. Inside, as uid 1000:
 | Port | Service |
 |---|---|
 | 8888 | the workspace API claw drives: run commands, read and write files |
-| 6080 | the noVNC live view of a headed Chromium ([Live preview](#live-preview)) |
+| 6080 | the noVNC live view of a headed Chromium (not routed outside the cluster) |
 | 8443 | code-server (VS Code in the browser) |
 | 9223 | a Chromium DevTools endpoint for browser automation |
 
@@ -151,14 +150,6 @@ A sandbox created before a template change keeps its old spec: delete it
 When the cluster runs NodeLocal DNSCache, lookups never reach a kube-dns pod and the policy's DNS
 rule does not match: put both addresses from its `-localip` flag in `policy.dns.cidrs`, or every
 lookup in a sandbox hangs.
-
-## Live preview
-
-claw posts a link to watch, and drive, the agent's browser:
-`https://<domain>/claw-preview/<sandbox>/`. The gateway routes `/claw-preview/` to the sandbox
-router, which forwards to the sandbox's noVNC on 6080 (`SANDBOX_PREVIEW_BASE_URL` on claw is the
-public URL). The route has no authentication of its own: anyone with a sandbox's name can drive
-its browser. The editor link claw also posts, `/claw-code/<sandbox>`, is not routed yet.
 
 ## Kata runtime settings
 

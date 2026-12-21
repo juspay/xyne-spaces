@@ -2952,14 +2952,9 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
           }
         })();
       },
-      onSandboxPreview: (sessionId, payload) => {
-        // The sandbox preview goes to /webhook/progress's handling, which posts the noVNC link
-        // as a Spaces channel message: called here, not by a request to claw-auth itself.
-        runProgress({ ...payload, sessionId: expectedSessionId ?? sessionId }).catch((err) => log.warn(`[run-stream/sse] sandbox preview failed: ${errMsg(err)}`));
-      },
       onProgressLabel: (sessionId, payload) => {
-        // Same as onSandboxPreview: progress labels feed the Spaces ephemeral progress
-        // signal through /webhook/progress's handling.
+        // Progress labels feed the Spaces ephemeral progress signal through /webhook/progress's
+        // handling: called here, not by a request to claw-auth itself.
         runProgress({ ...payload, sessionId: expectedSessionId ?? sessionId }).catch((err) => log.warn(`[run-stream/sse] progress label failed: ${errMsg(err)}`));
         // Live tap for VIEWERS: the current tool label.
         const toolLabel = (payload as { toolLabel?: string })?.toolLabel;

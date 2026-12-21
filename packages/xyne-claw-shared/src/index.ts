@@ -158,7 +158,6 @@ export type {
   ClawStreamEventName,
   ClawAttachmentPayload,
   SealedJson,
-  ClawSandboxPreviewPayload,
   ClawProgressLabelPayload,
   ClawStreamMeta,
   ClawDoneStatus,

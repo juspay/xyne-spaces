@@ -7,8 +7,7 @@ const log = createLogger("run");
 
 import { internalServiceHeaders } from "./internal-service-auth.js";
 
-// Spaces' /webhook/progress only consumes toolInvocation / toolLabel /
-// sandboxPreviewUrl — text deltas, reasoning deltas, attachments, and debug
+// Spaces' /webhook/progress only consumes toolInvocation / toolLabel — text deltas, reasoning deltas, attachments, and debug
 // events are silently dropped. Translating them to localhost POSTs anyway
 // stalls the SSE consumer serially behind ~thousands of no-op requests during
 // long summarization runs. Detect the Spaces sink by URL suffix and skip the
