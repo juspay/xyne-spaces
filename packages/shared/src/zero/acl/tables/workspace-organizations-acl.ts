@@ -14,8 +14,11 @@ export class WorkspaceOrganizationsACL extends BaseQueryACL<'workspace_organizat
       return denyGuestSelect(query, 'id');
     }
 
+    // An org admin sees the links of their own org, not every org's: the row's org must be one the
+    // caller is a member of (same rule as the Prisma ACL's `{ orgId }`).
     if (this.ctx.orgRole === OrgRole.ADMIN || this.ctx.orgRole === OrgRole.OWNER) {
-      return query;
+      const memberId = this.ctx.memberId;
+      return query.whereExists('organization', (org) => org.whereExists('members', (m) => m.where('memberId', memberId)));
     }
     return query.where('workspaceId', '=', this.ctx.workspaceId);
   }

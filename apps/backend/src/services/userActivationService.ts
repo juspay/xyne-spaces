@@ -9,6 +9,7 @@ import { emailHasOnlyRemovedUserRows } from '@/bypassAcl/serviceLayerServices';
 import { orgMemberActiveElsewhereQuery } from '@/bypassAcl/userServices';
 import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
 import { revokeClawDevices } from '@/services/clawAgentService';
+import { redisService } from './redisService';
 import type { Db } from '@/database/db';
 
 export interface BulkStatusUpdateResult {
@@ -149,6 +150,13 @@ export class UserActivationService {
           requestGroupDrain(userGroupId, workspaceId, 'members removed');
         }
         if (status === UserStatus.INACTIVE) {
+          // Close the departed members' open sockets on every pod. Best-effort: the deactivation has
+          // already committed.
+          try {
+            await redisService.broadcastUserDisconnect(batch);
+          } catch (error) {
+            logger.error('[bulkUpdateUserStatus] Failed to broadcast socket disconnect:', error);
+          }
           await Promise.all(existingUsers.map(user => this.endWorkspaceAccess(user.id, user.orgMemberId, workspaceId)));
         }
 
