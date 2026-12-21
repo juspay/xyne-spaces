@@ -73,22 +73,22 @@ const EMPTY_STATE: Record<
   drafts: {
     title: 'No drafts yet',
     description: 'Unsent messages from chat will appear here.',
-    illustration: 'bookmarks',
+    illustration: 'drafts',
   },
   scheduled: {
     title: 'Nothing scheduled',
     description: 'Messages you schedule to send later will appear here.',
-    illustration: 'bookmarkReminders',
+    illustration: 'scheduled',
   },
   twin: {
     title: 'No twin drafts',
     description: 'Twin replies awaiting your approval will appear here.',
-    illustration: 'bookmarks',
+    illustration: 'drafts',
   },
   sent: {
     title: 'No sent messages',
     description: 'Messages you send will appear here.',
-    illustration: 'bookmarkComplete',
+    illustration: 'sent',
   },
 };
 

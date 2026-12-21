@@ -3,7 +3,7 @@ import { useObservable, useObserveEffect } from '@legendapp/state/react';
 import type { Bookmark as BookmarkRow } from '@xyne/shared';
 import { addDays } from 'date-fns';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Bookmark, Check, Clock, CloudOff } from 'lucide-react-native';
+import { Bookmark, Check, Clock } from 'lucide-react-native';
 import {
   memo,
   useCallback,
@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import type { MessageActionsTarget } from '@/src/features/chat/v2/components/message-actions-sheet';
 import {
@@ -78,17 +79,33 @@ const GROUP_LABELS: Record<BookmarkGroup, string> = {
   earlier: 'Earlier',
 };
 
-const EMPTY: Record<BookmarkView, { title: string; body: string }> = {
-  saved: { title: 'No bookmarks yet', body: 'Long press a message and tap Add bookmark.' },
-  reminders: { title: 'No reminders', body: 'Long press a message and tap Remind me.' },
-  completed: { title: 'Nothing done yet', body: 'Reminders you mark as done show up here.' },
+const EMPTY: Record<
+  BookmarkView,
+  { illustration: EmptyIllustrationName; title: string; body: string }
+> = {
+  saved: {
+    illustration: 'bookmarksSaved',
+    title: 'No bookmarks yet',
+    body: 'Long press a message and tap Add bookmark.',
+  },
+  reminders: {
+    illustration: 'bookmarksReminders',
+    title: 'No reminders',
+    body: 'Long press a message and tap Remind me.',
+  },
+  completed: {
+    illustration: 'bookmarksDone',
+    title: 'Nothing done yet',
+    body: 'Reminders you mark as done show up here.',
+  },
 };
 
 /** Nothing loaded and the sync failed: not "none yet", which only the server's answer can say. */
 const LOAD_FAILED = {
+  illustration: 'loadFailed',
   title: "Couldn't load bookmarks",
   body: 'Check your connection. They show up here once Spaces reconnects.',
-};
+} as const;
 
 // A native view outside Uniwind's mapping takes this rather than `flex-1`.
 const styles = StyleSheet.create({ fill: { flex: 1 } });
@@ -323,9 +340,7 @@ const BookmarksPage = memo(function BookmarksPage({
       renderCard={renderCard}
       isLoading={isLoading}
       isSynced={isSynced}
-      empty={
-        loadFailed ? { icon: CloudOff, ...LOAD_FAILED } : { icon: TABS[view].icon, ...EMPTY[view] }
-      }
+      empty={loadFailed ? LOAD_FAILED : EMPTY[view]}
       loadingLabel='Loading bookmarks'
       targetKey={target?.id}
       {...(onTargetSeen ? { onScrollBeginDrag: onTargetSeen } : {})}
