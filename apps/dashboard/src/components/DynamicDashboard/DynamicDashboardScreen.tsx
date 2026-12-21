@@ -27,6 +27,7 @@ import type {
   DashboardVariableValue,
 } from '../../services/DynamicDashboard/planResolver';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 const DynamicDashboardScreen = (): ReactElement => {
   const { dashboardId } = useParams<{ dashboardId: string }>();
@@ -284,21 +285,15 @@ const DynamicDashboardScreen = (): ReactElement => {
                 </Button>
               )}
               {canShare && (
-                <button
-                  type='button'
-                  onClick={() => setChatOpen(v => !v)}
-                  aria-pressed={chatOpen}
-                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-[13px] leading-[18px] font-medium transition-colors ${
-                    chatOpen
-                      ? 'border-xyne-primary-500 bg-xyne-primary-500/10 text-xyne-gray-900'
-                      : 'border-xyne-gray-200 bg-white text-xyne-gray-900 hover:bg-xyne-gray-50'
-                  }`}
-                  data-track-category='DYNAMIC_DASHBOARD'
-                  data-track-name='Toggle_Edit_Chat'
+                <Toggle
+                  pressed={chatOpen}
+                  onPressedChange={setChatOpen}
+                  variant='outline'
+                  track={{ category: 'DYNAMIC_DASHBOARD', name: 'Toggle_Edit_Chat' }}
                 >
                   <Sparkles size={14} className='text-xyne-primary-500' />
                   Chat
-                </button>
+                </Toggle>
               )}
               <Button
                 variant='ghost'

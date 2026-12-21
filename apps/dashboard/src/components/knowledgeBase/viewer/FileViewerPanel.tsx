@@ -12,6 +12,7 @@ import { KbTxtViewer } from './KbTxtViewer';
 import { KbPdfViewer } from './KbPdfViewer';
 import { VespaDocView } from './VespaDocView';
 import { ShareLinkModal } from '../../knowledgeBaseV2/components/ShareLinkModal';
+import { Toggle } from '@/components/ui/Toggle';
 
 // KB-local override map. Substitutes the shared viewers with the thin
 // wrappers under `./Kb*Viewer.tsx`, which supply the full-size shell the KB
@@ -345,21 +346,15 @@ export const FileViewerPanel: React.FC<{
         )}
 
         <Tooltip content='View Vespa document' side='bottom'>
-          <button
-            type='button'
-            onClick={() => setVespaInspectorOpen(open => !open)}
-            aria-label='View Vespa document'
-            aria-pressed={vespaInspectorOpen}
-            data-track-category='knowledge-base'
-            data-track-name='file-viewer-vespa-document'
-            className={`grid h-8 w-8 place-items-center rounded-md transition ${
-              vespaInspectorOpen
-                ? 'bg-secondary text-foreground'
-                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-            }`}
+          <Toggle
+            pressed={vespaInspectorOpen}
+            onPressedChange={setVespaInspectorOpen}
+            size='icon'
+            label='View Vespa document'
+            track={{ category: 'knowledge-base', name: 'file-viewer-vespa-document' }}
           >
             <Database className='h-4 w-4' strokeWidth={1.75} />
-          </button>
+          </Toggle>
         </Tooltip>
 
         <Tooltip content='Share' side='bottom'>

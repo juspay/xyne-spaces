@@ -76,6 +76,7 @@ import { useCallParticipantRoster } from '../../hooks/useCallParticipantRoster';
 import { parseMarkedItems, type MarkedItem } from '../../components/CallTimeline/markedItems';
 import { transcriptCitationStore } from '../../components/Chat/TranscriptCitationModal';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Toggle } from '@/components/ui/Toggle';
 
 // Disabled (LLM)
 // /** Matches the recording detail header's post button (POST_SPLIT_BUTTON_CLASS). */
@@ -825,26 +826,27 @@ export default function CallDetailScreen(): ReactElement {
                   content={!showTranscriptPanel ? 'Open transcript' : 'Close transcript'}
                   side='left'
                 >
-                  <Button
+                  <Toggle
+                    pressed={showTranscriptPanel}
                     onClick={(): void => {
                       setShowTranscriptPanel(open => !open);
                       setCitationRef(null);
                     }}
-                    variant='ghost'
-                    className={cn(
-                      'inline-flex size-8 items-center justify-center rounded-xl border border-border/70 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                      showTranscriptPanel ? 'text-foreground' : 'text-muted-foreground',
-                    )}
-                    aria-label={!showTranscriptPanel ? 'Open transcript' : 'Close transcript'}
-                    data-track-category='CallDetail'
-                    data-track-name='open_transcript_panel'
+                    variant='outline'
+                    size='icon'
+                    label='Transcript'
+                    track={{
+                      category: 'CallDetail',
+                      name: 'open_transcript_panel',
+                      label: !showTranscriptPanel ? 'Open transcript' : 'Close transcript',
+                    }}
                   >
                     {showTranscriptPanel ? (
                       <SidebarRightClose className='size-4' aria-hidden='true' variant='Solid' />
                     ) : (
                       <SidebarRightOpen className='size-4' aria-hidden='true' variant='Solid' />
                     )}
-                  </Button>
+                  </Toggle>
                 </Tooltip>
               )}
             </div>

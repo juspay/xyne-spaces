@@ -340,7 +340,7 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       menuIcon: MESSAGE_BAR_ICONS.bookmark,
       onSelect: onBookmark,
       pressed: isBookmarked,
-      toggleLabel: 'Bookmark',
+      toggleLabel: 'Bookmark message',
       testId: isBookmarked ? 'hover-action-remove-bookmark' : 'hover-action-add-bookmark',
       trackName: isBookmarked ? 'REMOVE_BOOKMARK' : 'ADD_BOOKMARK',
       trackMetadata: actionTrackMetadata,

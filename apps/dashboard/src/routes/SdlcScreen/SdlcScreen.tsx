@@ -244,6 +244,7 @@ import {
   type SdlcSourceLink,
   type SdlcTrackItem,
 } from './sdlcItems';
+import { Toggle } from '@/components/ui/Toggle';
 
 type Section =
   | 'overview'
@@ -3581,20 +3582,17 @@ export default function SdlcScreen(): ReactElement {
             // The track's discussions, beside New ticket as Chat sits beside New on the
             // Files tab — the one way to them from here once the panel is closed.
             headerEndSlot={
-              <button
-                type='button'
-                aria-pressed={showRightPanel && !activeFolderDiscussion && !discussionOwner}
+              <Toggle
+                pressed={showRightPanel && !activeFolderDiscussion && !discussionOwner}
                 onClick={openConversations}
-                className={cn(
-                  'ml-0.5 flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-3 text-[12.5px] font-semibold text-foreground transition-colors hover:bg-muted',
-                  showRightPanel && !activeFolderDiscussion && !discussionOwner && 'bg-muted',
-                )}
-                data-track-category='SdlcHub'
-                data-track-name='TrackTicketsChatOpened'
+                variant='outline'
+                size='sm'
+                track={{ category: 'SdlcHub', name: 'TrackTicketsChatOpened' }}
+                className='ml-0.5 h-[30px] shrink-0'
               >
                 <MessageCircle className='size-[14px]' />
                 Discussions
-              </button>
+              </Toggle>
             }
             // A ticket opens beside the track, in its conversation's details, rather
             // than taking you to the hub's Issues page.

@@ -29,6 +29,7 @@ import { AccessType } from '@xyne/shared';
 import { ResizableGroup, Panel, Separator } from '../../components/ui/Resizable/Resizable';
 import CanvasScreen from '../../components/Canvas/CanvasScreen';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Toggle } from '@/components/ui/Toggle';
 
 const ITEMS_PER_PAGE = 15;
 
@@ -456,22 +457,17 @@ const AppsScreen = (): ReactElement => {
                     ))}
                   </TabsList>
                 </Tabs>
-                <button
-                  type='button'
+                <Toggle
+                  pressed={isGuideOpen}
                   onClick={handleToggleGuide}
-                  aria-label='About Xyne Apps'
-                  aria-pressed={isGuideOpen}
+                  size='icon-sm'
+                  label='About Xyne Apps'
                   title='About Xyne Apps'
-                  className={`ml-auto mb-1 flex items-center justify-center rounded-md px-1.5 py-1.5 transition-colors ${
-                    isGuideOpen
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                  }`}
-                  data-track-category='Apps'
-                  data-track-name='ToggleAppsGuide'
+                  track={{ category: 'Apps', name: 'ToggleAppsGuide' }}
+                  className='mb-1 ml-auto'
                 >
                   <Info size={16} />
-                </button>
+                </Toggle>
               </div>
 
               {/* Search Bar */}

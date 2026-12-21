@@ -118,6 +118,7 @@ import {
   type SdlcTrackItem,
 } from './sdlcItems';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 
 export type FolderTabKind = 'CANVAS' | 'LINK' | 'ATTACHMENT' | 'BROWSER';
 
@@ -591,27 +592,32 @@ function TreeRow(
         )}
         {/* Its conversations, in the panel: apart from opening it in the centre. On the
             row the panel is showing it stays, lit, and puts the panel away. */}
-        <button
-          type='button'
+        <Toggle
+          pressed={props.discussingId === node.id}
+          onClick={() => props.onDiscuss({ type: node.kind, id: node.id, name: node.name })}
+          size='icon-xs'
+          label={`Conversations on ${node.name}`}
           title={
             props.discussingId === node.id
               ? `Hide conversations on ${node.name}`
               : `Conversations on ${node.name}`
           }
-          aria-label={`Conversations on ${node.name}`}
-          aria-pressed={props.discussingId === node.id}
-          onClick={() => props.onDiscuss({ type: node.kind, id: node.id, name: node.name })}
+          track={{
+            category: 'SdlcHub',
+            name: 'FolderTreeItemDiscussed',
+            label:
+              props.discussingId === node.id
+                ? `Hide conversations on ${node.name}`
+                : `Conversations on ${node.name}`,
+          }}
           className={cn(
-            'outline-hidden flex size-6 shrink-0 items-center justify-center rounded-md transition-opacity hover:bg-sidebar-border focus-visible:bg-sidebar-border hover:text-sidebar-accent-foreground focus-visible:text-sidebar-accent-foreground',
-            props.discussingId === node.id
-              ? 'text-sidebar-accent-foreground opacity-100'
-              : 'opacity-0 focus:opacity-100 group-hover/row:opacity-100',
+            'shrink-0',
+            props.discussingId !== node.id &&
+              'opacity-0 focus:opacity-100 group-hover/row:opacity-100',
           )}
-          data-track-category='SdlcHub'
-          data-track-name='FolderTreeItemDiscussed'
         >
           <MessageCircle className='size-3.5' />
-        </button>
+        </Toggle>
         {/* Every folder in the tree can be added to, not just the one the page
             is rooted at. */}
         {isFolder && (
@@ -1530,28 +1536,22 @@ export function SdlcFolderPage(props: {
               Pointing at a passage to comment on it comes beside it while they show. */}
           {canComment && commentsOpen && annotate.toggle}
           {canComment && (
-            <button
-              type='button'
-              title={commentsOpen ? 'Hide comments' : 'Comments'}
-              aria-label='Comments'
-              aria-pressed={commentsOpen}
+            <Toggle
+              pressed={commentsOpen}
               onClick={() =>
                 setCommentsOpen(open => {
                   if (open) setDraftAnchor(null);
                   return !open;
                 })
               }
-              className={cn(
-                'outline-hidden flex size-7 shrink-0 items-center justify-center rounded-md transition-colors',
-                commentsOpen
-                  ? 'bg-muted text-foreground'
-                  : 'text-muted-foreground hover:bg-foreground/8 focus-visible:bg-foreground/8 hover:text-foreground focus-visible:text-foreground',
-              )}
-              data-track-category='SdlcHub'
-              data-track-name='FolderCommentsToggled'
+              size='icon-sm'
+              label='Comments'
+              title={commentsOpen ? 'Hide comments' : 'Comments'}
+              track={{ category: 'SdlcHub', name: 'FolderCommentsToggled' }}
+              className='shrink-0'
             >
               <MessageSquare className='size-4' />
-            </button>
+            </Toggle>
           )}
           {/* Every open tab in one list, findable by name or site: the strip only shows
               what fits. ⌘P opens it from anywhere in the folder. */}

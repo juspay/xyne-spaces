@@ -79,6 +79,7 @@ import {
 import { ShortcutHint } from '../../components/ui/ShortcutHint';
 import { globalClickTracker } from '../../services/Analytics/globalClickTracker';
 import { isElectronApp } from '../../utils/electronApp';
+import { Toggle } from '@/components/ui/Toggle';
 
 /** With ⌘/Ctrl held, an item opens in a new tab — a window of its own in the desktop app. */
 type OpenEvent = { metaKey: boolean; ctrlKey: boolean };
@@ -470,9 +471,6 @@ const TOOLTIP_DELAY_MS = 600;
 
 // The toolbar's actions are icons, named by their tooltips: the place's name is
 // already in the breadcrumbs beside them.
-const TOOLBAR_ICON =
-  'flex size-[30px] shrink-0 items-center justify-center rounded-lg border border-border text-foreground transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring';
-
 const MENU_ITEM =
   'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-muted';
 
@@ -492,9 +490,6 @@ function FilesMenuItem({
     />
   );
 }
-
-const ROW_ACTION =
-  'flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring';
 
 type MovingItem = { type: SdlcItemKind; id: string };
 
@@ -1195,21 +1190,21 @@ export function SdlcFileList(props: {
           delayDuration={TOOLTIP_DELAY_MS}
           shortcut={here.type === 'FOLDER' ? 'files.discuss' : 'files.trackDiscuss'}
         >
-          <button
-            type='button'
-            aria-label='Discussions'
-            aria-pressed={props.discussingId === here.id}
+          <Toggle
+            pressed={props.discussingId === here.id}
             onClick={() =>
               here.type === 'FOLDER'
                 ? props.onDiscussItem({ kind: 'FOLDER', id: here.id, name: here.name }, here)
                 : props.onDiscussTrack()
             }
-            className={cn(TOOLBAR_ICON, props.discussingId === here.id && 'bg-muted')}
-            data-track-category='SdlcHub'
-            data-track-name='FolderConversationsOpened'
+            variant='outline'
+            size='icon-sm'
+            label='Discussions'
+            track={{ category: 'SdlcHub', name: 'FolderConversationsOpened' }}
+            className='size-[30px]'
           >
             <MessageCircle className='size-4' />
-          </button>
+          </Toggle>
         </ShortcutTooltip>
         {clipboard && (
           // While something is cut: where to put it, or to change your mind.
@@ -1585,19 +1580,20 @@ export function SdlcFileList(props: {
                       pinActions ? 'flex' : 'hidden group-hover:flex',
                     )}
                   >
-                    <button
-                      type='button'
-                      title='Discussions'
-                      aria-label={`Discussions about ${row.name}`}
-                      aria-pressed={discussing}
+                    <Toggle
+                      pressed={discussing}
                       onClick={() => discussRow(row)}
-                      className={cn(ROW_ACTION, discussing && 'bg-background text-foreground ')}
-                      data-track-category='SdlcHub'
-                      data-track-name='FilesRowChatOpened'
-                      data-track-metadata={JSON.stringify({ kind: row.kind })}
+                      size='icon-sm'
+                      label={`Discussions about ${row.name}`}
+                      title='Discussions'
+                      track={{
+                        category: 'SdlcHub',
+                        name: 'FilesRowChatOpened',
+                        metadata: JSON.stringify({ kind: row.kind }),
+                      }}
                     >
                       <MessageCircle className='size-4' />
-                    </button>
+                    </Toggle>
                     {rowMenu(row)}
                   </span>
                 </div>

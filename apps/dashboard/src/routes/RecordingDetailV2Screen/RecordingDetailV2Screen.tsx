@@ -70,7 +70,7 @@ import {
 import { Dialog } from '../../components/ui/Dialog';
 // Disabled (LLM)
 // import { Popover } from '../../components/ui/Popover';
-import { cn, Tooltip } from '../../components/ui/Tooltip';
+import { Tooltip } from '../../components/ui/Tooltip';
 // Disabled (LLM)
 // import {
 //   DropdownMenu,
@@ -143,6 +143,7 @@ import {
 // import { useSummaryModelPreference } from '../../hooks/useSummaryModelPreference';
 import { useMarkRecordingSummaryReadOnOpen } from '../../hooks/useHasUnreadRecordingSummaries';
 import { usePageCoverage, watchShown } from '../../hooks/usePageCoverage';
+import { Toggle } from '@/components/ui/Toggle';
 
 const EMPTY_LABEL_SUGGESTIONS: string[] = [];
 
@@ -1693,23 +1694,24 @@ export default function RecordingDetailV2Screen({
                     content={!showTranscriptPanel ? 'Open transcript' : 'Close transcript'}
                     side='left'
                   >
-                    <Button
+                    <Toggle
+                      pressed={showTranscriptPanel}
                       onClick={toggleTranscriptPanel}
-                      variant='ghost'
-                      className={cn(
-                        'inline-flex size-8 items-center justify-center rounded-xl border border-border/70 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                        showTranscriptPanel ? 'text-foreground' : 'text-muted-foreground',
-                      )}
-                      aria-label={!showTranscriptPanel ? 'Open transcript' : 'Close transcript'}
-                      data-track-category='RecordingDetailV2'
-                      data-track-name='open_transcript_panel'
+                      variant='outline'
+                      size='icon'
+                      label='Transcript'
+                      track={{
+                        category: 'RecordingDetailV2',
+                        name: 'open_transcript_panel',
+                        label: !showTranscriptPanel ? 'Open transcript' : 'Close transcript',
+                      }}
                     >
                       {showTranscriptPanel ? (
                         <SidebarRightClose className='size-4' aria-hidden='true' variant='Solid' />
                       ) : (
                         <SidebarRightOpen className='size-4' aria-hidden='true' variant='Solid' />
                       )}
-                    </Button>
+                    </Toggle>
                   </Tooltip>
                 ) : null}
               </div>

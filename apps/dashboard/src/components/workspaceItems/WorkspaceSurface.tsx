@@ -1,6 +1,5 @@
 import { MessageSquare } from 'lucide-react';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { cn } from '../../utils/classNames';
 import { ItemView, type ItemViewSlots } from './ItemView';
 import { Centered } from './primitives';
 import { CommentsPanel } from './CommentsPanel';
@@ -12,6 +11,7 @@ import type { TabState } from './tabState';
 import { useKeptAlive, type KeepAlivePolicy } from '../InAppBrowser/keepAlive';
 import { useFirstSeenOrder } from '../InAppBrowser/firstSeenOrder';
 import { TabStrip } from '../InAppBrowser/TabStrip';
+import { Toggle } from '@/components/ui/Toggle';
 
 const notPlaying = (): boolean => false;
 
@@ -150,20 +150,20 @@ export function WorkspaceSurface({
               <span className='ml-auto flex shrink-0 items-center gap-1 pr-1'>
                 {actionsFor?.(active)}
                 {commentStoreFor(active) ? (
-                  <button
-                    type='button'
-                    onClick={() => setCommentsOpen(open => !open)}
-                    aria-label={commentsOpen ? 'Hide comments' : 'Show comments'}
+                  <Toggle
+                    pressed={commentsOpen}
+                    onPressedChange={setCommentsOpen}
+                    size='icon-sm'
+                    label='Comments'
                     title={commentsOpen ? 'Hide comments' : 'Show comments'}
-                    className={cn(
-                      'grid h-7 w-7 place-items-center rounded hover:bg-secondary/60',
-                      commentsOpen ? 'text-foreground' : 'text-muted-foreground',
-                    )}
-                    data-track-category='Workspace'
-                    data-track-name='comments-toggle'
+                    track={{
+                      category: 'Workspace',
+                      name: 'comments-toggle',
+                      label: commentsOpen ? 'Hide comments' : 'Show comments',
+                    }}
                   >
                     <MessageSquare className='h-4 w-4' />
-                  </button>
+                  </Toggle>
                 ) : null}
               </span>
             ) : null}
