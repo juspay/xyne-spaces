@@ -25,9 +25,8 @@ import { ysweetGetAsUpdate } from '@/utils/ysweetUtils';
  * (calendar, desk, mail, bot replies): they live here, where a reply may be converted
  * (scripts/validate-unreadable-boundaries.sh).
  *
- * runLlmOnGatewayForPlaintext is the same call for outputs the backend has to process (the
- * detailed-summary canvas of a legacy canvas): the reply is decrypted here instead.
  * runLlmOnGatewayForCanvas: Enc builds and seals the summary canvas; only its blob comes back.
+ * No reply is ever decrypted here (there is no plaintext variant).
  *
  * Logs (`call_ai_gateway_*`) share one `gatewayCallId` per call. They carry sizes, key ids,
  * statuses and timings, never prompt or reply text.
@@ -185,26 +184,7 @@ export async function runLlmOnGatewayForCanvas(task: GatewayLlmTask & { replyCan
   };
 }
 
-/** The reply as plaintext, for outputs the backend processes. Throws like runLlmOnGateway. */
-export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise<string> {
-  const run = begin(task, 'plaintext');
-  const content = await callGateway(task, run);
-  const stepStarted = Date.now();
-  let plain: unknown;
-  try {
-    ({ content: plain } = await getEncryptionProvider().decryptRequest({ content }, { proxyClient: proxyClient() }));
-  } catch (error) {
-    throw run.fail('reply_decrypt', errorMessage(error));
-  }
-  if (typeof plain !== 'string' || plain.trim() === '') {
-    throw run.fail('reply_decrypt', 'Gateway returned no content', { replyKeyId: keyIdOf(plain) });
-  }
-  run.log('call_ai_gateway_reply_decrypted', { replyChars: plain.length, ms: Date.now() - stepStarted });
-  run.log('call_ai_gateway_completed', { totalMs: Date.now() - run.started });
-  return plain;
-}
-
-function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'canvas'): GatewayRun {
+function begin(task: GatewayLlmTask, replyAs: 'dek' | 'facts' | 'canvas'): GatewayRun {
   const id = `${task.callId}:${task.operation}:${randomUUID().slice(0, 8)}`;
   const base = { gatewayCallId: id, operation: task.operation, workspaceId: task.workspaceId, replyAs };
   const started = Date.now();
