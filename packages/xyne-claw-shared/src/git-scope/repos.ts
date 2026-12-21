@@ -95,13 +95,14 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
  * push (`pushBranches`), or without `push` when the profile names none. Throws also when those are not
  * valid patterns, cover the repo's default branch, or are for a repo the profile doesn't have.
  */
-export function gitScopePushEntriesForProfile(config: GitScopeProfileRepos): { repo: string; access: "rw"; push?: string[] }[] {
+export function gitScopePushEntriesForProfile(config: GitScopeProfileRepos, unnamed?: readonly string[]): { repo: string; access: "rw"; push?: string[] }[] {
   // name used only in error messages, e.g. 'profile "lotus"'
   const profile = typeof config.slug === "string" && config.slug ? `profile "${config.slug}"` : "profile";
   const defaults = defaultBranchesByRepo(config, profile);
   const push = pushBranchesByRepo(config.pushBranches, defaults, profile);
   return [...defaults.keys()].sort().map((repo) => {
-    const branches = push.get(repo);
+    // a repo the profile names no branches for: `unnamed` (the conversation's prefix) when given
+    const branches = push.get(repo) ?? (unnamed ? [...unnamed] : undefined);
     return { repo, access: "rw", ...(branches ? { push: branches } : {}) };
   });
 }

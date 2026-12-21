@@ -2,7 +2,8 @@
  *
  * Human explanation of this file :
  *
- * DEFAULT_PUSH_BRANCHES -> the branches a sandbox may push when its profile names none: claw/*
+ * DEFAULT_PUSH_BRANCHES -> what a list with no branches on it means at the gateway: claw/* (lists signed before branchPrefix)
+ * branchPrefix          -> the conversation's own claw/<tag>/: what a sandbox may push when its profile names no branches
  * NEVER_PUSH_BRANCHES   -> main and master: no sandbox pushes them, whatever its profile says
  * matchesPushPattern    -> does one pattern cover one branch name
  * coversBranchAnyCase   -> the same, ignoring case: what main, master and a default branch are checked with
@@ -14,8 +15,19 @@
  * push may only touch the branches listed here; everything else, tags included, is refused.
  */
 
-/** What a repo with no patterns of its own gets. Patterns on a profile replace it, they don't add to it. */
+import { createHash } from "node:crypto";
+
+/** What a list entry without `push` means. claw-auth now always signs `push` (branchPrefix), so only older lists. */
 export const DEFAULT_PUSH_BRANCHES: readonly string[] = Object.freeze(["claw/*"]);
+
+/**
+ * The branches a conversation's sandbox may push when its profile names none: "claw/<tag>/", the tag a hash
+ * of the conversation, so no id shows in a branch name and one conversation's sandbox can't move or delete
+ * another's branches. claw-auth signs `${prefix}*`; the runtime tells the agent the same prefix.
+ */
+export function branchPrefix(conversation: string): string {
+  return `claw/${createHash("sha256").update(`claw-branch\n${conversation}`).digest("hex").slice(0, 10)}/`;
+}
 
 /** Nobody can allow these, an admin included: a sandbox's work reaches them through a reviewed pull request only. */
 export const NEVER_PUSH_BRANCHES: readonly string[] = Object.freeze(["main", "master"]);

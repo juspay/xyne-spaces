@@ -29,6 +29,7 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
+  branchPrefix,
   GIT_SCOPE_MAX_LIFETIME_SECONDS,
   GitScopeError,
   isSharedSandboxProfileKey,
@@ -151,6 +152,16 @@ async function resolveGitScopeRunOrgId(session: GitScopeSession): Promise<string
   return user?.orgId ?? null;
 }
 
+/**
+ * What the run's branch prefix is made from (branchPrefix): its conversation, from claw-auth's run record,
+ * else its session. The runtime tells the agent the prefix of the run's conversation the same way.
+ */
+export async function resolveGitScopeBranchKey(session: GitScopeSession): Promise<string> {
+  if (!session.sessionId) return session.userId;
+  const run = await prisma.agentRun.findUnique({ where: { sessionId: session.sessionId }, select: { conversationId: true } });
+  return run?.conversationId || session.sessionId;
+}
+
 export type GitScopeDecision =
   | { ok: true; token: string; repoCount: number }
   | { ok: false; status: 400 | 403 | 404 | 500; error: string };
@@ -168,6 +179,8 @@ export function decideGitScope(input: {
   now: number;
   /** What each template's disk holds: templateDiskRecord(orgId), loaded by the caller once for the request. */
   diskRecord: RepoConfigMap;
+  /** resolveGitScopeBranchKey: a repo the profile names no branches for may be pushed under branchPrefix(it) only. */
+  branchKey: string;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;
   // is the profile in this run's list (built-ins + its workspace's own, without switched-off ones)?
@@ -186,7 +199,7 @@ export function decideGitScope(input: {
   let templateProblem: string | null;
   try {
     // the list is the profile's repos and nothing else
-    repos = gitScopePushEntriesForProfile({ ...config, slug: request.profile });
+    repos = gitScopePushEntriesForProfile({ ...config, slug: request.profile }, [`${branchPrefix(input.branchKey)}*`]);
     // the template rule, the same function the save check uses: the template's contents are on
     // record, and every repo on its disk is on the profile's own list
     templateProblem = templateRuleProblem(input.diskRecord, { ...config, slug: request.profile }, request.profile);
@@ -206,7 +219,7 @@ export function decideGitScope(input: {
       iat: now,
       exp: request.endTime,
       // A shared read-only sandbox may only fetch; every other profile's repos are fetch-and-push, the push only to
-      // the branches the profile names (none named: claw/* only).
+      // the branches the profile names (none named: this conversation's claw/<tag>/* only).
       repos: isSharedSandboxProfileKey(request.profile) ? repos.map(({ repo }) => ({ repo, access: "r" as const })) : repos,
     },
     key.privateKeyPem,
