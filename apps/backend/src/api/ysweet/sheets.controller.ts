@@ -47,33 +47,36 @@ export const sheetsOpen = controller(api.sheets.open, async ({ body, user, heade
       throw docTypeMismatch();
     }
 
+    // A share id passes the access check, so use the row's own id from here.
+    const id = auth.canvas?.id ?? sheetId;
+
     let sheetContentKey: string | null;
     try {
-      const row = await DatabaseClient.getInstance().canvas.findUnique({ where: { id: sheetId }, select: { workspaceId: true } });
-      if (!row) throw new Error(`Sheet ${sheetId} has no row`);
+      const row = await DatabaseClient.getInstance().canvas.findUnique({ where: { id }, select: { workspaceId: true } });
+      if (!row) throw new Error(`Sheet ${id} has no row`);
       // Enc gets or creates, so an older sheet without a key gets one here.
       ({ wrappedKey: sheetContentKey } = await getEncryptionProvider().openCanvasContentKey({
         workspaceId: row.workspaceId,
-        canvasId: sheetId,
+        canvasId: id,
         create: true,
         orgId: await canvasKeyOrgId(row.workspaceId),
         authToken: sessionToken(caller),
       }));
-      if (!sheetContentKey) throw new Error(`No content key for sheet ${sheetId}`);
+      if (!sheetContentKey) throw new Error(`No content key for sheet ${id}`);
       // Recorded now, so the first ticket skips the lookup meant for unrecorded canvas docs.
-      if (created) await createYSweetDocKey(sheetId, row.workspaceId);
+      if (created) await createYSweetDocKey(id, row.workspaceId);
     } catch (error) {
-      if (created) await deleteCreatedCanvas(sheetId);
+      if (created) await deleteCreatedCanvas(id);
       throw error;
     }
 
-    const { token, ...clientToken } = await ysweetGetClientToken(sheetId, {
+    const { token, ...clientToken } = await ysweetGetClientToken(id, {
       authorization: canvasAuthService.getYSweetAuthorizationLevel(canEdit),
       userId,
       ...(user?.sid ? { sid: user.sid } : {}),
     });
     processClientTokenUrls(clientToken, caller);
-    logger.info('[YSweet] Sheet opened', { sheetId, created });
+    logger.info('[YSweet] Sheet opened', { sheetId: id, created });
 
     return { url: clientToken.url, docId: clientToken.docId, authorization: clientToken.authorization, ticket: token, sheetContentKey };
   } catch (error) {

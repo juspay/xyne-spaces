@@ -38,6 +38,8 @@ COPY packages/xyne-claw-shared packages/xyne-claw-shared
 RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/icons run build
 
 # --- dashboard source ---
+# No wasm here: sheets use the TS engine.
+COPY sheets sheets/
 COPY apps/dashboard apps/dashboard
 COPY package.json /package.json
 

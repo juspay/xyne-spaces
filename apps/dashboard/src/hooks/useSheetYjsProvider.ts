@@ -96,8 +96,6 @@ export function useSheetYjsProvider({
           }
         }
       });
-      const user = { id: userId, name: userName, color: generateUserColor(userId) };
-      p.awareness.setLocalState({ ...(p.awareness.getLocalState() ?? {}), user });
       current = p;
       setProvider(p);
     }, fail);
@@ -108,9 +106,14 @@ export function useSheetYjsProvider({
       forget();
       setProvider(null);
     };
-  }, [doc, sheetId, userId, userName, attempt]);
+  }, [doc, sheetId, attempt]);
 
   const awareness = provider?.awareness ?? null;
+  useEffect(() => {
+    if (!awareness) return;
+    const user = { id: userId, name: userName, color: generateUserColor(userId) };
+    awareness.setLocalState({ ...(awareness.getLocalState() ?? {}), user });
+  }, [awareness, userId, userName]);
   useEffect(() => {
     if (!awareness) return;
     const update = (): void => {
