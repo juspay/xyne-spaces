@@ -43,11 +43,13 @@ function insecureDashboardOrigin(): string | null {
   const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   return url.protocol === 'http:' && !isLocalhost ? url.origin : null;
 }
-const TEST_CLIPBOARD_SCRIPT = `(() => {
-  if (navigator.clipboard) {
-    return;
-  }
 
+/**
+ * A clipboard per page, always. The real one is shared by every browser in the run, so
+ * parallel scenarios that copy at the same time read each other's text. The app's copy
+ * still goes through navigator.clipboard, and the tests read it back with readText().
+ */
+const TEST_CLIPBOARD_SCRIPT = `(() => {
   let clipboardText = '';
 
   Object.defineProperty(navigator, 'clipboard', {

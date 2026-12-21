@@ -4,7 +4,7 @@
 ## Channel Owner opens share modal
 * Using browser
 * Ensuring user "user-1" is logged in
-* Creating channel canvas for user "user-1"
+* Opening baseline channel canvas
 * clicking on "[data-testid='canvas-share-button']"
 * verifying "Who has access" is visible in "[data-testid='canvas-share-modal']"
 * verifying "General access" is visible in "[data-testid='canvas-share-modal']"
@@ -14,7 +14,7 @@
 ## Channel Owner can copy shareable link
 * using browser
 * Ensuring user "user-1" is logged in
-* Creating channel canvas for user "user-1"
+* Opening baseline channel canvas
 * clicking on "[data-testid='canvas-share-button']"
 * clicking on "[data-testid='canvas-copy-link-button']"
 * verifying "[data-testid='canvas-copy-link-button']" is visible
