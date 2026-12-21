@@ -7,6 +7,7 @@ import { cn } from '../../../utils/classNames';
 import Tooltip from '../Tooltip';
 import { useOverlayFocusHandoff } from '../dropdown-menu';
 import { Button } from '@/components/ui/Button';
+import { PACKAGE_POPUP_SELECTOR } from '../overlayGuard';
 
 /**
  * EntitySelector - A generic, reusable single-select dropdown component
@@ -489,7 +490,7 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
             const active = document.activeElement;
             if (
               active instanceof HTMLElement &&
-              active.closest('[data-radix-popper-content-wrapper]')
+              active.closest(`[data-radix-popper-content-wrapper], ${PACKAGE_POPUP_SELECTOR}`)
             ) {
               e.preventDefault();
             }

@@ -5,6 +5,7 @@ import type {
   StyleSchema,
 } from '@blocknote/core';
 import { NodeSelection } from '@tiptap/pm/state';
+import { PACKAGE_POPUP_SELECTOR } from '../ui/overlayGuard';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from '@/utils/toast';
 
@@ -159,6 +160,7 @@ const INLINE_COMMENT_INTERACTIVE_SELECTOR = [
   '[data-canvas-inline-comment-thread="true"]',
   '[data-overlay-portal]',
   '[data-radix-popper-content-wrapper]',
+  PACKAGE_POPUP_SELECTOR,
   '[data-testid="user-search-results"]',
   '.EmojiPickerReact',
   '.epr-main',

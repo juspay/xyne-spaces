@@ -41,7 +41,7 @@ export function HolidaysField({
       <Popover
         align='start'
         collisionPadding={8}
-        className='max-h-(--radix-popover-content-available-height) w-[min(640px,calc(100vw-2rem))] overflow-y-auto p-2'
+        className='max-h-(--available-height) w-[min(640px,calc(100vw-2rem))] overflow-y-auto p-2'
         trigger={
           <Button
             variant='outline'

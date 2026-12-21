@@ -1077,14 +1077,16 @@ export function SummaryTemplatesModal({
                         onInteractOutside={event => {
                           const target = event.target as Element | null;
                           if (
-                            target?.closest?.('[data-radix-popper-content-wrapper]') ||
+                            target?.closest?.(
+                              '[data-radix-popper-content-wrapper], [data-slot="select-content"], [role="listbox"]',
+                            ) ||
                             target?.closest?.('[data-slot="toast"], [data-slot="toast-viewport"]')
                           ) {
                             event.preventDefault();
                           }
                         }}
                         // Sized for EntityShareModal, which brings its own padding.
-                        className='max-h-[min(36rem,var(--radix-popover-content-available-height))] w-104 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border-border p-0 shadow-xl'
+                        className='max-h-[min(36rem,var(--available-height))] w-104 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border-border p-0 shadow-xl'
                         trigger={
                           <Button
                             type='button'

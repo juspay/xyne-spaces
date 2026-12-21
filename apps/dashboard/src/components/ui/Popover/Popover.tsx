@@ -135,6 +135,7 @@ export const Popover = ({
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const actionsRef = React.useRef<BasePopover.Root.Actions | null>(null);
+  const pressedOutside = React.useRef(false);
 
   // Radix let a call site veto a dismissal by calling `preventDefault` on the event it was handed.
   // Base UI reports the reason of a close and lets it be cancelled, so rebuild those events here.
@@ -149,6 +150,9 @@ export const Popover = ({
       })
     )
       return;
+    // Radix never returned focus to the trigger after an interaction outside: the press moves it.
+    pressedOutside.current =
+      !next && (details.reason === 'outside-press' || details.reason === 'focus-out');
     handoff.onOpenChange(next);
     onOpenChange?.(next);
   };
@@ -166,6 +170,7 @@ export const Popover = ({
     const event = new Event('popover.closeAutoFocus', { cancelable: true });
     onCloseAutoFocus?.(event);
     handoff.onCloseAutoFocus(event);
+    if (pressedOutside.current) return false;
     return !event.defaultPrevented;
   };
 

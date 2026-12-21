@@ -29,6 +29,7 @@ interface PartsContext {
   /** Whether a Trigger is mounted: with only an Anchor, Radix had nothing to return focus to. */
   hasTrigger: React.MutableRefObject<boolean>;
   actions: React.RefObject<BasePopover.Root.Actions | null>;
+  pressedOutside: React.MutableRefObject<boolean>;
 }
 
 const Ctx = React.createContext<PartsContext | null>(null);
@@ -58,13 +59,17 @@ export function Root({
   const handlers = React.useRef<PartsContext['handlers']['current']>({});
   const hasTrigger = React.useRef(false);
   const actions = React.useRef<BasePopover.Root.Actions | null>(null);
+  const pressedOutside = React.useRef(false);
   const handoff = useOverlayFocusHandoff();
   const { onOpenChange: noteOpened } = handoff;
   // A popover opened by its parent (controlled `open`) never calls onOpenChange(true).
   React.useEffect(() => {
     if (open) noteOpened(true);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ctx = React.useMemo(() => ({ anchor, handlers, handoff, hasTrigger, actions }), [handoff]);
+  const ctx = React.useMemo(
+    () => ({ anchor, handlers, handoff, hasTrigger, actions, pressedOutside }),
+    [handoff],
+  );
   return (
     <Ctx.Provider value={ctx}>
       <UiPopover
@@ -74,6 +79,9 @@ export function Root({
         modal={modal}
         onOpenChange={(next: boolean, details: BasePopover.Root.ChangeEventDetails) => {
           if (!next && vetoDismissal(details, handlers.current)) return;
+          // Radix never returned focus to the trigger after an interaction outside: the press moves it.
+          pressedOutside.current =
+            !next && (details.reason === 'outside-press' || details.reason === 'focus-out');
           handoff.onOpenChange(next);
           onOpenChange?.(next);
         }}
@@ -248,7 +256,7 @@ export function Content({
         ctx.handoff.onCloseAutoFocus(event);
         // Anchor only (an input the popover hangs off): focus is the site's to place; handing it
         // back to the input would re-open a list its onFocus opens.
-        if (!ctx.hasTrigger.current) return false;
+        if (!ctx.hasTrigger.current || ctx.pressedOutside.current) return false;
         // An input living inside the trigger (a search field that opens its own list) keeps focus: Radix's
         // trigger focus was a no-op on the non-focusable wrapper, Base UI would pull focus onto it.
         const active = document.activeElement;

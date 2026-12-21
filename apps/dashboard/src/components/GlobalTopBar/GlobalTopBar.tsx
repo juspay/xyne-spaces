@@ -216,7 +216,7 @@ const NavigationAndSearch = (): ReactElement => {
               }}
               className='overflow-hidden max-h-[80vh] p-0'
               style={{
-                width: 'calc(var(--radix-popper-anchor-width) + 96px)',
+                width: 'calc(var(--anchor-width) + 96px)',
                 minWidth: '560px',
                 marginLeft: '-8px',
               }}

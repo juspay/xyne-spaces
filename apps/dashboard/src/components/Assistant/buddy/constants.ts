@@ -1,3 +1,5 @@
+import { PACKAGE_POPUP_SELECTOR } from '../../ui/overlayGuard';
+
 /** Marks the Xyne AI panel, so Buddy never uses its own controls. */
 export const ASSISTANT_PANEL_ATTR = 'data-assistant-panel';
 
@@ -74,7 +76,7 @@ export const SELECTORS = {
   presentational: '[role="presentation"], [role="none"]',
   openDialog:
     '[role="dialog"][data-state="open"], [role="dialog"][aria-modal="true"], [role="alertdialog"]',
-  popup: '[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
+  popup: `[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"], ${PACKAGE_POPUP_SELECTOR}`,
   form: 'form, [role="dialog"], [role="alertdialog"]',
   row: 'tr, li, [role="row"], [role="listitem"]',
   busy: '[aria-busy="true"]',

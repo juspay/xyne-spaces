@@ -295,3 +295,42 @@ describe('ui/Dialog with a real ui/Select open on top (R1)', () => {
     expect(document.querySelector('[role=dialog]')).not.toBeNull();
   });
 });
+
+describe('ui/Dialog keeps focus inside when the focused element is removed', () => {
+  const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+  it('puts focus on the dialog after a removal, but not over a field the press is about to focus', async () => {
+    await mount(
+      {},
+      createElement(
+        'div',
+        null,
+        createElement('button', { id: 'gone' }, 'Gone'),
+        createElement('input', { id: 'next' }),
+      ),
+    );
+    const popup = document.querySelector<HTMLElement>('[role=dialog]');
+    const gone = document.getElementById('gone');
+    const next = document.getElementById('next');
+    gone?.focus();
+    await act(async () => {
+      gone?.remove();
+      await wait(30);
+    });
+    expect(document.activeElement).toBe(popup);
+
+    // A press outside a closing popover: the removal lands first, the field takes focus after.
+    const extra = document.createElement('button');
+    next?.parentElement?.appendChild(extra);
+    extra.focus();
+    await act(async () => {
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      extra.remove();
+      await wait(10);
+      next?.focus();
+      document.body.dispatchEvent(new Event('pointerup', { bubbles: true }));
+      await wait(30);
+    });
+    expect(document.activeElement).toBe(next);
+  });
+});

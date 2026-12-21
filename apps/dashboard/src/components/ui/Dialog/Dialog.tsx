@@ -40,14 +40,46 @@ const KeepFocusInside = (): React.ReactElement => {
   React.useEffect(() => {
     const popup = marker.current?.closest<HTMLElement>('[role="dialog"]');
     if (!popup) return;
-    const observer = new MutationObserver(() => {
+    // A press outside an open popover closes it (DOM removal) before the browser moves focus to the
+    // pressed field, so the check waits until the press is over and focus has settled.
+    let pressed = false;
+    let pending = false;
+    const restore = (): void => {
       const active = document.activeElement;
       if ((active === null || active === document.body) && popup.isConnected) {
         popup.focus({ preventScroll: true });
       }
+    };
+    const settle = (): void => {
+      pending = false;
+      if (pressed) {
+        pending = true;
+        return;
+      }
+      restore();
+    };
+    const onDown = (): void => {
+      pressed = true;
+    };
+    const onUp = (): void => {
+      pressed = false;
+      if (pending) setTimeout(settle, 0);
+    };
+    const observer = new MutationObserver(() => {
+      if (pending) return;
+      pending = true;
+      setTimeout(settle, 0);
     });
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('pointerup', onUp, true);
+    document.addEventListener('pointercancel', onUp, true);
     observer.observe(popup, { childList: true, subtree: true });
-    return (): void => observer.disconnect();
+    return (): void => {
+      observer.disconnect();
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('pointerup', onUp, true);
+      document.removeEventListener('pointercancel', onUp, true);
+    };
   }, []);
   return <span ref={marker} hidden />;
 };

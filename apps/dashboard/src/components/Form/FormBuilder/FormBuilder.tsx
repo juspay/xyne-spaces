@@ -29,6 +29,7 @@ import type {
 } from './FormBuilder.types';
 import { FormFieldEditor, type FormFieldEditorContext } from './FormFieldEditor';
 import { LockedBanner } from './LockedBanner';
+import { PACKAGE_POPUP_SELECTOR } from '../../ui/overlayGuard';
 
 const NO_ISSUES: readonly FieldIssue[] = [];
 
@@ -210,7 +211,7 @@ export const FormBuilder = ({
       const target = event.target as Element;
       const container = fieldsContainerRef.current;
       const isPortalClick = target.closest(
-        '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
+        `[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], ${PACKAGE_POPUP_SELECTOR}`,
       );
       if (!container || container.contains(target) || isPortalClick) return;
 

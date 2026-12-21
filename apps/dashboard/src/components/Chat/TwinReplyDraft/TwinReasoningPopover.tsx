@@ -91,7 +91,7 @@ export function TwinReasoningPopover({
       // tray sits low, and the body scrolls internally.
       className={cn(
         'flex w-[512px] max-w-[calc(100vw-24px)] flex-col overflow-hidden p-0',
-        'max-h-(--radix-popover-content-available-height) border-border shadow-lg',
+        'max-h-(--available-height) border-border shadow-lg',
       )}
     >
       <div className='flex h-full min-h-0 flex-col'>

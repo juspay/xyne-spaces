@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { PACKAGE_POPUP_SELECTOR } from '../../components/ui/overlayGuard';
 
 // The pages a folder's browsing tabs show. A <webview> reloads when it moves in the
 // DOM, so SdlcEmbeddedWebview holds them all in one place, over the holes the
@@ -220,7 +221,7 @@ export function embedPageOverElement(url: string, element: HTMLElement, key: str
   const overlayOpen = (): boolean => {
     const overlays = document.querySelectorAll(
       // Ours too: an address bar's suggestions, drawn over the page below it.
-      '[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper], [data-xyne-overlay]',
+      `[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper], [data-xyne-overlay], ${PACKAGE_POPUP_SELECTOR}`,
     );
     const hole = element.getBoundingClientRect();
     return Array.from(overlays).some(overlay => {

@@ -12,6 +12,17 @@ const OPEN_POPUP_SELECTOR = [
   '[data-slot="combobox-content"][data-open]',
 ].join(', ');
 
+/**
+ * The package's open Popover, Select and Combobox popups, for the page-level guards that used to look for
+ * `[data-radix-popper-content-wrapper]` (a Base UI popup has no such wrapper). Join it to the Radix entries,
+ * since unmigrated Radix popups still exist.
+ */
+export const PACKAGE_POPUP_SELECTOR = [
+  '[data-slot="popover-content"]',
+  '[data-slot="select-content"]',
+  '[data-slot="combobox-content"]',
+].join(', ');
+
 const TOOLTIP_OPEN_SELECTOR = '[data-slot="tooltip-content"][data-open]';
 
 /**

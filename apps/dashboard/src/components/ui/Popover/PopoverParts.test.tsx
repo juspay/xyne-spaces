@@ -134,6 +134,37 @@ describe('ui/Popover/PopoverParts (Radix-shaped parts on @xyne/ui)', () => {
     input.remove();
   });
 
+  it('after an outside press focus stays where the press put it; Escape still returns it to the trigger', async () => {
+    await mount(
+      createElement('div', null, tree({}), createElement('button', { id: 'other' }, 'Other')),
+    );
+    const trigger = document.getElementById('t') as HTMLElement;
+    const other = document.getElementById('other') as HTMLElement;
+    act(() => trigger.click());
+    await settle();
+    expect(document.getElementById('body')).not.toBeNull();
+    // A press on another control: it takes focus after the popover has started closing.
+    await act(async () => {
+      other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      other.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      other.focus();
+      other.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      other.click();
+      await new Promise(resolve => setTimeout(resolve, 200));
+    });
+    expect(document.activeElement).toBe(other);
+
+    act(() => trigger.click());
+    await settle();
+    await act(async () => {
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await new Promise(resolve => setTimeout(resolve, 200));
+    });
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('an input inside the Trigger keeps focus when the popover closes', async () => {
     const render = (open: boolean): ReactNode =>
       createElement(
