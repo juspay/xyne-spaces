@@ -199,7 +199,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/knowledge-base`, requireAuth, knowledgeBaseRouter);
   app.use(`${BASE}/subagents`, requireAuth, subagentsRouter);
   app.use(`${BASE}/loop-commands`, requireAuth, loopCommandsRouter);
-  app.use(`${BASE}/sandbox-access`, requireUserAuth, sandboxAccessRouter); // sandbox-router → may this Spaces session open /claw-preview|code|term/<sandboxId>?
+  app.use(`${BASE}/sandbox-access`, requireUserAuth, sandboxAccessRouter); // may this Spaces session open a sandbox (owner, or a member of its conversation)?
   app.use(`${BASE}/sandbox`, requireAuth, sandboxRouter);
   app.use(`${BASE}/organizations`, requireAuth, organizationsRouter);
   app.use(`${BASE}/admin/digital-twin`, requireAuth, requireOrgAdmin, adminDigitalTwinRouter);

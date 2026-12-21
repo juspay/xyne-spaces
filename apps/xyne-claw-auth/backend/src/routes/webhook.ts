@@ -8,7 +8,6 @@
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
-import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import {
@@ -288,51 +287,6 @@ async function scheduleCapacityRetryIfNeeded(
   return true;
 }
 
-
-/**
- * True when the agent opted out of the "Live preview" thread message via
- * `agent.config.hideLivePreview`. Called once per run (the announce is one-shot).
- * Fail-open: a lookup error keeps the default behaviour of posting it, but is
- * logged so an opted-out agent that starts posting again can be explained.
- */
-async function isLivePreviewMessageHidden(
-  ctx: { agentId?: string | undefined; agentOrgId?: string | null | undefined; agentSlug?: string | undefined },
-  log: { warn: (msg: string, meta?: Record<string, unknown>) => void },
-): Promise<boolean> {
-  const { agentId, agentOrgId, agentSlug } = ctx;
-  // A context resolved from an older run-recovery record can lack agentId;
-  // fall back to the org-scoped slug (unique per org) before assuming opt-in.
-  if (!agentId && !(agentOrgId && agentSlug)) return false;
-  try {
-    const agent = agentId
-      ? await prisma.agent.findUnique({ where: { id: agentId }, select: { config: true } })
-      : await prisma.agent.findUnique({
-          where: { orgId_slug: { orgId: agentOrgId!, slug: agentSlug! } },
-          select: { config: true },
-        });
-    const config = agent?.config as { hideLivePreview?: unknown } | null | undefined;
-    return config?.hideLivePreview === true;
-  } catch (err) {
-    log.warn("hideLivePreview lookup failed; posting live preview message", { agentId, agentOrgId, agentSlug, error: errMsg(err) });
-    return false;
-  }
-}
-
-// Per-process dedup for the one-shot sandbox preview announce. Claw also
-// guards against re-emit on its side; this Set is the second layer in case
-// run-recovery re-delivers the same payload. Bounded (FIFO) so it can't grow
-// unbounded over the process lifetime — every announced sessionId used to be
-// retained forever.
-const announcedSandboxPreviews = new Set<string>();
-const ANNOUNCED_PREVIEWS_MAX = 5000;
-function rememberAnnouncedPreview(sessionId: string): void {
-  announcedSandboxPreviews.add(sessionId);
-  if (announcedSandboxPreviews.size > ANNOUNCED_PREVIEWS_MAX) {
-    // Drop the oldest insertion (Set preserves insertion order).
-    const oldest = announcedSandboxPreviews.values().next().value;
-    if (oldest !== undefined) announcedSandboxPreviews.delete(oldest);
-  }
-}
 
 const router = Router();
 
@@ -6456,18 +6410,14 @@ router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.s
  * Also called in-process by run-stream.ts for the same events, never by a request back to
  * claw-auth: the mesh doesn't let claw-auth call itself.
  */
-export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId } = body as {
+export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation } = body as {
     sessionId?: string;
     toolLabel?: string;
     toolInvocation?: unknown;
-    sandboxPreviewUrl?: string;
-    sandboxCodePreviewUrl?: string;
-    sandboxTermUrl?: string;
-    sandboxId?: string;
   };
   // The run's own conversation and agent (its session, a refired run's recovery context, else
   // its row), never ones the body names: a run's progress can't attach it to another
-  // conversation. For progress that needs ctx (sandbox-preview announce, label updates).
+  // conversation. For progress that needs ctx (label updates).
   const own = sessionId
     ? (await getSession(sessionId).catch(() => null))
       ?? (await getRecoveryContextForSession(sessionId).catch(() => null))
@@ -6628,98 +6578,6 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
           }
         })
         .catch(() => {});
-    }
-    return;
-  }
-
-  // One-shot sandbox preview announce — claw fires this the first time a kata
-  // session is acquired, so the user gets a clickable noVNC link in the channel
-  // while the agent is still working. claw-side guards against re-emit, but we
-  // also check the in-memory Set here in case run-recovery re-delivers.
-  if (sandboxPreviewUrl && sandboxId) {
-    if (announcedSandboxPreviews.has(sessionId)) return;
-    // Resolve the run context BEFORE marking this run as announced. Claw emits
-    // the preview once per run; if we marked it first and the lookup missed
-    // (sandbox started before the session was registered, Redis blip), a
-    // run-recovery re-delivery would be dropped by the dedup and the preview
-    // lost with no trace (XYNE-66341).
-    const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug).catch((err) => {
-      clog.warn(`[webhook/progress] sandbox preview: session context lookup threw for ${sessionId}: ${errMsg(err)}`);
-      return null;
-    });
-    if (!ctx) {
-      clog.warn(
-        `[webhook/progress] sandbox preview dropped: no session context (sessionId=${sessionId} sandboxId=${sandboxId} conversationId=${conversationId ?? "-"} agentSlug=${agentSlug ?? "-"}); a re-delivery can still announce it`,
-      );
-      return;
-    }
-    // Re-check after the await: a concurrent re-delivery may have won the race.
-    if (announcedSandboxPreviews.has(sessionId)) return;
-    rememberAnnouncedPreview(sessionId);
-    const log = createLogger("webhook/progress", ctx.traceId ?? sessionId.slice(0, 8));
-    const ingest = await ingestSandboxPreviewSignals(
-      { conversationId: ctx.conversationId, userId: ctx.senderId, orgId: ctx.agentOrgId ?? null, runId: sessionId },
-      {
-        sandboxId,
-        sandboxPreviewUrl,
-        ...(sandboxCodePreviewUrl ? { sandboxCodePreviewUrl } : {}),
-      },
-    );
-    if (!ingest.recorded) {
-      // Without the ownership row the sandbox access check returns 403
-      // unknown-sandbox, so posting the link would hand the user a dead URL.
-      log.error("Sandbox preview ownership row not recorded; not posting preview link", {
-        sessionId,
-        sandboxId,
-        conversationId: ctx.conversationId,
-        reason: ingest.reason ?? "unknown",
-      });
-    }
-    if (ctx.responseMode !== "conversation") return;
-    // Per-agent opt-out (agent.config.hideLivePreview). Only the thread message is
-    // suppressed — the ownership row above is still written, because the sandbox
-    // router's access check (and the Workspace pane) depend on it.
-    if (await isLivePreviewMessageHidden(ctx, log)) {
-      log.info(`Sandbox preview message suppressed by agent config (sandboxId=${sandboxId} agentId=${ctx.agentId ?? "-"} agentSlug=${ctx.agentSlug ?? "-"})`);
-      return;
-    }
-    if (!ingest.recorded) {
-      try {
-        await postAgentMessage(
-          { spacesAppUserId: ctx.spacesAppUserId, bot: ctx.bot },
-          {
-            channelId: ctx.channelId,
-            conversationId: ctx.conversationId,
-            markdownText: systemNote("Live preview couldn't be attached to this conversation, so it isn't available for this run."),
-            metadata: { contentFormat: "markdown" },
-          },
-        );
-      } catch (err) {
-        log.warn("Failed to post sandbox preview failure note", { error: errMsg(err) });
-      }
-      return;
-    }
-    try {
-      await postAgentMessage(
-        { spacesAppUserId: ctx.spacesAppUserId, bot: ctx.bot },
-        {
-          channelId: ctx.channelId,
-          conversationId: ctx.conversationId,
-          markdownText: [
-            systemNote("**Live preview**"),
-            "",
-            systemNote("This agent is working in a browser you can watch — and take over — from this channel."),
-            "",
-            systemNote(`Browser: ${sandboxPreviewUrl}`),
-            ...(sandboxCodePreviewUrl ? [systemNote(`Code changes: ${sandboxCodePreviewUrl}/`)] : []),
-            ...(sandboxTermUrl ? [systemNote(`Terminal: ${sandboxTermUrl}`)] : []),
-          ].join("\n"),
-          metadata: { contentFormat: "markdown" },
-        }
-      );
-      log.info(`Sandbox preview announced: ${sandboxPreviewUrl} (sandboxId=${sandboxId} agentId=${ctx.agentId ?? "-"} agentSlug=${ctx.agentSlug ?? "-"})`);
-    } catch (err) {
-      log.warn("Failed to announce sandbox preview", { error: errMsg(err) });
     }
     return;
   }

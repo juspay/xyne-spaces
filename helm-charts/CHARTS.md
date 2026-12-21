@@ -1007,8 +1007,8 @@ uses `xyne-redis.<namespace>.svc`), port 6379, and their own `REDIS_PASSWORD` en
 
 ## xyne-sandbox-router
 
-Forwards HTTP and WebSocket traffic to Kata sandbox pods, by `X-Sandbox-*` headers or the
-`/claw-preview/<sandboxId>/...` path.
+Forwards HTTP and WebSocket traffic to Kata sandbox pods, by `X-Sandbox-*` headers. Only claw
+calls it; nothing routes it outside the cluster.
 
 **Image.** `ghcr.io/juspay/xyne-spaces-sandbox-router`, release-stamped, built from
 `claw-deployments/kata-infra/sandbox-router-ws/Dockerfile` (a fork of the upstream agent-sandbox
@@ -1021,8 +1021,7 @@ Forwards HTTP and WebSocket traffic to Kata sandbox pods, by `X-Sandbox-*` heade
 
 **Secrets.** None.
 
-**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code) and `CLAW_PREVIEW_NAMESPACE`
-(`xyne-apps` in code).
+**Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code).
 
 **Scaling and disruption.** 1 replica, HPA 1-3 on CPU/memory, PDB off, `RollingUpdate`
 `maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (connections are long-lived WebSockets).
@@ -1042,12 +1041,6 @@ capabilities dropped, `runAsNonRoot`.
 
 - `X-Sandbox-Namespace` falls back to `default` when absent; the caller (`xyne-claw` via
   `KATA_NAMESPACE`) must send the namespace the sandboxes live in.
-- The `/claw-preview/<sandboxId>/...` path mode (noVNC, no headers) targets port 6080 in the
-  namespace from `CLAW_PREVIEW_NAMESPACE` (default `xyne-apps`); the root chart sets it to the
-  install namespace. The root chart also adds a `/claw-preview/` route on the main host to this
-  service (timeout `0s` for the noVNC WebSocket) and sets xyne-claw's `SANDBOX_PREVIEW_BASE_URL` to
-  the public URL, whenever both the sandbox addon and xyne-claw are on. The route has no auth:
-  anyone holding a sandbox id can watch and drive that sandbox's browser.
 - The sandbox NetworkPolicy in `deployment/argocd/addons/sandbox` admits pods labelled
   `app: xyne-sandbox-router`. That label is the chart's `fullname`; keep `fullnameOverride` in
   step with the addon's `router.name`.

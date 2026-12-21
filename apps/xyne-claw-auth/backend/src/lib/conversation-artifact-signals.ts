@@ -3,7 +3,6 @@ import {
   detectLinkProvider,
   normalizeExternalUrl,
   recordConversationArtifact,
-  type ArtifactRefService,
   type ConversationArtifactKind,
 } from "./conversation-artifacts.js";
 
@@ -204,60 +203,6 @@ export async function ingestArtifactSignals(input: IngestArtifactSignalsInput): 
     }
   } catch (err) {
     log.warn(`ingestArtifactSignals threw: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-export interface SandboxPreviewIngestResult {
-  /**
-   * True when at least one CLAW ownership row for the sandbox was written.
-   * The sandbox access check (routes/sandbox-access.ts) authorizes on any
-   * CLAW row for the sandboxId, so without one the preview URL returns 403.
-   */
-  recorded: boolean;
-  reason?: "missing-input" | "record-failed" | "threw";
-}
-
-export async function ingestSandboxPreviewSignals(
-  ctx: ArtifactSignalContext,
-  payload: { sandboxId?: string; sandboxPreviewUrl?: string; sandboxCodePreviewUrl?: string },
-): Promise<SandboxPreviewIngestResult> {
-  try {
-    const sandboxId = typeof payload?.sandboxId === "string" ? payload.sandboxId.trim() : "";
-    if (!sandboxId || !ctx.conversationId || !ctx.userId) return { recorded: false, reason: "missing-input" };
-    const base = {
-      conversationId: ctx.conversationId,
-      messageId: ctx.messageId ?? null,
-      runId: ctx.runId ?? null,
-      createdByUserId: ctx.userId,
-      orgId: ctx.orgId ?? null,
-      refService: "CLAW" as ArtifactRefService,
-      refId: sandboxId,
-    };
-    let recorded = false;
-    if (payload.sandboxCodePreviewUrl) {
-      recorded =
-        (await safeRecord("diff", {
-          ...base,
-          kind: "DIFF",
-          url: payload.sandboxCodePreviewUrl,
-          title: "Code changes",
-          latestVersionRef: ctx.runId ?? null,
-        })) || recorded;
-    }
-    if (payload.sandboxPreviewUrl) {
-      recorded =
-        (await safeRecord("preview", {
-          ...base,
-          kind: "PREVIEW",
-          url: payload.sandboxPreviewUrl,
-          title: "Live preview",
-        })) || recorded;
-    }
-    if (!payload.sandboxCodePreviewUrl && !payload.sandboxPreviewUrl) return { recorded: false, reason: "missing-input" };
-    return recorded ? { recorded: true } : { recorded: false, reason: "record-failed" };
-  } catch (err) {
-    log.warn(`ingestSandboxPreviewSignals threw: ${err instanceof Error ? err.message : String(err)}`);
-    return { recorded: false, reason: "threw" };
   }
 }
 
