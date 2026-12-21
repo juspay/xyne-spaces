@@ -1,0 +1,373 @@
+// DLP tokens: the inline stand-in for one PII value (DLP spec section 4).
+//
+// Two stored forms carry the same token string:
+//   HTML columns:  <span data-dlp-token="dlp1.…" data-dlp-type="PAN">[PAN]</span>
+//   text columns:  ⟦dlp1.…⟧
+// A removed card number has its own marker, which holds the last four digits and no token:
+//   <span data-dlp-redacted="CARD" data-dlp-last4="1234">[CARD ending 1234]</span>  /  ⟦dlp1-redacted.CARD.1234⟧
+//
+// This file parses and builds both forms, and rewrites them for outbound text. It lives in
+// @xyne/transform because the transformer and textHash() need it and this package imports only
+// @xyne/spec; @xyne/shared re-exports it as `dlp/token`.
+//
+// Never log a token string: its `rand` part is key material. The id to log is the `mac` part.
+
+export const DLP_TOKEN_VERSION = 'dlp1';
+export const DLP_PII_TYPES = ['PAN', 'AADHAAR', 'PHONE', 'EMAIL', 'UPI'] as const;
+export type DlpPiiType = (typeof DLP_PII_TYPES)[number];
+export const DLP_SCOPE_TYPES = ['CHANNEL', 'WORKSPACE'] as const;
+export type DlpScopeType = (typeof DLP_SCOPE_TYPES)[number];
+export const DLP_REDACTED_TYPE = 'CARD';
+
+export const DLP_TEXT_OPEN = '⟦'; // ⟦
+export const DLP_TEXT_CLOSE = '⟧'; // ⟧
+
+const TOKEN_BODY = 'dlp1\\.([A-Z_]{2,16})\\.(CHANNEL|WORKSPACE)\\.([A-Za-z0-9_-]{1,64})\\.([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{43})';
+
+/** A whole token string. */
+export const DLP_TOKEN_REGEX = new RegExp(`^${TOKEN_BODY}$`);
+/** The text form of a removed card number; group 1 is the last four digits. */
+export const DLP_REDACTED_TEXT_REGEX = /⟦dlp1-redacted\.CARD\.([0-9]{4})⟧/;
+
+const TEXT_TOKEN_GLOBAL = new RegExp(`${DLP_TEXT_OPEN}(${TOKEN_BODY})${DLP_TEXT_CLOSE}`, 'g');
+const TEXT_REDACTED_GLOBAL = new RegExp(DLP_REDACTED_TEXT_REGEX.source, 'g');
+// An opening <span> that carries data-dlp-token or data-dlp-redacted. Bounded so a long tag cannot stall it.
+const SPAN_OPEN_GLOBAL = /<span\b([^<>]{0,2048}?\bdata-dlp-(?:token|redacted)\s*=[^<>]{0,2048})>/gi;
+const SPAN_TAG_GLOBAL = /<(\/?)span\b[^<>]*>/gi;
+
+export interface ParsedDlpToken {
+  token: string;
+  type: string;
+  scopeType: DlpScopeType;
+  scopeId: string;
+  rand: string;
+  /** Also the token id used in logs, audit rows and metrics. */
+  mac: string;
+}
+
+export function parseDlpToken(token: string): ParsedDlpToken | null {
+  if (typeof token !== 'string' || token.length > 256) {
+    return null;
+  }
+  const m = DLP_TOKEN_REGEX.exec(token);
+  if (!m) {
+    return null;
+  }
+  return { token, type: m[1], scopeType: m[2] as DlpScopeType, scopeId: m[3], rand: m[4], mac: m[5] };
+}
+
+export function buildDlpToken(parts: { type: string; scopeType: DlpScopeType; scopeId: string; rand: string; mac: string }): string {
+  const token = `${DLP_TOKEN_VERSION}.${parts.type}.${parts.scopeType}.${parts.scopeId}.${parts.rand}.${parts.mac}`;
+  if (!DLP_TOKEN_REGEX.test(token)) {
+    throw new Error('buildDlpToken: parts do not form a valid token');
+  }
+  return token;
+}
+
+/** The token id (`mac` part) of a token string, or '' when it does not parse. */
+export const dlpTokenId = (token: string): string => parseDlpToken(token)?.mac ?? '';
+
+export const dlpPlaceholder = (type: string): string => `[${type}]`;
+export const dlpCardPlaceholder = (last4: string | null | undefined): string =>
+  last4 && /^[0-9]{4}$/.test(last4) ? `[CARD ending ${last4}]` : '[CARD]';
+
+const requireToken = (token: string): ParsedDlpToken => {
+  const parsed = parseDlpToken(token);
+  if (!parsed) {
+    throw new Error('not a DLP token');
+  }
+  return parsed;
+};
+const requireLast4 = (last4: string): string => {
+  if (!/^[0-9]{4}$/.test(last4)) {
+    throw new Error('last4 must be four digits');
+  }
+  return last4;
+};
+
+export function buildDlpTokenSpan(token: string): string {
+  const { type } = requireToken(token);
+  return `<span data-dlp-token="${token}" data-dlp-type="${type}">${dlpPlaceholder(type)}</span>`;
+}
+export function buildDlpTextToken(token: string): string {
+  requireToken(token);
+  return `${DLP_TEXT_OPEN}${token}${DLP_TEXT_CLOSE}`;
+}
+export function buildDlpRedactedSpan(last4: string): string {
+  requireLast4(last4);
+  return `<span data-dlp-redacted="${DLP_REDACTED_TYPE}" data-dlp-last4="${last4}">${dlpCardPlaceholder(last4)}</span>`;
+}
+export function buildDlpRedactedText(last4: string): string {
+  return `${DLP_TEXT_OPEN}dlp1-redacted.${DLP_REDACTED_TYPE}.${requireLast4(last4)}${DLP_TEXT_CLOSE}`;
+}
+
+export interface DlpTokenOccurrence {
+  form: 'html' | 'text';
+  /** Range of the whole span element or the whole ⟦…⟧ run in the text. */
+  start: number;
+  end: number;
+  token: string;
+  parsed: ParsedDlpToken;
+}
+interface RedactedOccurrence {
+  form: 'html' | 'text';
+  start: number;
+  end: number;
+  last4: string | null;
+}
+type Occurrence = ({ kind: 'token' } & DlpTokenOccurrence) | ({ kind: 'redacted' } & RedactedOccurrence);
+
+const attr = (tagInner: string, name: string): string | null => {
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, 'i').exec(tagInner);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
+};
+
+/**
+ * For every opening <span …> tag: the index just past the </span> that closes it, keyed by the
+ * index where the opening tag ends. A span that is never closed has no entry. One pass over the
+ * text with a stack, so the cost is the same however many spans are left unclosed.
+ */
+const spanCloses = (text: string): Map<number, number> => {
+  const closes = new Map<number, number>();
+  const open: number[] = [];
+  const re = new RegExp(SPAN_TAG_GLOBAL.source, 'gi');
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const tagEnd = m.index + m[0].length;
+    if (m[1] !== '/') {
+      open.push(tagEnd);
+    } else if (open.length > 0) {
+      closes.set(open.pop() as number, tagEnd);
+    }
+  }
+  return closes;
+};
+
+/** Every token and card marker in `text`, in order, never overlapping. Linear in the text's length. */
+function scan(text: string): Occurrence[] {
+  if (typeof text !== 'string' || !text.includes('dlp')) {
+    return [];
+  }
+  // Span-form occurrences, in order and never overlapping (a span inside a token span is skipped).
+  const spans: Occurrence[] = [];
+  let closes: Map<number, number> | null = null;
+  const open = new RegExp(SPAN_OPEN_GLOBAL.source, 'gi');
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    const openEnd = m.index + m[0].length;
+    closes ??= spanCloses(text);
+    // An unclosed span: take only the opening tag, so the rest of the text is left alone.
+    const end = closes.get(openEnd) ?? openEnd;
+    const inner = m[1];
+    const tokenAttr = attr(inner, 'data-dlp-token');
+    const parsed = tokenAttr === null ? null : parseDlpToken(tokenAttr);
+    if (parsed) {
+      spans.push({ kind: 'token', form: 'html', start: m.index, end, token: parsed.token, parsed });
+    } else if (attr(inner, 'data-dlp-redacted') === DLP_REDACTED_TYPE) {
+      const last4 = attr(inner, 'data-dlp-last4');
+      spans.push({ kind: 'redacted', form: 'html', start: m.index, end, last4: last4 && /^[0-9]{4}$/.test(last4) ? last4 : null });
+    } else {
+      continue; // malformed token attribute: not a token, left as it is
+    }
+    open.lastIndex = end;
+  }
+
+  // Text-form occurrences, each list in order. One inside a span-form occurrence is part of it.
+  const texts: Occurrence[] = [];
+  const textTokens = new RegExp(TEXT_TOKEN_GLOBAL.source, 'g');
+  for (let m = textTokens.exec(text); m; m = textTokens.exec(text)) {
+    const parsed = parseDlpToken(m[1]);
+    if (parsed) {
+      texts.push({ kind: 'token', form: 'text', start: m.index, end: m.index + m[0].length, token: parsed.token, parsed });
+    }
+  }
+  const redacted: Occurrence[] = [];
+  const textRedacted = new RegExp(TEXT_REDACTED_GLOBAL.source, 'g');
+  for (let m = textRedacted.exec(text); m; m = textRedacted.exec(text)) {
+    redacted.push({ kind: 'redacted', form: 'text', start: m.index, end: m.index + m[0].length, last4: m[1] });
+  }
+
+  // Merge the three ordered lists by start, dropping a text-form occurrence that starts inside a
+  // span-form one. `covered` is the end of the last span-form occurrence taken so far.
+  const found: Occurrence[] = [];
+  let s = 0;
+  let t = 0;
+  let r = 0;
+  let covered = 0;
+  for (;;) {
+    const nextSpan = spans[s];
+    const nextText = texts[t];
+    const nextRedacted = redacted[r];
+    const start = Math.min(nextSpan?.start ?? Infinity, nextText?.start ?? Infinity, nextRedacted?.start ?? Infinity);
+    if (start === Infinity) {
+      break;
+    }
+    if (nextSpan && nextSpan.start === start) {
+      found.push(nextSpan);
+      covered = nextSpan.end;
+      s += 1;
+    } else if (nextText && nextText.start === start) {
+      if (start >= covered) found.push(nextText);
+      t += 1;
+    } else if (nextRedacted) {
+      if (start >= covered) found.push(nextRedacted);
+      r += 1;
+    }
+  }
+  return found;
+}
+
+/** Every token in `text`, in both forms, in order. Card markers are not tokens and are not returned. */
+export function findDlpTokens(text: string): DlpTokenOccurrence[] {
+  return scan(text).flatMap(o => (o.kind === 'token' ? [{ form: o.form, start: o.start, end: o.end, token: o.token, parsed: o.parsed }] : []));
+}
+
+/** True when `text` holds at least one token (either form). A card marker alone does not count. */
+export function containsDlpToken(text: string | null | undefined): boolean {
+  return typeof text === 'string' && text.includes('dlp1.') && scan(text).some(o => o.kind === 'token');
+}
+
+/** True when `text` holds a token or a card marker: the cheap check before any outbound rewrite. */
+export function containsDlpMarker(text: string | null | undefined): boolean {
+  return typeof text === 'string' && scan(text).length > 0;
+}
+
+const escapeHtml = (value: string): string =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+export interface DlpRewriteResult {
+  text: string;
+  /** Tokens replaced by their real value. */
+  restored: number;
+  /** Tokens and card markers replaced by a placeholder. */
+  placeholders: number;
+}
+
+/** Restore mode with counts. A token with a value becomes the value; anything else its placeholder. */
+export function rewriteDlpTokens(text: string, values?: ReadonlyMap<string, string>): DlpRewriteResult {
+  const found = scan(text);
+  if (found.length === 0) {
+    return { text, restored: 0, placeholders: 0 };
+  }
+  let out = '';
+  let at = 0;
+  let restored = 0;
+  let placeholders = 0;
+  for (const o of found) {
+    out += text.slice(at, o.start);
+    at = o.end;
+    if (o.kind === 'redacted') {
+      out += dlpCardPlaceholder(o.last4);
+      placeholders += 1;
+      continue;
+    }
+    const value = values?.get(o.token);
+    if (value === undefined) {
+      out += dlpPlaceholder(o.parsed.type);
+      placeholders += 1;
+    } else {
+      out += o.form === 'html' ? escapeHtml(value) : value;
+      restored += 1;
+    }
+  }
+  return { text: out + text.slice(at), restored, placeholders };
+}
+
+/** Placeholder mode: every token becomes `[TYPE]` and every card marker `[CARD ending 1234]`. */
+export function stripDlpTokens(text: string): string {
+  return rewriteDlpTokens(text).text;
+}
+
+/**
+ * Restore mode: a token with a value becomes the value (HTML-escaped when it replaces a span);
+ * any other token becomes its placeholder.
+ */
+export function replaceDlpTokens(text: string, values: ReadonlyMap<string, string>): string {
+  return rewriteDlpTokens(text, values).text;
+}
+
+// ── outbound (DLP spec sections 11.3 and 11.5) ──────────────────────────────────────────────
+
+export type DlpEgressMode = 'placeholder' | 'restore';
+/** Asks the DLP service for the values of `tokens`; a token it does not return keeps its placeholder. */
+export type DlpDetokenize = (tokens: string[]) => Promise<ReadonlyMap<string, string>>;
+export interface DlpEgressResult {
+  results: DlpRewriteResult[];
+  /** Restore was asked for but the values could not be fetched: every token went out as a placeholder. */
+  degraded: boolean;
+}
+/** Tokens per detokenize call. */
+export const DLP_DETOKENIZE_CHUNK = 200;
+
+/**
+ * Texts as they leave the system. `placeholder`: every token becomes `[TYPE]`. `restore`: the
+ * unique tokens of all texts are looked up through `detokenize` (in chunks), and a token with a
+ * value becomes the value. When the lookup fails nothing is thrown: the texts go out with
+ * placeholders and `degraded` is true, so a send is never blocked. The lookup is the caller's;
+ * this function does no I/O of its own.
+ */
+export async function rewriteDlpForEgress(texts: readonly string[], mode: DlpEgressMode, detokenize?: DlpDetokenize): Promise<DlpEgressResult> {
+  const tokens = mode === 'restore' ? [...new Set(texts.flatMap(text => findDlpTokens(text).map(found => found.token)))] : [];
+  const values = new Map<string, string>();
+  let degraded = false;
+  if (tokens.length > 0) {
+    if (!detokenize) {
+      degraded = true;
+    } else {
+      try {
+        for (let at = 0; at < tokens.length; at += DLP_DETOKENIZE_CHUNK) {
+          for (const [token, value] of await detokenize(tokens.slice(at, at + DLP_DETOKENIZE_CHUNK))) {
+            values.set(token, value);
+          }
+        }
+      } catch {
+        values.clear();
+        degraded = true;
+      }
+    }
+  }
+  return { results: texts.map(text => rewriteDlpTokens(text, values)), degraded };
+}
+
+/** Every string inside a JSON-like value (objects and arrays, any depth), in a fixed order. */
+export function collectStringLeaves(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach(item => collectStringLeaves(item, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach(item => collectStringLeaves(item, out));
+  return out;
+}
+
+/** `value` with its string leaves replaced by `next`, taken in the order collectStringLeaves gives. */
+export function replaceStringLeaves<T>(value: T, next: readonly string[]): T {
+  let at = 0;
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') return next[at++];
+    if (Array.isArray(node)) return node.map(walk);
+    if (node && typeof node === 'object') return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, walk(item)]));
+    return node;
+  };
+  return walk(value) as T;
+}
+
+/** rewriteDlpForEgress over every string inside a JSON-like value; the totals are summed. */
+export async function rewriteDlpInValue<T>(
+  value: T,
+  mode: DlpEgressMode,
+  detokenize?: DlpDetokenize,
+): Promise<{ value: T; restored: number; placeholders: number; degraded: boolean }> {
+  const leaves = collectStringLeaves(value);
+  if (!leaves.some(leaf => leaf.includes('dlp1'))) {
+    return { value, restored: 0, placeholders: 0, degraded: false };
+  }
+  const { results, degraded } = await rewriteDlpForEgress(leaves, mode, detokenize);
+  return {
+    value: replaceStringLeaves(value, results.map(result => result.text)),
+    restored: results.reduce((sum, result) => sum + result.restored, 0),
+    placeholders: results.reduce((sum, result) => sum + result.placeholders, 0),
+    degraded,
+  };
+}
+
+/** Placeholder mode over every string inside a JSON-like value; the value itself when it holds no token. */
+export function stripDlpInValue<T>(value: T): T {
+  const leaves = collectStringLeaves(value);
+  return leaves.some(leaf => leaf.includes('dlp1')) ? replaceStringLeaves(value, leaves.map(stripDlpTokens)) : value;
+}

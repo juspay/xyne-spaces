@@ -1,0 +1,159 @@
+import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
+import { z } from 'zod';
+
+// ── DLP (/dlp): reveal a hidden PII value, manage who may reveal, read the reveal log. ──
+//
+// Stored text holds tokens in place of PII values. A value is shown only through `revealTokens`,
+// to a user with a default reveal role or a grant; every attempt is logged, allowed or denied.
+// Grants, the log and the scan status are for DLP admins (resource `DLP`, ADMIN).
+
+export const DLP_ENTITY_TYPE = z.enum(['message', 'ticket', 'ticket_title', 'email', 'email_subject', 'form_value', 'ticket_activity']);
+const piiType = z.enum(['PAN', 'AADHAAR', 'PHONE', 'EMAIL', 'UPI', 'ALL']);
+const scopeType = z.enum(['WORKSPACE', 'PROJECT', 'BOARD', 'CHANNEL', 'CONVERSATION']);
+const dateish = z.union([z.date(), z.string()]);
+const id = z.object({ id: z.string().min(1) });
+
+const grant = z.object({
+  id: z.string(),
+  subjectType: z.enum(['USER', 'GROUP']),
+  userId: z.string().nullable(),
+  userGroupId: z.string().nullable(),
+  scopeType,
+  scopeId: z.string(),
+  piiType: z.string(),
+  /** ADMIN = the grants page, MENTION = a share from a thread. */
+  source: z.string(),
+  createdBy: z.string(),
+  createdAt: dateish,
+  revokedAt: dateish.nullable(),
+  /** A user id, or `system` for an automatic revocation. */
+  revokedBy: z.string().nullable(),
+  revokeReason: z.string().nullable(),
+});
+
+const shareGrant = z.object({ id: z.string(), userId: z.string(), createdBy: z.string(), createdAt: dateish });
+
+/** `/dlp`. Key order is the mount order. */
+export const dlp = route('/dlp', {
+  /**
+   * The values of up to 20 tokens of one entity. Each token is answered on its own: its value, or
+   * `not_authorized` with no detail (the reveal log holds the real reason). 429 from the limiter;
+   * 503 `{ code: 'DLP_UNAVAILABLE' }` when the DLP service or the encryption service fails.
+   */
+  revealTokens: {
+    method: 'POST',
+    path: '/reveal',
+    body: z.object({
+      entityType: DLP_ENTITY_TYPE,
+      entityId: z.string().min(1),
+      /** Full token strings, as they appear in the stored text. */
+      tokens: z.array(z.string().min(1).max(256)).min(1).max(20),
+    }),
+    response: z.object({
+      results: z.array(
+        z.union([
+          z.object({ token: z.string(), piiType: z.string(), value: unreadableString() }),
+          z.object({ token: z.string(), error: z.literal('not_authorized') }),
+        ]),
+      ),
+    }),
+  },
+
+  listGrants: {
+    method: 'GET',
+    path: '/grants',
+    query: z.object({
+      scopeType: scopeType.optional(),
+      scopeId: z.string().optional(),
+      userId: z.string().optional(),
+      includeRevoked: z.enum(['true', 'false']).optional(),
+    }),
+    response: z.object({ grants: z.array(grant) }),
+  },
+  /** 409 `{ code: 'GRANT_EXISTS' }` when an identical active grant exists. */
+  createGrant: {
+    method: 'POST',
+    path: '/grants',
+    body: z.object({
+      subjectType: z.enum(['USER', 'GROUP']),
+      userId: z.string().min(1).optional(),
+      userGroupId: z.string().min(1).optional(),
+      scopeType,
+      scopeId: z.string().min(1),
+      piiType,
+    }),
+    response: z.object({ grant }),
+  },
+  /** Sets revokedAt, revokedBy and revokeReason = MANUAL; the row is never deleted. */
+  revokeGrant: { method: 'DELETE', path: '/grants/:id', params: id, response: z.object({ revoked: z.literal(true) }) },
+
+  /** The people a thread's hidden values can be shared with (those mentioned in it), and who already has a share. */
+  listConversationShare: {
+    method: 'GET',
+    path: '/conversation-grants',
+    query: z.object({ conversationId: z.string().min(1) }),
+    response: z.object({
+      canShare: z.boolean(),
+      people: z.array(
+        z.object({ userId: z.string(), grantId: z.string().optional(), sharedBy: z.string().optional(), sharedAt: dateish.optional() }),
+      ),
+    }),
+  },
+  /**
+   * Shares a thread's hidden values with people mentioned in it: one conversation-scoped grant per
+   * person. An existing active share is returned, not duplicated. 403 `{ code: 'CANNOT_SHARE' }`;
+   * 400 `{ code: 'NOT_ELIGIBLE', userIds }`.
+   */
+  shareConversation: {
+    method: 'POST',
+    path: '/conversation-grants',
+    body: z.object({ conversationId: z.string().min(1), userIds: z.array(z.string().min(1)).min(1).max(20) }),
+    response: z.object({ grants: z.array(shareGrant) }),
+  },
+  /** The sharer, or a DLP admin. */
+  unshareConversation: { method: 'DELETE', path: '/conversation-grants/:id', params: id, response: z.object({ revoked: z.literal(true) }) },
+
+  listAudit: {
+    method: 'GET',
+    path: '/audit',
+    query: z.object({
+      from: z.string().optional(),
+      to: z.string().optional(),
+      actorUserId: z.string().optional(),
+      entityId: z.string().optional(),
+      decision: z.enum(['ALLOWED', 'DENIED']).optional(),
+      cursor: z.string().optional(),
+      limit: z.string().optional(),
+    }),
+    response: z.object({
+      rows: z.array(
+        z.object({
+          id: z.string(),
+          actorUserId: z.string(),
+          entityType: z.string(),
+          entityId: z.string(),
+          /** The token's id part only, never the token. */
+          tokenId: z.string(),
+          piiType: z.string().nullable(),
+          decision: z.string(),
+          basis: z.string().nullable(),
+          grantId: z.string().nullable(),
+          denyReason: z.string().nullable(),
+          createdAt: dateish,
+        }),
+      ),
+      nextCursor: z.string().optional(),
+    }),
+  },
+
+  status: {
+    method: 'GET',
+    path: '/status',
+    response: z.object({
+      mode: z.enum(['off', 'audit', 'enforce']),
+      counts: z.record(z.string(), z.number()),
+      oldestPendingSeconds: z.number(),
+    }),
+  },
+});

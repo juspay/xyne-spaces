@@ -74,6 +74,9 @@ export * from './types/research';
 export * from './tickets';
 export * from './nudges';
 export * from './crypto/index.js';
+// DLP token helpers (parse, build, find, placeholders). The code lives in @xyne/transform because
+// the transformer and textHash() need it; re-exported here for the backend and clients.
+export * from '@xyne/transform/utils/dlpTokens';
 export * from './templates/callInvitation';
 export * from './templates/callSummary';
 export * from './templates/summaryTemplateSections';

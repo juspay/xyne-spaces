@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  buildDlpRedactedSpan,
+  buildDlpRedactedText,
+  buildDlpTextToken,
+  buildDlpToken,
+  buildDlpTokenSpan,
+  containsDlpMarker,
+  containsDlpToken,
+  dlpTokenId,
+  findDlpTokens,
+  parseDlpToken,
+  replaceDlpTokens,
+  rewriteDlpTokens,
+  stripDlpTokens,
+} from '../dist/utils/dlpTokens.js';
+
+const RAND = 'Zr8Wq2LmT5vNx0AeQ4tL9w';
+const MAC = 'k8Jd3fA9Lq2XwP0s7Hn4Bv6Cm1Zy5Rt8Ue2Io3Qa4Ws';
+const MAC2 = 'm2PqA9Lq2XwP0s7Hn4Bv6Cm1Zy5Rt8Ue2Io3Qa4Wsk8';
+const PAN = `dlp1.PAN.CHANNEL.ch_9.${RAND}.${MAC}`;
+const PHONE = `dlp1.PHONE.WORKSPACE.ws-1.${RAND}.${MAC2}`;
+
+describe('parse and build', () => {
+  it('round-trips a token and reads its origin scope', () => {
+    const parsed = parseDlpToken(PAN);
+    assert.deepEqual(parsed, { token: PAN, type: 'PAN', scopeType: 'CHANNEL', scopeId: 'ch_9', rand: RAND, mac: MAC });
+    assert.equal(buildDlpToken(parsed), PAN);
+    assert.equal(parseDlpToken(PHONE).scopeType, 'WORKSPACE');
+    assert.equal(parseDlpToken(PHONE).scopeId, 'ws-1');
+    assert.equal(dlpTokenId(PAN), MAC);
+  });
+
+  it('rejects malformed tokens', () => {
+    const bad = [
+      '',
+      'dlp1.PAN.CHANNEL.ch_9',
+      PAN.replace('dlp1', 'dlp2'),
+      PAN.replace('PAN', 'pan'),
+      PAN.replace('CHANNEL', 'BOARD'),
+      PAN.replace('ch_9', 'ch.9'),
+      PAN.replace('ch_9', ''),
+      PAN.slice(0, -1),
+      `${PAN}x`,
+      ` ${PAN}`,
+      PAN.replace(RAND, `${RAND}a`),
+    ];
+    for (const token of bad) assert.equal(parseDlpToken(token), null, token);
+    assert.equal(parseDlpToken(undefined), null);
+    assert.equal(dlpTokenId('nope'), '');
+    assert.throws(() => buildDlpToken({ type: 'pan', scopeType: 'CHANNEL', scopeId: 'c', rand: RAND, mac: MAC }));
+    assert.throws(() => buildDlpTokenSpan('nope'));
+    assert.throws(() => buildDlpRedactedSpan('12a4'));
+  });
+
+  it('builds both stored forms', () => {
+    assert.equal(buildDlpTokenSpan(PAN), `<span data-dlp-token="${PAN}" data-dlp-type="PAN">[PAN]</span>`);
+    assert.equal(buildDlpTextToken(PHONE), `⟦${PHONE}⟧`);
+    assert.equal(buildDlpRedactedSpan('1234'), '<span data-dlp-redacted="CARD" data-dlp-last4="1234">[CARD ending 1234]</span>');
+    assert.equal(buildDlpRedactedText('1234'), '⟦dlp1-redacted.CARD.1234⟧');
+  });
+});
+
+describe('find', () => {
+  it('finds both forms in order', () => {
+    const text = `<p>a ${buildDlpTokenSpan(PAN)} b ${buildDlpTextToken(PHONE)}</p>`;
+    const found = findDlpTokens(text);
+    assert.deepEqual(found.map(f => [f.form, f.token]), [['html', PAN], ['text', PHONE]]);
+    assert.equal(text.slice(found[0].start, found[0].end), buildDlpTokenSpan(PAN));
+    assert.equal(text.slice(found[1].start, found[1].end), buildDlpTextToken(PHONE));
+  });
+
+  it('takes the whole element when the span has nested markup, other attributes or single quotes', () => {
+    const nested = `<span class="x" data-dlp-type='PAN' data-dlp-token='${PAN}'><span><strong>[PAN]</strong></span></span>`;
+    const text = `x${nested}y`;
+    const found = findDlpTokens(text);
+    assert.equal(found.length, 1);
+    assert.equal(text.slice(found[0].start, found[0].end), nested);
+    assert.equal(stripDlpTokens(text), 'x[PAN]y');
+  });
+
+  it('does not count a text token that sits inside a token span twice', () => {
+    const text = `<span data-dlp-token="${PAN}" data-dlp-type="PAN">${buildDlpTextToken(PHONE)}</span>`;
+    assert.deepEqual(findDlpTokens(text).map(f => f.token), [PAN]);
+  });
+
+  it('ignores malformed tokens and card markers', () => {
+    assert.deepEqual(findDlpTokens('<span data-dlp-token="dlp1.PAN.nope" data-dlp-type="PAN">[PAN]</span>'), []);
+    assert.deepEqual(findDlpTokens(`⟦${PAN.slice(0, -2)}⟧`), []);
+    assert.deepEqual(findDlpTokens(`${PAN}`), []); // a bare string is not a stored form
+    assert.deepEqual(findDlpTokens(buildDlpRedactedSpan('1234') + buildDlpRedactedText('1234')), []);
+    assert.deepEqual(findDlpTokens('plain text'), []);
+  });
+
+  it('containsDlpToken is true for tokens only; containsDlpMarker also for card markers', () => {
+    assert.equal(containsDlpToken(buildDlpTextToken(PAN)), true);
+    assert.equal(containsDlpToken(buildDlpTokenSpan(PAN)), true);
+    assert.equal(containsDlpToken(buildDlpRedactedText('1234')), false);
+    assert.equal(containsDlpMarker(buildDlpRedactedText('1234')), true);
+    assert.equal(containsDlpMarker(buildDlpRedactedSpan('1234')), true);
+    assert.equal(containsDlpToken('dlp1.something'), false);
+    assert.equal(containsDlpToken(null), false);
+    assert.equal(containsDlpMarker(undefined), false);
+  });
+});
+
+describe('outbound rewrite', () => {
+  const text = `<p>${buildDlpTokenSpan(PAN)} and ${buildDlpTextToken(PHONE)}, ${buildDlpRedactedSpan('4242')} ${buildDlpRedactedText('1111')}</p>`;
+
+  it('strip writes placeholders and leaves no token string', () => {
+    const out = stripDlpTokens(text);
+    assert.equal(out, '<p>[PAN] and [PHONE], [CARD ending 4242] [CARD ending 1111]</p>');
+    assert.equal(out.includes('dlp1'), false);
+    assert.equal(stripDlpTokens('no tokens here'), 'no tokens here');
+  });
+
+  it('replace restores values that are given and placeholders for the rest', () => {
+    const out = replaceDlpTokens(text, new Map([[PAN, 'ABCDE1234F']]));
+    assert.equal(out, '<p>ABCDE1234F and [PHONE], [CARD ending 4242] [CARD ending 1111]</p>');
+    assert.deepEqual(rewriteDlpTokens(text, new Map([[PAN, 'ABCDE1234F']])), { text: out, restored: 1, placeholders: 3 });
+  });
+
+  it('escapes a restored value when it replaces a span, not when it replaces a text token', () => {
+    const evil = '<img src=x onerror="a()">&\'';
+    assert.equal(
+      replaceDlpTokens(buildDlpTokenSpan(PAN), new Map([[PAN, evil]])),
+      '&lt;img src=x onerror=&quot;a()&quot;&gt;&amp;&#39;',
+    );
+    assert.equal(replaceDlpTokens(buildDlpTextToken(PAN), new Map([[PAN, evil]])), evil);
+  });
+
+  it('a card marker without valid digits becomes [CARD]', () => {
+    assert.equal(stripDlpTokens('<span data-dlp-redacted="CARD">x</span>'), '[CARD]');
+  });
+
+  it('an unclosed token span loses only its opening tag', () => {
+    assert.equal(stripDlpTokens(`a<span data-dlp-token="${PAN}" data-dlp-type="PAN">tail`), 'a[PAN]tail');
+  });
+});
+
+it('scanning stays linear on hostile input: many unclosed token spans, and many tokens of both forms', () => {
+  const tok = (i) => `dlp1.PHONE.CHANNEL.ch_9.${String(i).padStart(22, 'A')}.${'B'.repeat(43)}`;
+  const unclosed = Array.from({ length: 20000 }, (_, i) => `<span data-dlp-token="${tok(i)}" data-dlp-type="PHONE">x`).join(' ');
+  const mixed = Array.from({ length: 20000 }, (_, i) => `<span data-dlp-token="${tok(i)}" data-dlp-type="PHONE">[PHONE]</span> ⟦${tok(i)}⟧`).join(' ');
+  const started = Date.now();
+  assert.equal(findDlpTokens(unclosed).length, 20000);
+  assert.equal(findDlpTokens(mixed).length, 40000);
+  assert.ok(!stripDlpTokens(mixed).includes('dlp1.'));
+  // Quadratic code took about 18 s for 16,000 unclosed spans; linear code takes a few dozen ms.
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+});
