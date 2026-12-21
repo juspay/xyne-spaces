@@ -1,6 +1,7 @@
 import { repositories } from '@/database/repositories';
 import type { ComposedTranscript } from '@/services/encryption/unreadableBuilder';
 import { NO_TRANSCRIPT, consolidateTranscriptEntries, formatTranscriptText } from '@xyne/transform';
+import { addCallToBrains } from '@/services/brain/brainCalls';
 import { getCanvasUrl } from '@/services/canvasService';
 import { logger } from '@/utils/logger';
 import { Prisma } from '@prisma/client';
@@ -1657,6 +1658,8 @@ export class TranscriptService {
     }
     if (detailedOk && detailedSummary.rawSummary) {
       await emitCallSummaryReadyToApp(callId, detailedSummary.rawSummary);
+      // The call goes to the brain inbox of everyone in it (brain-ingest-flow.md, step A2).
+      await addCallToBrains(callId);
     }
     return { summaryOk: aiSummary !== null };
   }
@@ -2567,6 +2570,7 @@ export class TranscriptService {
               // App-scheduled calls get the finished summary pushed to their
               // app's webhook. No-ops for calls no app owns, and never throws.
               await emitCallSummaryReadyToApp(callId, detailedSummaryResult.rawSummary);
+              await addCallToBrains(callId);
             }
             // A failure here was already logged by whichever exit gave up, so
             // there is no second line and the alert counts one per recording.

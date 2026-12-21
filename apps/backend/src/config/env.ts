@@ -585,6 +585,9 @@ const envSchema = Joi.object({
   VESPA_QUERY_URL: Joi.string().uri().default('http://127.0.0.1:8081'),
   // The second brain's Claw routes (/vespaSearch/claw/brain/*): off answers 404.
   ENABLE_BRAIN_SEARCH: Joi.boolean().default(false),
+  // Brain ingestion (brain-ingest-flow.md): Brain collections, their indexing into the brain schemas, the inbox
+  // and the Build card. Off: no Brain is created and brain files aren't indexed. Independent of ENABLE_FILE_INDEXING.
+  ENABLE_BRAIN_INGEST: Joi.boolean().default(false),
   // Bearer tokens of the encryption gateways behind VESPA_QUERY_URL / VESPA_FEED_URL (the gateway's auth_token secret).
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
@@ -1801,6 +1804,7 @@ export const config = {
     feedUrl: envVars.VESPA_FEED_URL as string,
     queryUrl: envVars.VESPA_QUERY_URL as string,
     brainSearchEnabled: envVars.ENABLE_BRAIN_SEARCH as boolean,
+    brainIngestEnabled: envVars.ENABLE_BRAIN_INGEST as boolean,
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,

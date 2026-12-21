@@ -109,7 +109,9 @@ type TaskMeta = z.infer<typeof TaskMeta>;
  *   (plane/loops.rs). claw-auth only decides which turn comes next, and may lower the loop's turn
  *   limit to the goal's own (`maxTurns`), never raise it.
  */
-export const GoalTurnKind = z.enum(["goal-next", "goal-audit", "goal-audit-fix"]);
+// "brain-next-batch": the next batch of a brain build (lib/brain-card.ts); the data plane allows it
+// only after a Build all click, and the goal turns never after one (turns.rs allowed_after).
+export const GoalTurnKind = z.enum(["goal-next", "goal-audit", "goal-audit-fix", "brain-next-batch"]);
 export type GoalTurnKind = z.infer<typeof GoalTurnKind>;
 const GoalTurn = z.object({ turn: GoalTurnKind, maxTurns: z.number().int().positive().optional() });
 export type GoalTurn = z.infer<typeof GoalTurn>;

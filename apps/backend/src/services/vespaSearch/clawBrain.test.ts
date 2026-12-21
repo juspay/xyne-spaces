@@ -75,6 +75,16 @@ describe('brain queries', () => {
     expect(() => buildFolders({ ...P, userId: '' })).toThrow(ClawVespaError);
   });
 
+  it('exact search matches the keywords as one bound phrase, with no search by meaning', () => {
+    const pages = buildPageSearch({ keywords: 'pre-prod sync outage XYNE-1234', exact: true }, P, 'folder-1');
+    expect(pages.yql).toContain('({grammar:"phrase"}userInput(@keywords_0)) or identifiers contains @identifiers_0');
+    expect(pages.yql).toContain('folderIds contains @folderIds_0');
+    expect(pages.yql).not.toContain('nearestNeighbor');
+    expect(pages.payload).toMatchObject({ keywords_0: 'pre-prod sync outage XYNE-1234', identifiers_0: 'xyne-1234' });
+    const sources = buildSourceSearch({ keywords: 'ERR_TIMEOUT', exact: true }, P, null);
+    expect(sources.yql).not.toContain('nearestNeighbor');
+  });
+
   it('embeds the meaning as `query` and matches the keywords as a bound userInput', () => {
     const r = buildPageSearch({ keywords: 'XOR', meaning: 'what XOR does in payments' }, P, null);
     expect(r.payload).toMatchObject({

@@ -1,4 +1,18 @@
 import { api } from '@xyne/spec';
+import { pageDocId } from '@xyne/brain-core';
+import { CLAW_USER_PREFIX } from '@/framework/clawUser';
+import {
+  BrainWriteError,
+  checkBrainPages,
+  claimBuild,
+  finishBuild,
+  finishBuildItem,
+  pageVersions,
+  taskVersions,
+  writeCallSource,
+  writePage,
+  writeTask,
+} from '@/services/brain/brainWrites';
 import pLimit from 'p-limit';
 import type { z } from 'zod';
 import { config } from '@/config/env';
@@ -44,11 +58,13 @@ import {
   buildLinkedFrom,
   buildPageSearch,
   buildPageTitles,
+  buildTaskSearch,
   buildPagesByDocId,
   buildSourceRead,
   buildSourceSearch,
   folderIdOf,
   foldersOf,
+  hasSearchFilters,
   pageHitsOf,
   pageRefOf,
   pagesToOpen,
@@ -388,6 +404,9 @@ export const clawBrainSearch = controller(
   { encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
+      if (!body.keywords && !hasSearchFilters(body)) {
+        throw new ContractError(400, { error: 'Give keywords, or a filter (kind, after, before or participant).' });
+      }
       const principal = await brainPrincipalOf(user, body.scope);
       const policy = policyFor('brain_page', principal, transitCaller);
       let folderId: string | null = null;
@@ -471,3 +490,133 @@ export const clawBrainFolders = controller(
       return { success: true as const, folders: foldersOf(raw, policyFor('brain_folder', principal, transitCaller)) };
     }),
 );
+
+// ── Building the brain (brain-ingest-flow.md): the Claw user door only, the caller's own Brain only ──
+
+/**
+ * The person a brain write is for: only Claw calling as a user, through the user door
+ * (`/internal/claw/user/...`, where the envelope names the person). An agent's own call (its app token,
+ * even on the Claw lane) is refused: a brain is built only as its owner.
+ */
+function brainWriterOf(
+  ctx: { user: { id?: string; workspaceId?: string } | undefined; transitCaller: TransitCaller; route: { path: string }; app: unknown },
+): Principal {
+  const { user, transitCaller, route, app } = ctx;
+  if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
+  if (!route.path.startsWith(`${CLAW_USER_PREFIX}/`) || app !== undefined || transitCaller.proxyClient?.role !== 'claw') {
+    throw new ContractError(403, { error: 'Forbidden: brain writes are made by Claw as the brain\'s owner' });
+  }
+  return principalOf(user);
+}
+
+async function brainWrite<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof BrainWriteError) throw new ContractError(error.status, { error: error.message });
+    throw error;
+  }
+}
+
+/** POST /vespaSearch/claw/brain/build/claim */
+export const clawBrainBuildClaim = controller(api.vespaSearch.claw.brainBuildClaim, async (ctx) => {
+  const p = brainWriterOf(ctx);
+  return { success: true as const, ...(await claimBuild(p.userId, p.workspaceId)) };
+});
+
+/** POST /vespaSearch/claw/brain/build/finish */
+export const clawBrainBuildFinish = controller(api.vespaSearch.claw.brainBuildFinish, async (ctx) => {
+  const { body } = ctx;
+  const p = brainWriterOf(ctx);
+  const { waiting } = await finishBuild(p.userId, p.workspaceId, body.runId, body.ok, body.error);
+  return { success: true as const, waiting };
+});
+
+/** POST /vespaSearch/claw/brain/tasks/search: the caller's tasks, each with its whole file, for find-task. */
+export const clawBrainTaskSearch = controller(
+  api.vespaSearch.claw.brainTaskSearch,
+  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  async ({ body, user, transitCaller }) =>
+    vespaAnswer(async () => {
+      const principal = await brainPrincipalOf(user, 'calls');
+      const policy = policyFor('brain_page', principal, transitCaller);
+      const trackDocId = body.track ? pageDocId(principal.userId, body.track) : null;
+      const answer = await runVespa(buildTaskSearch(body, principal, trackDocId));
+      const { pages } = pageHitsOf(answer, policy, true);
+      return { success: true as const, tasks: pages };
+    }),
+);
+
+/** POST /vespaSearch/claw/brain/task: one task file (sealed), with the version check. */
+export const clawBrainTaskWrite = controller(api.vespaSearch.claw.brainTaskWrite, async (ctx) => {
+  const owner = brainWriterOf(ctx);
+  const { taskId, markdown, baseVersion } = ctx.body;
+  return brainWrite(async () => {
+    const saved = await writeTask({
+      userId: owner.userId,
+      workspaceId: owner.workspaceId,
+      taskId,
+      markdown,
+      ...(baseVersion !== undefined ? { baseVersion } : {}),
+    });
+    return { success: true as const, ...saved };
+  });
+});
+
+/** POST /vespaSearch/claw/brain/tasks/versions */
+export const clawBrainTaskVersions = controller(api.vespaSearch.claw.brainTaskVersions, async (ctx) => {
+  const owner = brainWriterOf(ctx);
+  return { success: true as const, tasks: await taskVersions(owner.userId, owner.workspaceId, ctx.body.taskIds) };
+});
+
+/** POST /vespaSearch/claw/brain/build/item: one item of the running batch is done or failed. */
+export const clawBrainBuildItem = controller(api.vespaSearch.claw.brainBuildItem, async (ctx) => {
+  const owner = brainWriterOf(ctx);
+  const { runId, itemId, ok, error } = ctx.body;
+  return brainWrite(async () => {
+    await finishBuildItem(owner.userId, runId, itemId, ok, error);
+    return { success: true as const };
+  });
+});
+
+/** POST /vespaSearch/claw/brain/pages/check: the build's check step across the caller's pages. */
+export const clawBrainPagesCheck = controller(api.vespaSearch.claw.brainPagesCheck, async (ctx) => {
+  const owner = brainWriterOf(ctx);
+  const result = await checkBrainPages(owner.userId, owner.workspaceId, ctx.body.slugs);
+  return { success: true as const, ...result };
+});
+
+/** POST /vespaSearch/claw/brain/source/call */
+export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSource, async (ctx) => {
+  const { body } = ctx;
+  const p = brainWriterOf(ctx);
+  return brainWrite(async () => ({
+    success: true as const,
+    ...(await writeCallSource({ userId: p.userId, workspaceId: p.workspaceId, callId: body.callId, fileName: body.fileName, markdown: body.markdown })),
+  }));
+});
+
+/** POST /vespaSearch/claw/brain/page */
+export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite, async (ctx) => {
+  const { body } = ctx;
+  const p = brainWriterOf(ctx);
+  return brainWrite(async () => ({
+    success: true as const,
+    ...(await writePage({
+      userId: p.userId,
+      workspaceId: p.workspaceId,
+      slug: body.slug,
+      type: body.type,
+      markdown: body.markdown,
+      ...(body.baseVersion !== undefined ? { baseVersion: body.baseVersion } : {}),
+    })),
+  }));
+});
+
+/** POST /vespaSearch/claw/brain/pages/versions */
+export const clawBrainPageVersions = controller(api.vespaSearch.claw.brainPageVersions, async (ctx) => {
+  const { body } = ctx;
+  const p = brainWriterOf(ctx);
+  return { success: true as const, pages: await pageVersions(p.userId, p.workspaceId, body.slugs) };
+});
+

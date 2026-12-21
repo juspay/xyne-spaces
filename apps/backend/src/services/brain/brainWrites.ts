@@ -1,0 +1,474 @@
+/**
+ * The build run's writes into a person's Brain (brain-ingest-flow.md, steps D–E). Each write is a
+ * Knowledge Base file stored from a sealed text field the backend never opens (storeSealedTextFile),
+ * then queued for the file worker, which indexes it into the brain's schemas (brainIndexer.ts).
+ */
+import { IngestionStatus } from '@xyne/shared';
+import {
+  checkPageGraph,
+  pageDocId,
+  sourceIdOf,
+  TASK_ID_RE,
+  taskFileName,
+  TASKS_FOLDER,
+  type PageGraphProblems,
+} from '@xyne/brain-core';
+import type { UnreadableString } from '@xyne/spec';
+import { db } from '@/database/client';
+import { repositories } from '@/database/repositories';
+import { CollectionRepository } from '@/database/repositories/collectionRepository';
+import { vespaQueue } from '@/queues/vespaQueue';
+import { callShareService } from '@/services/callShareService';
+import { storeSealedTextFile } from '@/services/encryption/sealedFile';
+import { SubApp } from '@/vespa/src/types';
+import { logger } from '@/utils/logger';
+import { ensureBrainCollection } from '@/bypassAcl/brainServices';
+import type { BrainFolders } from './brainCollection';
+import { claimPending, countNotYetBuilt, finishItem, finishRun, notifyInboxChanged } from './brainInbox';
+import {
+  claimTimeOf,
+  clearBuildActivity,
+  keepBuildAlive,
+  releaseBuildLock,
+  runningBuild,
+  setBuildActivity,
+  takeBuildLock,
+} from './brainBuildLock';
+import { readLastRun, recordRunPage, saveLastRun } from './brainCardStatus';
+// Registers the brain card's inbox listener in every process that changes the inbox.
+import './brainCard';
+
+export class BrainWriteError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const collections = new CollectionRepository();
+
+/** Start a build batch: take the build lock and claim up to BUILD_BATCH_SIZE waiting items. */
+export async function claimBuild(userId: string, workspaceId: string) {
+  // `br_<claim time, base 36>_<random>`: endBuildRun tells which run a batch belongs to by its claim time.
+  const runId = `br_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  if (!(await takeBuildLock(userId, runId))) return { busy: true as const };
+
+  // Holding the lock means no build is running: items an earlier build left at `building` (it died
+  // without finishing) are claimed again with the pending ones.
+  const items = await claimPending(userId, workspaceId, runId);
+  if (!items.length) await releaseBuildLock(userId, runId);
+  // The card switches to "Building… 0 of N · reading sources" now, not only when the first item is done.
+  else {
+    await setBuildActivity(userId, 'reading sources');
+    await notifyInboxChanged(userId, workspaceId);
+  }
+  logger.info('[brain] build claimed', { userId, runId, items: items.length });
+
+  // What the agent needs besides the items: whose brain it is, today, and the tree it files pages under.
+  const ownerName = await ownerNameOf(userId);
+  const containers = await db.brainPage.findMany({
+    where: { ownerUserId: userId, workspaceId, kind: { in: ['product', 'project', 'track'] } },
+    orderBy: { slug: 'asc' },
+    select: { slug: true, kind: true, partOf: true },
+  });
+
+  return {
+    busy: false as const,
+    runId,
+    items: items.map((i) => ({ id: i.id, kind: i.kind as 'file' | 'call', sourceId: i.sourceId, callId: i.callId })),
+    ...(ownerName ? { ownerName } : {}),
+    today: new Date().toISOString().slice(0, 10),
+    containers,
+  };
+}
+
+/** The person's name, for "this brain belongs to …"; undefined when it isn't readable here (stored sealed). */
+async function ownerNameOf(userId: string): Promise<string | undefined> {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { name: true } }).catch(() => null);
+  return typeof user?.name === 'string' && user.name.trim() ? user.name.trim() : undefined;
+}
+
+/**
+ * End one build batch: mark its items done or failed and release the build lock.
+ * Returns how many items still wait to be built (the person's next Build all builds them).
+ */
+export async function finishBuild(
+  userId: string,
+  workspaceId: string,
+  runId: string,
+  ok: boolean,
+  error?: string,
+): Promise<{ waiting: number }> {
+  await finishRun(userId, runId, { ok, ...(error ? { error } : {}) });
+  await saveLastRun(userId, runId, false);
+  await releaseBuildLock(userId, runId);
+  await clearBuildActivity(userId);
+  // The card shows the batch's result now that the lock is released.
+  await notifyInboxChanged(userId, workspaceId);
+
+  const waiting = await countNotYetBuilt(userId, workspaceId);
+  logger.info('[brain] build finished', { userId, runId, ok, waiting });
+  return { waiting };
+}
+
+/**
+ * One item of the running batch is built (or failed), so the card can show progress ("2 of 6
+ * done"), and a batch that stops halfway redoes only what is left.
+ */
+export async function finishBuildItem(userId: string, runId: string, itemId: string, ok: boolean, error?: string): Promise<void> {
+  await keepBuildAlive(userId);
+  const updated = await finishItem(userId, runId, itemId, ok, error);
+  if (!updated) throw new BrainWriteError(404, `Item ${itemId} is not in batch ${runId}`);
+}
+
+/**
+ * Builds that ended without finishing: their lock lapsed (out of time, the 6 h token expired, a
+ * crash) while items are still `building`. Marks those items failed with a plain reason, so the card
+ * says the build stopped and the next Build all continues. Run every few minutes by the worker.
+ */
+export async function sweepStoppedBuilds(): Promise<void> {
+  const stuck = await db.brainInboxItem.findMany({
+    where: { status: 'building' },
+    distinct: ['runId'],
+    select: { runId: true, ownerUserId: true },
+  });
+  for (const batch of stuck) {
+    if (!batch.runId) continue;
+    // Still running: its lock is held.
+    if ((await runningBuild(batch.ownerUserId)) === batch.runId) continue;
+
+    await finishRun(batch.ownerUserId, batch.runId, { ok: false, error: STOPPED_REASON });
+    await saveLastRun(batch.ownerUserId, batch.runId, true);
+    await clearBuildActivity(batch.ownerUserId);
+    logger.info('[brain] stopped build swept', { owner: batch.ownerUserId, runId: batch.runId });
+  }
+}
+
+/** How far the claw-auth and backend clocks may differ. */
+const CLOCK_SKEW_MS = 60_000;
+
+/** Record what the running batch does now; the card shows it when it changes (only while a build runs). */
+async function noteActivity(userId: string, workspaceId: string, activity: string): Promise<void> {
+  if (!(await runningBuild(userId))) return;
+  if (await setBuildActivity(userId, activity)) await notifyInboxChanged(userId, workspaceId);
+}
+
+/** What the card says about items a stopped build left unfinished. */
+const STOPPED_REASON = 'the build stopped before finishing it';
+
+/**
+ * The person's build run ended, however it ended (claw-auth says so when the run's result comes
+ * back or its recovery gives up; R17). A batch the run left holding the build lock, because it never
+ * called finish-build, is stopped now: its unfinished items are marked failed with STOPPED_REASON
+ * and the lock is freed. The card then shows Continue within seconds, instead of after the lock
+ * lapses and the sweep runs. A run that finished its batch holds no lock, so nothing changes.
+ */
+export async function endBuildRun(
+  userId: string,
+  workspaceId: string,
+  /** When the run that ended started (ms): a batch claimed before it belongs to another run and stays. */
+  runStartedAt?: number,
+): Promise<{ stopped: boolean; waiting: number; lastBatchFailed: boolean }> {
+  // 1. The batch still holding the lock, if the run that ended claimed it: it ended without finishing it.
+  const held = await runningBuild(userId);
+  const claimedAt = held ? claimTimeOf(held) : null;
+  const ofThisRun = held !== null && (runStartedAt === undefined || claimedAt === null || claimedAt >= runStartedAt - CLOCK_SKEW_MS);
+  const runId = ofThisRun ? held : null;
+  if (runId) {
+    await finishRun(userId, runId, { ok: false, error: STOPPED_REASON });
+    await saveLastRun(userId, runId, true);
+    await releaseBuildLock(userId, runId);
+    await clearBuildActivity(userId);
+    await notifyInboxChanged(userId, workspaceId);
+    logger.info('[brain] build run ended without finishing its batch', { userId, runId });
+  }
+
+  // 2. What still waits, and whether the last batch had failures (a chained build stops on them).
+  const waiting = await countNotYetBuilt(userId, workspaceId);
+  const lastRun = await readLastRun(userId);
+  const lastBatchFailed = (lastRun?.failed.length ?? 0) > 0;
+  return { stopped: runId !== null, waiting, lastBatchFailed };
+}
+
+/** A new file in a Brain folder, or a new version of the file already there under that name. */
+async function writeFile(args: {
+  userId: string;
+  workspaceId: string;
+  rootId: string;
+  folderId: string;
+  fileName: string;
+  markdown: UnreadableString;
+  /** Required to replace an existing file: its current version (409 otherwise). */
+  baseVersion?: number;
+  /** If the file already exists, keep it and write nothing (a call source is written once per call). */
+  keepExisting?: boolean;
+  /** A wiki page: also queue the quick name-only job, so the build sees the page within seconds. */
+  isPage?: boolean;
+}): Promise<{ fileId: string; version: number; created: boolean }> {
+  const existing = await db.collectionItem.findFirst({
+    where: { collectionId: args.folderId, name: args.fileName, isLatest: true, deletedAt: null },
+    select: { id: true, fileId: true, versionNumber: true },
+  });
+  if (existing && args.keepExisting) {
+    return { fileId: existing.fileId, version: existing.versionNumber, created: false };
+  }
+  // Replacing a file needs its current version, so a write based on an old read is refused.
+  if (existing && args.baseVersion !== existing.versionNumber) {
+    const current = existing.versionNumber;
+    throw new BrainWriteError(409, `${args.fileName} is at version ${current}; read it again and write with baseVersion ${current}`);
+  }
+  if (!existing && args.baseVersion !== undefined) {
+    throw new BrainWriteError(409, `${args.fileName} doesn't exist yet; write it without baseVersion`);
+  }
+  const stored = await storeSealedTextFile({
+    workspaceId: args.workspaceId,
+    value: args.markdown,
+    fileName: args.fileName,
+    contentType: 'text/markdown',
+    folderId: args.folderId,
+  });
+  let fileId: string;
+  let version: number;
+  if (existing) {
+    const item = await collections.createItemVersion({
+      currentItemId: existing.id,
+      storageKey: stored.path,
+      mimeType: 'text/markdown',
+      fileSize: BigInt(stored.size),
+      uploadedById: args.userId,
+      workspaceId: args.workspaceId,
+      ingestionStatus: IngestionStatus.PENDING,
+    });
+    fileId = item.fileId;
+    version = item.versionNumber;
+  } else {
+    const item = await collections.createFileItem({
+      rootCollectionId: args.rootId,
+      collectionId: args.folderId,
+      name: args.fileName,
+      storageKey: stored.path,
+      mimeType: 'text/markdown',
+      fileSize: stored.size,
+      ownerId: args.userId,
+      workspaceId: args.workspaceId,
+      ingestionStatus: IngestionStatus.PENDING,
+    });
+    fileId = item.fileId;
+    version = item.versionNumber;
+  }
+  const indexJob = { schema: 'file', docId: fileId, jobType: 'feed', userId: args.userId, app: SubApp.COLLECTIONS } as const;
+  // A page gets two jobs, like chat attachments: a quick name-only one first (top queue priority),
+  // so the rest of the build finds the page within seconds, then the full one.
+  if (args.isPage) {
+    await vespaQueue.addJob({ ...indexJob, nameOnly: true });
+  }
+  await vespaQueue.addJob(indexJob);
+  return { fileId, version, created: !existing };
+}
+
+/** A call's source text, into Brain/sources/calls. The person must be in the call's audience. */
+export async function writeCallSource(args: {
+  userId: string;
+  workspaceId: string;
+  callId: string;
+  fileName: string;
+  markdown: UnreadableString;
+}): Promise<{ sourceId: string; fileId: string; created: boolean }> {
+  await keepBuildAlive(args.userId);
+  await noteActivity(args.userId, args.workspaceId, 'adding calls');
+  const call = await repositories.calls.findByExternalId(args.callId);
+  if (!call) throw new BrainWriteError(404, 'Call not found');
+  if (!(await callShareService.isCallAudience(call, args.userId))) {
+    throw new BrainWriteError(403, 'You were not in this call');
+  }
+  const name = args.fileName.replace(/[/\\]+/g, ' ').trim();
+  if (!/\.md$/i.test(name)) throw new BrainWriteError(400, 'A call source file name ends in .md');
+  const brain = await ensureBrainCollection(args.userId, args.workspaceId);
+  const r = await writeFile({
+    userId: args.userId,
+    workspaceId: args.workspaceId,
+    rootId: brain.root.id,
+    folderId: brain.byPath['sources/calls']!,
+    fileName: name,
+    markdown: args.markdown,
+    keepExisting: true,
+  });
+  // The source id is the stored file's (sourceIdOf(fileId, version)): the run cites it in footnotes.
+  return { sourceId: sourceIdOf(r.fileId, r.version), fileId: r.fileId, created: r.created };
+}
+
+/**
+ * One task, into Brain/tasks/<taskId>.md. The text arrives sealed (Claw renders it from the task as
+ * find-task returned it, plus the change) and is stored without being opened. A task that exists
+ * needs its current version (`baseVersion`), so a change based on an old read is refused.
+ */
+export async function writeTask(args: {
+  userId: string;
+  workspaceId: string;
+  taskId: string;
+  markdown: UnreadableString;
+  baseVersion?: number;
+}): Promise<{ taskId: string; version: number }> {
+  await keepBuildAlive(args.userId);
+  await noteActivity(args.userId, args.workspaceId, 'recording tasks');
+  if (!TASK_ID_RE.test(args.taskId)) throw new BrainWriteError(400, 'taskId must look like t_0123456789ab');
+  const brain = await ensureBrainCollection(args.userId, args.workspaceId);
+  const written = await writeFile({
+    userId: args.userId,
+    workspaceId: args.workspaceId,
+    rootId: brain.root.id,
+    folderId: brain.byPath[TASKS_FOLDER]!,
+    fileName: taskFileName(args.taskId),
+    markdown: args.markdown,
+    ...(args.baseVersion !== undefined ? { baseVersion: args.baseVersion } : {}),
+  });
+  return { taskId: args.taskId, version: written.version };
+}
+
+/** The current version of each of these tasks that exists (to write a change with `baseVersion`). */
+export async function taskVersions(userId: string, workspaceId: string, taskIds: string[]) {
+  await keepBuildAlive(userId);
+  const brain = await ensureBrainCollection(userId, workspaceId);
+  const files = await db.collectionItem.findMany({
+    where: {
+      collectionId: brain.byPath[TASKS_FOLDER]!,
+      name: { in: taskIds.map(taskFileName) },
+      isLatest: true,
+      deletedAt: null,
+    },
+    select: { name: true, versionNumber: true },
+  });
+  return files.map((file) => ({ taskId: file.name.replace(/\.md$/, ''), version: file.versionNumber }));
+}
+
+/** One page, into Brain/wiki/<type>/<slug>.md. */
+export async function writePage(args: {
+  userId: string;
+  workspaceId: string;
+  slug: string;
+  type: 'thing' | 'event';
+  markdown: UnreadableString;
+  baseVersion?: number;
+}): Promise<{ pageId: string; fileId: string; version: number }> {
+  await keepBuildAlive(args.userId);
+  await noteActivity(args.userId, args.workspaceId, 'writing pages');
+  const brain = await ensureBrainCollection(args.userId, args.workspaceId);
+
+  // A slug is one page: a page that exists as the other type keeps its type (one file, one index entry).
+  const otherType = args.type === 'thing' ? 'event' : 'thing';
+  const asOtherType = await db.collectionItem.findFirst({
+    where: { collectionId: brain.byPath[`wiki/${otherType}`]!, name: `${args.slug}.md`, isLatest: true, deletedAt: null },
+    select: { id: true },
+  });
+  if (asOtherType) {
+    throw new BrainWriteError(409, `${args.slug} is already a ${otherType} page; write it with type "${otherType}"`);
+  }
+
+  const r = await writeFile({
+    userId: args.userId,
+    workspaceId: args.workspaceId,
+    rootId: brain.root.id,
+    folderId: brain.byPath[`wiki/${args.type}`]!,
+    fileName: `${args.slug}.md`,
+    markdown: args.markdown,
+    isPage: true,
+    ...(args.baseVersion !== undefined ? { baseVersion: args.baseVersion } : {}),
+  });
+  // For the card's "4 new pages, 3 updated".
+  const runId = await runningBuild(args.userId);
+  if (runId) await recordRunPage(runId, args.slug, r.created);
+  return { pageId: pageDocId(args.userId, args.slug), fileId: r.fileId, version: r.version };
+}
+
+/** Which of these slugs are pages of the person's brain, with each page's current version. */
+export async function pageVersions(userId: string, workspaceId: string, slugs: string[]) {
+  await keepBuildAlive(userId);
+  const brain = await ensureBrainCollection(userId, workspaceId);
+  const folders = { thing: brain.byPath['wiki/thing']!, event: brain.byPath['wiki/event']! };
+  const items = await db.collectionItem.findMany({
+    where: {
+      collectionId: { in: [folders.thing, folders.event] },
+      name: { in: slugs.map((s) => `${s}.md`) },
+      isLatest: true,
+      deletedAt: null,
+    },
+    select: { name: true, collectionId: true, versionNumber: true },
+  });
+  return items.map((i) => ({
+    slug: i.name.replace(/\.md$/, ''),
+    type: i.collectionId === folders.event ? 'event' : 'thing',
+    version: i.versionNumber,
+  }));
+}
+
+/**
+ * The build's check step (brain-ingest-review-guide.md Q6): how the brain's pages point at each
+ * other (links, footnote sources, affects / causedBy / supersedes, partOf), from brain_pages, so no
+ * page is opened.
+ *
+ * A page written moments ago may not be fully indexed yet: its row exists (the quick name-only job)
+ * but its links are not filled in, so its own problems show up only once it is. `stillIndexing`
+ * says how many such pages there are, so the agent can check again.
+ */
+export async function checkBrainPages(
+  userId: string,
+  workspaceId: string,
+  onlySlugs?: string[],
+): Promise<{ problems: PageGraphProblems[]; stillIndexing: number }> {
+  await keepBuildAlive(userId);
+  await noteActivity(userId, workspaceId, 'checking links');
+  const brain = await ensureBrainCollection(userId, workspaceId);
+
+  // 1. Every page of the brain, as the indexer recorded it.
+  const rows = await db.brainPage.findMany({
+    // Pages only: tasks share brain_pages but don't link to anything.
+    where: { ownerUserId: userId, workspaceId, type: { in: ['thing', 'event'] } },
+    select: {
+      slug: true,
+      type: true,
+      kind: true,
+      partOf: true,
+      affects: true,
+      causedBy: true,
+      supersedes: true,
+      links: true,
+      sourceIds: true,
+    },
+  });
+
+  // 2. Every source in the brain.
+  const sourceIds = await sourceIdsOf(brain);
+
+  // 3. Check. A row with no kind yet is a page only the quick name-only job has recorded.
+  const pages = rows.map((row) => ({
+    slug: row.slug,
+    type: row.type,
+    partOf: row.partOf,
+    affects: row.affects ?? [],
+    causedBy: row.causedBy ?? [],
+    supersedes: row.supersedes ?? [],
+    links: row.links ?? [],
+    sourceIds: row.sourceIds ?? [],
+  }));
+  const problems = checkPageGraph(pages, sourceIds, onlySlugs);
+  const stillIndexing = rows.filter((row) => row.kind === '').length;
+
+  logger.info('[brain] pages checked', { userId, pages: rows.length, withProblems: problems.length, stillIndexing });
+  return { problems, stillIndexing };
+}
+
+/** The id of every source in the brain: each version of each file in the sources folders. */
+async function sourceIdsOf(brain: BrainFolders): Promise<Set<string>> {
+  const sourceFolderIds: string[] = [];
+  for (const [path, folderId] of Object.entries(brain.byPath)) {
+    if (path === 'sources' || path.startsWith('sources/')) sourceFolderIds.push(folderId);
+  }
+
+  const sourceFiles = await db.collectionItem.findMany({
+    where: { rootCollectionId: brain.root.id, collectionId: { in: sourceFolderIds }, deletedAt: null },
+    select: { fileId: true, versionNumber: true },
+  });
+
+  const ids = new Set<string>();
+  for (const file of sourceFiles) ids.add(sourceIdOf(file.fileId, file.versionNumber));
+  return ids;
+}

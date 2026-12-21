@@ -10,6 +10,7 @@ import { initTextHashKey } from '@/utils/formEntityValueHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { startIndexingOrchestrator, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
+import { startStoppedBuildSweep } from './services/brain/brainStoppedSweep'
 // import {
 //   startDriveImportWorker,
 //   closeDriveImportQueue,
@@ -138,6 +139,7 @@ class WorkerService {
 
       if (vespaFileWorkerEnabled) {
         await vespaFileWorker.start()
+        startStoppedBuildSweep()
       }
 
       // Google Drive import worker. When disabled, the API process runs imports

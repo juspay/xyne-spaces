@@ -102,6 +102,15 @@ export class SafeStorageService implements StorageService {
     return { ...result, size: plaintextBytes };
   }
 
+  /**
+   * Store bytes that are already a sealed container (`enc-v: 2`), as the encryption service's
+   * `seal-value` makes them from a sealed text field: written as they are, never sealed again.
+   */
+  async uploadSealedContainer(bytes: Buffer, plaintextBytes: number, options: UploadOptions): Promise<UploadResult> {
+    const result = await this.inner.uploadFile(bytes, { ...options, encryption: CONTAINER_ENCRYPTION });
+    return { ...result, size: plaintextBytes };
+  }
+
   async uploadStream(stream: NodeJS.ReadableStream, options: UploadOptions): Promise<UploadResult> {
     if (!this.encrypts()) return this.inner.uploadStream(stream, options);
     const sealed = this.sealStream(stream);
@@ -137,6 +146,20 @@ export class SafeStorageService implements StorageService {
     const stored = await this.storedAs(path);
     if (stored.kind === 'container') return collect(await this.openContainer(path));
     return this.inner.getFileBuffer(path, maxRetries, csekKey(stored));
+  }
+
+  /**
+   * A stored file's plaintext for the search index only. The encryption service opens it even when files
+   * otherwise reach only clients that decrypt them (API client encryption): the encryption gateway in
+   * front of Vespa needs the text, as `textForIndex` opens sealed columns for it. Pinned to its callers
+   * by scripts/validate-unreadable-boundaries.sh. `workspaceId`: the file's (jobs have no tenant context).
+   */
+  async readFileForIndex(path: string, workspaceId: string): Promise<Buffer> {
+    const stored = await this.storedAs(path);
+    if (stored.kind === 'container') {
+      return collect(decryptFile((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, { workspaceId, purpose: 'index' }));
+    }
+    return this.inner.getFileBuffer(path, undefined, csekKey(stored));
   }
 
   async downloadFile(remotePath: string, localPath: string): Promise<void> {

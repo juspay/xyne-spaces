@@ -277,11 +277,24 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/brain/search',
     body: z.object({
-      keywords: z.string().trim().min(1).max(500),
+      /** May be empty when `kind`, `after`/`before` or `participant` is given: the filters alone select. */
+      keywords: z.string().trim().max(500),
       /** One sentence of what is wanted, embedded for the vector half; the keywords when absent. */
       meaning: z.string().trim().max(2000).optional(),
       /** A folder's docId or path: only pages and sources in it or its subfolders. */
       folder: z.string().trim().min(1).max(500).optional(),
+      /** Exact search ("grep"): only results containing `keywords` as an exact phrase; no search by meaning. */
+      exact: z.boolean().optional(),
+      /** Page kinds to keep, e.g. ["decision"], ["meeting"], ["decision","meeting"]. */
+      kind: z.array(z.string().trim().min(1).max(32)).max(10).optional(),
+      /** Events on or after this date, YYYY-MM-DD (UTC). */
+      after: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      /** Events before this date, exclusive, YYYY-MM-DD (UTC). */
+      before: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      /** A person's name as written in events: only events they took part in. */
+      participant: z.string().trim().min(1).max(200).optional(),
+      /** "relevance" (default) or "newest" (by event date). */
+      order: z.enum(['relevance', 'newest']).optional(),
       limit: z.number().int().min(1).max(20).optional(),
       offset: z.number().int().min(0).max(200).optional(),
       /** How many of the top pages to answer in full too (default 3; overview kinds are never opened). */
@@ -337,6 +350,152 @@ export const claw = route('/claw', {
       to: z.number(),
       /** The source's last line. */
       total: z.number(),
+    }),
+  },
+  // ── Building the brain (brain-ingest-flow.md): the person's own Brain only, through the Claw user door ──
+
+  /**
+   * Start a build: claims every pending (and failed) inbox item for this run. `busy` when another build
+   * of this brain is running (one build per brain).
+   */
+  brainBuildClaim: {
+    method: 'POST',
+    path: '/brain/build/claim',
+    body: z.object({}),
+    response: z.union([
+      z.object({ success: z.literal(true), busy: z.literal(true) }),
+      z.object({
+        success: z.literal(true),
+        busy: z.literal(false),
+        runId: z.string(),
+        items: z.array(
+          z.object({
+            id: z.string(),
+            kind: z.enum(['file', 'call']),
+            sourceId: z.string().nullable(),
+            callId: z.string().nullable(),
+          }),
+        ),
+        /** Whose brain this is (their tasks and decisions are written under this name); absent when unknown. */
+        ownerName: z.string().optional(),
+        /** Today, YYYY-MM-DD (UTC). */
+        today: z.string(),
+        /** The products, projects and tracks that exist, for partOf. */
+        containers: z.array(z.object({ slug: z.string(), kind: z.string(), partOf: z.string().nullable() })),
+      }),
+    ]),
+  },
+  /** End a build: its items done, or failed (they go back to the next Build all). */
+  brainBuildFinish: {
+    method: 'POST',
+    path: '/brain/build/finish',
+    body: z.object({ runId: z.string().min(1).max(100), ok: z.boolean(), error: z.string().max(500).optional() }),
+    // `waiting`: items not built yet; the person's next Build all builds them (one batch per run).
+    response: z.object({ success: z.literal(true), waiting: z.number().int().min(0) }),
+  },
+  /**
+   * The build's check step: how the caller's brain pages point at each other (links, footnote
+   * sources, affects / causedBy / supersedes, partOf). Checks `slugs` only, or every page.
+   * `stillIndexing`: pages written so recently that their links are not checked yet.
+   */
+  brainPagesCheck: {
+    method: 'POST',
+    path: '/brain/pages/check',
+    body: z.object({ slugs: z.array(z.string().min(1).max(200)).max(500).optional() }),
+    response: z.object({
+      success: z.literal(true),
+      problems: z.array(z.object({ slug: z.string(), problems: z.array(z.string()) })),
+      stillIndexing: z.number().int().min(0),
+    }),
+  },
+  /** The caller's tasks (open ones unless `state` is given), best match for `text` first, each with its whole file. */
+  brainTaskSearch: {
+    method: 'POST',
+    path: '/brain/tasks/search',
+    body: z.object({
+      /** One task by id, whatever its state. */
+      taskId: z.string().regex(/^t_[0-9a-f]{12}$/).optional(),
+      text: z.string().trim().max(500).optional(),
+      owner: z.string().trim().min(1).max(200).optional(),
+      for: z.string().trim().min(1).max(200).optional(),
+      track: z.string().trim().min(1).max(200).optional(),
+      state: z.enum(['requested', 'committed', 'done', 'dropped', 'moved-to-ticket']).optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+    }),
+    response: z.object({ success: z.literal(true), tasks: z.array(z.record(z.string(), z.unknown())) }),
+  },
+  /** One task file, written into Brain/tasks/<taskId>.md. `markdown` arrives sealed and is stored without being read. */
+  brainTaskWrite: {
+    method: 'POST',
+    path: '/brain/task',
+    body: z.object({
+      taskId: z.string().regex(/^t_[0-9a-f]{12}$/),
+      markdown: unreadableString(),
+      baseVersion: z.number().int().min(1).optional(),
+    }),
+    // Nothing is derived from the text: it is stored as a file without being read.
+    sourceToDerived: { markdown: {} },
+    response: z.object({ success: z.literal(true), taskId: z.string(), version: z.number() }),
+  },
+  /** The current version of each of these tasks that exists. */
+  brainTaskVersions: {
+    method: 'POST',
+    path: '/brain/tasks/versions',
+    body: z.object({ taskIds: z.array(z.string().regex(/^t_[0-9a-f]{12}$/)).min(1).max(50) }),
+    response: z.object({ success: z.literal(true), tasks: z.array(z.object({ taskId: z.string(), version: z.number() })) }),
+  },
+  /** One item of the running batch is built (ok) or failed, so the person's card shows progress. */
+  brainBuildItem: {
+    method: 'POST',
+    path: '/brain/build/item',
+    body: z.object({
+      runId: z.string().min(1).max(100),
+      itemId: z.string().min(1).max(100),
+      ok: z.boolean(),
+      error: z.string().max(500).optional(),
+    }),
+    response: z.object({ success: z.literal(true) }),
+  },
+  /**
+   * A call's source text, written into Brain/sources/calls. `markdown` arrives sealed and is stored
+   * without the backend opening it. The caller must have been in the call.
+   */
+  brainCallSource: {
+    method: 'POST',
+    path: '/brain/source/call',
+    body: z.object({
+      callId: z.string().min(1).max(100),
+      fileName: z.string().min(4).max(160),
+      markdown: unreadableString(),
+    }),
+    // Nothing is derived from the text: it is stored as a file without being read.
+    sourceToDerived: { markdown: {} },
+    response: z.object({ success: z.literal(true), sourceId: z.string(), fileId: z.string(), created: z.boolean() }),
+  },
+  /**
+   * One page, written into Brain/wiki/<type>/<slug>.md: a new file, or a new version of the page's file
+   * when `baseVersion` matches its current version (409 when it doesn't). `markdown` arrives sealed.
+   */
+  brainPageWrite: {
+    method: 'POST',
+    path: '/brain/page',
+    body: z.object({
+      slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
+      type: z.enum(['thing', 'event']),
+      markdown: unreadableString(),
+      baseVersion: z.number().int().min(1).optional(),
+    }),
+    sourceToDerived: { markdown: {} },
+    response: z.object({ success: z.literal(true), pageId: z.string(), fileId: z.string(), version: z.number() }),
+  },
+  /** Which of these slugs are pages of the caller's brain, with each page's current version. */
+  brainPageVersions: {
+    method: 'POST',
+    path: '/brain/pages/versions',
+    body: z.object({ slugs: z.array(z.string().max(100)).min(1).max(200) }),
+    response: z.object({
+      success: z.literal(true),
+      pages: z.array(z.object({ slug: z.string(), type: z.string(), version: z.number() })),
     }),
   },
   /** The caller's brain folders (at most 400), unsorted: their paths are encrypted until Claw opens them. */

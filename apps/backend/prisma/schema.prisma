@@ -5675,3 +5675,64 @@ model ClawUserBinding {
   @@map("claw_user_bindings")
   @@schema("non_zero")
 }
+
+/// A person's brain inbox: sources waiting for their next "Build all" (brain-ingest-flow.md, step B).
+/// One row per (owner, item); a repeat event for the same file version or call is a no-op.
+model BrainInboxItem {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  ownerUserId   String
+  /// "file:<sourceId>" or "call:<callId>": unique per owner.
+  itemKey       String
+  /// "file" (an upload in Brain/sources) or "call" (a call the person was in).
+  kind          String
+  fileId        String?
+  versionNumber Int?
+  sourceId      String?
+  callId        String?
+  /// pending → building → done | failed (failed items go back to pending on the next build).
+  status        String   @default("pending")
+  runId         String?
+  attempts      Int      @default(0)
+  error         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([ownerUserId, itemKey])
+  @@index([ownerUserId, status])
+  @@map("brain_inbox")
+  @@schema("non_zero")
+}
+
+/// Plain index of a brain's pages (no text): finds what a page links to or affects without opening
+/// every page file. Written by the brain indexer when a wiki/ file is indexed.
+model BrainPage {
+  id          String   @id @default(cuid())
+  workspaceId String
+  ownerUserId String
+  slug        String
+  /// pageDocId(owner, slug): the page's id in Vespa.
+  pageId      String
+  /// The KB file (collection_items.fileId) holding the page.
+  fileId      String
+  type        String
+  kind        String
+  date        String?
+  partOf      String?
+  affects     String[]
+  causedBy    String[]
+  supersedes  String[]
+  links       String[]
+  /// The sources its footnotes cite (sourceIdOf(fileId, version)).
+  sourceIds   String[]
+  /// An event's participants (slugs, or plain names until their page exists): whose person pages it changes.
+  participants String[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([ownerUserId, slug])
+  @@index([ownerUserId, fileId])
+  @@index([ownerUserId, partOf])
+  @@map("brain_pages")
+  @@schema("non_zero")
+}

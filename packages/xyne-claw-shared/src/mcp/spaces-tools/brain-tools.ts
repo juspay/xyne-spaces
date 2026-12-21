@@ -23,7 +23,7 @@ const DOC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:~-]{0,199}$/;
 const SOURCE_ID_RE = /^s_[0-9a-f]{12}$/;
 
 /** A brain route's answer; a refusal keeps the backend's own message. */
-async function brainFetch<T>(path: string, body?: unknown): Promise<T> {
+export async function brainFetch<T>(path: string, body?: unknown): Promise<T> {
   try {
     const init = body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) };
     return (await spacesFetch(`${BASE}${path}`, init, undefined, { sessionFallback: false })) as T;
@@ -351,6 +351,10 @@ export const spacesBrainSearch: ToolDef = {
         description: "One full sentence of what you are looking for, matched by meaning, e.g. 'why the team replaced Zero with its own sync engine and when'.",
       },
       folder: { type: "string", description: "Optional: only this folder and its subfolders, by folder docId or path. See spaces-brain-folders." },
+      exact: {
+        type: "boolean",
+        description: "Optional: exact search, like grep. Only pages and sources containing `keywords` as an exact phrase (case-insensitive); meaning is ignored. Use it for an exact name, error string or quote; combine with folder to search one folder.",
+      },
       limit: { type: "number", description: "Max pages to return (default 6, max 20)." },
       offset: { type: "number", description: "Skip this many pages (paging; sources come with the first page only)." },
       open: { type: "number", description: `How many of the top pages to open in full in this same call (default ${OPEN_DEFAULT}, max 5, 0 for the list only).` },
@@ -375,6 +379,7 @@ export const spacesBrainSearch: ToolDef = {
         keywords: keywords.slice(0, 500),
         ...(meaning && meaning !== keywords ? { meaning: meaning.slice(0, 2000) } : {}),
         ...(folder ? { folder } : {}),
+        ...(args["exact"] === true ? { exact: true } : {}),
         ...(limit !== undefined ? { limit: Math.min(Math.max(limit, 1), 20) } : {}),
         ...(offset !== undefined ? { offset: Math.min(Math.max(offset, 0), 200) } : {}),
         ...(open !== undefined ? { open: Math.min(Math.max(open, 0), 5) } : {}),

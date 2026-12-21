@@ -1,4 +1,5 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
+import { isBrainScope } from '@xyne/brain-core';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
 import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
@@ -568,6 +569,21 @@ const COLLECTION_ROLE_RANK: Record<CollectionRole, number> = {
  * per-member rows — one group/channel-scoped row keeps covering every
  * current+future member.
  */
+/**
+ * Whether a Brain folder is `sources/uploads` or a folder inside it: the only place in a Brain where
+ * people may add, upload or rename folders (the rest of the layout is fixed).
+ */
+async function isInBrainUploads(tx: AnyTransaction, folderId: string): Promise<boolean> {
+  // The folder's path under the Brain root, top first.
+  const names: string[] = [];
+  let folder = await tx.run(zql.collections.where('id', folderId).one());
+  while (folder && folder.parentId) {
+    names.unshift(folder.name);
+    folder = await tx.run(zql.collections.where('id', folder.parentId).one());
+  }
+  return names[0] === 'sources' && names[1] === 'uploads';
+}
+
 async function resolveCollectionPermissionRole(
   tx: AnyTransaction,
   collectionId: string,
@@ -15907,6 +15923,10 @@ export function createMutators(
       createCollection: defineContractMutator(
         'collection.createCollection',
         async ({ tx, args: { id, scopeType, scopeId, name, description, isPrivate, permissionId, timestamp } }) => {
+          // A Brain is created only by the backend (services/brain/brainCollection.ts), private, one per person.
+          if (isBrainScope(scopeType)) {
+            throw new Error('Your Brain is created for you; it can\'t be created as a collection');
+          }
           // Verify user is a channel participant (for CHANNEL scope)
           if (scopeType === 'CHANNEL') {
             const isParticipant = await tx.run(
@@ -15964,6 +15984,16 @@ export function createMutators(
           const collection = await tx.run(zql.collections.where('id', id).one());
           if (!collection) {
             throw new Error('Collection not found');
+          }
+          // A Brain stays private and keeps its fixed layout (brain-ingest-flow.md, section 4).
+          // Only folders the person made inside sources/uploads may be renamed (not uploads itself).
+          const renamesOwnFolder =
+            isBrainScope(collection.scopeType) &&
+            name !== undefined &&
+            collection.name !== 'uploads' &&
+            (await isInBrainUploads(tx, id));
+          if (isBrainScope(collection.scopeType) && (isPrivate === false || (name !== undefined && !renamesOwnFolder))) {
+            throw new Error('Your Brain stays private and its folders can\'t be renamed');
           }
 
           // OWNER is a real, multi-holder role — the creator (ownerId) is a
@@ -16068,6 +16098,9 @@ export function createMutators(
           if (!parentCollection) {
             throw new Error('Collection not found');
           }
+          if (isBrainScope(parentCollection.scopeType) && !(await isInBrainUploads(tx, parentId))) {
+            throw new Error('Your Brain\'s folders are fixed: add files and folders to sources/uploads');
+          }
 
           // Verify EDITOR+ permission against the root collection (permissions only exist on root collections)
           const rootCollectionId = parentCollection.rootCollectionId ?? parentId;
@@ -16161,6 +16194,18 @@ export function createMutators(
           if (!collection) {
             throw new Error('Collection not found');
           }
+          // In a Brain only the person's own uploads can be renamed: files and folders whose parent folder is
+          // sources/uploads or a folder inside it (never uploads itself or the fixed layout). The parent is
+          // looked up from the item: the client sends the Brain root as `collectionId`.
+          if (isBrainScope(collection.scopeType)) {
+            const asFolder = await tx.run(zql.collections.where('id', id).one());
+            const asFile = asFolder ? undefined : await tx.run(zql.collection_items.where('id', id).one());
+            const parentId = asFolder ? asFolder.parentId : asFile?.collectionId;
+            const allowed = !!parentId && (await isInBrainUploads(tx, parentId));
+            if (!allowed) {
+              throw new Error('Only your own uploads can be renamed in your Brain');
+            }
+          }
 
           // Verify EDITOR+ permission against the root collection (permissions only exist on root collections)
           const rootCollectionId = collection.rootCollectionId ?? collectionId;
@@ -16187,6 +16232,9 @@ export function createMutators(
           const collection = await tx.run(zql.collections.where('id', collectionId).one());
           if (!collection) {
             throw new Error('Collection not found');
+          }
+          if (isBrainScope(collection.scopeType)) {
+            throw new Error('Your Brain is private to you and can\'t be shared');
           }
     // OWNER is a real, multi-holder role (like EDITOR/VIEWER) — the creator
     // (collection.ownerId) is a separate, permanent, never-reassigned label,

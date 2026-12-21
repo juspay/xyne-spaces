@@ -28,6 +28,7 @@ packages:
   - packages/framework
   - packages/kata-sdk
   - packages/litellm-client
+  - packages/brain-core
   - packages/cache
   - packages/orchestrator
   - packages/file-extract

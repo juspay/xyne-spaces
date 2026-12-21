@@ -1,5 +1,6 @@
 import { api } from '@xyne/spec';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
+import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
@@ -18,6 +19,7 @@ import {
   readClawUserProfileForNamedUser,
   storeTwinReplyDraftInOwnerWorkspace,
 } from '@/bypassAcl/apiRouteServices';
+import { endBuildRunInWorkspace } from '@/bypassAcl/brainServices';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
 // ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
@@ -146,6 +148,16 @@ export const internalWorkflowClawCallback = controller(api.internal.workflowClaw
 export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, clawOptions, async ({ params, body }) =>
   handleClawCallAiCallback(params, body),
 );
+
+/**
+ * POST /internal/claw/brain-build-ended { userId, workspaceId }: the person's brain build run ended.
+ * The batch it left unfinished is stopped now (services/brain/brainWrites.ts endBuildRun).
+ */
+export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, clawOptions, async ({ body }) => {
+  if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
+  const ended = await endBuildRunInWorkspace(body.userId, body.workspaceId, body.runStartedAt);
+  return { success: true as const, ...ended };
+});
 
 /** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */
 export const internalClawUserProfile = controller(api.internal.clawUserProfile, clawOptions, async ({ body }) => {

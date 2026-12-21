@@ -10,6 +10,8 @@ import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
+import { brainBuildRunEnded } from "../lib/brain-card.js";
+import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 const log = createLogger("run-recovery-worker");
 
 const RECOVERY_PREFIX = "run-recovery:";
@@ -529,6 +531,12 @@ async function markExhausted(state: RunRecoveryState, reason: string): Promise<v
   state.retryScheduled = false;
   await saveState(state);
   await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+
+  // Recovery gave up, so no result will come: a Brain build run ends here (R17), and Spaces stops
+  // the batch it left unfinished (brain-card.ts checks it is the conversation's current build run).
+  if (state.sessionContext.agentSlug === BRAIN_BUILDER_AGENT_SLUG) {
+    await brainBuildRunEnded(state.sessionContext.conversationId, [state.rootSessionId, state.activeSessionId], { completed: false }).catch(() => false);
+  }
 
   // If any attempt actually answered, the user already has what they asked for
   // and a "recovery exhausted" card just tells them the service is broken while

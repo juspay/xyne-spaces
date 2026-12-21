@@ -153,8 +153,60 @@ export interface BrainSearchInput {
   keywords: string;
   /** One sentence of what is wanted, matched by meaning (vector search). Defaults to the keywords. */
   meaning?: string;
+  /**
+   * Exact search ("grep"): only pages and sources that contain `keywords` as an exact phrase (or one
+   * of its identifiers), with no search by meaning.
+   */
+  exact?: boolean;
+  /** Page kinds to keep, e.g. ["decision", "meeting"]. */
+  kind?: string[];
+  /** Events on or after this day (YYYY-MM-DD, UTC). */
+  after?: string;
+  /** Events before this day, exclusive (YYYY-MM-DD, UTC). */
+  before?: string;
+  /** A person's name as written in events: only events they took part in. */
+  participant?: string;
+  /** "relevance" (default) or "newest" (by date). */
+  order?: 'relevance' | 'newest';
   limit?: number;
   offset?: number;
+}
+
+/** Whether the search has a filter (kind, dates or participant), so it may run without keywords. */
+export function hasSearchFilters(input: BrainSearchInput): boolean {
+  return Boolean(input.kind?.length || input.after || input.before || input.participant);
+}
+
+/**
+ * Pages only: brain_page also holds tasks (pageType "task"), which must never come back as pages
+ * (must-haves-spec.md §3). Every page query adds this.
+ */
+function pagesOnly(params: VespaQueryParams): string {
+  return ` and (pageType contains ${params.bind('pageType', 'thing')} or pageType contains ${params.bind('pageType', 'event')})`;
+}
+
+/** Epoch ms at 00:00 UTC of a YYYY-MM-DD day; refuses anything else. */
+function dayToMs(day: string, name: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ClawVespaError(400, `${name} must be a date like 2026-12-07`);
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(ms)) throw new ClawVespaError(400, `${name} must be a date like 2026-12-07`);
+  return ms;
+}
+
+/** The search's filters: kinds (bound), a date range on `dateField` (validated integers) and a participant (bound). */
+function searchFilters(params: VespaQueryParams, input: BrainSearchInput, dateField: string): string {
+  let where = '';
+  if (input.kind?.length) {
+    const kinds = input.kind.map((kind) => `kind contains ${params.bind('kind', kind.trim().toLowerCase())}`);
+    where += ` and (${kinds.join(' or ')})`;
+  }
+  if (input.after) where += ` and ${dateField} >= ${dayToMs(input.after, 'after')}`;
+  if (input.before) where += ` and ${dateField} < ${dayToMs(input.before, 'before')}`;
+  if (input.participant) {
+    // Names are hashed the way ingest stored them: lower-cased and trimmed.
+    where += ` and participants contains ${params.bind('participants', input.participant.trim().toLowerCase())}`;
+  }
+  return where;
 }
 
 /**
@@ -178,11 +230,29 @@ export function identifierTokens(text: string): string[] {
  *   or identifiers contains @identifiers_0 ...              has an exact identifier
  */
 function matchAny(params: VespaQueryParams, input: BrainSearchInput, vectorField: string, targetHits: number): string {
+  if (input.exact) return matchExact(params, input);
+
   const conditions = [
     `({targetHits:${targetHits}}nearestNeighbor(${vectorField}, q_gte))`,
     `userInput(${params.bind('keywords', input.keywords)})`,
   ];
   for (const identifier of identifierTokens(`${input.keywords} ${input.meaning ?? ''}`)) {
+    conditions.push(`identifiers contains ${params.bind('identifiers', identifier)}`);
+  }
+  return `(${conditions.join(' or ')})`;
+}
+
+/**
+ * The matching part of an exact search: the keywords as one phrase in the searchable text (title,
+ * aliases, one-liner and body of a page; title, synopsis and text of a source), or an identifier in
+ * them. No search by meaning, so nothing merely similar comes back.
+ *
+ *   ({grammar:"phrase"}userInput(@keywords_0))   contains the exact phrase (case and word forms aside)
+ *   or identifiers contains @identifiers_0 ...    has an exact identifier
+ */
+function matchExact(params: VespaQueryParams, input: BrainSearchInput): string {
+  const conditions = [`({grammar:"phrase"}userInput(${params.bind('keywords', input.keywords)}))`];
+  for (const identifier of identifierTokens(input.keywords)) {
     conditions.push(`identifiers contains ${params.bind('identifiers', identifier)}`);
   }
   return `(${conditions.join(' or ')})`;
@@ -212,8 +282,15 @@ export function buildPageSearch(input: BrainSearchInput, principal: BrainPrincip
   // The vector search must find enough candidates to fill the requested page.
   const targetHits = Math.max(50, offset + limit);
 
-  const where = `${callerFilter(params, principal)}${folderFilter(params, folderId)} and ${matchAny(params, input, 'embedding', targetHits)}`;
-  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, offset, summary: 'lean', meaning: meaningOf(input) });
+  let where = `${callerFilter(params, principal)}${pagesOnly(params)}${folderFilter(params, folderId)}`;
+  where += searchFilters(params, input, 'date');
+  // With filters, keywords are optional: the filters alone select ("my decisions this week").
+  if (input.keywords.trim()) where += ` and ${matchAny(params, input, 'embedding', targetHits)}`;
+  // Newest: events by when they happened, thing pages by their newest cited source.
+  if (input.order === 'newest') where += ' order by date desc, lastSourceAt desc';
+
+  const meaning = input.keywords.trim() ? meaningOf(input) : undefined;
+  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, offset, summary: 'lean', ...(meaning ? { meaning } : {}) });
 }
 
 /**
@@ -222,8 +299,53 @@ export function buildPageSearch(input: BrainSearchInput, principal: BrainPrincip
  */
 export function buildSourceSearch(input: BrainSearchInput, principal: BrainPrincipal, folderId: string | null): VespaRequest {
   const params = new VespaQueryParams();
-  const where = `${callerFilter(params, principal)}${folderFilter(params, folderId)} and ${matchAny(params, input, 'chunk_embeddings', 50)}`;
-  return vespaRequest(BRAIN_SOURCE, where, params, { hits: SEARCH_SOURCES, summary: 'hit', meaning: meaningOf(input) });
+  let where = `${callerFilter(params, principal)}${folderFilter(params, folderId)}`;
+  // Sources have no kind or participants; a date range filters on when the call or thread happened.
+  if (input.after) where += ` and occurredAt >= ${dayToMs(input.after, 'after')}`;
+  if (input.before) where += ` and occurredAt < ${dayToMs(input.before, 'before')}`;
+  if (input.keywords.trim()) where += ` and ${matchAny(params, input, 'chunk_embeddings', 50)}`;
+  if (input.order === 'newest') where += ' order by occurredAt desc';
+
+  const meaning = input.keywords.trim() ? meaningOf(input) : undefined;
+  return vespaRequest(BRAIN_SOURCE, where, params, { hits: SEARCH_SOURCES, summary: 'hit', ...(meaning ? { meaning } : {}) });
+}
+
+/** What find-task looks for (must-haves-spec.md §3). Open tasks unless `state` says otherwise. */
+export interface TaskSearchInput {
+  /** One task by id, whatever its state. */
+  taskId?: string;
+  text?: string;
+  owner?: string;
+  for?: string;
+  /** The track's slug. */
+  track?: string;
+  state?: string;
+  limit?: number;
+}
+
+/** The brain's tasks (brain_page, pageType "task") matching the text and filters, with their whole file. */
+export function buildTaskSearch(input: TaskSearchInput, principal: BrainPrincipal, trackDocId: string | null): VespaRequest {
+  const params = new VespaQueryParams();
+  const limit = clampInt(input.limit, { min: 1, max: 20, fallback: 8 });
+
+  let where = `${callerFilter(params, principal)} and pageType contains ${params.bind('pageType', 'task')}`;
+  if (input.taskId) {
+    where += ` and slug contains ${params.bind('slug', input.taskId)}`;
+    return vespaRequest(BRAIN_PAGE, where, params, { hits: 1 });
+  }
+  if (input.state) {
+    where += ` and state contains ${params.bind('state', input.state)}`;
+  } else {
+    where += ` and (state contains ${params.bind('state', 'requested')} or state contains ${params.bind('state', 'committed')})`;
+  }
+  // Names are hashed the way ingest stored them: lower-cased and trimmed.
+  if (input.owner) where += ` and owner contains ${params.bind('owner', input.owner.trim().toLowerCase())}`;
+  if (input.for) where += ` and for contains ${params.bind('for', input.for.trim().toLowerCase())}`;
+  if (trackDocId) where += ` and partOf contains ${params.bind('partOf', trackDocId)}`;
+
+  const text = input.text?.trim() ?? '';
+  if (text) where += ` and ${matchAny(params, { keywords: text }, 'embedding', 50)}`;
+  return vespaRequest(BRAIN_PAGE, where, params, { hits: limit, ...(text ? { meaning: text } : {}) });
 }
 
 /**
@@ -254,7 +376,7 @@ export function buildPagesByDocId(docIds: readonly string[], principal: BrainPri
   if (docIds.length === 0) throw new ClawVespaError(400, 'No page to read.');
   const params = new VespaQueryParams();
   const matches = docIds.map((id) => `docId contains ${params.bind('docId', id)} or slug contains ${params.bind('slug', id)}`);
-  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)} and (${matches.join(' or ')})`, params, { hits: docIds.length });
+  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)}${pagesOnly(params)} and (${matches.join(' or ')})`, params, { hits: docIds.length });
 }
 
 /** At most this many docIds per titles request. */
@@ -271,13 +393,13 @@ export function buildPageTitles(docIds: readonly string[], principal: BrainPrinc
   const matches = docIds.map((id) => `docId contains ${params.bind('docId', id)} or slug contains ${params.bind('slug', id)}`);
   // A slug can match in both brains, so allow two hits per id.
   const hits = Math.min(docIds.length * 2, TITLES_MAX * 2);
-  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)} and (${matches.join(' or ')})`, params, { hits, summary: 'lean' });
+  return vespaRequest(BRAIN_PAGE, `${callerFilter(params, principal)}${pagesOnly(params)} and (${matches.join(' or ')})`, params, { hits, summary: 'lean' });
 }
 
 /** "Linked from": the pages whose links point at `docId`. */
 export function buildLinkedFrom(docId: string, principal: BrainPrincipal, hits: number): VespaRequest {
   const params = new VespaQueryParams();
-  const where = `${callerFilter(params, principal)} and links.value contains ${params.bind('links', docId)}`;
+  const where = `${callerFilter(params, principal)}${pagesOnly(params)} and links.value contains ${params.bind('links', docId)}`;
   return vespaRequest(BRAIN_PAGE, where, params, { hits, summary: 'lean' });
 }
 

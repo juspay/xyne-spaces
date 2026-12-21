@@ -8,6 +8,7 @@ import { useInlineEdit } from './useInlineEdit';
 import { XyneAIStar } from '../../icons/xyne-ai';
 import { CollectionStatusBadgeV2 } from './CollectionStatusBadgeV2';
 import { FileFailedBadgeV2 } from './FileFailedBadgeV2';
+import type { EntryAction } from './EntryGridV2';
 
 export interface ColumnDef {
   key: string;
@@ -44,6 +45,8 @@ interface EntryListV2Props {
    *  at the collections root). Returning undefined falls back to the built-in
    *  resolver. */
   resolveColumnValue?: (entry: CollectionChild, key: string) => string | undefined;
+  /** Per-row veto for Share / Rename / Delete (e.g. a Brain's fixed layout); every action is allowed when omitted. */
+  actionAllowed?: (entry: CollectionChild, action: EntryAction) => boolean;
 }
 
 // Inline editable name cell. Same UX as the cards: Enter commits, Escape
@@ -90,7 +93,9 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
   onRenameCancel,
   scrollParentRef,
   resolveColumnValue,
+  actionAllowed,
 }) => {
+  const allows = (entry: CollectionChild, action: EntryAction): boolean => actionAllowed?.(entry, action) ?? true;
   // Reserve a tail gutter for whichever action affordances are wired up so
   // grid columns don't shift between rows with/without actions. Each button
   // is 36 px wide.
@@ -307,7 +312,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                         <XyneAIStar size={14} />
                       </button>
                     ) : null}
-                    {onShare ? (
+                    {onShare && allows(e, 'share') ? (
                       <button
                         type='button'
                         aria-label={`Share ${e.name}`}
@@ -323,7 +328,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                         <Share2 className='h-3.5 w-3.5' strokeWidth={1.75} />
                       </button>
                     ) : null}
-                    {onRename ? (
+                    {onRename && allows(e, 'rename') ? (
                       <button
                         type='button'
                         aria-label={`Rename ${e.name}`}
@@ -339,7 +344,7 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
                         <Pencil className='h-3.5 w-3.5' strokeWidth={1.75} />
                       </button>
                     ) : null}
-                    {onDelete ? (
+                    {onDelete && allows(e, 'delete') ? (
                       <button
                         type='button'
                         aria-label={`Delete ${e.name}`}

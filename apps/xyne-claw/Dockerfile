@@ -37,6 +37,7 @@ COPY packages/icons/package.json            packages/icons/
 COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/xyne-claw-shared/package.json packages/xyne-claw-shared/
+COPY packages/brain-core/package.json packages/brain-core/
 COPY apps/xyne-claw/package.json            apps/xyne-claw/
 
 # `...` pulls in litellm-client, xyne-claw-shared, and kata-sdk automatically.
@@ -50,6 +51,7 @@ COPY packages/icons            packages/icons
 COPY packages/litellm-client   packages/litellm-client
 COPY packages/storage          packages/storage
 COPY packages/xyne-claw-shared packages/xyne-claw-shared
+COPY packages/brain-core packages/brain-core
 COPY apps/xyne-claw/tsconfig.json apps/xyne-claw/
 COPY apps/xyne-claw/src           apps/xyne-claw/src
 COPY apps/xyne-claw/skills        apps/xyne-claw/skills
@@ -64,6 +66,7 @@ COPY apps/xyne-claw/scripts       apps/xyne-claw/scripts
 RUN pnpm --filter @xyne/litellm-client run build && \
     pnpm --filter @xyne/storage run build && \
     pnpm --filter @xyne/icons run build && \
+    pnpm --filter @xyne/brain-core run build && \
     pnpm --filter xyne-claw run typecheck
 
 # Production image

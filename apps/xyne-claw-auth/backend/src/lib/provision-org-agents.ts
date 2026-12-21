@@ -1,4 +1,6 @@
 import type { Prisma } from "@prisma/client";
+import { BRAIN_BUILDER_AGENT_SLUG, brainBuilderAgentDefinition } from "xyne-claw-shared/brain-builder";
+import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 
@@ -16,6 +18,11 @@ const DEFAULT_AGENT_SLUGS = ["ask-ai", "xyne-spaces-architect", "call-intelligen
  * ownerUserId — those are org/installation-specific.
  */
 export async function provisionDefaultAgents(orgId: string): Promise<void> {
+  if (CONFIG.brainIngestEnabled) {
+    await ensureBrainBuilderAgent(orgId).catch((err) =>
+      log.error(`[provision-org-agents] brain-builder failed orgId=${orgId}`, { err }),
+    );
+  }
   const existing = await prisma.agent.findMany({
     where: { orgId, slug: { in: [...DEFAULT_AGENT_SLUGS] } },
     select: { slug: true },
@@ -93,4 +100,55 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
 
     log.info(`[provision-org-agents] provisioned slug=${slug} orgId=${orgId} skills=${source.skills.length} tools=${source.tools.length}`);
   }
+}
+
+/**
+ * The brain-builder ("Brain") agent, from its definition in code (xyne-claw-shared/brain-builder):
+ * created in `orgId` when missing, and its prompt, tools and wording kept in step with the code.
+ * Like the other built-in agents it posts in a workspace only once a workspace admin adds it to
+ * Spaces there (agents.ts register-in-spaces).
+ */
+export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
+  const def = brainBuilderAgentDefinition();
+  const existing = await prisma.agent.findUnique({
+    where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
+    select: { name: true, description: true, systemPrompt: true, config: true },
+  });
+  const config = def.config as unknown as Prisma.InputJsonValue;
+  if (!existing) {
+    await prisma.agent.create({
+      data: {
+        slug: BRAIN_BUILDER_AGENT_SLUG,
+        orgId,
+        name: def.name,
+        description: def.description,
+        systemPrompt: def.systemPrompt,
+        scope: def.scope,
+        color: def.color,
+        config,
+      },
+    });
+    log.info(`[provision-org-agents] provisioned slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
+    return;
+  }
+  const same =
+    existing.name === def.name &&
+    existing.description === def.description &&
+    existing.systemPrompt === def.systemPrompt &&
+    stableJson(existing.config) === stableJson(def.config);
+  if (same) return;
+  await prisma.agent.update({
+    where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
+    data: { name: def.name, description: def.description, systemPrompt: def.systemPrompt, config },
+  });
+  log.info(`[provision-org-agents] updated slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
+}
+
+/** JSON with object keys sorted (Postgres jsonb does not keep key order). */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
 }

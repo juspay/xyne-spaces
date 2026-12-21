@@ -1,4 +1,6 @@
 import type { Readable } from 'node:stream';
+import { uploadProblem } from '@xyne/brain-core';
+import { brainLocationOf, brainUploadTarget } from '@/services/brain/brainCollection';
 import { api } from '@xyne/spec';
 import { CollectionRepository } from '../database/repositories/collectionRepository';
 import { ContractError, controller, file as fileAnswer, type Reply } from '@/framework/api';
@@ -175,12 +177,36 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             const results: any[] = [];
             const errors: any[] = [];
 
+            // A Brain takes .txt and .md files of at most 1 MB, into sources/uploads only (brain-ingest-flow.md).
+            const brainTarget = await brainUploadTarget(collectionId, validatedData.parentId);
+            // Indexes of files not to store: in a Brain, anything that isn't a .txt/.md of at most 1 MB.
+            const skipped = new Set<number>();
+            if (brainTarget) {
+                // The files were streamed to storage before this handler ran.
+                if ('refused' in brainTarget) {
+                    await Promise.all(files.map((f) => storageService.deleteFile(f.path).catch(() => undefined)));
+                    throw new ContractError(400, { error: brainTarget.refused });
+                }
+                // Folders may be uploaded too: they land inside sources/uploads (ensureFolderPath below).
+                // The allowed files go in; the rest are dropped and reported, so one stray file doesn't block the batch.
+                const problems = files.map((f) => uploadProblem(f.originalname, f.size));
+                problems.forEach((problem, i) => {
+                    if (!problem) return;
+                    skipped.add(i);
+                    errors.push({ fileName: files[i].originalname, error: problem });
+                });
+                await Promise.all([...skipped].map((i) => storageService.deleteFile(files[i].path).catch(() => undefined)));
+                if (skipped.size === files.length) throw new ContractError(400, { error: problems[0]! });
+            }
+
             logger.info(`[UPLOAD] Starting upload of ${files.length} files to collection ${collectionId}`);
 
             // parentFolderId: the immediate folder to upload into (defaults to root collection)
-            const baseParentFolderId = validatedData.parentId ?? collectionId;
+            const baseParentFolderId =
+                brainTarget && 'folderId' in brainTarget ? brainTarget.folderId : (validatedData.parentId ?? collectionId);
 
             for (let i = 0; i < files.length; i++) {
+                if (skipped.has(i)) continue;
                 const file = files[i];
                 const filePath = paths[i] || '';
 
@@ -518,12 +544,15 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             if (existing) {
                 currentFolderId = existing.id;
             } else {
+                // A new folder takes its parent folder's scope (as createFolder does), so a folder
+                // uploaded into a Brain's sources/uploads stays a Brain source folder.
+                const parent = await this.collectionRepository.findCollectionById(currentFolderId);
                 const newFolder = await this.collectionRepository.createFolder({
                     parentFolderId: currentFolderId,
                     name: folderName,
                     ownerId,
-                    scopeType: collection.scopeType,
-                    scopeId: collection.scopeId,
+                    scopeType: parent?.scopeType ?? collection.scopeType,
+                    scopeId: parent?.scopeId ?? collection.scopeId,
                 });
                 currentFolderId = newFolder.id;
                 logger.info(`[UPLOAD] Auto-created folder: ${folderName}`);
@@ -948,6 +977,18 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
 
             const file = input.files?.[0];
             if (!file) throw new ContractError(400, { error: 'No file provided' });
+
+            // In a Brain a person may replace only their own uploads; pages and call sources are the brain's.
+            const brainLoc = await brainLocationOf(item);
+            if (brainLoc) {
+                const problem = !brainLoc.folderPath.startsWith('sources/uploads')
+                    ? 'Only your own uploads can be replaced in your Brain'
+                    : uploadProblem(file.originalname || item.name, file.size);
+                if (problem) {
+                    await storageService.deleteFile(file.path).catch(() => undefined);
+                    throw new ContractError(400, { error: problem });
+                }
+            }
 
             // File is already in GCS (streamed by versionUpload middleware)
             const newItem = await this.collectionRepository.createItemVersion({

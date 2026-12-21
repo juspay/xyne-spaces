@@ -222,6 +222,7 @@ import { forkRefs } from "../encryption-client.js";
 import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
 import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
 import { takeLlmCitations } from "xyne-claw-shared";
+import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
 import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
@@ -1939,6 +1940,9 @@ async function processBoundTask(
     // an unrestricted orchestrator (see above), which already has everything, so
     // do not create one.
     const effectiveTools = effectiveConfig["tools"];
+    // An agent whose config says `surfaceDefaults: false` gets exactly its own tools (the Brain agent:
+    // its build must run only as its owner, and a `spaces` subagent would call Spaces as the agent).
+    const surfaceDefaults = effectiveConfig["surfaceDefaults"] !== false;
     const isSpacesSurfaceEvent =
       eventType === "APP_MENTIONED" ||
       eventType === "DIRECT_MESSAGE" ||
@@ -1948,6 +1952,7 @@ async function processBoundTask(
       eventType === "scheduled" ||
       (conversationId?.startsWith("scheduled_") ?? false);
     if (
+      surfaceDefaults &&
       isSpacesSurfaceEvent &&
       effectiveTools &&
       typeof effectiveTools === "object" &&
@@ -2859,6 +2864,10 @@ async function processBoundTask(
         return true;
       });
       const granted = allTools.filter(grantedByConfig).length;
+
+      // The brain's build tools belong to the Brain agent alone (they write the person's brain without
+      // an approval card): any other agent's run never gets them, whatever its tool config says.
+      if (agentSlug !== BRAIN_BUILD_AGENT_SLUG) allTools = allTools.filter((t) => !isBrainBuildTool(t.name));
 
       log(
         `Agent tools config applied: ${allTools.length} tools after filtering` +

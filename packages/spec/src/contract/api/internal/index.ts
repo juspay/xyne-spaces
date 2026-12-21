@@ -145,6 +145,22 @@ export const internal = route('/internal', {
     response: callbackResponse,
   },
   /**
+   * A person's brain build run ended, however it ended (xyne-claw-auth, when the run's result comes
+   * back or its recovery gives up). The backend stops the batch the run left unfinished, so the
+   * brain card shows Continue at once. Claw-only: claw-auth's service assertion.
+   */
+  brainBuildEnded: {
+    method: 'POST',
+    path: '/claw/brain-build-ended',
+    body: z.object({
+      userId: z.string().trim().min(1).max(128),
+      workspaceId: z.string().trim().min(1).max(128),
+      /** When the run that ended started (ms): only a batch it claimed is stopped. */
+      runStartedAt: z.number().int().positive().optional(),
+    }),
+    response: z.object({ success: z.literal(true), stopped: z.boolean(), waiting: z.number(), lastBatchFailed: z.boolean() }),
+  },
+  /**
    * The Spaces profile xyne-claw-auth creates its own user row from, the first time that user
    * reaches it (claw-auth has no access to the Spaces DB). Body `{ userId }`, checked by the
    * controller. Claw-only: `x-s2s-key` must be XYNE_CLAW_S2S_KEY.

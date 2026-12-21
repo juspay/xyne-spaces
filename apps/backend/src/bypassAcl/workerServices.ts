@@ -49,6 +49,7 @@ import type { DelayedMessageJobData } from '@/queues/delayedMessageQueue';
 import type { ProactiveEpisodeJob } from '@/queues/proactiveEpisodeQueue';
 import type { ScheduledMessageJobData } from '@/queues/scheduledMessageQueue';
 import { activityService } from '@/services/activity/activityService';
+import { brainFileForJob, handleBrainFile, recordBrainPageName } from '@/services/brain/brainIndexer';
 import { callActivationService } from '@/services/callActivationService';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { conversationService } from '@/services/conversationService';
@@ -2774,6 +2775,31 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		// 		return;
 		// 	}
 		// }
+
+		// A file in a person's Brain goes to the brain's schemas, never to `file` (brain-ingest-flow.md):
+		// brain files stay out of KB search, and out of the indexing orchestrator's file path.
+		if (schema === fileSchema && app === SubApp.COLLECTIONS) {
+			const brainFile = await brainFileForJob(docId);
+			if (brainFile) {
+				if (!config.vespa.brainIngestEnabled) {
+					// Brain ingest is off: the file stays stored, unindexed, and must not show as pending forever.
+					if (jobType !== 'delete' && !job.data.nameOnly) {
+						await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.COMPLETED);
+					}
+					return;
+				}
+				// The quick job queued ahead of the full one: just record that the page exists.
+				if (job.data.nameOnly) {
+					if (jobType !== 'delete') await recordBrainPageName(brainFile);
+					return;
+				}
+				const indexing = jobType !== 'delete';
+				if (indexing) await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.PROCESSING);
+				await handleBrainFile(brainFile, jobType);
+				if (indexing) await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.COMPLETED);
+				return;
+			}
+		}
 
 		// Check if file indexing is enabled
 		if (jobType === 'feed' && schema === fileSchema && !config.enableFileIndexing) {

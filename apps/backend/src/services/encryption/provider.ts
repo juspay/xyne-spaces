@@ -28,6 +28,7 @@ import type {
   ProvisionEntityResult,
   SealEventInput,
   SealFileChunksInput,
+  SealValueFileInput,
   StorageObjectKey,
   TransformRequestInput,
   TransformRequestResult,
@@ -208,6 +209,9 @@ const provider: EncryptionProvider = {
   },
   async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
     return unsupported('sealFileChunks');
+  },
+  async sealValueFile(_input: SealValueFileInput): Promise<FileChunksResult> {
+    return unsupported('sealValueFile');
   },
 
   async openFileChunksForTransit(_input: OpenFileChunksInput): Promise<FileChunksResult> {

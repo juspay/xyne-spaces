@@ -236,6 +236,9 @@ export const CONFIG = {
     ?? process.env["SPACES_BACKEND_URL"]
     ?? "",
   defaultAgentSlug: process.env["DEFAULT_AGENT_SLUG"] ?? "assistant",
+  // The second brain's ingestion (brain-ingest-flow.md), the same flag as the Spaces backend's:
+  // provisions the brain-builder ("Brain") agent per org and serves the brain card route.
+  brainIngestEnabled: ["1", "true", "on", "yes"].includes((process.env["ENABLE_BRAIN_INGEST"] ?? "").trim().toLowerCase()),
   minCronIntervalMinutes: Number(process.env["MIN_CRON_INTERVAL_MINUTES"] ?? 30),
   // Daily Brief fan-out throttle. `concurrency` is the HARD cap on parallel brief
   // runs (= concurrent LLM sessions) since the worker awaits each run to

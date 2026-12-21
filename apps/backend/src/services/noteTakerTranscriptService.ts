@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { addCallToBrains } from '@/services/brain/brainCalls';
 import { CallOrigin } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
@@ -569,6 +570,8 @@ class NoteTakerTranscriptService {
     // an initiatedByInstalledAppId, and never throws.
     // A bot-created call's template output goes out untouched, not via the canvas.
     await emitCallSummaryReadyToApp(call.externalId, rawSummary);
+    // The call goes to the brain inbox of everyone in it (brain-ingest-flow.md, step A2).
+    await addCallToBrains(call.externalId);
   }
 
   /**

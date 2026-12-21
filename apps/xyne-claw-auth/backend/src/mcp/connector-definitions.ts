@@ -87,10 +87,12 @@ export function isWriteToolUnderPolicy(
 /**
  * Whether a call needs the user's approval. Default-deny: a tool runs without
  * approval only if the connector lists it as a read (the adapter's `readTools`, or
- * a catalog connector's "denylist" policy). No definition: it asks.
+ * a catalog connector's "denylist" policy) or as a self-scoped write (`selfScopedWrites`:
+ * it changes only the caller's own private data). No definition: it asks.
  */
 export function isWriteTool(definition: ResolvedConnectorDefinition | undefined, tool: string): boolean {
   if (!definition) return true;
+  if (definition.selfScopedWrites.includes(tool)) return false;
   if (definition.writePolicy) return isWriteToolUnderPolicy(definition.writePolicy, tool);
   return !definition.readTools.includes(tool);
 }
@@ -115,6 +117,8 @@ function buildDynamicDefinition(server: McpServer, row: CustomConnector): Resolv
     healthCheck: parseHealthCheck(row),
     writeTools: writeToolsFromPolicy(writePolicy),
     readTools: writePolicy.mode === "denylist" ? (writePolicy.tools ?? []) : [],
+    // Only code-defined adapters may declare self-scoped writes.
+    selfScopedWrites: [],
     writePolicy,
     staticTools: [],
     forwardFiles: server.forwardFiles === true,
@@ -145,6 +149,7 @@ function fromStaticAdapter(serverType: string): ResolvedConnectorDefinition | un
     healthCheck: adapter.healthCheck,
     writeTools: adapter.writeTools ?? [],
     readTools: adapter.readTools ?? [],
+    selfScopedWrites: adapter.selfScopedWrites ?? [],
     staticTools: adapter.staticTools ?? [],
     forwardFiles: adapter.forwardFiles ?? false,
     buildStdioCommand(credentials): StdioLaunchConfig {

@@ -3394,6 +3394,49 @@ export const clawUserBindingTable = table("claw_user_bindings")
   })
   .primaryKey("clawUserId");
 
+export const brainInboxItemTable = table("brain_inbox")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ownerUserId: string(),
+    itemKey: string(),
+    kind: string(),
+    fileId: string().optional(),
+    versionNumber: number().optional(),
+    sourceId: string().optional(),
+    callId: string().optional(),
+    status: string(),
+    runId: string().optional(),
+    attempts: number(),
+    error: string().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const brainPageTable = table("brain_pages")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ownerUserId: string(),
+    slug: string(),
+    pageId: string(),
+    fileId: string(),
+    type: string(),
+    kind: string(),
+    date: string().optional(),
+    partOf: string().optional(),
+    affects: json<string[]>(),
+    causedBy: json<string[]>(),
+    supersedes: json<string[]>(),
+    links: json<string[]>(),
+    sourceIds: json<string[]>(),
+    participants: json<string[]>(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
 
 // Define relationships
 
@@ -4766,11 +4809,16 @@ export const conversationParticipantTableRelationships = relationships(conversat
   })
 }));
 
-export const emailTableRelationships = relationships(emailTable, ({ one }) => ({
+export const emailTableRelationships = relationships(emailTable, ({ one, many }) => ({
   channel: one({
     sourceField: ["channelId"],
     destField: ["id"],
     destSchema: channelTable,
+  }),
+  tags: many({
+    sourceField: ["id"],
+    destField: ["sourceId"],
+    destSchema: tagTable,
   })
 }));
 
@@ -5238,6 +5286,11 @@ export const collectionItemTableRelationships = relationships(collectionItemTabl
     sourceField: ["collectionId"],
     destField: ["id"],
     destSchema: collectionTable,
+  }),
+  doclingFile: one({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: doclingAsyncFileTable,
   })
 }));
 
@@ -5557,11 +5610,24 @@ export const installedAppPermissionTableRelationships = relationships(installedA
   })
 }));
 
+export const tagTableRelationships = relationships(tagTable, ({ one }) => ({
+  email: one({
+    sourceField: ["sourceId"],
+    destField: ["id"],
+    destSchema: emailTable,
+  })
+}));
+
 export const doclingAsyncFileTableRelationships = relationships(doclingAsyncFileTable, ({ many }) => ({
   parts: many({
     sourceField: ["fileId"],
     destField: ["fileId"],
     destSchema: doclingAsyncPartTable,
+  }),
+  collectionItems: many({
+    sourceField: ["fileId"],
+    destField: ["fileId"],
+    destSchema: collectionItemTable,
   })
 }));
 
@@ -5795,6 +5861,8 @@ export const schema = createSchema(
       agentProactivityXorCallTable,
       agentProactivityXorQuestionTable,
       clawUserBindingTable,
+      brainInboxItemTable,
+      brainPageTable,
     ],
     relationships: [
       agentTableRelationships,
@@ -5917,6 +5985,7 @@ export const schema = createSchema(
       availableAppPermissionTableRelationships,
       appPermissionTableRelationships,
       installedAppPermissionTableRelationships,
+      tagTableRelationships,
       doclingAsyncFileTableRelationships,
       doclingAsyncPartTableRelationships,
       entityTableRelationships,
@@ -6128,3 +6197,5 @@ export type AgentProactivityDecision = Row<typeof schema.tables.agent_proactivit
 export type AgentProactivityXorCall = Row<typeof schema.tables.agent_proactivity_xor_calls>;
 export type AgentProactivityXorQuestion = Row<typeof schema.tables.agent_proactivity_xor_questions>;
 export type ClawUserBinding = Row<typeof schema.tables.claw_user_bindings>;
+export type BrainInboxItem = Row<typeof schema.tables.brain_inbox>;
+export type BrainPage = Row<typeof schema.tables.brain_pages>;

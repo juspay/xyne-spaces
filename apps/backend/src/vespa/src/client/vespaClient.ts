@@ -575,6 +575,40 @@ class VespaClient {
     }
   }
 
+  /**
+   * A whole-document put under an explicit document id, for schemas whose document id isn't a field
+   * (the brain's `<ownerId>~<id>`). Goes through the feed endpoint (the encryption gateway) like insert.
+   */
+  async putDocument(
+    schema: string,
+    id: string,
+    fields: Record<string, unknown>,
+    options: { namespace: string; workspaceId?: string },
+  ): Promise<void> {
+    const url = `${this.feedEndpoint}${documentPath(options.namespace, schema, id)}`;
+    const response = await this.fetchWithRetry(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.workspaceId ? { 'X-Workspace-Id': options.workspaceId } : {}),
+      },
+      body: JSON.stringify({ fields }),
+    }, 0, this.feedTimeoutMs);
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      throw new Error(`Failed to put ${schema}/${id}: ${response.status} ${body.slice(0, 300)}`);
+    }
+  }
+
+  /** Delete a document by its explicit id; a missing document isn't an error. */
+  async removeDocument(schema: string, id: string, options: { namespace: string }): Promise<void> {
+    const url = `${this.feedEndpoint}${documentPath(options.namespace, schema, id)}`;
+    const response = await this.fetchWithRetry(url, { method: 'DELETE' });
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Failed to delete ${schema}/${id}: ${response.status}`);
+    }
+  }
+
   async deleteDocument(options: VespaConfigValues & { docId: string }): Promise<void> {
     const { docId, namespace, schema } = options;
 
