@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { RUN_TEXT_HIDDEN } from "../lib/types";
+import { RUN_TEXT_HIDDEN, runTaskText } from "../lib/types";
 import { useNavigate } from "react-router-dom";
 import { listRuns, pollChatMessages, rateRun, exportSessionUrl, type AgentRun, type ChatMsg } from "../lib/api";
 
@@ -798,7 +798,7 @@ function SessionDetailDrawer({ session, userId, onClose, onSelectRun, onRated }:
             // Fallback: use AgentRun data directly (e.g., old Spaces sessions with no ChatMessage rows)
             session.runs.map((r) => (
               <Fragment key={r.id}>
-                <MessageBubble message={{ id: `${r.id}-u`, role: "user", content: r.task ?? RUN_TEXT_HIDDEN }} />
+                <MessageBubble message={{ id: `${r.id}-u`, role: "user", content: runTaskText(r.task) ?? RUN_TEXT_HIDDEN }} />
                 <MessageBubble
                   message={{
                     id: `${r.id}-a`,

@@ -15,6 +15,7 @@ import {
   TransitMessage,
   TransitReader,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
+import { isSealedText } from '../../../../../packages/xyne-claw-shared/browser/device';
 import type {
   ConversationHistory as ConversationHistoryType,
   Message,
@@ -180,8 +181,9 @@ export async function fetchV2Conversations(
       // rowId is unique even when a non-chat thread lists once per agent.
       id: conv.rowId,
       sessionId: conv.conversationId,
-      title: conv.title || 'New Chat',
-      titleGenerated: conv.titleGenerated === true && Boolean(conv.title),
+      // A title still holding a sealed task's reference reads as an untitled chat.
+      title: (!isSealedText(conv.title) && conv.title) || 'New Chat',
+      titleGenerated: conv.titleGenerated === true && Boolean(conv.title) && !isSealedText(conv.title),
       channelId: '',
       isStarred: conv.pinned === true,
       lastUpdated: new Date(conv.lastMessageAt),
@@ -447,7 +449,11 @@ export async function fetchV2ConversationMessages(
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: errorInfo ? '' : msg.content,
+      content: errorInfo
+        ? ''
+        : isUser && isSealedText(msg.content)
+          ? 'Encrypted message'
+          : msg.content,
       ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
       isStreaming: false,

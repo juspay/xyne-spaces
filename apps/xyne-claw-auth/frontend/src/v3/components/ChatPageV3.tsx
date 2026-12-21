@@ -76,6 +76,7 @@ import { ContextPicker } from "../../components/ContextPicker";
 import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
+import { isSealedText } from "../../lib/device";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -5307,7 +5308,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     (conv: ConversationWithAgent): string => {
       const custom = convMeta.customTitle(conv.conversationId);
       if (custom) return custom;
-      return conv.title || "Untitled";
+      return (!isSealedText(conv.title) && conv.title) || "Untitled";
     },
     [convMeta],
   );

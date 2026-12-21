@@ -12,12 +12,7 @@ export { TURN_HANDOFF_SUMMARY_FALLBACK };
 const HANDOFF_POLL_MS = 500;
 const HANDOFF_TIMEOUT_MS = 30_000;
 
-const TURN_CONTROL_COMMAND_RE = /(?:^|\s)\/(?:stop|cancel|clear)\s*$/i;
-
-export function isTurnControlCommand(task: string): boolean {
-  const trimmed = task.trim();
-  return TURN_CONTROL_COMMAND_RE.test(trimmed) || /^\/(?:stop|cancel|clear)\b/i.test(trimmed);
-}
+export { isTurnControlCommand } from "xyne-claw-shared";
 
 const LIVE_HARNESS_STATUSES = new Set(["claimed", "running"]);
 

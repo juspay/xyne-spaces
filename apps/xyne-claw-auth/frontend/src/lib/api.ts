@@ -5,12 +5,14 @@ import {
   connectionSignatureHeaders,
   credentialSignature,
   deviceClient,
+  forgetTaskIntake,
   HttpError,
+  isSealedText,
+  prepareChatTurn,
   sealTypedKey,
   shareSignature,
   type AgentGrant,
   type CredentialIntake,
-  runSignatureHeaders,
   spacesVouch,
   toolSignature,
   type ConnectionDelegation,
@@ -3555,11 +3557,20 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * the agent (`agent`: the chat's slug), the message exactly as sent (claw-auth starts the run with it unchanged) and the key the reply
  * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
- * message isn't sent.
+ * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
+ * plane and `sealedTask` is sent in its place (prepareChatTurn).
  */
-async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[]): Promise<Record<string, string>> {
+async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[]): ReturnType<typeof prepareChatTurn> {
   await devices.ensure({ name: userId });
-  return runSignatureHeaders(conversationId, agent, message, transitKey, attached);
+  return prepareChatTurn({
+    clawApiBase: AUTH_API_URL,
+    slug: agent,
+    conversationId,
+    text: message,
+    transitKey,
+    attached,
+    fetch: (url, init) => fetch(url, { ...init, headers: { ...init?.headers, "x-user-id": userId } }),
+  });
 }
 
 export type { DeviceList } from "./device";
@@ -3752,6 +3763,7 @@ export async function sendChatMessage(
   const transitHeader = await transitHeaders();
   // A new chat names its conversation here, so the device can sign the run for it.
   const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
+  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext);
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",
@@ -3759,10 +3771,10 @@ export async function sendChatMessage(
       "Content-Type": "application/json",
       "x-user-id": userId,
       ...transitHeader,
-      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext)),
+      ...turn.headers,
     },
     body: JSON.stringify({
-      message,
+      ...(turn.sealedTask ? { sealedTask: turn.sealedTask } : { message }),
       conversationId: chatId,
       userId,
       ...(attachmentIds?.length ? { attachmentIds } : {}),
@@ -3809,6 +3821,8 @@ export async function sendChatMessage(
     dataLines = [];
     try {
       const data = JSON.parse(dataStr);
+      // The data plane's intake key changed: the next turn asks claw-auth for it again.
+      if (data?.errorCode === "intake-key-changed") forgetTaskIntake(slug);
       if (currentEvent === "meta" && data.conversationId) {
         convId = data.conversationId;
         if (cb.onConversationId) cb.onConversationId(String(data.conversationId));
@@ -4065,7 +4079,12 @@ async function openTransitHistory<
     return history;
   });
   const answers = checkedAnswers(opened);
-  return { ...opened, data: opened.data.map((m) => (answers.has(m.id) ? { ...m, content: answers.get(m.id)! } : m)) };
+  return {
+    ...opened,
+    data: opened.data.map((m) =>
+      answers.has(m.id) ? { ...m, content: answers.get(m.id)! } : m.role === "user" && isSealedText(m.content) ? { ...m, content: "Encrypted message" } : m,
+    ),
+  };
 }
 
 export interface LiveStreamCallbacks {

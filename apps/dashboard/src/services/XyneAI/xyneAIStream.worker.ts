@@ -13,7 +13,12 @@ import {
   TransitReader,
   transitHeaders,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
-import { runSignatureHeaders } from '../../../../../packages/xyne-claw-shared/browser/device';
+import {
+  forgetTaskIntake,
+  HttpError,
+  prepareChatTurn,
+  runSignatureHeaders,
+} from '../../../../../packages/xyne-claw-shared/browser/device';
 /**
  * Web Worker for XyneAI Streaming
  * Runs API calls on a separate thread to avoid blocking the main UI thread
@@ -258,6 +263,9 @@ async function openTransitEvent(
  */
 const CLAW_DEVICE_REQUIRED = "claw-device-required: This browser isn't approved to use Claw yet.";
 
+/** cmd+K's answer agent (Spaces' CMDK_ANSWER_AGENT_SLUG). */
+const CMDK_ANSWER_AGENT = 'cmdk-answer';
+
 /**
  * Execute a streaming request
  */
@@ -282,14 +290,29 @@ async function executeStream(
     // The agent the run is for: the one this chat names, or the default the Spaces API gives a
     // chat that names none (the same constant).
     // What is attached is signed too: the data plane scopes the run's Spaces calls to it.
-    const deviceHeader = await runSignatureHeaders(
-      sessionId,
-      requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG,
-      requestBody.query,
-      transitKeyHeader['x-claw-transit-key'],
-      requestBody.attachedContext,
-    ).catch(() => {
-      throw new Error(CLAW_DEVICE_REQUIRED);
+    // A turn is sealed for the data plane when claw-auth names an intake key (prepareChatTurn),
+    // except cmd+K's answer agent: Spaces searches with its query.
+    const agentSlug = requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG;
+    const transitKey = transitKeyHeader['x-claw-transit-key'];
+    const turn = await (
+      agentSlug === CMDK_ANSWER_AGENT
+        ? runSignatureHeaders(
+            sessionId,
+            agentSlug,
+            requestBody.query,
+            transitKey,
+            requestBody.attachedContext,
+          ).then(headers => ({ headers, sealedTask: undefined }))
+        : prepareChatTurn({
+            clawApiBase: CLAW_API_BASE,
+            slug: agentSlug,
+            conversationId: sessionId,
+            text: requestBody.query,
+            transitKey,
+            attached: requestBody.attachedContext,
+          })
+    ).catch((err: unknown) => {
+      throw err instanceof HttpError ? new Error(CLAW_DEVICE_REQUIRED) : err;
     });
     // eslint-disable-next-line local-rules/no-fetch-use-axios
     const response = await fetch(url, {
@@ -299,13 +322,18 @@ async function executeStream(
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
         ...transitKeyHeader,
-        ...deviceHeader,
+        ...turn.headers,
       },
       credentials: 'include',
       // eslint-disable-next-line @typescript-eslint/naming-convention
       body: JSON.stringify({
-        query: requestBody.query,
-        ...(requestBody.displayQuery && { display_query: requestBody.displayQuery }),
+        // A sealed turn sends its box and no text.
+        ...(turn.sealedTask
+          ? { sealedTask: turn.sealedTask }
+          : {
+              query: requestBody.query,
+              ...(requestBody.displayQuery && { display_query: requestBody.displayQuery }),
+            }),
         /* eslint-disable @typescript-eslint/naming-convention */
         channel_ids: requestBody.channelIds,
         ...(requestBody.canvasIds &&
@@ -433,6 +461,8 @@ async function executeStream(
 
             // Ignore heartbeat pings sent to keep the connection alive
             if (data['type'] === 'ping') continue;
+            // The data plane's intake key changed: the next turn asks claw-auth for it again.
+            if (data['errorCode'] === 'intake-key-changed') forgetTaskIntake(agentSlug);
 
             if (data['type'] === 'transit_meta') {
               const meta = TransitMeta.safeParse(data).data;
