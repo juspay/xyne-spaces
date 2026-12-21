@@ -55,7 +55,9 @@ export const CardHeader: React.FC<{
       {icon && <CardTitleIcon>{icon}</CardTitleIcon>}
       <span className='min-w-0 truncate font-medium text-foreground'>{title}</span>
       {meta && (
-        <span className='flex shrink-0 items-center gap-2 text-muted-foreground'>{meta}</span>
+        <span className='flex shrink-0 items-center gap-2 text-xs text-muted-foreground'>
+          {meta}
+        </span>
       )}
     </>
   );
@@ -67,7 +69,7 @@ export const CardHeader: React.FC<{
           type='button'
           onClick={onExpand}
           aria-label={expandAriaLabel}
-          className='group/card-header -mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-[13px] leading-5 outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+          className='group/card-header -mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm leading-5 outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
           data-track-category={trackCategory}
           data-track-name={trackName}
         >
@@ -77,9 +79,7 @@ export const CardHeader: React.FC<{
           </span>
         </button>
       ) : (
-        <div className='flex min-w-0 flex-1 items-center gap-2 text-[13px] leading-5'>
-          {content}
-        </div>
+        <div className='flex min-w-0 flex-1 items-center gap-2 text-sm leading-5'>{content}</div>
       )}
       {actions && <div className='flex shrink-0 items-center gap-1'>{actions}</div>}
     </div>

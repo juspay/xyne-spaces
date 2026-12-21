@@ -176,7 +176,7 @@ export const PrNode: React.FC<PrNodeProps> = ({ node }) => {
         trackName='OPEN_DETAILS_PREVIEW'
       />
       {props.desc && (
-        <p className='-mt-1 line-clamp-1 px-4 pb-3 text-[13px] leading-5 text-muted-foreground'>
+        <p className='-mt-1 line-clamp-1 px-4 pb-3 text-xs leading-4 text-muted-foreground'>
           {props.desc}
         </p>
       )}

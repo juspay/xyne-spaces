@@ -106,7 +106,7 @@ export const McpConfigureNode: React.FC<McpConfigureNodeProps> = ({ node }) => {
         meta={<StatusChip label='Required' tone='muted' />}
       />
       <div className='px-4 pb-3'>
-        <p className='line-clamp-2 text-sm leading-5 text-foreground/70'>
+        <p className='line-clamp-2 text-xs leading-4 text-muted-foreground'>
           {props.reason?.trim() || `Add credentials so this agent can use ${title}.`}
         </p>
         <div className='mt-3 grid gap-2'>

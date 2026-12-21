@@ -111,11 +111,17 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
       <CardHeader
         className='px-4 py-2.5'
         icon={<TicketToken size={16} />}
-        title={props.xyneId ?? 'New ticket'}
+        title={
+          <>
+            {props.xyneId && (
+              <span className='font-normal text-muted-foreground'>{props.xyneId} </span>
+            )}
+            {props.title}
+          </>
+        }
         meta={<StatusChip label='Draft' tone='muted' />}
         actions={<span className='hidden @min-[36rem]:flex'>{details}</span>}
       />
-      <p className='px-4 pb-3 text-sm leading-5 text-foreground/90'>{props.title}</p>
       <div className='-mt-1 px-4 pb-3 @min-[36rem]:hidden'>{details}</div>
 
       {hasActions && (

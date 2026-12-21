@@ -130,14 +130,14 @@ export const UpdateAgentCard: React.FC<{ node: FlowComponent; props: AgentUpdate
       <div className='flex flex-col gap-3 px-4 pb-3'>
         <div className='flex flex-col gap-3'>
           {props.summary && (
-            <span className='block wrap-break-word text-sm leading-5 text-foreground/90'>
+            <span className='block wrap-break-word text-xs leading-4 text-muted-foreground'>
               {props.summary}
             </span>
           )}
 
           {props.changes.map(change => (
             <div key={change.field} className='flex min-w-0 flex-col gap-1'>
-              <span className='text-sm font-semibold leading-5 text-foreground'>
+              <span className='text-[13px] font-medium leading-5 text-foreground'>
                 {change.label}
               </span>
               <ChangeValue change={change} />

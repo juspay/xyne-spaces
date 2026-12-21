@@ -211,7 +211,7 @@ export const DraftAgentCard: React.FC<{ node: FlowComponent; props: AgentDraftPr
       {(agent.description || props.note) && (
         <div className='flex min-w-0 flex-col gap-1 px-4 pb-3'>
           {agent.description && (
-            <span className='block wrap-break-word text-sm leading-5 text-foreground/90'>
+            <span className='block wrap-break-word text-xs leading-4 text-muted-foreground'>
               {agent.description}
             </span>
           )}

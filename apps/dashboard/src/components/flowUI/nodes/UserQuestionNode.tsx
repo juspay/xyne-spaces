@@ -210,8 +210,8 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
         <div className='flex flex-col gap-3 px-4 pb-3'>
           {questions.map(question => (
             <div key={question.id} className='flex flex-col gap-0.5'>
-              <p className='text-[13px] leading-5 text-muted-foreground'>{question.question}</p>
-              <p className='text-sm leading-5 text-foreground/90'>
+              <p className='text-xs leading-4 text-muted-foreground'>{question.question}</p>
+              <p className='text-[13px] leading-5 text-foreground/90'>
                 {answered ? answerSummary(question) : 'Dismissed'}
               </p>
             </div>
@@ -248,7 +248,7 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
       />
 
       <div className='flex flex-col gap-2 px-4 pb-3'>
-        <p className='text-sm leading-5 text-foreground'>{activeQuestion.question}</p>
+        <p className='text-[13px] leading-5 text-foreground'>{activeQuestion.question}</p>
 
         <div className='flex flex-col gap-0.5'>
           {activeQuestion.type === 'open_ended' && (
@@ -281,11 +281,9 @@ export const UserQuestionNode: React.FC<UserQuestionNodeProps> = ({ node }) => {
               >
                 <OptionCheck checked={chosen} />
                 <span className='flex min-w-0 flex-1 flex-col'>
-                  <span className='text-sm leading-5 text-foreground/90'>{label}</span>
+                  <span className='text-[13px] leading-5 text-foreground/90'>{label}</span>
                   {description && (
-                    <span className='text-[13px] leading-5 text-muted-foreground'>
-                      {description}
-                    </span>
+                    <span className='text-xs leading-4 text-muted-foreground'>{description}</span>
                   )}
                 </span>
               </button>

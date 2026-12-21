@@ -233,7 +233,7 @@ const ProposedPlan: React.FC<{
             data-track-name='TOGGLE_TODO_MAX'
           >
             <DotSlot>{includedIds.has(todo.id) ? <FilledDot /> : <EmptyCircle />}</DotSlot>
-            <span className='text-sm leading-[1.4] text-foreground/90'>{todo.text}</span>
+            <span className='text-[13px] leading-[1.4] text-foreground/90'>{todo.text}</span>
           </button>
         ))}
       </div>
@@ -361,7 +361,7 @@ const ExecutingPlan: React.FC<{
             <DotSlot>
               <ExecDot status={todo.status} />
             </DotSlot>
-            <span className='text-sm leading-[1.4] text-foreground/90'>{todo.text}</span>
+            <span className='text-[13px] leading-[1.4] text-foreground/90'>{todo.text}</span>
           </div>
         ))}
       </div>
@@ -484,7 +484,7 @@ const PlanHeader: React.FC<{
 );
 
 const PlanDesc: React.FC<{ text: string }> = ({ text }) => (
-  <p className='line-clamp-2 text-[13px] leading-5 text-muted-foreground'>{text}</p>
+  <p className='line-clamp-2 text-xs leading-4 text-muted-foreground'>{text}</p>
 );
 
 // Small muted audit line shown in a card footer — "Approved by <name>",
@@ -544,7 +544,7 @@ const EmptyCircle: React.FC = () => (
 );
 
 const TodoText: React.FC<{ text: string }> = ({ text }) => (
-  <p className='text-sm leading-5 text-foreground/90'>{text}</p>
+  <p className='text-[13px] leading-5 text-foreground/90'>{text}</p>
 );
 
 const PlanPreviewContent: React.FC<{

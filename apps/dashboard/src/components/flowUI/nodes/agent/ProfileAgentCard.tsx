@@ -91,7 +91,7 @@ export const ProfileAgentCard: React.FC<{ node: FlowComponent; props: AgentProfi
 
       {props.agent.description && (
         <div className='px-4 pb-3'>
-          <span className='block wrap-break-word text-sm leading-5 text-foreground/90'>
+          <span className='block wrap-break-word text-xs leading-4 text-muted-foreground'>
             {props.agent.description}
           </span>
         </div>
