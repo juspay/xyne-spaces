@@ -1,23 +1,37 @@
-import { memo, useCallback, useMemo, type ReactElement, type Ref } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useMemo,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import {
   Pressable,
   Text,
   View,
+  useWindowDimensions,
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
+  type GestureResponderEvent,
   type PressableStateCallbackType,
 } from 'react-native';
 import { BookmarkEntityType, ChannelScopeType, MessageType, type User } from '@xyne/shared';
 import { getStatus, type PendingMessage } from '@xyne/shared/messages';
+import { AlertCircle, Clock, type LucideIcon } from 'lucide-react-native';
+import { useCSSVariable } from 'uniwind';
 
+import { cssVar } from '@/src/design-system';
+import { TEXT_STEPS } from '@/src/design-system/tokens';
 import { PaintPreviewText } from '@/src/features/chat/v2/components/chat/chat-paint-row-lite';
-import { PaintTimeLabel } from '@/src/features/chat/v2/components/chat/paint-time-label';
 import { ChatRenderProvider } from '@/src/features/chat/v2/components/chat/message-row';
 import {
   ConversationComposer,
   useConversationComposer,
   type ConversationItem,
 } from '@/src/features/chat/v2/components/conversation-composer';
+import { TrailingMarkContext } from '@/src/features/chat/v2/components/conversation-composer/rich-inline-text';
 import type { LongMessagePresentation } from '@/src/features/chat/v2/components/conversation-composer/long-message-presentation';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { useUserBookmarks } from '@/src/hooks/useUserBookmarks';
@@ -31,18 +45,25 @@ import {
   CODE_FRAME_RADIUS,
   COLLAPSE_FADE_HEIGHT,
   CONTENT_INNER_MARGIN,
+  CONTINUATION_GAP,
   CONTINUATION_TOP_OFFSET,
+  getDenseRowStyle,
   getMessageRowStyle,
+  DENSE_ROW_GAP,
+  DENSE_ROW_PADDING_Y,
+  MESSAGE_AGENT_TAG_SPAN,
   MESSAGE_AVATAR_COLUMN_STYLE,
   MESSAGE_AVATAR_SIZE,
   MESSAGE_BODY_LINE_HEIGHT,
   MESSAGE_CARD_FRAME_PADDING,
+  MESSAGE_EDITED_MARK_SPAN,
   MESSAGE_EXTRAS_GAP,
   MESSAGE_GAP,
-  MESSAGE_HEADER_CLASS,
   MESSAGE_HEADER_GAP,
+  MESSAGE_HEADER_MARK_SPAN,
   MESSAGE_HEADER_STYLE,
   MESSAGE_META_TEXT_CLASS,
+  MESSAGE_NAME_TO_WORDS,
   MESSAGE_NAME_TEXT_CLASS,
   MESSAGE_ROW_STYLE,
   MESSAGE_SELF_NAME_TEXT_CLASS,
@@ -60,6 +81,7 @@ import type { AgentPlan } from '../model/agent-plan';
 import { bodyEndsWithGuardLine } from '../model/body-end-guard';
 import { bodyPartsOf, chipsLink } from '../model/code-block';
 import { collapseOf } from '../model/collapse';
+import { metaTextWidth, splitHeaderName } from '../model/conversation-title';
 import { lowerMeridiem } from '../model/message-time';
 import { parsePullRequestUrl } from '../model/pull-request';
 import { AgentPlanCard } from './cards/agent-plan-card';
@@ -104,6 +126,26 @@ const THREAD_HOOK_STYLE = {
 // A continuation has no header, so its marks sit level with the first line beside the words.
 const MARKS_STYLE = { columnGap: MESSAGE_HEADER_GAP } as const;
 const MARKS_ON_LINE_STYLE = { ...MARKS_STYLE, height: MESSAGE_BODY_LINE_HEIGHT } as const;
+const NAME_TO_WORDS_STYLE = { marginBottom: MESSAGE_NAME_TO_WORDS } as const;
+/** A header line: the name's words, and on the first the time, centred on the name's line. */
+const HEADER_LINE_CLASS = 'flex-row items-center';
+/** The send status after the time, at the time's size. */
+const SEND_STATUS_ICON_SIZE = 12;
+/**
+ * "(edited)": the `body-xs` step for facts about an item, in italic so it reads
+ * as a note on the words rather than more of them. Run on inside the words it
+ * takes no line height of its own, so it sits on their baseline.
+ */
+const INLINE_MARK_STYLE = {
+  fontSize: TEXT_STEPS['body-xs'].size,
+  letterSpacing: TEXT_STEPS['body-xs'].letterSpacing,
+  fontStyle: 'italic',
+} as const;
+/** On a line of its own making (after the name, or under the words), it keeps a small text's line box. */
+const EDITED_MARK_STYLE = {
+  ...INLINE_MARK_STYLE,
+  lineHeight: TEXT_STEPS['body-sm'].lineHeight,
+} as const;
 
 const ACTIVATE_ACTION: AccessibilityActionInfo = { name: 'activate' };
 const LONG_PRESS_ACTION: AccessibilityActionInfo = { name: 'longpress' };
@@ -112,6 +154,22 @@ const getContinuationRowStyle = ({
   pressed,
 }: PressableStateCallbackType): typeof CONTINUATION_ROW_STYLE =>
   pressed ? CONTINUATION_ROW_PRESSED_STYLE : CONTINUATION_ROW_STYLE;
+
+// The same in a dense list, where the row above leaves less padding to pull up under.
+const DENSE_CONTINUATION_ROW_STYLE = {
+  ...CONTINUATION_ROW_STYLE,
+  paddingBottom: DENSE_ROW_PADDING_Y,
+  columnGap: DENSE_ROW_GAP,
+  marginTop: CONTINUATION_GAP - DENSE_ROW_PADDING_Y,
+} as const;
+const DENSE_CONTINUATION_ROW_PRESSED_STYLE = {
+  ...DENSE_CONTINUATION_ROW_STYLE,
+  opacity: PRESSED_OPACITY,
+} as const;
+const getDenseContinuationRowStyle = ({
+  pressed,
+}: PressableStateCallbackType): typeof DENSE_CONTINUATION_ROW_STYLE =>
+  pressed ? DENSE_CONTINUATION_ROW_PRESSED_STYLE : DENSE_CONTINUATION_ROW_STYLE;
 
 type FlatMessageProps = {
   paintRow: ChatPaintRow;
@@ -150,6 +208,10 @@ type FlatMessageProps = {
    * full top padding, since there is no row above it to pull up under.
    */
   isLifted?: boolean | undefined;
+  /** The day to show before the time ("Wednesday at 6:45 pm"), as every thread message does. */
+  dayLabel?: string | undefined;
+  /** Closer rows, as the thread sits its messages (see `getDenseRowStyle`). */
+  isDense?: boolean | undefined;
   /** The row's pressable, so the hold menu can measure where to lift it from. */
   rowRef?: Ref<View> | undefined;
   /** Screen-reader stand-ins for gestures the row offers (its swipes). */
@@ -217,6 +279,8 @@ function FlatMessageLayout({
   pending,
   isContinuation = false,
   isLifted = false,
+  dayLabel,
+  isDense = false,
   rowRef,
   accessibilityActions,
   onAccessibilityAction,
@@ -232,7 +296,7 @@ function FlatMessageLayout({
   const replyCount = parentMessage ? 0 : (paintRow.replyPreview?.count ?? paintRow.replyCount);
   const showThread = !!onThreadPress && replyCount > 0 && !isDeleted;
   const hasWords = paintRow.body.markdown.trim().length > 0;
-  // "(edited)" sits under the words when there are any; otherwise it stays beside the time.
+  // "(edited)" follows the words when there are any; otherwise it stays beside the time.
   const editedUnderWords = hasWords && !plan;
   const isForward = summary?.msgType === MessageType.FORWARDED;
   // A Flow message's fold shows its markdown and its unfolded card the Flow
@@ -251,6 +315,10 @@ function FlatMessageLayout({
   // The lite text has no code frames or chips, so such a body is drawn rich
   // from the start and keeps its look when the row is promoted.
   const drawsRich = isRich || hasCode || hasSmartLinks;
+  // The body, rich or its quick preview, runs it on after its last word; a
+  // Flow card has no last word, so it keeps its own row.
+  const isEdited = useIsEdited();
+  const editedAfterWords = editedUnderWords && !hasFlowJson && isEdited;
   // A link the words draw as a chip has no card under them to repeat it.
   const linkPreview =
     paintRow.linkPreview && !chipsLink(bodyParts, paintRow.linkPreview.url)
@@ -296,7 +364,8 @@ function FlatMessageLayout({
     onPress();
   }, [onPress, shouldIgnoreBubblePress]);
 
-  const timeLabel = lowerMeridiem(paintRow.timeLabel);
+  const clock = lowerMeridiem(paintRow.timeLabel);
+  const timeLabel = dayLabel ? `${dayLabel} at ${clock}` : clock;
   const accessibilityLabel = [
     isSelf ? 'You' : sender.displayName,
     timeLabel,
@@ -349,22 +418,17 @@ function FlatMessageLayout({
   );
 
   const header = isContinuation ? null : (
-    <View className={MESSAGE_HEADER_CLASS} style={MESSAGE_HEADER_STYLE}>
-      <Text
-        className={isSelf ? MESSAGE_SELF_NAME_TEXT_CLASS : MESSAGE_NAME_TEXT_CLASS}
-        numberOfLines={1}
-        {...(opensProfile ? { onPress: handleNamePress } : {})}
-      >
-        {isSelf ? 'You' : sender.displayName}
-      </Text>
-      {isAgent ? <AgentTag /> : null}
-      <PaintTimeLabel
-        messageId={paintRow.messageId}
-        timeLabel={timeLabel}
-        textClass={MESSAGE_META_TEXT_CLASS}
-      />
-      {isDeleted ? null : <MessageMarks showEdited={!editedUnderWords} />}
-    </View>
+    <MessageHeader
+      name={isSelf ? 'You' : sender.displayName}
+      isSelf={isSelf}
+      isAgent={isAgent}
+      onNamePress={opensProfile ? handleNamePress : undefined}
+      timeLabel={timeLabel}
+      pending={pending}
+      bodyWidth={bodyWidth}
+      showMarks={!isDeleted}
+      showEdited={!editedUnderWords}
+    />
   );
   const words = (
     <SmartLinkHoldContext.Provider value={onLongPress}>
@@ -381,28 +445,31 @@ function FlatMessageLayout({
         ) : (
           <View>
             <View style={{ marginBottom: hasWords ? -CONTENT_INNER_MARGIN - guardLift : 0 }}>
-              {drawsRich ? (
-                <ConversationComposer.Content
-                  lineHeight={MESSAGE_BODY_LINE_HEIGHT}
-                  presentation={presentation}
-                  codeBlockStyle={framedCodeBlock}
-                  {...(hasFlowJson ? {} : { markdownBody: ConversationMarkdownBody })}
-                />
-              ) : hasWords ? (
-                <PaintPreviewText
-                  key={paintRow.conversationId}
-                  row={paintRow}
-                  className='mb-2.5'
-                  hydrateInlineEmoji={hydrateInlineEmoji}
-                  lineHeight={MESSAGE_BODY_LINE_HEIGHT}
-                  presentation={presentation}
-                  isExpanded={isContentExpanded}
-                  onExpand={onContentExpanded}
-                />
-              ) : null}
+              {/* The words carry "(edited)" after their last word, as Slack's and Discord's do. */}
+              <TrailingMarkContext.Provider value={editedAfterWords ? INLINE_EDITED_MARK : null}>
+                {drawsRich ? (
+                  <ConversationComposer.Content
+                    lineHeight={MESSAGE_BODY_LINE_HEIGHT}
+                    presentation={presentation}
+                    codeBlockStyle={framedCodeBlock}
+                    {...(hasFlowJson ? {} : { markdownBody: ConversationMarkdownBody })}
+                  />
+                ) : hasWords ? (
+                  <PaintPreviewText
+                    key={paintRow.conversationId}
+                    row={paintRow}
+                    className='mb-2.5'
+                    hydrateInlineEmoji={hydrateInlineEmoji}
+                    lineHeight={MESSAGE_BODY_LINE_HEIGHT}
+                    presentation={presentation}
+                    isExpanded={isContentExpanded}
+                    onExpand={onContentExpanded}
+                  />
+                ) : null}
+              </TrailingMarkContext.Provider>
             </View>
-            {editedUnderWords ? (
-              // At the bottom right of the words, whichever renderer drew them.
+            {editedUnderWords && !editedAfterWords ? (
+              // At the bottom right of the words the body cannot run it on after.
               <View className='items-end'>
                 <EditedMark />
               </View>
@@ -445,7 +512,15 @@ function FlatMessageLayout({
       {...(onLongPress ? { onLongPress } : {})}
       delayLongPress={LONG_PRESS_DELAY_MS}
       className='flex-row'
-      style={isContinuation && !isLifted ? getContinuationRowStyle : getMessageRowStyle}
+      style={
+        isContinuation && !isLifted
+          ? isDense
+            ? getDenseContinuationRowStyle
+            : getContinuationRowStyle
+          : isDense
+            ? getDenseRowStyle
+            : getMessageRowStyle
+      }
     >
       <View style={MESSAGE_AVATAR_COLUMN_STYLE}>
         {isContinuation ? null : <MessageAvatar paintRow={paintRow} />}
@@ -542,12 +617,154 @@ function FlatMessageLayout({
   );
 }
 
+/** The clock of a send waiting on the connection, or the alert of one that failed. */
+function SendStatusIcon({ pending }: { pending: PendingMessage | null }): ReactElement | null {
+  const status = pending ? getStatus(pending) : null;
+  if (status === 'connecting') return <SendStatusGlyph icon={Clock} tone='subtle' />;
+  if (status === 'failed') return <SendStatusGlyph icon={AlertCircle} tone='danger' />;
+  return null;
+}
+
+function SendStatusGlyph({
+  icon,
+  tone,
+}: {
+  icon: LucideIcon;
+  tone: 'subtle' | 'danger';
+}): ReactElement {
+  const color = useCSSVariable(cssVar(tone)) as string;
+  const Icon = icon;
+  return (
+    <>
+      {' '}
+      <Icon size={SEND_STATUS_ICON_SIZE} color={color} />
+    </>
+  );
+}
+
+/**
+ * A message's name and time. The time keeps the end of the name's first line,
+ * a size smaller and centred on its line; a long name carries on across a second
+ * line under it, and the AGENT tag and marks follow the name's last word (on
+ * the first line when they fit there). The split is worked out from estimated
+ * glyph widths (see `splitHeaderName`), so the time never moves to the edge,
+ * and what runs past the second line is cut with "…".
+ */
+function MessageHeader({
+  name,
+  isSelf,
+  isAgent,
+  onNamePress,
+  timeLabel,
+  pending,
+  bodyWidth,
+  showMarks,
+  showEdited,
+}: {
+  name: string;
+  isSelf: boolean;
+  isAgent: boolean;
+  onNamePress: ((event: GestureResponderEvent) => void) | undefined;
+  timeLabel: string;
+  pending: PendingMessage | null;
+  bodyWidth: number;
+  showMarks: boolean;
+  showEdited: boolean;
+}): ReactElement {
+  const { item } = useConversationComposer();
+  const isBookmarked = useIsBookmarked();
+  const { fontScale } = useWindowDimensions();
+  const isEdited = useIsEdited();
+  const hasEditedMark = showEdited && isEdited;
+  const tagsWidth =
+    (isAgent ? MESSAGE_AGENT_TAG_SPAN : 0) +
+    (showMarks && hasEditedMark ? MESSAGE_EDITED_MARK_SPAN : 0) +
+    (showMarks && isBookmarked ? MESSAGE_HEADER_MARK_SPAN : 0) +
+    (showMarks && item.pinned ? MESSAGE_HEADER_MARK_SPAN : 0);
+  const timeWidth =
+    metaTextWidth(timeLabel, fontScale) +
+    (pending ? SEND_STATUS_ICON_SIZE + MESSAGE_HEADER_GAP : 0);
+  const lines = useMemo(
+    () =>
+      splitHeaderName({
+        name,
+        firstRoom: bodyWidth - timeWidth - MESSAGE_HEADER_GAP,
+        restRoom: bodyWidth,
+        tagsWidth,
+        fontScale,
+      }),
+    [bodyWidth, fontScale, name, tagsWidth, timeWidth],
+  );
+  const nameClass = isSelf ? MESSAGE_SELF_NAME_TEXT_CLASS : MESSAGE_NAME_TEXT_CLASS;
+  const press = onNamePress ? { onPress: onNamePress } : {};
+  // The tags run on inside the name's text, a space apart and a space after
+  // the name; alone on the second line they start at its edge.
+  const tagItems = [
+    isAgent ? <AgentTag key='agent' /> : null,
+    showMarks && hasEditedMark ? <EditedMark key='edited' /> : null,
+    showMarks && isBookmarked ? <ConversationComposer.Bookmarked key='bookmarked' /> : null,
+    showMarks && item.pinned ? <ConversationComposer.Pinned key='pinned' /> : null,
+  ].filter(tag => tag !== null);
+  const tags = (afterName: boolean): ReactNode =>
+    tagItems.map((tag, index) => (
+      <Fragment key={tag.key}>
+        {afterName || index > 0 ? ' ' : null}
+        {tag}
+      </Fragment>
+    ));
+
+  return (
+    <View style={NAME_TO_WORDS_STYLE}>
+      <View className={HEADER_LINE_CLASS} style={MESSAGE_HEADER_STYLE}>
+        <Text className={nameClass}>
+          <Text {...press}>{lines.first}</Text>
+          {lines.tagsOnSecondLine ? null : tags(true)}
+        </Text>
+        <Text className={`shrink-0 ${MESSAGE_META_TEXT_CLASS}`}>
+          {timeLabel}
+          <SendStatusIcon pending={pending} />
+        </Text>
+      </View>
+      {lines.rest || (lines.tagsOnSecondLine && tagItems.length > 0) ? (
+        <Text className={nameClass}>
+          {lines.rest ? <Text {...press}>{lines.rest}</Text> : null}
+          {lines.tagsOnSecondLine ? tags(!!lines.rest) : null}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** An edited person's message: the rows the shared edited mark covers, not a system or ticket row. */
+function useIsEdited(): boolean {
+  const { summary, kind } = useConversationComposer();
+  return (kind === 'CURRENT_USER' || kind === 'OTHER_USER') && !!summary?.edited;
+}
+
+function useIsBookmarked(): boolean {
+  const { summary, item } = useConversationComposer();
+  const { isEntityBookmarked } = useUserBookmarks();
+  const messageId = summary?.messageId ?? item.initialMessageId ?? '';
+  return !!messageId && !!isEntityBookmarked(messageId, BookmarkEntityType.MESSAGE);
+}
+
+const EDITED_MARK_CLASS = 'font-spaces-normal text-spaces-subtle';
+
+/** "(edited)" run on after a message's last word, on the words' own line. */
+const INLINE_EDITED_MARK = (
+  <Text className={EDITED_MARK_CLASS} style={INLINE_MARK_STYLE}>
+    (edited)
+  </Text>
+);
+
 /** "(edited)" in the quiet meta text, for the same messages the shared mark covers. */
 function EditedMark(): ReactElement | null {
-  const { summary, kind } = useConversationComposer();
-  if (kind !== 'CURRENT_USER' && kind !== 'OTHER_USER') return null;
-  if (!summary?.edited) return null;
-  return <Text className={MESSAGE_META_TEXT_CLASS}>(edited)</Text>;
+  if (!useIsEdited()) return null;
+  return (
+    <Text className={EDITED_MARK_CLASS} style={EDITED_MARK_STYLE}>
+      (edited)
+    </Text>
+  );
 }
 
 /**
@@ -556,10 +773,8 @@ function EditedMark(): ReactElement | null {
  * their hooks.
  */
 function MessageMarks({ showEdited }: { showEdited: boolean }): ReactElement {
-  const { summary, item } = useConversationComposer();
-  const { isEntityBookmarked } = useUserBookmarks();
-  const messageId = summary?.messageId ?? item.initialMessageId ?? '';
-  const isBookmarked = !!messageId && !!isEntityBookmarked(messageId, BookmarkEntityType.MESSAGE);
+  const { item } = useConversationComposer();
+  const isBookmarked = useIsBookmarked();
   return (
     <>
       {showEdited ? <EditedMark /> : null}

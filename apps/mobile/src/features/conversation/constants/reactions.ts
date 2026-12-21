@@ -51,10 +51,12 @@ export const REACTIONS_EMOJI_SIZE = 22;
 export const REACTIONS_EMOJI_LINE_HEIGHT = 28;
 /**
  * The message you arrived at from Activity or a notification ("lit: the
- * message you came for") takes a steady `warning-soft` fill, which eases in
- * rather than snapping on as the row lands.
+ * message you came for") takes a `warning-soft` fill, which eases in rather
+ * than snapping on as the row lands, holds, then eases out.
  */
 export const TARGET_HIGHLIGHT_FADE_MS = DURATION.normal;
+/** How long the lit message's fill holds before it eases out. */
+export const TARGET_HIGHLIGHT_HOLD_MS = 3000;
 
 /**
  * Hold menu (Figma "Hold a message"): a reaction rail above the lifted

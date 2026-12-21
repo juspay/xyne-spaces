@@ -1,18 +1,23 @@
-import { useCallback, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useState, type ReactElement } from 'react';
 import {
   Bell,
   BellOff,
+  Hash,
   Link,
+  Lock,
   Mic,
   Minimize2,
   Phone,
   X,
   Tag,
+  User,
+  Users,
   type LucideIcon,
 } from 'lucide-react-native';
-import { parseRepliesMd } from '@xyne/shared';
+import { useCSSVariable } from 'uniwind';
 
 import { XyneAIStarIcon } from '@/src/components/icons';
+import { cssVar } from '@/src/design-system';
 import { useThreadHeaderActions } from '@/src/components/chat/thread-header-v3/use-thread-header-actions';
 import type {
   ThreadHeaderOverflow,
@@ -21,23 +26,15 @@ import type {
 import { useConversationHeaderData } from '@/src/hooks/useConversationHeaderData';
 import { useThreadHeaderOverflow } from '@/src/hooks/useThreadHeaderOverflow';
 
-import {
-  THREAD_HEADER_AVATAR_OVERLAP,
-  THREAD_HEADER_AVATAR_SIZE,
-  THREAD_HEADER_MAX_AVATARS,
-  THREAD_HEADER_Z_INDEX,
-} from '../constants/conversation';
+import { THREAD_HEADER_PLACE_ICON_SIZE, THREAD_HEADER_Z_INDEX } from '../constants/conversation';
 import { useParkThread } from '../hooks/use-park-thread';
-import { useSelfFace } from '../hooks/use-self-face';
 import {
   conversationKindOf,
   conversationTitle,
-  threadPlaceLabel,
+  type ConversationKind,
 } from '../model/conversation-title';
-import { replyCountLabel, stripRepliers } from '../model/thread-strip';
 import { ConversationHeader, type ConversationHeaderMenuItem } from './conversation-header';
 import { CallTray } from './trays/call-tray';
-import { OverlappingAvatars } from './overlapping-avatars';
 import { ThreadCallTray, ThreadContextTray, ThreadTagsTray } from './trays/thread-tool-trays';
 
 type ThreadHeaderProps = {
@@ -47,40 +44,30 @@ type ThreadHeaderProps = {
 };
 
 /**
- * The thread screen's glass header, built as the conversation's: back, the repliers
- * with their count (which opens the parent conversation) and, under it, "in
- * #channel" saying where the thread lives however it was opened (the conversation, a
- * notification, Search, a bubble), then Call with its tray and "⋮": Ask AI
- * about the thread, the classic header's thread actions, and Keep as bubble
- * (Remove bubble once it is one).
+ * The thread screen's glass header, built as the conversation's: back, then
+ * "Thread" over the conversation it lives in, named as that conversation's own
+ * header names it and led by a mark that tells its kind at a glance: "#" for a
+ * channel, a lock for a private one, a person for a DM (your own included),
+ * people for a group. That holds however the thread was opened (the
+ * conversation, a notification, Search, a bubble), and it opens that
+ * conversation. Its reply count is the thread's own "N replies" line.
+ * Then Call with its tray and "⋮": Ask AI about the thread, the classic
+ * header's thread actions, and Keep as bubble (Remove bubble once it is one).
  */
 export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps): ReactElement {
-  const {
+  const { channel, displayName, isDM, isPrivateChannel, canUseMemberActions, handleCallPress } =
+    useConversationHeaderData(channelId, { enabled: false });
+  const { handleOpenParentConversation, handleAskAI } = useThreadHeaderActions({
+    channelId,
+    threadId,
     channel,
-    displayName,
     isDM,
-    isSelfDm,
-    isPrivateChannel,
-    canUseMemberActions,
-    handleCallPress,
-  } = useConversationHeaderData(channelId, { enabled: false });
-  const { replyCount, repliesMd, handleOpenParentConversation, handleAskAI } =
-    useThreadHeaderActions({
-      channelId,
-      threadId,
-      channel,
-      isDM,
-    });
-  const replierIds = useMemo(
-    () => stripRepliers(parseRepliesMd(repliesMd).repliers, THREAD_HEADER_MAX_AVATARS),
-    [repliesMd],
-  );
-  const self = useSelfFace();
+  });
+  const subtle = useCSSVariable(cssVar('subtle')) as string;
   const conversationKind = conversationKindOf(channel?.scopeType);
   const isPrivate = conversationKind === 'channel' && isPrivateChannel;
   const conversationName = conversationTitle(displayName, conversationKind, isPrivate);
-  const place = threadPlaceLabel(displayName, conversationKind, { isPrivate, isSelfDm });
-  const title = replyCount > 0 ? replyCountLabel(replyCount) : 'Thread';
+  const placeMark = threadPlaceMark(conversationKind, isPrivate, subtle);
   const bubble = useParkThread({ channelId, threadId, onBack });
   // The classic header's menu: the same actions, run the same way, from "⋮".
   const overflow = useThreadHeaderOverflow(channelId, threadId, canUseMemberActions);
@@ -128,19 +115,16 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
         }
       >
         <ConversationHeader.Title
-          title={title}
-          subtitle={displayName ? place : null}
-          // The button covers the count, so its label says it too.
-          accessibilityLabel={`${title}, open conversation ${conversationName}`}
-          onPress={handleOpenParentConversation}
-          leading={
-            <OverlappingAvatars
-              userIds={replierIds}
-              size={THREAD_HEADER_AVATAR_SIZE}
-              overlap={THREAD_HEADER_AVATAR_OVERLAP}
-              self={self}
-            />
+          title='Thread'
+          // The mark stands in for a channel's "#", so every kind reads name-first.
+          subtitle={displayName || null}
+          subtitleLeading={placeMark}
+          accessibilityLabel={
+            displayName
+              ? `Thread in ${threadPlaceWords(displayName, conversationKind, isPrivate)}, open conversation`
+              : 'Thread'
           }
+          onPress={handleOpenParentConversation}
         />
       </ConversationHeader>
       {isCallTrayOpen ? (
@@ -180,6 +164,19 @@ export function ThreadHeader({ channelId, threadId, onBack }: ThreadHeaderProps)
       ) : null}
     </>
   );
+}
+
+/** What the header's mark says aloud: "#design", "the private channel leads", "a direct message with Priya". */
+function threadPlaceWords(name: string, kind: ConversationKind, isPrivate: boolean): string {
+  if (kind === 'dm') return `a direct message with ${name}`;
+  if (kind === 'group') return `the group ${name}`;
+  return isPrivate ? `the private channel ${name}` : `#${name}`;
+}
+
+/** The mark before the thread's conversation: its kind, at the subtitle's size. */
+function threadPlaceMark(kind: ConversationKind, isPrivate: boolean, color: string): ReactElement {
+  const Icon = kind === 'dm' ? User : kind === 'group' ? Users : isPrivate ? Lock : Hash;
+  return <Icon size={THREAD_HEADER_PLACE_ICON_SIZE} color={color} strokeWidth={2.25} />;
 }
 
 /** The classic menu names its icons as SF Symbols; these are the same pictures. */

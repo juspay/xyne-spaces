@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { memo, useMemo, type ReactElement } from 'react';
+import { memo, useContext, useMemo, type ReactElement } from 'react';
 import { Text, View, type TextStyle, type ViewStyle } from 'react-native';
 import {
   EnrichedMarkdownText,
@@ -28,7 +28,11 @@ import {
 } from './utils/parseCustomEmojiMarkdownSegments';
 import { stripMarkdownForPreview } from './utils/markdownPreview';
 import { canRenderInlineRich } from './utils/parseInlineRich';
-import { RichInlineTextWithPalette } from './rich-inline-text';
+import {
+  RichInlineTextWithPalette,
+  TRAILING_MARK_BELOW_STYLE,
+  TrailingMarkContext,
+} from './rich-inline-text';
 import { useChatRenderTokens } from '@/src/features/chat/v2/components/chat/message-row';
 import {
   MENTION_BROADCAST_SCHEME,
@@ -489,7 +493,37 @@ const ConversationComposerMarkdownBodyComponent = ({
   );
 };
 
-const ConversationComposerMarkdownBody = memo(ConversationComposerMarkdownBodyComponent);
+/**
+ * The body with its list's trailing mark (`TrailingMarkContext`): run on at the
+ * end of the words when they draw inline, under them otherwise, and left for
+ * when the body unfolds while it is folded.
+ */
+const ConversationComposerMarkdownBodyWithMark = (
+  props: ConversationComposerMarkdownBodyProps,
+): ReactElement => {
+  const trailing = useContext(TrailingMarkContext);
+  if (!trailing) return <ConversationComposerMarkdownBodyComponent {...props} />;
+  if (props.collapsedNumberOfLines) {
+    return (
+      <TrailingMarkContext.Provider value={null}>
+        <ConversationComposerMarkdownBodyComponent {...props} />
+      </TrailingMarkContext.Provider>
+    );
+  }
+  const drawsInline =
+    canRenderInlineRich(props.markdown) && !extractFlowPlanMarkdownHeader(props.markdown);
+  if (drawsInline) return <ConversationComposerMarkdownBodyComponent {...props} />;
+  return (
+    <View>
+      <TrailingMarkContext.Provider value={null}>
+        <ConversationComposerMarkdownBodyComponent {...props} />
+      </TrailingMarkContext.Provider>
+      <View style={TRAILING_MARK_BELOW_STYLE}>{trailing}</View>
+    </View>
+  );
+};
+
+const ConversationComposerMarkdownBody = memo(ConversationComposerMarkdownBodyWithMark);
 ConversationComposerMarkdownBody.displayName = 'ConversationComposerMarkdownBody';
 
 export { ConversationComposerMarkdownBody };

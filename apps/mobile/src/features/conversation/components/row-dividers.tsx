@@ -3,12 +3,7 @@ import { Text, View, type LayoutChangeEvent } from 'react-native';
 
 import type { DatePillProps } from '@/src/components/chat/date-pill';
 
-import {
-  MESSAGE_PADDING_X,
-  REPLY_RULE_INSET_X,
-  REPLY_RULE_MARGIN_Y,
-  REPLY_RULE_THICKNESS,
-} from '../constants/message-rows';
+import { MESSAGE_PADDING_X } from '../constants/message-rows';
 import {
   DATE_RULE_GAP,
   DATE_RULE_THICKNESS,
@@ -21,8 +16,9 @@ import {
   NEW_TAG_PADDING_X,
   NEW_TAG_PADDING_Y,
   NEW_TAG_RADIUS,
-  THREAD_LIST_INSET,
+  REPLIES_RULE_PADDING_Y,
 } from '../constants/conversation';
+import { replyCountLabel } from '../model/thread-strip';
 import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 
 const DIVIDER_STYLE = {
@@ -48,12 +44,6 @@ const FLOATING_DATE_ROW_STYLE = { paddingTop: FLOATING_DATE_INSET_TOP } as const
 const FLOATING_DATE_STYLE = {
   paddingHorizontal: FLOATING_DATE_PADDING_X,
   paddingVertical: FLOATING_DATE_PADDING_Y,
-} as const;
-
-const REPLY_RULE_STYLE = {
-  height: REPLY_RULE_THICKNESS,
-  marginVertical: REPLY_RULE_MARGIN_Y,
-  marginHorizontal: REPLY_RULE_INSET_X - THREAD_LIST_INSET,
 } as const;
 
 /** Where unread messages start: an accent line with a "NEW" tag at its right end, as in Discord. */
@@ -135,7 +125,27 @@ export const FloatingDate = memo(function FloatingDate({
   );
 });
 
-/** Figma "Rule": a plain inset hairline between the thread's root message and its replies. */
-export function ReplyDivider(): ReactElement {
-  return <View className='bg-spaces-border' style={REPLY_RULE_STYLE} />;
+const REPLIES_ROW_STYLE = {
+  paddingHorizontal: MESSAGE_PADDING_X,
+  paddingVertical: REPLIES_RULE_PADDING_Y,
+  gap: DATE_RULE_GAP,
+} as const;
+
+/**
+ * "3 replies" centred on a hairline between the thread's post and its replies,
+ * in the accent so it reads as the thread's own mark and not as a date.
+ */
+export function RepliesRule({ replyCount }: { replyCount: number }): ReactElement {
+  return (
+    <View className='flex-row items-center' style={REPLIES_ROW_STYLE}>
+      <View className='flex-1 bg-spaces-border' style={DATE_RULE_STYLE} />
+      <Text
+        className='text-body-sm font-spaces-medium text-spaces-accent'
+        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+      >
+        {replyCountLabel(replyCount)}
+      </Text>
+      <View className='flex-1 bg-spaces-border' style={DATE_RULE_STYLE} />
+    </View>
+  );
 }
