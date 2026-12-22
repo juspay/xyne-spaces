@@ -698,8 +698,7 @@ const TaskIntakeReply = z.object({
     z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string(), user: z.string(), agent: z.string().optional() }),
   ]),
 });
-const INTAKE_CACHE_MS = 60_000;
-const intakes = new Map<string, { at: number; intake: TaskIntake }>();
+const intakes = new Map<string, TaskIntake>();
 
 /** claw-auth didn't say how to send this turn, so it isn't sent; `status` is its answer (0: none came). */
 export class TaskIntakeError extends Error {
@@ -712,21 +711,22 @@ export class TaskIntakeError extends Error {
 }
 
 /**
- * The intake key for a turn, or undefined when claw-auth says it goes as text. A key is kept for
- * a minute; anything else is asked again, and no clear answer rejects with a TaskIntakeError.
+ * The intake key for a turn, or undefined when claw-auth says it goes as text. A key is kept in
+ * memory until a turn fails (forgetTaskIntake); anything else is asked again, and no clear answer
+ * rejects with a TaskIntakeError.
  */
 async function taskIntake(url: string, fetchFn: typeof fetch): Promise<TaskIntake | undefined> {
   const hit = intakes.get(url);
-  if (hit && Date.now() - hit.at < INTAKE_CACHE_MS) return hit.intake;
+  if (hit) return hit;
   const res = await fetchFn(url, { credentials: "include" }).catch(() => undefined);
   const reply = res?.status === 200 ? TaskIntakeReply.safeParse(await res.json().catch(() => undefined)).data : undefined;
   if (!reply) throw new TaskIntakeError(res?.status ?? 0);
   if ("plainOnly" in reply.data) return undefined;
-  intakes.set(url, { at: Date.now(), intake: reply.data });
+  intakes.set(url, reply.data);
   return reply.data;
 }
 
-/** Ask for the intake key again on the next turn, as after `intake-key-changed`. */
+/** Ask for the intake key again on the next turn. Called when a turn fails: the key, or whose run it is for, may have changed. */
 export function forgetTaskIntake(): void {
   intakes.clear();
 }

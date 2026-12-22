@@ -120,7 +120,7 @@ describe("prepareChatTurn", () => {
   const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string; command?: string } = {}) =>
     prepareChatTurn({ clawApiBase: "https://claw.test", slug, conversationId: "chat-1", text, fetch, ...more });
 
-  it("seals the text and signs the box when claw-auth names an intake key, asking once a minute", async () => {
+  it("seals the text and signs the box when claw-auth names an intake key, asking again only once told to forget it", async () => {
     const fetch = intakeFetch(200);
     const { headers, sealedTask } = await turn("sealed-agent", "summarise this", fetch);
     expect(fetch).toHaveBeenCalledWith("https://claw.test/api/v1/agent-chat/sealed-agent/task-intake?conversation=chat-1", { credentials: "include" });
@@ -128,7 +128,9 @@ describe("prepareChatTurn", () => {
     const payload = await opened(headers["x-claw-device-signature"]!);
     expect(payload).toMatchObject({ intakeKey, sealedTask: Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(sealedTask!.sealed, "base64url"))).toString("hex") });
     expect(payload).not.toHaveProperty("task");
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
     await turn("sealed-agent", "again", fetch);
+    later.mockRestore();
     expect(fetch).toHaveBeenCalledTimes(1);
     forgetTaskIntake();
     await turn("sealed-agent", "again", fetch);

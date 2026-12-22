@@ -3809,6 +3809,7 @@ export async function sendChatMessage(
 
   if (!res.ok) {
     const error = ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error;
+    forgetTaskIntake();
     // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
     if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new Error(error.slice("refresh-required: ".length));
     throw new Error(`HTTP ${res.status}`);
@@ -3832,8 +3833,8 @@ export async function sendChatMessage(
     dataLines = [];
     try {
       const data = JSON.parse(dataStr);
-      // The data plane's intake key changed: the next turn asks claw-auth for it again.
-      if (data?.errorCode === "intake-key-changed") forgetTaskIntake();
+      // The turn failed, maybe on a changed intake key: the next one asks claw-auth for it again.
+      if (data?.status === "failed" || data?.errorCode) forgetTaskIntake();
       if (currentEvent === "meta" && data.conversationId) {
         convId = data.conversationId;
         if (cb.onConversationId) cb.onConversationId(String(data.conversationId));

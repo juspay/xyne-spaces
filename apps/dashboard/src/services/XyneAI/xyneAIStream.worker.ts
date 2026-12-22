@@ -428,6 +428,7 @@ async function executeStream(
     }
 
     if (!response.ok) {
+      forgetTaskIntake();
       throw new Error(`HTTP error! status: ${response.status}`);
     }
 
@@ -466,8 +467,8 @@ async function executeStream(
 
             // Ignore heartbeat pings sent to keep the connection alive
             if (data['type'] === 'ping') continue;
-            // The data plane's intake key changed: the next turn asks claw-auth for it again.
-            if (data['errorCode'] === 'intake-key-changed') forgetTaskIntake();
+            // The turn failed, maybe on a changed intake key: the next one asks claw-auth for it again.
+            if (data['status'] === 'failed' || data['errorCode']) forgetTaskIntake();
 
             if (data['type'] === 'transit_meta') {
               const meta = TransitMeta.safeParse(data).data;
