@@ -32,7 +32,7 @@ import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-
 import { twinReplyMetricsRouter } from "./control-center-twin-metrics.js";
 import { normalizeError } from "../mcp/adapters/fleet-stats.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, principalOf } from "../acl/principal.js";
+import { addGrant, isPerson, principalOf, runAs } from "../acl/principal.js";
 import { orgRun, orgView } from "../acl/policies/agent-run.js";
 import { member } from "../acl/policies/org.js";
 
@@ -203,6 +203,8 @@ async function getAllApprovals(): Promise<ControlCenterApproval[]> {
 async function canResolveApproval(req: Request, sessionId: string, orgId: string): Promise<boolean> {
   const requesterId = getRequesterId(req);
   const admin = !!requesterId && (await isAgentAdmin(requesterId, orgId));
+  // An agent admin may look at the org's run to see whether the agent owns it.
+  if (admin) addGrant("AgentRun", { sessionId, orgId }, { read: true });
   const run = await prisma.agentRun.findUnique({
     where: { sessionId },
     select: { userId: true, triggerSource: true, orgId: true },
@@ -726,7 +728,11 @@ router.get("/events", guard({ who: ["user"], check: orgView }), async (req: Requ
     try { event = JSON.parse(msg) as Record<string, unknown>; } catch { return; }
     const sessionId = event["sessionId"];
     if (typeof sessionId !== "string" || !orgId) return;
-    void runOfSession(sessionId).then((run) => {
+    // The bus delivers outside this request: look the run up as the admin, with the org's runs open.
+    void runAs(p, () => {
+      addGrant("AgentRun", { orgId }, { read: true });
+      return runOfSession(sessionId);
+    }).then((run) => {
       if (run?.orgId !== orgId || res.writableEnded) return;
       if ("toolLabel" in event && !ids.includes(run.userId)) {
         const { toolLabel: _withheld, ...rest } = event;

@@ -23,6 +23,8 @@ export type ServicePrincipalName =
   | "xyne-spaces" | "xyne-claw" | "xyne-claw-data-plane"
   /** Workers that sweep rows across people (schedulers, recovery, retention). */
   | "scheduler"
+  /** Finds whose run a session is, before there is a principal to act as (identity.ts storedRunPrincipal). */
+  | "run-lookup"
   /** Slack events and commands, once their Slack signature is checked; they act as the linked person. */
   | "slack-ingress";
 

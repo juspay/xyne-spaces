@@ -13,6 +13,9 @@
 
 import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
+import { currentPrincipal, isPerson } from "../../acl/principal.js";
+import { see } from "../../acl/policies/agent.js";
+import { visibleWhere } from "../../acl/policies/agent-list.js";
 import { CONFIG } from "../../config.js";
 import { createLogger } from "../../logger.js";
 import {
@@ -303,12 +306,16 @@ async function resolveContext(
   const rawSlug = typeof params["agentSlug"] === "string" ? params["agentSlug"].trim() : "";
   let agentSlug: string | null = null;
   if (rawSlug) {
-    const agent = await prisma.agent.findUnique({
-      where: { orgId_slug: { orgId: contextOrgId, slug: rawSlug } },
-      select: { slug: true },
-    });
+    // Only agents the run may see (acl/policies/agent.ts): a private one reads as missing, and the
+    // suggestions name none.
+    const p = currentPrincipal();
+    const viewer = isPerson(p) && p.orgId === contextOrgId ? p : null;
+    const agent = viewer && (await see(viewer, rawSlug))
+      ? await prisma.agent.findUnique({ where: { orgId_slug: { orgId: contextOrgId, slug: rawSlug } }, select: { slug: true } })
+      : null;
     if (!agent) {
-      const roster = await prisma.agent.findMany({ where: { orgId: contextOrgId }, select: { slug: true }, take: 1000 });
+      const visible = viewer ? await visibleWhere(viewer) : null;
+      const roster = visible ? await prisma.agent.findMany({ where: visible, select: { slug: true }, take: 1000 }) : [];
       return {
         error: `No agent with slug "${rawSlug.slice(0, 100)}" in this organization`,
         extra: { didYouMean: closest(rawSlug, roster.map((a) => a.slug)) },

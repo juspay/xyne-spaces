@@ -8,6 +8,7 @@
  * (participant); only the creator changes it. Reading someone else's also calls addGrant, which opens
  * that conversation's artifacts to this request, read only.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../db.js";
 import { baseConversationId } from "../../lib/conversation-access.js";
 import { conversationKind } from "../../lib/conversation-kind.js";
@@ -45,10 +46,14 @@ export async function readIn(p: Principal, conversationId: string): Promise<Verd
   return { ok: true, value: isParticipant };
 }
 
-/** The conversation an artifact belongs to, if it's in this org; else null. */
+/**
+ * The conversation an artifact belongs to, if it's in this org; else null. Raw SQL: the database rule
+ * hides another creator's row until this decides whether to open it.
+ */
 async function conversationOf(orgId: string, id: string): Promise<string | null> {
-  const row = await prisma.conversationArtifact.findFirst({ where: { id, orgId }, select: { conversationId: true } });
-  return row?.conversationId ?? null;
+  const rows = await prisma.$queryRaw<Array<{ conversationId: string }>>(Prisma.sql`
+    SELECT "conversationId" FROM "conversation_artifacts" WHERE "id" = ${id} AND "orgId" = ${orgId} LIMIT 1`);
+  return rows[0]?.conversationId ?? null;
 }
 
 /** May `p` open this artifact? Its creator, or someone who takes part in its conversation. */

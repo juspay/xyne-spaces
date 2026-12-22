@@ -9,9 +9,17 @@
  * tool/subagent catalog so it can recommend what tools/subagents to add. Strictly
  * advisory — these tools never mutate config. Secrets (signing secrets, app/OAuth
  * tokens, encrypted creds) are never returned.
+ *
+ * Which agents a run sees is acl/policies/agent.ts `see` for the run's principal (routes/mcp.ts
+ * enters it): its person's view, or for an agent-owned run the org's global agents and itself.
+ * An agent it may not see is answered like a missing one.
  */
 
 import { prisma } from "../../db.js";
+import { rawScope } from "../../acl/raw-scope.js";
+import { currentPrincipal, isPerson, type PersonPrincipal } from "../../acl/principal.js";
+import { see } from "../../acl/policies/agent.js";
+import { visibleSlugs, visibleWhere } from "../../acl/policies/agent-list.js";
 import type { McpToolInfo } from "../types.js";
 import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
 import { WEBFETCH_SERVER_NAME } from "xyne-claw-shared/mcp/webfetch-tools";
@@ -58,14 +66,29 @@ function toolsSummary(config: unknown): Record<string, unknown> {
   };
 }
 
+/** The acting run's principal, when it acts in `orgId`; null otherwise (no agent is visible). */
+function actingIn(orgId: string): PersonPrincipal | null {
+  const p = currentPrincipal();
+  return isPerson(p) && p.orgId === orgId ? p : null;
+}
+
+/** Whether the acting run may see agent `slug` of `orgId`. */
+async function maySee(orgId: string, slug: string): Promise<boolean> {
+  const p = actingIn(orgId);
+  return !!p && see(p, slug);
+}
+
 export async function handleListAgents(params: Record<string, unknown>, contextOrgId?: string): Promise<string> {
   const enabledOnly = params["enabledOnly"] === true;
   if (!contextOrgId) {
     log.warn("[agent-introspect] refusing list_agents without contextOrgId");
     return JSON.stringify({ count: 0, agents: [] });
   }
+  const p = actingIn(contextOrgId);
+  const visible = p ? await visibleWhere(p) : null;
+  if (!visible) return JSON.stringify({ count: 0, agents: [] });
   const rows = await prisma.agent.findMany({
-    where: enabledOnly ? { orgId: contextOrgId, enabled: true } : { orgId: contextOrgId },
+    where: enabledOnly ? { AND: [visible, { enabled: true }] } : visible,
     select: {
       slug: true,
       name: true,
@@ -115,10 +138,9 @@ export async function handleGetAgentConfig(params: Record<string, unknown>, cont
     skills: { select: { skill: { select: { slug: true, name: true, description: true } } } },
     collections: { select: { collectionId: true, fileId: true } },
   } as const;
-  const row = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: contextOrgId, slug } },
-    select,
-  });
+  const row = (await maySee(contextOrgId, slug))
+    ? await prisma.agent.findUnique({ where: { orgId_slug: { orgId: contextOrgId, slug } }, select })
+    : null;
   if (!row) {
     log.warn(`[agent-introspect/get-agent-config] agent org-scoped miss slug=${slug} orgId=${contextOrgId ?? "none"}`);
     return JSON.stringify({ error: `No agent with slug "${slug}"` });
@@ -276,10 +298,9 @@ export async function handleGetAgentRuns(
     return JSON.stringify({ error: "requestingUserId is required" });
   }
 
-  const agent = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: contextOrgId, slug: agentSlug } },
-    select: { slug: true, name: true },
-  });
+  const agent = (await maySee(contextOrgId, agentSlug))
+    ? await prisma.agent.findUnique({ where: { orgId_slug: { orgId: contextOrgId, slug: agentSlug } }, select: { slug: true, name: true } })
+    : null;
   if (!agent) {
     log.warn(`[agent-introspect/get-agent-runs] agent org-scoped miss slug=${agentSlug} orgId=${contextOrgId}`);
     return JSON.stringify({ error: `No agent with slug "${agentSlug}"` });
@@ -316,6 +337,7 @@ export async function handleGetAgentRuns(
     FROM "agent_runs"
     WHERE "agentSlug" = ${agentSlug}
       AND "orgId" = ${contextOrgId}
+      AND ${rawScope("AgentRun")}
       AND "startedAt" >= ${since}
       AND (error IS NULL OR error <> 'interrupted (orphaned run)')
   `;
@@ -330,6 +352,7 @@ export async function handleGetAgentRuns(
     FROM "agent_runs"
     WHERE "agentSlug" = ${agentSlug}
       AND "orgId" = ${contextOrgId}
+      AND ${rawScope("AgentRun")}
       AND "startedAt" >= ${since}
       AND (error IS NULL OR error <> 'interrupted (orphaned run)')
     GROUP BY "triggerSource"
@@ -391,6 +414,7 @@ export async function handleGetAgentRuns(
     FROM "agent_runs"
     WHERE "agentSlug" = ${agentSlug}
       AND "orgId" = ${contextOrgId}
+      AND ${rawScope("AgentRun")}
       AND COALESCE("usedUserToken", false) = false
       AND (
         "userId" = ${requestingUserId}
@@ -450,12 +474,15 @@ export async function handleFindAgents(params: Record<string, unknown>, contextO
   );
   const requiredToolSlugs = stringList(params["requiredToolSlugs"]);
 
+  const p = actingIn(contextOrgId);
+  const visible = p ? await visibleSlugs(p) : new Set<string>();
   try {
-    const matches = await findAgents(contextOrgId, taskDescription, {
+    const found = await findAgents(contextOrgId, taskDescription, {
       limit,
       ...(kinds.length ? { kinds } : {}),
       ...(requiredToolSlugs.length ? { requiresCapability: requiredToolSlugs } : {}),
     });
+    const matches = found.filter((m) => visible.has(m.slug));
     return JSON.stringify({
       count: matches.length,
       ...(requiredToolSlugs.length ? { requiredToolSlugs } : {}),

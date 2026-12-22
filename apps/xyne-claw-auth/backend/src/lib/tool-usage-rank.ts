@@ -1,3 +1,5 @@
+import { agentPrincipal } from "../acl/identity.js";
+import { addGrant, runAs } from "../acl/principal.js";
 import { agentRunRepository } from "../repositories/agentRunRepository.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
@@ -67,14 +69,28 @@ export function rankToolsByRuns(toolLists: string[][], limit: number): string[] 
     .map(([tool]) => tool);
 }
 
-const shared = createToolUsageRankCache(async (agentSlug, orgId, since, limit) =>
-  rankToolsByRuns(await agentRunRepository.toolsUsedSince(agentSlug, orgId, since, TOOL_USAGE_MAX_RUNS), limit),
+/**
+ * The rank is the agent's, over everyone's runs of it, and every run in the org shares the cached
+ * answer. So it is counted as the agent, with `runs` opened, never as the person whose run happened
+ * to ask first (whose own runs are all they may read). Only tool names are read.
+ */
+function countAsAgent<T>(orgId: string, agentSlug: string, runs: { orgId: string; agentSlug?: string }, fn: () => Promise<T>): Promise<T> {
+  return runAs(agentPrincipal(orgId, agentSlug, `tool-usage-rank-${agentSlug}`), () => {
+    addGrant("AgentRun", runs, { read: true });
+    return fn();
+  });
+}
+
+const shared = createToolUsageRankCache((agentSlug, orgId, since, limit) =>
+  countAsAgent(orgId, agentSlug, { orgId, agentSlug }, async () =>
+    rankToolsByRuns(await agentRunRepository.toolsUsedSince(agentSlug, orgId, since, TOOL_USAGE_MAX_RUNS), limit)),
 );
 
 /** Keyed `${orgId}:*` — every agent's runs in the org, same window. */
 const ORG_WIDE = "*";
-const orgShared = createToolUsageRankCache(async (_agentSlug, orgId, since, limit) =>
-  rankToolsByRuns(await agentRunRepository.toolsUsedSinceInOrg(orgId, since, TOOL_USAGE_MAX_RUNS), limit),
+const orgShared = createToolUsageRankCache((agentSlug, orgId, since, limit) =>
+  countAsAgent(orgId, agentSlug, { orgId }, async () =>
+    rankToolsByRuns(await agentRunRepository.toolsUsedSinceInOrg(orgId, since, TOOL_USAGE_MAX_RUNS), limit)),
 );
 
 const CAP_KEY = "active_tool_cap";

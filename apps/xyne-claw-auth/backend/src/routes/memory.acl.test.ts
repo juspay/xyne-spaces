@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
-import { bankIdForAgent } from "xyne-claw-shared";
+import { bankIdForAgentOrg } from "xyne-claw-shared";
 
 /**
- * Memory routes against an in-memory prisma (acl/memory-db.testkit.ts) and the
- * real memory-bank policy. Org 1 has agent "helper", private to its owner A; B is
- * another member of org 1; C owns an agent with the same slug in org 2. Each
- * route's decision is the caller's own org's agent; its review rows are its org's.
+ * Memory routes against an in-memory prisma running the real ACL backstop
+ * (acl/memory-db.testkit.ts) and the real memory-bank policy. Org 1 has agent
+ * "helper", private to its owner A; B is another member of org 1; C owns an
+ * agent with the same slug in org 2. Banks are per org, so C's calls land in
+ * org 2's bank and never touch org 1's.
  */
 
 const state = vi.hoisted(() => ({
@@ -116,7 +117,8 @@ const { runRetentionSweep } = await import("../services/memoryRetentionService.j
 
 const ORG1 = "org1aaaa";
 const ORG2 = "org2bbbb";
-const BANK = bankIdForAgent("helper");
+const BANK1 = bankIdForAgentOrg("helper", ORG1);
+const BANK2 = bankIdForAgentOrg("helper", ORG2);
 
 const user = (userId: string, orgId = ORG1): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = user("user-a");
@@ -210,10 +212,12 @@ describe("memory bank routes: who may read", () => {
     expect(provider.recall).not.toHaveBeenCalled();
   });
 
-  it("reads for the owner, and for another org's owner of the same slug by their own agent", async () => {
+  it("reads the caller's own org's bank: the owner reads org 1's, another org's same slug reads org 2's", async () => {
     expect((await call(A, "GET", "/banks/helper/memories")).status).toBe(200);
-    expect(provider.listMemories).toHaveBeenLastCalledWith(BANK, expect.anything());
+    expect(provider.listMemories).toHaveBeenLastCalledWith(BANK1, expect.anything());
     expect((await call(C, "GET", "/banks/helper/memories")).status).toBe(200);
+    expect(provider.listMemories).toHaveBeenLastCalledWith(BANK2, expect.anything());
+    expect(BANK1).not.toBe(BANK2);
   });
 
   it("never lists or recalls another person's user-scoped memories from a shared bank", async () => {
@@ -225,33 +229,33 @@ describe("memory bank routes: who may read", () => {
 });
 
 describe("memory bank routes: who may change", () => {
-  it("404s a memory delete from a member who can't edit; another org's delete leaves org 1's reviews", async () => {
+  it("404s a memory delete from a member who can't edit, and from another org; nothing changes in org 1", async () => {
     expect((await call(B, "DELETE", "/banks/helper/memories/m-shared")).status).toBe(404);
     expect(provider.deleteMemory).not.toHaveBeenCalled();
     // C deletes in their own org's bank; org 1's review row stays.
     expect((await call(C, "DELETE", "/banks/helper/memories/m-shared")).status).toBe(200);
-    expect(provider.deleteMemory).toHaveBeenCalledWith(BANK, "m-shared");
+    expect(provider.deleteMemory).toHaveBeenCalledWith(BANK2, "m-shared");
     expect(state.tables["PendingMemoryReview"]!.find((r) => r["id"] === "rev-1")!["status"]).toBe("pending");
     expect(state.tables["PendingMemoryReview"]!.find((r) => r["id"] === "rev-2")!["status"]).toBe("rejected");
   });
 
-  it("clear-all and subsystem delete: owner yes, editor and member no; another org's leaves org 1's reviews", async () => {
+  it("clear-all and subsystem delete: owner yes, editor and member no, another org only its own bank", async () => {
     expect((await call(D, "POST", "/banks/helper/clear-all")).status).toBe(404);
     expect((await call(B, "DELETE", "/banks/helper/subsystems/deploys")).status).toBe(404);
     expect(provider.clearAll).not.toHaveBeenCalled();
     expect(provider.deleteByTag).not.toHaveBeenCalled();
 
     expect((await call(C, "POST", "/banks/helper/clear-all")).status).toBe(200);
-    expect(provider.clearAll).toHaveBeenCalledWith(BANK);
+    expect(provider.clearAll).toHaveBeenCalledWith(BANK2);
     expect((await call(C, "DELETE", "/banks/helper/subsystems/deploys")).status).toBe(200);
-    expect(provider.deleteByTag).toHaveBeenCalledWith(BANK, "subsystem:deploys");
+    expect(provider.deleteByTag).toHaveBeenCalledWith(BANK2, "subsystem:deploys");
     expect(state.tables["PendingMemoryReview"]!.find((r) => r["id"] === "rev-1")!["status"]).toBe("pending");
 
     expect((await call(A, "POST", "/banks/helper/clear-all")).status).toBe(200);
-    expect(provider.clearAll).toHaveBeenLastCalledWith(BANK);
+    expect(provider.clearAll).toHaveBeenLastCalledWith(BANK1);
   });
 
-  it("consolidate, import, upload-session and retention-sweep need edit (or an agent admin) of the caller's own agent", async () => {
+  it("consolidate, import, upload-session and retention-sweep act on the caller's org bank only", async () => {
     expect((await call(B, "POST", "/banks/helper/consolidate")).status).toBe(404);
     expect((await call(B, "POST", "/banks/helper/memories/import", { records: [{ content: "x" }] })).status).toBe(404);
     expect((await call(B, "POST", "/banks/helper/upload-session", { filename: "s.jsonl", content: "x" })).status).toBe(404);
@@ -259,18 +263,18 @@ describe("memory bank routes: who may change", () => {
     expect(provider.retain).not.toHaveBeenCalled();
 
     expect((await call(C, "POST", "/banks/helper/consolidate")).status).toBe(202);
-    expect(provider.consolidate).toHaveBeenCalledWith(BANK, {});
+    expect(provider.consolidate).toHaveBeenCalledWith(BANK2, {});
     expect((await call(D, "POST", "/banks/helper/memories/import", { records: [{ content: "x" }] })).status).toBe(200);
-    expect(provider.retain).toHaveBeenLastCalledWith(BANK, expect.anything());
+    expect(provider.retain).toHaveBeenLastCalledWith(BANK1, expect.anything());
 
     state.agentAdmins.add(`${ORG2}|user-c`);
     expect((await call(C, "POST", "/banks/helper/retention-sweep")).status).toBe(200);
-    expect(runRetentionSweep).toHaveBeenCalledWith("helper", expect.anything());
+    expect(runRetentionSweep).toHaveBeenCalledWith(ORG2, "helper", expect.anything());
   });
 });
 
 describe("reviews and batches", () => {
-  it("approving a review needs an agent admin of the review's org", async () => {
+  it("approving a review needs an agent admin of the review's org, and retains to that org's bank", async () => {
     state.agentAdmins.add(`${ORG2}|user-c`);
     expect((await call(C, "PATCH", "/review/rev-1", { action: "approve" })).status).toBe(404);
     expect(provider.retain).not.toHaveBeenCalled();
@@ -278,7 +282,7 @@ describe("reviews and batches", () => {
 
     state.agentAdmins.add(`${ORG1}|user-a`);
     expect((await call(A, "PATCH", "/review/rev-1", { action: "approve" })).status).toBe(200);
-    expect(provider.retain).toHaveBeenCalledWith(BANK, expect.anything());
+    expect(provider.retain).toHaveBeenCalledWith(BANK1, expect.anything());
   });
 
   it("lists batches only for one agent the caller may edit", async () => {

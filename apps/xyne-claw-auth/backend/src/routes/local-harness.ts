@@ -312,7 +312,7 @@ bridgeRouter.get(
     }
 
     const { chatAttachmentRepository } = await import("../repositories/chatAttachmentRepository.js");
-    const att = await chatAttachmentRepository.findById(req.params.attachmentId).catch(() => null);
+    const att = await chatAttachmentRepository.findOwned(req.params.attachmentId).catch(() => null);
     if (!att || att.uploaderUserId !== run.userId) {
       res.status(404).json({ success: false, error: "Attachment not found" });
       return;

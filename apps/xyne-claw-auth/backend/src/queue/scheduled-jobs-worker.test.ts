@@ -31,7 +31,7 @@ vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.
 vi.mock("../db.js", () => ({
   prisma: {
     scheduledJob: {
-      findUnique: vi.fn(async () => ({ id: "job-1", status: "active", orgId: "org-1", task: "digest", context: null, type: "cron", runCount: 0, maxRuns: null, workspaceId: "ws-1", replyMode: null })),
+      findUnique: vi.fn(async () => ({ id: "job-1", userId: "user-a", agentSlug: "helper", status: "active", orgId: "org-1", task: "digest", context: null, type: "cron", runCount: 0, maxRuns: null, workspaceId: "ws-1", replyMode: null })),
       update: vi.fn(async () => ({})),
     },
     scheduledJobRun: { create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => (m.jobRuns.push(data), data)) },

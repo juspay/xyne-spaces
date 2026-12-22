@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The conversation area's resource policies (attachment, chat-project, session,
- * conversation-artifact) over an in-memory store:
+ * conversation-artifact) against the real backstop over an in-memory store:
  * A owns, B is in A's org, C is in another org.
  */
 
@@ -24,6 +24,13 @@ vi.mock("../../db.js", async () => {
     get: (_t, model: string) => state.tables[model],
     set: (_t, model: string, rows) => { state.tables[model] = rows; return true; },
   }) as never);
+  // conversationOf's SQL: the artifact's conversation, in one org.
+  db.raw = (sql) => {
+    const [id, orgId] = sql.values as string[];
+    return (state.tables["ConversationArtifact"] ?? [])
+      .filter((a) => a["id"] === id && a["orgId"] === orgId)
+      .map((a) => ({ conversationId: a["conversationId"] }));
+  };
   return { prisma: db.client };
 });
 
@@ -86,11 +93,11 @@ describe("conversation-artifact", () => {
 
   it("lets a thread member Spaces admits read, and opens the conversation only for that request", async () => {
     state.spacesOk.add("cthread100000000000000000|b");
-    const { grantsFor } = await import("../principal.js");
-    expect(await as(B, async () => (await artifact.read(B, "art-a")) && grantsFor("ConversationArtifact")))
-      .toEqual([{ conversationId: "cthread100000000000000000", orgId: "org-1" }]);
+    const { prisma } = await import("../../db.js");
+    const found = () => prisma.conversationArtifact.findUnique({ where: { id: "art-a" } });
+    expect(await as(B, async () => (await artifact.read(B, "art-a")) && !!(await found()))).toBe(true);
     // A new request starts with no grants.
-    expect(await as(B, () => grantsFor("ConversationArtifact"))).toEqual([]);
+    expect(await as(B, found)).toBeNull();
   });
 
   it("refuses a non-member, and another org's user even when Spaces says yes", async () => {

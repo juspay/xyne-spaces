@@ -13,6 +13,8 @@
  *   orgRun         an agent admin, signed in                     that one run
  *   orgView        an agent admin                                the org's runs, read only
  *   agentView      whoever may edit the agent                    that agent's runs
+ *   threadRuns     whoever may write in the conversation         the agent's running runs in it
+ *   openChildren   not a check: the caller has found the run     the runs it started, read only
  *   openSessions   not a check: the caller has already decided   the named sessions of one agent
  *
  * A person's run gets the views its person has. An agent's own run (its person is "agent") is nobody's
@@ -21,6 +23,7 @@
 import { prisma } from "../../db.js";
 import { addGrant, isPersonInOrg, type Principal } from "../principal.js";
 import { edit } from "./agent.js";
+import { write as conversationWrite } from "./conversation.js";
 import { agentAdmin } from "./org.js";
 
 /** Is this their own run? */
@@ -56,4 +59,17 @@ export async function agentView(p: Principal, slug: string): Promise<boolean> {
  */
 export function openSessions(p: Principal, slug: string, sessionIds: readonly string[]): void {
   if (isPersonInOrg(p)) addGrant("AgentRun", { orgId: p.orgId, agentSlug: slug, sessionId: { in: [...sessionIds] } });
+}
+
+/** Open the runs `sessionId` started. It checks nothing itself: call it only once the person may see that run. */
+export function openChildren(p: Principal, sessionId: string): void {
+  if (isPersonInOrg(p)) addGrant("AgentRun", { orgId: p.orgId, parentSessionId: sessionId }, { read: true });
+}
+
+/** May `p` stop this agent in the conversation? Whoever may write there, whoever started the runs. */
+export async function threadRuns(p: Principal, conversationId: string, slug: string): Promise<boolean> {
+  // Only whether they may write matters: stopping a run claims no conversation.
+  if (!isPersonInOrg(p) || (await conversationWrite(p, conversationId)) === false) return false;
+  addGrant("AgentRun", { orgId: p.orgId, conversationId, agentSlug: slug, status: "running" });
+  return true;
 }

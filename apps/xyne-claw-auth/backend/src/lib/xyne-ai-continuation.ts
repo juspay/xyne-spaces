@@ -8,6 +8,10 @@ import { errMsg } from "./errors.js";
 import { resolveFastMode } from "./fast-mode.js";
 import { runFor } from "./run-control.js";
 import { bindRun } from "./callback-binding.js";
+import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
+import { currentPrincipal } from "../acl/principal.js";
+import { settle } from "../acl/guard.js";
+import * as conversationAcl from "../acl/policies/conversation.js";
 import { mintChatSessionId } from "./chat-run-record.js";
 import type { BrowserRun } from "./transit.js";
 
@@ -21,8 +25,35 @@ const LOCK_POLL_MS = 2_000;
  * Continuation run for a Xyne AI card. No channel for /webhook/result to post
  * into, so this mirrors artifact-app-agents' dispatchRun: pre-create the row,
  * then finalize onto it via agent-chat's internal callback.
+ *
+ * Runs as the card's person, and only into a conversation they may write (acl/policies/conversation.ts).
+ * When another person approved the card (`ownerCardApproved`), it is still the card's person's run,
+ * on the approver's signed click (lib/act-as.ts asOwnerOnApproval). A refusal is returned, not only
+ * logged, so the card can say why nothing continued.
  */
-export async function dispatchXyneAiContinuationRun(input: {
+export async function dispatchXyneAiContinuationRun(input: ContinuationInput): Promise<ContinuationResult> {
+  const act = <T>(fn: () => Promise<T>) =>
+    input.ownerCardApproved ? asOwnerOnApproval(input.userId, input.browser, fn) : asPerson(input.userId, input.orgId, fn);
+  try {
+    return await act(async () => {
+      const p = currentPrincipal();
+      if (!p || !(await settle(await conversationAcl.write(p, input.conversationId)))) {
+        log.warn(`[xyne-ai-continuation] refused: user=${input.userId} may not write conversation=${input.conversationId}`);
+        return { started: false, error: "This conversation can't be continued from here." };
+      }
+      await dispatchAsUser(input);
+      return { started: true };
+    });
+  } catch (err) {
+    if (!(err instanceof ActAsRefused)) throw err;
+    log.warn(`[xyne-ai-continuation] refused: ${err.message}`);
+    return { started: false, error: "Only the card's owner, or an approval signed on this card, can continue it." };
+  }
+}
+
+export type ContinuationResult = { started: true } | { started: false; error: string };
+
+interface ContinuationInput {
   agent: { id: string; orgId: string; config?: unknown } | null;
   agentSlug: string;
   conversationId: string;
@@ -35,9 +66,13 @@ export async function dispatchXyneAiContinuationRun(input: {
   browser?: BrowserRun | undefined;
   idempotencyKey: string;
   failureMessage: string;
+  /** Another person approved the card, which was verified as the card person's (lib/run-control.ts RunFor). */
+  ownerCardApproved?: boolean | undefined;
   /** Assistant row the card sits on — this turn's tree parent. */
   chatMessageId: string;
-}): Promise<void> {
+}
+
+async function dispatchAsUser(input: ContinuationInput): Promise<void> {
   try {
     // No user row (the answer or approval is on the card), and the assistant row chains
     // onto the card's turn — off the ROOT the chat reads it as a regenerate
@@ -139,7 +174,7 @@ export async function dispatchXyneAiContinuationRun(input: {
         ? { providerOrder: providers.providerOrder }
         : {}),
       fastMode: fastModeEnabled,
-    }, { userId: input.userId, ...(input.browser ? { browser: input.browser } : {}) });
+    }, { userId: input.userId, ...(input.browser ? { browser: input.browser } : {}), ...(input.ownerCardApproved ? { ownerCardApproved: true } : {}) });
 
     if (!started.ok) {
       await chatMessageRepository

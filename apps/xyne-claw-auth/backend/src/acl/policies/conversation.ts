@@ -34,7 +34,7 @@ import { baseConversationId, checkConversationAccess } from "../../lib/conversat
 import { conversationKind, isNewChatId, type ConversationKind } from "../../lib/conversation-kind.js";
 import type { Claim, Verdict } from "../guard.js";
 import { isAgentRunUser } from "../../lib/agent-owned-run.js";
-import { isPersonInOrg, type PersonInOrg, type Principal } from "../principal.js";
+import { addGrant, isPersonInOrg, type PersonInOrg, type Principal } from "../principal.js";
 
 /** Kinds no person may read. */
 const RUNS_READ: ReadonlySet<ConversationKind> = new Set(["automation", "agent", "a2a"]);
@@ -73,6 +73,8 @@ export function ownerOf(p: PersonInOrg): Owner {
 
 /** The conversation's owner row, or null when nobody owns it yet. */
 function rowOf(id: string): Promise<Row | null> {
+  // Whoever holds it: the rules below decide from the owner, so this one row is opened, read only.
+  addGrant("Conversation", { id }, { read: true });
   return prisma.conversation.findUnique({ where: { id }, select: { orgId: true, ownerUserId: true, kind: true, agentSlug: true } });
 }
 

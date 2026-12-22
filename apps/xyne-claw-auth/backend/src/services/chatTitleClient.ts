@@ -71,7 +71,7 @@ export async function maybeGenerateConversationTitle(args: {
   const existing = await chatConversationMetaRepository.find(key);
   if (existing?.title) return;
 
-  const messages = await chatMessageRepository.findByConversation(args.conversationId);
+  const messages = await chatMessageRepository.forConversation(args.conversationId);
   const firstUserMessage =
     messages.find((m) => m.role === "user" && m.userId === args.userId)?.content ?? "";
   if (!firstUserMessage.trim()) return;

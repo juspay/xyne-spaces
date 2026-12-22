@@ -12,7 +12,8 @@
  * jobId is keyed off `orgId:agentSlug:from:to` so re-triggering the same range dedups
  * at the queue level (BullMQ refuses a duplicate id). Mirrors the Digital Twin
  * backfill queue. The id is guessable; the status route checks the job's org and
- * agent (acl/policies/memory-bank.ts backfillJob).
+ * agent (acl/policies/memory-bank.ts backfillJob), and the worker runs as the
+ * person who asked for it.
  */
 
 import { Queue } from "bullmq";
@@ -24,7 +25,7 @@ export interface AgentBackfillJobData {
   /** Inclusive range, YYYY-MM-DD. */
   from: string;
   to: string;
-  /** claw_auth user id that triggered it (audit only). */
+  /** claw_auth user id that triggered it; the worker acts as them. */
   requestedBy: string;
 }
 

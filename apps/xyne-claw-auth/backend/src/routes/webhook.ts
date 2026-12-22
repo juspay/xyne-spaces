@@ -5,6 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
@@ -108,8 +109,10 @@ import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentit
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
-import { enterAs } from "../acl/principal.js";
-import { appEventSender, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
+import { currentPrincipal, enterAs, runAs } from "../acl/principal.js";
+import { threadRuns } from "../acl/policies/agent-run.js";
+import { userPrincipal } from "../acl/identity.js";
+import { appEventSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
 import * as session from "../acl/policies/session.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
@@ -257,7 +260,7 @@ async function scheduleCapacityRetryIfNeeded(
   let card: { messageId: string; spacesAppId?: string } | undefined;
   if (interactive) {
     try {
-      const flow = withSpacesAppId(
+      const flow = sealCard(withSpacesAppId(
         buildCapacityRetryFlow(provider ?? "the model", {
           agentSlug: ctx.agentSlug,
           channelId: ctx.channelId,
@@ -267,7 +270,7 @@ async function scheduleCapacityRetryIfNeeded(
           phase: "pending",
         }),
         ctx.spacesAppId,
-      );
+      ));
       const posted = (await spacesAppFetch("/chat/postMessage", {
         channelId: ctx.channelId,
         conversationId: ctx.conversationId,
@@ -1225,7 +1228,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     }));
 
 
-    const dispatchRunForTarget = async (
+    // Each run acts as its own person: the sender, or a mentioned user for their twin.
+    const dispatchRunForTarget = async (targetUserId: string, twinWorkspaceId: string | undefined): Promise<void> =>
+      runAs(await userPrincipal(targetUserId, undefined), () => dispatchRunAsTarget(targetUserId, twinWorkspaceId));
+    const dispatchRunAsTarget = async (
       targetUserId: string,
       twinWorkspaceId: string | undefined,
     ): Promise<void> => {
@@ -1977,6 +1983,9 @@ interface StopReconcileSummary {
 }
 
 export async function reconcileStoppedRuns(conversationId: string, targetAgentSlug: string): Promise<StopReconcileSummary> {
+  // Any participant may stop the agent here: a writer of the thread sees its running runs.
+  const p = currentPrincipal();
+  if (p) await threadRuns(p, conversationId, targetAgentSlug);
   const runningRuns = (await agentRunRepository.listRunningByConversation(conversationId))
     .filter((run) => run.agentSlug === targetAgentSlug);
   const queued = await clearQueue(conversationId, targetAgentSlug);
@@ -2196,11 +2205,11 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
     // mode and channel delivery preserved, user message created fresh on
     // drain). Conversation-mode entries carry a thin task and re-derive
     // context — the legacy path.
-    if (next.dispatchPayload && next.sessionContext) {
-      await redispatchStoredQueuedMessage(next);
-    } else {
-      await redispatchQueuedMessage(next);
-    }
+    // The queued message is its sender's (or, for a twin, its owner's), not the finishing run's.
+    const stored = next.dispatchPayload as Record<string, unknown> | undefined;
+    const owner = next.sessionContext && typeof stored?.["userId"] === "string" ? stored["userId"] : next.userId;
+    await runAs(await userPrincipal(owner, next.orgId), () =>
+      next.dispatchPayload && next.sessionContext ? redispatchStoredQueuedMessage(next) : redispatchQueuedMessage(next));
     // Hand the slot to the freshly re-dispatched run: bump the TTL so it owns
     // the conversation for a full window rather than inheriting the remaining
     // time from the run that just finished.
@@ -2288,6 +2297,20 @@ setAutomationRunDispatcher(async (run) => {
 });
 
 export async function handleAutomationWebhook(
+  req: Request,
+  res: Response,
+  pathAgentSlug: string,
+  pathAgentOrgId?: string | null,
+  opts?: { queuedRunAdmitted?: boolean },
+): Promise<void> {
+  const run = () => handleAutomationWebhookAs(req, res, pathAgentSlug, pathAgentOrgId, opts);
+  const principal = await automationPrincipal(req.body as Record<string, unknown>, pathAgentSlug, pathAgentOrgId);
+  // No principal: the payload is invalid or its person unknown to Spaces; the handler answers 400
+  // before it touches a run or conversation.
+  return principal ? runAs(principal, run) : run();
+}
+
+async function handleAutomationWebhookAs(
   req: Request,
   res: Response,
   pathAgentSlug: string,
@@ -2938,7 +2961,10 @@ export async function forwardResult(
   // row's user and agent, the ones its token names).
   if (isOwnUrl(url)) {
     const run = payload.sessionId
-      ? await prisma.agentRun.findUnique({ where: { sessionId: payload.sessionId }, select: { userId: true, agentSlug: true } }).catch(() => null)
+      ? await prisma.agentRun.findUnique({ where: { sessionId: payload.sessionId }, select: { userId: true, agentSlug: true } }).catch((err: unknown) => {
+          clog.error(`[webhook/result] run lookup failed session=${payload.sessionId}: ${errMsg(err)}`);
+          return null;
+        })
       : null;
     if (!payload.sessionId || !run) {
       forwardFailure("no_run", "a claw-auth target takes the run, and this result names none — result DROPPED");
@@ -4961,7 +4987,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           workspaceId: ctx.workspaceId ?? "",
         }, token)) as { channelId: string };
 
-        const twinFlow = withSpacesAppId(buildTwinApprovalFlow({
+        const twinFlow = sealCard(withSpacesAppId(buildTwinApprovalFlow({
           delivery: { action: "reply", message: combinedResult },
           ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
           targetChannelId: ctx.channelId,
@@ -4975,7 +5001,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
           ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
           dmChannelId: dmResult.channelId,
           spacesBaseUrl: CONFIG.spacesAppUrl,
-        }), ctx.spacesAppId);
+        }), ctx.spacesAppId));
 
         await spacesAppFetch("/chat/postMessage", {
           channelId: dmResult.channelId,

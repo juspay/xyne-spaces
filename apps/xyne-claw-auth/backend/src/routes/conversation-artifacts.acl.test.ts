@@ -33,6 +33,16 @@ vi.mock("../db.js", async () => {
     get: (_t, model: string) => state.tables[model],
     set: (_t, model: string, rows) => { state.tables[model] = rows; return true; },
   }) as never);
+  // The policies' raw lookups: an artifact's conversation, and the conversations holding a ref,
+  // each in one org (the SQL's last value).
+  db.raw = (sql) => {
+    const values = sql.values as string[];
+    const orgId = values[values.length - 1];
+    const rows = (state.tables["ConversationArtifact"] ?? []).filter((a) => a["orgId"] === orgId);
+    if (values.length === 2) return rows.filter((a) => a["id"] === values[0]).map((a) => ({ conversationId: a["conversationId"] }));
+    const held = rows.filter((a) => a["refService"] === values[0] && a["refId"] === values[1] && a["status"] !== "DELETED");
+    return [...new Set(held.map((a) => a["conversationId"] as string))].map((conversationId) => ({ conversationId }));
+  };
   return { prisma: db.client };
 });
 

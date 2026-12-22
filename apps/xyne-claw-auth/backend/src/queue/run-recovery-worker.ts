@@ -10,7 +10,9 @@ import { createLogger } from "../logger.js";
 import { isRunWaitingInQueue } from "./run-execution-queue.js";
 import type { BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
-import { retrySession } from "../lib/agent-owned-run.js";
+import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
+import { runAs, type Principal } from "../acl/principal.js";
+import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
 const log = createLogger("run-recovery-worker");
 
@@ -670,7 +672,21 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
 
 const QUEUED_RECHECK_MS = 60_000;
 
+/** A recovery job acts as its run: the run's person in its org, or the agent for its own run. */
+async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | null> {
+  const { userId, orgId, agentSlug } = state.dispatchPayload;
+  if (!userId || !orgId) return null;
+  return isAgentRunUser(userId) ? agentPrincipal(orgId, agentSlug, state.activeSessionId) : userPrincipal(userId, orgId);
+}
+
 async function processRecoveryJob(job: Job<RunRecoveryJobData>): Promise<void> {
+  const state = await loadState(job.data.rootSessionId);
+  const principal = state ? await recoveryPrincipal(state) : null;
+  if (!principal) return processRecoveryJobAs(job);
+  return runAs(principal, () => processRecoveryJobAs(job));
+}
+
+async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void> {
   const data = job.data;
 
   if (data.type === "dispatch") {

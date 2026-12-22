@@ -7,6 +7,7 @@
 import type { Request } from "express";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 import { prisma } from "../db.js";
+import { addGrant } from "../acl/principal.js";
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { runAnalytics } from "./metrics-sql.js";
 import { writeAuditLog } from "./audit.js";
@@ -788,7 +789,7 @@ function fallbackLabel(groupBy: GroupBy, key: string): string {
   return key;
 }
 
-async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requesterId" | "tz">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
+async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requesterId" | "isAdmin" | "tz">, groupBy: GroupBy, keys: string[]): Promise<Map<string, { label: string; sublabel?: string; spacesUserId?: string }>> {
   const { orgId } = q;
   const ids = keys.filter((k) => k !== "");
   const out = new Map<string, { label: string; sublabel?: string; spacesUserId?: string }>();
@@ -815,6 +816,9 @@ async function labelsFor(q: Pick<UsageQuery, "orgId" | "workspaceId" | "requeste
     for (const m of metas) if (m.title && !out.has(m.conversationId)) out.set(m.conversationId, { label: m.title });
     const untitled = ids.filter((id) => !out.has(id));
     if (untitled.length > 0) {
+      // An agent admin's view (resolveUsageQuery checked it) lists the org's sessions: their runs open
+      // for the request, for the agent, person and start time only. Anyone else sees only their own here.
+      if (q.isAdmin) addGrant("AgentRun", { orgId, conversationId: { in: untitled } }, { read: true });
       const firsts = await prisma.agentRun.findMany({
         where: { orgId, conversationId: { in: untitled } },
         distinct: ["conversationId"],
@@ -883,6 +887,8 @@ export async function fetchSessionTimeline(q: UsageQuery, conversationId: string
   if (rows.length === 0) return null;
   const truncated = rows.length > MAX_SESSION_CALLS;
   const kept = rows.slice(0, MAX_SESSION_CALLS);
+  // As in labelsFor: an agent admin reads which runs the conversation had.
+  if (q.isAdmin) addGrant("AgentRun", { orgId: q.orgId, conversationId }, { read: true });
   const [runs, labels] = await Promise.all([
     prisma.agentRun.findMany({
       where: { orgId: q.orgId, conversationId, ...(q.isAdmin ? {} : { userId: q.requesterId }) },

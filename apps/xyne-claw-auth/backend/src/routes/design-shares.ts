@@ -7,7 +7,7 @@ import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { isOrgMember } from "./organizations.js";
 import { gcsService } from "../services/storageService.js";
 import { guard } from "../acl/guard.js";
-import { isPersonInOrg, type Principal } from "../acl/principal.js";
+import { addGrant, isPersonInOrg, type Principal } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as designShare from "../acl/policies/design-share.js";
@@ -353,6 +353,8 @@ async function resolvePublicShare(req: Request) {
   const raw = req.headers[TOKEN_HEADER];
   if (typeof raw !== "string" || !TOKEN_RE.test(raw)) return null;
   const hash = tokenHash(raw);
+  // The bearer token is the capability: it opens the one share it hashes to, whoever owns it.
+  addGrant("DesignArtifactShare", { tokenHash: hash });
   const share = await prisma.designArtifactShare.findUnique({
     where: { tokenHash: hash },
     include: { attachment: true },

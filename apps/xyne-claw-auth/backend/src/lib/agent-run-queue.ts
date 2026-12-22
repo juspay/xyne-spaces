@@ -1,4 +1,6 @@
 import { prisma } from "../db.js";
+import { runAs } from "../acl/principal.js";
+import { servicePrincipal } from "../acl/identity.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
 import { hasActiveRunRecovery, getRecoveryRootSessionId } from "../queue/run-recovery-worker.js";
@@ -266,7 +268,8 @@ async function drainAgent(agentKey: string): Promise<void> {
   if (draining.has(agentKey)) return;
   draining.add(agentKey);
   try {
-    await releaseSettled(agentKey);
+    // The slots hold runs of many people (and the agent's own); only their status is read.
+    await runAs(servicePrincipal("scheduler"), () => releaseSettled(agentKey));
     while (await dispatchNext(agentKey)) {}
     const redis = redisService.getConnection();
     const [active, waiting] = await Promise.all([redis.zcard(slotsKey(agentKey)), redis.llen(queueKey(agentKey))]);

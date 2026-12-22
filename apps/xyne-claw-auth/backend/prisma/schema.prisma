@@ -1479,6 +1479,8 @@ model ChatAttachment {
   id               String   @id @default(cuid())
   chatMessageId    String?
   uploaderUserId   String
+  /// The uploader's org (acl/models/conversation.ts). A row without one is readable by no one.
+  orgId            String?
   storageProvider  String   @default("gcs")
   url              String // GCS object path (bucket-relative)
   thumbnailUrl     String?
@@ -1495,6 +1497,7 @@ model ChatAttachment {
 
   @@index([chatMessageId])
   @@index([uploaderUserId, createdAt])
+  @@index([orgId])
   @@map("chat_attachments")
 }
 
@@ -1526,8 +1529,8 @@ model ChatConversationMeta {
 }
 
 /// Who a conversation belongs to (acl/policies/conversation.ts). The first person to write to an
-/// id owns it; every later write is checked against this row. A Spaces thread (`kind` "thread")
-/// holds each participant's own messages, so its other members write when Spaces says they may.
+/// id owns it. A chat's later writes must come from that owner. For a Spaces thread, Spaces is
+/// asked each time whether the person may access it; this row decides only when it can't answer.
 model Conversation {
   id          String   @id
   orgId       String
@@ -2412,7 +2415,7 @@ model PendingBatchReview {
   updatedAt          DateTime @updatedAt
   orgId              String
 
-  @@unique([agentSlug, reviewDate])
+  @@unique([orgId, agentSlug, reviewDate])
   @@index([status])
   @@index([agentSlug, status])
   @@index([orgId])

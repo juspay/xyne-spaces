@@ -10,11 +10,14 @@
  * Interactive runs get a card ("over capacity, retrying when it's back — or
  * Retry now"); automation runs (no human watching) retry SILENTLY and only
  * surface if they finally give up. The manual buttons live in flow-action.ts
- * (capacity-retry-now / capacity-retry-cancel), which call scheduleRetryNow /
- * cancelProviderRetry here.
+ * (capacity-retry-now / capacity-retry-cancel), which call retryNowByToken /
+ * cancelRetryByToken here, for the retried run's own person only.
  */
 
+import { randomUUID } from "node:crypto";
 import { Queue, Worker, type Job } from "bullmq";
+import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
+import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
 import { CONFIG } from "../config.js";
@@ -23,9 +26,10 @@ import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, spacesBotUrl } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
-import { retrySession } from "../lib/agent-owned-run.js";
+import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { sealCard } from "../lib/card-signing.js";
 
 const log = createLogger("provider-retry");
 
@@ -150,14 +154,28 @@ export async function scheduleProviderRetry(params: {
   log.info(`[capacity-retry] scheduled token=${params.retryToken} provider=${params.provider} automation=${params.automation}`);
 }
 
-/** "Retry now" button: dispatch immediately and stop the poller. Returns
- *  whether the dispatch was accepted (false if the token expired). */
-export async function retryNowByToken(retryToken: string): Promise<boolean> {
+/** The retry kept under `retryToken` when its run is the person's (`ownerIds`: all of their ids). */
+async function ownRetry(retryToken: string, ownerIds: readonly string[]): Promise<RetryContext | null> {
   const raw = await redisService.getConnection().get(ctxKey(retryToken));
-  if (!raw) return false;
+  if (!raw) return null;
   const ctx = JSON.parse(raw) as RetryContext;
+  return ownerIds.includes(ctx.redispatch.userId) ? ctx : null;
+}
+
+/** "Retry now" button: dispatch immediately and stop the poller. Returns
+ *  whether the dispatch was accepted (false if the token expired or isn't the person's). */
+export async function retryNowByToken(retryToken: string, ownerIds: readonly string[]): Promise<boolean> {
+  const ctx = await ownRetry(retryToken, ownerIds);
+  if (!ctx) return false;
   await cancelProviderRetry(retryToken);
   return redispatch({ ...ctx, attempt: 0, startedAt: Date.now() });
+}
+
+/** "Stop retrying" button: stop the poller of the person's own retry. False when it isn't theirs (or expired). */
+export async function cancelRetryByToken(retryToken: string, ownerIds: readonly string[]): Promise<boolean> {
+  if (!(await ownRetry(retryToken, ownerIds))) return false;
+  await cancelProviderRetry(retryToken);
+  return true;
 }
 
 /** User tapped Stop, or a retry succeeded elsewhere: stop polling. */
@@ -197,11 +215,26 @@ async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | 
   }
 }
 
+/** The retried run's own principal, for the worker (no request): the agent for its own run, else its person, in the run's org. */
+async function retryPrincipal(r: RetryRedispatch): Promise<Principal | null> {
+  if (!r.userId || !r.orgId) return null;
+  return isAgentRunUser(r.userId) ? agentPrincipal(r.orgId, r.agentSlug, `capacity-retry-${randomUUID()}`) : userPrincipal(r.userId, r.orgId);
+}
+
 /** Start the original run again. Idempotency key = conversation+task so a run that
- *  actually completed elsewhere isn't double-executed. */
+ *  actually completed elsewhere isn't double-executed. A button click runs as its person
+ *  (the run's own, checked by ownRetry); the worker acts as the run's own principal. */
 async function redispatch(job: ProviderRetryJob): Promise<boolean> {
   try {
-    const started = await rerun(job.redispatch);
+    let principal: Principal | null = null;
+    if (!currentPrincipal()) {
+      principal = await retryPrincipal(job.redispatch);
+      if (!principal) {
+        log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: no principal for user=${job.redispatch.userId} agent=${job.redispatch.agentSlug}`);
+        return false;
+      }
+    }
+    const started = principal ? await runAs(principal, () => rerun(job.redispatch)) : await rerun(job.redispatch);
     if (!started.ok) log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: ${started.error}`);
     return started.ok;
   } catch (err) {
@@ -260,14 +293,14 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
   if (!agent) return;
   const botAuth = await getAgentBotAuth(agent.id, null);
   if (!botAuth) return;
-  const flow = buildCapacityRetryFlow(job.provider, {
+  const flow = sealCard(buildCapacityRetryFlow(job.provider, {
     agentSlug: job.redispatch.agentSlug,
     channelId: job.redispatch.channelId,
     conversationId: job.redispatch.conversationId,
     userId: job.redispatch.userId,
     retryToken: job.retryToken,
     phase,
-  });
+  }));
   try {
     await internalFetch(spacesBotUrl("/chat/updateMessage"), {
       method: "POST",
