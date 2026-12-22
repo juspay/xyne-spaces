@@ -335,8 +335,6 @@ class TranscriptionAgentController {
         select: {
           id: true,
           xyneId: true,
-          title: true,
-          description: true,
           status: true,
           priority: true,
           stageName: true,

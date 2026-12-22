@@ -131,7 +131,7 @@ export async function createChannelsDeskTicket(conversationId: string): Promise<
     projectId: board.projectId,
     boardId,
     stageName: firstStage.name,
-    // The message is sealed and Ticket.title is not, so the title is generic.
+    // A generic title: none is derived from the sealed message.
     title: 'New conversation',
     description: plainDescription.unchanged ? message.content : plainDescription.value,
     // Created as the desk's owner, like other desks' inbound tickets; the merchant is the requester (email row).

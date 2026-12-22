@@ -26,6 +26,7 @@ import { resolveLinkedTicketTarget } from './telephonyTicketLink';
 import { type TelephonyTranscriptionState } from './callTranscript';
 import { derive, telephonyCallBodyTemplate, UnreadableString, type TelephonyCallState } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
+import { plainTextDigest } from '@/utils/textDigest';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import type {
   TelephonyDirection,
@@ -718,11 +719,14 @@ export class TelephonyEmailService {
         !!nextMeta.agentUserId && ticket.assignedTo !== nextMeta.agentUserId;
       const shouldUpdateCreator =
         !!nextMeta.agentUserId && ticket.createdBy !== nextMeta.agentUserId;
-      if (ticket.title !== subject || shouldUpdateAssignee || shouldUpdateCreator) {
+      // The title is sealed: whether the subject differs is decided on digests.
+      const { title: titleFacts } = await readRowFacts('Ticket', ticket, { title: { textDigest: derive.textDigest } }, event.workspaceId);
+      const shouldUpdateTitle = titleFacts?.textDigest !== plainTextDigest(subject);
+      if (shouldUpdateTitle || shouldUpdateAssignee || shouldUpdateCreator) {
         const updatedTicket = await db.ticket.update({
           where: { id: ticket.id },
           data: {
-            ...(ticket.title !== subject && { title: subject }),
+            ...(shouldUpdateTitle && { title: subject }),
             ...(shouldUpdateAssignee && { assignedTo: nextMeta.agentUserId }),
             ...(shouldUpdateCreator && { createdBy: nextMeta.agentUserId }),
           },

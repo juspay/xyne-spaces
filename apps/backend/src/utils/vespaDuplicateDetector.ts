@@ -13,7 +13,6 @@ import { repositories } from '@/database/repositories';
 export interface DuplicateMatch {
   conversationId: string;
   ticketId: string;
-  subject: string;
   createdAt: Date;
 }
 
@@ -187,7 +186,6 @@ export async function findDuplicateEmailConversation(
         logger.info('[VESPA_DUPLICATE_MATCH] Found match', {
           ticketId: ticket.docId,
           conversationId: ticket.convId,
-          subject: ticket.title,
           domain: firstEmailDomain,
         });
 
@@ -196,7 +194,6 @@ export async function findDuplicateEmailConversation(
           match: {
             conversationId: ticket.convId,
             ticketId: ticket.docId,
-            subject: ticket.title,
             createdAt: new Date(ticket.createdAt),
           },
         };
