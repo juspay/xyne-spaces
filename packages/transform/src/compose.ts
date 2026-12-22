@@ -490,7 +490,19 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   vespaTextChunks: inputs => JSON.stringify(chunkPlainText(extractPlainTextFromHtml(text(inputs.content)))),
   vespaTicketDescriptionClean: inputs => cleanTicketDescriptionHtml(text(inputs.content)).cleaned,
   vespaLabeledText: inputs => `${inputs.label}: ${text(inputs.value)}`,
+  // ─── a Brain page's generated sections ───────────────────────────────────────────────────────
+  brainGenerated: inputs => fillBrainGenerated(inputs.block, inputs.values.map((value) => text(value))),
 };
+
+/**
+ * `block` with each `{{v:N}}` replaced by the N-th value as one line: `|`, `[`, `]` and line breaks become spaces
+ * (a value can't break a link, a table cell or the line); a missing value becomes empty.
+ */
+export function fillBrainGenerated(block: string, values: readonly string[]): string {
+  return block.replace(/\{\{v:(\d{1,5})\}\}/g, (_match, index: string) =>
+    (values[Number(index)] ?? '').replace(/[|[\]\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+  );
+}
 
 /**
  * Runs template `name` on `inputs` as they arrive over the wire (unreadable fields as plain

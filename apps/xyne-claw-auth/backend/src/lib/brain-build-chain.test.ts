@@ -73,7 +73,7 @@ vi.mock("../queue/run-recovery-worker.js", () => ({
   },
 }));
 
-import { brainBuildRunEnded, MAX_BUILD_BATCHES, rememberBrainBuildRun, type CurrentBuildRun } from "./brain-card.js";
+import { brainBuildRunEnded, endDeadBrainBuild, forgetUnstartedBrainBuild, MAX_BUILD_BATCHES, rememberBrainBuildRun, type CurrentBuildRun } from "./brain-card.js";
 
 const conv = "conv-1";
 const first: CurrentBuildRun = {
@@ -172,7 +172,17 @@ describe("brainBuildRunEnded", () => {
     await noteRunStopped("run-1");
     expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(false);
     expect(ended).toHaveLength(1);
+    // Spaces is told, so the unfinished items don't lose a try.
+    expect(ended[0]).toMatchObject({ stoppedByPerson: true });
     expect(runs).toHaveLength(0);
+  });
+
+  it("a click whose run did not start leaves no record, and nothing is reported as ended", async () => {
+    await forgetUnstartedBrainBuild(conv, "another-run");
+    expect(current()).not.toBeNull();
+    await forgetUnstartedBrainBuild(conv, "run-1");
+    expect(current()).toBeNull();
+    expect(ended).toHaveLength(0);
   });
 
   it("continues the Build all click's approved run when it was kept, not the DM's latest", async () => {
@@ -188,6 +198,16 @@ describe("brainBuildRunEnded", () => {
       brainBuildRunEnded(conv, ["run-1"], { completed: false }),
     ]);
     expect([a, b].filter(Boolean).length).toBeLessThanOrEqual(1);
+    expect(ended).toHaveLength(1);
+  });
+
+  it("ends a build whose run died, when Stop finds no live run: its record goes and no batch follows", async () => {
+    await endDeadBrainBuild(conv);
+    expect(ended).toHaveLength(1);
+    expect(current()).toBeNull();
+    expect(runs).toHaveLength(0);
+    // Nothing on record: nothing to end.
+    await endDeadBrainBuild(conv);
     expect(ended).toHaveLength(1);
   });
 

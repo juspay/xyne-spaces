@@ -1,5 +1,8 @@
 const flags = { brainIngestEnabled: true, clawEnabled: true };
 let inboxListener: ((ownerUserId: string, workspaceId: string) => Promise<void>) | undefined;
+const mockOnInboxChanged = jest.fn((fn: typeof inboxListener) => {
+  inboxListener = fn;
+});
 
 jest.mock('@/config/env', () => ({
   config: {
@@ -22,16 +25,14 @@ jest.mock('@/claw/serviceAuth', () => ({
 }));
 jest.mock('@/utils/logger', () => ({ logger: { warn: jest.fn(), info: jest.fn(), error: jest.fn() } }));
 jest.mock('../brainInbox', () => ({
-  onInboxChanged: (fn: typeof inboxListener) => {
-    inboxListener = fn;
-  },
+  onInboxChanged: (fn: typeof inboxListener) => mockOnInboxChanged(fn),
 }));
 jest.mock('../brainCardStatus', () => ({
   brainCardStatus: jest.fn(async () => ({ calls: 3, files: 2, waitingNames: ['notes.md'] })),
 }));
 
 import { logger } from '@/utils/logger';
-import { scheduleBrainCard, sendBrainCard } from '../brainCard';
+import { registerBrainCardListener, scheduleBrainCard, sendBrainCard } from '../brainCard';
 
 const fetchMock = jest.fn();
 
@@ -44,7 +45,11 @@ describe('brain card', () => {
     (global as unknown as { fetch: unknown }).fetch = fetchMock;
   });
 
-  it('registers on the inbox when loaded', () => {
+  it('registers on the inbox only when asked, and only once', () => {
+    expect(mockOnInboxChanged).not.toHaveBeenCalled();
+    registerBrainCardListener();
+    registerBrainCardListener();
+    expect(mockOnInboxChanged).toHaveBeenCalledTimes(1);
     expect(inboxListener).toBeDefined();
   });
 
@@ -73,6 +78,7 @@ describe('brain card', () => {
   });
 
   it("sends one card for a burst of changes to one person's inbox", async () => {
+    registerBrainCardListener();
     jest.useFakeTimers();
     try {
       scheduleBrainCard('su-1', 'ws-1');

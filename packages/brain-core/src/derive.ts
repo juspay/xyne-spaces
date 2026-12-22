@@ -1,9 +1,9 @@
-// Generated page sections, rebuilt from event pages: Tracks and Logbook on projects, Timeline on things,
-// Involved in on people, Led to on events. The agent never writes them; they sit between GEN_START and
-// GEN_END so they can be replaced without touching the agent's prose. Ported from
+// Generated page sections, built from the other pages when a page is opened: Tracks and Logbook on projects,
+// Timeline on things, Involved in on people, Led to on events. The agent never writes them, and they are never
+// stored; they sit between GEN_START and GEN_END so a reader can tell them from the agent's prose. Ported from
 // apps/second-brain/src/derive.ts (pages are keyed by slug).
 import { normalizeName } from "./ids.js";
-import { GEN_END, GEN_START, stripGenerated, type Page } from "./pages.js";
+import { GEN_END, GEN_START, type Page } from "./pages.js";
 import { OPEN_TASK_STATES, type Task } from "./tasks.js";
 
 export const STALE_DAYS = 14;
@@ -44,6 +44,7 @@ function eventLine(e: Page): string {
 
 const LOGBOOK_LIMIT = 50;
 const LIST_LIMIT = 30;
+const PERSON_TASK_LIMIT = 25;
 
 /** Every thing below `root` in the partOf tree (cycle-safe). */
 export function descendants(root: string, pages: Map<string, Page>): Page[] {
@@ -107,7 +108,7 @@ function openTaskSections(title: string, tasks: Task[], asOf: string): string[] 
   const out: string[] = [];
 
   if (fresh.length) {
-    const rows = [...fresh].sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || b.updatedAt.localeCompare(a.updatedAt));
+    const rows = [...fresh].sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || b.updatedAt.localeCompare(a.updatedAt) || a.taskId.localeCompare(b.taskId));
     out.push(
       `## ${title} — as of ${asOf}`,
       "",
@@ -118,7 +119,7 @@ function openTaskSections(title: string, tasks: Task[], asOf: string): string[] 
     );
   }
   if (quiet.length) {
-    const rows = [...quiet].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const rows = [...quiet].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.taskId.localeCompare(b.taskId));
     out.push(
       `## Not mentioned for ${TASK_QUIET_DAYS}+ days — status unknown`,
       "",
@@ -134,6 +135,39 @@ function openTaskSections(title: string, tasks: Task[], asOf: string): string[] 
   return out;
 }
 
+/**
+ * What a person has to do, whoever it is for: soonest due first, the ones not mentioned for
+ * TASK_QUIET_DAYS last, at most PERSON_TASK_LIMIT.
+ */
+function personTaskSection(person: Page, tasks: Task[], pages: Map<string, Page>, asOf: string): string[] {
+  if (!tasks.length) return [];
+  const isQuiet = (task: Task) => Boolean(task.updatedAt) && daysBetween(task.updatedAt, asOf) > TASK_QUIET_DAYS;
+  const rows = [...tasks].sort(
+    (a, b) =>
+      Number(isQuiet(a)) - Number(isQuiet(b)) ||
+      (a.due || "9999").localeCompare(b.due || "9999") ||
+      b.updatedAt.localeCompare(a.updatedAt) ||
+      a.taskId.localeCompare(b.taskId),
+  );
+  const line = (task: Task) => {
+    const track = pages.get(task.track);
+    const state = isQuiet(task) ? `unknown (last mentioned ${task.updatedAt})` : task.state;
+    const due = task.due ? `${task.due}${task.due < asOf ? " ⚠ overdue" : ""}` : "";
+    const from = task.history[0]?.sourceId ?? task.createdFrom;
+    return `| ${cell(task.task)} | ${cell(task.for || "")} | ${track ? cellLink(track) : cell(task.track)} | ${state} | ${due} | ${from} |`;
+  };
+  const rest = rows.length - PERSON_TASK_LIMIT;
+  return [
+    `## Open tasks — as of ${asOf}`,
+    "",
+    "| task | for | track | state | due | from |",
+    "|---|---|---|---|---|---|",
+    ...rows.slice(0, PERSON_TASK_LIMIT).map(line),
+    ...(rest > 0 ? ["", `… ${rest} more open tasks — find-task with owner "${person.title}" lists them`] : []),
+    "",
+  ];
+}
+
 /** A closed task as one Timeline line. */
 function closedTaskLine(task: Task): string {
   const last = task.history.at(-1);
@@ -141,9 +175,12 @@ function closedTaskLine(task: Task): string {
   return `- ${last?.date ?? task.updatedAt} · task ${what}: ${task.task}${task.owner ? ` (${task.owner})` : ""}`;
 }
 
-/** A person's names, normalised: their slug (if any), name and aliases. */
+/**
+ * A person's names, normalised: their slug (if any, also read as a name: "asha-k" → "asha k"), name
+ * and aliases. Sorting and matching never rely on the title alone: the backend may hold it sealed.
+ */
 function namesOf(name: string, aliases: string[] = [], slug = ""): Set<string> {
-  const names = [name, ...aliases].map(normalizeName);
+  const names = [name, ...aliases, ...(slug ? [slug.replace(/-/g, " ")] : [])].map(normalizeName).filter(Boolean);
   return new Set(slug ? [slug, ...names] : names);
 }
 
@@ -160,7 +197,7 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
   if (page.type === "thing" && (page.kind === "project" || page.kind === "product")) {
     const children = [...pages.values()]
       .filter((p) => p.type === "thing" && p.partOf === page.slug && p.kind !== "ticket" && p.kind !== "document")
-      .sort((a, b) => a.title.localeCompare(b.title));
+      .sort((a, b) => a.slug.localeCompare(b.slug));
     if (children.length) {
       out.push(`## Tracks — as of ${asOf}`, "", "| track | state | since | owner | last update |", "|---|---|---|---|---|");
       for (const t of children) {
@@ -189,31 +226,35 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
     out.push(...meetingsSection(meetingsWithOwner, events, ctx.owner));
 
     // What each owes the other: open tasks where one side is this person and the other the brain's owner.
+    const openTasks = (ctx.tasks ?? []).filter((task) => OPEN_TASK_STATES.has(task.state));
+    let between: Task[] = [];
     if (ctx.owner) {
       const ownerNames = namesOf(ctx.owner.name, ctx.owner.aliases);
       const isOwnersPage = [...names].some((name) => ownerNames.has(name));
       if (!isOwnersPage) {
-        const between = (ctx.tasks ?? []).filter(
-          (task) =>
-            OPEN_TASK_STATES.has(task.state) &&
-            ((isAmong(task.owner, names) && isAmong(task.for, ownerNames)) || (isAmong(task.owner, ownerNames) && isAmong(task.for, names))),
+        between = openTasks.filter(
+          (task) => (isAmong(task.owner, names) && isAmong(task.for, ownerNames)) || (isAmong(task.owner, ownerNames) && isAmong(task.for, names)),
         );
         out.push(...openTaskSections(`Open between you and ${ctx.owner.name}`, between, asOf));
       }
     }
+
+    // The rest of what they have to do (on the owner's own page, all of it).
+    const theirTasks = openTasks.filter((task) => isAmong(task.owner, names) && !between.includes(task));
+    out.push(...personTaskSection(page, theirTasks, pages, asOf));
 
     // Everything else they took part in (the meetings above aren't repeated).
     const listed = new Set(meetingsWithOwner.map((meeting) => meeting.slug));
     const theirs = events
       .filter((e) => !listed.has(e.slug))
       .filter((e) => e.participants.some((x) => isAmong(x, names)) || e.affects.includes(page.slug))
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .sort((a, b) => b.date.localeCompare(a.date) || b.slug.localeCompare(a.slug));
     if (theirs.length) out.push("## Involved in", "", ...capped(theirs.map(eventLine), LOGBOOK_LIMIT, "events", theirs.at(-1)?.date), "");
   } else if (page.type === "thing") {
     // Parts: components (and other things) that set partOf to this page, so a split-off part is always reachable.
     const parts = [...pages.values()]
       .filter((p) => p.type === "thing" && p.partOf === page.slug && !PARTS_EXCLUDED_KINDS.has(p.kind))
-      .sort((a, b) => a.title.localeCompare(b.title));
+      .sort((a, b) => a.slug.localeCompare(b.slug));
     if (parts.length) out.push("## Parts", "", ...parts.map((p) => `- ${link(p)}${p.oneLiner ? ` — ${p.oneLiner}` : ""}`), "");
 
     // Open work: the open tasks of this thing (never on products and projects, whose tracks have them).
@@ -224,20 +265,21 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
     const timeline = [
       ...eventsAffecting(events, new Set([page.slug])).map((event) => ({ date: event.date, line: eventLine(event) })),
       ...tasks.filter((task) => !OPEN_TASK_STATES.has(task.state)).map((task) => ({ date: task.updatedAt, line: closedTaskLine(task) })),
-    ].sort((a, b) => b.date.localeCompare(a.date));
+    ].sort((a, b) => b.date.localeCompare(a.date) || a.line.localeCompare(b.line));
     if (timeline.length) {
       out.push("## Timeline", "", ...capped(timeline.map((item) => item.line), LOGBOOK_LIMIT, "events", timeline.at(-1)?.date), "");
     }
     const tickets = [...pages.values()]
       .filter((p) => p.type === "thing" && p.kind === "ticket" && p.partOf === page.slug)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title));
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.slug.localeCompare(b.slug));
     if (tickets.length) {
       out.push("## Tickets", "", ...capped(tickets.map((t) => `- ${link(t)} — ${t.oneLiner}`), LIST_LIMIT, "tickets"), "");
     }
   } else {
-    const ledTo = events.filter((e) => e.causedBy.includes(page.slug)).sort((a, b) => a.date.localeCompare(b.date));
+    // Every list has a full order (date, then slug), so the same pages always give the same block.
+    const ledTo = events.filter((e) => e.causedBy.includes(page.slug)).sort((a, b) => a.date.localeCompare(b.date) || a.slug.localeCompare(b.slug));
     if (ledTo.length) out.push("## Led to", "", ...ledTo.map(eventLine), "");
-    const replacedBy = events.filter((e) => e.supersedes.includes(page.slug));
+    const replacedBy = events.filter((e) => e.supersedes.includes(page.slug)).sort((a, b) => a.date.localeCompare(b.date) || a.slug.localeCompare(b.slug));
     if (replacedBy.length) out.push("## Superseded by", "", ...replacedBy.map(eventLine), "");
   }
   return out.length ? `${GEN_START}\n${out.join("\n").trim()}\n${GEN_END}` : "";
@@ -278,37 +320,4 @@ function meetingsSection(meetings: Page[], events: Page[], owner: BrainOwner | u
   }
   const lastMet = meetings[0]!;
   return [`## Meetings with ${owner.name}`, "", `Last met: ${lastMet.date} · ${link(lastMet)}`, "", ...lines, ""];
-}
-
-/** Put the generated block after the prose and before the link and footnote definitions. */
-export function withGenerated(body: string, block: string): string {
-  const prose = stripGenerated(body);
-  if (!block) return prose;
-  const lines = prose.split("\n");
-  let cut = lines.length;
-  while (cut > 0 && (/^\[\^?\d+\]:/.test(lines[cut - 1]!.trim()) || lines[cut - 1]!.trim() === "")) cut--;
-  const head = lines.slice(0, cut).join("\n").trimEnd();
-  const defs = lines.slice(cut).join("\n").trim();
-  return [head, block, defs].filter(Boolean).join("\n\n");
-}
-
-/**
- * Slugs whose generated sections can change when `page` is written: what it affects, causes,
- * supersedes, its participants (their "Meetings with" and "Involved in"), and its partOf chain.
- */
-export function deriveTargets(page: Page, pages: Map<string, Page>): string[] {
-  // A participant is a person's slug, or their plain name until their page exists; a name is tried as a slug too.
-  const participantSlugs = page.participants.map((participant) => normalizeName(participant).replace(/ /g, "-"));
-  const out = new Set<string>([page.slug, ...page.affects, ...page.causedBy, ...page.supersedes, ...participantSlugs]);
-  // A project's Tracks and Logbook cover its whole subtree: walk up from everything touched.
-  for (const start of [...out]) {
-    let cur = pages.get(start)?.partOf ?? "";
-    const seen = new Set<string>();
-    while (cur && !seen.has(cur)) {
-      seen.add(cur);
-      out.add(cur);
-      cur = pages.get(cur)?.partOf ?? "";
-    }
-  }
-  return [...out];
 }

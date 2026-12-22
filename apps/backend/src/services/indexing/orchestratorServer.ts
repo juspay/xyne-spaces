@@ -18,6 +18,7 @@ import { VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/sr
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
 import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { documentBuildDeps } from './documentBuild';
+import { BRAIN_SCHEMAS } from './orchestratorClient';
 import { decodeRow } from './wireRow';
 
 /**
@@ -43,8 +44,28 @@ function errorText(error: unknown): string {
   return message.slice(0, ERROR_CHARS);
 }
 
-/** Writes one document as crudService does (put, update or delete), sealed for the gateway first. */
-async function writeItem(crud: CRUDService, item: WriteItem): Promise<IndexItemResult> {
+/** A Brain document under its explicit id (orchestratorClient writeBrainDocument), sealed for the gateway first. */
+async function writeBrainItem(vespa: VespaClient, item: WriteItem): Promise<IndexItemResult> {
+  try {
+    const options = { namespace: NAMESPACE, workspaceId: item.workspaceId };
+    if (item.op === 'delete') {
+      await vespa.removeDocument(item.schema, item.docId, options);
+      return { ok: true };
+    }
+    const fields = (await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId })) as Record<string, unknown>;
+    // Brain documents are only ever written whole.
+    if (item.op !== 'put') return { ok: false, error: `unsupported operation '${item.op}' for ${item.schema}` };
+    await vespa.putDocument(item.schema, item.docId, fields, options);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
+async function writeItem(crud: CRUDService, vespa: VespaClient, item: WriteItem): Promise<IndexItemResult> {
+  if (BRAIN_SCHEMAS.has(item.schema)) {
+    return writeBrainItem(vespa, item);
+  }
   if (!isSchema(item.schema)) {
     return { ok: false, error: `unknown schema '${item.schema}'` };
   }
@@ -126,7 +147,7 @@ export function startOrchestratorServer(): Server {
   const buildDeps = documentBuildDeps(crud);
 
   function index(items: IndexItem[]): Promise<IndexItemResult[]> {
-    return Promise.all(items.map(item => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, item))));
+    return Promise.all(items.map(item => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, vespa, item))));
   }
 
   function get(schema: string, docId: string): Promise<unknown> {

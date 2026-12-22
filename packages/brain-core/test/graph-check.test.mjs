@@ -51,7 +51,7 @@ test("checkPageGraph: partOf loops, and checking only some pages", () => {
   assert.deepEqual(result, [{ slug: "a", problems: ["partOf forms a loop: a → b → a"] }]);
 });
 
-import { deriveTargets as targetsOf, generatedFor as sectionsFor, parsePage as parse } from "../dist/index.js";
+import { generatedFor as sectionsFor, parsePage as parse } from "../dist/index.js";
 
 const pageOf = (path, frontmatter, body = "Text.") => {
   const { page, errors } = parse(path, `---\n${frontmatter}\n---\n${body}\n`);
@@ -70,5 +70,4 @@ test("person pages: Meetings with the owner, and the rest under Involved in", ()
   const involved = out.slice(out.indexOf("## Involved in"));
   assert.match(involved, /deploy/);
   assert.doesNotMatch(involved, /Weekly sync/);
-  assert.ok(targetsOf(sync, pages).includes("nikunj-gupta"));
 });

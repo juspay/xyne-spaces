@@ -37,6 +37,38 @@ test("tasks: Open work on the track, closed tasks in its Timeline, quiet ones ap
   assert.doesNotMatch(generatedFor(product, pages, "2026-12-16", { tasks }), /Open work/);
 });
 
+test("person pages: Open tasks has all they have to do, once, soonest first, at most 25", () => {
+  const track = parsePage("thing/calls.md", `---\nslug: calls\ntitle: Calls\ntype: thing\nkind: track\noneLiner: The calls track of Spaces covering calling, admit and recordings here\n---\nCalls[^1].\n\n[^1]: ${S1} · 2026-12-01\n`).page;
+  const person = (name) => parsePage(`thing/${personSlug(name)}.md`, renderPersonPage(addPersonNote(newPersonPage(name, "2026-12-16"), { date: "2026-12-10", type: "does", text: "Works on calls", sourceId: S1 }))).page;
+  const [shivral, samit, owner] = ["Shivral Somani", "Samit Barai", "Nasim Sheikh"].map(person);
+  const task = (text, to, extra = {}) => applyTaskChange("u1", null, { op: "create", task: text, owner: "Shivral Somani", for: to, state: "committed", track: "calls", sourceId: S1, date: "2026-12-10", note: "n", ...extra });
+  const tasks = [
+    task("Later task", "Samit Barai", { due: "2026-12-27" }),
+    task("Late task", null, { due: "2026-12-12" }),
+    task("Quiet task", null, { date: "2026-10-01" }),
+    task("For the owner", "Nasim Sheikh"),
+    task("Closed task", "Samit Barai", { state: "done" }),
+  ];
+  const pages = new Map([track, shivral, samit, owner].map((p) => [p.slug, p]));
+  const show = (page, list = tasks) => generatedFor(page, pages, "2026-12-16", { tasks: list, owner: { name: "Nasim Sheikh", aliases: [] } });
+
+  const section = show(shivral).split("## Open tasks")[1];
+  assert.ok(section.indexOf("Late task") < section.indexOf("Later task") && section.indexOf("Later task") < section.indexOf("Quiet task"));
+  assert.match(section, /Late task .*overdue/);
+  assert.match(section, /Later task \| Samit Barai \| \[\[calls/);
+  assert.match(section, /Quiet task .*last mentioned 2026-10-01/);
+  // One between them and the owner is only in its own section; closed ones and others' are in neither.
+  assert.doesNotMatch(section, /For the owner|Closed task/);
+  assert.match(show(shivral).split("## Open tasks")[0], /Open between you[\s\S]*For the owner/);
+  assert.doesNotMatch(show(samit), /## Open tasks/);
+  // The owner's own page lists what they have to do.
+  assert.match(show(owner, [task("Mine", "Samit Barai", { owner: "Nasim Sheikh" })]), /## Open tasks[\s\S]*Mine/);
+
+  const many = show(shivral, Array.from({ length: 40 }, (_, i) => task(`Task number ${i}`, null)));
+  assert.equal(many.match(/^\| Task number/gm).length, 25);
+  assert.match(many, /15 more open tasks/);
+});
+
 test("person pages: notes round-trip, are kept with the prose, and pass the page rules", () => {
   let page = newPersonPage("Nikunj Gupta", "2026-12-16");
   assert.equal(page.slug, personSlug("Nikunj Gupta"));

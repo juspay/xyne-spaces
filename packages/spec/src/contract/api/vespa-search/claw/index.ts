@@ -6,7 +6,46 @@ import { searchAnswerSchema } from '../hits.js';
 // ── Claw's Vespa tools (/vespaSearch/claw/areas/..., /activity-profile) ──
 
 const text = z.union([z.string(), z.array(z.string())]);
+
+/**
+ * Why an item or a batch was not built. A fixed list, not the agent's own words: they could tell what a
+ * page is about, and the reason is stored and shown on the card readable (@xyne/brain-core BUILD_FAILURES).
+ */
+const brainFailureReason = z.enum(['empty', 'unreadable', 'pages-refused', 'out-of-time', 'other']);
+
+/** A brain page's row fields, as @xyne/brain-core `pageFieldsOf` reads them from the page. */
+const brainPageRowFields = z.object({
+  kind: z.string().min(1).max(50),
+  date: z.string().max(50),
+  partOf: z.string().max(100),
+  affects: z.array(z.string().max(100)).max(200),
+  causedBy: z.array(z.string().max(100)).max(200),
+  supersedes: z.array(z.string().max(100)).max(200),
+  links: z.array(z.string().max(100)).max(2000),
+  sourceIds: z.array(z.string().max(50)).max(2000),
+  participants: z.array(z.string().max(200)).max(200),
+  state: z.string().max(50),
+  owner: z.string().max(200),
+  aliases: z.array(z.string().max(200)).max(100),
+  updatedAt: z.string().max(50),
+});
 const when = z.union([z.number(), z.string()]);
+
+/** A brain task's row fields, as @xyne/brain-core `taskFieldsOf` reads them from the task. */
+const brainTaskRowFields = z.object({
+  owner: z.string().max(200),
+  for: z.string().max(200),
+  due: z.string().max(50),
+  state: z.string().min(1).max(50),
+  track: z.string().max(100),
+  ticket: z.string().max(200),
+  createdFrom: z.string().max(200),
+  updatedAt: z.string().max(50),
+  firstDate: z.string().max(50),
+  firstSourceId: z.string().max(50),
+  lastDate: z.string().max(50),
+  sourceIds: z.array(z.string().max(50)).max(2000),
+});
 
 /**
  * The hit fields Claw's Vespa tools read, as Vespa returns them; the backend drops every other
@@ -72,10 +111,30 @@ const scanBody = {
 const brainText = z.union([z.string(), z.array(z.string())]);
 /** Which brains to read: the caller's calls, the channel wiki, or both (`all`, the default). */
 const brainScope = z.enum(['all', 'calls', 'channels']);
+/**
+ * Where a file of the caller's own Brain sits in the Knowledge Base (review R-4): a page's or a source's
+ * collection item, for a `collection-item` citation or a link that opens it. `url` is the KB file
+ * viewer's path (`/<workspaceId>/knowledge-base/_/<ownerUserId>/<brainRootId>/<folderId>/<itemId>`) of
+ * the file's latest version, with `?version=<n>` when the cited version is older. Plain ids, no text
+ * but the file's name.
+ */
+export const brainFileLink = z.object({
+  collectionItemId: z.string(),
+  /** The Brain root collection. */
+  collectionId: z.string(),
+  folderId: z.string(),
+  fileId: z.string(),
+  versionNumber: z.number(),
+  isLatestVersion: z.boolean(),
+  fileName: z.string(),
+  url: z.string(),
+});
 const brainPageFields = {
   docId: z.string(), slug: z.string(), title: z.string(), aliases: z.array(z.string()), pageType: z.string(),
   kind: z.string(), date: z.number(), state: z.string(), folderIds: z.array(z.string()), oneLiner: z.string(),
   status: z.string(), path: z.string(), updatedAt: z.number(),
+  /** The page's file, when it is a page of the caller's own Brain (not the channel wiki). */
+  kb: brainFileLink,
 };
 /** A page as a search lists it (the `lean` summary). */
 export const brainPageHit = z.object({ relevance: z.number(), ...brainPageFields }).partial();
@@ -90,6 +149,10 @@ export const brainPage = z
   .object({
     ...brainPageFields,
     body: z.string(),
+    /** The generated sections (Timeline, Logbook, Tracks …), built when the page is opened: shown after `body`. */
+    generated: unreadableString(),
+    /** Set when they could not be built: they are missing, not empty. */
+    generatedFailed: z.literal(true),
     links: z.union([z.string(), z.record(z.string(), z.string())]),
     sources: z.array(z.object({ sourceId: z.string(), span: z.string() }).partial()),
     partOf: z.string(),
@@ -103,13 +166,23 @@ export const brainPage = z
   .partial();
 /** A page that refers to another, or is referred to: enough to name it. */
 const brainPageRef = z.object({ docId: z.string(), title: z.string(), pageType: z.string(), kind: z.string(), date: z.number() }).partial();
-/** A page with the pages that link to it (at most 8, or 100 with `full`), and how many do. */
-const brainPageRead = z.object({ page: brainPage, linkedFrom: z.array(brainPageRef), linkedFromTotal: z.number() });
+/**
+ * A page with the pages that link to it (at most 8, or 100 with `full`), and how many do.
+ * `sourceLinks`: the files of the sources its footnotes cite, by sourceId (own Brain only).
+ */
+const brainPageRead = z.object({
+  page: brainPage,
+  linkedFrom: z.array(brainPageRef),
+  linkedFromTotal: z.number(),
+  sourceLinks: z.record(z.string(), brainFileLink).optional(),
+});
 /** One chunk of a source: its text (a two-line header, then lines `L<a>-<b>` of the source) and that span. */
 const brainChunk = z.object({ text: z.string(), span: z.string() });
 const brainSourceFields = {
   sourceId: z.string(), title: z.string(), synopsis: z.string(), origin: z.string(), url: z.string(),
   folderIds: z.array(z.string()), ingestedAt: z.number(), channelId: z.string(),
+  /** The source's file, when it is a source of the caller's own Brain. */
+  kb: brainFileLink,
 };
 const brainDocId = z.string().trim().min(1).max(200);
 
@@ -389,14 +462,13 @@ export const claw = route('/claw', {
   brainBuildFinish: {
     method: 'POST',
     path: '/brain/build/finish',
-    body: z.object({ runId: z.string().min(1).max(100), ok: z.boolean(), error: z.string().max(500).optional() }),
+    body: z.object({ runId: z.string().min(1).max(100), ok: z.boolean(), reason: brainFailureReason.optional() }),
     // `waiting`: items not built yet; the person's next Build all builds them (one batch per run).
     response: z.object({ success: z.literal(true), waiting: z.number().int().min(0) }),
   },
   /**
    * The build's check step: how the caller's brain pages point at each other (links, footnote
    * sources, affects / causedBy / supersedes, partOf). Checks `slugs` only, or every page.
-   * `stillIndexing`: pages written so recently that their links are not checked yet.
    */
   brainPagesCheck: {
     method: 'POST',
@@ -405,7 +477,6 @@ export const claw = route('/claw', {
     response: z.object({
       success: z.literal(true),
       problems: z.array(z.object({ slug: z.string(), problems: z.array(z.string()) })),
-      stillIndexing: z.number().int().min(0),
     }),
   },
   /** The caller's tasks (open ones unless `state` is given), best match for `text` first, each with its whole file. */
@@ -431,10 +502,13 @@ export const claw = route('/claw', {
     body: z.object({
       taskId: z.string().regex(/^t_[0-9a-f]{12}$/),
       markdown: unreadableString(),
+      // The task's index row, as brainPageWrite's.
+      taskText: unreadableString(),
+      fields: brainTaskRowFields,
       baseVersion: z.number().int().min(1).optional(),
     }),
     // Nothing is derived from the text: it is stored as a file without being read.
-    sourceToDerived: { markdown: {} },
+    sourceToDerived: { markdown: {}, taskText: {} },
     response: z.object({ success: z.literal(true), taskId: z.string(), version: z.number() }),
   },
   /** The current version of each of these tasks that exists. */
@@ -452,7 +526,7 @@ export const claw = route('/claw', {
       runId: z.string().min(1).max(100),
       itemId: z.string().min(1).max(100),
       ok: z.boolean(),
-      error: z.string().max(500).optional(),
+      reason: brainFailureReason.optional(),
     }),
     response: z.object({ success: z.literal(true) }),
   },
@@ -483,10 +557,31 @@ export const claw = route('/claw', {
       slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
       type: z.enum(['thing', 'event']),
       markdown: unreadableString(),
+      // The page's index row (brain_pages), read from the page by the tool that checked it: the backend
+      // can't read the markdown. The file job writes the same values again from the stored file.
+      title: unreadableString(),
+      oneLiner: unreadableString(),
+      fields: brainPageRowFields,
       baseVersion: z.number().int().min(1).optional(),
     }),
-    sourceToDerived: { markdown: {} },
+    sourceToDerived: { markdown: {}, title: {}, oneLiner: {} },
     response: z.object({ success: z.literal(true), pageId: z.string(), fileId: z.string(), version: z.number() }),
+  },
+  /**
+   * A page (slug or docId) or a task (t_…) of the caller's own brain as its file was saved, with its
+   * version: what a change starts from (send the version back as `baseVersion`). Never behind, unlike search.
+   */
+  brainFileRead: {
+    method: 'GET',
+    path: '/brain/file',
+    query: z.object({ id: brainDocId }),
+    response: z.object({
+      success: z.literal(true),
+      id: z.string(),
+      type: z.enum(['thing', 'event', 'task']),
+      version: z.number(),
+      markdown: unreadableString(),
+    }),
   },
   /** Which of these slugs are pages of the caller's brain, with each page's current version. */
   brainPageVersions: {

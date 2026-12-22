@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+const answers: Record<string, unknown> = {};
+const files: Record<string, { id: string; type: string; version: number; markdown: string }> = {};
+vi.mock("./brain-tools.js", () => ({
+  brainFetch: async (path: string, body: Record<string, unknown>) => {
+    calls.push({ path, body });
+    return answers[path];
+  },
+  // The saved files, by id (null: there is none).
+  brainFile: async (id: string) => files[id] ?? null,
+}));
+vi.mock("../xyne-spaces-client.js", () => ({ spacesFetch: vi.fn() }));
+
+import { spacesBrainFinishBuild, spacesBrainItemDone, spacesBrainWritePage } from "./brain-build-tools.js";
+import { spacesBrainNotePerson, spacesBrainNoteTask } from "./brain-people-task-tools.js";
+
+const ctx = { userId: "u1" } as never;
+const S1 = "s_0123456789ab";
+const event = `---\nslug: 2026-12-07-moved-to-vespa\ntitle: Moved brain search to Vespa\ntype: event\nkind: decision\ndate: 2026-12-07\naffects: [vespa]\nparticipants: [Asha K]\noneLiner: The team decided to move brain search from Postgres to Vespa for speed\nupdatedAt: 2026-12-07\n---\nThe team moved brain search to [Vespa][1][^1].\n\n[1]: [[vespa|Vespa]]\n[^1]: ${S1} · 2026-12-07\n`;
+
+describe("writing a page or a task sends its row fields with it", () => {
+  beforeEach(() => {
+    calls.length = 0;
+    for (const id of Object.keys(files)) delete files[id];
+    answers["/page"] = { pageId: "p_1", version: 1 };
+  });
+
+  it("spaces-brain-write-page: links and dates plain, title and one-liner apart (they are sealed)", async () => {
+    answers["/pages/versions"] = { pages: [{ slug: "vespa", type: "thing", version: 1 }] };
+    const out = await spacesBrainWritePage.handler({ slug: "2026-12-07-moved-to-vespa", type: "event", markdown: event }, ctx);
+    expect(out.isError).toBeFalsy();
+    const body = calls.find((c) => c.path === "/page")!.body;
+    expect(body).toMatchObject({
+      title: "Moved brain search to Vespa",
+      fields: { kind: "decision", date: "2026-12-07", affects: ["vespa"], links: ["vespa"], sourceIds: [S1], participants: ["Asha K"] },
+    });
+    expect(body["oneLiner"]).toMatch(/Postgres to Vespa/);
+    expect(JSON.stringify(body["fields"])).not.toMatch(/Moved|Postgres/);
+  });
+
+  it("spaces-brain-note-person: the person page's row goes with it too", async () => {
+    answers["/pages/versions"] = { pages: [] };
+    const out = await spacesBrainNotePerson.handler({ name: "Asha K", type: "does", text: "Runs the Vespa cluster.", sourceId: S1, date: "2026-12-07" }, ctx);
+    expect(out.isError).toBeFalsy();
+    expect(calls.find((c) => c.path === "/page")!.body).toMatchObject({ slug: "asha-k", type: "thing", title: "Asha K", fields: { kind: "person", sourceIds: [S1] } });
+  });
+
+  it("spaces-brain-note-task: owner, due and track plain, the task's text apart (it is sealed)", async () => {
+    answers["/task"] = { version: 1 };
+    const out = await spacesBrainNoteTask.handler(
+      { op: "create", task: "Wire the compaction alert", owner: "Asha K", for: "Ravi", due: "2026-12-27", state: "committed", track: "vespa", sourceId: S1, date: "2026-12-07", note: "Asha agreed to wire it" },
+      ctx,
+    );
+    expect(out.isError).toBeFalsy();
+    const body = calls.find((c) => c.path === "/task")!.body;
+    expect(body).toMatchObject({ taskText: "Wire the compaction alert", fields: { owner: "Asha K", for: "Ravi", due: "2026-12-27", state: "committed", track: "vespa", firstSourceId: S1, sourceIds: [S1] } });
+    expect(JSON.stringify(body["fields"])).not.toMatch(/Wire|agreed/);
+  });
+});
+
+describe("changing a page, person or task starts from its saved file, at the version it was read", () => {
+  const slug = "2026-12-07-moved-to-vespa";
+  const write = (version?: number) => spacesBrainWritePage.handler({ slug, type: "event", markdown: event, ...(version ? { version } : {}) }, ctx);
+  const saved = () => calls.filter((c) => c.path === "/page" || c.path === "/task");
+  beforeEach(() => {
+    calls.length = 0;
+    for (const id of Object.keys(files)) delete files[id];
+    answers["/page"] = { version: 6 };
+    answers["/task"] = { version: 3 };
+    answers["/pages/versions"] = { pages: [{ slug: "vespa", type: "thing", version: 1 }, { slug, type: "event", version: 5 }] };
+  });
+
+  it("replaces a page only with the version it was opened at", async () => {
+    // Not opened (its text came from search, say): refused, without giving the version away.
+    const blind = await write();
+    expect(blind.isError).toBe(true);
+    expect(blind.content[0]!.text).toMatch(/edit: true/);
+    expect(blind.content[0]!.text).not.toMatch(/\b5\b/);
+    // Opened before someone else's change: refused.
+    expect((await write(4)).isError).toBe(true);
+    expect(saved()).toHaveLength(0);
+    // Opened at the current version.
+    expect((await write(5)).isError).toBeFalsy();
+    expect(saved()[0]!.body).toMatchObject({ slug, baseVersion: 5 });
+  });
+
+  it("a person's note is added to the page as saved, keeping the notes already there", async () => {
+    const note = (text: string, date: string) => spacesBrainNotePerson.handler({ name: "Asha K", type: "does", text, sourceId: S1, date }, ctx);
+    await note("Runs the Vespa cluster.", "2026-12-07");
+    files["asha-k"] = { id: "asha-k", type: "thing", version: 6, markdown: String(saved()[0]!.body["markdown"]) };
+    await note("Reviews the rollout.", "2026-12-08");
+    expect(saved()[1]!.body).toMatchObject({ slug: "asha-k", baseVersion: 6 });
+    expect(saved()[1]!.body["markdown"]).toMatch(/Reviews the rollout[\s\S]*Runs the Vespa cluster/);
+  });
+
+  it("a task is updated from its saved file, keeping its history", async () => {
+    const change = { task: "Wire the alert", owner: "Asha K", track: "vespa", sourceId: S1 };
+    await spacesBrainNoteTask.handler({ op: "create", ...change, state: "committed", date: "2026-12-07", note: "Asha took it on" }, ctx);
+    const taskId = String(saved()[0]!.body["taskId"]);
+    files[taskId] = { id: taskId, type: "task", version: 2, markdown: String(saved()[0]!.body["markdown"]) };
+    await spacesBrainNoteTask.handler({ op: "update", taskId, state: "done", sourceId: "s_aaaaaaaaaaaa", date: "2026-12-09", note: "Alert is live" }, ctx);
+    expect(saved()[1]!.body).toMatchObject({ taskId, baseVersion: 2, fields: { state: "done" } });
+    expect(saved()[1]!.body["markdown"]).toMatch(/Asha took it on[\s\S]*Alert is live/);
+  });
+});
+
+describe("a failure's reason is one of a fixed list", () => {
+  it("never sends the agent's own words", async () => {
+    calls.length = 0;
+    answers["/build/item"] = {};
+    answers["/build/finish"] = { waiting: 0 };
+    await spacesBrainItemDone.handler({ runId: "r", itemId: "i", ok: false, reason: "the Acme deal page conflicts", error: "about Acme" }, ctx);
+    await spacesBrainItemDone.handler({ runId: "r", itemId: "i", ok: false, reason: "empty" }, ctx);
+    await spacesBrainFinishBuild.handler({ runId: "r", ok: true, reason: "other" }, ctx);
+    expect(calls.map((c) => c.body)).toEqual([
+      { runId: "r", itemId: "i", ok: false, reason: "other" },
+      { runId: "r", itemId: "i", ok: false, reason: "empty" },
+      { runId: "r", ok: true },
+    ]);
+  });
+});

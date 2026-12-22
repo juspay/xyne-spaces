@@ -2059,7 +2059,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
     // its counts as the build claims and finishes items. A second click while a build runs is
     // answered here (the conversation's slot) or by spaces-brain-start-build ("Already building").
     if (actionType === "brain-build") {
-      const { checkBrainBuildClick, keepBrainBuildApproval, redrawBrainCard, rememberBrainBuildRun } = await import("../lib/brain-card.js");
+      const { checkBrainBuildClick, endDeadBrainBuild, forgetUnstartedBrainBuild, keepBrainBuildApproval, redrawBrainCard, rememberBrainBuildRun } = await import("../lib/brain-card.js");
       const { BRAIN_BUILDER_AGENT_SLUG, BRAIN_BUILD_RUN_CONTEXT } = await import("xyne-claw-shared/brain-builder");
       const clickWorkspaceId = flowWorkspace.getStore();
       const click = await checkBrainBuildClick(data, { actionId, rawCallerUserId, workspaceId: clickWorkspaceId });
@@ -2073,6 +2073,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       if (actionId === BRAIN_STOP_ACTION_ID) {
         const { reconcileStoppedRuns } = await import("./webhook.js");
         const stopped = await reconcileStoppedRuns(click.binding.conversationId, BRAIN_BUILDER_AGENT_SLUG);
+        // No live run (not a cancel that failed: that run may still be going): nothing will report the build's end.
+        const noLiveRun = stopped.stopped === 0 && (stopped.cleaned > 0 || !stopped.hadRunningRows);
+        if (noLiveRun) await endDeadBrainBuild(click.binding.conversationId);
         res.json({ type: "ack", message: stopped.stopped > 0 ? "Stopping your brain build…" : "No build is running." } satisfies AppActionResponse);
         return;
       }
@@ -2175,6 +2178,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       if (!run.ok) {
         const { drainNextQueued } = await import("./webhook.js");
         await drainNextQueued(brainConversationId, brainAgent.slug, slotToken).catch(() => {});
+        await forgetUnstartedBrainBuild(brainConversationId, runSessionId);
         const msg = run.error || `dispatch failed with HTTP ${run.status}`;
         res.status(422).json({ type: "error", message: `Could not start the build. ${msg}` } satisfies AppActionResponse);
         return;

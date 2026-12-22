@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { declareComposeTemplate } from '../core/compose.js';
 import {
   vespaLabeledTextTemplate,
+  brainGeneratedTemplate,
   vespaMessageHasLinksTemplate,
   vespaMessageLinksTemplate,
   vespaMessageTextTemplate,
@@ -937,6 +938,8 @@ export const COMPOSE_TEMPLATES = {
   vespaTextChunks: vespaTextChunksTemplate,
   vespaTicketDescriptionClean: vespaTicketDescriptionCleanTemplate,
   vespaLabeledText: vespaLabeledTextTemplate,
+  // a Brain page's generated sections (indexingTemplates.ts)
+  brainGenerated: brainGeneratedTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

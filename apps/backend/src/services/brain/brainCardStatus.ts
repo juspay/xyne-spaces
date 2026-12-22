@@ -10,6 +10,9 @@
  *   Stopped        "The build stopped after 3 of 6 (it ran out of time)"       [Continue]
  *   Up to date     "Your brain is up to date"
  *
+ * Under any of them but Building: "Couldn't build 2 items: notes.md — <reason>" for items given up on
+ * after 3 tries (brainInbox MAX_ATTEMPTS; they are never built again).
+ *
  * This module gathers those facts; claw-auth turns them into the card (xyne-claw-shared
  * buildBrainBuildFlow). It also keeps the small per-batch record the Done / Stopped lines need:
  * which pages a batch created or updated, and how the last batch ended (Redis, 30 days).
@@ -62,6 +65,10 @@ export interface BrainCardStatus {
   /** About how long what is left will take, at the last batch's pace (seconds). */
   etaSeconds?: number;
   lastRun?: LastRun;
+  /** Items given up on (failed MAX_ATTEMPTS times), oldest first (at most NAMES_SHOWN). */
+  gaveUp?: { name: string; error: string }[];
+  /** How many items were given up on in all (gaveUp lists only the first few). */
+  gaveUpCount?: number;
 }
 
 // ─── Per-batch record ─────────────────────────────────────────────────────
@@ -95,6 +102,7 @@ export async function saveLastRun(ownerId: string, runId: string, stopped: boole
   });
   if (items.length === 0) return;
   const names = await namesOf(items);
+  // Only items the next build retries: ones given up on are listed on their own (BrainCardStatus.gaveUp).
   const failed = items
     .filter((item) => item.status === 'failed')
     .map((item) => ({ name: names.get(item) ?? 'A source', state: 'failed' as const, error: item.error ?? 'failed' }));
@@ -153,7 +161,7 @@ export async function brainCardStatus(ownerUserId: string, workspaceId: string):
     const batchNames = await namesOf(batch);
     status.building = batch.map((item) => {
       const cardItem: CardItem = { name: batchNames.get(item) ?? 'A source', state: stateOf(item.status) };
-      if (item.status === 'failed' && item.error) cardItem.error = item.error;
+      if ((item.status === 'failed' || item.status === 'gave-up') && item.error) cardItem.error = item.error;
       return cardItem;
     });
   }
@@ -165,7 +173,8 @@ export async function brainCardStatus(ownerUserId: string, workspaceId: string):
   // 4. The whole brain's progress, what the running batch does now, and the time left at the last pace.
   const byStatus = await db.brainInboxItem.groupBy({ by: ['status'], where: { ownerUserId, workspaceId }, _count: { _all: true } });
   const count = (s: string) => byStatus.find((row) => row.status === s)?._count._all ?? 0;
-  const total = byStatus.reduce((sum, row) => sum + row._count._all, 0);
+  // Items given up on are never built: they count neither in the progress nor in the time left.
+  const total = byStatus.reduce((sum, row) => sum + row._count._all, 0) - count('gave-up');
   if (total > 0) status.progress = { done: count('done'), total };
   if (runId) {
     const activity = await buildActivity(ownerUserId);
@@ -173,12 +182,26 @@ export async function brainCardStatus(ownerUserId: string, workspaceId: string):
   }
   const left = total - count('done');
   if (lastRun?.secondsPerItem && left > 0) status.etaSeconds = lastRun.secondsPerItem * left;
+
+  // 5. Items given up on after MAX_ATTEMPTS tries, with why the last try failed.
+  const gaveUpCount = count('gave-up');
+  if (gaveUpCount > 0) {
+    const gaveUp = await db.brainInboxItem.findMany({
+      where: { ownerUserId, workspaceId, status: 'gave-up' },
+      orderBy: { createdAt: 'asc' },
+      take: NAMES_SHOWN,
+      select: { kind: true, fileId: true, callId: true, error: true },
+    });
+    const gaveUpNames = await namesOf(gaveUp);
+    status.gaveUp = gaveUp.map((item) => ({ name: gaveUpNames.get(item) ?? 'A source', error: item.error ?? 'failed' }));
+    status.gaveUpCount = gaveUpCount;
+  }
   return status;
 }
 
 function stateOf(status: string): ItemState {
   if (status === 'done') return 'done';
-  if (status === 'failed') return 'failed';
+  if (status === 'failed' || status === 'gave-up') return 'failed';
   if (status === 'building') return 'building';
   return 'waiting';
 }

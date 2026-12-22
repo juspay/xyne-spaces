@@ -8,3 +8,5 @@ export * from "./builder-prompt.js";
 export * from "./graph-check.js";
 export * from "./tasks.js";
 export * from "./persons.js";
+export * from "./extract.js";
+export * from "./failures.js";

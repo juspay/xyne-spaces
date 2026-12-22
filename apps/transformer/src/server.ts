@@ -7,6 +7,7 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
+import { brainExtract, isBrainExtractProfile, toText } from '@xyne/brain-core';
 import type { KmsSecrets } from './kmsSecrets.js';
 
 export type TransformerConfig = {
@@ -205,7 +206,21 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
     // The name travels base64-encoded (it may not be ASCII); it and the text are never logged or answered.
     const fileName = Buffer.from(String(req.headers['x-file-name'] ?? ''), 'base64').toString('utf8') || 'file';
     const mimeType = String(req.headers['x-mime-type'] ?? '');
-    const profile = req.headers['x-extract-profile'] === TEXT_PROFILE ? TEXT_PROFILE : undefined;
+    const requestedProfile = req.headers['x-extract-profile'];
+    // A Brain file (brain-thing, brain-event, brain-source, brain-task): its index data, the written text in
+    // `brain.sealed` for the encryption service to seal (packages/brain-core/src/extract.ts).
+    if (isBrainExtractProfile(requestedProfile)) {
+      try {
+        const converted = toText(fileName, bytes);
+        if (!converted) throw new Error('not a text or Markdown file');
+        sendJson(res, 200, brainExtract(requestedProfile, fileName, converted.text));
+      } catch (err) {
+        console.error(JSON.stringify({ level: 'warn', message: 'brain extract failed', profile: requestedProfile, error: err instanceof Error ? err.name : 'unknown', bytes: bytes.length }));
+        badRequest(res, 'the brain file could not be extracted');
+      }
+      return;
+    }
+    const profile = requestedProfile === TEXT_PROFILE ? TEXT_PROFILE : undefined;
     try {
       const result = await extractFile(bytes, 'extract-file', profile ? { fileName, mimeType, profile } : { fileName, mimeType });
       sendJson(res, 200, { ...result });

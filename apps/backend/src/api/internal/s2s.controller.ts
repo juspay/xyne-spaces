@@ -155,7 +155,7 @@ export const internalCallAiClawCallback = controller(api.internal.callAiClawCall
  */
 export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, clawOptions, async ({ body }) => {
   if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
-  const ended = await endBuildRunInWorkspace(body.userId, body.workspaceId, body.runStartedAt);
+  const ended = await endBuildRunInWorkspace(body.userId, body.workspaceId, body.runStartedAt, body.stoppedByPerson);
   return { success: true as const, ...ended };
 });
 

@@ -10,8 +10,6 @@ import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { ensureBrainCollection } from '@/bypassAcl/brainServices';
 import { addInboxItem } from './brainInbox';
-// Registers the brain card's inbox listener in every process that changes the inbox.
-import './brainCard';
 
 export async function addCallToBrains(callExternalId: string): Promise<void> {
   if (!config.vespa.brainIngestEnabled) return;
@@ -31,9 +29,18 @@ export async function addCallToBrains(callExternalId: string): Promise<void> {
       select: { id: true },
     });
     for (const { id: userId } of members) {
-      // The Brain appears in the person's Knowledge Base with its first item.
-      await ensureBrainCollection(userId, call.workspaceId);
-      await addInboxItem({ workspaceId: call.workspaceId, ownerUserId: userId, kind: 'call', callId: call.externalId });
+      // One person's failure only costs that person: the others on the call still get it.
+      try {
+        // The Brain appears in the person's Knowledge Base with its first item.
+        await ensureBrainCollection(userId, call.workspaceId);
+        await addInboxItem({ workspaceId: call.workspaceId, ownerUserId: userId, kind: 'call', callId: call.externalId });
+      } catch (error) {
+        logger.error('[brain] adding a call to one brain failed', {
+          callExternalId,
+          userId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
     logger.info('[brain] call added to brains', { callExternalId, people: members.length });
   } catch (error) {

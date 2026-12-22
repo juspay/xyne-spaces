@@ -75,8 +75,18 @@ import {
   type BrainScope,
 } from '@/services/vespaSearch/clawBrain';
 import { db } from '@/database/client';
+import { readBrainFile } from '@/services/brain/brainFileRead';
+import { generatedSectionsOf } from '@/services/brain/brainGenerated';
+import {
+  brainPageLinksByDocId,
+  brainPageLinksBySlug,
+  brainSourceLinks,
+  type BrainFileLink,
+  type BrainOwner,
+} from '@/services/vespaSearch/brainLinks';
 import { vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
 import { logger } from '@/utils/logger';
+import type { UnreadableString } from '@xyne/spec';
 import { boxHitText } from '../hitText';
 import { vespaSchemaFor } from '@/api/vespa-search/vespa-search.controller';
 
@@ -376,6 +386,53 @@ async function brainPrincipalOf(user: { id?: string; workspaceId?: string } | un
   return { ...principal, orgId: workspace.orgId, brains: brainsFor(scope) };
 }
 
+// ─── Where brain hits sit in the Knowledge Base (review R-4) ─────────────────
+// Every page and source of the caller's own Brain (scope `calls`) is a KB file. The answers carry its
+// KB location (`kb`), so the brain tools can cite it as a `collection-item` that opens the file. Channel
+// wiki hits have none. A failed lookup only leaves the links out.
+
+type Hit = Record<string, unknown>;
+type Links = Map<string, BrainFileLink>;
+
+const stringOf = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+
+/** The source ids a full page's footnotes cite (`sources` is plain: { sourceId, span }). */
+function citedSourceIds(page: Hit): string[] {
+  const sources = Array.isArray(page['sources']) ? (page['sources'] as unknown[]) : [];
+  return sources.map((s) => stringOf((s as Hit | null)?.['sourceId'])).filter((id): id is string => id !== undefined);
+}
+
+/** The KB locations of these pages (by docId) and sources (by sourceId) of the caller's own Brain. */
+async function brainLinksFor(principal: BrainPrincipal, pageDocIds: string[], sourceIds: string[]): Promise<{ pages: Links; sources: Links }> {
+  const none = { pages: new Map(), sources: new Map() };
+  if (!principal.brains.includes('calls')) return none;
+  const owner: BrainOwner = { userId: principal.userId, workspaceId: principal.workspaceId };
+  try {
+    const [pages, sources] = await Promise.all([brainPageLinksByDocId(owner, pageDocIds), brainSourceLinks(owner, sourceIds)]);
+    return { pages, sources };
+  } catch (error) {
+    logger.warn('[clawBrain] could not resolve the KB links of brain hits', { error: error instanceof Error ? error.message : String(error) });
+    return none;
+  }
+}
+
+/** `hit` with its KB location as `kb`, when it has one. */
+function withKb<T extends Hit>(hit: T, links: Links, key: string): T {
+  const id = stringOf(hit[key]);
+  const kb = id ? links.get(id) : undefined;
+  return kb ? { ...hit, kb } : hit;
+}
+
+/** A page read with the KB location of the page and of each source its footnotes cite (`sourceLinks`). */
+function readWithLinks<T extends { page: Hit }>(read: T, links: { pages: Links; sources: Links }): T & { sourceLinks: Record<string, BrainFileLink> } {
+  const sourceLinks: Record<string, BrainFileLink> = {};
+  for (const id of citedSourceIds(read.page)) {
+    const kb = links.sources.get(id);
+    if (kb) sourceLinks[id] = kb;
+  }
+  return { ...read, page: withKb(read.page, links.pages, 'docId'), sourceLinks };
+}
+
 /** A page with the docIds of the pages linking to it. */
 async function brainPageRead(docId: string, principal: BrainPrincipal, policy: ReturnType<typeof policyFor>, full: boolean) {
   const [pageRaw, linkedRaw] = await Promise.all([
@@ -397,6 +454,30 @@ async function brainPageRead(docId: string, principal: BrainPrincipal, policy: R
 }
 
 type BrainPageRead = NonNullable<Awaited<ReturnType<typeof brainPageRead>>>;
+
+/**
+ * The generated sections (Tracks, Timeline, Open work …) of the opened pages of the caller's own Brain, by
+ * docId, built now from the page rows (brainGenerated.ts). Channel wiki pages carry theirs in `body`.
+ * `failed`: they could not be built, which the answer says, so a missing Timeline never reads as an empty one.
+ */
+async function generatedFor(principal: BrainPrincipal, docIds: string[], policy: ReturnType<typeof policyFor>) {
+  // A caller that can't receive encrypted text gets none, as with `body`.
+  if (!principal.brains.includes('calls') || policy.dropSealed) return { sections: new Map<string, UnreadableString>(), failed: false };
+  try {
+    return { sections: await generatedSectionsOf({ userId: principal.userId, workspaceId: principal.workspaceId }, docIds), failed: false };
+  } catch (error) {
+    logger.error('[clawBrain] could not build generated sections', { pages: docIds.length, error: error instanceof Error ? error.message : String(error) });
+    return { sections: new Map<string, UnreadableString>(), failed: true };
+  }
+}
+
+/** A page read with its generated sections, or the note that they could not be built. */
+function withGenerated<T extends { page: Hit }>(read: T, generated: Awaited<ReturnType<typeof generatedFor>>): T {
+  const sections = generated.sections.get(stringOf(read.page['docId']) ?? '');
+  if (sections) return { ...read, page: { ...read.page, generated: sections } };
+  // A channel wiki page is not in the caller's own Brain: nothing is missing from it.
+  return generated.failed && !stringOf(read.page['channelId']) ? { ...read, page: { ...read.page, generatedFailed: true } } : read;
+}
 
 /** POST /vespaSearch/claw/brain/search: pages (and on the first page sources), the top pages opened. */
 export const clawBrainSearch = controller(
@@ -423,11 +504,25 @@ export const clawBrainSearch = controller(
       const sources = sourcesRaw ? sourceHitsOf(sourcesRaw, { ...policy, source: 'brain_source' }) : [];
       const toOpen = pagesToOpen(pages as Array<{ docId?: string; kind?: string }>, body.open, body.seen);
       const limit = pLimit(4);
-      const opened = (await Promise.all(toOpen.map((d) => limit(() => brainPageRead(d, principal, policy, false))))).filter(
-        (r): r is BrainPageRead => r !== null,
+      const [reads, generated] = await Promise.all([
+        Promise.all(toOpen.map((d) => limit(() => brainPageRead(d, principal, policy, false)))),
+        generatedFor(principal, toOpen, policy),
+      ]);
+      const opened = reads.filter((r): r is BrainPageRead => r !== null).map((r) => withGenerated(r, generated));
+      const links = await brainLinksFor(
+        principal,
+        [...pages, ...opened.map((o) => o.page)].map((p) => stringOf(p['docId'])).filter((id): id is string => id !== undefined),
+        [...sources.map((s) => stringOf(s['sourceId'])).filter((id): id is string => id !== undefined), ...opened.flatMap((o) => citedSourceIds(o.page))],
       );
-      logger.info('[clawBrain] search', { pages: pages.length, sources: sources.length, opened: opened.length, folder: folderId !== null });
-      return { success: true as const, folderId, totalCount, pages, sources, opened };
+      logger.info('[clawBrain] search', { pages: pages.length, sources: sources.length, opened: opened.length, folder: folderId !== null, linked: links.pages.size + links.sources.size });
+      return {
+        success: true as const,
+        folderId,
+        totalCount,
+        pages: pages.map((p) => withKb(p, links.pages, 'docId')),
+        sources: sources.map((s) => withKb(s, links.sources, 'sourceId')),
+        opened: opened.map((o) => readWithLinks(o, links)),
+      };
     }),
 );
 
@@ -438,9 +533,15 @@ export const clawBrainPage = controller(
   async ({ query, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, query.scope);
-      const read = await brainPageRead(query.docId, principal, policyFor('brain_page', principal, transitCaller), query.full === 'true');
+      const policy = policyFor('brain_page', principal, transitCaller);
+      const read = await brainPageRead(query.docId, principal, policy, query.full === 'true');
       if (!read) throw new ContractError(404, { error: 'No such page in your brain.' });
-      return { success: true as const, ...read };
+      const docId = stringOf(read.page['docId']);
+      const [links, generated] = await Promise.all([
+        brainLinksFor(principal, docId ? [docId] : [], citedSourceIds(read.page)),
+        generatedFor(principal, docId ? [docId] : [], policy),
+      ]);
+      return { success: true as const, ...readWithLinks(withGenerated(read, generated), links) };
     }),
 );
 
@@ -474,7 +575,8 @@ export const clawBrainSource = controller(
         policyFor('brain_source', principal, transitCaller),
       );
       if (!read) throw new ContractError(404, { error: 'No such source in your brain.' });
-      return { success: true as const, ...read };
+      const links = await brainLinksFor(principal, [], [query.sourceId]);
+      return { success: true as const, ...read, source: withKb(read.source, links.sources, 'sourceId') };
     }),
 );
 
@@ -490,6 +592,22 @@ export const clawBrainFolders = controller(
       return { success: true as const, folders: foldersOf(raw, policyFor('brain_folder', principal, transitCaller)) };
     }),
 );
+
+/**
+ * GET /vespaSearch/brain/link?sourceId= | ?page=: where a source or a wiki page of the caller's own
+ * Brain sits in the Knowledge Base (the KB viewer's footnote and [[slug]] links, review R-5). Only
+ * the caller's Brain is searched, so an id of anyone else's resolves to 404.
+ */
+export const vespaBrainLink = controller(api.vespaSearch.brainLink, { invalidRequest: invalidVespaRequest }, async ({ query, user }) => {
+  const { userId, workspaceId } = principalOf(user);
+  const owner: BrainOwner = { userId, workspaceId };
+  let link: BrainFileLink | undefined;
+  if (query.sourceId) link = (await brainSourceLinks(owner, [query.sourceId])).get(query.sourceId);
+  else if (query.page) link = (await brainPageLinksBySlug(owner, [query.page])).get(query.page);
+  else throw new ContractError(400, { error: 'Give a sourceId or a page.' });
+  if (!link) throw new ContractError(404, { error: 'Not found in your Brain.' });
+  return { success: true as const, link };
+});
 
 // ── Building the brain (brain-ingest-flow.md): the Claw user door only, the caller's own Brain only ──
 
@@ -528,7 +646,7 @@ export const clawBrainBuildClaim = controller(api.vespaSearch.claw.brainBuildCla
 export const clawBrainBuildFinish = controller(api.vespaSearch.claw.brainBuildFinish, async (ctx) => {
   const { body } = ctx;
   const p = brainWriterOf(ctx);
-  const { waiting } = await finishBuild(p.userId, p.workspaceId, body.runId, body.ok, body.error);
+  const { waiting } = await finishBuild(p.userId, p.workspaceId, body.runId, body.ok, body.reason);
   return { success: true as const, waiting };
 });
 
@@ -550,13 +668,15 @@ export const clawBrainTaskSearch = controller(
 /** POST /vespaSearch/claw/brain/task: one task file (sealed), with the version check. */
 export const clawBrainTaskWrite = controller(api.vespaSearch.claw.brainTaskWrite, async (ctx) => {
   const owner = brainWriterOf(ctx);
-  const { taskId, markdown, baseVersion } = ctx.body;
+  const { taskId, markdown, taskText, fields, baseVersion } = ctx.body;
   return brainWrite(async () => {
     const saved = await writeTask({
       userId: owner.userId,
       workspaceId: owner.workspaceId,
       taskId,
       markdown,
+      taskText,
+      fields,
       ...(baseVersion !== undefined ? { baseVersion } : {}),
     });
     return { success: true as const, ...saved };
@@ -572,9 +692,9 @@ export const clawBrainTaskVersions = controller(api.vespaSearch.claw.brainTaskVe
 /** POST /vespaSearch/claw/brain/build/item: one item of the running batch is done or failed. */
 export const clawBrainBuildItem = controller(api.vespaSearch.claw.brainBuildItem, async (ctx) => {
   const owner = brainWriterOf(ctx);
-  const { runId, itemId, ok, error } = ctx.body;
+  const { runId, itemId, ok, reason } = ctx.body;
   return brainWrite(async () => {
-    await finishBuildItem(owner.userId, runId, itemId, ok, error);
+    await finishBuildItem(owner.userId, runId, itemId, ok, reason);
     return { success: true as const };
   });
 });
@@ -608,9 +728,18 @@ export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite
       slug: body.slug,
       type: body.type,
       markdown: body.markdown,
+      title: body.title,
+      oneLiner: body.oneLiner,
+      fields: body.fields,
       ...(body.baseVersion !== undefined ? { baseVersion: body.baseVersion } : {}),
     })),
   }));
+});
+
+/** GET /vespaSearch/claw/brain/file?id=: a page or task as saved, with its version, to change it. */
+export const clawBrainFileRead = controller(api.vespaSearch.claw.brainFileRead, { encryptAnswer: true }, async (ctx) => {
+  const p = brainWriterOf(ctx);
+  return brainWrite(async () => ({ success: true as const, ...(await readBrainFile(p.userId, p.workspaceId, ctx.query.id)) }));
 });
 
 /** POST /vespaSearch/claw/brain/pages/versions */

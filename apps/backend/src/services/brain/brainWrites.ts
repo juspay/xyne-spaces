@@ -5,12 +5,16 @@
  */
 import { IngestionStatus } from '@xyne/shared';
 import {
+  BUILD_FAILURES,
   checkPageGraph,
   pageDocId,
   sourceIdOf,
   TASK_ID_RE,
   taskFileName,
   TASKS_FOLDER,
+  type BrainPageFields,
+  type BrainTaskFields,
+  type BuildFailure,
   type PageGraphProblems,
 } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
@@ -35,8 +39,7 @@ import {
   takeBuildLock,
 } from './brainBuildLock';
 import { readLastRun, recordRunPage, saveLastRun } from './brainCardStatus';
-// Registers the brain card's inbox listener in every process that changes the inbox.
-import './brainCard';
+import { savePageRow, saveTaskRow } from './brainPageRow';
 
 export class BrainWriteError extends Error {
   constructor(readonly status: number, message: string) {
@@ -96,9 +99,9 @@ export async function finishBuild(
   workspaceId: string,
   runId: string,
   ok: boolean,
-  error?: string,
+  reason?: BuildFailure,
 ): Promise<{ waiting: number }> {
-  await finishRun(userId, runId, { ok, ...(error ? { error } : {}) });
+  await finishRun(userId, runId, { ok, ...(reason ? { error: BUILD_FAILURES[reason] } : {}) });
   await saveLastRun(userId, runId, false);
   await releaseBuildLock(userId, runId);
   await clearBuildActivity(userId);
@@ -114,9 +117,9 @@ export async function finishBuild(
  * One item of the running batch is built (or failed), so the card can show progress ("2 of 6
  * done"), and a batch that stops halfway redoes only what is left.
  */
-export async function finishBuildItem(userId: string, runId: string, itemId: string, ok: boolean, error?: string): Promise<void> {
+export async function finishBuildItem(userId: string, runId: string, itemId: string, ok: boolean, reason?: BuildFailure): Promise<void> {
   await keepBuildAlive(userId);
-  const updated = await finishItem(userId, runId, itemId, ok, error);
+  const updated = await finishItem(userId, runId, itemId, ok, reason && BUILD_FAILURES[reason]);
   if (!updated) throw new BrainWriteError(404, `Item ${itemId} is not in batch ${runId}`);
 }
 
@@ -167,6 +170,8 @@ export async function endBuildRun(
   workspaceId: string,
   /** When the run that ended started (ms): a batch claimed before it belongs to another run and stays. */
   runStartedAt?: number,
+  /** The person pressed Stop: the items it left unfinished don't lose a try. */
+  stoppedByPerson = false,
 ): Promise<{ stopped: boolean; waiting: number; lastBatchFailed: boolean }> {
   // 1. The batch still holding the lock, if the run that ended claimed it: it ended without finishing it.
   const held = await runningBuild(userId);
@@ -174,7 +179,7 @@ export async function endBuildRun(
   const ofThisRun = held !== null && (runStartedAt === undefined || claimedAt === null || claimedAt >= runStartedAt - CLOCK_SKEW_MS);
   const runId = ofThisRun ? held : null;
   if (runId) {
-    await finishRun(userId, runId, { ok: false, error: STOPPED_REASON });
+    await finishRun(userId, runId, { ok: false, error: STOPPED_REASON, stoppedByPerson });
     await saveLastRun(userId, runId, true);
     await releaseBuildLock(userId, runId);
     await clearBuildActivity(userId);
@@ -201,8 +206,6 @@ async function writeFile(args: {
   baseVersion?: number;
   /** If the file already exists, keep it and write nothing (a call source is written once per call). */
   keepExisting?: boolean;
-  /** A wiki page: also queue the quick name-only job, so the build sees the page within seconds. */
-  isPage?: boolean;
 }): Promise<{ fileId: string; version: number; created: boolean }> {
   const existing = await db.collectionItem.findFirst({
     where: { collectionId: args.folderId, name: args.fileName, isLatest: true, deletedAt: null },
@@ -255,13 +258,8 @@ async function writeFile(args: {
     fileId = item.fileId;
     version = item.versionNumber;
   }
-  const indexJob = { schema: 'file', docId: fileId, jobType: 'feed', userId: args.userId, app: SubApp.COLLECTIONS } as const;
-  // A page gets two jobs, like chat attachments: a quick name-only one first (top queue priority),
-  // so the rest of the build finds the page within seconds, then the full one.
-  if (args.isPage) {
-    await vespaQueue.addJob({ ...indexJob, nameOnly: true });
-  }
-  await vespaQueue.addJob(indexJob);
+  // The job names its workspace: the file worker runs a job without one unscoped, and the ACL layer refuses its reads.
+  await vespaQueue.addJob({ schema: 'file', docId: fileId, jobType: 'feed', userId: args.userId, workspaceId: args.workspaceId, app: SubApp.COLLECTIONS });
   return { fileId, version, created: !existing };
 }
 
@@ -296,8 +294,17 @@ export async function writeCallSource(args: {
   return { sourceId: sourceIdOf(r.fileId, r.version), fileId: r.fileId, created: r.created };
 }
 
+/** Save a written file's row with it. The file's job is already queued and fills the row too, so if this fails the write still counts. */
+async function saveRowNow(userId: string, slug: string, save: () => Promise<unknown>): Promise<void> {
+  try {
+    await save();
+  } catch (error) {
+    logger.error('[brain] row not saved with its file; the file job will', { userId, slug, error });
+  }
+}
+
 /**
- * One task, into Brain/tasks/<taskId>.md. The text arrives sealed (Claw renders it from the task as
+ * One task, into Brain/tasks/<taskId>.md, and its brain_pages row (Open work has it at once). The text arrives sealed (Claw renders it from the task as
  * find-task returned it, plus the change) and is stored without being opened. A task that exists
  * needs its current version (`baseVersion`), so a change based on an old read is refused.
  */
@@ -306,6 +313,8 @@ export async function writeTask(args: {
   workspaceId: string;
   taskId: string;
   markdown: UnreadableString;
+  taskText: UnreadableString;
+  fields: BrainTaskFields;
   baseVersion?: number;
 }): Promise<{ taskId: string; version: number }> {
   await keepBuildAlive(args.userId);
@@ -321,6 +330,16 @@ export async function writeTask(args: {
     markdown: args.markdown,
     ...(args.baseVersion !== undefined ? { baseVersion: args.baseVersion } : {}),
   });
+  await saveRowNow(args.userId, args.taskId, () =>
+    saveTaskRow({
+      ownerId: args.userId,
+      workspaceId: args.workspaceId,
+      fileId: written.fileId,
+      taskId: args.taskId,
+      fields: args.fields,
+      taskText: args.taskText,
+    }),
+  );
   return { taskId: args.taskId, version: written.version };
 }
 
@@ -340,13 +359,19 @@ export async function taskVersions(userId: string, workspaceId: string, taskIds:
   return files.map((file) => ({ taskId: file.name.replace(/\.md$/, ''), version: file.versionNumber }));
 }
 
-/** One page, into Brain/wiki/<type>/<slug>.md. */
+/**
+ * One page, into Brain/wiki/<type>/<slug>.md, and its brain_pages row, so the rest of the build (links,
+ * generated sections) sees the page at once. Search has it after the file job.
+ */
 export async function writePage(args: {
   userId: string;
   workspaceId: string;
   slug: string;
   type: 'thing' | 'event';
   markdown: UnreadableString;
+  title: UnreadableString;
+  oneLiner: UnreadableString;
+  fields: BrainPageFields;
   baseVersion?: number;
 }): Promise<{ pageId: string; fileId: string; version: number }> {
   await keepBuildAlive(args.userId);
@@ -370,9 +395,20 @@ export async function writePage(args: {
     folderId: brain.byPath[`wiki/${args.type}`]!,
     fileName: `${args.slug}.md`,
     markdown: args.markdown,
-    isPage: true,
     ...(args.baseVersion !== undefined ? { baseVersion: args.baseVersion } : {}),
   });
+  await saveRowNow(args.userId, args.slug, () =>
+    savePageRow({
+      ownerId: args.userId,
+      workspaceId: args.workspaceId,
+      fileId: r.fileId,
+      slug: args.slug,
+      type: args.type,
+      fields: args.fields,
+      title: args.title,
+      oneLiner: args.oneLiner,
+    }),
+  );
   // For the card's "4 new pages, 3 updated".
   const runId = await runningBuild(args.userId);
   if (runId) await recordRunPage(runId, args.slug, r.created);
@@ -404,28 +440,23 @@ export async function pageVersions(userId: string, workspaceId: string, slugs: s
  * The build's check step (brain-ingest-review-guide.md Q6): how the brain's pages point at each
  * other (links, footnote sources, affects / causedBy / supersedes, partOf), from brain_pages, so no
  * page is opened.
- *
- * A page written moments ago may not be fully indexed yet: its row exists (the quick name-only job)
- * but its links are not filled in, so its own problems show up only once it is. `stillIndexing`
- * says how many such pages there are, so the agent can check again.
  */
 export async function checkBrainPages(
   userId: string,
   workspaceId: string,
   onlySlugs?: string[],
-): Promise<{ problems: PageGraphProblems[]; stillIndexing: number }> {
+): Promise<{ problems: PageGraphProblems[] }> {
   await keepBuildAlive(userId);
   await noteActivity(userId, workspaceId, 'checking links');
   const brain = await ensureBrainCollection(userId, workspaceId);
 
-  // 1. Every page of the brain, as the indexer recorded it.
+  // 1. Every page of the brain, as its row has it.
   const rows = await db.brainPage.findMany({
     // Pages only: tasks share brain_pages but don't link to anything.
     where: { ownerUserId: userId, workspaceId, type: { in: ['thing', 'event'] } },
     select: {
       slug: true,
       type: true,
-      kind: true,
       partOf: true,
       affects: true,
       causedBy: true,
@@ -438,7 +469,7 @@ export async function checkBrainPages(
   // 2. Every source in the brain.
   const sourceIds = await sourceIdsOf(brain);
 
-  // 3. Check. A row with no kind yet is a page only the quick name-only job has recorded.
+  // 3. Check.
   const pages = rows.map((row) => ({
     slug: row.slug,
     type: row.type,
@@ -450,10 +481,9 @@ export async function checkBrainPages(
     sourceIds: row.sourceIds ?? [],
   }));
   const problems = checkPageGraph(pages, sourceIds, onlySlugs);
-  const stillIndexing = rows.filter((row) => row.kind === '').length;
 
-  logger.info('[brain] pages checked', { userId, pages: rows.length, withProblems: problems.length, stillIndexing });
-  return { problems, stillIndexing };
+  logger.info('[brain] pages checked', { userId, pages: rows.length, withProblems: problems.length });
+  return { problems };
 }
 
 /** The id of every source in the brain: each version of each file in the sources folders. */

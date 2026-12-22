@@ -104,7 +104,8 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
 
 /**
  * The brain-builder ("Brain") agent, from its definition in code (xyne-claw-shared/brain-builder):
- * created in `orgId` when missing, and its prompt, tools and wording kept in step with the code.
+ * created in `orgId` when missing, and its prompt, tools and wording kept in step with the code. The
+ * model settings an admin chose for it stay.
  * Like the other built-in agents it posts in a workspace only once a workspace admin adds it to
  * Spaces there (agents.ts register-in-spaces).
  */
@@ -114,7 +115,7 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
     where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
     select: { name: true, description: true, systemPrompt: true, config: true },
   });
-  const config = def.config as unknown as Prisma.InputJsonValue;
+  const config = withChosenModel(def.config, existing?.config) as Prisma.InputJsonValue;
   if (!existing) {
     await prisma.agent.create({
       data: {
@@ -135,13 +136,31 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
     existing.name === def.name &&
     existing.description === def.description &&
     existing.systemPrompt === def.systemPrompt &&
-    stableJson(existing.config) === stableJson(def.config);
+    stableJson(existing.config) === stableJson(config);
   if (same) return;
   await prisma.agent.update({
     where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
     data: { name: def.name, description: def.description, systemPrompt: def.systemPrompt, config },
   });
   log.info(`[provision-org-agents] updated slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
+}
+
+/** What the agent's Model card saves besides `modelSettings`: which provider and model runs it. */
+const MODEL_CHOICE_KEYS = ["provider", "providerOrder", "providerAlwaysOn", "subagentProviderMode", "localHarnessModels"] as const;
+
+/**
+ * The agent's config from the code, with the model settings already saved on it: this runs on every
+ * org, workspace and user sync, which must not undo an admin's choice. Only these keys are kept: its
+ * tools always come from the code. A model setting nobody chose has the code's value.
+ */
+export function withChosenModel(fromCode: { modelSettings: Record<string, unknown> }, saved: unknown): Record<string, unknown> {
+  const config: Record<string, unknown> = { ...fromCode };
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return config;
+  const chosen = saved as Record<string, unknown>;
+  for (const key of MODEL_CHOICE_KEYS) if (chosen[key] !== undefined) config[key] = chosen[key];
+  const settings = chosen["modelSettings"];
+  if (settings && typeof settings === "object" && !Array.isArray(settings)) config["modelSettings"] = { ...fromCode.modelSettings, ...settings };
+  return config;
 }
 
 /** JSON with object keys sorted (Postgres jsonb does not keep key order). */

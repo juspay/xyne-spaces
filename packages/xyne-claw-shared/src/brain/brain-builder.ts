@@ -21,7 +21,7 @@ export interface BrainBuilderAgentDefinition {
   systemPrompt: string;
   scope: "global";
   color: string;
-  config: { tools: { subagents: string[]; direct: string[]; custom: string[] }; surfaceDefaults: false };
+  config: { tools: { subagents: string[]; direct: string[]; custom: string[] }; surfaceDefaults: false; modelSettings: { maxTokens: number } };
 }
 
 export function brainBuilderAgentDefinition(): BrainBuilderAgentDefinition {
@@ -36,6 +36,9 @@ export function brainBuilderAgentDefinition(): BrainBuilderAgentDefinition {
       tools: { subagents: [], direct: [...BRAIN_BUILDER_TOOLS], custom: [] },
       // No surface-default subagent (claw runtime routes/run.ts): its run must not reach Spaces as the agent.
       surfaceDefaults: false,
+      // A page is long: without a limit of its own a reply can stop at the server's default (2048 on some).
+      // A starting value: what an admin sets on the agent's Model card stays (claw-auth provision-org-agents.ts).
+      modelSettings: { maxTokens: 16_384 },
     },
   };
 }

@@ -452,7 +452,7 @@ export function hitsOf(raw: unknown): { totalCount: number; hits: VespaHit[] } {
 /** The fields each kind of answer may carry. Anything else Vespa returns is dropped. */
 const PAGE_LIST_FIELDS = ['docId', 'slug', 'title', 'aliases', 'pageType', 'kind', 'date', 'state', 'folderIds', 'oneLiner', 'status', 'path', 'updatedAt'];
 /**
- * A page in full: the list fields, its text, and everything it refers to:
+ * A page in full: the list fields, its text (`body`; its generated sections are added by the route, brainGenerated.ts), and everything it refers to:
  * - `links`: the pages its text links to (number -> docId);
  * - `sources`: the source spans its facts cite;
  * - `partOf`: the project a track belongs to;

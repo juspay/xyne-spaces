@@ -427,11 +427,6 @@ export type OpenPlaintextFileChunksInput = {
   /** The stored file's header (base64). */
   header: string;
   chunks: FileChunk[];
-  /**
-   * `index`: the search indexer's read (SafeStorageService.readFileForIndex), allowed even while API
-   * client encryption is on; its text goes only to the encryption gateway in front of Vespa.
-   */
-  purpose?: 'index';
 };
 
 /** Re-encrypted chunks, in request order, and the header of the container they belong to. */
@@ -450,9 +445,10 @@ export type ExtractFileInput = {
   mimeType: string;
   /**
    * `text`: chunk as plain text (TextStrategy) instead of running the file processor; `canvas`: the bytes are a canvas's
-   * Y-Sweet state, chunked as canvases are indexed.
+   * Y-Sweet state, chunked as canvases are indexed; `brain-*`: a Brain file's index data (@xyne/brain-core
+   * brainExtract), the written text in `brain.sealed` encrypted like the chunks.
    */
-  profile?: 'text' | 'canvas';
+  profile?: 'text' | 'canvas' | 'brain-thing' | 'brain-event' | 'brain-source' | 'brain-task';
 };
 
 /**
@@ -464,6 +460,11 @@ export type ExtractFileResult = Omit<ProcessingResult, 'chunks' | 'image_chunks'
   image_chunks?: string[];
   documentOutline?: string;
   size: number;
+  /**
+   * A `brain-*` profile's index data: `plain` as built, `sealed` (each string, or each string of a list)
+   * encrypted under the workspace's key.
+   */
+  brain?: { plain: Record<string, unknown>; sealed: Record<string, string | string[]> };
 };
 
 /**

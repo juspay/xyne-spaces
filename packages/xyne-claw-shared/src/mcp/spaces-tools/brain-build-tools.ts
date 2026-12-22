@@ -13,7 +13,7 @@
  * Text goes to the backend as sealed fields and is stored as Knowledge Base files the backend never
  * opens; the file worker indexes them into the brain's search schemas.
  */
-import { buildCallSource, callSourceFileName, parsePage, SLUG_RE, type CallPart } from "@xyne/brain-core";
+import { BUILD_FAILURE_REASONS, buildCallSource, callSourceFileName, pageFieldsOf, parsePage, SLUG_RE, type CallPart } from "@xyne/brain-core";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
 import { brainFetch } from "./brain-tools.js";
@@ -27,6 +27,16 @@ const strArg = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 /** A call source is returned whole to the agent up to this many characters (tool results are capped). */
 const CALL_TEXT_LIMIT = 90_000;
+
+const REASON_PROPERTY = {
+  type: "string",
+  enum: [...BUILD_FAILURE_REASONS],
+  description:
+    "Why it failed, when ok is false: empty (nothing in it to build from), unreadable (the source could not be read), pages-refused (its pages could not be saved), out-of-time, other. Put any detail in your final report, not here.",
+};
+/** The reason to send with a failure ("other" when none of the list was given); nothing with a success. */
+const reasonOf = (done: boolean, value: unknown): { reason?: string } =>
+  done ? {} : { reason: BUILD_FAILURE_REASONS.find((reason) => reason === value) ?? "other" };
 
 interface ClaimItem {
   id: string;
@@ -159,7 +169,7 @@ export const spacesBrainWritePage: ToolDef = {
     "Write one page of the user's second brain: the whole page file (YAML frontmatter + markdown body) under its slug.",
     "The page is checked against the brain's rules first; problems come back as errors to fix, and nothing is saved until it passes.",
     "Every page it links to, affects, is caused by, supersedes or is part of must already exist: write those pages first.",
-    "Writing an existing slug replaces that page with your new version: read it first (spaces-brain-read-page) and keep its facts.",
+    "Writing an existing slug replaces that page: open it with spaces-brain-read-page and edit: true, keep its facts, and pass the version you got. After you write a page, the answer has its new version.",
   ].join("\n"),
   inputSchema: {
     type: "object",
@@ -167,6 +177,7 @@ export const spacesBrainWritePage: ToolDef = {
       slug: { type: "string", description: "Lowercase letters, digits and hyphens; events start with their date (2026-12-07-…)." },
       type: { type: "string", enum: ["thing", "event"] },
       markdown: { type: "string", description: "The whole page: frontmatter between --- lines, then the body." },
+      version: { type: "number", description: "Only to replace a page: the version you opened (spaces-brain-read-page with edit: true) or last wrote." },
     },
     required: ["slug", "type", "markdown"],
   },
@@ -192,10 +203,17 @@ export const spacesBrainWritePage: ToolDef = {
       if (wrongType.length) return err(`affects and partOf must name thing pages, not events: ${wrongType.join(", ")}.`);
       const current = bySlug.get(slug);
       if (current && current.type !== type) return err(`${slug} is already a ${current.type} page; keep its type.`);
+      // Search shows a page's text too, but may be behind: a page is replaced only from the version it was opened at.
+      const version = Number(args["version"]) || undefined;
+      if (current && version === undefined) return err(`${slug} already exists. Open it with spaces-brain-read-page (docId "${slug}", edit: true), keep its facts, and write it again with the version you get.`);
+      if (current && version !== current.version) return err(`${slug} changed since you opened it. Open it again with spaces-brain-read-page (edit: true), add your change to that text, and write it with its version.`);
       const saved = await brainFetch<{ pageId: string; version: number }>("/page", {
         slug,
         type,
         markdown,
+        title: page.title,
+        oneLiner: page.oneLiner,
+        fields: pageFieldsOf(page),
         ...(current ? { baseVersion: current.version } : {}),
       });
       return ok(`Saved ${type}/${slug} (${saved.pageId}, version ${saved.version}).`);
@@ -208,7 +226,7 @@ export const spacesBrainWritePage: ToolDef = {
 export const spacesBrainItemDone: ToolDef = {
   name: "spaces-brain-item-done",
   description: [
-    "Mark one item of the batch as built (ok: true) once every page from it is written, or as failed (ok: false, with the reason in plain words).",
+    "Mark one item of the batch as built (ok: true) once every page from it is written, or as failed (ok: false, with the reason).",
     "Call it for each item as you finish it: the user's card shows the progress, and if the build stops halfway only the unfinished items are redone.",
   ].join("\n"),
   inputSchema: {
@@ -217,7 +235,7 @@ export const spacesBrainItemDone: ToolDef = {
       runId: { type: "string", description: "The batch's runId from spaces-brain-start-build." },
       itemId: { type: "string", description: "The item's id from spaces-brain-start-build." },
       ok: { type: "boolean" },
-      error: { type: "string", description: "Why it failed, in plain words, when ok is false." },
+      reason: REASON_PROPERTY,
     },
     required: ["runId", "itemId", "ok"],
   },
@@ -227,9 +245,8 @@ export const spacesBrainItemDone: ToolDef = {
     const itemId = strArg(args["itemId"]);
     if (!runId || !itemId) return err("spaces-brain-item-done needs the runId and the item's id from spaces-brain-start-build.");
     const done = args["ok"] === true;
-    const error = strArg(args["error"]).slice(0, 500);
     try {
-      await brainFetch("/build/item", { runId, itemId, ok: done, ...(error ? { error } : {}) });
+      await brainFetch("/build/item", { runId, itemId, ok: done, ...reasonOf(done, args["reason"]) });
       return ok(done ? `Item ${itemId} marked built.` : `Item ${itemId} marked failed.`);
     } catch (e) {
       return err(`Could not mark item ${itemId}: ${errMsg(e)}`);
@@ -259,7 +276,7 @@ export const spacesBrainCheckPages: ToolDef = {
   async handler(args) {
     const slugs = Array.isArray(args["slugs"]) ? args["slugs"].map(strArg).filter(Boolean) : undefined;
     try {
-      const res = await brainFetch<{ problems: PageProblems[]; stillIndexing: number }>("/pages/check", slugs ? { slugs } : {});
+      const res = await brainFetch<{ problems: PageProblems[] }>("/pages/check", slugs ? { slugs } : {});
 
       const lines: string[] = [];
       if (res.problems.length === 0) {
@@ -269,9 +286,6 @@ export const spacesBrainCheckPages: ToolDef = {
         for (const page of res.problems) {
           lines.push(`- ${page.slug}:`, ...page.problems.map((problem) => `    - ${problem}`));
         }
-      }
-      if (res.stillIndexing > 0) {
-        lines.push("", `${res.stillIndexing} page(s) were written moments ago and are still being indexed: their own links are not checked yet. Check again shortly.`);
       }
       return ok(lines.join("\n"));
     } catch (e) {
@@ -288,7 +302,7 @@ export const spacesBrainFinishBuild: ToolDef = {
     properties: {
       runId: { type: "string" },
       ok: { type: "boolean" },
-      error: { type: "string", description: "Why it didn't finish, when ok is false." },
+      reason: REASON_PROPERTY,
     },
     required: ["runId", "ok"],
   },
@@ -297,9 +311,8 @@ export const spacesBrainFinishBuild: ToolDef = {
     const runId = strArg(args["runId"]);
     if (!runId) return err("spaces-brain-finish-build needs the runId from spaces-brain-start-build.");
     const done = args["ok"] === true;
-    const error = strArg(args["error"]).slice(0, 500);
     try {
-      const res = await brainFetch<{ waiting?: number }>("/build/finish", { runId, ok: done, ...(error ? { error } : {}) });
+      const res = await brainFetch<{ waiting?: number }>("/build/finish", { runId, ok: done, ...reasonOf(done, args["reason"]) });
       const batchResult = done ? "This batch is done." : "This batch is marked failed; its items wait for the next Build all.";
       const waiting = res.waiting ?? 0;
       if (waiting > 0) {

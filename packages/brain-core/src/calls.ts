@@ -1,6 +1,8 @@
 // A call becomes one brain source: summary first (it finds related pages better than opening small
 // talk), then the transcript. Ported from apps/second-brain/src/connectors/calls.ts (the pure parts).
 
+import { createHash } from "node:crypto";
+
 export interface CallPart {
   callId: string;
   title: string;
@@ -78,8 +80,12 @@ export function buildCallSource(part: CallPart, where: string): CallSource {
   return { title, text: lines.join("\n").replace(/\n{3,}/g, "\n\n"), speakers };
 }
 
-/** The file name of a call's source in the brain: `<date> <title>.md` (decided 2026-12-16: readable names). */
+/**
+ * The file name of a call's source in the brain: `<date> call-<code>.md`, the code from the call's id, so
+ * each call has its own. No title: file names are stored readable, a call's title is not (it is the
+ * file's heading, encrypted with it).
+ */
 export function callSourceFileName(part: CallPart): string {
-  const title = callTitle(part).replace(/[/\\:*?"<>|\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-  return `${part.startedAt.slice(0, 10)} ${title}.md`;
+  const code = createHash("sha256").update(part.callId).digest("hex").slice(0, 8);
+  return `${part.startedAt.slice(0, 10)} call-${code}.md`;
 }

@@ -157,6 +157,8 @@ export const internal = route('/internal', {
       workspaceId: z.string().trim().min(1).max(128),
       /** When the run that ended started (ms): only a batch it claimed is stopped. */
       runStartedAt: z.number().int().positive().optional(),
+      /** The person pressed Stop: the items left unfinished don't lose a try. */
+      stoppedByPerson: z.boolean().optional(),
     }),
     response: z.object({ success: z.literal(true), stopped: z.boolean(), waiting: z.number(), lastBatchFailed: z.boolean() }),
   },

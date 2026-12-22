@@ -11,6 +11,7 @@ import { vespaWorker } from './workers/vespaWorker'
 import { startIndexingOrchestrator, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
 import { startStoppedBuildSweep } from './services/brain/brainStoppedSweep'
+import { registerBrainCardListener } from './services/brain/brainCard'
 // import {
 //   startDriveImportWorker,
 //   closeDriveImportQueue,
@@ -138,6 +139,8 @@ class WorkerService {
       }
 
       if (vespaFileWorkerEnabled) {
+        // The file worker adds files to brain inboxes: keep each person's brain card in step.
+        registerBrainCardListener()
         await vespaFileWorker.start()
         startStoppedBuildSweep()
       }

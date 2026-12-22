@@ -2,11 +2,16 @@
  * The brain inbox (brain-ingest-flow.md, step B): sources waiting for the person's next "Build all".
  * Items pile up with no timer; the person decides when to build (decided 2026-12-16).
  */
+import type { BrainInboxItem } from '@prisma/client';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 
 export type InboxKind = 'file' | 'call';
-export type InboxStatus = 'pending' | 'building' | 'done' | 'failed';
+/** `gave-up`: failed MAX_ATTEMPTS times; never claimed again, shown on the card. */
+export type InboxStatus = 'pending' | 'building' | 'done' | 'failed' | 'gave-up';
+
+/** How many times an item is built before it is given up on (decided 2026-12-21, R-6). */
+export const MAX_ATTEMPTS = 3;
 
 export interface NewInboxItem {
   workspaceId: string;
@@ -70,7 +75,7 @@ export async function removeFileFromInbox(ownerUserId: string, sourceIds: string
   if (!sourceIds.length) return;
   const itemKeys = sourceIds.map((sourceId) => `file:${sourceId}`);
   const { count } = await db.brainInboxItem.deleteMany({
-    where: { ownerUserId, itemKey: { in: itemKeys }, status: { in: ['pending', 'failed'] } },
+    where: { ownerUserId, itemKey: { in: itemKeys }, status: { in: ['pending', 'failed', 'gave-up'] } },
   });
   if (count === 0) return;
 
@@ -82,18 +87,29 @@ export async function removeFileFromInbox(ownerUserId: string, sourceIds: string
 /** The most items one build batch takes; one Build all click builds one batch. */
 export const BUILD_BATCH_SIZE = 6;
 
+/** The order a batch is claimed in: new items first, so items that keep failing never block them. */
+const CLAIM_ORDER = ['pending', 'failed', 'building'] as const;
+
 /**
- * Claim the next batch for a build run: up to BUILD_BATCH_SIZE pending, failed and orphaned
- * (`building`) items, oldest first. Call it holding the build lock.
+ * Claim the next batch for a build run: up to BUILD_BATCH_SIZE items, `pending` first, then `failed`,
+ * then orphaned `building` ones, oldest first within each. `gave-up` items are never claimed.
+ * Call it holding the build lock.
  */
 export async function claimPending(ownerUserId: string, workspaceId: string, runId: string) {
   // `building` too: this is called only while holding the build lock, so a `building` item
   // belongs to an earlier build that died before finishing.
-  const items = await db.brainInboxItem.findMany({
-    where: { ownerUserId, workspaceId, status: { in: ['pending', 'failed', 'building'] } },
-    orderBy: { createdAt: 'asc' },
-    take: BUILD_BATCH_SIZE,
-  });
+  const items: BrainInboxItem[] = [];
+  for (const status of CLAIM_ORDER) {
+    const left = BUILD_BATCH_SIZE - items.length;
+    if (left <= 0) break;
+    items.push(
+      ...(await db.brainInboxItem.findMany({
+        where: { ownerUserId, workspaceId, status },
+        orderBy: { createdAt: 'asc' },
+        take: left,
+      })),
+    );
+  }
   if (!items.length) return [];
   await db.brainInboxItem.updateMany({
     where: { id: { in: items.map((i) => i.id) } },
@@ -114,8 +130,8 @@ export async function countNotYetBuilt(ownerUserId: string, workspaceId: string)
 }
 
 /**
- * Mark one item of a running batch done or failed, as the agent finishes it. False when the item
- * is not a `building` item of that batch.
+ * Mark one item of a running batch done or failed, as the agent finishes it (failed for the
+ * MAX_ATTEMPTS-th time: `gave-up`). False when the item is not a `building` item of that batch.
  */
 export async function finishItem(
   ownerUserId: string,
@@ -126,23 +142,36 @@ export async function finishItem(
 ): Promise<boolean> {
   const item = await db.brainInboxItem.findFirst({
     where: { id: itemId, ownerUserId, runId, status: 'building' },
-    select: { id: true, ownerUserId: true, workspaceId: true },
+    select: { id: true, ownerUserId: true, workspaceId: true, attempts: true },
   });
   if (!item) return false;
 
-  await db.brainInboxItem.update({
-    where: { id: item.id },
-    data: ok ? { status: 'done', error: null } : { status: 'failed', error: (error ?? 'build failed').slice(0, 500) },
+  // Conditional, like finishRun: a new build may have claimed it again since it was read.
+  const { count } = await db.brainInboxItem.updateMany({
+    where: { id: item.id, ownerUserId, runId, status: 'building' },
+    data: ok
+      ? { status: 'done', error: null }
+      : { status: failedStatus(item.attempts), error: (error ?? 'build failed').slice(0, 500) },
   });
+  if (count === 0) return false;
   await notifyInboxChanged(item.ownerUserId, item.workspaceId);
   return true;
 }
 
-/** Mark a run's items done or failed (failed ones go back to the next Build all). */
+/** A failed item's status: `failed` (back to the next Build all), or `gave-up` after MAX_ATTEMPTS tries. */
+function failedStatus(attempts: number): 'failed' | 'gave-up' {
+  return attempts >= MAX_ATTEMPTS ? 'gave-up' : 'failed';
+}
+
+/**
+ * Mark a run's items done or failed (failed ones go back to the next Build all, unless they have
+ * failed MAX_ATTEMPTS times: then `gave-up`). When the person stopped the run, its unfinished items go
+ * back without this try counting: they didn't fail.
+ */
 export async function finishRun(
   ownerUserId: string,
   runId: string,
-  outcome: { ok: boolean; error?: string; doneIds?: string[] },
+  outcome: { ok: boolean; error?: string; doneIds?: string[]; stoppedByPerson?: boolean },
 ): Promise<void> {
   // Only the owner's items still `building`: items the agent already marked one by one keep their result.
   const items = await db.brainInboxItem.findMany({
@@ -163,7 +192,23 @@ export async function finishRun(
   }
   if (failedIds.length > 0) {
     const error = (outcome.error ?? 'build failed').slice(0, 500);
-    await db.brainInboxItem.updateMany({ where: { id: { in: failedIds }, ...stillInThisRun }, data: { status: 'failed', error } });
+    if (outcome.stoppedByPerson) {
+      // claimPending counted this try when it claimed them.
+      await db.brainInboxItem.updateMany({
+        where: { id: { in: failedIds }, ...stillInThisRun },
+        data: { status: 'failed', error, attempts: { decrement: 1 } },
+      });
+    } else {
+      // Items that failed their MAX_ATTEMPTS-th try give up; the rest go back to the next Build all.
+      await db.brainInboxItem.updateMany({
+        where: { id: { in: failedIds }, ...stillInThisRun, attempts: { gte: MAX_ATTEMPTS } },
+        data: { status: 'gave-up', error },
+      });
+      await db.brainInboxItem.updateMany({
+        where: { id: { in: failedIds }, ...stillInThisRun, attempts: { lt: MAX_ATTEMPTS } },
+        data: { status: 'failed', error },
+      });
+    }
   }
 
   await notifyInboxChanged(ownerUserId, items[0]!.workspaceId);

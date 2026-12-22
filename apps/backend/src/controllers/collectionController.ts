@@ -348,6 +348,11 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 sessionId: input.body.sessionId,
             });
 
+            // A Brain takes only what the person uploads (.txt/.md into sources/uploads) and their calls: no Drive import.
+            if (await brainUploadTarget(collectionId, validated.parentId)) {
+                throw new ContractError(400, { error: 'Google Drive files can\'t be imported into your Brain. Upload .txt or .md files instead.' });
+            }
+
             // Imports are OAuth-only: the user must have connected Google Drive so we
             // can read the file as them. No token → prompt the UI to connect.
             const driveToken = await getDriveAccessToken(user.id);

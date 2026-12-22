@@ -27,5 +27,6 @@ describe("brain-builder agent", () => {
     );
     expect(def.config.tools.subagents).toEqual([]);
     expect(def.config.tools.custom).toEqual([]);
+    expect(def.config.modelSettings).toEqual({ maxTokens: 16_384 });
   });
 });

@@ -27,7 +27,10 @@ export class BrainInboxItemsACL extends BaseQueryACL<
   }
 }
 
-/** A brain's page index belongs to one person; only the brain indexer (no request context) writes it. */
+/**
+ * A brain's page index belongs to one person: they see and write only their own rows (saving a page fills
+ * its row, brainPageRow.ts). The brain indexer (no request context) writes it for the workspace.
+ */
 export class BrainPagesACL extends BaseQueryACL<
   Prisma.BrainPageWhereInput,
   Prisma.BrainPageUncheckedCreateInput
@@ -41,11 +44,10 @@ export class BrainPagesACL extends BaseQueryACL<
   }
 
   async getMutateWhere(): Promise<Prisma.BrainPageWhereInput> {
-    // A person never writes their page index directly.
-    return { ownerUserId: '' }
+    return { workspaceId: this.ctx.workspaceId, ownerUserId: this.ctx.userId }
   }
 
-  async canCreate(): Promise<boolean> {
-    return false
+  async canCreate(data: Prisma.BrainPageUncheckedCreateInput): Promise<boolean> {
+    return data.ownerUserId === this.ctx.userId && data.workspaceId === this.ctx.workspaceId
   }
 }

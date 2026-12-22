@@ -5,7 +5,6 @@ import {
   callSourceFileName,
   checkPages,
   chunkSource,
-  deriveTargets,
   embedText,
   generatedFor,
   isBrainScope,
@@ -15,7 +14,6 @@ import {
   toText,
   uploadProblem,
   vespaDocId,
-  withGenerated,
 } from "../dist/index.js";
 
 const S1 = "s_0123456789ab";
@@ -85,15 +83,12 @@ test("embedText drops link and citation syntax", () => {
   assert.ok(t.includes("moved brain search to Vespa"));
 });
 
-test("generated sections: a thing's Timeline, and derive targets", () => {
+test("generated sections: a thing's Timeline", () => {
   const v = parsePage("thing/vespa.md", thing("vespa")).page;
   const e = parsePage("event/2026-12-07-x.md", event("2026-12-07-x", ["vespa"])).page;
   const pages = new Map([[v.slug, v], [e.slug, e]]);
   const block = generatedFor(v, pages, "2026-12-16");
   assert.ok(block.includes("## Timeline") && block.includes("[[2026-12-07-x|Moved brain search to Vespa]]"));
-  const body = withGenerated(v.body, block);
-  assert.ok(body.indexOf("## Timeline") < body.indexOf(`[^1]: ${S1}`));
-  assert.deepEqual(deriveTargets(e, pages).sort(), ["2026-12-07-x", "vespa"]);
 });
 
 test("chunkSource keeps the heading path and line spans", () => {
@@ -126,7 +121,11 @@ test("a call becomes one source, summary first", () => {
   assert.ok(s.text.indexOf("## Summary") < s.text.indexOf("## Transcript"));
   assert.ok(s.text.includes("**Decisions:**"));
   assert.deepEqual(s.speakers, ["Nasim Sheikh", "Samit Barai"]);
-  assert.equal(callSourceFileName(part), "2026-12-14 Brain permissions.md");
+  // Its file name never holds the title, and each call has its own, also two with one title on one day.
+  assert.match(callSourceFileName(part), /^2026-12-14 call-[0-9a-f]{8}\.md$/);
+  assert.equal(callSourceFileName(part), callSourceFileName({ ...part, title: "Renamed" }));
+  assert.notEqual(callSourceFileName(part), callSourceFileName({ ...part, callId: "c2" }));
+  assert.match(s.text, /^# .*Brain permissions/m);
 });
 
 test("brain scopes", () => {

@@ -3,6 +3,7 @@ import { App } from './app.js';
 import { describeRejection, logger } from '@/utils/logger';
 import { assertJwtSecretConfigured } from '@/services/jwtService';
 import { initTextHashKey } from '@/utils/formEntityValueHash';
+import { registerBrainCardListener } from '@/services/brain/brainCard';
 
 
 process.on('unhandledRejection', (reason: unknown, _promise: Promise<unknown>) => {
@@ -38,6 +39,8 @@ async function startServer() {
   try {
     assertJwtSecretConfigured();
     initTextHashKey();
+    // The API server changes brain inboxes (calls, build results): keep each person's brain card in step.
+    registerBrainCardListener();
     app = new App();
     await app.listen();
   } catch (error) {

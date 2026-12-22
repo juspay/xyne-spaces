@@ -159,7 +159,7 @@ describe('brain answers', () => {
       identifiers: ['xyne-1'],
       channelId: 'ch_1',
     };
-    const { pages } = pageHitsOf(answer({ docId: 'a', body: 'b', ...refs, embedText: 'e', nameKeys: ['a'], contentHash: 'h' }), plain, true);
+    const { pages } = pageHitsOf(answer({ docId: 'a', body: 'b', generated: 'g', ...refs, embedText: 'e', nameKeys: ['a'], contentHash: 'h' }), plain, true);
     expect(pages[0]).toEqual({ docId: 'a', body: 'b', ...refs });
   });
 

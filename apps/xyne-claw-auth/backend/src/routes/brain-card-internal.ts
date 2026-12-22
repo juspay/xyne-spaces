@@ -2,8 +2,8 @@
  * Spaces → claw: post or update a person's brain card (lib/brain-card.ts).
  *
  * POST /internal/brain-card { spacesUserId, workspaceId, calls, files, waitingNames?, building?, lastRun?,
- * countedAt? }, sent by the Spaces backend (services/brain/brainCard.ts) whenever the person's brain
- * items change (services/brain/brainCardStatus.ts says what each field means).
+ * gaveUp?, gaveUpCount?, countedAt? }, sent by the Spaces backend (services/brain/brainCard.ts) whenever
+ * the person's brain items change (services/brain/brainCardStatus.ts says what each field means).
  * Mounted under requireSpacesService: the caller is the Spaces backend, proven by its signed
  * service assertion. Off (404) unless ENABLE_BRAIN_INGEST is on here too.
  */
@@ -40,6 +40,8 @@ const BrainCardBody = z.object({
       pagesUpdated: z.number().int().min(0),
     })
     .optional(),
+  gaveUp: z.array(z.object({ name: z.string().max(300), error: z.string().max(500) })).max(50).optional(),
+  gaveUpCount: z.number().int().min(0).max(1_000_000).optional(),
   countedAt: z.number().int().positive().optional(),
 });
 

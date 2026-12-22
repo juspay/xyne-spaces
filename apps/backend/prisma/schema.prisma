@@ -5690,7 +5690,7 @@ model BrainInboxItem {
   versionNumber Int?
   sourceId      String?
   callId        String?
-  /// pending → building → done | failed (failed items go back to pending on the next build).
+  /// pending → building → done | failed | gave-up (failed items are retried by the next build; after 3 tries: gave-up, never retried).
   status        String   @default("pending")
   runId         String?
   attempts      Int      @default(0)
@@ -5704,8 +5704,9 @@ model BrainInboxItem {
   @@schema("non_zero")
 }
 
-/// Plain index of a brain's pages (no text): finds what a page links to or affects without opening
-/// every page file. Written by the brain indexer when a wiki/ file is indexed.
+/// Index of a brain's pages and tasks: finds what a page links to or affects, and builds generated
+/// sections, without opening page files. Written by the brain indexer when a wiki/ or tasks/ file is
+/// indexed. Its written text (title, oneLiner, taskText) is sealed.
 model BrainPage {
   id          String   @id @default(cuid())
   workspaceId String
@@ -5727,6 +5728,26 @@ model BrainPage {
   sourceIds   String[]
   /// An event's participants (slugs, or plain names until their page exists): whose person pages it changes.
   participants String[]
+  /// Sealed (workspace ciphertext, never read here): the page's title and one-liner, a task's text.
+  title       String?
+  oneLiner    String?
+  taskText    String?
+  /// A status event's or a task's state.
+  state       String?
+  /// A track's owner, or who a task is assigned to (a name or a person slug).
+  owner       String?
+  /// Who a task is for.
+  taskFor     String?
+  /// A person's other names (matched against participants).
+  aliases     String[] @default([])
+  /// The page's or task's own updatedAt (YYYY-MM-DD), as written in the file.
+  pageUpdatedAt String?
+  /// Task only: due date, ticket, the source it came from, its first source and last history date.
+  due         String?
+  ticket      String?
+  createdFrom String?
+  firstSourceId String?
+  lastDate    String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

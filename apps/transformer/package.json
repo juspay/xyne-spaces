@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@google-cloud/kms": "6.3.0",
+    "@xyne/brain-core": "workspace:*",
     "@xyne/file-extract": "workspace:*",
     "@xyne/spec": "workspace:*",
     "@xyne/transform": "workspace:*"

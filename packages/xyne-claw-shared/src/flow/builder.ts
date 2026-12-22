@@ -871,6 +871,10 @@ export interface BrainCardState {
         pagesUpdated: number;
       }
     | undefined;
+  /** Items given up on after 3 failed tries (never built again), with why the last try failed; the first few. */
+  gaveUp?: { name: string; error: string }[] | undefined;
+  /** How many items were given up on in all (gaveUp lists only the first few). */
+  gaveUpCount?: number | undefined;
 }
 
 const ITEM_MARK: Record<BrainCardItem['state'], string> = { waiting: '•', building: '⏳', done: '✓', failed: '✗' };
@@ -906,6 +910,21 @@ function waitingLines(state: BrainCardState): string[] {
   return lines;
 }
 
+/** How many given-up items the card names (the rest are counted). */
+const GAVE_UP_SHOWN = 3;
+
+/** "Couldn't build 2 items:" and the first few by name, with why: they are never built again. */
+function gaveUpLines(state: BrainCardState): string[] {
+  const items = state.gaveUp ?? [];
+  const total = Math.max(items.length, Math.floor(state.gaveUpCount ?? 0));
+  if (total === 0) return [];
+  const shown = items.slice(0, GAVE_UP_SHOWN);
+  if (total === 1 && shown.length === 1) return [`Couldn't build 1 item: ${shown[0]!.name} — ${shown[0]!.error}`];
+  const lines = [`Couldn't build ${plural(total, 'item')}:`, ...shown.map((item) => `${ITEM_MARK.failed} ${item.name} — ${item.error}`)];
+  if (total > shown.length) lines.push(`…and ${total - shown.length} more`);
+  return lines;
+}
+
 /** What the card shows: its lines, its one button (if any), and whether it offers Stop. */
 export interface BrainCardContent {
   lines: string[];
@@ -918,7 +937,8 @@ export interface BrainCardContent {
 /**
  * The card's lines and its button. States, in order of priority: Building (with Stop), Between
  * batches (with Stop), Stopped (Continue), Partly failed (Retry), Done / Waiting (Build all), Up to
- * date (no button) (brain-ingest-review-guide.md R1).
+ * date (no button) (brain-ingest-review-guide.md R1). All but the two building states end with the
+ * items given up on, if any.
  */
 export function brainCardContent(state: BrainCardState): BrainCardContent {
   const waiting = Math.max(0, state.calls) + Math.max(0, state.files);
@@ -954,6 +974,7 @@ export function brainCardContent(state: BrainCardState): BrainCardContent {
         `**The last build stopped before finishing** (${plural(last.built, 'source')} built). ${brainBuildCardText(state.calls, state.files)}`,
         ...progressLine(state),
         ...waitingLines(state),
+        ...gaveUpLines(state),
       ],
       ...(waiting > 0 ? { button: 'Continue' } : {}),
     };
@@ -965,6 +986,7 @@ export function brainCardContent(state: BrainCardState): BrainCardContent {
       lines: [
         `**${plural(last.built, 'source')} built, ${last.failed.length} failed**`,
         ...last.failed.map((item) => `${ITEM_MARK.failed} ${item.name}: ${item.error ?? 'failed'}`),
+        ...gaveUpLines(state),
       ],
       ...(waiting > 0 ? { button: 'Retry' } : {}),
     };
@@ -977,7 +999,11 @@ export function brainCardContent(state: BrainCardState): BrainCardContent {
       `✓ Brain updated: ${plural(last.built, 'source')} → ${plural(last.pagesCreated, 'new page')}, ${last.pagesUpdated} updated.`,
     );
   }
-  lines.push(waiting > 0 ? `**${brainBuildCardText(state.calls, state.files)}**` : brainBuildCardText(0, 0), ...waitingLines(state));
+  lines.push(
+    waiting > 0 ? `**${brainBuildCardText(state.calls, state.files)}**` : brainBuildCardText(0, 0),
+    ...waitingLines(state),
+    ...gaveUpLines(state),
+  );
   return { lines, ...(waiting > 0 ? { button: 'Build all' } : {}) };
 }
 

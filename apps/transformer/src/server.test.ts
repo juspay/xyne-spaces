@@ -49,3 +49,30 @@ test('the key and a valid port are required', () => {
   assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', TRANSFORMER_PORT: 'x' }), /TRANSFORMER_PORT/);
   assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k' });
 });
+
+test('extract-file with a brain profile answers the page structure plain and its text for sealing', async () => {
+  const server = createTransformerServer({ port: 0, s2sKey: 'k' });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const send = (profile: string, name: string, text: string) =>
+    fetch(`${base}/extract-file`, {
+      method: 'POST',
+      headers: { 'x-s2s-key': 'k', 'x-file-name': Buffer.from(name).toString('base64'), 'x-mime-type': 'text/markdown', 'x-extract-profile': profile },
+      body: text,
+    });
+  try {
+    const page = `---\nslug: vespa\ntitle: Vespa\ntype: thing\nkind: tool\noneLiner: Vespa is the search engine behind Spaces search and the brain index here\n---\nVespa serves search[^1].\n\n[^1]: s_0123456789ab · 2026-12-07\n`;
+    const ok = await send('brain-thing', 'vespa.md', page);
+    assert.equal(ok.status, 200);
+    const json = (await ok.json()) as { chunks: string[]; brain: { plain: { slug: string }; sealed: { title: string } } };
+    assert.deepEqual(json.chunks, []);
+    assert.equal(json.brain.plain.slug, 'vespa');
+    assert.equal(json.brain.sealed.title, 'Vespa');
+    // A file that isn't a page is refused, without its text in the answer.
+    const bad = await send('brain-thing', 'x.md', 'secret words, no frontmatter');
+    assert.equal(bad.status, 400);
+    assert.ok(!(await bad.text()).includes('secret'));
+  } finally {
+    server.close();
+  }
+});

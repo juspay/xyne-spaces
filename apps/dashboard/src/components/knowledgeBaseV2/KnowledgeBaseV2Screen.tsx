@@ -1155,14 +1155,17 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
                 <FolderOpen className='h-4 w-4' strokeWidth={1.75} />
                 Upload folder
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => setDriveLinkOpen(true)}
-                data-track-category='knowledge-base'
-                data-track-name='add-from-drive'
-              >
-                <Link2 className='h-4 w-4' strokeWidth={1.75} />
-                Add from Drive
-              </DropdownMenuItem>
+              {/* A Brain takes no Drive files (the backend refuses them). */}
+              {!isBrainCollection(collectionId) && (
+                <DropdownMenuItem
+                  onClick={() => setDriveLinkOpen(true)}
+                  data-track-category='knowledge-base'
+                  data-track-name='add-from-drive'
+                >
+                  <Link2 className='h-4 w-4' strokeWidth={1.75} />
+                  Add from Drive
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <input

@@ -18,6 +18,7 @@ import {
   GEN_START,
   newPersonPage,
   OPEN_TASK_STATES,
+  pageFieldsOf,
   parsePage,
   parsePersonPage,
   parseTask,
@@ -25,14 +26,14 @@ import {
   personSlug,
   renderPersonPage,
   renderTask,
-  stripGenerated,
   TASK_STATES,
+  taskFieldsOf,
   type PersonPage,
   type Task,
   type TaskChange,
 } from "@xyne/brain-core";
 import { errMsg } from "../errors.js";
-import { brainFetch } from "./brain-tools.js";
+import { brainFetch, brainFile } from "./brain-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
@@ -41,84 +42,33 @@ const err = (text: string): ToolResult => ({ content: [{ type: "text", text }], 
 const strArg = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const today = () => new Date().toISOString().slice(0, 10);
 
-// ─── Recently written files ────────────────────────────────────────────────
-
-/** How long the text of a file written here is trusted (it is searchable well before this). */
-const RECENT_TTL_MS = 30 * 60 * 1000;
-
-interface RecentFile {
-  version: number;
-  text: string;
-  at: number;
-}
-
-/** Last text written per user and file ("<userId>:page:<slug>" or "<userId>:task:<taskId>"). */
-const recentFiles = new Map<string, RecentFile>();
-
-function rememberWritten(key: string, version: number, text: string): void {
-  recentFiles.set(key, { version, text, at: Date.now() });
-  for (const [k, file] of recentFiles) {
-    if (Date.now() - file.at > RECENT_TTL_MS) recentFiles.delete(k);
-  }
-}
-
-/** The text written here at `version`, if it is that version and recent. */
-function recentText(key: string, version: number): string | null {
-  const file = recentFiles.get(key);
-  if (!file || file.version !== version || Date.now() - file.at > RECENT_TTL_MS) return null;
-  return file.text;
-}
-
 // ─── Person pages ──────────────────────────────────────────────────────────
 
-interface PageVersion {
-  slug: string;
-  type: string;
-  version: number;
-}
-
-interface PageReadAnswer {
-  page: { slug?: string; title?: string; aliases?: string[]; oneLiner?: string; kind?: string; body?: string; updatedAt?: number };
-}
-
-/** The person page as it is now (null when there is none), with its version. */
-async function currentPersonPage(userId: string, slug: string): Promise<{ page: PersonPage; version: number } | null> {
-  const known = await brainFetch<{ pages: PageVersion[] }>("/pages/versions", { slugs: [slug] });
-  const current = known.pages.find((p) => p.slug === slug);
-  if (!current) return null;
-  if (current.type !== "thing") throw new Error(`${slug} is an event page, not a person`);
-
-  // 1. Written here moments ago: use that text.
-  const written = recentText(`${userId}:page:${slug}`, current.version);
-  if (written) {
-    const parsed = parsePage(`thing/${slug}.md`, written).page;
-    if (parsed) return { page: parsePersonPage(parsed, parsed.body), version: current.version };
-  }
-
-  // 2. Otherwise, as search has it (the generated sections are left out).
-  const read = await brainFetch<PageReadAnswer>(`/page?docId=${encodeURIComponent(slug)}`);
-  const p = read.page;
-  if (p.kind && p.kind !== "person") throw new Error(`${slug} is a ${p.kind} page, not a person`);
-  const body = stripGenerated(p.body ?? "");
-  const page = parsePersonPage(
-    { slug, title: p.title ?? slug, aliases: p.aliases ?? [], oneLiner: p.oneLiner ?? "", updatedAt: today() },
-    body,
-  );
-  return { page, version: current.version };
+/** The person page as it is saved (null when there is none), with its version. */
+async function currentPersonPage(slug: string): Promise<{ page: PersonPage; version: number } | null> {
+  const file = await brainFile(slug);
+  if (!file) return null;
+  if (file.type !== "thing") throw new Error(`${slug} is an event page, not a person`);
+  const { page } = parsePage(`thing/${slug}.md`, file.markdown);
+  if (!page) throw new Error(`the page ${slug} can't be parsed`);
+  if (page.kind !== "person") throw new Error(`${slug} is a ${page.kind} page, not a person`);
+  return { page: parsePersonPage(page, page.body), version: file.version };
 }
 
 /** Write a person page whole, checked against the page rules first. */
-async function savePersonPage(userId: string, page: PersonPage, baseVersion: number | null): Promise<number> {
+async function savePersonPage(page: PersonPage, baseVersion: number | null): Promise<number> {
   const markdown = renderPersonPage(page);
-  const { errors } = parsePage(`thing/${page.slug}.md`, markdown);
-  if (errors.length) throw new Error(`the person page has problems:\n- ${errors.join("\n- ")}`);
+  const { page: parsed, errors } = parsePage(`thing/${page.slug}.md`, markdown);
+  if (!parsed || errors.length) throw new Error(`the person page has problems:\n- ${errors.join("\n- ")}`);
   const saved = await brainFetch<{ version: number }>("/page", {
     slug: page.slug,
     type: "thing",
     markdown,
+    title: parsed.title,
+    oneLiner: parsed.oneLiner,
+    fields: pageFieldsOf(parsed),
     ...(baseVersion !== null ? { baseVersion } : {}),
   });
-  rememberWritten(`${userId}:page:${page.slug}`, saved.version, markdown);
   return saved.version;
 }
 
@@ -154,11 +104,11 @@ export const spacesBrainNotePerson: ToolDef = {
 
     const slug = personSlug(name);
     try {
-      const current = await currentPersonPage(ctx.userId, slug);
+      const current = await currentPersonPage(slug);
       const page = current?.page ?? newPersonPage(name, today());
       const noted = addPersonNote(page, { date, type: type as (typeof PERSON_NOTE_TYPES)[number], text, sourceId });
       if (noted === page) return ok(`That note is already on ${slug}.`);
-      await savePersonPage(ctx.userId, noted, current?.version ?? null);
+      await savePersonPage(noted, current?.version ?? null);
       return ok(`Noted on ${slug} (${noted.notes.length} note(s)).`);
     } catch (e) {
       return err(`Could not note ${name}: ${errMsg(e)}`);
@@ -169,7 +119,7 @@ export const spacesBrainNotePerson: ToolDef = {
 export const spacesBrainWritePerson: ToolDef = {
   name: "spaces-brain-write-person",
   description: [
-    "Write the description of a person you noted in this build, from their notes (read the page first with spaces-brain-read-page).",
+    "Write the description of a person you noted in this build, from their notes (read the page first with spaces-brain-read-page, edit: true).",
     "prose: who they are now: role and team, the areas they work on (2–3 present-tense sentences, no dates, no one-off tasks), what they own, and a `## Positions` section with what they argued for or objected to, per topic, each with its date. Every sentence footnoted (`[^n]` with definitions `[^n]: s_<id> · <date>` at the bottom). At most 500 words. Don't retell meetings.",
     "Their notes section is kept as it is; don't include it. The page is rewritten from scratch each time.",
   ].join("\n"),
@@ -193,11 +143,11 @@ export const spacesBrainWritePerson: ToolDef = {
 
     const slug = personSlug(name);
     try {
-      const current = await currentPersonPage(ctx.userId, slug);
+      const current = await currentPersonPage(slug);
       if (!current) return err(`${slug} has no notes yet: note them with spaces-brain-note-person first.`);
       const aliases = Array.isArray(args["aliases"]) ? args["aliases"].map(strArg).filter(Boolean) : current.page.aliases;
       const page: PersonPage = { ...current.page, oneLiner, prose, aliases, updatedAt: today() };
-      const version = await savePersonPage(ctx.userId, page, current.version);
+      const version = await savePersonPage(page, current.version);
       return ok(`Saved ${slug} (version ${version}).`);
     } catch (e) {
       return err(`Could not write ${name}: ${errMsg(e)}`);
@@ -228,19 +178,10 @@ function taskLine(task: Task): string {
   return `- ${parts.join(" · ")}`;
 }
 
-/** The task's current text and version (null when it doesn't exist). */
-async function currentTask(userId: string, taskId: string): Promise<{ task: Task; version: number } | null> {
-  const known = await brainFetch<{ tasks: Array<{ taskId: string; version: number }> }>("/tasks/versions", { taskIds: [taskId] });
-  const current = known.tasks.find((t) => t.taskId === taskId);
-  if (!current) return null;
-
-  const written = recentText(`${userId}:task:${taskId}`, current.version);
-  if (written) return { task: parseTask(written), version: current.version };
-
-  const found = await brainFetch<{ tasks: TaskHit[] }>("/tasks/search", { taskId });
-  const body = found.tasks[0]?.body;
-  if (!body) throw new Error(`task ${taskId} exists but can't be read yet; try again in a moment`);
-  return { task: parseTask(body), version: current.version };
+/** The task as it is saved, with its version (null when it doesn't exist). */
+async function currentTask(taskId: string): Promise<{ task: Task; version: number } | null> {
+  const file = await brainFile(taskId);
+  return file && { task: parseTask(file.markdown), version: file.version };
 }
 
 export const spacesBrainFindTask: ToolDef = {
@@ -331,7 +272,7 @@ export const spacesBrainNoteTask: ToolDef = {
       const taskId = op === "create" ? fresh!.taskId : change.taskId ?? "";
       if (!taskId) return err("op 'update' needs the taskId from spaces-brain-find-task.");
 
-      const current = await currentTask(ctx.userId, taskId);
+      const current = await currentTask(taskId);
       const next = current ? applyTaskChange(ctx.userId, current.task, { ...change, op: "update" }) : fresh;
       if (!next) return err(`No task ${taskId}: find it with spaces-brain-find-task, or use op 'create'.`);
 
@@ -339,9 +280,11 @@ export const spacesBrainNoteTask: ToolDef = {
       const saved = await brainFetch<{ version: number }>("/task", {
         taskId,
         markdown,
+        taskText: next.task,
+        // Read back from the file's text, as the file job will.
+        fields: taskFieldsOf(parseTask(markdown)),
         ...(current ? { baseVersion: current.version } : {}),
       });
-      rememberWritten(`${ctx.userId}:task:${taskId}`, saved.version, markdown);
       const verb = current ? "Updated" : "Created";
       const open = OPEN_TASK_STATES.has(next.state) ? "open" : "closed";
       return ok(`${verb} ${taskId} (${next.state}, ${open}): ${next.task}`);

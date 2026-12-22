@@ -10,6 +10,8 @@ import type { Components } from 'react-markdown';
 import { BaseViewerProps } from './utils';
 import { TableOfContents } from '../Canvas/TableOfContents';
 import type { TocHeading } from '../Canvas/TableOfContents';
+import { BrainLink, useIsBrainCollection } from './BrainLink';
+import { brainLinkTarget, linkifyBrainMarkdown } from './brainMarkdown';
 
 // Sanitize schema for file-provided markdown. Starts from rehype-sanitize's
 // safe defaults (scripts / event handlers stripped; img `src` and anchor
@@ -50,6 +52,14 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
   const [markdownContent, setMarkdownContent] = useState<string>('');
   const [tocHeadings, setTocHeadings] = useState<TocHeading[]>([]);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // A Brain wiki page (its KB collection is a Brain): footnote source ids and [[slug]] links
+  // open their files. Any other markdown renders exactly as written.
+  const isBrain = useIsBrainCollection();
+  const renderedMarkdown = useMemo(
+    () => (isBrain ? linkifyBrainMarkdown(markdownContent) : markdownContent),
+    [isBrain, markdownContent],
+  );
 
   // ----- Stable key (always runs) -----
   const sourceKey = useMemo(() => {
@@ -183,16 +193,20 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         </h6>
       ),
       p: ({ children }) => <p className='text-foreground leading-relaxed mb-4'>{children}</p>,
-      a: ({ href, children }) => (
-        <a
-          href={href}
-          className='text-action-primary underline'
-          target='_blank'
-          rel='noopener noreferrer'
-        >
-          {children}
-        </a>
-      ),
+      a: ({ href, children }) => {
+        const brainTarget = isBrain ? brainLinkTarget(href) : null;
+        if (brainTarget) return <BrainLink target={brainTarget}>{children}</BrainLink>;
+        return (
+          <a
+            href={href}
+            className='text-action-primary underline'
+            target='_blank'
+            rel='noopener noreferrer'
+          >
+            {children}
+          </a>
+        );
+      },
       ul: ({ children }) => (
         <ul className='list-disc pl-6 mb-4 space-y-1 text-foreground'>{children}</ul>
       ),
@@ -266,7 +280,7 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         );
       },
     }),
-    [],
+    [isBrain],
   );
 
   // ----- Rendering (safe conditional) -----
@@ -302,7 +316,7 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
                   ]}
                   components={markdownComponents}
                 >
-                  {markdownContent}
+                  {renderedMarkdown}
                 </ReactMarkdown>
               </div>
             </div>

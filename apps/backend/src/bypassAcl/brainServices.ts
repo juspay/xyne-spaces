@@ -69,12 +69,13 @@ export function endBuildRunInWorkspace(
   userId: string,
   workspaceId: string,
   runStartedAt?: number,
+  stoppedByPerson?: boolean,
 ): Promise<{ stopped: boolean; waiting: number; lastBatchFailed: boolean }> {
   return inWorkspace(
     ['BrainInboxItem', 'BrainPage', 'Collection', 'CollectionItem'],
     'brain: stop the batch a build run left unfinished and count what still waits',
     { userId, workspaceId },
-    () => endBuildRun(userId, workspaceId, runStartedAt),
+    () => endBuildRun(userId, workspaceId, runStartedAt, stoppedByPerson),
   );
 }
 

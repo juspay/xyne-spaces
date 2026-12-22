@@ -103,4 +103,36 @@ describe("brain card states", () => {
     expect(card.lines).toEqual(["**1 call and 1 file are waiting for your brain.**", "• Call · 16 Dec 14:00", "• notes.md"]);
     expect(card.button).toBe("Build all");
   });
+
+  it("given up: one item on one line, under the up-to-date line", () => {
+    const card = content({ calls: 0, files: 0, gaveUp: [{ name: "big.pdf", error: "too long" }], gaveUpCount: 1 });
+    expect(card.lines).toEqual(["Your brain is up to date.", "Couldn't build 1 item: big.pdf — too long"]);
+    expect(card.button).toBeUndefined();
+  });
+
+  it("given up: names three, counts the rest, and keeps the state's own lines and button", () => {
+    const gaveUp = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"].map((name) => ({ name, error: "empty file" }));
+    const card = content({
+      calls: 0,
+      files: 1,
+      gaveUp,
+      gaveUpCount: 5,
+      lastRun: { built: 5, failed: [{ name: "plan.md", state: "failed", error: "empty file" }], stopped: false, pagesCreated: 4, pagesUpdated: 3 },
+    });
+    expect(card.lines).toEqual([
+      "**5 sources built, 1 failed**",
+      "✗ plan.md: empty file",
+      "Couldn't build 5 items:",
+      "✗ a.pdf — empty file",
+      "✗ b.pdf — empty file",
+      "✗ c.pdf — empty file",
+      "…and 2 more",
+    ]);
+    expect(card.button).toBe("Retry");
+  });
+
+  it("given up: not shown while building", () => {
+    const card = content({ calls: 0, files: 0, continuing: true, gaveUp: [{ name: "big.pdf", error: "too long" }], gaveUpCount: 1 });
+    expect(card.lines).toEqual(["**⏳ Building your brain…**"]);
+  });
 });

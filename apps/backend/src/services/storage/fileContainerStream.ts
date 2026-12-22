@@ -265,17 +265,12 @@ export function reencryptFileForClient(source: Source, options: OpenOptions): Re
 }
 
 /** A stored container (`source`) as its plaintext, for a reader while API client encryption is off. */
-export function decryptFile(source: Source, options: { workspaceId: string; purpose?: 'index' }): Readable {
+export function decryptFile(source: Source, options: { workspaceId: string }): Readable {
   return produce(async (write) => {
     const container = await readContainer(source);
     const header = Buffer.from(container.header.bytes).toString('base64');
     for await (const batch of batches(container.chunks)) {
-      const opened = await getEncryptionProvider().decryptFileChunks({
-        workspaceId: options.workspaceId,
-        header,
-        chunks: batch,
-        ...(options.purpose ? { purpose: options.purpose } : {}),
-      });
+      const opened = await getEncryptionProvider().decryptFileChunks({ workspaceId: options.workspaceId, header, chunks: batch });
       for (const chunk of opened.chunks) await write(chunk);
     }
   }, (err) => destroySource(source, err));

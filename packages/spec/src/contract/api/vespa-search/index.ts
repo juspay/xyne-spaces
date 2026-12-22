@@ -1,6 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
-import { claw } from './claw/index.js';
+import { brainFileLink, claw } from './claw/index.js';
 import { searchAnswerSchema } from './hits.js';
 
 // ─── Vespa search (/vespaSearch): dashboard login. ────────────────────────────────────────
@@ -17,6 +17,20 @@ const anyQuery = z.record(z.string(), z.unknown());
 export const vespaSearch = route('/vespaSearch', {
   /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
   claw,
+  /**
+   * Where a source (`sourceId`, s_ + 12 hex) or a wiki page (`page`, its slug) of the caller's own
+   * Brain sits in the Knowledge Base: the KB viewer's footnote and [[slug]] links (review R-5).
+   * Only the caller's Brain is searched; anything else is 404.
+   */
+  brainLink: {
+    method: 'GET',
+    path: '/brain/link',
+    query: z.object({
+      sourceId: z.string().regex(/^s_[0-9a-f]{12}$/).optional(),
+      page: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/).optional(),
+    }),
+    response: z.object({ success: z.literal(true), link: brainFileLink }),
+  },
   /** Search across the indexed documents; a filter that can match nothing answers empty results. */
   search: {
     method: 'GET',

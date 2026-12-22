@@ -45,6 +45,17 @@ describe("flow-action brain-build", () => {
     expect(branch).toContain("piSessionConversationId: `${brainConversationId}__build__${runSessionId}`");
   });
 
+  it("Stop ends the build itself only when no run is alive, never after a cancel that failed", () => {
+    expect(branch).toContain("stopped.stopped === 0 && (stopped.cleaned > 0 || !stopped.hadRunningRows)");
+    expect(branch).toContain("if (noLiveRun) await endDeadBrainBuild(");
+  });
+
+  it("drops the build's record when its run did not start, so the card is not left on Building", () => {
+    const failed = branch.slice(branch.indexOf("if (!run.ok)"));
+    expect(failed.indexOf("forgetUnstartedBrainBuild(brainConversationId, runSessionId)")).toBeGreaterThan(-1);
+    expect(failed.indexOf("forgetUnstartedBrainBuild(")).toBeLessThan(failed.indexOf("Could not start the build"));
+  });
+
   it("leaves the card in place (a later change updates its counts)", () => {
     expect(branch).not.toContain("replaceFlowCardWithText(");
     expect(branch).not.toContain("close_screen");

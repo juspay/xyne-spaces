@@ -584,6 +584,19 @@ async function isInBrainUploads(tx: AnyTransaction, folderId: string): Promise<b
   return names[0] === 'sources' && names[1] === 'uploads';
 }
 
+/**
+ * Refuse deleting what isn't the person's own in a Brain: only files in `sources/uploads`, and folders they
+ * made inside it, may go. The Brain itself, its fixed folders and the generated pages stay: deleting the
+ * Brain would leave its pages searchable while a new, empty one is made. `folderId`: the folder the deleted
+ * file or folder is in (none for a whole collection).
+ */
+async function assertBrainDeleteAllowed(tx: AnyTransaction, scopeType: string | null | undefined, folderId: string | null | undefined): Promise<void> {
+  if (!isBrainScope(scopeType)) return;
+  if (!folderId || !(await isInBrainUploads(tx, folderId))) {
+    throw new Error('Only your own uploads can be deleted from your Brain');
+  }
+}
+
 async function resolveCollectionPermissionRole(
   tx: AnyTransaction,
   collectionId: string,
@@ -16049,6 +16062,7 @@ export function createMutators(
           if (!collection) {
             throw new Error('Collection not found');
           }
+          await assertBrainDeleteAllowed(tx, collection.scopeType, collection.parentId);
           if (collection.ownerId !== authData.sub) {
             const permissionRole = await resolveCollectionPermissionRole(tx, id, authData.sub);
             if (permissionRole !== CollectionRole.OWNER) {
@@ -16148,6 +16162,7 @@ export function createMutators(
           // In the new design, folders are Collection rows and files are CollectionItem rows.
           const folder = await tx.run(zql.collections.where('id', id).one());
           if (folder) {
+            await assertBrainDeleteAllowed(tx, folder.scopeType, folder.parentId);
             // Deleting a folder: soft-delete the sub-collection and all its files
             await tx.mutate.collections.update({ id, deletedAt: timestamp });
 
@@ -16170,7 +16185,10 @@ export function createMutators(
               });
             }
           } else {
-            // Deleting a file
+            // Deleting a file. Where it really is decides, not the collection the request names.
+            const item = await tx.run(zql.collection_items.where('id', id).one());
+            const itemFolder = item ? await tx.run(zql.collections.where('id', item.collectionId).one()) : undefined;
+            await assertBrainDeleteAllowed(tx, itemFolder?.scopeType, itemFolder?.id);
             await tx.mutate.collection_items.update({ id, deletedAt: timestamp });
             asyncTasks.push(async () => {
               try {

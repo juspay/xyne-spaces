@@ -5,10 +5,10 @@
  * partly failed (**Retry**), stopped (**Continue**) or up to date (brainCardStatus.ts gathers it;
  * claw-auth lib/brain-card.ts posts it as the agent and remembers the message).
  *
- * Loaded for its side effect by every module that changes the inbox (brainCalls, brainIndexer,
- * brainWrites), so the API server and the file worker both register it. Changes for one person
- * within a moment are sent once, with the status read when the send goes out. Off without
- * ENABLE_BRAIN_INGEST or Claw; a failure is logged, never thrown into the inbox change.
+ * Every process that changes the inbox calls registerBrainCardListener() at startup (the API server
+ * in index.ts, the file worker in worker.ts). Changes for one person within a moment are sent once,
+ * with the status read when the send goes out. Off without ENABLE_BRAIN_INGEST or Claw; a failure
+ * is logged, never thrown into the inbox change.
  */
 import { config } from '@/config/env';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
@@ -72,4 +72,11 @@ export function scheduleBrainCard(ownerUserId: string, workspaceId: string): voi
   pending.set(key, timer);
 }
 
-onInboxChanged(async (ownerUserId, workspaceId) => scheduleBrainCard(ownerUserId, workspaceId));
+let registered = false;
+
+/** Update the person's card whenever their inbox changes. Call once at startup; a repeat call does nothing. */
+export function registerBrainCardListener(): void {
+  if (registered) return;
+  registered = true;
+  onInboxChanged(async (ownerUserId, workspaceId) => scheduleBrainCard(ownerUserId, workspaceId));
+}
