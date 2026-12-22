@@ -476,19 +476,23 @@ export async function readFormEntityValueText(
  */
 export async function listTextValueRowsByCreatedAt(
   client: Client,
-  filter: { workspaceId: string; entityTypes: readonly string[]; from: Date; to: Date; after: { id: string; createdAt: Date } | null; take: number },
+  filter: { workspaceId: string; entityTypes: readonly string[]; from: Date; to: Date; after: { id: string; createdAt: Date } | null; take: number; newestFirst?: boolean },
 ): Promise<Array<{ id: string; createdAt: Date }>> {
-  const { workspaceId, entityTypes, from, to, after, take } = filter;
+  const { workspaceId, entityTypes, from, to, after, take, newestFirst = false } = filter;
+  const order = newestFirst ? ('desc' as const) : ('asc' as const);
+  const past = after
+    ? newestFirst
+      ? { OR: [{ createdAt: { lt: after.createdAt, gt: from } }, { createdAt: after.createdAt, id: { lt: after.id } }] }
+      : { OR: [{ createdAt: { gt: after.createdAt, lt: to } }, { createdAt: after.createdAt, id: { gt: after.id } }] }
+    : { createdAt: { gt: from, lt: to } };
   return client.formEntityValues.findMany({
     where: {
       workspaceId,
       entityType: { in: [...entityTypes] },
       textValue: { not: null },
-      ...(after
-        ? { OR: [{ createdAt: { gt: after.createdAt, lt: to } }, { createdAt: after.createdAt, id: { gt: after.id } }] }
-        : { createdAt: { gt: from, lt: to } }),
+      ...past,
     },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: [{ createdAt: order }, { id: order }],
     take,
     select: { id: true, createdAt: true },
   });

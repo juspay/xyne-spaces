@@ -127,7 +127,8 @@ class VespaQueue {
 	 * - File schemas go only to vespa-files queue
 	 * - Non-file schemas go to all queues EXCEPT vespa-files (broadcast to vespa-ingestion, vespa-ingestion-kube, etc.)
 	 */
-	async addJob(vespaJob: VespaJob): Promise<Bull.Job<VespaJob>[]> {
+	/** `delayMs`: the job is picked up only after that long (a second feed of a row that was just rewritten). */
+	async addJob(vespaJob: VespaJob, options: { delayMs?: number } = {}): Promise<Bull.Job<VespaJob>[]> {
 		if (this.queues.size === 0 || !this.isInitialized) {
 			throw new Error('Vespa queue not initialized Properly');
 		}
@@ -161,6 +162,7 @@ class VespaQueue {
 			const jobOpts = {
 				priority: jobType === 'delete' ? 1 : feedPriority,
 				...(canvasFeed ? { jobId: `canvas-feed:${docId}:${Math.floor(Date.now() / 60_000)}`, delay: 60_000 } : {}),
+				...(options.delayMs ? { delay: options.delayMs } : {}),
 			};
 			if (isKbFeed) {
 				logger.info(

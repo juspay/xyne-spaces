@@ -24,7 +24,6 @@ import {
 import { vespaQueue } from '@/queues/vespaQueue';
 import { getEncryptionProvider } from '@/services/encryption';
 import { mailSchema, messageSchema, ticketSchema } from '@/vespa/src/types';
-import { logger } from '@/utils/logger';
 import { dlpClient, DlpServiceError, type DlpTokenizeResponse } from './dlpClient';
 import { dlpConfigOf, type DlpWorkspaceConfig } from './dlpConfig';
 import { dlpMetrics } from './dlpMetrics';
@@ -103,6 +102,7 @@ async function toDek<T extends { content: string } | { values: string[] }>(
 
 /** A stored value larger than this (1 MB) is not scanned: its state becomes SKIPPED, too_large. */
 const DLP_MAX_CONTENT_BYTES = 1024 * 1024;
+const REFEED_DELAY_MS = 60_000;
 
 const sum = (counts: Array<{ count: number }>): number => counts.reduce((total, item) => total + item.count, 0);
 const merge = (into: Map<string, number>, counts: Array<{ type: string; count: number }>): void => {
@@ -127,8 +127,7 @@ async function tokenizePart(ref: EntityRef, snapshot: DlpEntitySnapshot, part: D
   try {
     const response = await dlpClient.tokenize({
       workspaceId: ref.workspaceId,
-      scope: snapshot.scope,
-      origin: { entityType: ref.entityType, entityId: ref.entityId, ...snapshot.author },
+      origin: { entityType: ref.entityType, entityId: ref.entityId, ...snapshot.author, context: snapshot.context },
       format: entry.format,
       mode: mode === 'dek' ? 'transit' : 'raw',
       content: mode === 'dek' ? await toDlpTransit(part.text, ref.workspaceId) : part.text,
@@ -168,7 +167,13 @@ const SEARCH_SCHEMA: Partial<Record<DlpEntityType, SearchSchema>> = {
  * A form value is part of its ticket's document and of that ticket's email documents.
  */
 async function reindex(ref: EntityRef, snapshot: DlpEntitySnapshot): Promise<void> {
-  const feed = (schema: SearchSchema, docId: string) => vespaQueue.addJob({ schema, jobType: 'feed', docId, workspaceId: ref.workspaceId });
+  // Fed twice: now, and once more a minute later. A feed queued by the write itself may have read
+  // the row before the tokenized text was stored and be ingested after this one; the second feed
+  // puts the tokenized text back on top.
+  const feed = async (schema: SearchSchema, docId: string): Promise<void> => {
+    await vespaQueue.addJob({ schema, jobType: 'feed', docId, workspaceId: ref.workspaceId });
+    await vespaQueue.addJob({ schema, jobType: 'feed', docId, workspaceId: ref.workspaceId }, { delayMs: REFEED_DELAY_MS });
+  };
   const schema = SEARCH_SCHEMA[ref.entityType];
   if (schema) {
     await feed(schema, ref.entityId);
@@ -181,21 +186,18 @@ async function reindex(ref: EntityRef, snapshot: DlpEntitySnapshot): Promise<voi
   }
 }
 
+/**
+ * Refreshes what was built from the row's old text: the copies of a ticket's title and
+ * description, and the search index. Called after the tokenized text is stored and BEFORE the
+ * scan is marked finished, and it throws: the queue then retries the job, the retry finds the
+ * text already tokenized and comes back here (see scanEntity). So a failed refresh is never left
+ * behind a finished state.
+ */
 async function refreshCopies(ref: EntityRef, snapshot: DlpEntitySnapshot): Promise<void> {
-  try {
-    if ((ref.entityType === 'ticket' || ref.entityType === 'ticket_title') && snapshot.ticketId) {
-      await refreshDlpTicketCopies(snapshot.ticketId, ref.workspaceId, ref.entityType === 'ticket_title');
-    }
-    await reindex(ref, snapshot);
-  } catch (error) {
-    // Logged and left to the next scan of the row; the tokenized text is already stored.
-    logger.error('[DLP] refresh of copies or search feed failed', {
-      entityType: ref.entityType,
-      entityId: ref.entityId,
-      workspaceId: ref.workspaceId,
-      error: error instanceof Error ? error.name : 'unknown',
-    });
+  if ((ref.entityType === 'ticket' || ref.entityType === 'ticket_title') && snapshot.ticketId) {
+    await refreshDlpTicketCopies(snapshot.ticketId, ref.workspaceId, ref.entityType === 'ticket_title');
   }
+  await reindex(ref, snapshot);
 }
 
 /**
@@ -272,13 +274,18 @@ export async function scanEntity(ref: EntityRef, reason: DlpScanReason, enqueued
       dlpMetrics.scanJob(ref.entityType, 'cas_conflict');
       return DlpScanStatus.PENDING;
     }
+    await refreshCopies(ref, snapshot);
     await setDlpFieldState(ref, { status: DlpScanStatus.TOKENIZED, mode, found, hasTokens: true, tokenCount: existingTokens, lastError: null, scanned: true, resetAttempts: true });
     dlpMetrics.scanJob(ref.entityType, 'tokenized');
-    await refreshCopies(ref, snapshot);
     return DlpScanStatus.TOKENIZED;
   }
 
   if (cfg.mode === 'audit' || !changed) {
+    // A text that already holds tokens and whose last scan did not finish: an earlier attempt
+    // stored the tokenized text and failed before its copies and search feed were refreshed.
+    if (cfg.mode === 'enforce' && existingTokens > 0 && !scannedBefore) {
+      await refreshCopies(ref, snapshot);
+    }
     const status = cfg.mode === 'audit' ? DlpScanStatus.AUDITED : DlpScanStatus.CLEAN;
     await setDlpFieldState(ref, { status, mode, found, hasTokens: existingTokens > 0, tokenCount: existingTokens, lastError: null, scanned: true, resetAttempts: true });
     dlpMetrics.scanJob(ref.entityType, cfg.mode === 'audit' ? 'audited' : 'clean');
@@ -313,6 +320,7 @@ export async function scanEntity(ref: EntityRef, reason: DlpScanReason, enqueued
   // What the column holds now, so the next unchanged enqueue is skipped. An encrypted workspace
   // may re-encrypt a RAW write; the hash then differs and the row is simply scanned once more.
   const storedNow = ref.entityType === 'ticket_activity' ? null : (next[0]?.text ?? '');
+  await refreshCopies(ref, snapshot);
   await setDlpFieldState(ref, {
     status: DlpScanStatus.TOKENIZED,
     mode,
@@ -328,7 +336,6 @@ export async function scanEntity(ref: EntityRef, reason: DlpScanReason, enqueued
     dlpMetrics.tokensCreated(type, count);
   }
   dlpMetrics.scanJob(ref.entityType, 'tokenized');
-  await refreshCopies(ref, snapshot);
   return DlpScanStatus.TOKENIZED;
 }
 
@@ -420,8 +427,7 @@ export async function wouldHideTexts(
     try {
       const response = await dlpClient.tokenize({
         workspaceId,
-        scope: { type: 'WORKSPACE', id: workspaceId },
-        origin: { entityType: 'form_value', entityId: field.id, authorType: 'USER', authorRef: userId },
+        origin: { entityType: 'form_value', entityId: field.id, authorType: 'USER', authorRef: userId, context: { type: 'WORKSPACE', id: workspaceId } },
         format: 'text',
         mode: 'raw',
         content: text,

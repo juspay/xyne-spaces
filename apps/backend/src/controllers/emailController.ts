@@ -345,7 +345,7 @@ export class EmailController {
         entityId: conversationId,
         destination: 'mail',
         kind: 'MAIL',
-        channelId: conversation.channelId,
+        conversationId,
       });
 
       if (isFirstEmail) {

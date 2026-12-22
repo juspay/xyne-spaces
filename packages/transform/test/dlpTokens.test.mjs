@@ -19,28 +19,28 @@ import {
 const RAND = 'Zr8Wq2LmT5vNx0AeQ4tL9w';
 const MAC = 'k8Jd3fA9Lq2XwP0s7Hn4Bv6Cm1Zy5Rt8Ue2Io3Qa4Ws';
 const MAC2 = 'm2PqA9Lq2XwP0s7Hn4Bv6Cm1Zy5Rt8Ue2Io3Qa4Wsk8';
-const PAN = `dlp1.PAN.CHANNEL.ch_9.${RAND}.${MAC}`;
-const PHONE = `dlp1.PHONE.WORKSPACE.ws-1.${RAND}.${MAC2}`;
+const PAN = `dlp1.PAN.message.msg_9.${RAND}.${MAC}`;
+const PHONE = `dlp1.PHONE.form_value.fv-1.${RAND}.${MAC2}`;
 
 describe('parse and build', () => {
-  it('round-trips a token and reads its origin scope', () => {
+  it('round-trips a token and reads its origin row', () => {
     const parsed = parseDlpToken(PAN);
-    assert.deepEqual(parsed, { token: PAN, type: 'PAN', scopeType: 'CHANNEL', scopeId: 'ch_9', rand: RAND, mac: MAC });
+    assert.deepEqual(parsed, { token: PAN, type: 'PAN', originType: 'message', originId: 'msg_9', rand: RAND, mac: MAC });
     assert.equal(buildDlpToken(parsed), PAN);
-    assert.equal(parseDlpToken(PHONE).scopeType, 'WORKSPACE');
-    assert.equal(parseDlpToken(PHONE).scopeId, 'ws-1');
+    assert.equal(parseDlpToken(PHONE).originType, 'form_value');
+    assert.equal(parseDlpToken(PHONE).originId, 'fv-1');
     assert.equal(dlpTokenId(PAN), MAC);
   });
 
   it('rejects malformed tokens', () => {
     const bad = [
       '',
-      'dlp1.PAN.CHANNEL.ch_9',
+      'dlp1.PAN.message.msg_9',
       PAN.replace('dlp1', 'dlp2'),
       PAN.replace('PAN', 'pan'),
-      PAN.replace('CHANNEL', 'BOARD'),
-      PAN.replace('ch_9', 'ch.9'),
-      PAN.replace('ch_9', ''),
+      PAN.replace('.message.', '.canvas.'),
+      PAN.replace('msg_9', 'msg.9'),
+      PAN.replace('msg_9', ''),
       PAN.slice(0, -1),
       `${PAN}x`,
       ` ${PAN}`,
@@ -49,7 +49,7 @@ describe('parse and build', () => {
     for (const token of bad) assert.equal(parseDlpToken(token), null, token);
     assert.equal(parseDlpToken(undefined), null);
     assert.equal(dlpTokenId('nope'), '');
-    assert.throws(() => buildDlpToken({ type: 'pan', scopeType: 'CHANNEL', scopeId: 'c', rand: RAND, mac: MAC }));
+    assert.throws(() => buildDlpToken({ type: 'pan', originType: 'message', originId: 'c', rand: RAND, mac: MAC }));
     assert.throws(() => buildDlpTokenSpan('nope'));
     assert.throws(() => buildDlpRedactedSpan('12a4'));
   });
@@ -140,7 +140,7 @@ describe('outbound rewrite', () => {
 });
 
 it('scanning stays linear on hostile input: many unclosed token spans, and many tokens of both forms', () => {
-  const tok = (i) => `dlp1.PHONE.CHANNEL.ch_9.${String(i).padStart(22, 'A')}.${'B'.repeat(43)}`;
+  const tok = (i) => `dlp1.PHONE.message.msg_9.${String(i).padStart(22, 'A')}.${'B'.repeat(43)}`;
   const unclosed = Array.from({ length: 20000 }, (_, i) => `<span data-dlp-token="${tok(i)}" data-dlp-type="PHONE">x`).join(' ');
   const mixed = Array.from({ length: 20000 }, (_, i) => `<span data-dlp-token="${tok(i)}" data-dlp-type="PHONE">[PHONE]</span> ⟦${tok(i)}⟧`).join(' ');
   const started = Date.now();

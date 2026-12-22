@@ -16,6 +16,8 @@ import {
   canOpenChannel,
   decideTokens,
   mayRevealAtAll,
+  originKey,
+  revealableTypesIn,
   type RevealChannel,
   type RevealEntity,
   type RevealFacts,
@@ -98,13 +100,25 @@ async function loadChannels(ids: readonly string[], userId: string, workspaceId:
   return new Map(channels.map(channel => [channel.id, { ...channel, userRole: roles.get(channel.id) ?? null }]));
 }
 
-const TICKET_SELECT = { id: true, channelId: true, boardId: true, createdBy: true, assignedTo: true, userGroupId: true } as const;
+const TICKET_SELECT = { id: true, channelId: true, projectId: true, boardId: true, createdBy: true, assignedTo: true, userGroupId: true } as const;
 const ticketById = (id: string, workspaceId: string): Promise<RevealTicket | null> => db.ticket.findFirst({ where: { id, workspaceId }, select: TICKET_SELECT });
 /** The ticket whose conversation this is, if any (Ticket.conversationId). */
 const ticketOfConversation = (conversationId: string, workspaceId: string): Promise<RevealTicket | null> =>
   db.ticket.findFirst({ where: { conversationId, workspaceId }, select: TICKET_SELECT });
 
-type EntityShape = Omit<RevealEntity, 'channel'> & { channelId: string | null };
+type EntityShape = Omit<RevealEntity, 'channel' | 'inTicketProject'> & { channelId: string | null };
+
+/** The existing rule for opening a ticket: the user participates in a channel of its project. */
+async function participatesInProject(userId: string, projectId: string, workspaceId: string): Promise<boolean> {
+  if (!projectId) {
+    return false;
+  }
+  const channels = await db.channel.findMany({ where: { projectId, workspaceId }, select: { id: true } });
+  if (channels.length === 0) {
+    return false;
+  }
+  return (await db.channelParticipant.count({ where: { userId, workspaceId, channelId: { in: channels.map(channel => channel.id) } }, take: 1 })) > 0;
+}
 
 /** Resolves an entity to its channel, conversation and ticket: ticket data inherits the ticket's roles. */
 async function loadEntity(ref: EntityRef): Promise<EntityShape | null> {
@@ -200,19 +214,77 @@ export async function authorizeTokens(caller: Caller, ref: EntityRef, tokens: re
     userType: 'USER',
     groupIds: [],
   };
-  const shape = await loadEntity(ref);
-  const originIds = tokens.flatMap(token => {
+  // The row the tokens are seen in, and every origin row the tokens name (usually the same row).
+  const refs = new Map<string, EntityRef>([[originKey(ref.entityType, ref.entityId), ref]]);
+  for (const token of tokens) {
     const parsed = parseDlpToken(token);
-    return parsed?.scopeType === 'CHANNEL' ? [parsed.scopeId] : [];
-  });
+    if (parsed) {
+      refs.set(originKey(parsed.originType, parsed.originId), { entityType: parsed.originType, entityId: parsed.originId, workspaceId: user.workspaceId });
+    }
+  }
+  const keys = [...refs.keys()];
+  const shapes = await Promise.all(keys.map(key => loadEntity(refs.get(key) as EntityRef)));
   const [channels, grants, config] = await Promise.all([
-    loadChannels([...(shape?.channelId ? [shape.channelId] : []), ...originIds], user.id, user.workspaceId),
+    loadChannels(shapes.flatMap(shape => (shape?.channelId ? [shape.channelId] : [])), user.id, user.workspaceId),
     activeGrantsOf(user),
     dlpConfigOf(user.workspaceId),
   ]);
-  const entity: RevealEntity | null = shape ? { ...shape, channel: shape.channelId ? (channels.get(shape.channelId) ?? null) : null } : null;
-  const facts: RevealFacts = { user, entity, originChannels: channels, grants, enabledRoles: config.defaultReveal };
+  const origins = new Map<string, RevealEntity>();
+  for (const [at, shape] of shapes.entries()) {
+    if (!shape) {
+      continue;
+    }
+    const channel = shape.channelId ? (channels.get(shape.channelId) ?? null) : null;
+    // A ticket linked to a board only: opened by the ticket's project rule.
+    const inTicketProject = !channel && shape.ticket ? await participatesInProject(user.id, shape.ticket.projectId, user.workspaceId) : undefined;
+    origins.set(keys[at] as string, { ...shape, channel, ...(inTicketProject !== undefined && { inTicketProject }) });
+  }
+  const facts: RevealFacts = {
+    user,
+    entity: origins.get(originKey(ref.entityType, ref.entityId)) ?? null,
+    origins,
+    grants,
+    enabledRoles: config.defaultReveal,
+  };
   return decideTokens(facts, tokens);
+}
+
+const AUTOMATIC_SENDER_TYPES = new Set(['BOT', 'APP', 'AGENT']);
+
+/**
+ * The PII types `userId` may see in a conversation as a whole: what a reply they send into it
+ * may carry as real values. 'ALL', or a list that may be empty.
+ */
+export async function revealableTypesInConversation(userId: string, conversationId: string, workspaceId: string): Promise<'ALL' | string[]> {
+  const user = await loadRevealUser(userId, workspaceId);
+  if (!user) {
+    return [];
+  }
+  // A bot, app or agent that sends a reply is an automatic sender, not a reader: like any
+  // automatic reply it is bound by the same-conversation rule only.
+  if (AUTOMATIC_SENDER_TYPES.has(user.userType)) {
+    return 'ALL';
+  }
+  const [conversation, ticket, grants, config] = await Promise.all([
+    db.conversation.findFirst({ where: { conversationId, workspaceId }, select: { channelId: true, createdBy: true } }),
+    ticketOfConversation(conversationId, workspaceId),
+    activeGrantsOf(user),
+    dlpConfigOf(workspaceId),
+  ]);
+  if (!conversation) {
+    return [];
+  }
+  const channel = (await loadChannels([conversation.channelId], userId, workspaceId)).get(conversation.channelId) ?? null;
+  const entity: RevealEntity = {
+    entityType: 'message',
+    channel,
+    ticket,
+    conversationId,
+    conversationCreatedBy: conversation.createdBy,
+    senderId: null,
+    visibleTo: null,
+  };
+  return revealableTypesIn(user, entity, grants, config.defaultReveal);
 }
 
 // ── grants page ─────────────────────────────────────────────────────────────────────────────
@@ -351,10 +423,9 @@ async function shareContext(caller: Caller, conversationId: string): Promise<Sha
     (!isDm && channel.userRole === 'ADMIN') ||
     (ticket !== null &&
       (ticket.createdBy === user.id || ticket.assignedTo === user.id || (ticket.userGroupId !== null && user.groupIds.includes(ticket.userGroupId))));
-  const canShare =
-    holdsRole ||
-    (await db.message.count({ where: { conversationId, workspaceId, senderId: user.id, isDeleted: false }, take: 1 })) > 0 ||
-    (await isDlpAdmin(user.id));
+  // Only someone who already sees the thread's values by a role, or a DLP admin. Having posted in
+  // the thread is not enough: anyone who can open a public channel could post once and share.
+  const canShare = holdsRole || (await isDlpAdmin(user.id));
   return { conversationId, channel, canShare };
 }
 
@@ -394,7 +465,9 @@ export async function conversationShareState(caller: Caller, conversationId: str
   const byUser = new Map(shares.map(share => [share.userId, share]));
   return {
     canShare: true,
-    people: receivers.map(userId => {
+    people: receivers
+      .filter(userId => userId !== caller.id)
+      .map(userId => {
       const share = byUser.get(userId);
       return { userId, ...(share && { grantId: share.id, sharedBy: share.createdBy, sharedAt: share.createdAt }) };
     }),
@@ -412,6 +485,10 @@ export async function shareConversation(caller: Caller, conversationId: string, 
     throw new DlpGrantError(403, 'CANNOT_SHARE', 'You cannot share the hidden values of this thread');
   }
   const wanted = [...new Set(userIds)];
+  // Never to yourself: a share must not be a way to give yourself the values.
+  if (wanted.includes(caller.id)) {
+    throw new DlpGrantError(400, 'NOT_ELIGIBLE', 'You cannot share hidden values with yourself', { userIds: [caller.id] });
+  }
   const receivers = new Set(await eligibleReceivers(context, caller.workspaceId));
   const notEligible = wanted.filter(userId => !receivers.has(userId));
   if (notEligible.length > 0) {

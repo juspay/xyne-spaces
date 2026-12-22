@@ -3,12 +3,19 @@
 //
 // For each token, in order; any failure is `not_authorized` to the caller, and the audit row
 // records the real reason:
-//   0. the user may reveal at all            (not_eligible)
-//   1. the user can open the entity           (no_entity_access)
-//   2. the token parses                       (malformed_token)
-//   3. its origin scope is in this workspace  (scope_not_in_workspace)
-//   4. a default reveal role, or a grant      (no_grant)
-// Step 5 (genuine and present) is the DLP service's.
+//   0. the user may reveal at all                       (not_eligible)
+//   1. the user can open the entity the token is seen in (no_entity_access)
+//   2. the token parses                                  (malformed_token)
+//   3. its origin row exists in this workspace           (origin_not_found)
+//   4. the user can open the origin row                  (no_origin_access)
+//   5. a default reveal role, or a grant, on the origin  (no_grant)
+// Step 6 (genuine and present) is the DLP service's.
+//
+// A token names the row it was created in (its origin), and the DLP service signs that. Steps 3
+// to 5 are decided on the origin row as it is today, wherever the token is seen: a token copied
+// or forwarded into another place gives its reader nothing they do not have on the origin row,
+// rights follow the row when it moves to another channel, and a token whose origin row is
+// deleted can no longer be revealed.
 // From the file, not the @xyne/shared barrel: this module stays light to load and to test.
 import { parseDlpToken } from '@xyne/transform/utils/dlpTokens';
 import type { DlpDefaultRevealRole, DlpEntityType } from './types';
@@ -18,7 +25,8 @@ export type RevealDenyReason =
   | 'not_eligible'
   | 'no_entity_access'
   | 'malformed_token'
-  | 'scope_not_in_workspace'
+  | 'origin_not_found'
+  | 'no_origin_access'
   | 'no_grant'
   | 'unknown_token'
   | 'not_present'
@@ -48,7 +56,9 @@ export interface RevealChannel {
 
 export interface RevealTicket {
   id: string;
+  /** Empty or unknown for a ticket that is linked to a board only. */
   channelId: string;
+  projectId: string;
   boardId: string | null;
   createdBy: string;
   assignedTo: string | null;
@@ -61,6 +71,11 @@ export interface RevealEntity {
   channel: RevealChannel | null;
   /** The ticket the entity is or belongs to, if any. */
   ticket: RevealTicket | null;
+  /**
+   * For a ticket with no channel (linked to a board only): whether the user participates in a
+   * channel of the ticket's project, which is the existing rule for opening such a ticket.
+   */
+  inTicketProject?: boolean;
   /** Messages, emails and email subjects. */
   conversationId: string | null;
   /** Messages in a plain channel thread: the thread's creator. Not used for a ticket's conversation. */
@@ -83,19 +98,29 @@ export interface RevealGrant {
 
 export interface RevealFacts {
   user: RevealUser;
-  /** Null when the row does not exist in the user's workspace. */
+  /** The row the tokens are seen in. Null when it does not exist in the user's workspace. */
   entity: RevealEntity | null;
-  /** The origin channels named by the tokens, by id; absent = no such channel in this workspace. */
-  originChannels: ReadonlyMap<string, RevealChannel>;
+  /** The origin rows named by the tokens, by originKey(); absent = no such row in this workspace. */
+  origins: ReadonlyMap<string, RevealEntity>;
   /** The user's active grants, their own and their groups'. */
   grants: readonly RevealGrant[];
   /** The default roles that are on for the workspace (`dlp.defaultReveal`). */
   enabledRoles: readonly DlpDefaultRevealRole[];
 }
 
+interface DecisionBase {
+  token: string;
+  tokenId: string;
+  piiType: string | null;
+  /** The token's origin row, as written in the token. */
+  originType: string | null;
+  originId: string | null;
+}
 export type TokenDecision =
-  | { token: string; tokenId: string; piiType: string | null; originScopeType: string | null; originScopeId: string | null; allowed: true; basis: RevealBasis; grantId?: string }
-  | { token: string; tokenId: string; piiType: string | null; originScopeType: string | null; originScopeId: string | null; allowed: false; denyReason: RevealDenyReason };
+  | (DecisionBase & { allowed: true; basis: RevealBasis; grantId?: string })
+  | (DecisionBase & { allowed: false; denyReason: RevealDenyReason });
+
+export const originKey = (type: string, id: string): string => `${type}:${id}`;
 
 const DM_SCOPES = new Set(['DM', 'GROUP_DM']);
 const NEVER_ROLES = new Set(['GUEST', 'COMMUNITY_MEMBER']);
@@ -117,42 +142,40 @@ export function canOpenChannel(channel: RevealChannel, workspaceId: string): boo
 
 /** Step 1: the user can open the entity today. */
 export function canOpenEntity(user: RevealUser, entity: RevealEntity | null): boolean {
-  if (!entity?.channel || !canOpenChannel(entity.channel, user.workspaceId)) {
+  if (!entity) {
+    return false;
+  }
+  if (entity.channel) {
+    if (!canOpenChannel(entity.channel, user.workspaceId)) {
+      return false;
+    }
+  } else if (!entity.ticket || entity.inTicketProject !== true) {
+    // No channel: only a board-only ticket's data, by the ticket's project rule.
     return false;
   }
   return entity.entityType !== 'message' || entity.visibleTo === null || entity.visibleTo === user.id;
 }
 
 /**
- * Step 4a: the first default role that applies, in the table's order. Every role but
- * DM_PARTICIPANT needs the token's origin channel to be the entity's channel, so a token pasted
- * or forwarded into another channel never gets a default role there.
+ * Step 5a: the first default role the user has on the token's origin row, in the table's order.
  */
-export function defaultRoleFor(user: RevealUser, entity: RevealEntity, origin: RevealChannel, enabled: readonly DlpDefaultRevealRole[]): DlpDefaultRevealRole | null {
+export function defaultRoleFor(user: RevealUser, origin: RevealEntity, enabled: readonly DlpDefaultRevealRole[]): DlpDefaultRevealRole | null {
   const on = (role: DlpDefaultRevealRole): boolean => enabled.includes(role);
-  const sameChannel = entity.channel !== null && entity.channel.id === origin.id;
-  const isDm = DM_SCOPES.has(origin.scopeType);
-  const { ticket } = entity;
-
-  if (sameChannel) {
-    const isSent = entity.entityType === 'message' || entity.entityType === 'email' || entity.entityType === 'email_subject';
-    if (on('SENDER') && isSent && entity.senderId === user.id) {
-      return 'SENDER';
-    }
-    // Not for a ticket's conversation: the ticket roles cover it.
-    if (on('CONVERSATION_CREATOR') && entity.entityType === 'message' && !ticket && entity.conversationCreatedBy === user.id) {
-      return 'CONVERSATION_CREATOR';
-    }
+  const { channel, ticket } = origin;
+  // A board-only ticket has no channel: the channel roles do not apply, the ticket roles do.
+  const isDm = channel !== null && DM_SCOPES.has(channel.scopeType);
+  if (on('SENDER') && CONVERSATION_ENTITIES.has(origin.entityType) && origin.senderId === user.id) {
+    return 'SENDER';
   }
-  // Checked against the origin channel itself.
-  if (on('DM_PARTICIPANT') && isDm && origin.userRole !== null) {
+  // Not for a ticket's conversation: the ticket roles cover it.
+  if (on('CONVERSATION_CREATOR') && origin.entityType === 'message' && !ticket && origin.conversationCreatedBy === user.id) {
+    return 'CONVERSATION_CREATOR';
+  }
+  if (on('DM_PARTICIPANT') && isDm && channel?.userRole != null) {
     return 'DM_PARTICIPANT';
   }
-  if (!sameChannel) {
-    return null;
-  }
   // A DM's creator is stored as ADMIN; the admin role is skipped for DMs.
-  if (on('CHANNEL_ADMIN') && !isDm && entity.channel?.userRole === 'ADMIN') {
+  if (on('CHANNEL_ADMIN') && !isDm && channel?.userRole === 'ADMIN') {
     return 'CHANNEL_ADMIN';
   }
   if (ticket) {
@@ -169,8 +192,8 @@ export function defaultRoleFor(user: RevealUser, entity: RevealEntity, origin: R
   return null;
 }
 
-/** Whether a grant's scope covers a token. `origin` is null for a WORKSPACE-scoped token. */
-export function grantCovers(grant: RevealGrant, user: RevealUser, entity: RevealEntity, origin: RevealChannel | null, piiType: string): boolean {
+/** Step 5b: whether a grant's scope covers a token of `piiType` whose origin row is `origin`. */
+export function grantCovers(grant: RevealGrant, user: RevealUser, origin: RevealEntity, piiType: string): boolean {
   const forUser = grant.subjectType === 'USER' ? grant.userId === user.id : grant.userGroupId !== null && user.groupIds.includes(grant.userGroupId);
   if (!forUser || (grant.piiType !== 'ALL' && grant.piiType !== piiType)) {
     return false;
@@ -179,23 +202,16 @@ export function grantCovers(grant: RevealGrant, user: RevealUser, entity: Reveal
     case 'WORKSPACE':
       return grant.scopeId === user.workspaceId;
     case 'PROJECT':
-      return origin !== null && origin.projectId === grant.scopeId;
+      return (origin.channel?.projectId ?? origin.ticket?.projectId ?? null) === grant.scopeId;
     case 'CHANNEL':
-      return origin !== null && origin.id === grant.scopeId;
+      return origin.channel !== null && origin.channel.id === grant.scopeId;
     case 'BOARD':
-      // The entity is a ticket (or belongs to one) on that board now, and the token was first
-      // written in that ticket's channel.
-      return entity.ticket !== null && entity.ticket.boardId === grant.scopeId && origin !== null && origin.id === entity.ticket.channelId;
+      // The origin row is a ticket (or belongs to one) that is on that board now.
+      return origin.ticket !== null && origin.ticket.boardId === grant.scopeId;
     case 'CONVERSATION':
       // Messages, emails and email subjects of that conversation only: not the ticket's title,
       // description, form values or activity.
-      return (
-        CONVERSATION_ENTITIES.has(entity.entityType) &&
-        entity.conversationId === grant.scopeId &&
-        origin !== null &&
-        entity.channel !== null &&
-        origin.id === entity.channel.id
-      );
+      return CONVERSATION_ENTITIES.has(origin.entityType) && origin.conversationId === grant.scopeId;
     default:
       return false;
   }
@@ -208,12 +224,12 @@ export function decideTokens(facts: RevealFacts, tokens: readonly string[]): Tok
 
   return tokens.map((token): TokenDecision => {
     const parsed = parseDlpToken(token);
-    const base = {
+    const base: DecisionBase = {
       token,
       tokenId: parsed?.mac ?? '',
       piiType: parsed?.type ?? null,
-      originScopeType: parsed?.scopeType ?? null,
-      originScopeId: parsed?.scopeId ?? null,
+      originType: parsed?.originType ?? null,
+      originId: parsed?.originId ?? null,
     };
     const deny = (denyReason: RevealDenyReason): TokenDecision => ({ ...base, allowed: false, denyReason });
     if (!eligible) {
@@ -225,21 +241,40 @@ export function decideTokens(facts: RevealFacts, tokens: readonly string[]): Tok
     if (!parsed) {
       return deny('malformed_token');
     }
-    let origin: RevealChannel | null = null;
-    if (parsed.scopeType === 'CHANNEL') {
-      origin = facts.originChannels.get(parsed.scopeId) ?? null;
-      if (!origin || origin.workspaceId !== user.workspaceId) {
-        return deny('scope_not_in_workspace');
-      }
-    } else if (parsed.scopeId !== user.workspaceId) {
-      return deny('scope_not_in_workspace');
+    const origin = facts.origins.get(originKey(parsed.originType, parsed.originId));
+    if (!origin) {
+      return deny('origin_not_found');
+    }
+    if (!canOpenEntity(user, origin)) {
+      return deny('no_origin_access');
     }
     // A user who qualifies by a default role and by a grant: the default role is the basis.
-    const role = origin ? defaultRoleFor(user, entity, origin, facts.enabledRoles) : null;
+    const role = defaultRoleFor(user, origin, facts.enabledRoles);
     if (role) {
       return { ...base, allowed: true, basis: role };
     }
-    const grant = facts.grants.find(g => grantCovers(g, user, entity, origin, parsed.type));
+    const grant = facts.grants.find(g => grantCovers(g, user, origin, parsed.type));
     return grant ? { ...base, allowed: true, basis: 'GRANT', grantId: grant.id } : deny('no_grant');
   });
+}
+
+/**
+ * The PII types a user may see in a conversation as a whole: what a reply they send into it may
+ * carry as real values. Decided on the conversation (its channel, its ticket, grants that cover
+ * it), not on single messages, so the SENDER role of one message does not count here.
+ */
+export function revealableTypesIn(
+  user: RevealUser,
+  conversation: RevealEntity | null,
+  grants: readonly RevealGrant[],
+  enabledRoles: readonly DlpDefaultRevealRole[],
+): 'ALL' | string[] {
+  if (!conversation || !mayRevealAtAll(user) || !canOpenEntity(user, conversation)) {
+    return [];
+  }
+  if (defaultRoleFor(user, { ...conversation, senderId: null }, enabledRoles)) {
+    return 'ALL';
+  }
+  const types = grants.filter(g => grantCovers(g, user, conversation, g.piiType)).map(g => g.piiType);
+  return types.includes('ALL') ? 'ALL' : [...new Set(types)];
 }

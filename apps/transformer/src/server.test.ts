@@ -122,9 +122,9 @@ for (const [what, limits, reason] of [
 
 // ── DLP: text that leaves the system ────────────────────────────────────────────────────────
 
-const token = (channel: string, fill: string) => `dlp1.PHONE.CHANNEL.${channel}.${fill.repeat(22)}.${fill.repeat(43)}`;
-const MINE = token('ch_9', 'a');
-const OTHER = token('ch_2', 'b');
+const token = (channel: string, fill: string) => `dlp1.PHONE.message.${channel}.${fill.repeat(22)}.${fill.repeat(43)}`;
+const MINE = token('msg_9', 'a');
+const OTHER = token('msg_2', 'b');
 const span = (t: string) => `<span data-dlp-token="${t}" data-dlp-type="PHONE">[PHONE]</span>`;
 
 /** A stand-in DLP service: answers values for `known` tokens, or fails with `status`. */
@@ -167,13 +167,13 @@ test('dlp-egress-batch placeholder mode: no token leaves and the DLP service is 
       assert.equal(seen.length, 0);
     }, dlp)));
 
-test('dlp-egress-batch restore mode: a same-channel token gets its value, another channel\'s a placeholder', () =>
+test('dlp-egress-batch restore mode: a token of the same conversation gets its value, another conversation\'s a placeholder', () =>
   withDlp({ [MINE]: '<98765>' }, 200, (dlp, seen) =>
     withServer(async (call) => {
       const { json } = await call('/dlp-egress-batch', {
         workspaceId: 'ws_1',
         mode: 'restore',
-        originChannelId: 'ch_9',
+        conversationId: 'conv_9',
         items: [{ text: `<p>${span(MINE)} and ${span(OTHER)}</p>` }, { text: `plain ⟦${MINE}⟧` }],
       });
       assert.deepEqual(json.results, [
@@ -185,18 +185,18 @@ test('dlp-egress-batch restore mode: a same-channel token gets its value, anothe
       assert.equal(seen.length, 1);
       assert.equal(seen[0].url, '/v1/detokenize');
       assert.equal(seen[0].key, 'tk');
-      assert.deepEqual(seen[0].body, { workspaceId: 'ws_1', tokens: [MINE, OTHER], originChannelId: 'ch_9' });
+      assert.deepEqual(seen[0].body, { workspaceId: 'ws_1', tokens: [MINE, OTHER], conversationId: 'conv_9' });
     }, dlp)));
 
 test('dlp-egress-batch restore mode: DLP down or not configured gives placeholders and degraded, never an error', async () => {
   await withDlp({}, 500, (dlp) =>
     withServer(async (call) => {
-      const { status, json } = await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', originChannelId: 'ch_9', items: [{ text: `⟦${MINE}⟧` }] });
+      const { status, json } = await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', items: [{ text: `⟦${MINE}⟧` }] });
       assert.equal(status, 200);
       assert.deepEqual(json, { results: [{ text: '[PHONE]', restored: 0, placeholders: 1 }], degraded: true });
     }, dlp));
   await withServer(async (call) => {
-    const { json } = await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', originChannelId: 'ch_9', items: [{ text: `⟦${MINE}⟧` }, { text: 'no token' }] });
+    const { json } = await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', items: [{ text: `⟦${MINE}⟧` }, { text: 'no token' }] });
     assert.deepEqual(json, { results: [{ text: '[PHONE]', restored: 0, placeholders: 1 }, { text: 'no token', restored: 0, placeholders: 0 }], degraded: true });
   });
 });
@@ -205,7 +205,7 @@ test('dlp-egress-batch refuses a bad request', () =>
   withServer(async (call) => {
     assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', items: [] })).status, 400);
     assert.equal((await call('/dlp-egress-batch', { mode: 'placeholder', items: [] })).status, 400);
-    assert.equal((await call('/dlp-egress-batch', { workspaceId: '', mode: 'restore', originChannelId: 'ch_9', items: [] })).status, 400);
+    assert.equal((await call('/dlp-egress-batch', { workspaceId: '', mode: 'restore', conversationId: 'conv_9', items: [] })).status, 400);
     assert.equal((await call('/dlp-egress-batch', { workspaceId: '', mode: 'placeholder', items: [] })).status, 200);
     assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'placeholder', items: [{ text: 1 }] })).status, 400);
     assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'placeholder', items: [] }, 'wrong')).status, 401);
@@ -217,7 +217,7 @@ test('compose-batch with dlp rewrites the mail parts before the message is built
       const item = (extra: object) => ({ template: 'mailText', inputs: { parts: [`Hi ⟦${MINE}⟧ / ⟦${OTHER}⟧`] }, ...extra });
       const { status, json } = await call('/compose-batch', {
         items: [
-          item({ dlp: { workspaceId: 'ws_1', mode: 'restore', originChannelId: 'ch_9' } }),
+          item({ dlp: { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9' } }),
           item({ dlp: { workspaceId: 'ws_1', mode: 'placeholder' } }),
           item({}),
         ],
