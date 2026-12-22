@@ -93,11 +93,13 @@ async function deliverOrDiscard(authToken: string, challengeId: string, sealedEm
   return false;
 }
 
-/** GET /transit/config: the client encryption config and the storage file chunk size. */
+/** GET /transit/config: the client encryption flags and the storage file chunk size. */
 export const transitConfig = controller(api.transit.config, async () => {
   try {
+    const { clientEncryptionEnabled, apiClientEncryptionEnabled } = await getEncryptionProvider().getClientConfig();
     return {
-      ...(await getEncryptionProvider().getClientConfig()),
+      clientEncryptionEnabled,
+      apiClientEncryptionEnabled,
       fileChunkSize: config.enc.enableStorageEncryption ? config.enc.storageFileChunkSize : 0,
     };
   } catch {
