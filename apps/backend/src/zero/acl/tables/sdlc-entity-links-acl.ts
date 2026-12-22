@@ -27,6 +27,7 @@ export class SdlcEntityLinksACL extends BaseACL<'sdlc_entity_links'> {
     if (!args.channelId) {
       throw new MutationACLError('SDLC entity links require a hub', 'sdlc_entity_links');
     }
+    await this.assertTargetInWorkspace(args.targetType, args.targetId, tx);
     // Repository membership is structure, not content: only the hub endpoints write it.
     if (args.relationType === SDLC_MEMBERSHIP_RELATION) {
       throw new MutationACLError(
@@ -105,6 +106,34 @@ export class SdlcEntityLinksACL extends BaseACL<'sdlc_entity_links'> {
     _tx: Transaction<Schema>,
   ): Promise<void> {
     throw new MutationACLError('SDLC entity links cannot be upserted', 'sdlc_entity_links');
+  }
+
+  // The target id comes from the client. Types not listed here are not checked.
+  private async assertTargetInWorkspace(targetType: string, targetId: string, tx: Transaction<Schema>): Promise<void> {
+    const workspaceId = this.ctx.workspaceId;
+    let target: unknown;
+    switch (targetType) {
+      case 'CANVAS':
+        target = await tx.run(zql.canvases.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'TICKET':
+        target = await tx.run(zql.tickets.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'CHANNEL':
+        target = await tx.run(zql.channels.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'CONVERSATION':
+        target = await tx.run(zql.conversations.where('conversationId', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'CALL':
+        target = await tx.run(zql.calls.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      default:
+        return;
+    }
+    if (!target) {
+      throw new MutationACLError('SDLC entity link target not found in this workspace', 'sdlc_entity_links');
+    }
   }
 
   private async assertHubMemberOrAdmin(channelId: string, tx: Transaction<Schema>): Promise<void> {
