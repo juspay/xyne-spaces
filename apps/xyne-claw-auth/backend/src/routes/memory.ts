@@ -15,7 +15,7 @@
  *   - On reject: mark status=rejected; Hindsight is never touched.
  */
 
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
 import { bankIdForAgent, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
@@ -107,6 +107,11 @@ function runAgent(req: Request): string {
 }
 
 export const memoryRouter = Router();
+/** Shared agent memory is off: of memoryRouter, only the Digital Twin's per-user bank is served. */
+export const twinMemoryOnly: RequestHandler = (req, res, next) => {
+  if (req.path.startsWith("/banks/digital-twin/")) return next();
+  res.status(404).json({ success: false, error: "Agent memory is off" });
+};
 /** Routes a running agent calls for its user (runtime assertion + run token); mounted under /internal/memory. */
 export const memoryInternalRouter = Router();
 
