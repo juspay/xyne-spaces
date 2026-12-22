@@ -104,9 +104,9 @@ const provider: EncryptionProvider = {
     return unsupported('transitClientKey');
   },
 
-  async deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void> {
+  async deleteTransitClientKeys(ids: { workspaceAccessIds: string[] }): Promise<void> {
     if (!config.enc.enableDbEncryption) return;
-    if (ids.workspaceAccessIds.length === 0 && ids.sessionIds.length === 0) return;
+    if (ids.workspaceAccessIds.length === 0) return;
     return unsupported('deleteTransitClientKeys');
   },
 
