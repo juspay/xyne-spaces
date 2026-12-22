@@ -46,6 +46,34 @@ export function transformSamTranscriptToVespa(
   return vespaDoc;
 }
 
+/** The fields transformSamTranscriptToVespa produces, besides docId and docType. */
+const SAM_TRANSCRIPT_FIELDS = [
+  'meetCode',
+  'participants',
+  'platform',
+  'type',
+  'duration',
+  'meetingSummary',
+  'chapters',
+  'actionItems',
+  'others',
+  'qna',
+  'dateTime',
+  'merchants',
+] as const;
+
+/**
+ * A SAM transcript document as it comes back out of a queue job, reduced to the fields the transformer produces.
+ * The id is the one given, the type is fixed, and anything else the data carries (a workspace, an org) is dropped.
+ */
+export function pickSamTranscriptFields(docId: string, data: Record<string, unknown>): Record<string, unknown> {
+  const doc: Record<string, unknown> = { docId, docType: VespaDocType.SAM_TRANSCRIPT };
+  for (const field of SAM_TRANSCRIPT_FIELDS) {
+    if (data[field] !== undefined) doc[field] = data[field];
+  }
+  return doc;
+}
+
 // ============================================================================
 // HELPER FUNCTIONS
 // ============================================================================

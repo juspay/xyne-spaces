@@ -152,8 +152,10 @@ class AssignmentReactivationQueue {
         logger.warn(`[ASSIGNMENT-REACTIVATION] User ${userId} not found, skipping`);
         return;
       }
-      await setUserAvailableForAssignmentInWorkspace(userId, workspaceId);
-      logger.info(`✅ [ASSIGNMENT-REACTIVATION] Restoration completed for user ${userId}`);
+      const restored = await setUserAvailableForAssignmentInWorkspace(userId, workspaceId);
+      if (restored) {
+        logger.info(`✅ [ASSIGNMENT-REACTIVATION] Restoration completed for user ${userId}`);
+      }
     });
   }
 

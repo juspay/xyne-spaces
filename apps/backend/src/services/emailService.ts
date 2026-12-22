@@ -990,12 +990,21 @@ export class EmailService {
    * inbound email on the ticket's conversation and delegates to triggerAutoDraft.
    * No-ops when ticket / email / autodraft config is missing.
    */
-  async retriggerAutoDraftForTicket(ticketId: string): Promise<boolean> {
+  async retriggerAutoDraftForTicket(ticketId: string, jobChannelId?: string): Promise<boolean> {
     const ticket = await this.prisma.ticket.findUnique({
       where: { id: ticketId },
       select: { id: true, conversationId: true, channelId: true },
     });
     if (!ticket) return false;
+    // A job names the channel it was queued for: a ticket that is not in that channel is left alone.
+    if (jobChannelId && ticket.channelId !== jobChannelId) {
+      logger.warn('[AutoDraft] ticket is not in the channel the job names, skipping', {
+        ticketId,
+        ticketChannelId: ticket.channelId,
+        jobChannelId,
+      });
+      return false;
+    }
 
     const email = await this.prisma.email.findFirst({
       where: { conversationId: ticket.conversationId },

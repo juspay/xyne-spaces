@@ -43,3 +43,47 @@ export function buildCronPattern(opts: ScheduleOptions): string {
   logger.info(`[CRON-UTILS] Generated cron: ${pattern}`);
   return pattern;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a UTC date is one of the schedule's days: the same rule buildCronPattern writes into its day fields. */
+function isScheduledDay(opts: ScheduleOptions, date: Date): boolean {
+  const weekday = date.getUTCDay();
+  if (opts.daysOfWeek !== MONTHLY_DOW) {
+    return opts.daysOfWeek.split(',').map((day) => Number(day.trim()) % 7).includes(weekday);
+  }
+  const dayOfMonth = date.getUTCDate();
+  const daysInMonth = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  const value = opts.monthlyValue ?? 0;
+  if (opts.monthlyMode === 'DAY_OF_MONTH') {
+    return value === -1 ? dayOfMonth === daysInMonth : dayOfMonth === value;
+  }
+  if (opts.monthlyMode === 'NTH_WEEKDAY') {
+    const { ordinal, weekday: scheduledWeekday } = decodeNthWeekday(value);
+    if (weekday !== scheduledWeekday) return false;
+    return ordinal === 5 ? dayOfMonth + 7 > daysInMonth : Math.ceil(dayOfMonth / 7) === ordinal;
+  }
+  return false;
+}
+
+/**
+ * Whether the schedule has a run time between `lateMs` before `now` and `earlyMs` after it: the check a worker makes
+ * before acting on a run, so one that arrives away from every scheduled time is left alone. Times are UTC.
+ */
+export function isScheduleDue(
+  opts: ScheduleOptions,
+  now: Date,
+  window: { earlyMs: number; lateMs: number },
+): boolean {
+  const [hh, mm] = opts.scheduledTime.split(':').map(Number);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm)) return false;
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hh, mm);
+  // The window can reach across midnight in either direction.
+  for (const runAt of [today - DAY_MS, today, today + DAY_MS]) {
+    const sinceRun = now.getTime() - runAt;
+    if (sinceRun <= window.lateMs && sinceRun >= -window.earlyMs && isScheduledDay(opts, new Date(runAt))) {
+      return true;
+    }
+  }
+  return false;
+}

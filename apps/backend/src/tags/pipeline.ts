@@ -11,7 +11,7 @@ import { AgentsConfig } from '@/agents/config';
 import { isPrivateDecisionEngineConfigured } from '@/services/decision/targets';
 import { TagsConfigShapeSchema } from './schema';
 import { tagService } from './service';
-import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG } from './deskEmail';
+import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG, deskEmailTagSource } from './deskEmail';
 import type {
   CategoryConfig,
   ContextBuilderFn,
@@ -332,62 +332,34 @@ export class TagGenerationPipeline extends EventEmitter {
   }
 
   async processGenerateTagsJob(job: Bull.Job<TagGenerationJobData>): Promise<TagGenerationResult> {
-    const { jobId, sourceId, sourceType, workspaceId, configKey } = job.data;
+    const { jobId, sourceId, sourceType } = job.data;
 
     const buildContext = this.getContextBuilder(sourceType);
     if (!buildContext) {
       throw new Error(`[TAG][PIPELINE] No context builder registered for sourceType "${sourceType}"`);
     }
 
-    // During bulk ingestion every email in a channel shares the same config.
-    // Read from Redis first to avoid N identical Postgres queries; fall through
-    // to DB on a miss and repopulate the cache for the next job.
-    const cacheKey = configCacheKey(configKey);
+    // A desk email's workspace and config key are those of its email row; the job's copies are used for other sources.
+    const { workspaceId, configKey } =
+      sourceType === DESK_EMAIL_SOURCE_TYPE ? await deskEmailTagSource(sourceId) : job.data;
+
+    // The config is read from the database on every job: one indexed read next to the generation it configures.
     let configShape: TagsConfigShape | null = null;
-
-    try {
-      const cached = await redisService.get(cacheKey);
-      if (cached === 'null') {
-        // Sentinel: channel opted out or has no generatable config — skip immediately.
+    const configRow = await tagRepository.getActiveConfigByKey(configKey);
+    if (configRow) {
+      const parsedConfig = TagsConfigShapeSchema.safeParse(configRow.config);
+      if (!parsedConfig.success) {
+        logger.warn(`[TAG][PIPELINE] Corrupted TagsConfig for configKey "${configKey}", skipping job`);
         return { jobId, sourceId, sourceType, tags: [] };
       }
-      if (cached) {
-        const parsed = TagsConfigShapeSchema.safeParse(JSON.parse(cached));
-        if (parsed.success) {
-          configShape = parsed.data;
-        }
-      }
-    } catch (err) {
-      // Cache read failure is non-fatal — fall through to DB.
-      logger.warn(`[TAG][PIPELINE] Config cache read failed for "${configKey}", falling back to DB:`, err);
+      configShape = parsedConfig.data;
+    } else {
+      // No DB row but source type has a default — use it.
+      configShape = getDefaultConfig(sourceType);
     }
-
     if (!configShape) {
-      const configRow = await tagRepository.getActiveConfigByKey(configKey);
-      if (configRow) {
-        const parsedConfig = TagsConfigShapeSchema.safeParse(configRow.config);
-        if (!parsedConfig.success) {
-          logger.warn(`[TAG][PIPELINE] Corrupted TagsConfig for configKey "${configKey}", skipping job`);
-          return { jobId, sourceId, sourceType, tags: [] };
-        }
-        configShape = parsedConfig.data;
-      } else {
-        const defaultConfig = getDefaultConfig(sourceType);
-        if (defaultConfig) {
-          // No DB row but source type has a default — use it.
-          configShape = defaultConfig;
-        }
-      }
-      if (!configShape) {
-        logger.warn(`[TAG][PIPELINE] No active TagsConfig found for configKey "${configKey}", skipping job`);
-        return { jobId, sourceId, sourceType, tags: [] };
-      }
-
-      try {
-        await redisService.set(cacheKey, JSON.stringify(configShape), CONFIG_CACHE_TTL_SECONDS);
-      } catch (err) {
-        logger.warn(`[TAG][PIPELINE] Failed to cache config for "${configKey}":`, err);
-      }
+      logger.warn(`[TAG][PIPELINE] No active TagsConfig found for configKey "${configKey}", skipping job`);
+      return { jobId, sourceId, sourceType, tags: [] };
     }
 
     const { categories } = configShape;

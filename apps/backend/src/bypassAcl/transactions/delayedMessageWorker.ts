@@ -1,4 +1,8 @@
 import { transaction } from '../base';
+
+/** How far ahead of the worker's clock a message's scheduled time may be and still be sent: timer and clock drift. */
+export const DELAYED_MESSAGE_EARLY_TOLERANCE_MS = 60_000;
+
 export function processJobTx(prisma: any, delayedMessageId: string) {
   return transaction(['Channel', 'ChannelParticipant', 'DelayedMessage'], 'processJob: delayed message claim plus channel and membership checks must commit atomically; tx is not ACL-wrapped', prisma, async (ptx: any) => {
     const msg = await ptx.delayedMessage.findUnique({ where: { id: delayedMessageId } });
@@ -7,6 +11,11 @@ export function processJobTx(prisma: any, delayedMessageId: string) {
     }
     if (msg.status === 'SENT' || msg.status === 'FAILED' || msg.status === 'CANCELLED') {
       return { kind: 'terminal' as const, status: msg.status };
+    }
+    // A message whose scheduled time has not come is left as it is, unclaimed.
+    const scheduledFor = Number(msg.scheduledFor);
+    if (Number.isFinite(scheduledFor) && scheduledFor > Date.now() + DELAYED_MESSAGE_EARLY_TOLERANCE_MS) {
+      return { kind: 'not_due' as const, scheduledFor };
     }
 
     await ptx.delayedMessage.update({

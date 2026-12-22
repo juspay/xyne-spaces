@@ -19,6 +19,7 @@ import { WORKFLOWS_SCOPE } from '@/workflowsV2/constants';
 import { toWorkflowRecord } from '@/workflowsV2/utils';
 import { automationWorker } from '@/automations/queue/automation.worker';
 import type { AutomationJobData } from '@/automations/queue/automation.queue';
+import { DESK_EMAIL_SOURCE_TYPE } from '@/tags/deskEmail';
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import type { TagGenerationJobData } from '@/tags/types';
 import { livekitWebhookController } from '@/controllers/livekitWebhookController';
@@ -442,12 +443,17 @@ export async function renewExpiringWatchesInEveryWorkspaceData(
 // ─── tags/pipeline.ts ──────────────────────────────────────────────────────────
 
 /** Relocated from tags/pipeline.ts. Generates tags for one item, in the tagged item's own workspace. */
-export function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGenerationJobData>) {
+  // A desk email's workspace is its email row's; other source types have no row to ask and keep the job's.
+  const workspaceId =
+    job.data.sourceType === DESK_EMAIL_SOURCE_TYPE
+      ? await resolveWorkspaceIdFromModel(db, 'email', { id: job.data.sourceId })
+      : job.data.workspaceId;
   return asService(
     ['Tag', 'Message', 'Conversation', 'Ticket'],
     'tag pipeline: generate tags for one item in its workspace',
     'tag-pipeline',
-    job.data.workspaceId,
+    workspaceId,
     async () => await tagGenerationPipeline.processGenerateTagsJob(job),
   );
 }

@@ -34,6 +34,7 @@ import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
   fetchMicrosoftEventsInRange,
+  isMicrosoftCalendarDeltaLink,
 } from '@/services/microsoftCalendarApi';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
 import { userAssignmentStateService } from '@/services/userAssignmentStateService';
@@ -48,18 +49,36 @@ import { reassignTicketAwayFrom } from '@/utils/ticketReassignment';
  * live in a closure inside the queue file named in its JSDoc.
  */
 
+/** How far ahead of the worker's clock a pause's end may be and still be acted on: timer and clock drift. */
+const REACTIVATION_EARLY_TOLERANCE_MS = 60_000;
+
 /**
  * Moved from queues/assignmentReactivationQueue.ts. Assignment reactivation: make one user
  * available for assignment again, in their workspace (the job has no ambient tenant context).
+ * Resolves false when the user's pause has not ended and nothing was changed.
  */
-export function setUserAvailableForAssignmentInWorkspace(userId: string, workspaceId: string): Promise<void> {
+export function setUserAvailableForAssignmentInWorkspace(userId: string, workspaceId: string): Promise<boolean> {
   return asService(
     ['UserAssignmentState', 'User'],
     'assignment reactivation: make one user available for assignment again, in their workspace',
     'assignment-reactivation-queue',
     workspaceId,
     async () => {
+      // The pause ends at the time on the user's presence row. No time there, or one that has not come
+      // (the pause was ended or extended since this job was scheduled), leaves the user as they are.
+      const presence = await db.userPresence.findUnique({
+        where: { userId },
+        select: { assignmentUnavailableUntil: true },
+      });
+      const unavailableUntil = presence?.assignmentUnavailableUntil ?? null;
+      if (!unavailableUntil || unavailableUntil.getTime() > Date.now() + REACTIVATION_EARLY_TOLERANCE_MS) {
+        logger.warn(
+          `[ASSIGNMENT-REACTIVATION] User ${userId} is not due to become available (unavailable until ${unavailableUntil?.toISOString() ?? 'not set'}); skipping`,
+        );
+        return false;
+      }
       await userAssignmentStateService.setAvailableForAssignment(userId);
+      return true;
     },
   );
 }
@@ -218,12 +237,19 @@ async function sweepAutoAssign(data: AutoAssignSweepJobData): Promise<AutoAssign
  * Moved from queues/autoAssignSweepQueue.ts. Auto-assign sweep: enqueue assignment for one desk's
  * unassigned tickets, in the desk's own workspace as the user who asked for the sweep.
  */
-export function sweepUnassignedTicketsInDeskWorkspace(data: AutoAssignSweepJobData): Promise<AutoAssignSweepResult> {
+export async function sweepUnassignedTicketsInDeskWorkspace(data: AutoAssignSweepJobData): Promise<AutoAssignSweepResult> {
+  // The desk's workspace is the channel row's; the one the job carries is only logged.
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'channel', { id: data.channelId });
+  if (workspaceId !== data.workspaceId) {
+    logger.warn(
+      `[AUTO-ASSIGN-SWEEP] Channel ${data.channelId} is in workspace ${workspaceId}; the job carried ${data.workspaceId}`,
+    );
+  }
   return inWorkspace(
     ['Ticket', 'EmailChannelPreference', 'Conversation', 'Message'],
     'auto-assign sweep: enqueue assignment for one desk\'s unassigned tickets',
-    { userId: data.requestedBy, workspaceId: data.workspaceId },
-    async () => await sweepAutoAssign(data),
+    { userId: data.requestedBy, workspaceId },
+    async () => await sweepAutoAssign({ ...data, workspaceId }),
   );
 }
 
@@ -711,6 +737,16 @@ async function microsoftPerformManualSync(sourceId: string): Promise<void> {
   }
 }
 
+/** The job without its deltaLink when that is not a calendar delta link: the sync then resumes from the stored cursor. */
+function microsoftJobWithUsableDeltaLink(jobData: MicrosoftCalendarSyncJobData): MicrosoftCalendarSyncJobData {
+  if (jobData.deltaLink == null || isMicrosoftCalendarDeltaLink(jobData.deltaLink)) return jobData;
+  logger.warn(`${MICROSOFT_CALENDAR_TAG} Job deltaLink is not a calendar delta link, using the stored cursor`, {
+    sourceId: jobData.sourceId,
+  });
+  const { deltaLink: _ignored, ...rest } = jobData;
+  return rest;
+}
+
 async function microsoftPerformIncrementalSync(
   sourceId: string,
   jobData: MicrosoftCalendarSyncJobData
@@ -885,7 +921,7 @@ export function runMicrosoftCalendarIncrementalSyncJob(
     const sourceId = await microsoftResolveSourceId(jobData);
     let continuation: MicrosoftIncrementalContinuation | null;
     try {
-      continuation = await microsoftPerformIncrementalSync(sourceId, jobData);
+      continuation = await microsoftPerformIncrementalSync(sourceId, microsoftJobWithUsableDeltaLink(jobData));
     } catch (err) {
       await microsoftDeactivateSourceOnPermanentAuthError(sourceId, err);
       throw err;
@@ -1080,6 +1116,26 @@ export function reassignOpenTicketsAwayFromUserInWorkspace(
           logger.info(`⏭️ [TICKET-REASSIGNMENT] Group ${userGroupId} does not reassign on unavailable; skipping user ${userId}`);
           return;
         }
+      }
+
+      // Tickets move only away from a member who has stopped taking work in the group, as every caller that
+      // schedules this has just made true: removed from the group, deactivated, or not active for assignment
+      // (no state row counts as not active). A member who is still taking work keeps their tickets.
+      const [membership, assignmentState, member] = await Promise.all([
+        prisma.userGroupMapping.findFirst({ where: { userId, userGroupId }, select: { id: true } }),
+        prisma.userAssignmentState.findFirst({ where: { userId, userGroupId }, select: { isActiveForAssignment: true } }),
+        prisma.user.findUnique({ where: { id: userId }, select: { status: true } }),
+      ]);
+      const stillTakingWork =
+        membership !== null &&
+        assignmentState?.isActiveForAssignment === true &&
+        member !== null &&
+        member.status !== UserStatus.INACTIVE;
+      if (stillTakingWork) {
+        logger.warn(
+          `⏭️ [TICKET-REASSIGNMENT] User ${userId} is an active member of group ${userGroupId} and available for assignment; skipping`,
+        );
+        return;
       }
 
       logger.info(`🔄 [TICKET-REASSIGNMENT] Processing open tickets for user ${userId} in group ${userGroupId}`);
