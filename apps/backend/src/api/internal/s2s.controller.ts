@@ -4,7 +4,6 @@ import { ContractError, controller } from '@/framework/api';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
 import {
   checkConversationAccessForNamedUser,
@@ -20,22 +19,20 @@ import {
 } from '@/bypassAcl/apiRouteServices';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
-// ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
-// ─── the same answers. The bodies can carry message plaintext: never log them. ──────────────────
-
-const options = { checks: { s2sKey } };
+// ─── Claw run callbacks), with the same answers. claw-auth alone calls them, and signs each call. ─
+// ─── The bodies can carry message plaintext: never log them. ────────────────────────────────────
 
 const clawOptions = { checks: { clawService } };
 
 /** POST /internal/postAsUser: a USER message posted for the human `userId` (never a BOT one). 201. */
-export const internalPostAsUser = controller(api.internal.postAsUser, options, async ({ body }, reply) => {
+export const internalPostAsUser = controller(api.internal.postAsUser, clawOptions, async ({ body }, reply) => {
   const result = await postAsNamedUser((body as { userId?: string } | undefined)?.userId, body);
   reply.status(201);
   return result;
 });
 
 /** POST /internal/reactAsUser: adds `emojiName` to `messageId` as `userId`. */
-export const internalReactAsUser = controller(api.internal.reactAsUser, options, async ({ body }) => {
+export const internalReactAsUser = controller(api.internal.reactAsUser, clawOptions, async ({ body }) => {
   try {
     const { messageId, emojiName, userId } = (body ?? {}) as {
       messageId?: string;
@@ -62,7 +59,7 @@ export const internalReactAsUser = controller(api.internal.reactAsUser, options,
 });
 
 /** POST /internal/getOrCreateDm: the DM channel between `userId` and `targetUserId`. */
-export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, options, async ({ body }) => {
+export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, clawOptions, async ({ body }) => {
   try {
     const { userId, targetUserId, workspaceId } = (body ?? {}) as {
       userId?: string; targetUserId?: string; workspaceId?: string;
@@ -80,7 +77,7 @@ export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, opti
 });
 
 /** POST /internal/twin-reply-draft: stores a twin reply draft, with its destination's name. */
-export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, options, async ({ body }) => {
+export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, clawOptions, async ({ body }) => {
   try {
     const parsed = coerceTwinReplyDraft(body);
     if ('error' in parsed) {
@@ -103,7 +100,7 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, op
  * before binding its session. Answers whether the conversation exists and whether the user is a
  * member of its channel (or it is a PUBLIC channel in the user's workspace). Spaces owns this ACL.
  */
-export const internalConversationAccess = controller(api.internal.conversationAccess, options, async ({ body }) => {
+export const internalConversationAccess = controller(api.internal.conversationAccess, clawOptions, async ({ body }) => {
   try {
     const { conversationId, userId } = (body ?? {}) as { conversationId?: string; userId?: string };
     if (!conversationId || !userId) {
