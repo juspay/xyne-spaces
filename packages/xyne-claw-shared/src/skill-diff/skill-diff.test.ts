@@ -127,7 +127,7 @@ describe("resolveSkillUpdateApprover", () => {
 });
 
 describe("authorizeSkillUpdateApproval", () => {
-  const base = { currentContentHash: "h", baseContentHash: "h" };
+  const base = {};
 
   it("allows the designated owner", () => {
     expect(authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: false, callerUserId: "u1", callerIsAdmin: false })).toEqual({ ok: true });
@@ -150,11 +150,6 @@ describe("authorizeSkillUpdateApproval", () => {
   });
   it("allows an admin on a global skill", () => {
     expect(authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: true, callerUserId: "admin", callerIsAdmin: true }).ok).toBe(true);
-  });
-  it("returns 409 when the skill drifted since the proposal (optimistic concurrency)", () => {
-    const r = authorizeSkillUpdateApproval({ approverUserId: "u1", requiresAdmin: false, callerUserId: "u1", callerIsAdmin: false, currentContentHash: "NEW", baseContentHash: "OLD" });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe(409);
   });
 });
 

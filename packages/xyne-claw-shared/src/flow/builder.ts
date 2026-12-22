@@ -826,7 +826,6 @@ export function buildSkillUpdateApprovalFlow(
     diff?: { hunks: Array<{ header: string; lines: Array<{ kind: 'ctx' | 'add' | 'del'; text: string }> }>; added: number; removed: number };
     /** Legacy fallback: preformatted fenced diff text. Used when `diff` absent. */
     diffText?: string;
-    summary?: string;
     agentSlug?: string;
     /** Unique app id — lets the /action handler resolve the agent token
      *  unambiguously (agentSlug alone is ambiguous for global/multi-org
@@ -842,9 +841,6 @@ export function buildSkillUpdateApprovalFlow(
   const stats = context.diff ? `  ·  *+${context.diff.added}* / *−${context.diff.removed}*  ·  ${context.diff.hunks.length} hunk${context.diff.hunks.length === 1 ? '' : 's'}` : '';
   b.addText('meta', `proposed by *${context.proposerName}* on \`${context.skillSlug}\`${stats}`, { variant: 'muted', size: 'sm' });
 
-  if (context.summary) {
-    b.addText('summary', `*Summary:* ${context.summary.length > 300 ? `${context.summary.slice(0, 300)}…` : context.summary}`);
-  }
 
   // Shrink warning — a proposal that deletes much more than it adds is the
   // signature of truncated tool arguments (a "full replacement" that lost its
@@ -892,11 +888,10 @@ export function buildSkillUpdateApprovalFlow(
     b.addText('diff', context.diffText);
   }
 
+  // The proposal is a stored text: only the approver's device can open and decide it (G4).
+  const reviewUrl = `${(context.spacesBaseUrl ?? '').replace(/\/$/, '')}/ai/admin?tab=requests`;
   b.addDivider('d2')
-    .addRow('actions', [
-      FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'skill-update-approve', successMessage: 'Approved' }, { variant: 'primary' }),
-      FlowBuilder.button('decline', '✕  Decline', { type: 'submit', actionId: 'skill-update-decline' }, { variant: 'destructive' }),
-    ])
+    .addText('review', `Review and approve it in Claw: [open the request](${reviewUrl})`)
     .setData({
       actionType: 'skill-update',
       requestId: context.requestId,

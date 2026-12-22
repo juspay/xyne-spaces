@@ -139,18 +139,39 @@ export const updateSkillTool: ToolDefinition = {
     }
 
     const url = `${authUrl()}/claw/api/v1/internal/skills/${encodeURIComponent(slug)}/propose-update`;
-    let res: Response;
-    try {
-      res = await serviceFetch(authUrl(), url, {
+    const serviceAuth = context.serviceAuth;
+    const post = (body: Record<string, unknown>) =>
+      serviceFetch(authUrl(), url, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           // The runtime's assertion + this run's session token, which names the user to claw-auth.
-          ...context.serviceAuth("POST", url),
+          ...serviceAuth("POST", url),
         },
-        body: JSON.stringify({ ...(edits.length > 0 ? { edits } : { content }), summary, agentSlug }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
+    const change = edits.length > 0 ? { edits } : { content };
+    let proposal: Record<string, unknown> = change;
+    let res: Response;
+    try {
+      // A stored skill text: the data plane makes the proposed version (the arguments reach this
+      // pod as references); claw-auth gets its marker and line counts, never the text.
+      if (context.proposeSkillText) {
+        const prepared = await post({ prepare: true });
+        const text = ((await prepared.json().catch(() => ({}))) as { data?: { text?: unknown } }).data?.text;
+        if (prepared.status === 404) return JSON.stringify({ error: `Skill "${slug}" not found in your org. Check the slug.` });
+        if (!prepared.ok) return JSON.stringify({ error: `propose-update failed (HTTP ${prepared.status})` });
+        if (typeof text !== "string") return JSON.stringify({ error: `Skill "${slug}" has no body to update.` });
+        try {
+          const made = await context.proposeSkillText(text, change, summary);
+          proposal = { proposal: made.versionMarker, base: made.base, diff: made.diff };
+        } catch (err) {
+          return JSON.stringify({ error: `The update was not proposed: ${err instanceof Error ? err.message : String(err)}` });
+        }
+      }
+      // The model's note is free text about the skill: it stays out of claw-auth for a stored text.
+      res = await post({ ...proposal, ...(context.proposeSkillText ? {} : { summary }), agentSlug });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return JSON.stringify({ error: `Failed to reach claw-auth at ${url}: ${msg}` });

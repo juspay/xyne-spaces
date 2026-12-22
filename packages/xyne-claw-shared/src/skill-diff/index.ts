@@ -288,10 +288,6 @@ export function authorizeSkillUpdateApproval(params: {
   requiresAdmin: boolean;
   callerUserId: string;
   callerIsAdmin: boolean;
-  /** Hash of the skill's CURRENT content (re-read now). */
-  currentContentHash: string;
-  /** Hash of the base the proposal was computed against. */
-  baseContentHash: string;
 }): SkillApprovalAuthz {
   if (params.requiresAdmin) {
     // Global skills are org-wide, so an admin may always approve. We also allow
@@ -304,9 +300,7 @@ export function authorizeSkillUpdateApproval(params: {
   } else if (params.callerUserId !== params.approverUserId && !params.callerIsAdmin) {
     return { ok: false, code: 403, reason: "only the skill owner (or an admin) can approve this change" };
   }
-  if (!skillHashEquals(params.currentContentHash, params.baseContentHash)) {
-    return { ok: false, code: 409, reason: "the skill changed since this update was proposed — re-run update-skill against the latest version" };
-  }
+  // Drift is the data plane's check: activating a proposal made on an older version is refused there.
   return { ok: true };
 }
 

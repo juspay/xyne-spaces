@@ -237,3 +237,4 @@ export {
 } from "./workflow-sandbox/index.js";
 export type { SandboxCallSigner } from "@xyne/kata-sdk";
 export { sanitizeCitations, buildValidClfTokens, extractSessionClfTokens, type ValidClf } from "./citation-sanitizer.js";
+export { TOOL_ERROR_CLASSES, toolErrorClass, artifactSignal, type ToolErrorClass, type ToolArtifact, type ToolFacts } from "./tool-facts.js";
