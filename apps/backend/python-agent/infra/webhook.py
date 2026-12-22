@@ -10,9 +10,10 @@ logger = get_logger(__name__)
 class WebhookNotifier:
     """Notifies backend when transcript is ready with exponential backoff retry"""
 
-    def __init__(self, backend_url: str, api_key: str, max_retries: int = 5):
+    def __init__(self, backend_url: str, api_key: str, max_retries: int = 5, session_token: str = ""):
         self.backend_url = backend_url
         self.api_key = api_key
+        self.session_token = session_token
         self.max_retries = max_retries
 
     async def notify_transcript_ready(
@@ -33,6 +34,7 @@ class WebhookNotifier:
         url = f"{self.backend_url}/internal/transcription-agent/{call_id}/transcript-ready"
         headers = {
             "x-api-key": self.api_key,
+            "x-agent-session": self.session_token,
             "Content-Type": "application/json",
         }
         payload: dict = {"hasTranscript": has_transcript}

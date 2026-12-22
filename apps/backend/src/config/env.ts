@@ -227,6 +227,26 @@ const envSchema = Joi.object({
   LIVEKIT_API_SECRET: Joi.string().allow('').invalid('devsecret').default('').messages({
     'any.invalid': 'LIVEKIT_API_SECRET must not be the published development secret',
   }),
+  // Pairs of their own, so that no agent or recorder can sign for the LiveKit server or for each other.
+  // LIVEKIT_WEBHOOK_*: what the server signs webhooks with. LIVEKIT_RECORDER_*: what the recorder (or
+  // egress) signs its requests with, and we its jobs. Unset: the main pair, as before.
+  LIVEKIT_WEBHOOK_API_KEY: Joi.string().allow('').invalid('devkey').default(''),
+  LIVEKIT_WEBHOOK_API_SECRET: Joi.when('LIVEKIT_WEBHOOK_API_KEY', {
+    is: Joi.string().min(1),
+    then: Joi.string().min(32).required(),
+    otherwise: Joi.string().allow('').default(''),
+  }),
+  LIVEKIT_RECORDER_API_KEY: Joi.string().allow('').invalid('devkey').default(''),
+  LIVEKIT_RECORDER_API_SECRET: Joi.when('LIVEKIT_RECORDER_API_KEY', {
+    is: Joi.string().min(1),
+    then: Joi.string().min(32).required(),
+    otherwise: Joi.string().allow('').default(''),
+  }),
+  // The Redis the call recorder takes its jobs from, when it is not the backend's own. Unset: the backend's.
+  CALLS_REDIS_HOST: Joi.string().allow('').default(''),
+  CALLS_REDIS_PORT: Joi.number().default(6379),
+  CALLS_REDIS_PASSWORD: Joi.string().allow('').default(''),
+  CALLS_REDIS_TLS: Joi.boolean().default(false),
   LIVEKIT_URL: Joi.string().default('ws://localhost:7880'),
   LIVEKIT_CLIENT_URL: Joi.string().default('http://localhost:7880'),
   LIVEKIT_SERVER_URL: Joi.string().default('ws://localhost:7880'),
@@ -960,6 +980,10 @@ function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknow
   return parsed as Record<string, unknown>;
 }
 
+/** A LiveKit key pair of its own, or the main one while it has none. */
+const keyPairOr = (apiKey: string, apiSecret: string): { apiKey: string; apiSecret: string } =>
+  apiKey ? { apiKey, apiSecret } : { apiKey: envVars.LIVEKIT_API_KEY, apiSecret: envVars.LIVEKIT_API_SECRET };
+
 export const config = {
   env: envVars.NODE_ENV,
   isTestEnv: envVars.NODE_ENV === 'test',
@@ -1254,6 +1278,8 @@ export const config = {
   livekit: {
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
+    webhookKeyPair: keyPairOr(envVars.LIVEKIT_WEBHOOK_API_KEY, envVars.LIVEKIT_WEBHOOK_API_SECRET),
+    recorderKeyPair: keyPairOr(envVars.LIVEKIT_RECORDER_API_KEY, envVars.LIVEKIT_RECORDER_API_SECRET),
     url: envVars.LIVEKIT_URL,
     clientUrl: envVars.LIVEKIT_CLIENT_URL,
     serverUrl: envVars.LIVEKIT_SERVER_URL,
@@ -1272,6 +1298,14 @@ export const config = {
     stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
     engine: envVars.CALL_RECORDING_ENGINE as 'egress' | 'recorder',
+    redis: envVars.CALLS_REDIS_HOST
+      ? {
+          host: envVars.CALLS_REDIS_HOST as string,
+          port: envVars.CALLS_REDIS_PORT as number,
+          password: envVars.CALLS_REDIS_PASSWORD as string,
+          tls: envVars.CALLS_REDIS_TLS as boolean,
+        }
+      : null,
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,

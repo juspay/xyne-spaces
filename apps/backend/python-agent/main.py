@@ -461,7 +461,7 @@ async def entrypoint(ctx: JobContext):
 
     # Create webhook notifier early — used both to fetch voiceprints now
     # and to notify transcript-ready later.
-    webhook = WebhookNotifier(config.backend_url, config.transcription_agent_api_key)
+    webhook = WebhookNotifier(config.backend_url, config.transcription_agent_api_key, session_token=call_session.session_token)
 
     room_metadata = {}
     try:
@@ -524,6 +524,7 @@ async def entrypoint(ctx: JobContext):
         project_id=room_metadata.get("projectId"),
         backend_url=config.backend_url,
         api_key=config.transcription_agent_api_key,
+        session_token=call_session.session_token,
         participant_map=participant_map,
     )
     logger.info(f"call_context_created | channel_id={call_context.channel_id}, board_id={call_context.board_id}, participants={list(call_context.participant_map.keys())}")

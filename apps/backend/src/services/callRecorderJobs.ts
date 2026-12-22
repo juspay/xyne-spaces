@@ -28,7 +28,7 @@ export interface RecorderJob {
 }
 
 export function recorderRedisOptions(): RedisOptions {
-  const { host, port, password, tls } = config.redis;
+  const { host, port, password, tls } = config.callRecording.redis ?? config.redis;
   return {
     host,
     port,
@@ -63,8 +63,10 @@ class CallRecorderJobs {
   }
 
   async start(job: RecorderJob): Promise<void> {
-    const at = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
-      identity: 'xyne-backend',
+    const at = new AccessToken(config.livekit.recorderKeyPair.apiKey, config.livekit.recorderKeyPair.apiSecret, {
+      identity: job.recorderId,
+      // The recorder records what is signed here, not the `job` beside it: Redis access alone can't change a job.
+      metadata: JSON.stringify(job),
       ttl: RECORDER_JOB_TOKEN_TTL_SECONDS,
     });
     at.addGrant({ room: job.room, roomRecord: true });

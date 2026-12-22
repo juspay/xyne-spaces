@@ -10,7 +10,9 @@ import { createLiveKitClient } from './livekitGateway';
 import { isHumanParticipant, isTranscriptionAgentParticipant, isVoiceAgentIdentity } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { redisService, type AgentDispatchRole } from '@/services/redisService';
+import { redisService } from '@/services/redisService';
+import { recordAgentDispatch } from '@/bypassAcl/agentDispatchServices';
+import type { AgentDispatchRole } from '@/services/scopedTokenService';
 import { repositories } from '@/database/repositories';
 import { superpositionClient } from '@/services/superpositionClient';
 import { CallStatus, DEFAULT_HOST_CONTROLS, normalizeHostControls, type HostControls } from '@xyne/shared';
@@ -75,8 +77,6 @@ const REDISPATCH_JITTER_MAX_MS = 10 * 1000;
 const REDISPATCH_COOLDOWN_SECONDS = 15;
 const redispatchCooldownKey = (roomName: string) => `livekit:agent-redispatch:cooldown:${roomName}`;
 
-/** A dispatched agent claims its call session within seconds; the record only has to outlive that. */
-const AGENT_DISPATCH_RECORD_TTL_SECONDS = 60 * 60;
 /** The split pipeline's call agent (apps/call-agent-backend): its dispatches never get it a call key. */
 const KEYLESS_TRANSCRIPTION_AGENT = 'xyne-transcriber';
 
@@ -392,7 +392,7 @@ export class LiveKitService {
   private async recordDispatch(roomName: string, dispatchId: string, role: AgentDispatchRole = 'transcription'): Promise<boolean> {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        await redisService.recordAgentDispatch(dispatchId, roomName, AGENT_DISPATCH_RECORD_TTL_SECONDS, role);
+        await recordAgentDispatch(dispatchId, roomName, role);
         return true;
       } catch (error) {
         logger.error(`[${roomName}] agent_dispatch_record_failed | dispatch_id=${dispatchId}, attempt=${attempt}, error=${error}`);

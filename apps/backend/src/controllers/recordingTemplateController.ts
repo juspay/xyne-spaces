@@ -27,7 +27,7 @@ const recorderEndedBodySchema = z.object({
 export type RecordingTemplateAnswer = { status: number; body: Record<string, unknown> };
 
 const egressCallKeyBodySchema = z.object({
-  /** A LiveKit token the egress signed itself: recorder grant, its room. */
+  /** A LiveKit token the egress signed itself: identity = its egress id, recorder grant, its room. */
   token: z.string().min(1).max(8192),
   /** Version of the egress's pinned key in the encryption service (PROXY_RECORDING_CLIENT_KEYS). */
   keyVersion: z.number().int().positive(),
@@ -39,7 +39,7 @@ const egressCallKeyBodySchema = z.object({
  * page joins with the call key, so what egress records is decrypted media.
  */
 export class RecordingTemplateController {
-  private readonly verifier = new TokenVerifier(config.livekit.apiKey, config.livekit.apiSecret);
+  private readonly verifier = new TokenVerifier(config.livekit.recorderKeyPair.apiKey, config.livekit.recorderKeyPair.apiSecret);
 
   /**
    * POST /api/recording-template/egress-call-key
@@ -63,10 +63,12 @@ export class RecordingTemplateController {
     }
 
     let room: string;
+    let egressId: string;
     try {
       const claims = await this.verifier.verify(parsed.data.token);
-      if (claims.video?.recorder !== true || !claims.video.room) throw new Error('not a recorder token');
+      if (claims.video?.recorder !== true || !claims.video.room || !claims.sub) throw new Error('not a recorder token');
       room = claims.video.room;
+      egressId = claims.sub;
     } catch (error) {
       logger.warn(
         `[RecordingTemplate] egress_call_key_refused | reason=invalid_token, error=${(error as Error).message}`
@@ -75,7 +77,7 @@ export class RecordingTemplateController {
     }
 
     // Runs in the recorded call's own workspace (the verified token names the call).
-    return await egressCallKeyInRecordedCallWorkspaceData(room, parsed.data.keyVersion);
+    return await egressCallKeyInRecordedCallWorkspaceData(room, egressId, parsed.data.keyVersion);
   };
 
   /**

@@ -2,6 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
 // ─── Xyne Colleague (/internal/xyne-colleague): `x-api-key` login, as the transcription agent. ─
+// Every route also needs the token of the colleague's session for the call (`x-agent-session`), else 403.
 // The colleague's LiveKit worker (python-agent colleague/) and its claw agent, for the call named
 // in the URL: one agent conversation per call, which the agent runs as itself whoever spoke. A
 // call that is missing is 404 `{ success: false, error }`, one that is not live 409.

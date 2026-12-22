@@ -2,12 +2,11 @@ const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const credentialsForAgent = jest.fn();
 const credentialsForVoiceAgent = jest.fn();
-const agentDispatchRole = jest.fn();
 const sealKeyForAgent = jest.fn();
 const sealCallStorageKey = jest.fn();
 const openTranscriptionSession = jest.fn();
 const isServiceKeyedForJoin = jest.fn();
-const mockConfig = { internal: { transcriptSealingEnabled: false, transitProxyEgressKeyVersion: 3 } };
+const mockConfig = { jwt: { secret: 'test-secret-that-is-long-enough-for-hs256' }, internal: { transcriptSealingEnabled: false, transitProxyEgressKeyVersion: 3 } };
 const updateCall = jest.fn();
 const findHeadMessageByCallId = jest.fn();
 const enqueue = jest.fn();
@@ -22,12 +21,16 @@ jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: jest.fn() }));
-jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch, agentDispatchRole } }));
+jest.mock('@/services/redisService', () => ({ redisService: {} }));
+jest.mock('@/bypassAcl/agentDispatchServices', () => ({ claimAgentDispatch }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
   callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, sealKeyForAgent, isServiceKeyedForJoin, isUsableAgentPublicKey: () => true },
 }));
-jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
+jest.mock('@/bypassAcl/callServices', () => ({
+  pinCallEncryptionKeyVersion: jest.fn(),
+  findCallInItsWorkspace: jest.fn(),
+}));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ sealCallStorageKey, openTranscriptionSession }) }));
@@ -39,16 +42,19 @@ jest.mock('@xyne/shared', () => ({
 }));
 
 import { internalApi } from '@xyne/spec';
+import { answerTranscriptionAgentInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
+import { findCallInItsWorkspace } from '@/bypassAcl/callServices';
+import { signAgentSession, type AgentDispatchRole } from '@/services/scopedTokenService';
 import { transcriptionAgentController } from './transcriptionAgentController';
 
 const session = (body: Record<string, unknown>) => transcriptionAgentController.callSessionAnswer('room-1', body);
 const body = { publicKey: 'pk', dispatchId: 'd-1', transitKeyVersion: 2 };
+const dispatchedAs = (role: AgentDispatchRole) => claimAgentDispatch.mockResolvedValue({ outcome: 'claimed_by_caller', role });
 
 beforeEach(() => {
   jest.clearAllMocks();
   findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
-  claimAgentDispatch.mockResolvedValue('claimed_by_caller');
-  agentDispatchRole.mockResolvedValue('transcription');
+  dispatchedAs('transcription');
   mockConfig.internal.transcriptSealingEnabled = false;
 });
 
@@ -57,7 +63,7 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     credentialsForAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-1|abc' });
     const res = await session(body);
     expect(credentialsForAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 2);
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc' } });
+    expect(res).toEqual({ status: 200, body: { success: true, sessionToken: expect.any(String), encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc' } });
     expect(sealKeyForAgent).not.toHaveBeenCalled();
   });
 
@@ -67,11 +73,11 @@ describe('POST /transcriptionAgent/:callId/session', () => {
     const res = await session({ publicKey: 'pk', dispatchId: 'd-1' });
     expect(credentialsForAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), undefined);
     expect(sealKeyForAgent).toHaveBeenCalledWith('room-1', 'derived', 'pk');
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sealedKey: { nonce: 'n', ciphertext: 'c' } } });
+    expect(res).toEqual({ status: 200, body: { success: true, sessionToken: expect.any(String), encrypted: true, sealedKey: { nonce: 'n', ciphertext: 'c' } } });
   });
 
   it('fetches no key for a dispatch the caller did not claim', async () => {
-    claimAgentDispatch.mockResolvedValue('claimed');
+    claimAgentDispatch.mockResolvedValue({ outcome: 'claimed' });
     const res = await session(body);
     expect(res.status).toBe(403);
     expect(credentialsForAgent).not.toHaveBeenCalled();
@@ -104,7 +110,7 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     });
     expect(res).toEqual({
       status: 200,
-      body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc', transcriptKey: relayed },
+      body: { success: true, sessionToken: expect.any(String), encrypted: true, encryptedKey: 'ENC:v1|tk-1|abc', transcriptKey: relayed },
     });
     // The typed answer step refuses storage (non-`tk-`) ciphertext to the agent, which names no
     // transit key (framework/answerEncryption.ts): the answer must hold none.
@@ -116,7 +122,7 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     credentialsForAgent.mockResolvedValue(undefined);
     sealCallStorageKey.mockResolvedValue(transcriptKey);
     const res = await session(body);
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: false, transcriptKey: relayed } });
+    expect(res).toEqual({ status: 200, body: { success: true, sessionToken: expect.any(String), encrypted: false, transcriptKey: relayed } });
   });
 
   it('refuses an agent without a pinned transit key (it could only store plaintext)', async () => {
@@ -134,27 +140,27 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
   });
 
   it("sends Xyne Colleague no transcript key: it stores none, and its own key could not open the grant", async () => {
-    agentDispatchRole.mockResolvedValue('voice-agent');
+    dispatchedAs('voice-agent');
     credentialsForVoiceAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-9|xyz' });
     const res = await session(body);
     expect(sealCallStorageKey).not.toHaveBeenCalled();
     expect(credentialsForAgent).not.toHaveBeenCalled();
     expect(credentialsForVoiceAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 2);
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-9|xyz' } });
+    expect(res).toEqual({ status: 200, body: { success: true, sessionToken: expect.any(String), encrypted: true, encryptedKey: 'ENC:v1|tk-9|xyz' } });
   });
 
   describe('for the call agent of the split pipeline (dispatch role media)', () => {
     const split = { mediaKey: 'ENC:v1|tk-4|m', sttTarget: 'ENC:v1|tk-4|s', grant: '4.g' };
     const ask = { publicKey: 'pk', dispatchId: 'd-1' };
     beforeEach(() => {
-      agentDispatchRole.mockResolvedValue('media');
+      dispatchedAs('media');
       isServiceKeyedForJoin.mockResolvedValue(true);
       openTranscriptionSession.mockResolvedValue(split);
     });
 
     it('relays what the other services open, and no key of the agent', async () => {
       const res = await session(ask);
-      expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, ...split } });
+      expect(res).toEqual({ status: 200, body: { success: true, sessionToken: expect.any(String), encrypted: true, ...split } });
       // The route sends what its contract lets through.
       expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
       expect(openTranscriptionSession).toHaveBeenCalledWith({ workspaceId: 'ws-1', callId: 'room-1', proxyClient: { role: 'egress', version: 3 } });
@@ -235,5 +241,27 @@ describe('POST /transcription-agent/:callId/transcript-ready', () => {
 
   it('refuses a notStored reason that is not a plain code', async () => {
     expect((await ready({ hasTranscript: false, notStored: { reason: 'x\nforged' } })).status).toBe(400);
+  });
+});
+
+describe('requests after /session', () => {
+  const request = { kind: 'searchUsers', callId: 'room-1', query: { q: 'a' } } as const;
+  const answer = jest.mocked(answerTranscriptionAgentInCallWorkspace);
+  const token = (callId: string, role: AgentDispatchRole) => signAgentSession({ callId, dispatchId: 'd-1', role });
+
+  beforeEach(() => {
+    answer.mockResolvedValue({ status: 200, body: { users: [] } });
+    jest.mocked(findCallInItsWorkspace).mockResolvedValue({ externalId: 'room-1' } as never);
+  });
+
+  it("answers the call's own agent", async () => {
+    expect((await transcriptionAgentController.inCallWorkspace('room-1', request, token('room-1', 'transcription'))).status).toBe(200);
+  });
+
+  it("refuses the shared key alone, another call's agent and another kind of agent", async () => {
+    for (const session of [undefined, token('room-2', 'transcription'), token('room-1', 'media')]) {
+      expect((await transcriptionAgentController.inCallWorkspace('room-1', request, session)).status).toBe(403);
+    }
+    expect(answer).not.toHaveBeenCalled();
   });
 });

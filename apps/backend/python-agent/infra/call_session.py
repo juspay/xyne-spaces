@@ -28,6 +28,8 @@ logger = get_logger(__name__)
 # Must match AGENT_SEAL_INFO in the backend's callEncryptionService.
 _SEAL_INFO = b"xyne-agent-call-key:v1"
 _MAX_ATTEMPTS = 4
+# Must match AGENT_SESSION_HEADER in the backend's scopedTokenService.
+AGENT_SESSION_HEADER = "x-agent-session"
 
 
 class CallSessionError(Exception):
@@ -41,6 +43,8 @@ class CallSession:
     # The call's transcript key (encryption service grant, relayed by the backend), or None when
     # the backend sent none: everything stored for the call is sealed with it (transcription.sealed).
     transcript_key: Optional[TranscriptKey] = None
+    # Sent with every later request to the backend about this call (AGENT_SESSION_HEADER).
+    session_token: str = ""
 
     def __repr__(self) -> str:  # keep the keys out of any accidental log line
         return f"CallSession(encrypted={self.call_key is not None}, sealed={self.transcript_key is not None})"
@@ -137,18 +141,21 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                     if response.status == 200:
                         data = await response.json()
                         transcript_key = _open_transcript_key(room_name, transit, data)
+                        token = data.get("sessionToken") or ""
                         if not data.get("encrypted"):
-                            return CallSession(call_key=None, transcript_key=transcript_key)
+                            return CallSession(call_key=None, transcript_key=transcript_key, session_token=token)
                         if data.get("encryptedKey"):
                             if transit is None:
                                 raise CallSessionError(transit_error)
                             return CallSession(
                                 call_key=transit.open_call_key(room_name, data["encryptedKey"]),
                                 transcript_key=transcript_key,
+                                session_token=token,
                             )
                         return CallSession(
                             call_key=_unseal(room_name, private_key, data["sealedKey"]),
                             transcript_key=transcript_key,
+                            session_token=token,
                         )
                     reason = ""
                     if response.status == 403:

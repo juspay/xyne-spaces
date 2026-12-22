@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 // ─── The transcription agent (/internal/transcription-agent): `x-api-key` login. ─────────────
 // The Python transcription agent's webhooks and tool calls, each for the call named in the URL.
+// Every route but `session` also needs the token `session` gave (`x-agent-session`), else 403.
 // The agent's key is shared across tenants, so every route first resolves the call (404
 // `{ success: false, error: 'Call not found' }`) and acts in its workspace. The request is
 // checked by the handlers themselves, after that lookup, so its parts are open here. Refusals
@@ -37,6 +38,8 @@ export const transcriptionAgent = route('/transcription-agent', {
     response: z.object({
       success: z.literal(true),
       encrypted: z.boolean(),
+      /** Sent back as `x-agent-session` with every later request for this call; without it they are 403. */
+      sessionToken: z.string(),
       encryptedKey: z.string().optional(),
       sealedKey: z.object({ ephemeralPublicKey: z.string(), nonce: z.string(), ciphertext: z.string() }).optional(),
       /** TRANSCRIPT_SEALING_ENABLED: the call's transcript key, a grant only the agent's pinned key opens. */

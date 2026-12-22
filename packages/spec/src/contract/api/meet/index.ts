@@ -18,6 +18,8 @@ export const meet = route('/meet', {
       /** External thread id, for reference. */
       threadId: z.string().optional(),
       meetCode: z.string().optional(),
+      /** The four above as we signed them for SAM; the only part acted on. 403 without a valid one. */
+      state: z.string().optional(),
     }),
     body: z.object({
       status: z.enum(['completed', 'failed', 'processing']),

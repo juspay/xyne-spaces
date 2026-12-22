@@ -30,6 +30,7 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
+import { assertInvitable } from '@/services/callInviteeService';
 import { config } from '@/config/env';
 import { callDocumentService } from '@/services/callDocumentService';
 import {
@@ -420,6 +421,7 @@ export class CallController {
       // If no channelId but invitedUserIds is provided, find or create channel
       if (!channelId && invitedUserIds && invitedUserIds.length > 0) {
         stage = 'dm_channel_resolution';
+        await assertInvitable(invitedUserIds, input.user!.workspaceId!);
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
           userId,
           invitedUserIds,

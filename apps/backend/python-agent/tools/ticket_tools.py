@@ -178,6 +178,7 @@ def create_get_my_tickets_tool(room_context: dict):
             url = f"{backend_url}/internal/transcription-agent/{call_id}/my-tickets"
             headers = {
                 "x-api-key": api_key,
+                "x-agent-session": room_context.get("session_token") or "",
                 "Content-Type": "application/json",
             }
             
@@ -295,6 +296,7 @@ def create_invite_user_tool(room_context: dict, event_emitter):
             url = f"{backend_url}/internal/transcription-agent/{call_id}/search-users"
             headers = {
                 "x-api-key": api_key,
+                "x-agent-session": room_context.get("session_token") or "",
                 "Content-Type": "application/json",
             }
             params = {"q": user_name, "limit": "5"}

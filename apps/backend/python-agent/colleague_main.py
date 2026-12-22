@@ -59,15 +59,13 @@ async def entrypoint(ctx: JobContext) -> None:
     call_id = ctx.room.name
     set_call_id(call_id)
     backend_url, api_key = os.getenv("BACKEND_URL", "http://localhost:3001"), os.getenv("TRANSCRIPTION_AGENT_API_KEY", "")
-    backend = Backend(backend_url, api_key, call_id)
-    loading = asyncio.create_task(prompts.load(backend.config))   # alongside the session and the join
     try:
         call = await fetch_call_session(backend_url, api_key, call_id, ctx.job.dispatch_id)
     except CallSessionError as e:
         logger.error(f"colleague_no_call_session | error={e}")  # never join without the backend's go-ahead
-        loading.cancel()
-        await backend.close()
         return
+    backend = Backend(backend_url, api_key, call_id, call.session_token)
+    loading = asyncio.create_task(prompts.load(backend.config))   # alongside the join
     try:
         await ctx.connect(encryption=call.encryption_options(), auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)
     except BaseException:

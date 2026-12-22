@@ -306,7 +306,7 @@ async function inRecordedCallWorkspace<T>(room: string, fn: () => Promise<T>): P
 }
 
 /** Relocated from controllers/recordingTemplateController.ts egressCallKeyAnswer. A recorder's call-key request, in the recorded call's workspace. */
-export function egressCallKeyInRecordedCallWorkspaceData(room: string, keyVersion: number): Promise<RecordingTemplateAnswerData> {
+export function egressCallKeyInRecordedCallWorkspaceData(room: string, egressId: string, keyVersion: number): Promise<RecordingTemplateAnswerData> {
   return inRecordedCallWorkspace(room, async () => {
     try {
       const call = await repositories.calls.findByExternalId(room);
@@ -314,7 +314,8 @@ export function egressCallKeyInRecordedCallWorkspaceData(room: string, keyVersio
         return { status: 200, body: { encrypted: false } };
       }
       const recording = await repositories.callRecordings.findActiveByCallId(call.id);
-      if (!recording) {
+      // Only to the recorder of the recording in progress. Its id is stored right after it starts; it retries until then.
+      if (!recording || recording.egressId !== egressId) {
         logger.warn(`[RecordingTemplate] egress_call_key_refused | room=${room}, reason=not_recording`);
         return { status: 404, body: { success: false, error: 'No encrypted recording in progress for this call' } };
       }

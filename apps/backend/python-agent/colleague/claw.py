@@ -99,11 +99,11 @@ class ClawError(Exception):
 
 
 class Backend:
-    """The backend's routes for the colleague, as this call's worker (TRANSCRIPTION_AGENT_API_KEY)."""
+    """The backend's routes for the colleague, as this call's worker (TRANSCRIPTION_AGENT_API_KEY and its /session token)."""
 
-    def __init__(self, url: str, api_key: str, call_id: str):
+    def __init__(self, url: str, api_key: str, call_id: str, session_token: str):
         self._base = f"{url.rstrip('/')}/internal/xyne-colleague/{call_id}"
-        self._http = aiohttp.ClientSession(headers={"x-api-key": api_key})
+        self._http = aiohttp.ClientSession(headers={"x-api-key": api_key, "x-agent-session": session_token})
 
     @staticmethod
     async def _answer(res: aiohttp.ClientResponse, path: str) -> dict:

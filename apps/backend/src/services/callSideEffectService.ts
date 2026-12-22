@@ -2,6 +2,7 @@ import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { notificationService } from '@/services/notificationService';
+import { isInvitable } from '@/services/callInviteeService';
 import { activityService } from '@/services/activity/activityService';
 import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
@@ -174,7 +175,7 @@ class CallSideEffectService {
 
             const call = await db.call.findUnique({
                 where: { id: callId },
-                select: { externalId: true, callType: true, roomLink: true, channelId: true, callOrigin: true }
+                select: { externalId: true, callType: true, roomLink: true, channelId: true, callOrigin: true, workspaceId: true }
             });
 
             if (!call) {
@@ -182,6 +183,12 @@ class CallSideEffectService {
                     participantId,
                     callId,
                 });
+                return;
+            }
+
+            // Whichever way the row was written, a call rings only people its workspace may invite.
+            if (!(await isInvitable(recipientId, call.workspaceId, call.channelId))) {
+                this.logger.warn('call_ring_refused_out_of_workspace', { participantId, callId });
                 return;
             }
 

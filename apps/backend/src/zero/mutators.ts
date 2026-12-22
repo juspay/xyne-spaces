@@ -1,5 +1,6 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
 import { canvasAuthService } from '@/services/canvasAuthService';
+import { assertLobbyDecision, assertNotRemovedByHost } from './callLobby';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
 import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
@@ -5002,6 +5003,7 @@ export function createMutators(
           if (call.status !== CallStatus.ACTIVE && call.status !== CallStatus.SCHEDULED) {
             throw new Error('Call is not active');
           }
+          assertNotRemovedByHost(await tx.run(zql.call_participants.where('callId', call.id).where('userId', authData.sub).one()));
 
           const now = timestamp;
 
@@ -5368,7 +5370,8 @@ export function createMutators(
       approveLobbyRequest: defineContractMutator('calls.approveLobbyRequest',
         async ({ tx, args: { callId, participantId } }) => {
           const call = await tx.run(zql.calls.where('id', callId).one());
-          if (!call) throw new Error('Call not found');
+          const participant = await tx.run(zql.call_participants.where('id', participantId).one());
+          assertLobbyDecision(call, participant, authData.sub);
           await tx.mutate.call_participants.update({
             id: participantId,
             response: InvitationResponse.ACCEPTED,
@@ -5379,7 +5382,8 @@ export function createMutators(
       rejectLobbyRequest: defineContractMutator('calls.rejectLobbyRequest',
         async ({ tx, args: { callId, participantId } }) => {
           const call = await tx.run(zql.calls.where('id', callId).one());
-          if (!call) throw new Error('Call not found');
+          const participant = await tx.run(zql.call_participants.where('id', participantId).one());
+          assertLobbyDecision(call, participant, authData.sub);
           await tx.mutate.call_participants.update({
             id: participantId,
             response: InvitationResponse.DECLINED,

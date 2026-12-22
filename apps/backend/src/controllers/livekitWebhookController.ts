@@ -63,8 +63,8 @@ export class LiveKitWebhookController {
     // Initialize webhook receiver with existing API credentials
     // LiveKit uses the same API secret for webhook signature verification
     this.receiver = new WebhookReceiver(
-      config.livekit.apiKey,
-      config.livekit.apiSecret
+      config.livekit.webhookKeyPair.apiKey,
+      config.livekit.webhookKeyPair.apiSecret
     );
     logger.info('[LiveKit Webhook] Controller initialized');
   }

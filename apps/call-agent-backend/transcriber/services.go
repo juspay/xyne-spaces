@@ -27,7 +27,7 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-type service struct{ url, header, secret string }
+type service struct{ url, header, secret, session string }
 
 func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -41,6 +41,8 @@ type session struct {
 	MediaKey  string `json:"mediaKey"`  // the call key, for the media service
 	STTTarget string `json:"sttTarget"` // where and how speech is transcribed, for the gateway
 	Grant     string `json:"grant"`     // the call's keys, for the encryption service
+	// Token is sent with every later request to the backend about this call.
+	Token string `json:"sessionToken"`
 }
 
 // frame is one RTP packet's payload, still encrypted with the call key.
@@ -103,8 +105,10 @@ func (s *services) session(ctx context.Context, callID, dispatchID string) (out 
 	return out, err
 }
 
-func (s *services) transcriptReady(ctx context.Context, callID string, report map[string]any) error {
-	return s.post(ctx, s.backend, "/"+url.PathEscape(callID)+"/transcript-ready", 15*time.Second, report, nil)
+func (s *services) transcriptReady(ctx context.Context, callID, token string, report map[string]any) error {
+	backend := s.backend
+	backend.session = token
+	return s.post(ctx, backend, "/"+url.PathEscape(callID)+"/transcript-ready", 15*time.Second, report, nil)
 }
 
 // stream is one participant's connection to the media service, which keeps what it has heard there.
@@ -233,6 +237,9 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	req.Header.Set("Content-Type", "application/json")
 	if to.header != "" {
 		req.Header.Set(to.header, to.secret)
+	}
+	if to.session != "" {
+		req.Header.Set("x-agent-session", to.session)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {

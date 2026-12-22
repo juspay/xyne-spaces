@@ -1,10 +1,12 @@
 import { randomUUID } from 'crypto';
+import type { IncomingHttpHeaders } from 'http';
 import type { Response } from 'express';
 import { CallStatus } from '@xyne/shared';
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller, stream } from '@/framework/api';
 import { findCallInItsWorkspace } from '@/bypassAcl/callServices';
 import { redisService } from '@/services/redisService';
+import { AGENT_SESSION_HEADER, isAgentSessionFor } from '@/services/scopedTokenService';
 import { clawClient } from '@/automations/services/claw-client';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -26,8 +28,15 @@ const conversation = (workspaceId: string, callId: string, gen: string) => ({
 });
 const unavailable = () => new ContractError(503, { success: false, error: 'Xyne Colleague is unavailable' });
 
-/** The call, 404 when there is none; 409 when it must be live and is not. */
-async function findCall(callId: string, live = true) {
+/**
+ * The call, for the colleague dispatched to it (403 for any other caller: a turn runs an agent in the
+ * call's workspace); 404 when there is none; 409 when it must be live and is not.
+ */
+async function findCall(callId: string, headers: Readonly<IncomingHttpHeaders>, live = true) {
+  if (!isAgentSessionFor(headers[AGENT_SESSION_HEADER], callId, ['voice-agent'])) {
+    logger.warn(`[xyneColleague] ${callId} refused: no session for this call`);
+    throw new ContractError(403, { success: false, error: "Not this call's agent" });
+  }
   const call = await findCallInItsWorkspace(callId, 'xyne-colleague', 'xyne colleague: read the call its URL names, in its workspace');
   if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
   if (live && !LIVE.has(call.status)) throw new ContractError(409, { success: false, error: 'The call is not live' });
@@ -80,8 +89,8 @@ async function pipeBody(body: ReadableStream<Uint8Array>, res: Response, signal:
 }
 
 /** GET /internal/xyne-colleague/:callId/config: claw-auth's prompts; any failure 503s, so the worker keeps its own. */
-export const colleagueConfig = controller(internalApi.xyneColleague.config, async ({ params }) => {
-  await findCall(params.callId, false);
+export const colleagueConfig = controller(internalApi.xyneColleague.config, async ({ params, headers }) => {
+  await findCall(params.callId, headers, false);
   try {
     return { success: true as const, config: await clawClient.getXyneColleagueConfig() };
   } catch (error) {
@@ -91,8 +100,8 @@ export const colleagueConfig = controller(internalApi.xyneColleague.config, asyn
 });
 
 /** POST /internal/xyne-colleague/:callId/turn: claw-auth's SSE (frames and pings), passed through. */
-export const colleagueTurn = controller(internalApi.xyneColleague.turn, async ({ params, body }) => {
-  const call = await findCall(params.callId);
+export const colleagueTurn = controller(internalApi.xyneColleague.turn, async ({ params, body, headers }) => {
+  const call = await findCall(params.callId, headers);
   const gen = await currentGeneration(params.callId);
   const turn = { ...conversation(call.workspaceId, params.callId, gen), message: body.text, ...(body.context ? { context: body.context } : {}) };
 
@@ -125,8 +134,8 @@ export const colleagueTurn = controller(internalApi.xyneColleague.turn, async ({
 });
 
 /** POST /internal/xyne-colleague/:callId/stop */
-export const colleagueStop = controller(internalApi.xyneColleague.stop, async ({ params }) => {
-  const call = await findCall(params.callId, false);
+export const colleagueStop = controller(internalApi.xyneColleague.stop, async ({ params, headers }) => {
+  const call = await findCall(params.callId, headers, false);
   const gen = await redisService.get(genKey(params.callId));
   if (!gen) return { success: true as const, cancelled: 0 };
   try {
@@ -138,8 +147,8 @@ export const colleagueStop = controller(internalApi.xyneColleague.stop, async ({
 });
 
 /** POST /internal/xyne-colleague/:callId/reset: a new generation first, then the old one's run is cancelled. */
-export const colleagueReset = controller(internalApi.xyneColleague.reset, async ({ params }) => {
-  const call = await findCall(params.callId);
+export const colleagueReset = controller(internalApi.xyneColleague.reset, async ({ params, headers }) => {
+  const call = await findCall(params.callId, headers);
   const old = await redisService.get(genKey(params.callId));
   const generation = randomUUID();
   await redisService.set(genKey(params.callId), generation, TTL_SECONDS);

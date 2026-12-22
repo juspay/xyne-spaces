@@ -32,6 +32,7 @@ import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
 import { ContractError } from '@/framework/api';
+import { assertInvitable } from '@/services/callInviteeService';
 import type { AuthenticatedUser } from '@/types/express';
 
 // Number of milliseconds to buffer recurring call instances ahead of time (60 days)
@@ -321,7 +322,9 @@ export class ScheduleCallController {
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
       if (channelId) {
         await this.assertInCallChannel(channelId, userId);
-      } else {
+      }
+      await assertInvitable(targetUserIds, user.workspaceId!, channelId);
+      if (!channelId) {
         // No channel supplied → direct group call, create a GROUP_DM for the participants
         // (the organizer's self-DM for a guest-only series).
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
@@ -452,7 +455,9 @@ export class ScheduleCallController {
 
       if (channelId) {
         await this.assertInCallChannel(channelId, userId);
-      } else {
+      }
+      await assertInvitable(targetUserIds, user.workspaceId!, channelId);
+      if (!channelId) {
         if (conversationId && !targetUserIds?.length) {
           throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
@@ -650,6 +655,7 @@ export class ScheduleCallController {
       if (call.status !== CallStatus.SCHEDULED) {
         throw new ContractError(400, { success: false, error: 'Only SCHEDULED calls can be edited' });
       }
+      await assertInvitable(targetUserIds, call.workspaceId, reqChannelId ?? call.channelId);
 
       if (
         summaryTemplateId &&
@@ -981,6 +987,7 @@ export class ScheduleCallController {
       if (series.status === 'CANCELLED') {
         throw new ContractError(400, { success: false, error: 'Cannot edit a cancelled series' });
       }
+      await assertInvitable(targetUserIds, series.workspaceId, reqChannelId ?? series.channelId);
 
       if (
         summaryTemplateId &&

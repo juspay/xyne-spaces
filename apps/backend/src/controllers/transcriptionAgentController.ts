@@ -7,6 +7,8 @@ import { repositories } from '@/database/repositories';
 import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
+import { claimAgentDispatch } from '@/bypassAcl/agentDispatchServices';
+import { isAgentSessionFor, signAgentSession, type AgentDispatchRole } from '@/services/scopedTokenService';
 import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUserRegistryQueue';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
@@ -30,9 +32,6 @@ const SESSION_CALL_STATUSES = new Set<CallStatus>([
   CallStatus.IN_PROGRESS,
 ]);
 
-/** How long a dispatch stays bound to the agent key that claimed it. */
-const AGENT_DISPATCH_CLAIM_TTL_SECONDS = 60 * 60;
-
 /** Raw 32-byte X25519 public key, base64. */
 const callSessionBodySchema = z.object({
   publicKey: z.string().refine((value) => callEncryptionService.isUsableAgentPublicKey(value), 'publicKey must be a 32-byte X25519 key'),
@@ -41,6 +40,13 @@ const callSessionBodySchema = z.object({
   /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
   transitKeyVersion: z.number().int().min(1).optional(),
 });
+
+/** The agents each request after /session is for. */
+const ROLES_FOR: Record<Exclude<TranscriptionAgentRequest['kind'], 'session'>, readonly AgentDispatchRole[]> = {
+  transcriptReady: ['transcription', 'media'],
+  myTickets: ['transcription'],
+  searchUsers: ['transcription'],
+};
 
 /**
  * A route's answer: the status and the JSON body (200 is the success). The typed controllers
@@ -66,9 +72,14 @@ class TranscriptionAgentController {
 
   /**
    * The agent's key is shared across tenants, so answer `request` in the workspace of the call
-   * named in the URL.
+   * named in the URL. All but `session` need the token it gave (`agentSession`), which shows the
+   * caller was dispatched to this very call.
    */
-  inCallWorkspace = async (callId: string, request: TranscriptionAgentRequest): Promise<AgentAnswer> => {
+  inCallWorkspace = async (callId: string, request: TranscriptionAgentRequest, agentSession?: unknown): Promise<AgentAnswer> => {
+    if (request.kind !== 'session' && !isAgentSessionFor(agentSession, callId, ROLES_FOR[request.kind])) {
+      logger.warn(`[${callId}] agent_request_refused | reason=no_session_for_call, request=${request.kind}`);
+      return { status: 403, body: { success: false, error: 'Not this call\'s agent' } };
+    }
     try {
       const call = await findCallInItsWorkspace(callId, 'transcription-agent', 'transcription agent: read the call its URL names, in its workspace');
       if (!call) {
@@ -158,10 +169,11 @@ class TranscriptionAgentController {
    * joins an encrypted call only with the key from here, never anything LiveKit carried.
    * A service-issued key comes back encrypted by the encryption service to the agent's pinned
    * key (`encryptedKey`); a derived one is sealed to the job's one-time X25519 key (`sealedKey`).
-   * Only a dispatch this backend created (recorded in Redis at dispatch time) gets a
+   * Only a dispatch this backend created (recorded in the database at dispatch time) gets a
    * session, bound to the first public key that claims it: a stolen agent API key can't
    * fetch keys on its own, and LiveKit can't invent a dispatch. Retries with the same key
    * get the same answer, which is useless to anyone without the job's private key.
+   * `sessionToken` is what the agent's later requests for this call must carry.
    * The caller sends every answer with `Cache-Control: no-store`.
    */
   callSessionAnswer = async (callId: string, body: unknown): Promise<AgentAnswer> => {
@@ -181,20 +193,21 @@ class TranscriptionAgentController {
       }
 
       const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
-      const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
-      if (claim !== 'claimed_by_caller') {
+      const claim = await claimAgentDispatch(call, dispatchId, publicKey);
+      if (claim.outcome !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
         // so the agent retries it briefly; `claimed` by another key is final.
-        logger.warn(`[${callId}] agent_call_session_refused | reason=dispatch_${claim}, dispatch_id=${dispatchId}`);
-        return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
+        logger.warn(`[${callId}] agent_call_session_refused | reason=dispatch_${claim.outcome}, dispatch_id=${dispatchId}`);
+        return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim.outcome}` } };
       }
 
       // The role this backend recorded at dispatch decides, never the caller. xyne-transcriber's
       // (media) get no key of their own, whatever the call; Xyne Colleague's (voice-agent) get the
       // call key on its own pinned key.
-      const role = await redisService.agentDispatchRole(dispatchId);
+      const { role } = claim;
+      const sessionToken = signAgentSession({ callId, dispatchId, role });
       if (role === 'media') {
-        return await this.mediaSessionAnswer(call, dispatchId);
+        return await this.mediaSessionAnswer(call, dispatchId, sessionToken);
       }
       const isVoiceAgent = role === 'voice-agent';
 
@@ -244,16 +257,16 @@ class TranscriptionAgentController {
         : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: false, ...sealing } };
+        return { status: 200, body: { success: true, encrypted: false, sessionToken, ...sealing } };
       }
 
       if (encryption.encryptedKey) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing } };
+        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, sessionToken, ...sealing } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
       logger.info(`[${callId}] agent_call_session_issued | encrypted=true, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing } };
+      return { status: 200, body: { success: true, encrypted: true, sealedKey, sessionToken, ...sealing } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };
@@ -261,7 +274,7 @@ class TranscriptionAgentController {
   };
 
   /** The session of a call the split pipeline transcribes: relayed, and opened by neither side of it. */
-  private async mediaSessionAnswer(call: DbCall, dispatchId: string): Promise<AgentAnswer> {
+  private async mediaSessionAnswer(call: DbCall, dispatchId: string, sessionToken: string): Promise<AgentAnswer> {
     const callId = call.externalId;
     const supported = config.internal.transcriptSealingEnabled && (await callEncryptionService.isServiceKeyedForJoin(call, pinCallEncryptionKeyVersion));
     if (!supported) {
@@ -275,7 +288,7 @@ class TranscriptionAgentController {
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       });
       logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, ...session } };
+      return { status: 200, body: { success: true, encrypted: true, sessionToken, ...session } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };

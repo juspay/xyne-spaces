@@ -3,7 +3,10 @@ import { insertMeetCallbackSummaryMessage } from '@/bypassAcl/callServices';
 import { meetCallbackController } from '@/controllers/meetCallbackController';
 import { ContractError, controller } from '@/framework/api';
 import { meetLinkService } from '@/services/meetLinkService';
+import { redisService } from '@/services/redisService';
+import { MEET_CALLBACK_TTL_SECONDS, verifyMeetCallback } from '@/services/scopedTokenService';
 import { logger } from '@/utils/logger';
+import { createHash } from 'crypto';
 import { findMeetCallbackBotUser, findMeetCallbackChatConversation, findMeetCallbackTicket } from '@/bypassAcl/apiRouteServices';
 
 
@@ -19,11 +22,19 @@ const invalidPayload = (issues: { message: string; path: PropertyKey[] }[]) => {
 
 /**
  * POST /meet/callback: SAM finished processing a Google Meet. Posts its result, as Markdown, in
- * the thread of the ticket (`xyneTicketId`) or chat conversation, as the Xyne Automatic bot.
+ * the thread of the ticket (`xyneTicketId`) or chat conversation, as the Xyne Automatic bot. Where is
+ * read only from the signed `state` we gave SAM with the Meet, never from what the caller names; each
+ * state posts each status once.
  */
 export const meetCallback = controller(api.meet.callback, { invalidRequest: invalidPayload }, async ({ query, body: payload }) => {
+  let postedKey: string | null = null;
   try {
-    const { xyneTicketId, workspaceId, threadId, meetCode } = query;
+    const state = verifyMeetCallback(query.state);
+    if (!state) {
+      logger.warn('[MeetCallbackController] Refused: no valid state');
+      throw new ContractError(403, { error: 'Invalid or expired callback state' });
+    }
+    const { xyneTicketId, workspaceId, threadId, meetCode } = state;
 
     logger.info('[MeetCallbackController] Received callback from SAM', {
       xyneTicketId,
@@ -32,10 +43,6 @@ export const meetCallback = controller(api.meet.callback, { invalidRequest: inva
       meetCode,
       status: payload.status,
     });
-
-    if (!xyneTicketId) throw new ContractError(400, { error: 'Missing required parameter: xyneTicketId' });
-    if (!workspaceId) throw new ContractError(400, { error: 'Missing required parameter: workspaceId' });
-    if (!meetCode) throw new ContractError(400, { error: 'Missing required parameter: meetCode' });
 
     let targetConversationId: string | null = null;
     let targetWorkspaceId = workspaceId;
@@ -78,6 +85,12 @@ export const meetCallback = controller(api.meet.callback, { invalidRequest: inva
       throw new ContractError(500, { error: 'Bot user not found', message: 'Xyne Automatic bot is not registered' });
     }
 
+    const once = `meet-callback:${createHash('sha256').update(query.state!).digest('hex')}:${payload.status}`;
+    if (!(await redisService.set(once, '1', MEET_CALLBACK_TTL_SECONDS, true))) {
+      throw new ContractError(409, { error: 'This result was already posted' });
+    }
+    postedKey = once;
+
     // SAM webhook → no HTTP tenant context. Open one from the resolved workspace so the system
     // message insert gets workspaceId stamped instead of leaking NULL.
     const message = await insertMeetCallbackSummaryMessage({
@@ -101,6 +114,8 @@ export const meetCallback = controller(api.meet.callback, { invalidRequest: inva
       conversationId: targetConversationId,
     };
   } catch (error) {
+    // Not posted after all: SAM may send it again.
+    if (postedKey) await redisService.del(postedKey).catch(() => undefined);
     if (error instanceof ContractError) throw error;
     logger.error('[MeetCallbackController] Error processing callback:', error);
     throw new ContractError(500, { error: 'Internal server error', message: 'Failed to process callback' });

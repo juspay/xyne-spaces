@@ -20,6 +20,7 @@ class CallContext:
     project_id: Optional[str] = None
     backend_url: Optional[str] = None
     api_key: Optional[str] = None
+    session_token: Optional[str] = None
     participant_map: Dict[str, str] = field(default_factory=dict)
     
     def to_room_context(self) -> dict:
@@ -36,6 +37,7 @@ class CallContext:
             "project_id": self.project_id,
             "backend_url": self.backend_url,
             "api_key": self.api_key,
+            "session_token": self.session_token,
             "participant_map": self.participant_map,
         }
     

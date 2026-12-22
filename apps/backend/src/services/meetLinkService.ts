@@ -6,6 +6,7 @@
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import axios from 'axios';
+import { signMeetCallback } from './scopedTokenService';
 
 const CHAT_CONVERSATION_PREFIX = 'conversation_';
 
@@ -77,7 +78,8 @@ export function extractMeetLinks(body: string): { meetCode: string; meetUrl: str
 
 /**
  * Generate the notification URL for SAM service callback
- * Format: ${BACKEND_URL}/api/meet/callback?xyneTicketId=...&workspaceId=...&threadId=...&meetCode=...
+ * Format: ${BACKEND_URL}/api/meet/callback?xyneTicketId=...&workspaceId=...&threadId=...&meetCode=...&state=...
+ * `state` is those four, signed: the callback goes where it says, and the rest are for SAM's logs. Never log it.
  */
 export function generateNotificationUrl(
   xyneTicketId: string,
@@ -95,6 +97,7 @@ export function generateNotificationUrl(
     workspaceId,
     threadId,
     meetCode,
+    state: signMeetCallback({ xyneTicketId, workspaceId, threadId, meetCode }),
   });
   return `${backendUrl}/api/meet/callback?${params.toString()}`;
 }
@@ -176,12 +179,6 @@ export async function sendMeetMetadataToSam(metadata: MeetLinkMetadata): Promise
       workspaceId: metadata.workspaceId,
       threadId: metadata.threadId,
       zohoTicketId: metadata.zohoTicketId,
-      notificationUrl,
-    });
-
-    logger.info('[MeetLinkService] SAM request payload', {
-      meetCode: metadata.meetCode,
-      payload,
     });
 
     const response = await withRetry(

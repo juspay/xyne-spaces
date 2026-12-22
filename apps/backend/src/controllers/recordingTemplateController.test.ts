@@ -11,7 +11,7 @@ const callRecording = { segmentEncryption: true };
 
 jest.mock('livekit-server-sdk', () => ({ TokenVerifier: jest.fn(() => ({ verify })) }));
 jest.mock('@/config/env', () => ({
-  config: { livekit: { apiKey: 'key', apiSecret: 'secret' }, callRecording },
+  config: { livekit: { recorderKeyPair: { apiKey: 'key', apiSecret: 'secret' } }, callRecording },
 }));
 jest.mock('@/database/repositories', () => ({
   repositories: {
@@ -60,7 +60,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   verify.mockResolvedValue({ video: { room: 'room-1', recorder: true, roomJoin: true } });
   findByExternalId.mockResolvedValue(call);
-  findActiveByCallId.mockResolvedValue({ id: 'rec-1' });
+  findActiveByCallId.mockResolvedValue({ id: 'rec-1', egressId: 'EG_1' });
 });
 
 describe('egress call key (Xyne egress fork, calls keyed by the encryption service)', () => {
@@ -95,6 +95,12 @@ describe('egress call key (Xyne egress fork, calls keyed by the encryption servi
     findActiveByCallId.mockResolvedValueOnce(null);
     expect((await egressCallKey()).status).toBe(404);
     expect((await egressCallKey({ keyVersion: undefined })).status).toBe(400);
+    expect(recordingClientCallKey).not.toHaveBeenCalled();
+  });
+
+  it("refuses a recorder of the room that is not the recording's own", async () => {
+    verify.mockResolvedValueOnce({ sub: 'EG_2', video: { room: 'room-1', recorder: true } });
+    expect((await egressCallKey()).status).toBe(404);
     expect(recordingClientCallKey).not.toHaveBeenCalled();
   });
 
