@@ -32,7 +32,6 @@ export type ThreadCardData =
   | {
       status: 'ready';
       channelId: string;
-      conversationId: string;
       /** "mobile", the DM's person, or the group DM's names. */
       place: string;
       placeKind: ThreadPlaceKind;
@@ -121,7 +120,6 @@ export function useThreadCard(row: ConversationParticipantRow, selfId: string): 
     return {
       status: 'ready',
       channelId,
-      conversationId: row.conversationId,
       place,
       placeKind,
       people: peopleLabel(firstNames, includesYou),
@@ -134,7 +132,6 @@ export function useThreadCard(row: ConversationParticipantRow, selfId: string): 
     channelId,
     conversation,
     place,
-    row.conversationId,
     row.joinedAt,
     row.lastReadAt,
     selfId,
