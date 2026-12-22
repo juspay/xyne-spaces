@@ -74,11 +74,13 @@ export class UserAssignmentStateService {
 
       // Switching between Break and Offline pauses an already paused user, whose groups are all
       // inactive now. Keep the backup taken at the first pause so resuming restores the real state.
+      // A Break whose end time passed still counts until the restore runs (it clears the column),
+      // or picking Offline in that gap would overwrite the backup with every group switched off.
       const [existingBackup, pausedUser] = await Promise.all([
         redisService.getAssignmentStateBackup(userId),
         this.prisma.user.findUnique({ where: { id: userId }, select: { assignmentUnavailableUntil: true } }),
       ]);
-      const alreadyPaused = (pausedUser?.assignmentUnavailableUntil?.getTime() ?? 0) > Date.now();
+      const alreadyPaused = pausedUser?.assignmentUnavailableUntil != null;
       if (!(alreadyPaused && existingBackup)) {
         // Store backup in Redis (even if empty - we'll check on restore)
         await redisService.storeAssignmentStateBackup(userId, stateBackup);

@@ -61,6 +61,7 @@ import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { GlassIconButton } from '@/src/ui/glass-button';
 import { GlassHeader, useGlassHeaderHeight, useGlassHeaderReveal } from '@/src/ui/glass-header';
 
+import { isAssignmentOfflineUntil } from '@xyne/shared';
 import { formatDateTime, resolveAssignmentUnavailableUntil } from './utils';
 
 export default function AccountSettingsScreen(): ReactElement {
@@ -102,9 +103,11 @@ export default function AccountSettingsScreen(): ReactElement {
     userWithPresence?.assignmentUnavailableUntil,
     userWithPresence?.presenceStatus?.assignmentUnavailableUntil,
   );
-  const assignmentAvailabilityLabel = assignmentUnavailableUntil
-    ? `Paused until ${formatDateTime(assignmentUnavailableUntil)}`
-    : 'Available for ticket assignment';
+  const assignmentAvailabilityLabel = isAssignmentOfflineUntil(assignmentUnavailableUntil)
+    ? 'Offline for ticket assignment'
+    : assignmentUnavailableUntil
+      ? `Paused until ${formatDateTime(assignmentUnavailableUntil)}`
+      : 'Available for ticket assignment';
 
   const clearStatus = (): void => {
     clearOwnStatus();
