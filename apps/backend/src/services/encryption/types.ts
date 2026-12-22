@@ -590,8 +590,13 @@ export type ComposeItem = {
   current?: string | null;
   /** The built value sealed into this call's transcript object (sealedTranscriptDocument only). */
   container?: { kind: 'transcript'; callId: string };
-  /** Set for a value built to leave the system: DLP tokens in `inputs` are rewritten before the template runs. */
-  dlp?: { workspaceId: string; mode: 'placeholder' | 'restore'; conversationId?: string; piiTypes?: string[] };
+  /**
+   * Set for a value built to leave the system: DLP tokens in `inputs` are rewritten before the template runs.
+   * `purpose: 'index'` (mode `restore`, no conversation): the value is built for the search index with the real
+   * values in place of the tokens. The encryption service accepts it only with `proxyClient` vespa-gateway on the
+   * request, for an indexing template, and answers that item sealed to the gateway (never under the workspace key).
+   */
+  dlp?: { workspaceId: string; mode: 'placeholder' | 'restore'; conversationId?: string; piiTypes?: string[]; purpose?: 'index' };
 };
 
 /** A call's sealed transcript object as compose built it: the object (base64), its wrapped key, its counts. */
@@ -625,12 +630,17 @@ export type ComposeInput = {
   /** Owner of the value: every encrypted input must be under its key, and the result is encrypted under it. */
   entityId: string;
   entityType: string;
+  /**
+   * Only with items that ask `dlp.purpose: 'index'`: the Vespa gateway's pinned key (VESPA_GATEWAY_TRANSIT_KEY_VERSION).
+   * Those items come back sealed to it.
+   */
+  proxyClient?: { role: 'vespa-gateway'; version: number };
 };
 
 /** Per item: the built value encrypted under the entity's key, or `unchanged` when it equals `current`. */
 export type ComposeItemResult = (
   | { unchanged: true }
-  | { unchanged: false; value: string }
+  | { unchanged: false; value: string; /** Set on a `dlp.purpose: 'index'` item: `value` is transit ciphertext for the Vespa gateway, not workspace ciphertext. */ sealedFor?: 'vespa-gateway' }
   | { unchanged: false; container: ComposedTranscriptContainer }
 ) & {
   /** For an item sent with `dlp`: what happened to the DLP tokens in its inputs. */

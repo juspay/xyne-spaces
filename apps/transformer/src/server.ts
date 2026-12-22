@@ -48,21 +48,48 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   return { port, s2sKey, dlp: { url: dlpUrl, s2sKey: dlpKey } };
 }
 
-type DlpEgress = { workspaceId: string; mode: DlpEgressMode; conversationId?: string; piiTypes?: string[] };
+/**
+ * The templates that build a search document's text. Only these may be built with real values
+ * for the index (`dlp.purpose: "index"`), whoever calls: the encryption service checks the same
+ * list, and this is a second check in the service that fetches the values.
+ */
+const INDEX_TEMPLATES: ReadonlySet<string> = new Set([
+  'vespaMessageText',
+  'vespaMessageLinks',
+  'vespaMessageHasLinks',
+  'vespaPlainText',
+  'vespaTextChunks',
+  'vespaTicketDescriptionClean',
+  'vespaLabeledText',
+]);
 
-/** `{ workspaceId, mode, conversationId?, piiTypes? }` of a request or a compose item, or the 400's message. */
-function parseDlpEgress(raw: unknown): DlpEgress | string {
+type DlpEgress = { workspaceId: string; mode: DlpEgressMode; purpose?: 'index'; conversationId?: string; piiTypes?: string[] };
+
+/**
+ * `{ workspaceId, mode, conversationId?, piiTypes?, purpose? }` of a request or a compose item,
+ * or the 400's message. `purpose: "index"` (a compose item only, `allowIndex`): the value is
+ * built for the search index, which must see the real words of a stored row, so a restore needs
+ * no conversation. The encryption service decides who may ask for it and seals the result to the
+ * search gateway; this service only builds it.
+ */
+function parseDlpEgress(raw: unknown, allowIndex = false): DlpEgress | string {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'dlp must be an object';
-  const { workspaceId, mode, conversationId, piiTypes } = raw as Record<string, unknown>;
+  const { workspaceId, mode, conversationId, piiTypes, purpose } = raw as Record<string, unknown>;
   if (typeof workspaceId !== 'string') return 'workspaceId must be a string';
   if (mode !== 'placeholder' && mode !== 'restore') return 'mode must be "placeholder" or "restore"';
+  if (purpose !== undefined && purpose !== 'reply' && purpose !== 'index') return 'purpose must be "reply" or "index"';
+  const forIndex = purpose === 'index';
+  if (forIndex && !allowIndex) return 'purpose "index" is accepted only on a compose item';
+  if (forIndex && mode !== 'restore') return 'purpose "index" needs mode "restore"';
   // Placeholders need no workspace (a request with no sealed value may not name one); a restore does.
-  if (mode === 'restore' && (!workspaceId || typeof conversationId !== 'string' || !conversationId)) return 'restore mode needs workspaceId and conversationId';
+  if (mode === 'restore' && !workspaceId) return 'restore mode needs workspaceId';
+  if (mode === 'restore' && !forIndex && (typeof conversationId !== 'string' || !conversationId)) return 'restore mode needs workspaceId and conversationId';
   if (piiTypes !== undefined && (!Array.isArray(piiTypes) || piiTypes.some((type) => typeof type !== 'string'))) return 'piiTypes must be a list of strings';
   return {
     workspaceId,
     mode,
-    ...(typeof conversationId === 'string' && conversationId ? { conversationId } : {}),
+    ...(forIndex ? { purpose: 'index' as const } : {}),
+    ...(!forIndex && typeof conversationId === 'string' && conversationId ? { conversationId } : {}),
     ...(Array.isArray(piiTypes) ? { piiTypes: piiTypes as string[] } : {}),
   };
 }
@@ -79,7 +106,12 @@ function detokenizer(config: TransformerConfig, dlp: DlpEgress): DlpDetokenize |
     const res = await fetch(`${config.dlp.url}/v1/detokenize`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-s2s-key': config.dlp.s2sKey },
-      body: JSON.stringify({ workspaceId: dlp.workspaceId, tokens, conversationId: dlp.conversationId, ...(dlp.piiTypes && { piiTypes: dlp.piiTypes }) }),
+      body: JSON.stringify({
+        workspaceId: dlp.workspaceId,
+        tokens,
+        ...(dlp.purpose === 'index' ? { purpose: 'index' } : { conversationId: dlp.conversationId }),
+        ...(dlp.piiTypes && { piiTypes: dlp.piiTypes }),
+      }),
       signal: AbortSignal.timeout(DLP_DETOKENIZE_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`detokenize ${res.status}`);
@@ -250,9 +282,13 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
         if (dlp === undefined || dlp === null) {
           dlpCounts.push(null);
         } else {
-          const egress = parseDlpEgress(dlp);
+          const egress = parseDlpEgress(dlp, true);
           if (typeof egress === 'string') {
             sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: ${egress}`, index });
+            return;
+          }
+          if (egress.purpose === 'index' && !INDEX_TEMPLATES.has(template)) {
+            sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: purpose "index" is accepted only for an indexing template`, index });
             return;
           }
           const rewritten = await rewriteDlpInValue(inputs, egress.mode, detokenizer(config, egress));
