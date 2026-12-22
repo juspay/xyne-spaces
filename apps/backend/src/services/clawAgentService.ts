@@ -17,8 +17,6 @@ import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
 import { decrypt } from '@/services/encryptionService';
-import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
@@ -1243,11 +1241,10 @@ export async function listAccessibleClawAgents(req: {
  *    off that key's own /v1/models. Picks from this list pin provider
  *    "litellm" (they ride the agent credential). The key is never exposed.
  * 2. When the agent has no such credential (the normal production case — Ask
- *    AI runs on the keyless platform "spaces" provider), fall back to the
- *    workspace's allowed model list: the `models` table rows synced daily from
- *    LiteLLM (modelSyncService), with the org LLM credential's defaultModel as
- *    the "Recommended" label. Picks from this list pin provider "spaces",
- *    which claw-auth applies through the agent's modelSettings.model.
+ *    AI runs on the keyless platform "spaces" provider), claw-auth's own
+ *    platform list serves, and its picks pin provider "spaces", which
+ *    claw-auth applies through the agent's modelSettings.model. There is no
+ *    Spaces-side fallback list any more (nothing reads the `models` table).
  *
  * `pinProvider` tells the composer which providerOverride.provider a pick must
  * be sent with — a "litellm" pin silently no-ops for agents without the
@@ -1274,8 +1271,7 @@ export async function warmClawAgent(
 
 export async function listClawAgentModels(
   req: { headers?: { cookie?: string }; userId: string },
-  agentSlug?: string,
-  workspaceId?: string
+  agentSlug?: string
 ): Promise<{
   success: boolean;
   data: ClawAgentModel[];
@@ -1320,8 +1316,8 @@ export async function listClawAgentModels(
       }
       if (result.success) {
         // Deliberate empty answer (no credential AND no platform list on the
-        // claw side) — the workspace's synced allowed list may still serve.
-        return listWorkspaceAllowedModels(workspaceId);
+        // claw side): nothing to offer, so the picker hides.
+        return { success: true, data: [], defaultModel: null, pinProvider: 'spaces' };
       }
     } else {
       const errorText = await response.text();
@@ -1334,48 +1330,6 @@ export async function listClawAgentModels(
   // LiteLLM credential, so offering the platform list here would let a pick
   // bypass that key ("spaces" pins outrank it). Hide the picker instead.
   return { success: true, data: [], defaultModel: null, pinProvider: 'litellm' };
-}
-
-/**
- * Platform fallback for the model picker: the workspace's allowed LiteLLM
- * models from the `models` table (synced daily by modelSyncService) plus the
- * org LLM credential's defaultModel. Fail-soft — a missing sync or credential
- * yields an empty list / null default, and the picker simply hides.
- */
-async function listWorkspaceAllowedModels(workspaceId?: string): Promise<{
-  success: boolean;
-  data: ClawAgentModel[];
-  defaultModel: string | null;
-  pinProvider: 'spaces';
-}> {
-  let data: ClawAgentModel[] = [];
-  let defaultModel: string | null = null;
-  const effectiveWorkspaceId = workspaceId ?? config.defaultWorkspaceId;
-  try {
-    const rows = await db.model.findMany({
-      // The models table is workspace-scoped; without the filter this would
-      // leak another workspace's allowed list.
-      where: { provider: 'litellm-api', workspaceId: effectiveWorkspaceId },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    });
-    data = rows.map((r) => ({ id: r.name, name: r.name }));
-  } catch (err) {
-    logger.error('[ClawAgentService] listWorkspaceAllowedModels db error:', err);
-  }
-  try {
-    const credential = await orgLLMCredentialService.getCredentialByWorkspaceId(
-      effectiveWorkspaceId,
-      OrgLLMServiceAccountPurpose.DEFAULT,
-    );
-    // The sync strips claude/gemini from the table; a default naming a model
-    // that is not in the menu could never be re-selected once un-picked.
-    const candidate = credential?.defaultModel ?? null;
-    defaultModel = candidate && data.some((m) => m.id === candidate) ? candidate : null;
-  } catch (err) {
-    logger.error('[ClawAgentService] listWorkspaceAllowedModels credential error:', err);
-  }
-  return { success: true, data, defaultModel, pinProvider: 'spaces' };
 }
 
 export interface ClawConversationListQuery {
