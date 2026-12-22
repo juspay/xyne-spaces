@@ -32,6 +32,13 @@ describe("a sealed chat turn", () => {
     expect(sealedTaskFromBody({ sealedTask: box, message: "hi" }, "hi", "message")).toEqual({ ok: false, error: "send message or sealedTask, not both" });
   });
 
+  it("carries one known command in the open", () => {
+    expect(sealedTaskFromBody({ sealedTask: box, command: "/design" }, undefined, "task")).toEqual({ ok: true, sealedTask: box, command: "/design" });
+    for (const command of ["/goal fix the report", "/unknown", "design", "", 1]) {
+      expect(sealedTaskFromBody({ sealedTask: box, command }, undefined, "task").ok).toBe(false);
+    }
+  });
+
   it("takes three non-empty strings and nothing else", () => {
     for (const sealedTask of [{ ...box, keyId: "" }, { keyId: "k", epk: "e" }, { ...box, extra: 1 }, { ...box, sealed: "x".repeat(262145) }, "box"]) {
       expect(sealedTaskFromBody({ sealedTask }, undefined, "task").ok).toBe(false);

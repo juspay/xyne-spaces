@@ -1256,19 +1256,21 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
 
     // The turn's text: `message` as typed, or `sealedTask`, the box the browser sealed it in
-    // (lib/transit.ts). A sealed turn has no text here and no command: every read of the text
-    // below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
+    // (lib/transit.ts). A sealed turn has no text here, only its `command`, sent in the open:
+    // every read of the text below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
     const turn = sealedTaskFromBody(req.body as Record<string, unknown>, plainMessage, "message");
     if (!turn.ok) {
       res.status(400).json({ success: false, error: turn.error });
       return;
     }
-    const { sealedTask } = turn;
+    const { sealedTask, command } = turn;
     if (!sealedTask && (!plainMessage || typeof plainMessage !== "string" || !plainMessage.trim())) {
       res.status(400).json({ success: false, error: "message is required" });
       return;
     }
     const message = sealedTask ? "" : (plainMessage ?? "");
+    // What a command is read from.
+    const commandText = sealedTask ? (command ?? "") : message;
     if (!userId) {
       res.status(400).json({ success: false, error: "x-user-id header required" });
       return;
@@ -1372,7 +1374,6 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     if (!sealedTask && (await textShouldBeSealed({
       text: message,
       signed: Boolean(browserRunFromRequest(req).deviceSignature),
-      studio: studioMode === "design",
       userId, orgId: agent.orgId, agentSlug: slug, agentConfig: agent.config, conversationId, localProvider: pinnedHarnessProvider, attachedContext,
     }))) {
       res.status(409).json({ success: false, error: REFRESH_REQUIRED });
@@ -1731,7 +1732,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       }, 30 * 60 * 1000); // 30 minutes
     });
 
-    if (!isRegenerate && !isEditUserMessage && !isTurnControlCommand(message)) {
+    if (!isRegenerate && !isEditUserMessage && !isTurnControlCommand(commandText)) {
       const handoff = await awaitTurnHandoff({
         conversationId,
         agentSlug: slug,
@@ -1907,18 +1908,17 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       : runAgentConfig;
     const fastModeEnabled = await resolveFastMode(conversationId, slug, effectiveAgentConfig);
 
-    const aiScreenCommand = applyAiScreenCommand(message);
+    const aiScreenCommand = applyAiScreenCommand(commandText);
     // The browser's transit key and device signature for this run (lib/transit.ts). The signature
     // names the SHA-256 of `message` as sent: the run starts with exactly that text, and the task
     // below adds only its command (`/design`) or context (a /compact prompt).
     const requestBrowser = browserRunFromRequest(req);
     const browser: BrowserRun = sealedTask
-      ? { ...requestBrowser, signed: { sealedTask } }
+      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task: message } } : requestBrowser;
-    // A sealed turn's run: studio mode's command is named here, and its rows get the marker.
+    // A sealed turn's rows get the marker.
     const sealedRun = sealedTask
       ? {
-          ...(studioMode === "design" ? { taskCommand: "/design" } : {}),
           onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId, regeneratedMessageId: parentUserMessageId }, marker),
         }
       : {};
@@ -1968,7 +1968,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       ...evalRunSwitches(req, requestedOptimizations),
     };
 
-    const forwardedTask = typeof forwardBody["task"] === "string" ? forwardBody["task"] as string : "";
+    const forwardedTask = sealedTask ? commandText : typeof forwardBody["task"] === "string" ? forwardBody["task"] as string : "";
     const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(forwardedTask);
     const sandboxCommand = parseLocalSandboxCommand(forwardedTask);
     const containerSandboxMode = sandboxMode === "container";
@@ -4589,8 +4589,8 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
 interface RunAgentChatViaSseOpts {
   forwardBody: Record<string, unknown>;
   browser: BrowserRun;
-  /** A sealed turn's command and marker write (run-control.ts RunFor). */
-  sealedRun: Pick<RunFor, "taskCommand" | "onTaskSealed">;
+  /** A sealed turn's marker write (run-control.ts RunFor). */
+  sealedRun: Pick<RunFor, "onTaskSealed">;
   callbackId: string;
   slug: string;
   conversationId: string;

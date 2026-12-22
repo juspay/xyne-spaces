@@ -33,14 +33,14 @@ describe("turnRunsOnDevice", () => {
 });
 
 describe("textShouldBeSealed", () => {
-  const asks = (more: Record<string, unknown> = {}) => textShouldBeSealed({ ...turn, text: "summarise this", signed: true, studio: false, ...more });
+  const asks = (more: Record<string, unknown> = {}) => textShouldBeSealed({ ...turn, text: "summarise this", signed: true, ...more });
 
   it("is true for a question a browser signed as text", async () => {
-    expect(await asks()).toBe(true);
+    for (const text of ["summarise this", "/design a poster", "please /stop", "/Users/me/a.txt"]) expect(await asks({ text })).toBe(true);
   });
 
   it("is false for the turns browsers send as text", async () => {
-    for (const more of [{ text: "/design a poster" }, { text: "please /stop" }, { text: " " }, { studio: true }, { agentSlug: "cmdk-answer" }, { signed: false }]) {
+    for (const more of [{ text: "/stop" }, { text: " " }, { agentSlug: "cmdk-answer" }, { signed: false }]) {
       expect(await asks(more)).toBe(false);
     }
     found.usual = device;

@@ -295,30 +295,30 @@ async function executeStream(
     // except cmd+K's answer agent: Spaces searches with its query.
     const agentSlug = requestBody.agentSlug || DEFAULT_CLAW_AGENT_SLUG;
     const transitKey = transitKeyHeader['x-claw-transit-key'];
-    const turn =
-      await // cmd+K searches with its query, and a studio turn is the /design command: both go plain.
-      (
-        agentSlug === CMDK_ANSWER_AGENT || requestBody.studioMode
-          ? runSignatureHeaders(
-              sessionId,
-              agentSlug,
-              requestBody.query,
-              transitKey,
-              requestBody.attachedContext,
-            ).then(headers => ({ headers, sealedTask: undefined }))
-          : prepareChatTurn({
-              clawApiBase: CLAW_API_BASE,
-              slug: agentSlug,
-              conversationId: sessionId,
-              text: requestBody.query,
-              transitKey,
-              attached: requestBody.attachedContext,
-              localProvider:
-                requestBody.modelProvider === 'local-harness' ? requestBody.model : undefined,
-            })
-      ).catch((err: unknown) => {
-        throw err instanceof HttpError ? new Error(CLAW_DEVICE_REQUIRED) : err;
-      });
+    const turn = await (
+      agentSlug === CMDK_ANSWER_AGENT
+        ? runSignatureHeaders(
+            sessionId,
+            agentSlug,
+            requestBody.query,
+            transitKey,
+            requestBody.attachedContext,
+          ).then(headers => ({ headers, sealedTask: undefined, command: undefined }))
+        : prepareChatTurn({
+            clawApiBase: CLAW_API_BASE,
+            slug: agentSlug,
+            conversationId: sessionId,
+            text: requestBody.query,
+            transitKey,
+            attached: requestBody.attachedContext,
+            // A studio turn is the /design command, whatever its text says.
+            command: requestBody.studioMode ? '/design' : undefined,
+            localProvider:
+              requestBody.modelProvider === 'local-harness' ? requestBody.model : undefined,
+          })
+    ).catch((err: unknown) => {
+      throw err instanceof HttpError ? new Error(CLAW_DEVICE_REQUIRED) : err;
+    });
     // eslint-disable-next-line local-rules/no-fetch-use-axios
     const response = await fetch(url, {
       method: 'POST',
@@ -332,9 +332,9 @@ async function executeStream(
       credentials: 'include',
       // eslint-disable-next-line @typescript-eslint/naming-convention
       body: JSON.stringify({
-        // A sealed turn sends its box and no text.
+        // A sealed turn sends its box, its command in the open, and no text.
         ...(turn.sealedTask
-          ? { sealedTask: turn.sealedTask }
+          ? { sealedTask: turn.sealedTask, ...(turn.command && { command: turn.command }) }
           : {
               query: requestBody.query,
               ...(requestBody.displayQuery && { display_query: requestBody.displayQuery }),

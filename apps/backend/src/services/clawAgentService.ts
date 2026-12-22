@@ -52,6 +52,8 @@ export interface ClawRunRequest {
    * claw-auth as received and never opened here.
    */
   sealedTask?: { keyId: string; epk: string; sealed: string };
+  /** The sealed text's command (`/design`), in the open. Only with `sealedTask`. */
+  command?: string;
   agentSlug: string;
   provider: string;
   conversationId: string;
@@ -731,7 +733,9 @@ export async function runClawAgentStream(
     userName: request.userName,
     userEmail: request.userEmail,
     // A sealed turn carries its box and no `task`.
-    ...(request.sealedTask ? { sealedTask: request.sealedTask } : { task: request.query }),
+    ...(request.sealedTask
+      ? { sealedTask: request.sealedTask, ...(request.command && { command: request.command }) }
+      : { task: request.query }),
     agentSlug: request.agentSlug,
     provider: request.provider,
     ...(request.providerOverride && { providerOverride: request.providerOverride }),

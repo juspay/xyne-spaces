@@ -27,7 +27,7 @@ import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { aesSeal, sealingKey } from "./sealed-box";
-import { isPlainTurnText } from "../src/task-command-names";
+import { chatCommand, isPlainTurnText } from "../src/task-command-names";
 
 export { HttpError, canonicalJson };
 
@@ -455,11 +455,12 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
  *
  * A task this browser sealed (`sealTask`) is named instead by `sealedTask`, the box's `sealed`
  * text, and `intakeKey`, the intake public key it was sealed to, as claw-auth relayed it: the
- * signature names the SHA-256 of the box's bytes and that key, and no `task`.
+ * signature names the SHA-256 of the box's bytes and that key, and no `task`. `command` is the
+ * command sent in the open beside the box, signed so it can't be changed on the way.
  */
 export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & (
   | { task: string; attached?: AttachedItem[] | undefined }
-  | { sealedTask: string; intakeKey: string; attached?: AttachedItem[] | undefined }
+  | { sealedTask: string; intakeKey: string; command?: string | undefined; attached?: AttachedItem[] | undefined }
   | { message: string; click?: CardClick | undefined }
 );
 
@@ -498,7 +499,7 @@ export async function runStartSignature(run: RunStart): Promise<string> {
     "message" in run
       ? { message: run.message, ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) }
       : {
-          ...("sealedTask" in run ? { sealedTask: await sha256HexBytes(unb64url(run.sealedTask)), intakeKey: run.intakeKey } : { task: await sha256Hex(run.task) }),
+          ...("sealedTask" in run ? { sealedTask: await sha256HexBytes(unb64url(run.sealedTask)), intakeKey: run.intakeKey, ...(run.command ? { command: run.command } : {}) } : { task: await sha256Hex(run.task) }),
           ...(attached ? { attached } : {}),
         };
   return deviceSignature({ op: "run", conversation: run.conversation, ...(run.agent ? { agent: run.agent } : {}), ...what, ...(run.transitKey ? { transitKey: run.transitKey } : {}) });
@@ -512,10 +513,10 @@ export async function runSignature(conversationId: string, agent: string, task: 
 /**
  * A run in `conversationId` for `agent` whose task this browser sealed: `sealedTask` is the box's
  * `sealed` text (`sealTask`) and `intakeKey` the intake public key it was sealed to, as claw-auth
- * relayed it (runStartSignature).
+ * relayed it; `command` is the one sent beside the box (runStartSignature).
  */
-export async function sealedRunSignature(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<string> {
-  return runStartSignature({ conversation: conversationId, agent, sealedTask, intakeKey, transitKey, attached: attached ? [...attached] : undefined });
+export async function sealedRunSignature(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, agent, sealedTask, intakeKey, command, transitKey, attached: attached ? [...attached] : undefined });
 }
 
 /**
@@ -542,8 +543,8 @@ export async function runSignatureHeaders(conversationId: string, agent: string,
 }
 
 /** The header that approves a run in `conversationId` for `agent` with the task box `sealedTask` and what was `attached` (sealedRunSignature). */
-export async function sealedRunSignatureHeaders(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<Record<string, string>> {
-  return { "x-claw-device-signature": await sealedRunSignature(conversationId, agent, sealedTask, intakeKey, transitKey, attached) };
+export async function sealedRunSignatureHeaders(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await sealedRunSignature(conversationId, agent, sealedTask, intakeKey, transitKey, attached, command) };
 }
 
 /**
@@ -736,9 +737,10 @@ export function isSealedText(s: unknown): boolean {
 }
 
 /**
- * The device signature for one chat turn, and the task box in place of the text. The text is
- * signed and sent as typed only when it is a command, a turn-control message or blank
- * (`isPlainTurnText`), or the turn runs on the user's own device: a local folder is attached, or
+ * The device signature for one chat turn, and the task box in place of the text, with the
+ * message's `command` beside it: `command` when the caller names one (studio mode's `/design`),
+ * else the one the text has (`chatCommand`). The box holds the whole message as typed. The text
+ * is signed and sent as typed only when it is blank or just a turn-control command (`isPlainTurnText`), or the turn runs on the user's own device: a local folder is attached, or
  * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
  * Otherwise a turn that can't be sealed rejects.
  */
@@ -750,8 +752,9 @@ export async function prepareChatTurn(input: {
   transitKey?: string | undefined;
   attached?: readonly AttachedItem[] | undefined;
   localProvider?: string | undefined;
+  command?: string | undefined;
   fetch?: typeof fetch | undefined;
-}): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string } }> {
+}): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string }; command?: string }> {
   const { slug, conversationId, text, transitKey, attached, localProvider } = input;
   const plain = async () => ({ headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached) });
   // Without an approved device, signing rejects and nothing is sent.
@@ -760,7 +763,8 @@ export async function prepareChatTurn(input: {
   const intake = await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
   if (!intake) return plain();
   const sealedTask = await sealTask(intake, conversationId, text);
-  return { headers: await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached), sealedTask };
+  const command = input.command ?? chatCommand(text);
+  return { headers: await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached, command), sealedTask, ...(command ? { command } : {}) };
 }
 
 /** SHA-256 hex of bytes. */

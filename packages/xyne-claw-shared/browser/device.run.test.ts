@@ -117,7 +117,7 @@ describe("prepareChatTurn", () => {
   });
   const intakeFetch = (status: number, data: Record<string, unknown> = {}) =>
     vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ success: status === 200, data: { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a", ...data } }), { status }));
-  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string } = {}) =>
+  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string; command?: string } = {}) =>
     prepareChatTurn({ clawApiBase: "https://claw.test", slug, conversationId: "chat-1", text, fetch, ...more });
 
   it("seals the text and signs the box when claw-auth names an intake key, asking once a minute", async () => {
@@ -135,14 +135,35 @@ describe("prepareChatTurn", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("signs the text as sent for a command, a turn-control message, a local folder or plainOnly", async () => {
+  it("seals a command's whole message, and sends and signs only its name", async () => {
+    const fetch = intakeFetch(200);
+    const cases: [string, string | undefined, string | undefined][] = [
+      ["/goal fix the salary report", undefined, "/goal"],
+      ["  /Compact", undefined, "/compact"],
+      ["please wait /cancel", undefined, "/cancel"],
+      ["a poster", "/design", "/design"],
+      ["/ goal fix it", undefined, undefined],
+      ["/Users/me/file.txt explain this", undefined, undefined],
+      ["/unknown thing", undefined, undefined],
+    ];
+    for (const [text, named, command] of cases) {
+      const sent = await turn("commands", text, fetch, { command: named });
+      expect(sent.sealedTask, text).toBeDefined();
+      expect(sent.command, text).toBe(command);
+      const payload = await opened(sent.headers["x-claw-device-signature"]!);
+      expect(payload["command"], text).toBe(command);
+      expect(payload).not.toHaveProperty("task");
+    }
+  });
+
+  it("signs the text as sent for a bare turn-control command, a local folder or plainOnly", async () => {
     const plain = async (slug: string, text: string, fetch: typeof globalThis.fetch) => {
       const { headers, sealedTask } = await turn(slug, text, fetch);
       expect(sealedTask).toBeUndefined();
       expect(await opened(headers["x-claw-device-signature"]!)).toMatchObject({ task: await sha256Hex(text) });
     };
     const commands = intakeFetch(200);
-    for (const text of ["  /design a poster", "/stop", "please wait /cancel", "   "]) await plain("commands", text, commands);
+    for (const text of ["/stop", " /Cancel ", "   "]) await plain("commands", text, commands);
     expect(commands).not.toHaveBeenCalled();
     const onDevice = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { plainOnly: true } })));
     await plain("plain-only", "hello", onDevice);

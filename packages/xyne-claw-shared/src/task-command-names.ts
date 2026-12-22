@@ -29,7 +29,22 @@ export function isTurnControlCommand(task: string): boolean {
   return TURN_CONTROL_COMMAND_RE.test(trimmed) || /^\/(?:stop|cancel|clear)\b/i.test(trimmed);
 }
 
-/** Text a browser sends as typed, never sealed: blank, a slash command, or a turn-control message. */
+/** The commands a chat turn can carry: the task commands, and the two the runtime expands itself (its expandedCommandTask). */
+const CHAT_COMMANDS: ReadonlySet<string> = new Set([...TASK_COMMAND_NAMES, "compact", "goal"].map((name) => `/${name}`));
+
+/**
+ * The command in a chat message, as sent in the open beside its sealed text: the `/name` it
+ * starts with, or a turn-control command at its start or end. Any other text has none, a path
+ * (`/usr/bin`) or an unknown `/name` included.
+ */
+export function chatCommand(text: string): string | undefined {
+  const trimmed = text.trim().toLowerCase();
+  const leading = /^\/[a-z-]+(?=\s|$)/.exec(trimmed)?.[0];
+  if (leading && CHAT_COMMANDS.has(leading)) return leading;
+  return /^\/(?:stop|cancel|clear)(?=\s|$)/.exec(trimmed)?.[0] ?? /(?:^|\s)(\/(?:stop|cancel|clear))$/.exec(trimmed)?.[1];
+}
+
+/** Text a browser sends as typed, never sealed: blank, or a turn-control command and nothing else. */
 export function isPlainTurnText(text: string): boolean {
-  return text.trim() === "" || text.trimStart().startsWith("/") || isTurnControlCommand(text);
+  return /^(?:\/(?:stop|cancel|clear))?$/i.test(text.trim());
 }

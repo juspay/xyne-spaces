@@ -613,14 +613,14 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     } = req.body as Record<string, unknown> & { sandboxMode?: "local" | "remote" | "container" };
 
     // The turn's text: `task` as typed, or `sealedTask`, the box the browser sealed it in
-    // (lib/transit.ts). A sealed turn has no text here and no command: every read of the text
-    // below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
+    // (lib/transit.ts). A sealed turn has no text here, only its `command`, sent in the open:
+    // every read of the text below sees an empty one, and its rows get the marker before dispatch (onTaskSealed).
     const turn = sealedTaskFromBody(req.body as Record<string, unknown>, plainTask, "task");
     if (!turn.ok) {
       res.status(400).json({ success: false, error: turn.error });
       return;
     }
-    const { sealedTask } = turn;
+    const { sealedTask, command } = turn;
     if (!sealedTask && (!plainTask || typeof plainTask !== "string")) {
       res.status(400).json({ success: false, error: "task is required" });
       return;
@@ -763,10 +763,12 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       ].join("\n");
     })();
 
-    const compactRequested = parseSlashCommand(task)?.kind === "compact";
+    const compactRequested = parseSlashCommand(sealedTask ? command : task)?.kind === "compact";
     const effectiveTask = sealedTask ? "" : studioMode === "design" && !/^\/design(?:\s|$)/i.test(task.trim())
       ? `/design ${task.trim()}`
       : applyAiScreenCommand(task).task;
+    // What a command is read from.
+    const commandText = sealedTask ? (command ?? "") : effectiveTask;
 
     const sessionUserId = req.headers["x-user-id"];
     // Spaces sends its workspace membership ID in the body while requireAuth
@@ -890,7 +892,6 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     if (!sealedTask && (await textShouldBeSealed({
       text: task,
       signed: Boolean(browserRunFromRequest(req).deviceSignature),
-      studio: studioMode === "design",
       userId, orgId, agentSlug: slug, agentConfig: agentRow.config, conversationId: convId, localProvider: harnessPinned ? pinnedOverride?.model : undefined, attachedContext,
     }))) {
       res.status(409).json({ success: false, error: REFRESH_REQUIRED });
@@ -1477,7 +1478,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // The agent's slug lets a transit browser open this conversation's history (lib/transit.ts).
     res.write(`event: meta\ndata: ${JSON.stringify({ streamId, conversationId: convId, agentSlug: slug })}\n\n`);
 
-    if (convId && userId && !isRegenerateFlag && !isEditUserMessageFlag && !isTurnControlCommand(effectiveTask)) {
+    if (convId && userId && !isRegenerateFlag && !isEditUserMessageFlag && !isTurnControlCommand(commandText)) {
       const handoff = await awaitTurnHandoff({
         conversationId: convId,
         agentSlug: slug,
@@ -1611,12 +1612,11 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // `/design` command, a /compact prompt) go with it as the command and context.
     const requestBrowser = browserRunFromRequest(req);
     const browser: BrowserRun = sealedTask
-      ? { ...requestBrowser, signed: { sealedTask } }
+      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
-    // A sealed turn's run: studio mode's command is named here, and its rows get the marker.
+    // A sealed turn's rows get the marker.
     const sealedRun = sealedTask
       ? {
-          ...(studioMode === "design" ? { taskCommand: "/design" } : {}),
           onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
         }
       : {};
@@ -1732,8 +1732,8 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       }, UPSTREAM_ABORT_GRACE_MS);
     });
 
-    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(effectiveTask);
-    const sandboxCommand = parseLocalSandboxCommand(effectiveTask);
+    const isTaskCommandRun = IMMEDIATE_TASK_COMMAND_RE.test(commandText);
+    const sandboxCommand = parseLocalSandboxCommand(commandText);
     const containerSandboxMode = sandboxMode === "container";
     const deviceSandboxMode = sandboxMode === "local" || containerSandboxMode;
     const localSandboxRequested = deviceSandboxMode && Boolean(sandboxCommand);
@@ -2860,8 +2860,8 @@ interface RunViaSseOpts {
   /** The user's own Spaces credentials from this request, for the run's calls to Spaces. */
   resolveSpacesAuth: RunFor["resolveSpacesAuth"];
   browser: BrowserRun;
-  /** A sealed turn's command and marker write (run-control.ts RunFor). */
-  sealedRun: Pick<RunFor, "taskCommand" | "onTaskSealed">;
+  /** A sealed turn's marker write (run-control.ts RunFor). */
+  sealedRun: Pick<RunFor, "onTaskSealed">;
   res: Response;
   upstreamSignal?: AbortSignal;
   /** Pre-created placeholder assistant row id — the live coalescer debounce-

@@ -185,6 +185,8 @@ const askAiRunBody = z.object({
   // A turn whose typed text is sealed for Claw's data plane: the box in place of `query`. A plain
   // field the handler checks and relays as sent; nothing here opens it.
   sealedTask: anyField,
+  // The sealed text's command (`/design`), in the open and signed by the browser.
+  command: anyField,
   // Sent by the dashboard's stream worker (xyneAIStream.worker.ts) but not named by the handler's
   // schema, which drops them.
   display_query: anyField,

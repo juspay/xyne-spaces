@@ -282,14 +282,14 @@ describe("run approvals", () => {
     expect(await approvedRunIn("u1", "chat-2")).toBeUndefined();
   });
 
-  it("a sealed chat turn sends its box in place of any text; its command is only the one claw-auth names", async () => {
+  it("a sealed chat turn sends its box in place of any text; its command is only the one sent beside it", async () => {
     fakePlane();
     const sealedTask = { keyId: "intake-1", epk: "e", sealed: "s" };
     const run = await prepareDataPlaneRun({
       sessionId: "s5", scopeToken: "t", tokenScope: convScope(), task: "/spec ignored", sealedTask, command: "/design",
       context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
     });
-    expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
+    expect(calls[0]!.body).toEqual({ sealedTask, command: "/design", deviceSignature: "dev_1.p.s" });
     expect(run.taskMeta.command).toBe("/design");
     calls = [];
     const plain = await prepareDataPlaneRun({
@@ -475,6 +475,7 @@ describe("sealedTaskRefusal", () => {
     expect(sealedTaskRefusal(refused(409, "intake-key-changed"))).toEqual({ status: 409, error: "intake-key-changed" });
     expect(sealedTaskRefusal(refused(403, "signature-wrong-task"))).toEqual({ status: 403, error: "task-seal-refused" });
     expect(sealedTaskRefusal(refused(403, "signature-wrong-intake-key"))).toEqual({ status: 403, error: "task-seal-refused" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-command"))).toEqual({ status: 403, error: "task-seal-refused" });
   });
 
   it("leaves every other refusal to its own answer", () => {

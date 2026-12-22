@@ -652,7 +652,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     }
 
     // A chat turn's text can come sealed by the browser (lib/transit.ts): a box in place of the text.
-    const sealedTask = input.browser?.signed && "sealedTask" in input.browser.signed ? input.browser.signed.sealedTask : undefined;
+    const sealedTurn = input.browser?.signed && "sealedTask" in input.browser.signed ? input.browser.signed : undefined;
+    const sealedTask = sealedTurn?.sealedTask;
+    const taskCommand = sealedTurn ? sealedTurn.command : input.taskCommand;
     if (!sealedTask && (!bodyTask || typeof bodyTask !== "string" || bodyTask.trim().length === 0)) {
       return { ok: false, status: 400, error: "task is required and must be a non-empty string" };
     }
@@ -1266,7 +1268,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         task: task.trim(),
         ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
         ...(sealedTask ? { sealedTask } : {}),
-        ...(input.taskCommand ? { command: input.taskCommand } : {}),
+        ...(taskCommand ? { command: taskCommand } : {}),
         ...(input.replyToMessage ? { message: input.replyToMessage } : {}),
         context: mergedContext,
         providerConfigs: effectiveProviderConfigs,

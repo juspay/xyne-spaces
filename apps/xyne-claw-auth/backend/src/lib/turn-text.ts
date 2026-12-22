@@ -36,10 +36,10 @@ export async function turnRunsOnDevice(turn: ChatTurnTarget): Promise<boolean> {
 }
 
 /**
- * Whether a browser's turn that came as text should have come sealed (prepareChatTurn). A studio
- * turn is the /design command. Only a signed turn is asked about: the data plane refuses the rest.
+ * Whether a browser's turn that came as text should have come sealed (prepareChatTurn).
+ * Only a signed turn is asked about: the data plane refuses the rest.
  */
-export async function textShouldBeSealed(turn: ChatTurnTarget & { text: string; signed: boolean; studio: boolean }): Promise<boolean> {
-  if (!turn.signed || turn.studio || turn.agentSlug === CMDK_ANSWER_AGENT || isPlainTurnText(turn.text)) return false;
+export async function textShouldBeSealed(turn: ChatTurnTarget & { text: string; signed: boolean }): Promise<boolean> {
+  if (!turn.signed || turn.agentSlug === CMDK_ANSWER_AGENT || isPlainTurnText(turn.text)) return false;
   return !(await turnRunsOnDevice(turn));
 }

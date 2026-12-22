@@ -264,6 +264,8 @@ const XyneAIRequestSchemaV2 = z.object({
   agentSlug: z.string().optional().default(DEFAULT_CLAW_AGENT_SLUG),
   // A turn whose typed text is sealed for Claw's data plane: relayed to claw-auth as sent.
   sealedTask: SealedTaskSchema.optional(),
+  // The sealed text's command (`/design`), relayed beside the box.
+  command: z.string().max(64).optional(),
 });
 
 /** A sealed turn: the box stands in for `query`, which only the cmd+K answer agent still sends. */
@@ -414,6 +416,7 @@ export class XyneAIControllerV2 {
       agentSlug,
       tab,
       sealedTask,
+      command,
     } = parseResult.data;
 
     // Use snake_case as fallback for camelCase (Web Worker sends snake_case)
@@ -639,7 +642,7 @@ export class XyneAIControllerV2 {
             userName: user?.name || 'Unknown',
             userEmail: user?.email || '',
             // A sealed turn's text goes only as its box; cmd+K's plain query is for the search above.
-            ...(sealedTask ? { sealedTask } : { query }),
+            ...(sealedTask ? { sealedTask, ...(command && { command }) } : { query }),
             agentSlug,
             provider,
             // Build the pin here rather than forwarding a caller-supplied
