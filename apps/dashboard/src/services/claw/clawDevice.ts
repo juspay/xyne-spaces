@@ -5,13 +5,19 @@
  */
 import axios from 'axios';
 import {
+  aimAtRow,
   cardRunSignature,
   connectionSignatureHeaders,
   credentialSignature,
   sealConnectorFields,
+  sealText,
   sealTypedKey,
   type IntakeBox,
   shareSignature,
+  textActivateSignature,
+  textSignature,
+  type NewTextRow,
+  type TextIntake,
   type CredentialIntake,
   currentDevice,
   deviceClient,
@@ -25,11 +31,12 @@ import {
   type ConnectionOwner,
   type DeviceList,
   type ToolCall,
+  withSealedTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { apiInstance } from '../clients/apiClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
-import { CLAW_API_BASE } from './clawRequest';
+import { CLAW_API_BASE, clawApiRequest } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
 async function spacesVouch(challenge: string): Promise<string> {
@@ -250,6 +257,76 @@ async function signedBox(
 }
 
 export type { CredentialIntake };
+
+/** A save's text field as this browser sends it: sealed for the data plane, signed by this device. */
+export interface SealedClawText {
+  box: { keyId: string; epk: string; sealed: string };
+  deviceSignature: string;
+  base?: number;
+}
+
+/**
+ * `text` sealed here for stored text `kind` of the row `target` names (claw-auth's POST
+ * /texts/intake gives the intake key, slot and the version it edits) and signed by this device,
+ * so claw-auth never holds it. Approves this browser first from the same click when it has to.
+ */
+export async function sealClawText(
+  kind: string,
+  target: Record<string, unknown>,
+  text: string,
+  newRow?: NewTextRow,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<SealedClawText> {
+  const named = await clawApiRequest<TextIntake>('/texts/intake', {
+    method: 'POST',
+    body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
+  });
+  const intake = newRow ? aimAtRow(named, newRow) : named;
+  const box = await sealText(intake, text);
+  const deviceSignature = await signWithClawDevice(
+    () =>
+      textSignature({
+        kind: intake.kind,
+        slot: intake.slot,
+        box: box.sealed,
+        base: intake.base,
+        activate: true,
+      }),
+    user,
+  );
+  return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };
+}
+
+/** `payload` with each named text field sealed (sealClawText) for its kind and target, for `newRow` on a create; the rest as they are. */
+export function withSealedClawTexts<P extends object>(
+  payload: P,
+  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+  newRow?: NewTextRow,
+): Promise<P> {
+  return withSealedTexts(payload, fields, (kind, target, text) =>
+    sealClawText(kind, target, text, newRow),
+  );
+}
+
+/** A create's body with its texts sealed for the new row, and the row id the intake named. */
+export async function sealedClawCreate<P extends object>(
+  payload: P,
+  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+): Promise<P & { id?: string }> {
+  const row: NewTextRow = {};
+  const body = await withSealedClawTexts(payload, fields, row);
+  return { ...body, ...(row.id ? { id: row.id } : {}) };
+}
+
+/** The device signature that makes version `key` (`t_…@n`) of a text active, or rejects it (a skill proposal). */
+export function clawTextActivateSignature(
+  key: string,
+  action: 'activate' | 'reject',
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  const [id = '', version] = key.split('@');
+  return signWithClawDevice(() => textActivateSignature(id, Number(version), action), user);
+}
 
 /** What to sign to finish connecting an account, as claw-auth's start reply names it. */
 export type ClawConnectSigning = { path: string; kind: string; agent?: string };
