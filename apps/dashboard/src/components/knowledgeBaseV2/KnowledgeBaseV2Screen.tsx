@@ -43,7 +43,10 @@ import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { mutators } from '../../zero/mutators';
 import { useAllVisibleChannels, useVisibleProjects } from '../../hooks/useChannels';
-import { EntryGridV2, type EntryAction } from '../../components/knowledgeBaseV2/components/EntryGridV2';
+import {
+  EntryGridV2,
+  type EntryAction,
+} from '../../components/knowledgeBaseV2/components/EntryGridV2';
 import { EntryListV2, ColumnDef } from '../../components/knowledgeBaseV2/components/EntryListV2';
 import {
   CollectionStatusDrawer,
@@ -593,7 +596,8 @@ export const KnowledgeBaseV2Screen: React.FC = () => {
   // cards don't offer what would only fail: no Share anywhere, and Rename / Delete only for the
   // person's own uploads (sources/uploads and folders in it).
   const isBrainCollection = useCallback(
-    (id: string | null): boolean => !!id && globalCollections.byId(id)?.scopeType === BRAIN_SCOPE_TYPE,
+    (id: string | null): boolean =>
+      !!id && globalCollections.byId(id)?.scopeType === BRAIN_SCOPE_TYPE,
     [globalCollections],
   );
   const inBrainUploads = useMemo(() => {

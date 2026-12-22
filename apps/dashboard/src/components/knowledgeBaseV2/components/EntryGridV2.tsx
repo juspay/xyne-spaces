@@ -81,7 +81,8 @@ export const EntryGridV2: React.FC<EntryGridV2Props> = ({
   onOpenStatus,
   actionAllowed,
 }) => {
-  const allows = (entry: CollectionChild, action: EntryAction): boolean => actionAllowed?.(entry, action) ?? true;
+  const allows = (entry: CollectionChild, action: EntryAction): boolean =>
+    actionAllowed?.(entry, action) ?? true;
   const cols = useResponsiveCols();
   const rowCount = Math.ceil(entries.length / cols);
 

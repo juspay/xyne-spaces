@@ -95,7 +95,8 @@ export const EntryListV2: React.FC<EntryListV2Props> = ({
   resolveColumnValue,
   actionAllowed,
 }) => {
-  const allows = (entry: CollectionChild, action: EntryAction): boolean => actionAllowed?.(entry, action) ?? true;
+  const allows = (entry: CollectionChild, action: EntryAction): boolean =>
+    actionAllowed?.(entry, action) ?? true;
   // Reserve a tail gutter for whichever action affordances are wired up so
   // grid columns don't shift between rows with/without actions. Each button
   // is 36 px wide.

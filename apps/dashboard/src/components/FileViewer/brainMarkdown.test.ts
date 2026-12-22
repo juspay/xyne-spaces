@@ -26,7 +26,13 @@ describe('linkifyBrainMarkdown', () => {
   });
 
   it('leaves code, longer ids and other text alone', () => {
-    const md = ['```', '[[x]] s_9ac31e07b2d4', '```', '`s_9ac31e07b2d4` s_9ac31e07b2d4ff xs_9ac31e07b2d4', 'plain'].join('\n');
+    const md = [
+      '```',
+      '[[x]] s_9ac31e07b2d4',
+      '```',
+      '`s_9ac31e07b2d4` s_9ac31e07b2d4ff xs_9ac31e07b2d4',
+      'plain',
+    ].join('\n');
     expect(linkifyBrainMarkdown(md)).toBe(md);
   });
 });
@@ -34,9 +40,20 @@ describe('linkifyBrainMarkdown', () => {
 describe('brainHeader', () => {
   it('shows a task as its text and the details it has', () => {
     const task = [
-      '---', 'taskId: t_0e30d06ff9d1', 'task: Create an event for the call_validation room', 'owner: null', 'for: null', 'due: null',
-      'state: committed', 'track: call-validation-room', 'ticket: null', 'createdFrom: s_7eef6cdc56f4', 'updatedAt: 2026-02-18', '---',
-      '## History', '- 2026-02-18 · committed · The team agreed [s_7eef6cdc56f4]',
+      '---',
+      'taskId: t_0e30d06ff9d1',
+      'task: Create an event for the call_validation room',
+      'owner: null',
+      'for: null',
+      'due: null',
+      'state: committed',
+      'track: call-validation-room',
+      'ticket: null',
+      'createdFrom: s_7eef6cdc56f4',
+      'updatedAt: 2026-02-18',
+      '---',
+      '## History',
+      '- 2026-02-18 · committed · The team agreed [s_7eef6cdc56f4]',
     ].join('\n');
     expect(brainHeader(task).split('\n')).toEqual([
       '# Create an event for the call\\_validation room',
@@ -50,14 +67,27 @@ describe('brainHeader', () => {
 
   it('shows a page as its title and details', () => {
     const page = [
-      '---', 'slug: 2026-02-18-sync', 'title: "Sync: *why*"', 'type: event', 'kind: meeting', 'date: 2026-02-18', 'affects: [sync-engine]',
-      'participants: [Asha Rao, shivral-somani]', 'oneLiner: They <b>agreed</b>', 'status: draft', '---', '', 'Body.',
+      '---',
+      'slug: 2026-02-18-sync',
+      'title: "Sync: *why*"',
+      'type: event',
+      'kind: meeting',
+      'date: 2026-02-18',
+      'affects: [sync-engine]',
+      'participants: [Asha Rao, shivral-somani]',
+      'oneLiner: They <b>agreed</b>',
+      'status: draft',
+      '---',
+      '',
+      'Body.',
     ].join('\r\n');
     expect(brainHeader(page)).toBe(
       '# Sync: \\*why\\*\n\n**Kind:** meeting · **Date:** 2026-02-18 · **About:** [[sync-engine]] · **People:** Asha Rao, [[shivral-somani]]\n\nBody.',
     );
     // The title its text starts with is not repeated.
-    expect(brainHeader('---\ntitle: Sync\ntype: thing\nkind: track\n---\n# Sync engine\n\nIt syncs.')).toBe('# Sync engine\n\n**Kind:** track\n\nIt syncs.');
+    expect(
+      brainHeader('---\ntitle: Sync\ntype: thing\nkind: track\n---\n# Sync engine\n\nIt syncs.'),
+    ).toBe('# Sync engine\n\n**Kind:** track\n\nIt syncs.');
   });
 
   it('leaves any other file as written', () => {
@@ -71,7 +101,10 @@ describe('brainHeader', () => {
 
 describe('brainLinkTarget', () => {
   it('reads only well-formed brain links', () => {
-    expect(brainLinkTarget('#brain-source:s_9ac31e07b2d4')).toEqual({ kind: 'source', id: 's_9ac31e07b2d4' });
+    expect(brainLinkTarget('#brain-source:s_9ac31e07b2d4')).toEqual({
+      kind: 'source',
+      id: 's_9ac31e07b2d4',
+    });
     expect(brainLinkTarget('#brain-page:sync-engine')).toEqual({ kind: 'page', id: 'sync-engine' });
     expect(brainLinkTarget('#brain-source:nope')).toBeNull();
     expect(brainLinkTarget('https://example.com')).toBeNull();
@@ -86,6 +119,8 @@ describe('kbPathFor', () => {
   it('opens the file under the KB screen in use', () => {
     const url = '/W1/knowledge-base/_/U1/root/fd/item?version=2';
     expect(kbPathFor(url, '/W1/knowledge-base/_/U1/root/fd/other')).toBe(url);
-    expect(kbPathFor(url, '/W1/ai/knowledge/_/U1/root/fd/other')).toBe('/W1/ai/knowledge/_/U1/root/fd/item?version=2');
+    expect(kbPathFor(url, '/W1/ai/knowledge/_/U1/root/fd/other')).toBe(
+      '/W1/ai/knowledge/_/U1/root/fd/item?version=2',
+    );
   });
 });

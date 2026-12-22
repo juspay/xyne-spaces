@@ -30,8 +30,15 @@ const linkText = (text: string): string => text.replace(/([\\[\]|])/g, '\\$1');
 /** One stretch of text outside code: wiki links and source ids as fragment links. */
 function linkifyText(text: string): string {
   return text
-    .replace(WIKI_LINK_RE, (_m, slug: string, title: string | undefined) => `[${linkText(title?.trim() || slug)}](${PAGE_PREFIX}${slug})`)
-    .replace(SOURCE_ID_RE, (_m, before: string, id: string) => `${before}[${id}](${SOURCE_PREFIX}${id})`);
+    .replace(
+      WIKI_LINK_RE,
+      (_m, slug: string, title: string | undefined) =>
+        `[${linkText(title?.trim() || slug)}](${PAGE_PREFIX}${slug})`,
+    )
+    .replace(
+      SOURCE_ID_RE,
+      (_m, before: string, id: string) => `${before}[${id}](${SOURCE_PREFIX}${id})`,
+    );
 }
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
@@ -41,7 +48,9 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 /** Plain text in markdown: nothing in it is read as formatting, a link or HTML. */
 const plain = (text: string): string => text.replace(/([\\`*_[\]<>|~#&])/g, '\\$1');
 const asText = (value: unknown): string =>
-  typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\s+/g, ' ').trim() : '';
+  typeof value === 'string' || typeof value === 'number'
+    ? String(value).replace(/\s+/g, ' ').trim()
+    : '';
 /** A page by its slug as a link, any other name as it is. */
 const pageOrName = (value: string): string => (SLUG_RE.test(value) ? `[[${value}]]` : plain(value));
 
@@ -61,7 +70,8 @@ export function brainHeader(markdown: string): string {
     return markdown;
   }
   const text = (key: string): string => asText(data[key]);
-  const list = (key: string): string[] => (Array.isArray(data[key]) ? data[key] : [data[key]]).map(asText).filter(Boolean);
+  const list = (key: string): string[] =>
+    (Array.isArray(data[key]) ? data[key] : [data[key]]).map(asText).filter(Boolean);
 
   const isTask = TASK_ID_RE.test(text('taskId'));
   const isPage = !!text('title') && ['thing', 'event'].includes(text('type'));
@@ -135,8 +145,14 @@ export function brainLinkTarget(href: string | undefined): BrainLinkTarget | nul
       return '';
     }
   };
-  if (href.startsWith(SOURCE_PREFIX)) return /^s_[0-9a-f]{12}$/.test(id(SOURCE_PREFIX)) ? { kind: 'source', id: id(SOURCE_PREFIX) } : null;
-  if (href.startsWith(PAGE_PREFIX)) return /^[a-z0-9][a-z0-9-]*$/.test(id(PAGE_PREFIX)) ? { kind: 'page', id: id(PAGE_PREFIX) } : null;
+  if (href.startsWith(SOURCE_PREFIX))
+    return /^s_[0-9a-f]{12}$/.test(id(SOURCE_PREFIX))
+      ? { kind: 'source', id: id(SOURCE_PREFIX) }
+      : null;
+  if (href.startsWith(PAGE_PREFIX))
+    return /^[a-z0-9][a-z0-9-]*$/.test(id(PAGE_PREFIX))
+      ? { kind: 'page', id: id(PAGE_PREFIX) }
+      : null;
   return null;
 }
 

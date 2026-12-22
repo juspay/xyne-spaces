@@ -49,7 +49,9 @@ export function BrainLink({
       setOpening(true);
       try {
         const params = target.kind === 'source' ? { sourceId: target.id } : { page: target.id };
-        const { data } = await apiInstance.get<BrainLinkAnswer>('/vespaSearch/brain/link', { params });
+        const { data } = await apiInstance.get<BrainLinkAnswer>('/vespaSearch/brain/link', {
+          params,
+        });
         void navigate(kbPathFor(data.link.url, pathname));
       } catch {
         toast.error(
@@ -71,7 +73,9 @@ export function BrainLink({
       data-track-category='FileViewer'
       data-track-name='open-brain-link'
       className={`text-action-primary underline cursor-pointer${opening ? ' opacity-60' : ''}`}
-      title={target.kind === 'source' ? 'Open the source in your Brain' : 'Open the page in your Brain'}
+      title={
+        target.kind === 'source' ? 'Open the source in your Brain' : 'Open the page in your Brain'
+      }
     >
       {children}
     </a>
