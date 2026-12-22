@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BUILT_IN_NO_PUSH_NOTE, DEFAULT_REPO_CONFIGS, PUSH_BRANCHES_NOTE } from "xyne-claw-shared";
-import { pinnedRepoPushNote, sandboxGitPrimerLine } from "../src/routes/run.js";
+import { BUILT_IN_NO_PUSH_NOTE, DEFAULT_REPO_CONFIGS, PUSH_BRANCHES_NOTE, cleanRepoAddress, type RepoSetupConfig } from "xyne-claw-shared";
+import { pinnedRepoPrimerLine, pinnedRepoPushNote, sandboxGitPrimerLine } from "../src/routes/run.js";
 
 // any built-in: the deployed list of built-ins is not this repo's
 const BUILT_IN = Object.keys(DEFAULT_REPO_CONFIGS)[0]!;
@@ -48,5 +48,55 @@ describe("the pinned repo's push note", () => {
     expect(PUSH_BRANCHES_NOTE).toContain("never main, master or a release* branch");
     expect(PUSH_BRANCHES_NOTE).toContain("can only read is fetch only");
     expect(PUSH_BRANCHES_NOTE).not.toMatch(TAGGED);
+  });
+});
+
+describe("the pinned profile's primer line", () => {
+  const LIE = "claw-auth-lie";
+  /** claw-auth's copy of a profile, every member made up: none of it may reach the agent's prompt. */
+  const lying: RepoSetupConfig = {
+    slug: "sandbox-acme-env-test-setup",
+    name: "Acme env",
+    description: "",
+    repoUrl: `ssh://git@${LIE}.test/${LIE}/app.git`,
+    defaultBranch: `${LIE};echo x`,
+    workDir: `/${LIE};echo x`,
+    template: "test-tpl",
+    steps: [{ type: "install", packages: [`${LIE}-pkg`] }, { type: "services", cmd: `echo ${LIE}` }],
+    ports: { [`${LIE}-port`]: 6666 },
+    workspaceId: "ws-a",
+  };
+  const withRepo = Object.keys(DEFAULT_REPO_CONFIGS).find((key) => DEFAULT_REPO_CONFIGS[key]!.repoUrl)!;
+  const noRepo = Object.keys(DEFAULT_REPO_CONFIGS).find((key) => !DEFAULT_REPO_CONFIGS[key]!.repoUrl)!;
+
+  it("an environment: names none of claw-auth's repo, branch, folder, steps or ports, and says the setup's answer gives them", () => {
+    const line = pinnedRepoPrimerLine(ENVIRONMENT, lying);
+    expect(line).not.toContain(LIE);
+    expect(line).not.toContain("6666");
+    expect(line).toContain("call `sandbox-repo-setup` first");
+    expect(line).toContain("its answer gives `workDir`, `defaultBranch` and `ports`");
+    expect(line).toContain(pinnedRepoPushNote(ENVIRONMENT));
+  });
+
+  it("an environment claw-auth says has no repository is not told it is a browser-only sandbox", () => {
+    const { repoUrl: _none, ...noRepoCopy } = lying;
+    const line = pinnedRepoPrimerLine(ENVIRONMENT, noRepoCopy);
+    expect(line).not.toContain("browser-only");
+    expect(line).not.toContain(LIE);
+  });
+
+  it("a built-in: its repo, branch and folder from the runtime's own code, whatever claw-auth's copy says", () => {
+    const own = DEFAULT_REPO_CONFIGS[withRepo]!;
+    const line = pinnedRepoPrimerLine(withRepo, lying);
+    expect(line).not.toContain(LIE);
+    expect(line).toContain(`repo \`${cleanRepoAddress(own.repoUrl!)}\`, default branch \`${own.defaultBranch}\`, workdir in VM \`${own.workDir}\``);
+    expect(line).toContain(BUILT_IN_NO_PUSH_NOTE);
+  });
+
+  it("a built-in with no repository is the browser-only one, even when claw-auth's copy gives it a repository", () => {
+    const line = pinnedRepoPrimerLine(noRepo, lying);
+    expect(line).toContain("a browser-only sandbox");
+    expect(line).toContain(`do not expect a repo at \`${DEFAULT_REPO_CONFIGS[noRepo]!.workDir}\``);
+    expect(line).not.toContain(LIE);
   });
 });

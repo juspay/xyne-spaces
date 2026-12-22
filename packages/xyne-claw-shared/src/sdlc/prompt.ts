@@ -1,5 +1,5 @@
 import { isSharedSandboxProfileKey } from "../tools/sandbox/shared-profile-keys.js";
-import { getCachedRepoConfigs, repoConfigsForWorkspace } from "../tools/sandbox/repo-config-source.js";
+import { builtInProfile, getCachedRepoConfigs, repoConfigsForWorkspace } from "../tools/sandbox/repo-config-source.js";
 import { cleanRepoAddress } from "../tools/sandbox/repo-url.js";
 import { SDLC_TOOL_NAMES as T } from "./registry.js";
 
@@ -39,8 +39,14 @@ function sandboxProfileLines(workspaceId: string | undefined): string {
   return Object.entries(repoConfigsForWorkspace(getCachedRepoConfigs(), workspaceId))
     // the shared read-only sandbox's own lists are not profiles to choose
     .filter(([key]) => !isSharedSandboxProfileKey(key))
-    // the address without any login: this text is the agent's prompt
-    .map(([key, config]) => `- ${key}: ${config.name}${config.repoUrl ? ` (${cleanRepoAddress(config.repoUrl)})` : ""}`)
+    .map(([key, config]) => {
+      // A built-in with the address of the runtime's own code copy. Any other profile by its key and name only: its
+      // address in claw-auth's copy is not what its sandbox clones (that comes from the vault with the claim).
+      const own = builtInProfile(key);
+      if (!own) return `- ${key}: ${config.name}`;
+      // the address without any login: this text is the agent's prompt
+      return `- ${key}: ${own.name}${own.repoUrl ? ` (${cleanRepoAddress(own.repoUrl)})` : ""}`;
+    })
     .join("\n");
 }
 

@@ -290,6 +290,15 @@ describe("a sandbox claim's sealed bundle", () => {
     expect(JSON.parse(asked[0]!.body)).toEqual(body);
   });
 
+  it("an environment's answer: its setup comes back beside `sealed`, as the data plane sent it, and nothing else", async () => {
+    // made-up values; the runtime checks the setup itself (git-scope-signer.ts in xyne-claw-shared)
+    const setup = { repoUrl: "ssh://git@example.test/acme/app.git", defaultBranch: "main", workDir: "/workspace/app", steps: [{ type: "run", label: "x", cmd: "true" }] };
+    sealReply = () => json(200, { sealed: SEALED, setup, other: "dropped" });
+    await dp.withDataPlaneRun("sess-seal-setup", "tok", async () => {
+      expect(await dp.sealSandboxClaim(body)).toEqual({ sealed: SEALED, setup });
+    });
+  });
+
   it("sends nothing outside a run, nor a body with anything but the contract's members (no creds, no list, nothing from the cluster)", async () => {
     await expect(dp.sealSandboxClaim(body)).rejects.toThrow("not in a data plane run");
     await dp.withDataPlaneRun("sess-seal-2", "tok", async () => {

@@ -189,10 +189,13 @@ import {
   // scope; this shared util is the single-source scheduled/automation check.
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
+  type RepoSetupConfig,
   cleanRepoAddress,
   PUSH_BRANCHES_NOTE,
   BUILT_IN_NO_PUSH_NOTE,
   DEFAULT_REPO_CONFIGS,
+  builtInProfile,
+  isNoRepoBuiltIn,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
@@ -425,6 +428,38 @@ export function sandboxGitPrimerLine(profileKey: string | undefined): string {
 /** What the pinned-repo note says about pushing: nothing may be pushed from a built-in profile's sandbox. */
 export function pinnedRepoPushNote(profileKey: string): string {
   return isBuiltInSandboxProfile(profileKey) ? BUILT_IN_NO_PUSH_NOTE : PUSH_BRANCHES_NOTE;
+}
+
+/**
+ * The primer's line for the agent's pinned profile. A built-in's repo, branch, folder, setup steps and ports come from
+ * the runtime's own code copy. An environment's are what the vault keeps for it, which the runtime gets only when the
+ * sandbox is made: the line names none of claw-auth's copy and says that sandbox-repo-setup's answer gives them.
+ */
+export function pinnedRepoPrimerLine(name: string, profile: RepoSetupConfig): string {
+  const own = builtInProfile(name);
+  if (isNoRepoBuiltIn(name)) {
+    // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
+    // servers. The sandbox is a browser-only environment.
+    return `- Pinned sandbox: **${name}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${own!.workDir}\`.`;
+  }
+  if (!own) {
+    return `- Pinned repo: **${name}** — a sandbox environment of this workspace (${profile.name}). Its repository, default branch, folder in the VM, setup steps and ports are the ones the vault keeps for it: call \`sandbox-repo-setup\` first; it runs the setup steps, and its answer gives \`workDir\`, \`defaultBranch\` and \`ports\`. Use those, never a guessed path. ${pinnedRepoPushNote(name)}`;
+  }
+  const installPkgs = own.steps
+    .filter((s: SetupStep): s is { type: "install"; packages: string[]; cmd?: string } => s.type === "install")
+    .flatMap((s) => s.packages);
+  const setupLines: string[] = [];
+  if (installPkgs.length > 0) setupLines.push(`  - npm install in: ${installPkgs.map((p) => `\`${p}/\``).join(", ")}`);
+  if (own.steps.some((s: SetupStep) => s.type === "services")) setupLines.push(`  - docker compose services up (\`npm run services\`)`);
+  return (
+    `- Pinned repo: **${name}** — repo \`${cleanRepoAddress(own.repoUrl!)}\`, default branch \`${own.defaultBranch}\`, workdir in VM \`${own.workDir}\`. ${pinnedRepoPushNote(name)}` +
+    (setupLines.length > 0 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}` : "") +
+    (own.ports
+      ? `\n  Ports: ${Object.entries(own.ports)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(", ")}`
+      : "")
+  );
 }
 
 export function describeActiveRuns(): Array<{ sessionId: string; agentSlug: string; userId: string; ageS: number }> {
@@ -3225,10 +3260,8 @@ async function processBoundTask(
         "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
         "sandbox-create", "sandbox-destroy", "write",
       ]);
-      const pinnedProfile = meta["sandboxRepo"]
-        ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
-        : undefined;
-      if (!forceReadOnlySandbox && pinnedProfile && !pinnedProfile.repoUrl) {
+      // a pinned profile with no repo: only a built-in whose code copy has none, never what claw-auth says of an environment
+      if (!forceReadOnlySandbox && isNoRepoBuiltIn(meta["sandboxRepo"])) {
         RO_DISABLED.delete("sandbox-create");
         RO_DISABLED.delete("sandbox-destroy");
         RO_DISABLED.delete("sandbox-run");
@@ -3715,45 +3748,7 @@ async function processBoundTask(
         ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
           (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
         : undefined;
-      if (pinnedRepoName && pinnedRepo) {
-        const installPkgs = pinnedRepo.steps
-          .filter(
-            (
-              s: SetupStep,
-            ): s is { type: "install"; packages: string[]; cmd?: string } =>
-              s.type === "install",
-          )
-          .flatMap((s) => s.packages);
-        const setupLines: string[] = [];
-        if (installPkgs.length > 0)
-          setupLines.push(
-            `  - npm install in: ${installPkgs.map((p) => `\`${p}/\``).join(", ")}`,
-          );
-        if (pinnedRepo.steps.some((s: SetupStep) => s.type === "services")) {
-          setupLines.push(
-            `  - docker compose services up (\`npm run services\`)`,
-          );
-        }
-        if (!pinnedRepo.repoUrl) {
-          // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
-          // servers. The sandbox is a browser-only environment.
-          sandboxLines.push(
-            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
-          );
-        } else {
-          sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pinnedRepoPushNote(pinnedRepoName)}` +
-              (setupLines.length > 0
-                ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
-                : "") +
-              (pinnedRepo.ports
-                ? `\n  Ports: ${Object.entries(pinnedRepo.ports)
-                    .map(([k, v]) => `${k}=${v}`)
-                    .join(", ")}`
-                : ""),
-          );
-        }
-      }
+      if (pinnedRepoName && pinnedRepo) sandboxLines.push(pinnedRepoPrimerLine(pinnedRepoName, pinnedRepo));
       const sandboxPrimer = sandboxLines.join("\n");
       fullContext = fullContext
         ? `${fullContext}\n\n${sandboxPrimer}`

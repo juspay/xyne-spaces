@@ -7,9 +7,8 @@ import {
   buildSandboxStoreKey,
   sandboxConversationIdFromMeta,
   getSandboxSession,
-  getRepoConfigsFor,
+  sandboxSessionSetup,
 } from "../sandbox/index.js";
-import { SDLC_META_KEYS } from "../../sdlc/meta.js";
 import { generateSceneHtml } from "./scene-html.js";
 import {
   computeSegmentSeconds,
@@ -172,7 +171,6 @@ const FIT_FILTER =
 
 async function sceneCode(
   session: Session,
-  context: ToolExecutionContext,
   scene: Extract<VideoScene, { kind: "code" }>,
 ): Promise<string> {
   const normalized = scene.file.replaceAll("\\", "/");
@@ -184,10 +182,9 @@ async function sceneCode(
   ) {
     return `// Refused to read ${scene.file}\n// Code scenes are restricted to the sandbox workspace.`;
   }
-  const pinnedRepo = context.meta?.["sandboxRepo"];
-  // Same scope as the sandbox tools: built-ins plus this run's workspace.
-  const runWorkspaceId = context.meta?.[SDLC_META_KEYS.workspaceId] || context.meta?.["workspaceId"];
-  const repoRoot = pinnedRepo ? (await getRepoConfigsFor(runWorkspaceId || undefined))[pinnedRepo]?.workDir : undefined;
+  // The repo's folder in this sandbox, as it was set up: a built-in's code copy, an environment's from the vault. Never
+  // claw-auth's copy of the profile.
+  const repoRoot = sandboxSessionSetup(session)?.workDir;
   const candidates = normalized.startsWith("/")
     ? [normalized]
     : [
@@ -215,7 +212,7 @@ async function renderScene(
   workDir: string,
 ): Promise<void> {
   const options: { code?: string; mermaidLive?: boolean } = {};
-  if (scene.kind === "code") options.code = await sceneCode(session, context, scene);
+  if (scene.kind === "code") options.code = await sceneCode(session, scene);
   if (scene.kind === "diagram" && mermaidShipped) options.mermaidLive = true;
   const html = generateSceneHtml(
     storyboard.title,

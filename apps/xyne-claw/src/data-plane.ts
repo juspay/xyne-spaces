@@ -25,7 +25,9 @@
  *   sign   before a sandbox claim is created, the vault signs its git list for that one
  *          claim, by name (sealSandboxClaim, sandbox/seal-for-claim). The runtime sends
  *          no list and creates the claim with the answer on it, as it is. The list is signed, not encrypted
- *          (repository names only, no key); a changed one fails at the git gateway.
+ *          (repository names only, no key); a changed one fails at the git gateway. For an
+ *          environment the answer also has its setup from the vault's row, which the sandbox
+ *          runs instead of claw-auth's copy (git-scope-signer.ts in xyne-claw-shared).
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -915,19 +917,25 @@ const SealForClaimBody = z.strictObject({
   exp: z.number().int(),
 });
 
+/** sandbox/seal-for-claim's answer: the bundle, and an environment's setup when the vault sent one. Nothing else goes back. */
+const SealForClaimReply = z
+  .object({ sealed: z.string(), setup: z.unknown().optional() })
+  .transform(({ sealed, setup }) => (setup === undefined ? { sealed } : { sealed, setup }));
+
 /**
  * A sandbox claim's signed bundle (sandbox/seal-for-claim), for the current run, with its proof: the vault checks
  * the profile (its own copy for a built-in, else its row: switched on, in the run's workspace `ws`, for this
- * template), reads its repos and signs the list for this one claim.
+ * template), reads its repos and signs the list for this one claim. For an environment the reply also has the
+ * row's setup.
  * Rejects when there is no run here, or the data plane refuses; kata-sdk then creates no claim. Only the reply's
- * `sealed` goes back, checked by the caller.
+ * `sealed` and `setup` go back, both checked by the caller.
  */
 export async function sealSandboxClaim(body: unknown): Promise<unknown> {
   const run = currentDataPlaneRun();
   if (!run) throw new Error("not in a data plane run");
   // exactly the contract's members: anything else (creds included) is never sent
   const sent = SealForClaimBody.parse(body);
-  return op(run, "/v1/sandbox/seal-for-claim", sent, z.object({ sealed: z.string() }).transform(({ sealed }) => ({ sealed })));
+  return op(run, "/v1/sandbox/seal-for-claim", sent, SealForClaimReply);
 }
 
 /** A result split into items (sift): references for each item, the head and the tail. */
