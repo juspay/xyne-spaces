@@ -4,6 +4,9 @@ import { DatabaseClient } from '@/database/client';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { bulkUpdateUserStatusTx } from '@/bypassAcl/transactions/userActivationService';
+import { orgMemberActiveElsewhereQuery } from '@/bypassAcl/userServices';
+import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
+import { revokeClawDevices } from '@/services/clawAgentService';
 import type { Db } from '@/database/db';
 
 export interface BulkStatusUpdateResult {
@@ -82,7 +85,7 @@ export class UserActivationService {
         // the batch, so no cross-tenant user is ever mutated below.
         const existingUsers = await this.prisma.user.findMany({
           where: { id: { in: batch }, workspaceId },
-          select: { id: true }
+          select: { id: true, orgMemberId: true }
         });
 
         const existingUserIds = new Set(existingUsers.map(u => u.id));
@@ -143,6 +146,9 @@ export class UserActivationService {
         for (const userGroupId of new Set(membershipsToHandOff.map(m => m.userGroupId))) {
           requestGroupDrain(userGroupId, workspaceId, 'members removed');
         }
+        if (status === UserStatus.INACTIVE) {
+          for (const user of existingUsers) await this.endWorkspaceAccess(user.id, user.orgMemberId, workspaceId);
+        }
 
         // Mark all as successful
         for (const userId of batch) {
@@ -171,6 +177,39 @@ export class UserActivationService {
     logger.info(`[bulkUpdateUserStatus] Completed: ${result.successful.length} successful, ${result.failed.length} failed`);
     return result;
   }
+
+  /**
+   * After a user is deactivated in `workspaceId` (committed above): their logins to that workspace and the
+   * transit keys registered under them, their Claw devices there, and, when this was the member's last active
+   * workspace, every session (refresh token, every device, push tokens). Each step is best-effort: a failure is
+   * logged and never undoes the deactivation.
+   */
+  private async endWorkspaceAccess(userId: string, orgMemberId: string, workspaceId: string): Promise<void> {
+    const reason = AuthSessionRevokeReason.ACCOUNT_DEACTIVATED;
+    const steps: Array<{ name: string; run: () => Promise<unknown> }> = [
+      {
+        name: 'sessions',
+        run: async () => {
+          await authSessionService.revokeWorkspaceForOrgMember(orgMemberId, workspaceId, reason);
+          if (!(await orgMemberActiveElsewhereQuery(orgMemberId, workspaceId))) {
+            await authSessionService.revokeAllForOrgMember(orgMemberId, reason);
+          }
+        },
+      },
+      { name: 'clawDevices', run: () => revokeClawDevices(userId, workspaceId) },
+    ];
+    const results = await Promise.allSettled(steps.map(step => step.run()));
+    results.forEach((r, index) => {
+      if (r.status === 'rejected') {
+        logger.error(`[bulkUpdateUserStatus] Ending workspace access failed: ${steps[index].name}`, {
+          userId,
+          workspaceId,
+          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+        });
+      }
+    });
+  }
+
 }
 
 export const userActivationService = UserActivationService.getInstance();

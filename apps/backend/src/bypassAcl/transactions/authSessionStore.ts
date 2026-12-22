@@ -162,6 +162,28 @@ export function revokeAuthSessionsForOrgMemberTx(orgMemberId: string, activeStat
   );
 }
 
+/**
+ * Delete an org member's workspace logins (workspace access rows) in one workspace, as a workspace
+ * deactivation ends them: the sessions themselves (and their refresh tokens) still serve the member's other
+ * workspaces. Returns the deleted access rows, whose registered transit keys go next.
+ */
+export function revokeWorkspaceAccessForOrgMemberTx(orgMemberId: string, workspaceId: string) {
+  return authSessionTransaction(
+    ['AuthSessionWorkspaceAccess'],
+    'workspace deactivation: ending an org member\'s logins to one workspace; tx is not ACL-wrapped',
+    db,
+    async tx => {
+      const rows = await tx.authSessionWorkspaceAccess.findMany({
+        where: { workspaceId, authSession: { orgMemberId } },
+        select: { id: true },
+      });
+      const ids = rows.map(row => row.id);
+      if (ids.length > 0) await tx.authSessionWorkspaceAccess.deleteMany({ where: { id: { in: ids } } });
+      return { sessionIds: [], workspaceAccessIds: ids } satisfies RevokedAuthSessions;
+    },
+  );
+}
+
 /** Revoke (delete) one auth session by id if still active (at most one session). */
 export function revokeAuthSessionByIdTx(id: string, activeStatus: AuthSessionStatus) {
   return authSessionTransaction(

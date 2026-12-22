@@ -9,6 +9,7 @@ import {
   replaceActiveAuthSessionTx,
   revokeActiveAuthSessionsTx,
   revokeAuthSessionByIdTx,
+  revokeWorkspaceAccessForOrgMemberTx,
   revokeAuthSessionsForOrgMemberTx,
   rotateAuthSessionTokenTx,
   type RevokedAuthSessions,
@@ -415,6 +416,18 @@ export class AuthSessionService {
     await this.deleteTransitKeys(revoked);
     logger.info('[AUTH-SESSION] Revoked all auth sessions for org member', { orgMemberId, reason, revoked: revoked.sessionIds.length });
     return revoked.sessionIds.length;
+  }
+
+  /**
+   * End an org member's logins to one workspace (a workspace deactivation): their workspace access rows and
+   * the transit keys registered under them. The sessions stay for the member's other workspaces. Returns the
+   * number of logins ended.
+   */
+  async revokeWorkspaceForOrgMember(orgMemberId: string, workspaceId: string, reason: AuthSessionRevokeReason): Promise<number> {
+    const revoked = await revokeWorkspaceAccessForOrgMemberTx(orgMemberId, workspaceId);
+    await this.deleteTransitKeys(revoked);
+    logger.info('[AUTH-SESSION] Ended an org member\'s workspace logins', { orgMemberId, workspaceId, reason, ended: revoked.workspaceAccessIds.length });
+    return revoked.workspaceAccessIds.length;
   }
 
   /** Revoke one auth session by id. Returns true when a row was revoked. */

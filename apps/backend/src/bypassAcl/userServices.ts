@@ -348,6 +348,15 @@ export function findAuthIdentityByEmailData(
  * UserService at module scope, and UserService imports this function — importing it back from
  * there would be a circular import.
  */
+/**
+ * Whether an org member is still an active user of a workspace other than `workspaceId`: a workspace
+ * deactivation ends the member's whole session (refresh token, every device) only when it was their last one.
+ */
+export function orgMemberActiveElsewhereQuery(orgMemberId: string, workspaceId: string): Promise<boolean> {
+  return asSystem(['User'], 'workspace deactivation: is the org member still active in another workspace', async () =>
+    (await db.user.count({ where: { orgMemberId, workspaceId: { not: workspaceId }, status: UserStatus.ACTIVE, leftAt: null } })) > 0);
+}
+
 export function ensureUserPresenceData(userId: string, workspaceId: string): Promise<void> {
   return asService(
     ['UserPresence'],
