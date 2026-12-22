@@ -5,12 +5,14 @@ import {
   finishActiveRun,
   normalizeExperimentContext,
   processTask,
+  sendCallback,
 } from "./routes/run.js";
 import { resolveTaskCommandMode } from "./task-commands.js";
 import type {
   CallableAgentLightSpec,
   CallableAgentSpec,
 } from "./agent-delegation.js";
+import { RunNotStartedError } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { withUsageScope } from "./llm-usage.js";
 import { pinRunSessionToken } from "./run-credentials.js";
@@ -331,6 +333,17 @@ export async function executeRunFromPayload(
     clog.error(
       `[run-execution] run threw (sessionId=${sessionId}): ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
     );
+    // Nothing of the run happened and no other pod has it, so this is its only answer.
+    if (err instanceof RunNotStartedError && callbackUrl && !activeRun.abortController.signal.aborted) {
+      await sendCallback(callbackUrl, trimmedSessionToken, {
+        sessionId,
+        userId: userId ?? null,
+        conversationId: conversationId ?? null,
+        agentSlug: agentSlug ?? null,
+        status: "failed",
+        error: "run_interrupted: the run could not be started — please retry",
+      });
+    }
     return "failed";
   } finally {
     finishActiveRun(sessionId, activeRun);

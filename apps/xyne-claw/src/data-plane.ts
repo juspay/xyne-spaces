@@ -291,14 +291,36 @@ async function op<T>(
   return out;
 }
 
+/** No claim ticket could be had, so the run never started here and no other pod holds it. */
+export class RunNotStartedError extends Error {}
+
+/** How long to ask again for a ticket while claw-auth answers 503, and how often. */
+const TICKET_WAIT_MS = 30_000;
+const TICKET_GAP_MS = 3_000;
+
+async function askForTicket(sessionToken: string): Promise<z.infer<typeof TicketReply>> {
+  const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/data-plane/ticket`;
+  const until = Date.now() + TICKET_WAIT_MS;
+  for (;;) {
+    const headers = { "content-type": "application/json", ...clawAuthHeaders("POST", url, sessionToken) };
+    try {
+      return await postJson(url, headers, "{}", TicketReply, "data plane: no claim ticket", AbortSignal.timeout(CALL_TIMEOUT_MS), (status, err) =>
+        status === 503 ? new RunNotStartedError(`data plane: no claim ticket: 503 ${err.error ?? ""}`.trim()) : undefined,
+      );
+    } catch (err) {
+      if (!(err instanceof RunNotStartedError) || Date.now() >= until) throw err;
+      log.warn(`[data-plane] ${err.message}; asking again`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, TICKET_GAP_MS));
+  }
+}
+
 /**
  * Bind the run to this pod: a claim ticket from claw-auth (by the run's session token),
  * then the claim at the data plane with this pod's public key.
  */
 async function claimDataPlaneRun(sessionId: string, sessionToken: string): Promise<DataPlaneRun> {
-  const ticketUrl = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/data-plane/ticket`;
-  const headers = { "content-type": "application/json", ...clawAuthHeaders("POST", ticketUrl, sessionToken) };
-  const ticket = await postJson(ticketUrl, headers, "{}", TicketReply, "data plane: no claim ticket", AbortSignal.timeout(CALL_TIMEOUT_MS));
+  const ticket = await askForTicket(sessionToken);
   const { runId, claimTicket, platformCredentialRef, classifierCredentialRef, task } = ticket.data;
   await op(undefined, "/v1/runs/claim", { runId, claimTicket, podKey: POD_PUBLIC_PEM }, z.unknown());
   const handle = randomBytes(16).toString("hex");

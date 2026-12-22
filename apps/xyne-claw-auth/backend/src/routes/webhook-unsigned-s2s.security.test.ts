@@ -75,11 +75,10 @@ vi.mock("../crypto.js", () => ({
   encrypt: vi.fn(() => "aa:bb:cc"),
 }));
 
+const getConnection = vi.hoisted(() => vi.fn((): { set: () => Promise<null> } => { throw new Error("no redis in test"); }));
 vi.mock("../redis.js", () => ({
   redisService: {
-    getConnection: () => {
-      throw new Error("no redis in test");
-    },
+    getConnection,
   },
 }));
 
@@ -122,6 +121,12 @@ vi.mock("../services/storageService.js", () => ({
   },
 }));
 
+vi.mock("../lib/spaces-delegation.js", async (original) => {
+  const real = await original<typeof import("../lib/spaces-delegation.js")>();
+  return { ...real, verifySpacesEvent: vi.fn(real.verifySpacesEvent) };
+});
+
+import { verifySpacesEvent } from "../lib/spaces-delegation.js";
 import { webhookRouter } from "./webhook.js";
 
 let baseUrl: string;
@@ -176,5 +181,14 @@ describe("Spaces webhooks: only the signed agent-app route remains", () => {
       expect(res.status).toBe(401);
       expect(((await res.json()) as { error?: string }).error).toBe("invalid event token");
     }
+  });
+
+  it("the agent route takes an event token once: 401 when used before, 503 when Redis can't say", async () => {
+    const event = { jti: "j1", purpose: "event", spacesUserId: "u1", workspaceId: "ws-1" } as never;
+    vi.mocked(verifySpacesEvent).mockResolvedValueOnce(event).mockResolvedValueOnce(event);
+    getConnection.mockReturnValueOnce({ set: async () => null });
+    const used = await post("/webhook/app/app-1");
+    expect([used.status, await used.json()]).toEqual([401, { success: false, error: "event replayed" }]);
+    expect((await post("/webhook/app/app-1")).status).toBe(503);
   });
 });

@@ -34,7 +34,7 @@ describe("webhook signature replay guard", () => {
     // The replay set only needs to cover the window in which a stale timestamp
     // would still pass; a shorter TTL reopens replays early, a longer one just
     // wastes memory. Deriving one from the other keeps them locked together.
-    expect(src).toContain("const SEEN_SIGNATURE_TTL_MS = MAX_TIMESTAMP_SKEW_MS");
+    expect(src).toContain("const SEEN_SIGNATURE_TTL_MS = 2 * MAX_TIMESTAMP_SKEW_MS");
     expect(src).toContain("Math.ceil(SEEN_SIGNATURE_TTL_MS / 1000)");
   });
 });

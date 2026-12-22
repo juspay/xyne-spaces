@@ -10,7 +10,7 @@ import { createLogger } from "../logger.js";
 const log = createLogger("claim-once");
 
 /** While Redis is down its client queues commands and retries for ever: stop waiting after this. */
-export const CLAIM_TIMEOUT_MS = 2_000;
+const CLAIM_TIMEOUT_MS = 2_000;
 
 export type Claim = "fresh" | "replay" | "unavailable";
 

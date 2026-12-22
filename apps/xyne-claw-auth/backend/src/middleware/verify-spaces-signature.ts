@@ -9,16 +9,14 @@
  *   3. Compute HMAC-SHA256 over the RAW request body.
  *   4. Timing-safe compare against `X-Xyne-Signature` header (hex).
  *
- * Every verification failure rejects with 401 (503 when Redis can't say whether it was used). The webhook handler trusts
+ * Every verification failure rejects with 401 (503 when Redis can't say whether the signature was used). The webhook handler trusts
  * payload identity and can run agents with that user's credentials, so an
  * unsigned or invalid callback must never reach a downstream handler.
  *
  * Notes / gotchas:
  *   - Requires `req.rawBody` set by the json `verify` callback in main.ts.
  *     If the body wasn't JSON or was empty we treat raw as `Buffer.alloc(0)`.
- *   - Reused for /webhook/:agentSlug only. The generic /webhook (no slug)
- *     route has no agent-attribution and is left alone — that path is
- *     legacy and not used in current Spaces flows.
+ *   - Mounted on POST /flow/action (routes/flow-action.ts).
  *   - Does NOT change req body shape. Downstream handlers continue to read
  *     req.body (JSON-parsed) as before.
  */
@@ -34,7 +32,8 @@ import { createLogger } from "../logger.js";
 const log = createLogger("verify-spaces-signature");
 
 const MAX_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
-const SEEN_SIGNATURE_TTL_MS = MAX_TIMESTAMP_SKEW_MS;
+// A body dated ahead by the skew stays current for twice as long.
+const SEEN_SIGNATURE_TTL_MS = 2 * MAX_TIMESTAMP_SKEW_MS;
 const SEEN_SIGNATURE_TTL_SEC = Math.ceil(SEEN_SIGNATURE_TTL_MS / 1000);
 
 /**
@@ -200,7 +199,7 @@ export async function verifySpacesSignature(
   // exactly what hard-blocks approvals ("duplicate signature"). Detected by the header.
   const isFlowAction = req.headers["x-xyne-event"] === "flow_action";
   if (!isFlowAction) {
-    const claim = await claimSignature(received);
+    const claim = await claimSignature(expected);
     if (claim === "unavailable") {
       res.status(503).json({ success: false, error: "Service authentication unavailable" });
       return;

@@ -5210,6 +5210,15 @@ function buildLateFollowUpCallbackUrl(callbackUrl: string): string | undefined {
   }
 }
 
+/** How long a result is offered again while claw-auth can't check who is calling, and how often. */
+const CALLBACK_UNAVAILABLE_WAIT_MS = 5 * 60_000;
+const CALLBACK_UNAVAILABLE_GAP_MS = 5_000;
+
+/** claw-auth's 503 from its auth gates (middleware/require-auth.ts): nothing of the call was done. */
+function refusedBeforeWork(status: number, body: string): boolean {
+  return status === 503 && /service authentication unavailable|authentication service unavailable/i.test(body);
+}
+
 export async function sendCallback(
   callbackUrl: ProgressDest,
   sessionToken: string,
@@ -5255,7 +5264,10 @@ export async function sendCallback(
   const backoffsMs = opts?.backoffsMs ?? [1000, 3000];
   const maxAttempts = backoffsMs.length + 1;
   let lastErr: unknown = null;
+  const unavailableUntil = Date.now() + CALLBACK_UNAVAILABLE_WAIT_MS;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Waiting can outlast this pod's hold on the run: its new owner then sends the result.
+    if (isFencedSession(fencedSid)) return false;
     try {
       const res = await callbackFetch(url, {
         method: "POST",
@@ -5284,6 +5296,11 @@ export async function sendCallback(
       clog.error(
         `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${text.slice(0, 300)}`,
       );
+      if (refusedBeforeWork(res.status, text) && Date.now() < unavailableUntil) {
+        attempt--; // not one of the attempts: the result was never looked at
+        await new Promise((resolve) => setTimeout(resolve, CALLBACK_UNAVAILABLE_GAP_MS));
+        continue;
+      }
       if (!retryable || attempt === maxAttempts) return false;
       lastErr = new Error(`HTTP ${res.status}`);
     } catch (err) {

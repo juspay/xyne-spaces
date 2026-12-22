@@ -108,6 +108,11 @@ describe("verifySpacesSignature", () => {
     expect(status).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledOnce();
     expect(mocks.warn).not.toHaveBeenCalled();
+    expect(mocks.redisSet).toHaveBeenCalledWith(expect.stringMatching(/^spaces-sig-replay:[0-9a-f]{64}$/), "1", "EX", 600, "NX");
+
+    // One key per signature, however its hex is written.
+    await verifySpacesSignature(request(rawBody, signature.toUpperCase()), response().res, vi.fn() as NextFunction);
+    expect(mocks.redisSet.mock.calls[1]).toEqual(mocks.redisSet.mock.calls[0]);
   });
 
   it.each([

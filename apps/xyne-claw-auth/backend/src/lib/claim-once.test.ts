@@ -4,7 +4,8 @@ const m = vi.hoisted(() => ({ set: vi.fn(), connect: vi.fn() }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: m.connect } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
-const { claimOnce, CLAIM_TIMEOUT_MS } = await import("./claim-once.js");
+const { claimOnce } = await import("./claim-once.js");
+const { claimEventJti, claimDelegationJti } = await import("./spaces-event-replay.js");
 
 describe("claimOnce", () => {
   beforeEach(() => {
@@ -29,10 +30,20 @@ describe("claimOnce", () => {
     expect(await claimOnce("k:2", 900)).toBe("unavailable");
   });
 
+  it("keeps event and delegation ids apart, each for 15 minutes", async () => {
+    m.set.mockResolvedValue("OK");
+    await claimEventJti("j1");
+    await claimDelegationJti("j1");
+    expect(m.set.mock.calls).toEqual([
+      ["spaces-event-replay:j1", "1", "EX", 900, "NX"],
+      ["spaces-delegation-replay:j1", "1", "EX", 900, "NX"],
+    ]);
+  });
+
   it("stops waiting for a Redis that never answers", async () => {
     m.set.mockReturnValue(new Promise(() => {}));
     const claim = claimOnce("k:3", 900);
-    await vi.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(await claim).toBe("unavailable");
   });
 });
