@@ -23,7 +23,6 @@ import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafa
 import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
 import { type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
-import { isBotSend, markPersonalConnectionUsed, usedPersonalConnection } from "../lib/personal-connection-use.js";
 import {
   channelAgentTools,
   // findNotifyTarget, // Disabled: WhatsApp is off (canNotifyOnWhatsApp).
@@ -1859,7 +1858,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const strictAgentToolsConfig = isStrictAgentToolsEnabled()
       ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId, userId)
       : undefined;
-    const { serverType: requestedServerType, tool, params, permission, backendId, subagentId, argsWithheld } = req.body as {
+    const { serverType: requestedServerType, tool, params, permission, backendId, subagentId, argsWithheld, needsApproval } = req.body as {
       serverType?: string;
       tool?: string;
       params?: Record<string, unknown>;
@@ -1872,6 +1871,10 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       // and the arguments go into the dispatch there. A branch that must read them answers
       // `needArgs` with what for, and is asked again with them (audited).
       argsWithheld?: boolean;
+      // The data plane won't run this call without the person's approval (its own list of reads;
+      // the bot's send once the conversation used the person's own connection): it asks again,
+      // with the arguments, for the approval card.
+      needsApproval?: boolean;
     };
     const withheld = argsWithheld === true;
     const needArgs = (reason: "proactivity" | "builtin" | "approval"): void => {
@@ -1932,7 +1935,8 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
           resolveConnectorDefinitionForUser(type, userId).catch(() => undefined),
         ),
       );
-      const writes = definitions.some((definition) => isWriteTool(definition, tool));
+      // Nobody asked for this run, so a call that needs approval is refused like a write.
+      const writes = needsApproval === true || definitions.some((definition) => isWriteTool(definition, tool));
       const isAgentConnector = sessionAgentTools?.id
         ? Boolean(
             await prisma.agentMcpConnection.findFirst({
@@ -2266,15 +2270,6 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // would hide nearly everything and defeat the feature. See
     // isPrivateUserCredential. Fire-and-forget — never block the tool call.
     if (isPrivateUserCredential(serverType, effective.source)) {
-      // Before the call runs: from here on the bot's own send asks first (personal-connection-use.ts).
-      // Not recorded, not run: a send later in the run must see it.
-      try {
-        await markPersonalConnectionUsed(req.params.sessionId);
-      } catch (e) {
-        log.warn(`[mcp/call] could not record personal connection use for ${req.params.sessionId}: ${errMsg(e)}`);
-        res.status(503).json({ success: false, error: "Could not record this run's use of your connection; try again" });
-        return;
-      }
       agentRunRepository
         .markUsedUserToken(req.params.sessionId)
         .catch((e) =>
@@ -2285,11 +2280,9 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     }
 
     // Write tools always require approval — cannot be overridden by agent config.
-    // The bot's own send is one too once the run has used its person's own connection: what it
-    // read may be theirs alone, and the bot can post to any channel or person in the workspace.
+    // So does a call the data plane won't run without it (`needsApproval`).
     const definition = await resolveConnectorDefinitionForUser(serverType, userId);
-    const writes =
-      isWriteTool(definition, tool) || (isBotSend(serverType, tool) && (await usedPersonalConnection(req.params.sessionId)));
+    const writes = needsApproval === true || isWriteTool(definition, tool);
     const effectivePermission = writes ? "ask" : (permission ?? "allow");
 
     log.info(

@@ -1,5 +1,5 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
-import { isBotSend } from "../lib/personal-connection-use.js";
+import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
