@@ -67,7 +67,7 @@ async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: s
   const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
   if (!person) return remember(req, await runPrincipal(run));
   const org = orgId ?? person.orgId;
-  return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug });
+  return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug, ...(run.ws ? { workspaceId: run.ws } : {}) });
 }
 
 /**
