@@ -370,6 +370,17 @@ describe('home items', () => {
     const copy = artifact('page.html', 'FILE');
     expect(homeItems([design, copy], '').map(row => row.id)).toEqual(['design']);
   });
+
+  it('keeps other html files once the thread has a design', () => {
+    const design = artifact('design', 'DESIGN_HTML', { latestVersionRef: 'ref-page.html' });
+    const report = artifact('report.html', 'FILE');
+    const notes = artifact('notes.htm', 'FILE');
+    expect(homeItems([design, report, notes], '').map(row => row.id)).toEqual([
+      'design',
+      'report.html',
+      'notes.htm',
+    ]);
+  });
 });
 
 describe('home entries', () => {

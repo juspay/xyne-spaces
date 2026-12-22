@@ -338,11 +338,8 @@ function isDesignCopy(
   all: readonly ConversationArtifact[],
 ): boolean {
   if (artifact.kind !== 'FILE') return false;
-  const designs = all.filter(other => other.kind === 'DESIGN_HTML');
-  if (designs.length === 0) return false;
-  return (
-    designs.some(design => design.latestVersionRef === artifact.refId) ||
-    /\.html?$/i.test(artifact.title)
+  return all.some(
+    other => other.kind === 'DESIGN_HTML' && other.latestVersionRef === artifact.refId,
   );
 }
 

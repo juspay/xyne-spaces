@@ -54,7 +54,8 @@ export interface SharedWorkspacePanelProps {
   panelKey: string;
   conversationId: string | null;
   channelId?: string | null;
-  openRequest?: PanelOpenRequest | null;
+  openRequests?: readonly PanelOpenRequest[];
+  onOpenRequestsHandled?: (throughSeq: number) => void;
   linkRequest?: PanelLinkRequest | null;
   onLinkRequestHandled?: (seq: number) => void;
   fileRequest?: PanelFileRequest | null;

@@ -19,7 +19,7 @@ import type { SharedWorkspacePanel as SharedWorkspacePanelComponent } from '../.
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
-  consumeNewThreadArtifact,
+  consumeNewThreadArtifacts,
   consumeThreadCard,
   consumeThreadFile,
   consumeThreadLink,
@@ -53,10 +53,15 @@ const ThreadArtifactsPane = ({
     [loadAttempt],
   );
   const retryPanelLoad = useCallback((): void => setLoadAttempt(attempt => attempt + 1), []);
-  const { newArtifact, newLink, newFile, newCard, panelCommands } = useThreadArtifactsPane(paneKey);
-  const openRequest = useMemo<PanelOpenRequest | null>(
-    () => (newArtifact ? { seq: newArtifact.seq, artifactId: newArtifact.id } : null),
-    [newArtifact],
+  const { newArtifacts, newLink, newFile, newCard, panelCommands } =
+    useThreadArtifactsPane(paneKey);
+  const openRequests = useMemo<readonly PanelOpenRequest[]>(
+    () => newArtifacts.map(pending => ({ seq: pending.seq, artifactId: pending.id })),
+    [newArtifacts],
+  );
+  const handleOpenRequestsHandled = useCallback(
+    (throughSeq: number): void => consumeNewThreadArtifacts(paneKey, throughSeq),
+    [paneKey],
   );
   const linkRequest = useMemo<PanelLinkRequest | null>(
     () => (newLink ? { seq: newLink.seq, url: newLink.url } : null),
@@ -66,7 +71,6 @@ const ThreadArtifactsPane = ({
     () => (newFile ? { seq: newFile.seq, file: newFile.file } : null),
     [newFile],
   );
-  const pendingSeq = newArtifact?.seq ?? null;
   const pendingLinkSeq = newLink?.seq ?? null;
   const handleLinkRequestHandled = useCallback(
     (seq: number): void => consumeThreadLink(paneKey, seq),
@@ -89,15 +93,6 @@ const ThreadArtifactsPane = ({
   const handleCommandsHandled = useCallback(
     (throughSeq: number): void => consumeThreadPanelCommands(paneKey, throughSeq),
     [paneKey],
-  );
-
-  useEffect(
-    () => (): void => {
-      if (pendingSeq !== null) {
-        consumeNewThreadArtifact(paneKey, pendingSeq);
-      }
-    },
-    [paneKey, pendingSeq],
   );
 
   useEffect(
@@ -156,7 +151,8 @@ const ThreadArtifactsPane = ({
           panelKey={paneKey}
           conversationId={conversationId}
           channelId={channelId}
-          openRequest={openRequest}
+          openRequests={openRequests}
+          onOpenRequestsHandled={handleOpenRequestsHandled}
           linkRequest={linkRequest}
           onLinkRequestHandled={handleLinkRequestHandled}
           fileRequest={fileRequest}

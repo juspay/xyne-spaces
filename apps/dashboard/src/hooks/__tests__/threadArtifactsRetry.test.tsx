@@ -118,6 +118,19 @@ it('treats the first good load after a failed one as a first load, then opens re
   expect(announce).toHaveBeenCalledWith('thread-1', 'new');
 });
 
+it('opens every item one refresh brings, oldest first, and leaves uploads alone', () => {
+  const existing = artifact('old', '2026-12-19T10:00:00Z');
+  render({ artifacts: [existing], isLoading: false, isError: false });
+  const later = artifact('later', '2026-12-19T12:00:00Z');
+  const earlier = artifact('earlier', '2026-12-19T11:00:00Z');
+  const upload = { ...artifact('upload', '2026-12-19T13:00:00Z'), kind: 'UPLOAD' } as const;
+  render({ artifacts: [existing, later, upload, earlier], isLoading: false, isError: false });
+  expect(announce.mock.calls).toEqual([
+    ['thread-1', 'earlier'],
+    ['thread-1', 'later'],
+  ]);
+});
+
 it('keeps what it knew when a refetch fails, so nothing reopens after it recovers', () => {
   const existing = artifact('old', '2026-12-19T10:00:00Z');
   render({ artifacts: [existing], isLoading: false, isError: false });

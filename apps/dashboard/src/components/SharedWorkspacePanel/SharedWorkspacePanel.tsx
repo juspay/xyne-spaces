@@ -56,7 +56,8 @@ function SharedWorkspacePanelInner({
   panelKey,
   conversationId,
   channelId = null,
-  openRequest,
+  openRequests,
+  onOpenRequestsHandled,
   linkRequest,
   onLinkRequestHandled,
   fileRequest,
@@ -85,15 +86,16 @@ function SharedWorkspacePanelInner({
     prune(new Set(artifactsById.keys()));
   }, [artifactsById, isLoading, isError, prune]);
 
-  const requestSeq = openRequest?.seq ?? null;
-  const requestArtifactId = openRequest?.artifactId ?? null;
-  const handledRequest = useRef<number | null>(null);
+  const handledOpen = useRef(0);
   useEffect(() => {
-    if (requestSeq === null || !requestArtifactId) return;
-    if (handledRequest.current === requestSeq || isLoading) return;
-    handledRequest.current = requestSeq;
-    openArtifact(openTargetId(artifacts, requestArtifactId));
-  }, [requestSeq, requestArtifactId, artifacts, isLoading, openArtifact]);
+    if (isLoading || !openRequests) return;
+    const pending = openRequests.filter(request => request.seq > handledOpen.current);
+    const last = pending[pending.length - 1];
+    if (!last) return;
+    pending.forEach(request => openArtifact(openTargetId(artifacts, request.artifactId)));
+    handledOpen.current = last.seq;
+    onOpenRequestsHandled?.(last.seq);
+  }, [openRequests, artifacts, isLoading, openArtifact, onOpenRequestsHandled]);
 
   const linkSeq = linkRequest?.seq ?? null;
   const linkUrl = linkRequest?.url ?? null;

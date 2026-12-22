@@ -114,20 +114,13 @@ export function openPanelFocus(
   return true;
 }
 
-function newestCreated(
+function newlyCreated(
   artifacts: readonly ConversationArtifact[],
   known: ReadonlySet<string>,
-): ConversationArtifact | null {
-  let newest: ConversationArtifact | null = null;
-  for (const artifact of artifacts) {
-    if (known.has(artifact.id) || artifact.kind === 'UPLOAD') {
-      continue;
-    }
-    if (!newest || Date.parse(artifact.createdAt) > Date.parse(newest.createdAt)) {
-      newest = artifact;
-    }
-  }
-  return newest;
+): ConversationArtifact[] {
+  return artifacts
+    .filter(artifact => !known.has(artifact.id) && artifact.kind !== 'UPLOAD')
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
 
 const APPLIED_PREFERENCE_KEY = 'xyne:agent-thread-preference-at';
@@ -226,8 +219,7 @@ export function useThreadArtifacts(
     if (known?.conversationId !== conversationId) {
       return;
     }
-    const created = newestCreated(current, known.ids);
-    if (created) {
+    for (const created of newlyCreated(current, known.ids)) {
       announceNewThreadArtifact(conversationId, created.id);
     }
   }, [conversationId, watchedId, artifacts, isLoading, isError]);
