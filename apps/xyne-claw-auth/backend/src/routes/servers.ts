@@ -27,6 +27,7 @@ import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
 import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 
 const router = Router();
 
@@ -131,7 +132,7 @@ router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async 
   // org's admins only (they review it).
   const admin = !!requesterId && !!orgId && (await isOrgAdmin(requesterId, orgId));
   const listed = servers.filter(
-    (s) => isVisibleInOrg(s, orgId) && (!s.custom || s.custom.status === "approved" || admin || s.custom.ownerUserId === requesterId),
+    (s) => isVisibleInOrg(s, orgId) && !SPACES_SERVERS.has(s.type) && (!s.custom || s.custom.status === "approved" || admin || s.custom.ownerUserId === requesterId),
   );
   ok(res, listed.map(catalogRow));
 }));

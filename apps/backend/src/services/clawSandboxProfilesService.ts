@@ -52,7 +52,8 @@ async function call<T>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unkn
 export const listClawSandboxProfiles = async (workspaceId: string): Promise<ClawSandboxProfile[]> =>
   call('GET', `?${await workspaceQuery(workspaceId)}`);
 
-export const listClawSandboxTemplates = (): Promise<string[]> => call('GET', '/templates');
+export const listClawSandboxTemplates = async (workspaceId: string): Promise<string[]> =>
+  call('GET', `/templates?${await workspaceQuery(workspaceId)}`);
 
 export async function isClawAdminUser(userId: string): Promise<boolean> {
   return (

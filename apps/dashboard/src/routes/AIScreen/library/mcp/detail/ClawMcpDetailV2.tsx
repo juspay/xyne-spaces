@@ -8,7 +8,6 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button/Button';
 import { useAuth } from '@/hooks/useAuth';
 import {
-  autoConnectSpaces,
   canEditMcpDefinition,
   createMcpConnection,
   deleteMcpConnection,
@@ -20,6 +19,7 @@ import {
   startMcpOAuth,
 } from '@/services/claw/clawMcpService';
 import { useMcpHealth } from '@/hooks/useClawMcp';
+import { queryClient } from '@/services/clients/queryClient';
 import {
   approveClawDevice,
   isClawDeviceNotApproved,
@@ -113,6 +113,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
   // Only connectors with fields have anything to re-enter; an OAuth connector
   // is re-authorised by connecting again, not by editing a form.
   const canEditCredentials = credentialFields.length > 0;
+  const signsIn =
+    !!server && (server.oauth || server.type === 'google' || server.type === 'microsoft');
   const health = useMcpHealth(connected ? connection?.id : undefined, {
     serverType: server?.type,
   });
@@ -183,7 +185,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
 
   /**
    * Same branch order claw's own MCP page uses: OAuth connectors redirect to
-   * consent, Spaces self-connects from the session, and anything else with no
+   * consent, and anything else with no
    * credential form is created outright. Credential-form connectors are not
    * handled here — see the note rendered beside the button.
    */
@@ -201,10 +203,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
 
     setConnecting(true);
     try {
-      if (server.type === 'xyne-spaces') {
-        await autoConnectSpaces(user.id);
-        refetch();
-      } else if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
+      if (signsIn) {
         openOAuthConsent(await startMcpOAuth(user.id, server.type));
         return;
       } else {
@@ -279,26 +278,28 @@ const ClawMcpDetailV2 = (): ReactElement => {
                       )}
                     </span>
                   </Tooltip>
-                  <Tooltip
-                    content={
-                      connected
-                        ? 'Runs with the key you connected.'
-                        : orgCovered
-                          ? 'Runs with a key your organisation shares. Connect your own to use it instead.'
-                          : 'Needs a key before this connector can do anything.'
-                    }
-                    side='top'
-                  >
-                    <span className='flex'>
-                      <Pill tone={connected || orgCovered ? 'success' : 'neutral'}>
-                        {connected
-                          ? 'Connected'
+                  {(server || entry.isGateway) && (
+                    <Tooltip
+                      content={
+                        connected
+                          ? 'Runs with the key you connected.'
                           : orgCovered
-                            ? 'Available via org'
-                            : 'Not connected'}
-                      </Pill>
-                    </span>
-                  </Tooltip>
+                            ? 'Runs with a key your organisation shares. Connect your own to use it instead.'
+                            : 'Needs a key before this connector can do anything.'
+                      }
+                      side='top'
+                    >
+                      <span className='flex'>
+                        <Pill tone={connected || orgCovered ? 'success' : 'neutral'}>
+                          {connected
+                            ? 'Connected'
+                            : orgCovered
+                              ? 'Available via org'
+                              : 'Not connected'}
+                        </Pill>
+                      </span>
+                    </Tooltip>
+                  )}
                   {server?.enabled === false && <Pill tone='neutral'>Inactive</Pill>}
                 </div>
 
@@ -397,7 +398,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
             {connected && connection && (
               <div className='flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground'>
                 {health.isFetching ? (
-                  <span>Checking connection…</span>
+                  <span>Connected, checking…</span>
                 ) : healthNeedsApproval ? (
                   <span>Approve this browser to check this connection.</span>
                 ) : health.isError ? (
@@ -406,7 +407,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
                   <span className={health.data.healthy ? undefined : 'text-destructive'}>
                     {health.data.healthy
                       ? `Healthy · ${health.data.latencyMs} ms`
-                      : `Not working: ${health.data.message}`}
+                      : `Needs attention: ${health.data.message}`}
                     {' · checked '}
                     {formatDistanceToNow(health.dataUpdatedAt, { addSuffix: true })}
                   </span>
@@ -431,6 +432,18 @@ const ClawMcpDetailV2 = (): ReactElement => {
                     data-track-name='FixMcpCredentials'
                   >
                     Update credentials
+                  </Button>
+                )}
+                {health.data?.healthy === false && signsIn && (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    onClick={(): void => void handleConnect()}
+                    disabled={connecting}
+                    data-track-category='Claw MCP'
+                    data-track-name='ReconnectMcp'
+                  >
+                    Reconnect
                   </Button>
                 )}
               </div>
@@ -577,7 +590,10 @@ const ClawMcpDetailV2 = (): ReactElement => {
           userId={user.id}
           open={credentialsOpen}
           onOpenChange={setCredentialsOpen}
-          onConnected={refetch}
+          onConnected={(): void => {
+            refetch();
+            void queryClient.invalidateQueries({ queryKey: ['claw-mcp-health'] });
+          }}
         />
       )}
 

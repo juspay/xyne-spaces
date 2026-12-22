@@ -652,6 +652,7 @@ export const NotificationHandler: React.FC = () => {
             toast.error("Couldn't finish connecting. Start again from the connector.");
             return;
           }
+          void queryClient.invalidateQueries({ queryKey: ['claw-mcp-health'] });
           // Pages that list connections refetch on `?<type>_connected=true`, as after a web sign-in.
           const params = new URLSearchParams(window.location.search);
           params.set(`${done.serverType}_connected`, 'true');

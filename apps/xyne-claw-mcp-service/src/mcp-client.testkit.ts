@@ -1,10 +1,5 @@
-/**
- * Client of the MCP service, as claw-auth uses it. The caller supplies signing and sending.
- * claw-auth lists and calls only with credentials it holds itself (`inline`: ones it issued, or
- * ones a person just typed and is connecting); a stored connection is opened only by the data
- * plane, which dispatches for it.
- */
-import type { ShapedResult } from "./shape.js";
+/** Client of the MCP service for its tests; in production the data plane (Rust) calls it. */
+import type { ShapedResult } from "xyne-claw-shared/mcp/shape";
 import {
   bodyHash,
   MCP_SERVICE_PATHS,
@@ -14,7 +9,7 @@ import {
   type ListResult,
   type ServiceResponse,
   type ToolDescriptor,
-} from "./protocol.js";
+} from "xyne-claw-shared/mcp/protocol";
 
 export const SERVICE_ASSERTION_HEADER = "x-service-assertion";
 

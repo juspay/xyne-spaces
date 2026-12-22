@@ -324,8 +324,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
       if (server?.type === "google") {
         setShowAddConnection(false);
         setEditConnectionServerId(undefined);
-        const { connectGoogle } = await import("../lib/api");
-        const authUrl = await connectGoogle(userId);
+        const { connectOAuth } = await import("../lib/api");
+        const authUrl = await connectOAuth(userId, "google");
         window.location.href = authUrl;
         return;
       }
@@ -333,8 +333,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
       if (server?.type === "microsoft") {
         setShowAddConnection(false);
         setEditConnectionServerId(undefined);
-        const { connectMicrosoft } = await import("../lib/api");
-        const authUrl = await connectMicrosoft(userId);
+        const { connectOAuth } = await import("../lib/api");
+        const authUrl = await connectOAuth(userId, "microsoft");
         window.location.href = authUrl;
         return;
       }

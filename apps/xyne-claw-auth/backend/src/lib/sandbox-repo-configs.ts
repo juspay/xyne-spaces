@@ -285,16 +285,6 @@ export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId
   return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);
 }
 
-/**
- * The code's built-ins plus every org's workspace profiles, each stamped with its workspace: the
- * templates Spaces lists when it names no workspace (/internal/sandbox-profiles/templates). An org's
- * edit of a built-in is not in it. The runtime gets only its run's (loadEffectiveRepoConfigs).
- */
-export async function loadRuntimeRepoConfigs(): Promise<RepoConfigMap> {
-  const rows = (await sandboxRepoConfigRepository.listAllOrgs()).filter((row) => row.workspaceId);
-  return buildEffectiveRepoConfigs(overridesOf(rows), DEFAULT_REPO_CONFIGS);
-}
-
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === "object") {
