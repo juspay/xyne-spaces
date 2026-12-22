@@ -15,6 +15,7 @@ import {
   type SandboxEnvironmentFields,
   type SandboxEnvironmentPreview,
   type SandboxEnvironmentRequestDetail,
+  type SandboxOffDiskRepo,
   type SandboxOrgState,
   type SandboxRepoAccess,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
@@ -129,6 +130,32 @@ function Notice({ title, children }: { title: string; children: ReactNode }): Re
       </span>
       {children}
     </div>
+  );
+}
+
+const OFF_DISK_REASON: Record<SandboxOffDiskRepo['reason'], string> = {
+  bitbucket: 'on Bitbucket',
+  private: 'private on GitHub',
+  unknown: 'GitHub did not say whether it is public',
+};
+
+/** The repositories the builder leaves off the disk: it clones public GitHub repositories only, with no login. */
+function OffDisk({ repos }: { repos: SandboxOffDiskRepo[] }): ReactElement | null {
+  if (repos.length === 0) return null;
+  return (
+    <Notice title='Not on the disk: each sandbox clones these when it starts'>
+      <span className='text-xs text-muted-foreground'>
+        The builder has no git key and no token: it clones only public GitHub repositories, with no
+        login. These are cloned by each sandbox through the git gateway, with your organization’s
+        own token there, and no packages are installed for them in advance.
+      </span>
+      {repos.map(repo => (
+        <span key={repo.repo} className='block font-mono text-xs'>
+          {repo.repo} → {repo.folder}{' '}
+          <span className='font-sans text-muted-foreground'>· {OFF_DISK_REASON[repo.reason]}</span>
+        </span>
+      ))}
+    </Notice>
   );
 }
 
@@ -363,7 +390,7 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           {timeoutText(fields.idleTimeoutMs)}
         </Entry>
       </div>
-      <Entry label='Repositories (the only code on the disk and on a run’s list)'>
+      <Entry label='Repositories (a run’s list; the disk holds the public GitHub ones)'>
         {fields.repos.map((repo, index) => (
           <span key={index} className='block font-mono'>
             {repo.url} @ {repo.branch}
@@ -372,6 +399,7 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           </span>
         ))}
       </Entry>
+      {detail.preview?.ok && <OffDisk repos={detail.preview.offDisk} />}
       <GitOrgs
         orgs={orgs}
         orgTokens={orgTokens}
@@ -401,8 +429,8 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           Extra build commands · read these before approving
         </span>
         <span className='text-xs text-muted-foreground'>
-          The only free text that runs in the builder. It runs after the clone, in a step that has
-          no git key.
+          The only free text that runs in the builder. It runs after the clone, in the main
+          repository, in a step that has no git.
         </span>
         <pre className={`mt-1 ${code}`}>
           {fields.extraBuildCommands?.trim()

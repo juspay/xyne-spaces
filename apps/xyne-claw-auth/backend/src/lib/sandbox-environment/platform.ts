@@ -16,9 +16,9 @@ import { z } from "zod";
  *    memory sizes, the warm count range). Enough to fill in and submit a request.
  *  - `cluster`: what only the cluster's operator knows (namespace, storage
  *    class, machines, each image, the git hosts the git gateway serves and the
- *    orgs whose token it already has, how a builder clones from each git host
- *    and the NAME of the Secret with its key, where the proxy and the gateway
- *    are). It holds no key.
+ *    orgs whose token it already has, where the proxy and the gateway are). It
+ *    holds no key and names none: a builder clones public repositories only,
+ *    with no login (generate.ts).
  *    Needed to GENERATE files. When a value is missing nothing is generated
  *    and the caller is told which one: there is no default address or image a
  *    file could silently carry.
@@ -40,8 +40,6 @@ const dnsName = z
   .string()
   .max(253)
   .regex(new RegExp(`^${dnsLabel.source}(?:\\.${dnsLabel.source})*$`), "must be a lowercase DNS name");
-/** A name with a dot that is not an address: its last part starts with a letter. */
-const DOMAIN_NAME = /\.[a-z][a-z0-9-]*$/;
 const k8sName = z.string().regex(new RegExp(`^${dnsLabel.source}$`), "must be a Kubernetes name (lowercase letters, digits, dashes)");
 const port = z.number().int().min(1).max(65535);
 /** A whole number of cores or mebibytes/gibibytes: "2", "500m", "512Mi", "16Gi". */
@@ -71,9 +69,6 @@ const resources = z
 const labelKey = z.string().regex(/^(?:[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/)?[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$/, "must be a Kubernetes label key");
 const LABEL_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$/;
 
-/** `domain` is `host` or one of its subdomains. */
-const isAtOrUnder = (domain: string, host: string): boolean => domain === host || domain.endsWith(`.${host}`);
-
 const listsSchema = z.strictObject({
   /** id → the name the form shows. The image itself is in cluster.images. */
   images: z.record(k8sName, z.strictObject({ label: z.string().min(1).max(80) })),
@@ -85,39 +80,7 @@ const listsSchema = z.strictObject({
   placeholderWords: z.array(z.string().regex(/^[a-z_]+:?$/, 'must be "word" or "word:"')),
 });
 
-/** The one port the proxy lets a builder's ssh connect to (its rule: CONNECT, to port 443). */
-export const BUILDER_SSH_PORT = 443;
 const clawOrgId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "must be an organization's id");
-/**
- * How a builder's clone step reaches one git host over ssh, and which key each Claw org's builders use there. The key
- * itself is in the cluster, in the Secret named here; it is in no file claw-auth reads or writes.
- */
-const builderGitHost = z
-  .strictObject({
-    /** The name ssh connects to ("ssh.github.com"): the one git host its builder may reach, never a sandbox. */
-    sshHost: dnsName.regex(DOMAIN_NAME, "must be a site name with at least one dot"),
-    sshPort: z.literal(BUILDER_SSH_PORT, { error: `must be ${BUILDER_SSH_PORT}: the proxy lets a builder connect to no other port` }),
-    sshUser: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/, "must be a user name"),
-    /**
-     * Each Claw org's own key, by the org's id (claw-auth's organization id): the Secret in the sandboxes' namespace that
-     * holds it, and its item there. Names, never the key. A key reads what its owner can read, so it clones for that org
-     * only: an org that is not here can't have an environment built from this host. Empty: no org can.
-     */
-    keys: z.record(
-      clawOrgId,
-      z.strictObject({ secretName: k8sName, privateKeyItem: z.string().regex(/^[-._a-zA-Z0-9]{1,253}$/, "must be the name of an item of the Secret") }),
-    ),
-    /** The host's public keys, as lines of a known_hosts file. A host that shows any other key is refused. */
-    knownHosts: z.array(z.string()).min(1),
-  })
-  .superRefine((host, context) => {
-    host.knownHosts.forEach((line, index) => {
-      const [name, type = "", key = "", ...more] = line.split(" ");
-      if (name !== `[${host.sshHost}]:${host.sshPort}` || !/^(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521))$/.test(type) || !/^AAAA[A-Za-z0-9+/]{20,2000}={0,2}$/.test(key) || more.length > 0) {
-        context.addIssue({ code: "custom", path: ["knownHosts", index], message: `must be "[${host.sshHost}]:${host.sshPort} <key type> <public key>"` });
-      }
-    });
-  });
 
 const clusterSchema = z.strictObject({
   namespace: k8sName,
@@ -168,13 +131,6 @@ const clusterSchema = z.strictObject({
    */
   gatewayLoginsClawOrg: clawOrgId.optional(),
   /**
-   * How a builder clones from each git host, by the host as it stands on gatewayGitHosts. A builder fills a disk before
-   * any sandbox exists, so it does not go through the gateway: its clone step, and nothing else, gets a git key, its own
-   * Claw org's. A request with a repository on a host its org has no key for is refused. Required: an empty one says
-   * there are none.
-   */
-  builderGitHosts: z.record(dnsName, builderGitHost),
-  /**
    * The git gateway's CA certificate (public) in the sandbox namespace. The gateway is HTTPS only, with a
    * certificate from its own CA for its address; a sandbox trusts that CA for git and no other.
    */
@@ -190,20 +146,11 @@ export type SandboxEnvironmentLists = z.infer<typeof listsSchema>;
 export type SandboxEnvironmentCluster = z.infer<typeof clusterSchema>;
 export type ResourceSize = z.infer<typeof resources>;
 
-/** How one Claw org's builders clone from one git host: the host, and that org's own key. */
-export type BuilderGitHost = Omit<z.infer<typeof builderGitHost>, "keys"> & z.infer<typeof builderGitHost>["keys"][string];
-
-/**
- * The cluster's values as one Claw org has them: builderGitHosts holds only the hosts it has a builder key for, with that
- * key's place. All that makes or checks an environment's files takes these, so no other org's key can get into them.
- */
-export type OrgCluster = Omit<SandboxEnvironmentCluster, "builderGitHosts"> & { clawOrg: string; builderGitHosts: Record<string, BuilderGitHost> };
+/** The cluster's values for the files of one Claw org's environment: the same for every org, with the org named. */
+export type OrgCluster = SandboxEnvironmentCluster & { clawOrg: string };
 
 export function clusterFor(cluster: SandboxEnvironmentCluster, clawOrg: string): OrgCluster {
-  const builderGitHosts = Object.fromEntries(
-    Object.entries(cluster.builderGitHosts).flatMap(([host, { keys, ...reached }]) => (Object.hasOwn(keys, clawOrg) ? [[host, { ...reached, ...keys[clawOrg]! }]] : [])),
-  );
-  return { ...cluster, clawOrg, builderGitHosts };
+  return { ...cluster, clawOrg };
 }
 
 /** The git orgs whose token an operator set up on the gateway by hand for this Claw org: none for any other. */
@@ -217,15 +164,6 @@ export interface SandboxEnvironmentPlatform {
   /** null with `clusterProblems` set: requests can be made and read, files cannot be generated. */
   cluster: SandboxEnvironmentCluster | null;
   clusterProblems: string[];
-}
-
-/** The Secrets with a builder key that are named for more than one Claw org. */
-function secretsOfTwoOrgs(cluster: SandboxEnvironmentCluster): string[] {
-  const orgsOf = new Map<string, Set<string>>();
-  for (const { keys } of Object.values(cluster.builderGitHosts)) {
-    for (const [clawOrg, { secretName }] of Object.entries(keys)) orgsOf.set(secretName, (orgsOf.get(secretName) ?? new Set()).add(clawOrg));
-  }
-  return [...orgsOf].flatMap(([secret, orgs]) => (orgs.size > 1 ? [secret] : []));
 }
 
 function problemsOf(error: z.ZodError, part: string): string[] {
@@ -261,14 +199,6 @@ export function parseSandboxEnvironmentPlatform(input: unknown): SandboxEnvironm
         .map((org) => `cluster.gatewayOrgsSetUpByHand: ${org} is not on a host of gatewayGitHosts`),
       // whose logins these are: without it they would count for every org
       ...(cluster.gatewayOrgsSetUpByHand.length > 0 && !cluster.gatewayLoginsClawOrg ? ["cluster.gatewayLoginsClawOrg: name the Claw org the logins set up by hand are for"] : []),
-      ...Object.entries(cluster.builderGitHosts).flatMap(([host, { sshHost }]) => [
-        // a disk cloned from a host the gateway does not serve would give sandboxes whose git reaches nothing
-        ...(cluster.gatewayGitHosts.includes(host) ? [] : [`cluster.builderGitHosts.${host}: the git gateway does not serve this host (gatewayGitHosts)`]),
-        // the key of one host is never shown to another
-        ...(isAtOrUnder(sshHost, host) ? [] : [`cluster.builderGitHosts.${host}.sshHost: must be ${host} or a name under it`]),
-      ]),
-      // a Secret holds one org's key: named for two, one would clone with the other's
-      ...secretsOfTwoOrgs(cluster).map((secret) => `cluster.builderGitHosts: Secret ${secret} is named for two organizations; each needs a Secret of its own`),
     ];
     if (result.clusterProblems.length > 0) result.cluster = null;
   }

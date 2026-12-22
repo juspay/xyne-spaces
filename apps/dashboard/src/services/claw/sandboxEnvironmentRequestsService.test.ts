@@ -241,6 +241,7 @@ const CHOICES = {
     { org: 'github.com/acme', state: 'missing' },
   ],
   refused: [],
+  offDisk: [],
 };
 /** TEST ONLY: shaped like a fine-grained GitHub token, made up here. */
 const TOKEN = `github_pat_${'TESTONLY'.repeat(4)}`;
@@ -682,7 +683,7 @@ describe('sandbox environment requests in the dashboard service', () => {
       const fieldsShown = (fields: unknown, rest: Record<string, unknown> = {}): Detail =>
         shownRequest({ fields, ...rest });
       const files = (entries: unknown[]): Detail =>
-        shownRequest({ preview: { ok: true, fingerprint: 'f', files: entries } });
+        shownRequest({ preview: { ok: true, fingerprint: 'f', files: entries, offDisk: [] } });
       const one = { path: BUILDER, content: BUILDER_TEXT, sha256: '' };
       const odd: Record<string, Detail> = {
         'a field the screen does not know': fieldsShown({ ...FIELDS, hooks: 'x' }),

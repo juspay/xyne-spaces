@@ -44,7 +44,6 @@ describe("the platform file that ships in this repo", () => {
       "buildTimeoutSeconds",
       "gatewayGitHosts",
       "gatewayOrgsSetUpByHand",
-      ...["sshHost", "sshPort", "sshUser", "keys.EXAMPLE-claw-org-id.secretName", "keys.EXAMPLE-claw-org-id.privateKeyItem", "knownHosts"].map((key) => `builderGitHosts.github.com.${key}`),
       "gitGatewayCa.configMap",
       "gitGatewayCa.key",
       "services.gitGateway.address",
@@ -69,15 +68,15 @@ describe("the platform file that ships in this repo", () => {
     expect(text).not.toMatch(/gcr\.io|pkg\.dev|\.internal\b/);
   });
 
-  it("refuses a cluster part with no runtime class, no list of reserved names, no git host or no builder git hosts", () => {
+  it("refuses a cluster part with no runtime class, no list of reserved names or no git host, and one that still names builder keys", () => {
     const { runtimeClass: _class, ...noClass } = TEST_PLATFORM_FILE.cluster;
     expect(parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: noClass }).clusterProblems.join()).toContain("cluster.runtimeClass");
     const { reservedNames: _names, ...noNames } = TEST_PLATFORM_FILE.cluster;
     expect(parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: noNames }).clusterProblems.join()).toContain("cluster.reservedNames");
     const problemsOf = (cluster: Record<string, unknown>): string => parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster }).clusterProblems.join();
     expect(problemsOf({ ...TEST_PLATFORM_FILE.cluster, gatewayGitHosts: [] })).toContain("cluster.gatewayGitHosts");
-    const { builderGitHosts: _builder, ...noBuilder } = TEST_PLATFORM_FILE.cluster;
-    expect(problemsOf(noBuilder)).toContain("cluster.builderGitHosts");
+    // a builder has no git key: a file that still names one for it says so, instead of leaving it unread
+    expect(problemsOf({ ...TEST_PLATFORM_FILE.cluster, builderGitHosts: { "github.com": { sshHost: "ssh.github.com", keys: {} } } })).toContain('Unrecognized key: "builderGitHosts"');
     // a file that still has the build notes' setting says so, instead of leaving it unread
     expect(problemsOf({ ...TEST_PLATFORM_FILE.cluster, buildNoteDays: 90 })).toContain('Unrecognized key: "buildNoteDays"');
     // the old git-key settings are refused by name, so a file that still has them says so
@@ -150,36 +149,5 @@ describe("the platform file that ships in this repo", () => {
     for (const org of ["code.example.com/proj", "example.net/proj", "sub.git.example.net/proj"]) {
       expect([org, problemsWith((file) => (file.cluster.gatewayOrgsSetUpByHand = [org]))]).toEqual([org, `cluster.gatewayOrgsSetUpByHand: ${org} is not on a host of gatewayGitHosts`]);
     }
-  });
-
-  it("takes how a builder clones from each git host, and no address, port, key or host key it could be misled by", () => {
-    const github = (change: (host: any) => void): string => problemsWith((file) => change(file.cluster.builderGitHosts["github.com"]));
-    // none at all is a statement too: then every request is refused
-    expect(problemsWith((file) => (file.cluster.builderGitHosts = {}))).toBe("");
-    expect(github((host) => (host.sshPort = 22))).toContain("cluster.builderGitHosts.github.com.sshPort: must be 443");
-    for (const sshHost of ["192.0.2.7", "github", "ssh.github.com:443", "SSH.github.com", "{name:git}"]) expect([sshHost, github((host) => (host.sshHost = sshHost))]).toEqual([sshHost, expect.stringContaining("cluster.builderGitHosts.github.com.sshHost")]);
-    // a name outside its git host would be open to a sandbox that asks for it
-    expect(
-      github((host) => {
-        host.sshHost = "ssh.example.org";
-        host.knownHosts = ["[ssh.example.org]:443 ssh-ed25519 AAAATESTONLYNOTAREALHOSTKEYother"];
-      }),
-    ).toBe("cluster.builderGitHosts.github.com.sshHost: must be github.com or a name under it");
-    const key = "AAAATESTONLYNOTAREALHOSTKEYgithub";
-    for (const line of [`ssh.github.com ssh-ed25519 ${key}`, `* ssh-ed25519 ${key}`, `[ssh.github.com]:443,* ssh-ed25519 ${key}`, `@cert-authority [ssh.github.com]:443 ssh-ed25519 ${key}`, `[ssh.example.org]:443 ssh-ed25519 ${key}`, `[ssh.github.com]:443 ssh-dss ${key}`, `[ssh.github.com]:443 ssh-ed25519 ${key}\n* ssh-ed25519 ${key}`, `[ssh.github.com]:443 ssh-ed25519 ${key} note`, "[ssh.github.com]:443 ssh-ed25519", ""]) {
-      expect([line, github((host) => (host.knownHosts = [line]))]).toEqual([line, expect.stringContaining('cluster.builderGitHosts.github.com.knownHosts.0: must be "[ssh.github.com]:443 <key type> <public key>"')]);
-    }
-    expect(github((host) => (host.knownHosts = []))).toContain("cluster.builderGitHosts.github.com.knownHosts");
-    // whose key it is must be said, for each Claw org: a file that still names one key for everyone is refused
-    expect(github((host) => delete host.keys)).toContain("cluster.builderGitHosts.github.com.keys");
-    expect(github((host) => (host.secretName = "github-key"))).toContain('Unrecognized key: "secretName"');
-    expect(github((host) => (host.keys = { "*": host.keys["org-1"] }))).toContain("cluster.builderGitHosts.github.com.keys");
-    expect(github((host) => (host.keys = {}))).toBe("");
-    // and no Secret is two orgs' key, on one host or on two
-    for (const other of ["github-key", "example-git-key"]) expect([other, github((host) => (host.keys["org-2"] = { secretName: other, privateKeyItem: "other" }))]).toEqual([other, `cluster.builderGitHosts: Secret ${other} is named for two organizations; each needs a Secret of its own`]);
-    expect(github((host) => (host.keys["org-2"] = { secretName: "org-2-github-key", privateKeyItem: "id" }))).toBe("");
-    // the file names the key's place and has no field for the key itself
-    expect(github((host) => (host.privateKey = "x"))).toContain('Unrecognized key: "privateKey"');
-    expect(problemsWith((file) => (file.cluster.gatewayGitHosts = ["github.com"]))).toBe("cluster.builderGitHosts.git.example.net: the git gateway does not serve this host (gatewayGitHosts)");
   });
 });

@@ -113,7 +113,8 @@ adminSandboxEnvironmentRequestsRouter.get(
 );
 
 // ── POST /orgs — { repos, forEdit? } → the git orgs of these addresses and which have a token; an id for a request ──
-// Nothing is written. The form asks it as addresses are typed, and once more right before it sends the request.
+// Nothing is written. The form asks it as addresses are typed, and once more right before it sends the request. For a
+// new environment it also says which addresses its builder leaves off the disk (GitHub is asked, with no login).
 adminSandboxEnvironmentRequestsRouter.post(
   "/orgs",
   guard({ who: ["user"], check: admin }),

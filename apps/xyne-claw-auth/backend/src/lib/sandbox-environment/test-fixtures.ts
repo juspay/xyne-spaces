@@ -1,5 +1,5 @@
 import { clusterFor, parseSandboxEnvironmentPlatform, type OrgCluster, type SandboxEnvironmentLists } from "./platform.js";
-import type { EnvironmentSettings } from "./settings.js";
+import type { EnvironmentSettings, RepoVisibility } from "./settings.js";
 
 /** The Claw org of the tests' people, unless a test says another. */
 export const TEST_CLAW_ORG = "org-1";
@@ -36,10 +36,6 @@ export const TEST_PLATFORM_FILE = {
     gatewayGitHosts: ["git.example.net", "github.com"],
     gatewayOrgsSetUpByHand: ["github.com/by-hand-org"],
     gatewayLoginsClawOrg: TEST_CLAW_ORG,
-    builderGitHosts: {
-      "git.example.net": { sshHost: "ssh.git.example.net", sshPort: 443, sshUser: "git", keys: { [TEST_CLAW_ORG]: { secretName: "example-git-key", privateKeyItem: "privateKey" } }, knownHosts: ["[ssh.git.example.net]:443 ssh-ed25519 AAAATESTONLYNOTAREALHOSTKEYgitexamplenet"] },
-      "github.com": { sshHost: "ssh.github.com", sshPort: 443, sshUser: "git", keys: { [TEST_CLAW_ORG]: { secretName: "github-key", privateKeyItem: "id_rsa" } }, knownHosts: ["[ssh.github.com]:443 ssh-ed25519 AAAATESTONLYNOTAREALHOSTKEYgithub", "[ssh.github.com]:443 ecdsa-sha2-nistp256 AAAATESTONLYNOTAREALHOSTKEYgithub="] },
-    },
     gitGatewayCa: { configMap: "git-gateway-ca", key: "ca.crt" },
     services: {
       gitGateway: { address: "{name:git_gateway}", port: 443 },
@@ -59,6 +55,12 @@ export function testOrgTokenBox(what: string): string {
   const part = (bytes: number): string => Buffer.alloc(bytes, `TEST ONLY ${what} `).toString("base64url");
   return `v2.1.${part(384)}.${part(12)}.${part(60)}`;
 }
+
+/**
+ * What GitHub says, in these tests, of testSettings' github.com repository: public, so its builder clones it. The other
+ * one is on a Bitbucket server, so it stays off the disk.
+ */
+export const TEST_VISIBILITY: RepoVisibility = new Map([["github.com/acme-org/shared-lib", "public"]]);
 
 export function testSettings(overrides: Partial<EnvironmentSettings> = {}): EnvironmentSettings {
   return {

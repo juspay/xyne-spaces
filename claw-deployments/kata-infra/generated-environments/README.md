@@ -39,27 +39,18 @@ it: claw-auth, the data plane and the vault pass it on closed. The public key is
 (`VITE_GIT_ORG_TOKEN_PUBLIC_KEY`, `<key version>:<public key, DER in base64 on one line>`). A dashboard built without it takes
 no token. After the approval, "Copy for gateway" downloads the encrypted file that an operator puts on the gateway.
 
-`cluster.builderGitHosts` says how a builder clones from each git host: the name ssh connects to (on port 443, the one
-port the proxy lets through), the host's public keys, and, in `keys`, each Claw org's own git key: under the org's id, the
-name of the Secret that holds it and the key's item in it. The key is never in this file, in a generated file or in
-claw-auth. A host's public keys come from its owner over a channel you trust
-(GitHub: `https://api.github.com/meta`), never from `ssh-keyscan` alone.
+A builder has no git key and no token, and nothing in this file names one. It clones only the public GitHub
+repositories of an environment, over HTTPS and with no login, as anybody could, through the gatekeeper on the builders'
+port. claw-auth asks GitHub whether a repository is public the same way, with no login
+(`https://api.github.com/repos/<owner>/<repo>`). Every other repository (a private one, any Bitbucket one) is not put on
+the disk: each sandbox clones it when it starts, through the git gateway, which holds the org's token. No packages are
+installed for one of those in advance, so a request that would install packages for it, or run extra build commands in
+it, is refused when it is sent. The form says which repositories stay off the disk, and the approval screen and
+`apply-notes.md` list them.
 
-A key reads everything its owner can read, so it clones for the one Claw org it is named for. An org that is not in a
-host's `keys` gets no environment built from that host: the form says so, and the request is refused when it is sent and
-when it is approved. To let another org in, its own key goes into a Secret of its own, and one line goes in here; a Secret
-named for two orgs is refused. The file `apply-notes.md` of each environment names the Claw org, its repositories and
-its key: read it before applying.
-
-A builder Job has two steps. `clone` runs first and is the only one that mounts the key: it copies it to a memory folder,
-clones the environment's repositories, and removes it. `build` runs the repositories' own code and has no key. Sandboxes
-have none either: their git goes through the git gateway.
-
-## Once per cluster, before the first generated environment
-
-| Where | What | Why |
-|---|---|---|
-| A Secret in the sandbox namespace | For each Claw org and host in `cluster.builderGitHosts`, that org's own git key, under the names given there. Put there by hand; a key needs to read the repositories that org's environments are built from, and nothing more | A builder's `clone` step clones with it |
+A builder Job has two steps. `clone` runs first and is the only one with git: it clones the public repositories and
+nothing else. `build` runs the repositories' own code and has no git. Sandboxes have no key either: their git goes
+through the git gateway.
 
 A generated environment brings no network rule and opens no port: the cluster's rules for the classes above hold its pods
 as they hold the hand-written ones.

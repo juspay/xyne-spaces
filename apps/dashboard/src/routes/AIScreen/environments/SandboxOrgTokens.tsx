@@ -80,6 +80,8 @@ export function useSandboxOrgs(
   orgs: SandboxOrgState[];
   /** Why this address can't be used, or undefined. */
   refusalOf: (url: string) => string | undefined;
+  /** What a new environment's builder does not do for this address (it leaves it off the disk), or undefined. */
+  warningOf: (url: string) => string | undefined;
   isPending: boolean;
   error: unknown;
   retry: () => void;
@@ -96,12 +98,13 @@ export function useSandboxOrgs(
     queryFn: () => getSandboxOrgs(userId, typed.split('\n'), forEdit),
     enabled: Boolean(userId && typed),
     // the answer also has an id for one request; a request asks for its own when it is sent
-    select: ({ orgs, refused }) => ({ orgs, refused }),
+    select: ({ orgs, refused, offDisk }) => ({ orgs, refused, offDisk }),
     placeholderData: previous => previous,
   });
   return {
     orgs: typed ? (query.data?.orgs ?? []) : [],
     refusalOf: url => query.data?.refused.find(refused => refused.url === url.trim())?.problem,
+    warningOf: url => query.data?.offDisk.find(off => off.url === url.trim())?.warning,
     isPending: Boolean(typed) && query.isPending,
     error: query.error,
     retry: () => void query.refetch(),

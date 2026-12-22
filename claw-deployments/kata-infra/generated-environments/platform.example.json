@@ -77,22 +77,6 @@
       "github.com"
     ],
     "gatewayOrgsSetUpByHand": [],
-    "builderGitHosts": {
-      "github.com": {
-        "sshHost": "ssh.github.com",
-        "sshPort": 443,
-        "sshUser": "git",
-        "keys": {
-          "EXAMPLE-claw-org-id": {
-            "secretName": "builder-git-key",
-            "privateKeyItem": "private_key"
-          }
-        },
-        "knownHosts": [
-          "[ssh.github.com]:443 ssh-ed25519 AAAAEXAMPLEreplaceThisWithTheHostsOwnPublicKey"
-        ]
-      }
-    },
     "gitGatewayCa": {
       "configMap": "git-gateway-ca",
       "key": "ca.crt"

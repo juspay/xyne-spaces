@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ENVIRONMENT_FIELDS, environmentFieldProblems } from "xyne-claw-shared/sandbox-env/environment-approval";
-import { builderHostProblem, parseEnvironmentSettings, settingsShape } from "./settings.js";
-import { TEST_CLUSTER, TEST_LISTS, testSettings } from "./test-fixtures.js";
+import { diskPlan, gatewayHostProblem, offDiskProblems, parseEnvironmentSettings, resolveRepos, settingsShape } from "./settings.js";
+import { TEST_CLUSTER, TEST_LISTS, TEST_VISIBILITY, testSettings } from "./test-fixtures.js";
 
 const problems = (overrides: Record<string, unknown>): string[] => {
   const result = parseEnvironmentSettings({ ...testSettings(), ...overrides }, TEST_LISTS, TEST_CLUSTER);
@@ -16,20 +16,44 @@ describe("a request's settings", () => {
     expect(problems({ credentials: [] })).toEqual(refused);
   });
 
-  it("refuses a repository on a git host with no builder key when the request is sent, and says which hosts it can be on", () => {
-    const { "git.example.net": _other, ...builderGitHosts } = TEST_CLUSTER.builderGitHosts;
-    const asked = (hosts: typeof TEST_CLUSTER.builderGitHosts): string[] => {
-      const result = parseEnvironmentSettings(testSettings(), TEST_LISTS, { ...TEST_CLUSTER, builderGitHosts: hosts });
+  it("takes a repository on any git host the gateway serves: no builder key is asked for, and a host it does not serve is refused", () => {
+    expect(problems({})).toEqual([]);
+    const asked = (gatewayGitHosts: string[]): string[] => {
+      const result = parseEnvironmentSettings(testSettings(), TEST_LISTS, { ...TEST_CLUSTER, gatewayGitHosts });
       return result.ok ? [] : result.problems;
     };
-    expect(asked(TEST_CLUSTER.builderGitHosts)).toEqual([]);
-    expect(asked(builderGitHosts)).toEqual(["repos.0.url: an environment can't be built from a repository on git.example.net yet: your organization has no builder key for it, only for github.com"]);
-    expect(asked({})).toEqual([
-      "repos.0.url: an environment can't be built from a repository on git.example.net yet: your organization has no builder key for it",
-      "repos.1.url: an environment can't be built from a repository on github.com yet: your organization has no builder key for it",
-    ]);
+    expect(asked(["github.com"])).toEqual(["repos.0.url: the git gateway doesn't serve git.example.net, so no sandbox could clone it"]);
     // a name every object has is no git host
-    expect(builderHostProblem("constructor", TEST_CLUSTER.builderGitHosts)).not.toBeNull();
+    expect(gatewayHostProblem("constructor", TEST_CLUSTER.gatewayGitHosts)).not.toBeNull();
+  });
+
+  it("puts only public GitHub repositories on the disk; a Bitbucket one, a private one and one GitHub said nothing of stay off it", () => {
+    const repos = resolveRepos(testSettings({
+      repos: [
+        { url: "ssh://git@ssh.git.example.net/acme/web.git", branch: "main", access: "rw" },
+        { url: "https://github.com/acme-org/shared-lib.git", branch: "main", folder: "shared", access: "r" },
+        { url: "https://github.com/acme-org/closed.git", branch: "main", access: "r" },
+        { url: "https://github.com/acme-org/unasked.git", branch: "main", access: "r" },
+      ],
+    }));
+    const plan = diskPlan(repos, new Map([...TEST_VISIBILITY, ["github.com/acme-org/closed", "private"]]));
+    expect(plan.onDisk.map((repo) => repo.folder)).toEqual(["shared"]);
+    expect(plan.offDisk.map((repo) => [repo.folder, repo.reason])).toEqual([["web", "bitbucket"], ["closed", "private"], ["unasked", "unknown"]]);
+    // a Bitbucket server is never asked about, whatever an answer says
+    expect(diskPlan(repos, new Map([["git.example.net/acme/web", "public"]])).offDisk[0]).toMatchObject({ folder: "web", reason: "bitbucket" });
+  });
+
+  it("refuses an install step for a repository off the disk, and extra build commands when the main one is off it; nothing else", () => {
+    expect(offDiskProblems(testSettings(), TEST_VISIBILITY)).toEqual([]);
+    expect(offDiskProblems(testSettings({ steps: [{ type: "install", packages: [] }] }), TEST_VISIBILITY)).toEqual([]);
+    expect(offDiskProblems(testSettings({ extraBuildCommands: "  \n" }), TEST_VISIBILITY)).toEqual([]);
+    expect(offDiskProblems(testSettings({ steps: [{ type: "run", label: "x", cmd: "npm ci" }, { type: "install", packages: ["."] }] }), TEST_VISIBILITY)).toEqual([
+      "steps.1: installs packages in web, which is not on the disk (it is on Bitbucket). Packages are installed only for a repository on the disk; remove this step",
+    ]);
+    expect(offDiskProblems(testSettings({ steps: [{ type: "install", packages: ["../shared/pkg"] }] }), TEST_VISIBILITY)).toEqual([]);
+    expect(offDiskProblems(testSettings({ steps: [{ type: "install", packages: ["../shared/pkg"] }] }), new Map())).toEqual([
+      "steps.0: installs packages in shared, which is not on the disk (GitHub did not say whether it is public; try again in a few minutes). Packages are installed only for a repository on the disk; remove this step",
+    ]);
   });
 
   it("takes each repository read only or read and write, as the request says, and refuses one that says neither, naming it", () => {
