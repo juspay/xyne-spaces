@@ -120,6 +120,8 @@ export const white = {
   /** Raised glass's hairlines on the dark page: the top, then the bottom. */
   2.4: 'rgba(255, 255, 255, 0.024)',
   2.7: 'rgba(255, 255, 255, 0.027)',
+  /** The tab bar's bottom hairline on the dark page. */
+  7: 'rgba(255, 255, 255, 0.067)',
   8: 'rgba(255, 255, 255, 0.08)',
   12: 'rgba(255, 255, 255, 0.125)',
   16: 'rgba(255, 255, 255, 0.157)',
