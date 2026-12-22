@@ -392,7 +392,6 @@ const BUBBLE_HIDDEN_SEGMENTS: ReadonlySet<string> = new Set([
   'rca',
   'attachments-viewer',
   'quick-look',
-  'create-workspace',
   'share-target',
 ]);
 

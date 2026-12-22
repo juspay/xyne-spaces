@@ -3,7 +3,7 @@ import { type LegendListRef } from '@legendapp/list/react-native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Text, View, useWindowDimensions } from 'react-native';
-import { useSharedValue, type SharedValue } from 'react-native-reanimated';
+import { type SharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
 import { ListEmptyState } from '@/src/components/ui/empty-state';
@@ -99,7 +99,11 @@ function CallsEmpty({
  * day. Loads like the classic screen does, after first layout, through
  * `useCalls` on its All tab, and filters earlier calls itself.
  */
-export function CallsListView(): ReactElement {
+export function CallsListView({
+  scrollOffset,
+}: {
+  scrollOffset: SharedValue<number>;
+}): ReactElement {
   const router = useRouter();
   const zero = useZero();
   const { theme } = useUniwind();
@@ -176,7 +180,6 @@ export function CallsListView(): ReactElement {
   );
 
   const listRef = useRef<LegendListRef>(null);
-  const scrollOffset = useSharedValue(0);
   const sharedValues = useMemo(() => ({ scrollOffset }), [scrollOffset]);
   const scrollToTop = useCallback(() => {
     listRef.current?.scrollToOffset?.({ offset: 0, animated: true });

@@ -45,9 +45,6 @@ import { useConversationUi } from '@/src/features/conversation/flag';
 
 const DASHBOARD_WEBVIEW_ROUTE_SEGMENTS = new Set(['canvas', 'rca', 'call', 'channel-canvas']);
 
-/** Snappier than the native modal default, which drags at ~500ms. */
-const CREATE_WORKSPACE_TRANSITION_MS = 100;
-
 const LazyDashboardWebViewShell = React.lazy(
   () => import('@/src/components/dashboard-webview/DashboardWebViewShell'),
 );
@@ -157,14 +154,6 @@ function NativeShell(): ReactElement {
                   <Stack.Screen
                     name='quick-look'
                     options={{ presentation: 'transparentModal', animation: 'fade' }}
-                  />
-                  <Stack.Screen
-                    name='create-workspace'
-                    options={{
-                      presentation: 'fullScreenModal',
-                      animation: 'slide_from_bottom',
-                      animationDuration: CREATE_WORKSPACE_TRANSITION_MS,
-                    }}
                   />
                   <Stack.Screen name='settings' />
                   <Stack.Screen name='create-channel' />

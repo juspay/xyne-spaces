@@ -85,8 +85,8 @@ export const USER_GUIDES: readonly MobileGuide[] = [
     steps: [
       'Tap the workspace avatar at the top left of a tab to open the workspace drawer.',
       'Tap another workspace in the drawer to switch to it.',
-      'Tap "Add a workspace" at the bottom of the drawer to create one.',
-      'Enter a name in the "Workspace name" field on the "New workspace" screen.',
+      'Tap "Add a workspace" at the bottom of the drawer, or the plus beside the workspace avatars at the top, to create one.',
+      'Type a name in the "Workspace name" field of the card that opens in the drawer.',
       'Tap "Create workspace" to finish. The app opens the new workspace.',
     ],
     tip: 'Unread badges in the drawer show which workspaces have activity waiting for you.',

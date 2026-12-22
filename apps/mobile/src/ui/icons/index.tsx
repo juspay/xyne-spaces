@@ -1,9 +1,12 @@
 export { default as HashIcon } from './hash-icon';
 export type { HashIconProps } from './hash-icon';
 export {
+  ArchiveGlyph,
+  ArchiveRestoreGlyph,
   ArrowDownLeftGlyph,
   ArrowRightGlyph,
   ArrowUpRightGlyph,
+  AtGlyph,
   BellGlyph,
   BellOffGlyph,
   CalendarPlusGlyph,
@@ -14,6 +17,7 @@ export {
   ChevronRightGlyph,
   ChevronUpGlyph,
   CloseGlyph,
+  ComputerGlyph,
   CopyGlyph,
   FileGlyph,
   FileTextGlyph,
@@ -25,6 +29,7 @@ export {
   MailGlyph,
   MessageGlyph,
   MinusGlyph,
+  OfficeGlyph,
   PencilGlyph,
   PeopleGlyph,
   PersonGlyph,
@@ -35,11 +40,13 @@ export {
   SearchGlyph,
   SettingsGlyph,
   SignOutGlyph,
+  SmartphoneGlyph,
   StarGlyph,
   StarOffGlyph,
   TicketGlyph,
   TrashGlyph,
   UserAddGlyph,
+  UserCogGlyph,
 } from './glyphs';
 export type { GlyphProps } from './glyphs';
 export {
