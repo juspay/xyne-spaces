@@ -3,6 +3,8 @@ import { createContext, useContext } from 'react';
 export type WorkspaceDrawerContextValue = {
   open: () => void;
   close: () => void;
+  /** Closes the drawer and brings up the dialog that creates a workspace. */
+  openCreateWorkspace: () => void;
 };
 
 export const WorkspaceDrawerContext = createContext<WorkspaceDrawerContextValue | null>(null);

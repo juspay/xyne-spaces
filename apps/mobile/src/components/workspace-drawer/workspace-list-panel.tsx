@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Check, Plus } from 'lucide-react-native';
-import { useRouter } from 'expo-router';
 import { useCSSVariable } from 'uniwind';
 
 import { useAuth } from '@/src/contexts/AuthContext';
@@ -10,6 +9,7 @@ import type { WorkspaceItem } from '@/src/services/AuthServices';
 import { haptics } from '@/src/utils/haptics';
 
 import { WorkspaceAvatar } from './workspace-avatar';
+import { useWorkspaceDrawer } from './workspace-drawer-context';
 
 const CURRENT_AVATAR_SIZE = 52;
 const ROW_AVATAR_SIZE = 40;
@@ -89,7 +89,7 @@ function CurrentWorkspaceHeader({
 }
 
 export function WorkspaceListPanel(): ReactElement {
-  const router = useRouter();
+  const drawer = useWorkspaceDrawer();
   const { user, switchWorkspace } = useAuth();
   const { workspaces, isLoading, error, refetch } = useWorkspaces();
   // The app's list divider, shared with `ui/settings-list`. `--color-border`
@@ -210,9 +210,7 @@ export function WorkspaceListPanel(): ReactElement {
         style={{ opacity: isSwitching ? 0.5 : 1 }}
         onPress={() => {
           void haptics.buttonTap();
-          // A full page rather than a second drawer view, so the drawer stays
-          // open underneath and dismissing lands the user right back on it.
-          router.push('/create-workspace');
+          drawer?.openCreateWorkspace();
         }}
         disabled={isSwitching}
         accessibilityRole='button'

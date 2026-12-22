@@ -6,6 +6,7 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
+import { CreateWorkspaceDialog } from './create-workspace-dialog';
 import { WorkspaceListPanel } from './workspace-list-panel';
 import { WorkspaceDrawerContext } from './workspace-drawer-context';
 
@@ -128,13 +129,24 @@ export const WorkspaceDrawer = memo(function WorkspaceDrawer({
   const edgeColor = useCSSVariable('--color-settings-row-divider') as string;
 
   const [isOpen, setIsOpen] = useState(false);
+  const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
 
   const open = useCallback(() => setIsOpen(true), []);
   const close = useCallback(() => {
     setIsOpen(false);
   }, []);
 
-  const contextValue = useMemo(() => ({ open, close }), [close, open]);
+  // The dialog comes up as the drawer slides shut, over whichever tab it
+  // uncovers, rather than as a page of its own.
+  const openCreateWorkspace = useCallback(() => {
+    close();
+    setIsCreateWorkspaceOpen(true);
+  }, [close]);
+
+  const contextValue = useMemo(
+    () => ({ open, close, openCreateWorkspace }),
+    [close, open, openCreateWorkspace],
+  );
 
   const drawerWidth = Math.min(width * DRAWER_WIDTH_RATIO, DRAWER_MAX_WIDTH);
   // Clear: the strip below paints the drawer, and only where it is uncovered.
@@ -197,6 +209,7 @@ export const WorkspaceDrawer = memo(function WorkspaceDrawer({
           <AppEdge color={edgeColor} />
         </View>
       </Drawer>
+      <CreateWorkspaceDialog open={isCreateWorkspaceOpen} onOpenChange={setIsCreateWorkspaceOpen} />
     </WorkspaceDrawerContext.Provider>
   );
 });
