@@ -55,7 +55,7 @@ export const ThreadCard = memo(function ThreadCard({
   selfId,
   markRead,
   unfollow,
-}: Props): ReactElement {
+}: Props): ReactElement | null {
   const data = useThreadCard(row, selfId);
   const now = useNow();
   const router = useRouter();
@@ -69,6 +69,7 @@ export const ThreadCard = memo(function ThreadCard({
   }, [channelId, conversationId, router]);
 
   if (data.status === 'loading') return <ThreadCardSkeleton />;
+  if (data.status === 'unfollowed') return null;
 
   const { card, place, placeKind, people, isYourThread } = data;
   const Glyph = PLACE_GLYPH[placeKind];
@@ -189,7 +190,7 @@ export const ThreadCard = memo(function ThreadCard({
                 Mark read
               </DropdownMenu.Item>
             ) : null}
-            <DropdownMenu.Item icon={BellOffGlyph} onSelect={() => unfollow(conversationId)}>
+            <DropdownMenu.Item icon={BellOffGlyph} onSelect={() => unfollow(row)}>
               Unfollow thread
             </DropdownMenu.Item>
           </DropdownMenu.Content>

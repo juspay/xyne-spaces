@@ -30,12 +30,9 @@ export function ThreadsListView(): ReactElement {
   const headerHeight = useScreenHeaderHeight();
   const bottomInset = useFabClearance();
 
-  const { rows, loadMore, hasMore, isLoading } = useAllThreadsScreenModel(selfId);
-  const { unfollowed, markRead, unfollow } = useThreadActions();
-  const visibleRows = useMemo(
-    () => (unfollowed.size === 0 ? rows : rows.filter(row => !unfollowed.has(row.conversationId))),
-    [rows, unfollowed],
-  );
+  const { rows, loadMore, hasMore, isLoading, removeRow, restoreRow } =
+    useAllThreadsScreenModel(selfId);
+  const { markRead, unfollow } = useThreadActions({ removeRow, restoreRow });
 
   const listRef = useRef<LegendListRef>(null);
   const scrollOffset = useSharedValue(0);
@@ -55,7 +52,7 @@ export function ThreadsListView(): ReactElement {
     [markRead, selfId, unfollow],
   );
 
-  if (isLoading && visibleRows.length === 0) {
+  if (isLoading && rows.length === 0) {
     return (
       <View className='flex-1 items-center justify-center' style={{ paddingTop: headerHeight }}>
         <ActivityIndicator size='large' />
@@ -63,7 +60,7 @@ export function ThreadsListView(): ReactElement {
     );
   }
 
-  if (visibleRows.length === 0) {
+  if (rows.length === 0) {
     return (
       <ListEmptyState
         illustration='threads'
@@ -81,7 +78,7 @@ export function ThreadsListView(): ReactElement {
         <AnimatedLegendList
           ref={listRef}
           sharedValues={sharedValues}
-          data={visibleRows}
+          data={rows}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
           estimatedItemSize={320}

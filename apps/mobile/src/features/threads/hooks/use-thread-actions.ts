@@ -1,5 +1,5 @@
 import { queries } from '@xyne/shared/zero/queries';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 
 import { findZeroDraftForComposer } from '@/src/components/input-composer/utils/drafts';
@@ -10,12 +10,16 @@ import { useZero } from '@/src/hooks/useZero';
 import { toast } from '@/src/ui/toast';
 import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
+import type { ConversationParticipantRow } from '@/src/utils/threadsSnapshotCache';
 
 export type ThreadActions = {
-  /** Threads unfollowed from this screen, hidden until the list drops them. */
-  unfollowed: ReadonlySet<string>;
   markRead: (channelId: string, conversationId: string) => void;
-  unfollow: (conversationId: string) => void;
+  unfollow: (row: ConversationParticipantRow) => void;
+};
+
+type ThreadRows = {
+  removeRow: (conversationId: string) => void;
+  restoreRow: (row: ConversationParticipantRow) => void;
 };
 
 /**
@@ -25,24 +29,16 @@ export type ThreadActions = {
  * also saves that thread's draft, and an empty one deletes it, so the draft in
  * progress goes along with it untouched.
  *
- * Unfollow hides the card at once; the list's live page only ever adds rows,
- * so it would otherwise linger. Undo follows it again.
+ * Unfollow takes the thread out of the list and its saved snapshot, since the
+ * list's live page only ever adds rows. Undo follows it again and puts it back.
+ * A thread unfollowed or followed again anywhere else is the card's to show or
+ * hide: it goes by the live subscription (see `useThreadCard`).
  */
-export function useThreadActions(): ThreadActions {
+export function useThreadActions({ removeRow, restoreRow }: ThreadRows): ThreadActions {
   const zero = useZero();
   const [drafts] = useQuery(queries.userDrafts());
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
-  const [unfollowed, setUnfollowed] = useState<ReadonlySet<string>>(() => new Set());
-
-  const setHidden = useCallback((conversationId: string, hidden: boolean): void => {
-    setUnfollowed(previous => {
-      const next = new Set(previous);
-      if (hidden) next.add(conversationId);
-      else next.delete(conversationId);
-      return next;
-    });
-  }, []);
 
   const markRead = useCallback(
     (channelId: string, conversationId: string): void => {
@@ -68,28 +64,28 @@ export function useThreadActions(): ThreadActions {
   );
 
   const follow = useCallback(
-    (conversationId: string): void => {
-      setHidden(conversationId, false);
+    (row: ConversationParticipantRow): void => {
+      restoreRow(row);
       const mutation = zero.mutate(
         mutators.conversations.subscribeToConversation({
-          conversationId,
+          conversationId: row.conversationId,
           timestamp: Date.now(),
           participantId: uuidv4(),
         }),
       );
       void awaitMutation(mutation).catch(() => {
-        setHidden(conversationId, true);
+        removeRow(row.conversationId);
         toast.error({ id: 'threads-follow', title: 'Couldn’t follow the thread again' });
       });
     },
-    [setHidden, zero],
+    [removeRow, restoreRow, zero],
   );
 
   const unfollow = useCallback(
-    (conversationId: string): void => {
-      setHidden(conversationId, true);
+    (row: ConversationParticipantRow): void => {
+      removeRow(row.conversationId);
       const mutation = zero.mutate(
-        mutators.conversations.unsubscribeFromConversation({ conversationId }),
+        mutators.conversations.unsubscribeFromConversation({ conversationId: row.conversationId }),
       );
       awaitMutation(mutation).then(
         () => {
@@ -97,17 +93,17 @@ export function useThreadActions(): ThreadActions {
             id: 'threads-unfollow',
             title: 'Unfollowed thread',
             description: 'You won’t get its replies any more.',
-            action: { label: 'Undo', onPress: () => follow(conversationId) },
+            action: { label: 'Undo', onPress: () => follow(row) },
           });
         },
         () => {
-          setHidden(conversationId, false);
+          restoreRow(row);
           toast.error({ id: 'threads-unfollow', title: 'Couldn’t unfollow the thread' });
         },
       );
     },
-    [follow, setHidden, zero],
+    [follow, removeRow, restoreRow, zero],
   );
 
-  return { unfollowed, markRead, unfollow };
+  return { markRead, unfollow };
 }

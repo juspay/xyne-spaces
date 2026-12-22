@@ -24,6 +24,8 @@ export type ThreadCardMessage = ThreadMessage & {
 
 export type ThreadCardData =
   | { status: 'loading' }
+  /** You no longer follow it, wherever you unfollowed it: the card shows nothing. */
+  | { status: 'unfollowed' }
   | {
       status: 'ready';
       channelId: string;
@@ -101,6 +103,9 @@ export function useThreadCard(row: ConversationParticipantRow, selfId: string): 
     // thread you were mentioned into and never opened has no last read yet:
     // everything from the moment you joined it is new to you.
     const participant = conversation.participants;
+    // Live too: unfollowed on another screen, it hides; followed again (a
+    // mention follows you back in), it shows again.
+    if (participant?.isSubscribed === false) return { status: 'unfollowed' };
     const lastReadAt = participant?.lastReadAt ?? row.lastReadAt ?? null;
     const joinedAt = participant?.joinedAt ?? row.joinedAt ?? null;
     const readUpTo = lastReadAt ?? (joinedAt !== null ? joinedAt - 1 : null);
