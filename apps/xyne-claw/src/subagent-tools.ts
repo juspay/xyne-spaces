@@ -6,7 +6,7 @@
  * This file provides the execution factory (pi-coding-agent session spawning).
  */
 
-import { sealToolResults, toolResultAsReturned } from "./data-plane.js";
+import { sealToolResults, takeToolCard } from "./data-plane.js";
 import { Type } from "@sinclair/typebox";
 import {
   createAgentSession,
@@ -257,9 +257,9 @@ const SUBAGENT_REQUERY_PREAMBLE = [
 
 /**
  * Build a punchy spinner label for any subagent's child-tool call so chat
- * shows the actual action ("🚢 git push origin HEAD", "🔍 spaces-search:
- * deployment errors") instead of a static cycling label. Returns null when
- * nothing meaningful can be derived.
+ * shows the kind of action ("🚢 pushing", "🔍 spaces-search") instead of a
+ * static cycling label. It never quotes the args: the label is stored as the
+ * run's currentToolLabel, which holds no run text (G4).
  */
 function summarizeChildToolCall(toolName: string, args: unknown): string | null {
   const a = (args ?? {}) as Record<string, unknown>;
@@ -276,33 +276,33 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
       return toolName === "sandbox-run-detached" ? "▶️ kicking off a background job" : "🐚 running a command";
     }
     const m: Array<[RegExp, string]> = [
-      [/^npm install\b|^npm i\b|^npm ci\b|^pnpm install\b|^yarn(?: add)?\b/, `📦 installing deps — ${cmd}`],
-      [/^npm run dev\b|^npm run start\b|^vite\b|^next dev\b/, `🚀 firing up dev server — ${cmd}`],
-      [/^npm (run )?test\b|^jest\b|^vitest\b|playwright test\b/, `🧪 running tests — ${cmd}`],
-      [/tsc.*--noEmit/, `🔍 typechecking — ${cmd}`],
-      [/^npm run build\b|^tsc\b|^next build\b|^vite build\b/, `🔨 building — ${cmd}`],
-      [/^git clone\b/, `🌐 cloning repo — ${cmd}`],
-      [/^git (checkout|switch|branch)\b/, `🌿 branch ops — ${cmd}`],
-      [/^git (add|commit)\b/, `💾 committing — ${cmd}`],
-      [/^git push\b/, `🚢 pushing — ${cmd}`],
-      [/^git (pull|fetch)\b/, `📥 fetching — ${cmd}`],
-      [/^git (status|log|diff|show|blame)\b/, `🔭 git inspect — ${cmd}`],
-      [/^(npx )?playwright\b|screenshot/i, `📸 driving browser — ${cmd}`],
-      [/^python3?\b|^pip(3| install)?\b/, `🐍 python — ${cmd}`],
-      [/^node\b/, `🟢 node — ${cmd}`],
-      [/^docker\b/, `🐳 docker — ${cmd}`],
-      [/^(curl|wget)\b/, `🌐 fetching — ${cmd}`],
-      [/^(grep|rg|ag)\b/, `🔎 searching — ${cmd}`],
-      [/^(ls|find|tree)\b/, `📂 listing — ${cmd}`],
-      [/^(cat|head|tail|less|more)\b/, `📖 reading — ${cmd}`],
-      [/^mkdir\b/, `📁 mkdir — ${cmd}`],
-      [/^(rm|unlink)\b/, `🗑️ removing — ${cmd}`],
-      [/^kubectl\b/, `☸️ kubectl — ${cmd}`],
-      [/^echo\b|^printf\b/, `💬 echoing — ${cmd}`],
-      [/^apt(-get)?\b/, `🛠️ apt — ${cmd}`],
+      [/^npm install\b|^npm i\b|^npm ci\b|^pnpm install\b|^yarn(?: add)?\b/, `📦 installing deps`],
+      [/^npm run dev\b|^npm run start\b|^vite\b|^next dev\b/, `🚀 firing up dev server`],
+      [/^npm (run )?test\b|^jest\b|^vitest\b|playwright test\b/, `🧪 running tests`],
+      [/tsc.*--noEmit/, `🔍 typechecking`],
+      [/^npm run build\b|^tsc\b|^next build\b|^vite build\b/, `🔨 building`],
+      [/^git clone\b/, `🌐 cloning repo`],
+      [/^git (checkout|switch|branch)\b/, `🌿 branch ops`],
+      [/^git (add|commit)\b/, `💾 committing`],
+      [/^git push\b/, `🚢 pushing`],
+      [/^git (pull|fetch)\b/, `📥 fetching`],
+      [/^git (status|log|diff|show|blame)\b/, `🔭 git inspect`],
+      [/^(npx )?playwright\b|screenshot/i, `📸 driving browser`],
+      [/^python3?\b|^pip(3| install)?\b/, `🐍 python`],
+      [/^node\b/, `🟢 node`],
+      [/^docker\b/, `🐳 docker`],
+      [/^(curl|wget)\b/, `🌐 fetching`],
+      [/^(grep|rg|ag)\b/, `🔎 searching`],
+      [/^(ls|find|tree)\b/, `📂 listing`],
+      [/^(cat|head|tail|less|more)\b/, `📖 reading`],
+      [/^mkdir\b/, `📁 mkdir`],
+      [/^(rm|unlink)\b/, `🗑️ removing`],
+      [/^kubectl\b/, `☸️ kubectl`],
+      [/^echo\b|^printf\b/, `💬 echoing`],
+      [/^apt(-get)?\b/, `🛠️ apt`],
     ];
     for (const [re, label] of m) if (re.test(cmd)) return label;
-    return toolName === "sandbox-run-detached" ? `▶️ background — ${cmd}` : `🐚 sandbox-run — ${cmd}`;
+    return toolName === "sandbox-run-detached" ? "▶️ background job" : `🐚 sandbox-run`;
   }
 
   if (toolName === "sandbox-write-file") {
@@ -321,12 +321,11 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
       sh: "🐚 shell", bash: "🐚 shell",
       sql: "🗄️ SQL",
     };
-    return `${tag[ext] ?? "📝 file"} → ${path}`;
+    return `${tag[ext] ?? "📝 file"}`;
   }
 
   if (toolName === "sandbox-read-file") {
-    const path = trim(a["path"], 80);
-    return path ? `📖 reading ${path}` : "📖 reading a file";
+    return "📖 reading a file";
   }
 
   if (toolName === "sandbox-poll-job") {
@@ -347,8 +346,7 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
 
   // MCP tool format: ${ServerName}__${tool-name}
   // (e.g. "Xyne_Spaces__spaces-search", "Bitbucket__create_pull_request").
-  // Surface the inner tool + the question/query so chat shows what's being
-  // asked, not just the wrapper subagent name.
+  // Surface the inner tool, not just the wrapper subagent name.
   if (toolName.includes("__")) {
     const idx = toolName.indexOf("__");
     const server = toolName.slice(0, idx);
@@ -375,16 +373,9 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
       egnyte: "📁",
     };
     const icon = serverIcon[server] ?? "🔧";
-    const detail = trim(
-      a["question"] ?? a["query"] ?? a["q"] ?? a["search"] ?? a["text"] ?? a["title"] ?? a["path"],
-      70,
-    );
-    return detail ? `${icon} ${inner}: ${detail}` : `${icon} ${inner}`;
+    return `${icon} ${inner}`;
   }
 
-  // Generic fallback for other custom tools — first string arg if any.
-  const firstString = Object.values(a).find((v) => typeof v === "string" && v.length > 0) as string | undefined;
-  if (firstString) return `🔧 ${toolName}: ${trim(firstString, 70)}`;
   return `🔧 ${toolName}`;
 }
 
@@ -1246,8 +1237,10 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // summary, which can paraphrase away or mangle tokens. Stash the
             // verbatim token-bearing chunks so we can append the ones the
             // summary dropped, guaranteeing the parent has exact tokens to cite.
+            // The history copy: its citation tokens are in details.clfTokens (sealToolEnd).
+            const card = takeToolCard(event.toolCallId);
             try {
-              const returned = toolResultAsReturned(event.toolCallId, event.result);
+              const returned = event.result;
               const resStr = typeof returned === "string" ? returned : JSON.stringify(returned);
               // Generic id match (mirrors agent.ts CITE_RE) — toolCallIds vary
               // by provider, so match any non-delimiter run instead of an
@@ -1272,7 +1265,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
                 // in-execute. No second persist-only slice here — that re-cut the
                 // already-capped result, shrinking the DB/UI copy below what the
                 // model reasoned over and corrupting the MCP JSON envelope.
-                const returned = toolResultAsReturned(event.toolCallId, event.result);
+                const returned = card?.result ?? event.result;
                 const resultStr = (() => {
                   try {
                     if (typeof returned === "string") return returned;
@@ -1283,7 +1276,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
                 })();
                 const childInv: ToolInvocation = {
                   toolName: event.toolName,
-                  args: started.args,
+                  args: card?.args ?? {},
                   result: resultStr,
                   isError: event.isError,
                   startedAt: new Date(started.startedAt).toISOString(),
@@ -1292,8 +1285,9 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
                   toolCallId: event.toolCallId,
                   parentToolCallId: _toolCallId,
                   subagentName: def.name,
-                  ...(childCitations ? { citations: childCitations } : {}),
-                  ...(childDebug ? { debug: childDebug } : {}),
+                  ...(card?.citations ? { citations: card.citations } : {}),
+                  ...(card?.debug ? { debug: card.debug } : {}),
+                  ...(card ? { facts: card.facts } : {}),
                 };
                 pushInvocation(progressCtx.progressUrl, progressCtx.parentSessionId, childInv);
                 // The stream push is fire-and-forget; this is the durable copy.

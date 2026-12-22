@@ -1,7 +1,7 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
+import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { join, resolve } from "node:path";
@@ -1352,7 +1352,7 @@ const RunEncryption = z.object({
 // sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
 // separators — is what keeps both paths inside the sessions root.
 router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature } =
+  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature, refs: rowRefs } =
     req.body as CloneSessionBody;
   const branchMode = requestedBranchMode ?? "lastUser";
 
@@ -1365,7 +1365,7 @@ router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(c
     if (success && encryptionTransferToken && !targetExisted) {
       try {
         if (!forkSignature) throw new Error("no device signature for the fork");
-        const refs = await sessionRefIds(targetConversationId);
+        const refs = [...new Set([...(await sessionRefIds(targetConversationId)), ...(rowRefs ?? [])])];
         const copied = await forkRefs(encryptionTransferToken, forkSignature, refs);
         if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
       } catch (err) {
@@ -4279,7 +4279,11 @@ async function processBoundTask(
         // already been produced, and tearing down the run must not cancel
         // suggestions for it. The generator enforces its own timeout. The
         // data-plane run stays open until it's done: the call goes through it.
-        followUpPromise = startFollowUpGeneration(undefined);
+        // Sealed inside the hold: the suggestions reach claw-auth as markers.
+        followUpPromise = startFollowUpGeneration(undefined).then(async (settled) => ({
+          ...settled,
+          generation: { ...settled.generation, suggestions: await sealReplyTexts(settled.generation.suggestions) },
+        }));
         holdDataPlaneRun(followUpPromise);
       } else {
         inlineFollowUps = await startFollowUpGeneration(abortSignal);
@@ -4302,7 +4306,7 @@ async function processBoundTask(
               : "parallel_pending";
     let generatedFollowUpCount = 0;
     if (inlineFollowUps) {
-      const { suggestions } = inlineFollowUps.generation;
+      const suggestions = await sealReplyTexts(inlineFollowUps.generation.suggestions);
       generatedFollowUpCount = suggestions.length;
       const followUpQuestion = asFollowUpPendingQuestion(suggestions);
       pendingQuestions.push(followUpQuestion);
@@ -4340,11 +4344,9 @@ async function processBoundTask(
           conversationMessageCount: followUpConversationHistory.length,
           agentContextProvided: Boolean(followUpAgentContext),
           agentContextName: followUpAgentContext?.name,
-          agentContextDescription: followUpAgentContext?.description,
           generationSource: inlineFollowUps?.generation.source,
           generationModel: inlineFollowUps?.generation.model,
           failureCode: inlineFollowUps?.generation.failureCode,
-          failureMessage: inlineFollowUps?.generation.failureMessage,
           httpStatus: inlineFollowUps?.generation.httpStatus,
         },
         result: `Follow-up generation ${followUpOutcome}.`,
@@ -4700,7 +4702,7 @@ async function processBoundTask(
       ...(resultAttachments.length > 0
         ? { attachments: resultAttachments }
         : {}),
-      ...(pendingQuestions.length > 0 ? { pendingQuestions } : {}),
+      ...(pendingQuestions.length > 0 ? { pendingQuestions: await sealReplyTexts(pendingQuestions, QUESTION_TEXT_KEYS) } : {}),
       ...(dedupedPendingActions.length > 0 ? { pendingActions: dedupedPendingActions } : {}),
       ...(pendingResponses.length > 0 ? { pendingResponses } : {}),
       ...(pendingGoalSuggestion ? { pendingGoalSuggestion } : {}),
@@ -4708,7 +4710,7 @@ async function processBoundTask(
       // the run finished cleanly with a plan proposed, carry it here too.
       // claw-auth's /webhook/result posts the plan card and (if trivial)
       // auto-continues into the auto-mode execution turn.
-      ...(proposePlanRef.value ? { pendingPlan: proposePlanRef.value } : {}),
+      ...(proposePlanRef.value ? { pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS) } : {}),
       // Agent authoring: propose-agent normally aborts (→ catch branch below),
       // but if the run finished cleanly with a draft proposed, carry it here too.
       // claw-auth validates it, persists the AgentRequest and posts the agent card.
@@ -4754,11 +4756,9 @@ async function processBoundTask(
             conversationMessageCount: followUpConversationHistory.length,
             agentContextProvided: Boolean(followUpAgentContext),
             agentContextName: followUpAgentContext?.name,
-            agentContextDescription: followUpAgentContext?.description,
             generationSource: generation.source,
             generationModel: generation.model,
             failureCode: generation.failureCode,
-            failureMessage: generation.failureMessage,
             httpStatus: generation.httpStatus,
           });
           if (!delivered) {
@@ -4955,7 +4955,7 @@ async function processBoundTask(
         fastMode: fastModeForCallback,
         status: "completed",
         result: "",
-        pendingPlan: proposePlanRef.value,
+        pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS),
         ...abortFields,
         provider: callbackProvider,
         model: callbackModel,
@@ -5453,12 +5453,11 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 // ── Routing card for agent proactivity (called by xyne-claw-auth) ────────
 
 router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBodyKeys(generateRoutingCardSchema, "generate-routing-card"), validate({ body: generateRoutingCardSchema }), async (req, res: Response) => {
-  const { name, description, systemPrompt, tools, skills, asked } = req.body as GenerateRoutingCardBody;
+  const { name, description, tools, skills, asked } = req.body as GenerateRoutingCardBody;
   try {
     const card = await generateRoutingCard({
       name,
       description: typeof description === "string" ? description : "",
-      systemPrompt,
       tools: Array.isArray(tools) ? tools.filter((t): t is string => typeof t === "string") : [],
       skills: Array.isArray(skills) ? skills.filter((k): k is string => typeof k === "string") : [],
       asked: Array.isArray(asked)
