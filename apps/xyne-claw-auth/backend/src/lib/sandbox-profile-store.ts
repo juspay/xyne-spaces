@@ -20,8 +20,8 @@
  *   approvedEnvironmentFiles(who, requestId) -> a generated environment's deploy files, with an admin's passkey, which
  *                                  the data plane checks in that call
  *   setProfileEnabled / resetProfile -> the only writes that need no request: on and off, and a built-in back to its
- *                                  version in code; each one data plane call. On and reset need an approver's passkey,
- *                                  checked by the data plane in that call; off needs none. A profile's config changes
+ *                                  version in code; each one data plane call. On, off and reset each need an
+ *                                  approver's passkey, checked by the data plane in that call. A profile's config changes
  *                                  only with an approved request (sandbox-environment/profile-edits.ts)
  *
  * A profile belongs to one Claw org, as an agent or a member does: no other org sees it, changes it or runs it. A

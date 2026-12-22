@@ -66,8 +66,8 @@ export function SandboxReposTab({ userId }: Props) {
     <div className="flex flex-col gap-4">
       <p className="max-w-2xl text-[13px] text-xyne-fg-muted">
         Sandbox repositories used by <code>sandbox-repo-setup</code> and the agent &quot;Sandbox repository&quot; pin. Here
-        you can look at them and switch them on or off; one that is off is hidden from agents, and turning it on again asks
-        for your passkey. To change one or add a new
+        you can look at them and switch them on or off, which asks for your passkey; one that is off is hidden from
+        agents. To change one or add a new
         one, go to Environments in Spaces: another admin of your organization approves it.
       </p>
 

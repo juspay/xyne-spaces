@@ -9,13 +9,16 @@
  *   sandbox-env-approve   on <requestId>:<sha256 of the canonical approval>   approval = { settings, config, files,
  *                                                                           requestedBy } (sandbox_settings.rs)
  *   sandbox-env-download  on <requestId>
+ *   sandbox-env-reject    on <requestId>          a request rejected, or withdrawn by the person who asked: what the data
+ *                                                 plane keeps for it (what was asked for, its git org tokens) dropped
  *   sandbox-org-token-replace  on <requestId>:<org>:<box hash>   a replace request approved: the org's new token takes
  *                                                    the old one's place ("<org>" is "<host>/<org>", repo-orgs.ts)
  *   sandbox-org-token-copy     on <org>               "copy for gateway": the org's token, encrypted for the git gateway
  *   sandbox-profile-edit  on <requestId>:<sha256 of the canonical edit>   edit = { key, baseHash, config, requestedBy,
  *                                                                        orgTokens } (profile_edit.rs): a change of
  *                                                                        an existing profile
- *   sandbox-profile-enable  on <key>                  a profile turned on (off needs no passkey)
+ *   sandbox-profile-enable  on <key>                  a profile turned on
+ *   sandbox-profile-disable on <key>                  a profile turned off
  *   sandbox-profile-reset   on <key>                  a built-in profile back to its version in code
  *
  * An org's token is named by the hash of its box (org-tokens.ts), so what an admin approves is the very token that the
@@ -30,19 +33,23 @@ import { canonicalJson, sha256Hex } from "../mcp/canonical-json.js";
 
 export const SANDBOX_ENV_APPROVE_ACTION = "sandbox-env-approve";
 export const SANDBOX_ENV_DOWNLOAD_ACTION = "sandbox-env-download";
+export const SANDBOX_ENV_REJECT_ACTION = "sandbox-env-reject";
 export const SANDBOX_ORG_TOKEN_REPLACE_ACTION = "sandbox-org-token-replace";
 export const SANDBOX_ORG_TOKEN_COPY_ACTION = "sandbox-org-token-copy";
 export const SANDBOX_PROFILE_EDIT_ACTION = "sandbox-profile-edit";
 export const SANDBOX_PROFILE_ENABLE_ACTION = "sandbox-profile-enable";
+export const SANDBOX_PROFILE_DISABLE_ACTION = "sandbox-profile-disable";
 export const SANDBOX_PROFILE_RESET_ACTION = "sandbox-profile-reset";
 
 export type SandboxEnvPasskeyAction =
   | typeof SANDBOX_ENV_APPROVE_ACTION
   | typeof SANDBOX_ENV_DOWNLOAD_ACTION
+  | typeof SANDBOX_ENV_REJECT_ACTION
   | typeof SANDBOX_ORG_TOKEN_REPLACE_ACTION
   | typeof SANDBOX_ORG_TOKEN_COPY_ACTION
   | typeof SANDBOX_PROFILE_EDIT_ACTION
   | typeof SANDBOX_PROFILE_ENABLE_ACTION
+  | typeof SANDBOX_PROFILE_DISABLE_ACTION
   | typeof SANDBOX_PROFILE_RESET_ACTION;
 
 /** What a sandbox may do with a repository: fetch only ("r", read only) or fetch and push ("rw", read and write). */
@@ -105,6 +112,11 @@ export async function sandboxEnvApproveTarget(approval: SandboxEnvApproval): Pro
 
 /** sandbox-env-download's target: the approved request's id. */
 export function sandboxEnvDownloadTarget(requestId: string): string {
+  return requestId;
+}
+
+/** sandbox-env-reject's target: the id of the request rejected or withdrawn. */
+export function sandboxEnvRejectTarget(requestId: string): string {
   return requestId;
 }
 

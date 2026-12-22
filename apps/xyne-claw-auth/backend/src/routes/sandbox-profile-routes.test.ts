@@ -5,8 +5,8 @@
  *
  * A row that is neither an approved environment nor a built-in's off mark is never used, and never stands in for a
  * built-in. No route here writes or deletes a profile (a change is a request another admin approves:
- * admin-sandbox-environment-requests.passkey.test.ts), an environment and a built-in switch on and off, and every read
- * fails closed when the data plane can't be reached.
+ * admin-sandbox-environment-requests.passkey.test.ts), an environment and a built-in switch on and off on the admin's
+ * page with their passkey (Spaces switches nothing), and every read fails closed when the data plane can't be reached.
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -49,8 +49,9 @@ vi.mock("../config.js", async (original) => {
   return { ...actual, CONFIG: new Proxy(actual.CONFIG, { get: (target, key) => (typeof key === "string" && key in set ? set[key] : Reflect.get(target, key)) }) };
 });
 // which Claw org each Spaces workspace is mapped to (ACTIVE), and the people Spaces names: each one's Claw user, in the
-// org of the workspaces they are in. user-1 is an admin of it, member-1 is not.
-const mapped = vi.hoisted(() => ({ workspaces: new Map<string, string>() }));
+// org of the workspaces they are in. user-1 is an admin of it, member-1 is not. Every Claw user is a member of each
+// workspace there is, but the `outsiders` ("<workspace>/<Claw user>").
+const mapped = vi.hoisted(() => ({ workspaces: new Map<string, string>(), outsiders: new Set<string>() }));
 const PEOPLE = vi.hoisted((): Record<string, { userId: string; orgId: string }> => ({ "user-1": { userId: "claw-user-1", orgId: "org-1" }, "member-1": { userId: "claw-member-1", orgId: "org-1" } }));
 vi.mock("../db.js", () => ({
   prisma: {
@@ -62,8 +63,13 @@ vi.mock("../db.js", () => ({
     },
     surfaceTenantLink: { findUnique: async () => null },
     userSurfaceIdentity: {
-      findFirst: async ({ where }: { where: { surfaceUserId: string; surfaceWorkspaceId?: string } }) => {
-        const person = PEOPLE[where.surfaceUserId];
+      findFirst: async ({ where }: { where: { surfaceUserId?: string; surfaceWorkspaceId?: string; userId?: unknown } }) => {
+        // a Claw user's identity in a workspace: whether they are a member of it (isWorkspaceMember)
+        if (typeof where.userId === "string") {
+          const workspaceId = where.surfaceWorkspaceId ?? "";
+          return mapped.workspaces.has(workspaceId) && !mapped.outsiders.has(`${workspaceId}/${where.userId}`) ? { id: `identity-${where.userId}` } : null;
+        }
+        const person = PEOPLE[where.surfaceUserId ?? ""];
         return person && (!where.surfaceWorkspaceId || mapped.workspaces.get(where.surfaceWorkspaceId) === person.orgId) ? person : null;
       },
     },
@@ -128,11 +134,11 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
   const adminList = async (org = "org-1") => (await http("GET", "/admin", undefined, { "x-org-id": org })).json.data as Array<{ key: string; source: string; enabled: boolean; active: boolean; config: unknown }>;
   /** The admin's passkey for one action on one target, in the header their browser sends it in. TEST ONLY, and the stand-in's. */
   const proof = (action: string, target: string) => ({ "x-claw-admin-passkey": Buffer.from(JSON.stringify(vault().passkey("admin-1", action, target))).toString("base64url") });
-  const adminSwitch = (k: string, enabled: unknown, headers = enabled === true ? proof("sandbox-profile-enable", k) : {}) => http("POST", `/admin/${k}/enabled`, { enabled }, headers);
+  /** On or off, with the admin's passkey for exactly that unless `headers` say otherwise. */
+  const adminSwitch = (k: string, enabled: unknown, headers = typeof enabled === "boolean" ? proof(enabled ? "sandbox-profile-enable" : "sandbox-profile-disable", k) : {}) => http("POST", `/admin/${k}/enabled`, { enabled }, headers);
   const adminReset = (k: string, headers: Record<string, string> = proof("sandbox-profile-reset", k)) => http("POST", `/admin/${k}/reset`, {}, headers);
+  /** A switch through Spaces, which can't hand on a passkey: refused, on or off. */
   const spacesSwitch = (k: string, enabled: boolean, workspaceId = WS) => http("POST", `/profiles/${k}/enabled`, { enabled, workspaceId, actorUserId: "user-1" });
-  /** Off from either page; on is the admin page's alone. */
-  const turns = [adminSwitch, (k: string, enabled: boolean) => (enabled ? adminSwitch(k, true) : spacesSwitch(k, false))];
 
   beforeAll(async () => {
     for (const [workspaceId, org] of [[WS, "org-1"], [OTHER_WS, "org-1"], [ORG_2_WS, "org-2"]] as const) mapped.workspaces.set(workspaceId, org);
@@ -163,6 +169,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
 
   beforeEach(() => {
     vault().state.unreachable = false;
+    mapped.outsiders.clear();
   });
 
   afterAll(async () => {
@@ -205,9 +212,10 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
         // the other org, and the runtime's one list for every org, have it as it is in code
         expect((await loadEffectiveRepoConfigs("org-2", ORG_2_WS))[builtInKey]).toEqual(builtIn);
         expect((await loadRuntimeRepoConfigs())[builtInKey]).toEqual(builtIn);
-        for (const refused of [await spacesSwitch(builtInKey, false), await adminSwitch(builtInKey, false), await adminSwitch(builtInKey, true)]) {
+        for (const refused of [await adminSwitch(builtInKey, false), await adminSwitch(builtInKey, true)]) {
           expect([refused.status, refused.json.code]).toEqual([409, "stored-record-invalid"]);
         }
+        expect((await spacesSwitch(builtInKey, false)).status).toBe(403);
         expect((await adminReset(builtInKey)).status).toBe(409);
         expect(rowOf(builtInKey)).toBe(row);
       }
@@ -216,27 +224,25 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     }
   });
 
-  it("a built-in switches off from either page and on from the admin's, with no copy of it kept, and reads as itself while it is off", async () => {
+  it("a built-in switches off and on from the admin's page, with no copy of it kept, and reads as itself while it is off", async () => {
     const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
-    for (const turn of turns) {
-      const [off, on] = [() => turn(builtInKey, false), () => turn(builtInKey, true)];
-      const res = await off();
-      expect([res.status, res.json.data]).toEqual([200, { key: builtInKey, enabled: false }]);
-      expect(rowOf(builtInKey)).toMatchObject({ config: {}, enabled: false, workspaceId: null });
-      expect((await adminList()).find((profile) => profile.key === builtInKey)).toMatchObject({ source: "default", enabled: false, active: false, config: builtIn });
-      expect((await spacesList()).find((profile) => profile.key === builtInKey)).toMatchObject({ builtIn: true, enabled: false, config: { name: builtIn.name, repoUrl: builtIn.repoUrl } });
-      expect(await loadEffectiveRepoConfigs("org-1", WS)).not.toHaveProperty([builtInKey]);
-      // off twice is still off
-      expect((await off()).status).toBe(200);
-      const back = await on();
-      expect([back.status, back.json.data]).toEqual([200, { key: builtInKey, enabled: true }]);
-      expect(rowOf(builtInKey)).toBeUndefined();
-      expect((await loadEffectiveRepoConfigs("org-1", WS))[builtInKey]?.repoUrl).toBe(builtIn.repoUrl);
-      expect((await adminList()).find((profile) => profile.key === builtInKey)).toMatchObject({ source: "default", enabled: true, active: true });
-      // on while it is on: nothing is written
-      expect((await on()).status).toBe(200);
-      expect(rowOf(builtInKey)).toBeUndefined();
-    }
+    const [off, on] = [() => adminSwitch(builtInKey, false), () => adminSwitch(builtInKey, true)];
+    const res = await off();
+    expect([res.status, res.json.data]).toEqual([200, { key: builtInKey, enabled: false }]);
+    expect(rowOf(builtInKey)).toMatchObject({ config: {}, enabled: false, workspaceId: null });
+    expect((await adminList()).find((profile) => profile.key === builtInKey)).toMatchObject({ source: "default", enabled: false, active: false, config: builtIn });
+    expect((await spacesList()).find((profile) => profile.key === builtInKey)).toMatchObject({ builtIn: true, enabled: false, config: { name: builtIn.name, repoUrl: builtIn.repoUrl } });
+    expect(await loadEffectiveRepoConfigs("org-1", WS)).not.toHaveProperty([builtInKey]);
+    // off twice is still off
+    expect((await off()).status).toBe(200);
+    const back = await on();
+    expect([back.status, back.json.data]).toEqual([200, { key: builtInKey, enabled: true }]);
+    expect(rowOf(builtInKey)).toBeUndefined();
+    expect((await loadEffectiveRepoConfigs("org-1", WS))[builtInKey]?.repoUrl).toBe(builtIn.repoUrl);
+    expect((await adminList()).find((profile) => profile.key === builtInKey)).toMatchObject({ source: "default", enabled: true, active: true });
+    // on while it is on: nothing is written
+    expect((await on()).status).toBe(200);
+    expect(rowOf(builtInKey)).toBeUndefined();
   });
 
   it("a reset turns a built-in on again, and resets no other profile", async () => {
@@ -253,28 +259,32 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     expect(rowOf(mine)).toBeDefined();
   });
 
-  it("is turned on, and reset, only by an org admin's passkey for exactly that; Spaces can do neither, and off needs none", async () => {
-    const mine = key("guarded");
+  it("is turned on or off, and reset, only by an org admin's passkey for exactly that; Spaces can do none of them", async () => {
+    const [mine, lit] = [key("guarded"), key("lit")];
     vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS, enabled: false }));
+    vault().addProfile(standInEnvironment(lit, config(lit, "https://github.com/acme/lit.git"), { workspaceId: WS }));
     expect((await adminSwitch(builtInKey, false)).status).toBe(200);
-    const kept = () => [rowOf(mine)!.enabled, rowOf(builtInKey)?.config];
+    const kept = () => [rowOf(mine)!.enabled, rowOf(builtInKey)?.config, rowOf(lit)!.enabled];
+    const before = [false, {}, true];
     const used = proof("sandbox-profile-enable", mine);
     const reused = { ...used };
     const actions = [
       [(headers: Record<string, string>) => adminSwitch(mine, true, headers), "sandbox-profile-enable", mine],
+      [(headers: Record<string, string>) => adminSwitch(lit, false, headers), "sandbox-profile-disable", lit],
       [(headers: Record<string, string>) => adminReset(builtInKey, headers), "sandbox-profile-reset", builtInKey],
     ] as const;
     try {
       for (const [act, action, target] of actions) {
         const refused: Record<string, [() => Record<string, string>, string]> = {
           none: [() => ({}), "admin-passkey-required"],
-          "for the other action": [() => proof(action === "sandbox-profile-enable" ? "sandbox-profile-reset" : "sandbox-profile-enable", target), "challenge-wrong-action"],
+          "for the other way": [() => proof(action === "sandbox-profile-enable" ? "sandbox-profile-disable" : "sandbox-profile-enable", target), "challenge-wrong-action"],
+          "for a reset": [() => proof(action === "sandbox-profile-reset" ? "sandbox-profile-disable" : "sandbox-profile-reset", target), "challenge-wrong-action"],
           "for an approval": [() => proof("sandbox-env-approve", target), "challenge-wrong-action"],
           "for another profile": [() => proof(action, "other"), "challenge-wrong-action"],
         };
         for (const [what, [headers, reason]] of Object.entries(refused)) {
           const res = await act(headers());
-          expect([res.status, res.json.code ?? res.json.error, kept()], `${action}, ${what}`).toEqual([403, reason, [false, {}]]);
+          expect([res.status, res.json.code ?? res.json.error, kept()], `${action}, ${what}`).toEqual([403, reason, before]);
         }
         // the passkey is right, and its person is no admin of this org (being one of another doesn't count)
         const { orgAdmins } = vault().state;
@@ -282,32 +292,45 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
           vault().state.orgAdmins = admins as Record<string, string[]>;
           const notOne = await act(proof(action, target));
           vault().state.orgAdmins = orgAdmins;
-          expect([notOne.status, notOne.json.code, kept()]).toEqual([403, "not-an-org-admin", [false, {}]]);
+          expect([notOne.status, notOne.json.code, kept()]).toEqual([403, "not-an-org-admin", before]);
           expect(notOne.json.error).toContain("admin of your organization");
         }
       }
-      // Spaces names a person but can't hand on their passkey
+      // Spaces names a person but can't hand on their passkey: neither on nor off
       plane.calls.length = 0;
-      const throughSpaces = await spacesSwitch(mine, true);
-      expect([throughSpaces.status, throughSpaces.json.code, plane.calls, kept()]).toEqual([403, "admin-passkey-required", [], [false, {}]]);
+      for (const [k, enabled] of [[mine, true], [lit, false]] as const) {
+        const throughSpaces = await spacesSwitch(k, enabled);
+        expect([throughSpaces.status, throughSpaces.json.code, plane.calls, kept()]).toEqual([403, "admin-passkey-required", [], before]);
+      }
 
       expect((await adminSwitch(mine, true, used)).status).toBe(200);
       expect(rowOf(mine)!.enabled).toBe(true);
+      expect((await adminSwitch(lit, false)).status).toBe(200);
+      expect(rowOf(lit)!.enabled).toBe(false);
+      // off is the org admin's too
       const { orgAdmins } = vault().state;
       vault().state.orgAdmins = {};
-      expect((await adminSwitch(mine, false)).status).toBe(200);
+      const notAnAdmin = await adminSwitch(mine, false);
       vault().state.orgAdmins = orgAdmins;
-      const again = await adminSwitch(mine, true, reused);
-      expect([again.status, again.json.code, kept()[0]]).toEqual([403, "challenge-unknown", false]);
+      expect([notAnAdmin.status, notAnAdmin.json.code, rowOf(mine)!.enabled]).toEqual([403, "not-an-org-admin", true]);
+      const off = proof("sandbox-profile-disable", mine);
+      expect((await adminSwitch(mine, false, off)).status).toBe(200);
+      expect(rowOf(mine)!.enabled).toBe(false);
+      // each passkey once
+      for (const [enabled, headers] of [[true, reused], [false, off]] as const) {
+        const again = await adminSwitch(mine, enabled, headers);
+        expect([again.status, again.json.code, rowOf(mine)!.enabled]).toEqual([403, "challenge-unknown", false]);
+      }
       expect((await adminReset(builtInKey)).status).toBe(200);
       expect(rowOf(builtInKey)).toBeUndefined();
     } finally {
       drop(builtInKey);
       drop(mine);
+      drop(lit);
     }
   });
 
-  it("Spaces switches a profile off only for an org admin it names, in that admin's org, recorded as Spaces names them", async () => {
+  it("Spaces switches no profile off, not even for an org admin it names; nobody else gets past the admin check", async () => {
     const mine = key("stopped");
     vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS }));
     // someone claw-auth never saw, a member who is no admin, and nobody: refused before the data plane is asked
@@ -316,20 +339,67 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
       expect([actorUserId, (await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS, actorUserId })).status]).toEqual([actorUserId, 404]);
     }
     expect((await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS })).status).toBe(400);
-    expect(plane.calls).toEqual([]);
-    expect(rowOf(mine)).toMatchObject({ enabled: true });
+    // an org admin: off takes their passkey, which Spaces can't hand on
     const off = await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: WS, actorUserId: "user-1" });
-    expect([off.status, off.json.data]).toEqual([200, { key: mine, enabled: false }]);
-    expect(rowOf(mine)).toMatchObject({ enabled: false, updatedByUserId: "user-1" });
+    expect([off.status, off.json.code]).toEqual([403, "admin-passkey-required"]);
     // a workspace the admin is in no org for: no admin there
     expect((await http("POST", `/profiles/${mine}/enabled`, { enabled: false, workspaceId: "ws-of-nobody", actorUserId: "user-1" })).status).toBe(404);
+    expect(plane.calls).toEqual([]);
+    expect(rowOf(mine)).toMatchObject({ enabled: true });
+  });
+
+  it("a workspace's profile is switched on and off only by a member of its workspace; a built-in by any admin", async () => {
+    const [mine, nowhere] = [key("members"), key("nowhere")];
+    vault().addProfile(standInEnvironment(mine, config(mine, "https://github.com/acme/mine.git"), { workspaceId: WS }));
+    const NOT_A_MEMBER = "You are not a member of this profile's workspace, so you can't switch it on or off. Nothing was changed.";
+    const refused = async (res: Promise<{ status: number; json: { error?: string } }>) => {
+      const { status, json } = await res;
+      return [status, json.error];
+    };
+    try {
+      // the admin's session (admin-1) is in no workspace of it: off and on refused, each passkey unused
+      mapped.outsiders = new Set([`${WS}/admin-1`]);
+      plane.calls.length = 0;
+      const offProof = proof("sandbox-profile-disable", mine);
+      expect(await refused(adminSwitch(mine, false, offProof))).toEqual([400, NOT_A_MEMBER]);
+      expect(plane.calls).not.toContain("/v1/sandbox-profiles/enabled");
+      expect(rowOf(mine)).toMatchObject({ enabled: true });
+      // a member switches it off with that passkey; on takes a member too
+      mapped.outsiders.clear();
+      expect((await adminSwitch(mine, false, offProof)).status).toBe(200);
+      const on = proof("sandbox-profile-enable", mine);
+      mapped.outsiders = new Set([`${WS}/admin-1`]);
+      plane.calls.length = 0;
+      expect(await refused(adminSwitch(mine, true, on))).toEqual([400, NOT_A_MEMBER]);
+      expect([plane.calls.includes("/v1/sandbox-profiles/enabled"), rowOf(mine)!.enabled]).toEqual([false, false]);
+      mapped.outsiders.clear();
+      expect((await adminSwitch(mine, true, on)).status).toBe(200);
+      expect(rowOf(mine)!.enabled).toBe(true);
+      // a built-in has no workspace: an admin who is a member of none switches it
+      mapped.outsiders = new Set([`${WS}/admin-1`, `${OTHER_WS}/admin-1`]);
+      expect((await adminSwitch(builtInKey, false)).status).toBe(200);
+      expect((await adminSwitch(builtInKey, true)).status).toBe(200);
+      expect(rowOf(builtInKey)).toBeUndefined();
+      // any other row of no workspace (no approval made it, so it is never used) has no member to switch it
+      vault().addProfile({ ...standInEnvironment(nowhere, config(nowhere, "https://github.com/acme/nowhere.git"), { workspaceId: WS }), environment: null, workspaceId: null });
+      mapped.outsiders.clear();
+      plane.calls.length = 0;
+      expect(await refused(adminSwitch(nowhere, false))).toEqual([400, NOT_A_MEMBER]);
+      expect(plane.calls).not.toContain("/v1/sandbox-profiles/enabled");
+    } finally {
+      for (const k of [mine, nowhere, builtInKey]) drop(k);
+    }
   });
 
   it("an org switches and resets a built-in for itself only", async () => {
     const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
     const hasIt = async (org: string, workspaceId: string) => Object.hasOwn(await loadEffectiveRepoConfigs(org, workspaceId), builtInKey);
+    const { orgAdmins } = vault().state;
     try {
-      expect((await http("POST", `/admin/${builtInKey}/enabled`, { enabled: false }, { "x-org-id": "org-2" })).status).toBe(200);
+      // the same person is an admin of the second org too, by its own list
+      vault().state.orgAdmins = { ...orgAdmins, "org-2": ["admin-1"] };
+      expect((await http("POST", `/admin/${builtInKey}/enabled`, { enabled: false }, { "x-org-id": "org-2", ...proof("sandbox-profile-disable", builtInKey) })).status).toBe(200);
+      vault().state.orgAdmins = orgAdmins;
       const theirs = JSON.stringify(rowOf(builtInKey, "org-2"));
       expect((await adminList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: true, active: true });
       expect((await adminList("org-2")).find((p) => p.key === builtInKey)).toMatchObject({ enabled: false, active: false });
@@ -343,6 +413,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
       expect((await spacesList(ORG_2_WS)).find((p) => p.key === builtInKey)).toMatchObject({ enabled: false });
       expect((await spacesList()).find((p) => p.key === builtInKey)).toMatchObject({ enabled: true });
     } finally {
+      vault().state.orgAdmins = orgAdmins;
       drop(builtInKey, "org-2");
     }
   });
@@ -356,7 +427,7 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     expect(JSON.stringify(await spacesList())).not.toContain("secret-app");
     expect((await adminSwitch(theirs, false)).status).toBe(404);
     expect((await adminSwitch(theirs, true)).status).toBe(404);
-    expect((await spacesSwitch(theirs, false)).status).toBe(404);
+    expect((await spacesSwitch(theirs, false)).status).toBe(403);
     expect((await adminReset(theirs)).status).toBe(404);
     const { loadEffectiveRepoConfigs } = await import("../lib/sandbox-repo-configs.js");
     for (const [org, workspaceId, has] of [["org-1", WS, false], ["org-1", ORG_2_WS, false], ["org-1", undefined, false], ["org-2", ORG_2_WS, true]] as const) {
@@ -377,21 +448,19 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
     drop(name);
   });
 
-  it("an environment switches on and off from both pages, through the data plane, and nothing else of it changes", async () => {
+  it("an environment switches on and off from the admin's page, through the data plane, and nothing else of it changes", async () => {
     const name = key("env");
     const row = standInEnvironment(name, config(name, "https://github.com/acme/env-code.git"), { workspaceId: WS });
     vault().addProfile(row);
-    for (const turn of turns) {
-      for (const enabled of [false, true]) {
-        plane.calls.length = 0;
-        const res = await turn(name, enabled);
-        expect([res.status, res.json.data]).toEqual([200, { key: name, enabled }]);
-        expect(rowOf(name)).toMatchObject({ enabled, workspaceId: WS, config: row.config, environment: row.environment });
-        expect(plane.calls).toEqual(["/v1/sandbox-profiles/list", "/v1/sandbox-profiles/enabled"]);
-      }
+    for (const enabled of [false, true]) {
+      plane.calls.length = 0;
+      const res = await adminSwitch(name, enabled);
+      expect([res.status, res.json.data]).toEqual([200, { key: name, enabled }]);
+      expect(rowOf(name)).toMatchObject({ enabled, workspaceId: WS, config: row.config, environment: row.environment });
+      expect(plane.calls).toEqual(["/v1/sandbox-profiles/list", "/v1/sandbox-profiles/enabled"]);
     }
-    // from Spaces only by its own workspace
-    expect((await spacesSwitch(name, false, OTHER_WS)).status).toBe(404);
+    // never from Spaces, whatever workspace it names
+    for (const workspaceId of [WS, OTHER_WS]) expect((await spacesSwitch(name, false, workspaceId)).status).toBe(403);
     // the admin's switch takes the switch alone, for a profile there is
     for (const enabled of ["no", undefined, 1]) expect((await adminSwitch(name, enabled)).status).toBe(400);
     expect((await http("POST", `/admin/${name}/enabled`, { enabled: false, config: row.config })).status).toBe(400);
@@ -421,12 +490,11 @@ describe("sandbox profiles, every row in the vault (real app, stand-in data plan
       adminSwitch: (await adminSwitch(name, false)).status,
       adminSwitchBuiltIn: (await adminSwitch(builtInKey, false)).status,
       spacesList: (await http("GET", `/profiles?workspaceId=${WS}`)).status,
-      spacesSwitch: (await spacesSwitch(name, false)).status,
       adminSwitchOn: (await adminSwitch(name, true)).status,
       adminReset: (await adminReset(builtInKey)).status,
       runtimeList: (await http("GET", "/runtime")).status,
     };
-    expect(answers).toEqual({ adminList: 502, adminSwitch: 502, adminSwitchBuiltIn: 502, spacesList: 502, spacesSwitch: 502, adminSwitchOn: 502, adminReset: 502, runtimeList: 502 });
+    expect(answers).toEqual({ adminList: 502, adminSwitch: 502, adminSwitchBuiltIn: 502, spacesList: 502, adminSwitchOn: 502, adminReset: 502, runtimeList: 502 });
     vault().state.unreachable = false;
     // nothing changed meanwhile
     expect(rowOf(name)).toMatchObject({ enabled: true });

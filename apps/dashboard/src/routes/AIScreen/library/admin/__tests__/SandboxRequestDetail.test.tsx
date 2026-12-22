@@ -537,6 +537,29 @@ describe('what an approver reads before approving', () => {
       expect(inName.slice(inName.indexOf('Asked by'))).not.toContain(RED);
     });
 
+    it('a person who asked and is not in the workspace is listed in the box, and in red below as claw-auth says it stops the approval', () => {
+      const LEFT =
+        'The person who asked for this is not a member of its workspace now. You can still reject it.';
+      const RED = 'This request cannot be approved as it stands';
+      const outside = {
+        ...quiet,
+        requester: { ...quiet.requester, place: { member: false, role: 'ADMIN' } },
+      };
+      for (const detail of [
+        environment(
+          { repos: readOnly },
+          { warnings: outside, preview: { ok: false, problems: [LEFT] } },
+        ),
+        edited({ ...before, name: 'Team' }, { problems: [LEFT] }, { warnings: outside }),
+      ]) {
+        const page = textOf(drawn(detail));
+        expect(boxOf(page)).toContain('The person who asked is not in this workspace.');
+        const below = page.slice(page.indexOf('Asked by'));
+        expect(below).toContain(RED);
+        expect(below).toContain(LEFT);
+      }
+    });
+
     it('says in one plain line that there is nothing to warn about, with no yellow box', () => {
       const page = drawn(environment({ repos: readOnly }, { warnings: quiet }));
       expect(textOf(page)).toContain('No warnings for this request.');

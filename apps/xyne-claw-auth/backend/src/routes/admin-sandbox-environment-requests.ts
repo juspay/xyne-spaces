@@ -26,10 +26,10 @@
  * another admin of the org must. They may still reject it, which withdraws it. Each request says whether the viewer asked
  * for it (requestedByYou), so the page offers them no Approve.
  *
- * Approving, and downloading the approved files, each need the admin's passkey: a stolen session alone can do neither.
- * claw-auth checks neither itself. It hands the proof on in the data plane call that does the work, and the data plane
- * checks it there: for approving, sandbox-env-approve on `<id>:<sha256 of the approval>`; for downloading,
- * sandbox-env-download on `<id>`.
+ * Approving, rejecting (or withdrawing), and downloading the approved files, each need the admin's passkey: a stolen
+ * session alone can do none of them. claw-auth checks none itself. It hands the proof on in the data plane call that
+ * does the work, and the data plane checks it there: for approving, sandbox-env-approve on `<id>:<sha256 of the
+ * approval>`; for rejecting, sandbox-env-reject on `<id>`; for downloading, sandbox-env-download on `<id>`.
  *
  * Git org tokens. The git gateway fetches with one token per Claw org and GitHub owner or Bitbucket project. A request
  * with a repository of a git org the Claw org has none for must bring one, also when another Claw org has one; POST /orgs says which, and gives the id of the request it is for.
@@ -81,11 +81,14 @@ export const adminSandboxEnvironmentRequestsRouter = Router();
 
 const STATUSES = new Set(["pending", "approved", "rejected"]);
 
-/** The requests, profiles and git tokens of the session's own org: what every route here works on, and nothing else. */
-const storeOf = (req: Request) => requestStoreOf(requireSessionOrg(req));
-
 /** The signed-in admin as the data plane names them: who types a token, and who sends it. */
 const actorOf = (req: Request): SandboxActor => ({ org: requireSessionOrg(req), user: requireRequester(req) });
+
+/**
+ * The requests, profiles and git tokens of the session's own org: what every route here works on, and nothing else. The
+ * data plane's list of the org's git tokens is read for the signed-in admin, who must be on its list of the org's admins.
+ */
+const storeOf = (req: Request) => requestStoreOf(actorOf(req));
 
 /** The same admin with their passkey approval; the proof is the session's, so its org is the store's. */
 async function approverOf(req: Request): ReturnType<typeof adminPasskeyActor> {
@@ -286,15 +289,17 @@ adminSandboxEnvironmentRequestsRouter.post(
 );
 
 // ── POST /:id/reject — { note? }. The admin who asked may reject (withdraw) their own request ──
-// The data plane drops what it keeps for it: what was asked for, as signed, and its git org tokens.
+// The data plane drops what it keeps for it: what was asked for, as signed, and its git org tokens. It checks the
+// admin's passkey (sandbox-env-reject, on this request's id) in that call; without one nothing changes.
 adminSandboxEnvironmentRequestsRouter.post(
   "/:id/reject",
   guard({ who: ["user"], check: admin }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const reviewerId = requireRequester(req);
+    const who = await approverOf(req);
     const body = (req.body ?? {}) as { note?: unknown };
     // the row is deleted and the audit entry (workspace, reason) written in the rejection's own transaction
-    const request = await rejectRequest(storeOf(req), await loadSandboxEnvironmentPlatform(), reviewerId, req.params.id, body.note, async () => actorOf(req));
+    const request = await rejectRequest(storeOf(req), await loadSandboxEnvironmentPlatform(), reviewerId, req.params.id, body.note, async () => who);
     log.info(`[reject] admin=${reviewerId} environment=${request.name} id=${request.id}`);
     ok(res, request);
   }),

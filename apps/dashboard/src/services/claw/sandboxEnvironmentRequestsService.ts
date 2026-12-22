@@ -34,11 +34,13 @@ import { GIT_ORG_TOKEN_KEY } from './gitOrgTokenKey';
 import {
   SANDBOX_ENV_APPROVE_ACTION,
   SANDBOX_ENV_DOWNLOAD_ACTION,
+  SANDBOX_ENV_REJECT_ACTION,
   SANDBOX_ORG_TOKEN_COPY_ACTION,
   SANDBOX_ORG_TOKEN_REPLACE_ACTION,
   SANDBOX_PROFILE_EDIT_ACTION,
   sandboxEnvApproveTarget,
   sandboxEnvDownloadTarget,
+  sandboxEnvRejectTarget,
   sandboxOrgTokenCopyTarget,
   sandboxOrgTokenReplaceTarget,
   sandboxProfileConfigHash,
@@ -231,8 +233,10 @@ export interface SandboxOrgState {
 }
 
 /**
- * What claw-auth points out about a waiting request. Only to read: nothing here stops an approval or changes it. The
- * commands to look at twice are not in it: the screen finds those itself.
+ * What claw-auth points out about a waiting request. Only to read: nothing here stops an approval or changes it. A
+ * person who asked and is not a member of the workspace (requester.place) is refused at approval all the same: claw-auth
+ * lists that with the request's problems, which are drawn in red. The commands to look at twice are not in it: the
+ * screen finds those itself.
  */
 export interface SandboxApprovalWarnings {
   /** What the Claw org has not used yet. null: it could not be compared. */
@@ -876,14 +880,22 @@ export async function approveSandboxEnvironmentRequest(
   });
 }
 
-export function rejectSandboxEnvironmentRequest(
+/**
+ * Rejects a request, or withdraws one's own: asks for the admin's passkey, for this request. Without it nothing
+ * changes: the data plane keeps what came with the request until a rejection it checked the passkey of.
+ */
+export async function rejectSandboxEnvironmentRequest(
   userId: string,
   requestId: string,
   note?: string,
 ): Promise<SandboxEnvironmentRequest> {
+  const headers = await clawAdminPasskeyHeaders(
+    SANDBOX_ENV_REJECT_ACTION,
+    sandboxEnvRejectTarget(requestId),
+  );
   return clawApiRequest<SandboxEnvironmentRequest>(
     `${BASE}/${encodeURIComponent(requestId)}/reject`,
-    { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
+    { userId, method: 'POST', headers, body: JSON.stringify(note ? { note } : {}) },
   );
 }
 

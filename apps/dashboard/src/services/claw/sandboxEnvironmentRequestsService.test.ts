@@ -22,6 +22,8 @@ const sent = vi.hoisted(
 );
 const device = vi.hoisted(() => ({
   passkeys: [] as Array<[action: string, target: string]>,
+  /** The next passkey prompt is cancelled. */
+  cancel: false,
   asked: [] as Array<{ environment: string; requestId: string; hash: string }>,
   sealed: [] as Array<{
     kid: string;
@@ -45,6 +47,10 @@ vi.mock('./clawDevice', () => ({
     reason === 'admin-passkey-required' ? 'Confirm with your passkey to do this.' : null,
   clawAdminPasskeyHeaders: vi.fn((action: string, target: string) => {
     device.passkeys.push([action, target]);
+    if (device.cancel) {
+      device.cancel = false;
+      return Promise.reject(new Error('passkey-cancelled'));
+    }
     return Promise.resolve({ 'x-claw-admin-passkey': `TEST-ONLY-passkey:${action}:${target}` });
   }),
   clawSandboxAsk: vi.fn((what: { environment: string; requestId: string; hash: string }) => {
@@ -869,15 +875,35 @@ describe('sandbox environment requests in the dashboard service', () => {
     expect(text('odd')).toBe('Approve failed');
   });
 
-  it('lets the person who asked reject (withdraw) their own request', async () => {
+  it('lets the person who asked reject (withdraw) their own request, with their passkey for exactly it', async () => {
+    sent.length = 0;
+    device.passkeys.length = 0;
     await rejectSandboxEnvironmentRequest('asker', 'req-own', 'not needed');
-    expect(sent.map(call => [call.path, call.init.method, call.init.body])).toEqual([
+    expect(device.passkeys).toEqual([['sandbox-env-reject', 'req-own']]);
+    expect(
+      sent.map(call => [call.path, call.init.method, call.init.headers, call.init.body]),
+    ).toEqual([
       [
         '/admin/sandbox-environment-requests/req-own/reject',
         'POST',
+        { 'x-claw-admin-passkey': 'TEST-ONLY-passkey:sandbox-env-reject:req-own' },
         JSON.stringify({ note: 'not needed' }),
       ],
     ]);
+  });
+
+  it('sends no rejection when the passkey prompt is cancelled', async () => {
+    sent.length = 0;
+    device.passkeys.length = 0;
+    device.cancel = true;
+    try {
+      await expect(rejectSandboxEnvironmentRequest('admin', 'req-1')).rejects.toThrow(
+        'passkey-cancelled',
+      );
+    } finally {
+      device.cancel = false;
+    }
+    expect([device.passkeys, sent]).toEqual([[['sandbox-env-reject', 'req-1']], []]);
   });
 
   it('asks for sandbox-env-download on the request id before downloading', async () => {

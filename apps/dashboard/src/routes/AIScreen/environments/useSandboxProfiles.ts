@@ -8,7 +8,7 @@ import {
 import { isAxiosError } from 'axios';
 import type { SdlcSandboxProfile, SdlcSandboxProfileList } from '@xyne/shared';
 import { apiInstance } from '@/services/clients/apiClient';
-import { turnOnSandboxProfile } from '@/services/claw/clawAdminService';
+import { switchSandboxProfileWithPasskey } from '@/services/claw/clawAdminService';
 import { sandboxAdminActionErrorText } from '@/services/claw/sandboxEnvironmentRequestsService';
 import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { getApiErrorMessage } from '@/utils/apiError';
@@ -33,16 +33,10 @@ interface ProfileSwitch {
   userId: string | undefined;
 }
 
-/** Off goes through Spaces, whose admins may do it. On needs a passkey; see turnOnSandboxProfile. */
+/** On and off each need the admin's passkey, so both go to claw-auth itself; see switchSandboxProfileWithPasskey. */
 export async function switchSandboxProfile({ key, enabled, userId }: ProfileSwitch): Promise<void> {
-  if (!enabled) {
-    await apiInstance.post(`/sdlc/sandbox-profiles/${encodeURIComponent(key)}/enabled`, {
-      enabled,
-    });
-    return;
-  }
-  if (!userId) throw new Error('Sign in again to turn a profile on');
-  await turnOnSandboxProfile(userId, key);
+  if (!userId) throw new Error(`Sign in again to turn a profile ${enabled ? 'on' : 'off'}`);
+  await switchSandboxProfileWithPasskey(userId, key, enabled);
 }
 
 export function useSetSandboxProfileEnabled(): UseMutationResult<
@@ -61,7 +55,7 @@ export function useSetSandboxProfileEnabled(): UseMutationResult<
   });
 }
 
-/** Why a switch failed: Spaces' own words for "off", claw-auth's and the passkey's for the rest. */
+/** Why a switch failed: claw-auth's words and the passkey's, or Spaces' own for an error it gave. */
 export const profileSwitchErrorText = (error: unknown, fallback: string): string =>
   isAxiosError(error)
     ? getApiErrorMessage(error, fallback)

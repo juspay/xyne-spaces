@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   SANDBOX_ENV_APPROVE_ACTION,
   SANDBOX_ENV_DOWNLOAD_ACTION,
+  SANDBOX_ENV_REJECT_ACTION,
   SANDBOX_ORG_TOKEN_COPY_ACTION,
   SANDBOX_ORG_TOKEN_REPLACE_ACTION,
+  SANDBOX_PROFILE_DISABLE_ACTION,
   SANDBOX_PROFILE_EDIT_ACTION,
+  SANDBOX_PROFILE_ENABLE_ACTION,
   sandboxEnvApproveTarget,
   sandboxEnvDownloadTarget,
+  sandboxEnvRejectTarget,
   sandboxOrgTokenCopyTarget,
   sandboxOrgTokenReplaceTarget,
   sandboxProfileConfigHash,
@@ -46,6 +50,11 @@ describe("sandbox environment passkey actions", () => {
 
   it("downloads by the request's id", () => {
     expect(sandboxEnvDownloadTarget("req-1")).toBe("req-1");
+  });
+
+  it("rejects by the request's id, and switches a profile off with its own action (plane/sandbox.rs REJECT, PROFILE_DISABLE)", () => {
+    expect([SANDBOX_ENV_REJECT_ACTION, SANDBOX_PROFILE_ENABLE_ACTION, SANDBOX_PROFILE_DISABLE_ACTION]).toEqual(["sandbox-env-reject", "sandbox-profile-enable", "sandbox-profile-disable"]);
+    expect(sandboxEnvRejectTarget("req-1")).toBe("req-1");
   });
 
   it("an org token's two actions have their own names and targets (plane/sandbox.rs ORG_TOKEN_REPLACE, ORG_TOKEN_COPY)", () => {

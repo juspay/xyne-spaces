@@ -1,8 +1,7 @@
 /**
- * claw-auth's `/internal/sandbox-profiles` (Spaces service assertion). Spaces checks who may ask; claw-auth switches a
- * profile off only for a Claw org admin it names, in that admin's own org, and scopes every row to its workspace.
- * Nothing else is written here: a change of a profile is a request an admin of the Claw org approves, and turning one
- * on or resetting it takes a passkey (claw-auth's admin routes, called from the Environments page).
+ * claw-auth's `/internal/sandbox-profiles` (Spaces service assertion): reads only, every row scoped to its workspace.
+ * Nothing is written here: a change of a profile is a request an admin of the Claw org approves, and turning one on or
+ * off, or resetting it, takes a passkey (claw-auth's admin routes, called from the Environments page).
  */
 import type { SandboxProfileConfig } from '@xyne/shared';
 import { config } from '@/config/env';
@@ -67,11 +66,4 @@ export async function isClawAdminUser(userId: string, workspaceId: string): Prom
       `/claw-admin?${new URLSearchParams({ userId, workspaceId }).toString()}`
     )
   ).isAdmin;
-}
-
-export async function turnOffClawSandboxProfile(
-  key: string,
-  body: { workspaceId: string; actorUserId: string }
-): Promise<void> {
-  await call('POST', `/${encodeURIComponent(key)}/enabled`, { enabled: false, ...body });
 }

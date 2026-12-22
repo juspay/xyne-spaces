@@ -2,7 +2,6 @@
 jest.mock('@/services/clawSandboxProfilesService', () => ({
   isClawAdminUser: jest.fn(),
   listClawSandboxProfiles: jest.fn(),
-  turnOffClawSandboxProfile: jest.fn(),
 }));
 jest.mock('./sdlcResourceChanged', () => ({ notifySdlcResourceChanged: jest.fn() }));
 jest.mock('@/utils/logger', () => ({
@@ -13,7 +12,6 @@ import type { Db } from '@/database/db';
 import {
   isClawAdminUser,
   listClawSandboxProfiles,
-  turnOffClawSandboxProfile,
   type ClawSandboxProfile,
 } from '@/services/clawSandboxProfilesService';
 import {
@@ -25,7 +23,6 @@ import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 
 const clawAdmin = isClawAdminUser as jest.MockedFunction<typeof isClawAdminUser>;
 const listed = listClawSandboxProfiles as jest.MockedFunction<typeof listClawSandboxProfiles>;
-const turnOff = turnOffClawSandboxProfile as jest.MockedFunction<typeof turnOffClawSandboxProfile>;
 
 // Nothing here reads Spaces' database: who may switch is claw-auth's word alone.
 const db = new Proxy({} as Db, {
@@ -59,7 +56,6 @@ const profile = (over: Partial<ClawSandboxProfile> = {}): ClawSandboxProfile => 
 beforeEach(() => {
   jest.clearAllMocks();
   listed.mockResolvedValue([profile()]);
-  turnOff.mockResolvedValue();
 });
 
 describe('canEditProfile', () => {
@@ -95,34 +91,24 @@ describe('listSandboxProfiles', () => {
 });
 
 describe('setSandboxProfileEnabled', () => {
-  it('switches a profile off for a Claw org admin, naming them and the workspace to claw-auth', async () => {
+  it('turns nothing on or off here, not even for an org admin: each takes their passkey, on claw-auth', async () => {
     clawAdmin.mockResolvedValue(true);
-    await setSandboxProfileEnabled(db, actor, 'acme-web', false);
-    expect(clawAdmin).toHaveBeenCalledWith('person-1', 'ws-1');
-    expect(turnOff).toHaveBeenCalledWith('acme-web', {
-      workspaceId: 'ws-1',
-      actorUserId: 'person-1',
-    });
-    expect(notifySdlcResourceChanged).toHaveBeenCalledWith('environments', {
-      workspaceId: 'ws-1',
-    });
-  });
-
-  it('refuses anyone else, the profile’s own creator included, and sends claw-auth no switch', async () => {
-    clawAdmin.mockResolvedValue(false);
-    await expect(setSandboxProfileEnabled(db, actor, 'acme-web', false)).rejects.toMatchObject({
-      statusCode: 403,
-    });
-    expect(turnOff).not.toHaveBeenCalled();
+    for (const enabled of [false, true]) {
+      await expect(setSandboxProfileEnabled(db, actor, 'acme-web', enabled)).rejects.toMatchObject({
+        statusCode: 403,
+        message: expect.stringContaining('passkey'),
+      });
+    }
     expect(notifySdlcResourceChanged).not.toHaveBeenCalled();
   });
 
-  it('turns nothing on here, not even for an org admin: that takes their passkey', async () => {
-    clawAdmin.mockResolvedValue(true);
-    await expect(setSandboxProfileEnabled(db, actor, 'acme-web', true)).rejects.toMatchObject({
+  it('refuses anyone else, the profile’s own creator included', async () => {
+    clawAdmin.mockResolvedValue(false);
+    await expect(setSandboxProfileEnabled(db, actor, 'acme-web', false)).rejects.toMatchObject({
       statusCode: 403,
+      message: 'You cannot edit this sandbox profile',
     });
-    expect(turnOff).not.toHaveBeenCalled();
+    expect(notifySdlcResourceChanged).not.toHaveBeenCalled();
   });
 
   it('says a profile it does not list is missing', async () => {
@@ -130,6 +116,5 @@ describe('setSandboxProfileEnabled', () => {
     await expect(setSandboxProfileEnabled(db, actor, 'other-key', false)).rejects.toMatchObject({
       statusCode: 404,
     });
-    expect(turnOff).not.toHaveBeenCalled();
   });
 });

@@ -8,10 +8,11 @@
  *   standInDataPlane -> the sandbox-profiles and sandbox-env calls as the data plane has them (plane/sandbox.rs):
  *                       keeps every profile row (the vault's sandbox_repo_configs) in its own store, a generated
  *                       environment's settings and files with it. Every call names its `actor`, who must own the
- *                       scope token, and a body takes the fields it knows and no other. An approval, a download, and
- *                       turning a profile on or resetting one need the admin's passkey for the action and the target
- *                       built from the call's own body (each challenge once), and that admin in the org's
- *                       `state.orgAdmins`. Every row and token is one Claw org's, the actor's: another org's is as if
+ *                       scope token, and a body takes the fields it knows and no other. An approval, a rejection, a
+ *                       download, and turning a profile on or off or resetting one need the admin's passkey for the
+ *                       action and the target built from the call's own body (each challenge once), and that admin in
+ *                       the org's `state.orgAdmins`; asking, typing a token and listing the org's tokens need the
+ *                       actor there. Every row and token is one Claw org's, the actor's: another org's is as if
  *                       it weren't there, but a name is taken once for all of them and the list is every org's, each
  *                       row with its org. An approval by the person who asked is refused, the same one again answers
  *                       with the row it made, and a taken name is refused. A git org token's box is kept for its
@@ -117,7 +118,7 @@ const BODY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "/v1/sandbox-env/profile-edit": ["actor", "passkey", "requestId", "key", "baseHash", "config", "requestedBy", "orgTokens"],
   "/v1/sandbox-env/ask": ["actor", "environment", "requestId", "hash", "deviceSignature"],
   "/v1/sandbox-env/org-token": ["actor", "environment", "requestId", "org", "box", "deviceSignature"],
-  "/v1/sandbox-env/reject": ["actor", "environment", "requestId"],
+  "/v1/sandbox-env/reject": ["actor", "passkey", "environment", "requestId"],
   "/v1/sandbox-org-tokens/replace": ["actor", "passkey", "requestId", "org"],
   "/v1/sandbox-org-tokens/copy": ["actor", "passkey", "org"],
   "/v1/sandbox-org-tokens/list": ["actor"],
@@ -287,7 +288,7 @@ export function standInDataPlane() {
 
   const pendingPrefix = (body: Record<string, unknown>): string => `${actorOf(body).org}:${(body["environment"] as string | undefined) ?? "-"}:${body["requestId"] as string}:`;
 
-  /** Who asks, and who types a token, is an admin of the org they say. */
+  /** Who asks, types a token, drops a request's or lists the org's tokens is an admin of the org they say. */
   const adminRefusal = ({ org, user }: Actor): Reply | null => (state.orgAdmins[org]?.includes(user) ? null : refuse(403, "not-an-org-admin"));
 
   /** sandbox-env/ask: what the actor's device signed, kept for this request. */
@@ -339,8 +340,10 @@ export function standInDataPlane() {
     return { status: 200, body: { org, file: `${clawOrg}.${org.replace("/", ".")}.kms`, content: JSON.stringify({ v: 2, box: token.box, sig: "TEST-ONLY.vault.signature" }), version: token.version } };
   }
 
-  /** sandbox-org-tokens/list: the actor's org's; names, versions and people only. */
+  /** sandbox-org-tokens/list: the actor's org's, for an admin of it only; names, versions and people only. */
   function listTokensCall(body: Record<string, unknown>): Reply {
+    const refused = adminRefusal(actorOf(body));
+    if (refused) return refused;
     const own = at(actorOf(body).org, "");
     const orgs = [...orgTokens].filter(([place]) => place.startsWith(own)).map(([place, { version, requestedBy, approvedBy, approvedAt }]) => ({ org: place.slice(own.length), version, requestedBy, approvedBy, approvedAt: Math.floor(new Date(approvedAt).getTime() / 1000) }));
     return { status: 200, body: { orgs } };
@@ -364,10 +367,15 @@ export function standInDataPlane() {
     return { status: 200, body: { profiles: [...profiles.values()].filter((row) => workspace === undefined || row.workspaceId === workspace).map(summary) } };
   }
 
-  /** sandbox-profiles/enabled, on with a passkey. A built-in that is on has no row: off writes its off mark, on drops it. */
+  /**
+   * sandbox-profiles/enabled, on or off, each with a passkey: a plain `false` for sandbox-profile-disable, anything else
+   * for sandbox-profile-enable, on the key. A built-in that is on has no row: off writes its off mark, on drops it.
+   */
   function profileEnableCall(body: Record<string, unknown>): Reply {
     const { key, enabled } = body as { key: string; enabled: boolean };
-    const refused = enabled ? passkeyRefusal(body, "sandbox-profile-enable", key) : null;
+    if (body["passkey"] === undefined) return refuse(400, "passkey is required");
+    // on the org's own list first, as the data plane (admins.rs require): a refusal there uses no challenge
+    const refused = adminRefusal(actorOf(body)) ?? passkeyRefusal(body, enabled === false ? "sandbox-profile-disable" : "sandbox-profile-enable", key);
     if (refused) return refused;
     const { org, user } = actorOf(body);
     const existing = profileOf(org, key);
@@ -439,7 +447,9 @@ export function standInDataPlane() {
       case "/v1/sandbox-env/org-token":
         return keepTokenCall(body);
       case "/v1/sandbox-env/reject":
-        return { status: 200, body: { dropped: dropPending(pendingPrefix(body)) } };
+        // an admin of the org only, with their passkey for exactly this request, as the data plane: a refusal drops nothing
+        if (body["passkey"] === undefined) return refuse(400, "missing field `passkey`");
+        return adminRefusal(actorOf(body)) ?? passkeyRefusal(body, "sandbox-env-reject", body["requestId"] as string) ?? { status: 200, body: { dropped: dropPending(pendingPrefix(body)) } };
       case "/v1/sandbox-org-tokens/replace":
         return replaceTokenCall(body);
       case "/v1/sandbox-org-tokens/copy":

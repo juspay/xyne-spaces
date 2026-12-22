@@ -3,7 +3,7 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testOrgTokenBox } from "../lib/sandbox-environment/test-fixtures.js";
 
-const calls = vi.hoisted(() => ({ approve: [] as unknown[][], reject: [] as unknown[][], submit: [] as unknown[][], prepare: [] as unknown[][], files: [] as unknown[][], passkey: [] as unknown[][], list: [] as unknown[][], detail: [] as unknown[][], replace: [] as unknown[][], copy: [] as unknown[][], orgs: [] as unknown[][] }));
+const calls = vi.hoisted(() => ({ approve: [] as unknown[][], reject: [] as unknown[][], submit: [] as unknown[][], prepare: [] as unknown[][], files: [] as unknown[][], passkey: [] as unknown[][], list: [] as unknown[][], detail: [] as unknown[][], replace: [] as unknown[][], copy: [] as unknown[][], orgs: [] as unknown[][], tokens: [] as unknown[][] }));
 const REQUEST_ID = vi.hoisted(() => "0b9f3a52-1111-4222-8333-444455556666");
 /** What the person who asks signed, as their browser sends it. */
 const ASK = { hash: "0".repeat(64), deviceSignature: "TEST-ONLY-signature" };
@@ -14,9 +14,10 @@ vi.mock("../lib/sandbox-environment/requests.js", async (importOriginal) => ({
   requestBody: (await importOriginal<typeof import("../lib/sandbox-environment/requests.js")>()).requestBody,
   editBody: (await importOriginal<typeof import("../lib/sandbox-environment/requests.js")>()).editBody,
   replacementBody: (await importOriginal<typeof import("../lib/sandbox-environment/requests.js")>()).replacementBody,
-  requestStoreOf: (clawOrg: string) => ({ clawOrg }),
+  // made for the signed-in admin: the data plane's list of the org's git tokens is read for them
+  requestStoreOf: (admin: { org: string; user: string }) => ({ clawOrg: admin.org, admin }),
   orgChoices: vi.fn(async (...args: unknown[]) => (calls.orgs.push(args), { requestId: REQUEST_ID, orgs: [{ org: "github.com/acme", state: "missing" }], refused: [] })),
-  orgTokenList: vi.fn(async () => ({ orgs: [], setUpByHand: ["github.com/by-hand-org"] })),
+  orgTokenList: vi.fn(async (...args: unknown[]) => (calls.tokens.push(args), { orgs: [], setUpByHand: ["github.com/by-hand-org"] })),
   submitReplacement: vi.fn(async (...args: unknown[]) => (calls.replace.push(args), { ...view, kind: "org-token", name: "github.com/acme" })),
   approveRequest: vi.fn(async (...args: unknown[]) => (calls.approve.push(args), view)),
   rejectRequest: vi.fn(async (...args: unknown[]) => (calls.reject.push(args), view)),
@@ -101,11 +102,13 @@ describe("sandbox environment request routes", () => {
     calls.replace.length = 0;
     calls.copy.length = 0;
     calls.orgs.length = 0;
+    calls.tokens.length = 0;
     audits.length = 0;
   });
 
-  /** What a route works on: the requests, profiles and tokens of the session's org. */
-  const STORE = { clawOrg: "org-test" };
+  /** What a route works on: the requests, profiles and tokens of the session's org, for the signed-in admin `user`. */
+  const storeFor = (user: string) => ({ clawOrg: "org-test", admin: { org: "org-test", user } });
+  const STORE = storeFor("admin");
   const ORG = { "x-org-id": "org-test" };
   const PROOF = { "x-claw-admin-passkey": "TEST-ONLY-proof" };
   const who = { actor: { org: "org-test", user: "admin" }, passkey: { challenge: "TEST-ONLY-proof" } };
@@ -139,17 +142,26 @@ describe("sandbox environment request routes", () => {
     expect(calls.approve).toEqual([]);
   });
 
-  it("rejects by id with only the note", async () => {
-    await post("/req-1/reject", { note: "use the shared one", fields: { name: "evil" } });
+  it("rejects by id with only the note, relaying the admin's passkey to the data plane (which checks it)", async () => {
+    await post("/req-1/reject", { note: "use the shared one", fields: { name: "evil" } }, "admin", PROOF);
     expect(calls.reject).toEqual([[STORE, "PLATFORM", "admin", "req-1", "use the shared one", expect.any(Function)]]);
-    // the data plane drops the request's git tokens for the signed-in admin
-    expect(await (calls.reject[0]![5] as () => Promise<unknown>)()).toEqual({ org: "org-test", user: "admin" });
+    // the data plane drops the request's ask and git tokens for the signed-in admin, with their passkey
+    expect(await (calls.reject[0]![5] as () => Promise<unknown>)()).toEqual(who);
+    expect(calls.passkey).toEqual([]);
+  });
+
+  it("does not reject, or withdraw, without a passkey", async () => {
+    for (const user of ["admin", "asker"]) {
+      const res = await post("/req-1/reject", {}, user);
+      expect([res.status, ((await res.json()) as { error?: string }).error]).toEqual([403, "admin-passkey-required"]);
+    }
+    expect(calls.reject).toEqual([]);
   });
 
   it("submits the fields under the caller's own id, as they signed them, and refuses anything else in the body", async () => {
     const body = { fields: { name: "acme-web" }, requestId: REQUEST_ID, ask: ASK };
     await post("/", body, "asker");
-    expect(calls.submit).toEqual([[STORE, "PLATFORM", "asker", { name: "acme-web" }, { actor: { org: "org-test", user: "asker" }, requestId: REQUEST_ID, ask: ASK, tokens: [] }]]);
+    expect(calls.submit).toEqual([[storeFor("asker"), "PLATFORM", "asker", { name: "acme-web" }, { actor: { org: "org-test", user: "asker" }, requestId: REQUEST_ID, ask: ASK, tokens: [] }]]);
     expect((await post("/", { ...body, requestedByUserId: "someone-else" }, "asker")).status).toBe(400);
     expect((await post("/", { fields: { name: "acme-web" } }, "asker")).status).toBe(400);
     expect(calls.submit).toHaveLength(1);
@@ -177,7 +189,7 @@ describe("sandbox environment request routes", () => {
     const { data } = (await res.json()) as { data: Record<string, unknown> };
     expect(data).toMatchObject({ requestId: REQUEST_ID, orgs: [{ org: "github.com/acme", state: "missing" }] });
     expect(Object.keys(data).filter((key) => !["requestId", "orgs", "refused"].includes(key))).toEqual([]);
-    expect(calls.orgs).toEqual([[STORE, "PLATFORM", repos, false]]);
+    expect(calls.orgs).toEqual([[storeFor("asker"), "PLATFORM", repos, false]]);
     expect((await post("/orgs", { repos, forEdit: "yes" }, "asker")).status).toBe(400);
     for (const body of [{}, { repos: "x" }, { repos: [1] }, { repos: Array.from({ length: 21 }, () => "x") }, { repos: ["x".repeat(513)] }]) expect((await post("/orgs", body, "asker")).status).toBe(400);
     expect((await post("/orgs", { repos }, null)).status).toBe(403);
@@ -187,9 +199,9 @@ describe("sandbox environment request routes", () => {
   it("hands git org tokens on in their boxes for the signed-in person, and writes none to the audit log", async () => {
     const orgTokens = [TOKEN];
     expect((await post("/", { fields: { name: "acme-web" }, requestId: REQUEST_ID, ask: ASK, orgTokens }, "asker")).status).toBe(200);
-    expect(calls.submit).toEqual([[STORE, "PLATFORM", "asker", { name: "acme-web" }, { actor: { org: "org-test", user: "asker" }, requestId: REQUEST_ID, ask: ASK, tokens: orgTokens }]]);
+    expect(calls.submit).toEqual([[storeFor("asker"), "PLATFORM", "asker", { name: "acme-web" }, { actor: { org: "org-test", user: "asker" }, requestId: REQUEST_ID, ask: ASK, tokens: orgTokens }]]);
     expect((await post("/org-tokens/replace", { ...TOKEN, requestId: REQUEST_ID }, "asker")).status).toBe(200);
-    expect(calls.replace).toEqual([[STORE, "PLATFORM", "asker", { actor: { org: "org-test", user: "asker" }, requestId: REQUEST_ID, ...TOKEN }]]);
+    expect(calls.replace).toEqual([[storeFor("asker"), "PLATFORM", "asker", { actor: { org: "org-test", user: "asker" }, requestId: REQUEST_ID, ...TOKEN }]]);
     expect(audits.map((entry) => entry["eventType"])).toEqual(["SANDBOX_ENVIRONMENT_REQUESTED", "SANDBOX_ENVIRONMENT_REQUESTED"]);
     expect(JSON.stringify(audits)).not.toContain(TOKEN.box);
     expect((await post("/org-tokens/replace", { ...TOKEN, requestId: REQUEST_ID }, null)).status).toBe(403);
@@ -213,6 +225,8 @@ describe("sandbox environment request routes", () => {
   it("lists the org tokens for a signed-in user, not as a request named 'org-tokens'", async () => {
     const res = await fetch(`${base}/org-tokens`, { headers: { ...ORG, "x-user-id": "admin" } });
     expect(await res.json()).toMatchObject({ data: { orgs: [], setUpByHand: ["github.com/by-hand-org"] } });
+    // read for the signed-in admin, never for claw-auth itself
+    expect(calls.tokens).toEqual([[STORE, "PLATFORM"]]);
     expect(calls.detail).toEqual([]);
     expect((await fetch(`${base}/org-tokens`, { headers: ORG })).status).toBe(403);
   });
@@ -222,7 +236,7 @@ describe("sandbox environment request routes", () => {
     expect((await get("/?status=pending&viewer=someone-else", "admin")).status).toBe(200);
     expect((await get("/req-1?viewer=someone-else", "asker")).status).toBe(200);
     expect(calls.list).toEqual([[STORE, "admin", "pending"]]);
-    expect(calls.detail).toEqual([[STORE, "PLATFORM", "req-1", "asker"]]);
+    expect(calls.detail).toEqual([[storeFor("asker"), "PLATFORM", "req-1", "asker"]]);
     expect((await get("/", null)).status).toBe(403);
     expect((await get("/req-1", null)).status).toBe(403);
     expect([calls.list.length, calls.detail.length]).toEqual([1, 1]);
@@ -234,7 +248,7 @@ describe("sandbox environment request routes", () => {
       const body = path === "/orgs" ? { repos: ["https://github.com/acme/web.git"] } : path === "/org-tokens/replace" ? { ...TOKEN, requestId: REQUEST_ID } : path === "/org-tokens/copy" ? { org: "github.com/acme" } : path === "/" ? { fields: {}, requestId: REQUEST_ID, ask: ASK } : {};
       expect([path, (await post(path, body, "admin", { ...PROOF, "x-org-id": "" })).status]).toEqual([path, 404]);
     }
-    for (const path of ["/req-1/approve", "/org-tokens/copy"]) expect((await post(path, { org: "github.com/acme" }, "admin", { ...PROOF, "x-passkey-org": "org-other" })).status).toBe(403);
+    for (const path of ["/req-1/approve", "/req-1/reject", "/org-tokens/copy"]) expect((await post(path, { org: "github.com/acme" }, "admin", { ...PROOF, "x-passkey-org": "org-other" })).status).toBe(403);
     expect((await fetch(`${base}/req-1/files`, { headers: { ...ORG, "x-user-id": "admin", ...PROOF, "x-passkey-org": "org-other" } })).status).toBe(403);
     expect(Object.values(calls).flat()).toEqual([]);
   });

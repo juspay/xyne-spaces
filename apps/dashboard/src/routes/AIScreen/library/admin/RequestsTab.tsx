@@ -501,7 +501,8 @@ export function RequestsTab({
       closeReject();
       refreshSandbox();
     },
-    onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
+    // it asks for the admin's passkey, as Approve does: a refusal or a cancelled prompt in plain words
+    onError: error => toast.error(sandboxAdminActionErrorText(error, 'Could not reject the request')),
   });
 
   const busy =
