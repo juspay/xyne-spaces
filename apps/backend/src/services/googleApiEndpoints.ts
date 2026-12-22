@@ -12,6 +12,12 @@ function withoutTrailingSlash(url: string): string {
   return url.replace(/\/+$/, '');
 }
 
+/** The URL of a Gmail API path (e.g. /gmail/v1/users/me/messages/send), at GMAIL_API_BASE_URL when set. */
+export function gmailApiUrl(path: string): string {
+  const base = config.google.gmailApiBaseUrl;
+  return `${base ? withoutTrailingSlash(base) : 'https://gmail.googleapis.com'}${path}`;
+}
+
 /** The Gmail API root when GMAIL_API_BASE_URL sets one; otherwise nothing. */
 export function gmailRootUrlOption(): { rootUrl?: string } {
   const base = config.google.gmailApiBaseUrl;

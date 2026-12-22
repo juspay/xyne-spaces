@@ -15,6 +15,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sendExternal } from '@/services/encryption/egress';
+import { gmailApiUrl } from '@/services/googleApiEndpoints';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
 export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem' | 'stripReplyPrefix';
@@ -224,7 +225,7 @@ export async function sendUnreadableGmailRaw(params: {
   const response = await sendExternal({
     // The answer comes back encrypted for this lane: its ids are read as facts.
     target: { type: 'gmail', path: GMAIL_SEND_PATH, authorization, encryptReply: true },
-    direct: { url: `https://gmail.googleapis.com${GMAIL_SEND_PATH}`, headers: { Authorization: authorization } },
+    direct: { url: gmailApiUrl(GMAIL_SEND_PATH), headers: { Authorization: authorization } },
     body: { raw: params.raw, ...(params.threadId && { threadId: params.threadId }) },
     workspaceId: params.workspaceId,
     operation: 'gmail.messages.send',
