@@ -46,8 +46,7 @@ export function controllerError(status: number, body: unknown): SdkApiError {
       return new SdkApiError('not_found', message, opts);
     case 429:
       return new SdkApiError('rate_limited', message, opts);
-    // A deliberate 503 (e.g. ENC_NOT_CONFIGURED: client encryption is not set up here) tells the
-    // caller what is missing; it is not a failure of the handler.
+    // A deliberate 503 tells the caller what is missing; it is not a failure of the handler.
     case 503:
       return new SdkApiError('unavailable', message, opts);
     default:

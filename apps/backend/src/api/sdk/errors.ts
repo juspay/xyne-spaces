@@ -84,7 +84,7 @@ export const ERROR_CATALOG: Readonly<Record<ErrorCode, ErrorDefinition>> = {
     status: 503,
     retryable: false,
     description:
-      'The API version or feature is not available: a retired API version (`reason: api_version_retired`, upgrade the SDK), or server-side encryption that is not configured for this operation (`reason: ENC_NOT_CONFIGURED`).',
+      'The API version or feature is not available: a retired API version (`reason: api_version_retired`, upgrade the SDK), or a handler that answered 503.',
   },
 };
 
@@ -182,11 +182,7 @@ export function toSdkApiError(err: unknown): SdkApiError {
   // are `internal`, not the client's to fix.
   if (err instanceof MutationEncryptionError) {
     const code: ErrorCode =
-      err.code === 'ENC_NOT_CONFIGURED'
-        ? 'unavailable'
-        : SERVER_ENCRYPTION_FAULTS.has(err.code) || (err.status ?? 0) >= 500
-          ? 'internal'
-          : 'validation_failed';
+      SERVER_ENCRYPTION_FAULTS.has(err.code) || (err.status ?? 0) >= 500 ? 'internal' : 'validation_failed';
     return new SdkApiError(code, err.message, { reason: err.code, cause: err });
   }
 

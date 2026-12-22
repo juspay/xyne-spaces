@@ -20,7 +20,6 @@
  * found under `projects`.
  */
 
-import type { Request } from 'express';
 import type { OperationTarget } from './types';
 
 /**
@@ -607,21 +606,4 @@ export function operationIds(): string[] {
 /** Resolve an operation id, or undefined when the map does not define it. */
 export function resolveOperation(op: string): OperationTarget | undefined {
   return Object.prototype.hasOwnProperty.call(OPERATION_MAP, op) ? OPERATION_MAP[op] : undefined;
-}
-
-const MUTATE_PATH = '/api/sdk/v3/mutate';
-
-/**
- * The Zero mutator a `POST /api/sdk/v3/mutate` request runs, from its `op`. Undefined for any
- * other request, an unknown op, or an op that is not a mutator. This file imports no router or
- * controller, so the request-body decrypt (`middleware/decryptionMiddleware.ts`) can ask without
- * pulling the SDK surface in.
- */
-export function sdkMutatorNameFor(req: Request): string | undefined {
-  if (req.method?.toUpperCase() !== 'POST') return undefined;
-  if (req.originalUrl.split('?')[0] !== MUTATE_PATH) return undefined;
-  const op = (req.body as { op?: unknown } | null)?.op;
-  if (typeof op !== 'string') return undefined;
-  const target = resolveOperation(op);
-  return target?.kind === 'mutator' ? target.name : undefined;
 }

@@ -16,7 +16,7 @@ same function within a few frames of stack.
 
 | File | Owns |
 |---|---|
-| `catalog/mapper.ts` | SDK operation id → catalog operation or route (`resolveOperation`), and the Zero mutator a `/mutate` request runs (`sdkMutatorNameFor`, for the request-body decrypt; the file imports no router) |
+| `catalog/mapper.ts` | SDK operation id → catalog operation or route (`resolveOperation`) |
 | `catalog/parser.ts` | SDK operation id → the arguments its target expects, and the mention fields (`MENTION_FIELDS`, `mentions.ts`) |
 | `catalog/run.ts` | Running an operation call (`runOperation`) for `/query` and `/mutate`; an id that resolves to a direct route re-enters the SDK API's router (`runSdkRoute`) |
 | `catalog/types.ts` | Shared types for the files above |
@@ -122,8 +122,7 @@ dashboard. The SDK (0.3.0 and later) does its half:
   transit ciphertext in the args of a mutator without a rule.
   Its verdicts surface as `validation_failed` with the service's code as
   `reason` (`ENC_MANIFEST_STALE`: refetch the manifest and resend;
-  `TRANSIT_KEY_REQUIRED`: register again), or `503 unavailable` with
-  `reason: ENC_NOT_CONFIGURED`.
+  `TRANSIT_KEY_REQUIRED`: register again).
 
 ---
 
@@ -341,7 +340,7 @@ produce lands on exactly one of them.
 | `not_connected` | 409 | | The viewer has no usable connection for this connector |
 | `rate_limited` | 429 | ✓ | Too many connector sign-ins started; wait, then retry |
 | `internal` | 500 | ✓ | Everything else |
-| `unavailable` | 503 | | A retired API version (`reason: api_version_retired`), or encryption not configured for a client-encrypted mutation (`reason: ENC_NOT_CONFIGURED`). Unlike `internal`, its `message` is kept |
+| `unavailable` | 503 | | A retired API version (`reason: api_version_retired`), or a handler that answered 503. Unlike `internal`, its `message` is kept |
 
 This replaced a twelve-code vocabulary. Three of those codes had no producer
 anywhere in the codebase, `rate_limited` described a limiter that does not
