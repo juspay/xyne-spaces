@@ -80,6 +80,32 @@
       "alias": "user-13",
       "role": "user",
       "email": "test-user-email-13@xyne-test.local"
+    },
+    {
+      "alias": "user-14",
+      "role": "user",
+      "email": "test-user-email-14@xyne-test.local"
+    },
+    {
+      "alias": "user-15",
+      "role": "user",
+      "email": "test-user-email-15@xyne-test.local"
+    },
+    {
+      "alias": "user-16",
+      "role": "user",
+      "email": "test-user-email-16@xyne-test.local"
+    },
+    {
+      "alias": "user-17",
+      "role": "user",
+      "email": "test-user-email-17@xyne-test.local"
+    },
+    {
+      "alias": "user-18",
+      "role": "user",
+      "email": "test-user-email-18@xyne-test.local",
+      "workspace": "secondary"
     }
   ]
 }

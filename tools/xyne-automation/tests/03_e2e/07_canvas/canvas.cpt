@@ -13,3 +13,26 @@
 * clicking on "[data-track-name='Create_Canvas']"
 * waiting for "[data-testid='canvas-editor']" to appear
 * storing current path as <userAlias> field "canvas-dm-url"
+
+# Opening a new canvas <canvasAlias> for user <userAlias>
+* creating canvas <canvasAlias> via API for user <userAlias>
+* opening canvas <canvasAlias> of user <userAlias>
+* waiting for "[data-testid='canvas-editor'] .bn-editor[contenteditable='true']" to appear
+
+# Saving a version and opening version history
+* clicking on "[data-testid='canvas-header']"
+* clicking on "[data-testid='canvas-more-menu-button']"
+* clicking on "[data-testid='canvas-version-history-item']"
+* waiting for "button[data-track-name='Preview_Canvas_Version']" to appear
+
+# Creating a ticket from the text of canvas <canvasAlias> for user <userAlias>
+* opening canvas <canvasAlias> of user <userAlias>
+* waiting for "[data-testid='canvas-editor'] .bn-editor[contenteditable='true']" to appear
+* typing the title of canvas <canvasAlias> of user <userAlias> key by key in "[data-testid='canvas-editor'] .bn-editor"
+* pressing "Shift+Home"
+* clicking on ".bn-formatting-toolbar button:has-text('Ticket')"
+* clicking on "[role='menuitem']:has-text('Create new ticket')"
+* waiting for "[data-testid='ticket-title-input']" to appear
+* typing the title of canvas <canvasAlias> of user <userAlias> key by key in "[data-testid='ticket-title-input']"
+* clicking on "[data-testid='ticket-submit-button']"
+* waiting for "[data-testid='canvas-editor'] .canvas-ticket-anchor" to appear
