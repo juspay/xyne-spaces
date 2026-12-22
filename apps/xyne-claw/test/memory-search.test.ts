@@ -12,10 +12,10 @@ beforeEach(() => {
   recallMock.mockReset();
 });
 
-async function runRecall(agentSlug: string, userId: string, query = "x") {
+async function runRecall(agentSlug: string, userId: string, query = "x", bankId?: string) {
   const { buildMemorySearchTool } = await import("../src/memory-search.js");
   // sessionId="" → skips the fire-and-forget recall-hit POST.
-  const tool = buildMemorySearchTool(agentSlug, userId, "");
+  const tool = buildMemorySearchTool(agentSlug, userId, "", bankId);
   const res = (await tool.execute("tc", { query })) as { content: Array<{ text: string }> };
   return res.content[0]!.text;
 }
@@ -44,9 +44,17 @@ test("non-twin (shared) recall is NOT user-filtered (provider-trusted)", async (
     { id: "1", text: "deploys go through Argo", tags: ["shared"] },
     { id: "2", text: "redis cache ttl is sixty seconds", tags: ["subsystem:spaces"] },
   ]);
-  const text = await runRecall("assistant", "u1");
+  const text = await runRecall("assistant", "u1", "x", "xyne-orga1234-assistant");
   expect(text).toContain("deploys go through Argo");
   expect(text).toContain("redis cache ttl is sixty seconds");
+  expect(recallMock.mock.calls[0]![0]).toBe("xyne-orga1234-assistant");
+});
+
+test("non-twin recall with no org bank on the run searches nothing (no slug-only bank)", async () => {
+  recallMock.mockResolvedValue([{ id: "1", text: "another org's fact", tags: ["shared"] }]);
+  const text = await runRecall("assistant", "u1");
+  expect(text).toMatch(/No memory bank/i);
+  expect(recallMock).not.toHaveBeenCalled();
 });
 
 test("memory disabled → returns 'not configured' without calling the provider", async () => {

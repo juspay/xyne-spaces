@@ -6,7 +6,7 @@ import { prisma } from "../db.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import type { SessionTokenPayload } from "../lib/session-tokens.js";
-import type { Principal, ServicePrincipalName } from "./principal.js";
+import { runAs, type Principal, type ServicePrincipalName } from "./principal.js";
 
 /** Every id the person's rows may carry: canonical, the Spaces id they signed in with, workspace aliases. */
 async function idsOf(userId: string, extra: readonly (string | undefined)[] = []): Promise<string[]> {
@@ -78,7 +78,8 @@ export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `ag
  * whose org isn't ACTIVE.
  */
 export async function storedRunPrincipal(sessionId: string, held: { userId?: string | undefined; agentSlug?: string | undefined } = {}): Promise<Principal | undefined> {
-  const row = await prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true } });
+  const row = await runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true } }));
   if (!row || (held.userId && held.userId !== row.userId) || (held.agentSlug && held.agentSlug !== row.agentSlug)) return undefined;
   if (row.userId !== AGENT_RUN_USER) return personRun({ userId: row.userId, sessionId, agentSlug: row.agentSlug, workspaceId: row.workspaceId });
   const orgId = await activeOrg(row.orgId);

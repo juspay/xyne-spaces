@@ -35,6 +35,8 @@ import { htmlPage } from "./html-page.js";
 import { defaultOAuthReturn, resolveOAuthReturn, withOAuthResult } from "./oauth-return.js";
 import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
 import { guard } from "../acl/guard.js";
+import { runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
 
 const log = createLogger("oauth-state");
 
@@ -223,13 +225,17 @@ oauthFinishRouter.get("/oauth/finish/:id", oauthLimiter, guard({ who: ["public"]
   }
 });
 
-/** Takes the parked sign-in and runs its finisher: where to land, or null when already taken. */
+/**
+ * Takes the parked sign-in and runs its finisher, as the person who started it (the callers checked
+ * that it is the signed-in person): where to land, or null when already taken.
+ */
 async function complete(key: string, finish: Finisher): Promise<{ result: FinishResult; type: string; landing: string } | null> {
   const mine = await take<Parked>(key);
   if (!mine) return null;
   let result: FinishResult;
   try {
-    result = await finish(mine.userId, mine.code, mine.extra);
+    const starter = await userPrincipal(mine.userId, undefined);
+    result = await runAs(starter, () => finish(mine.userId, mine.code, mine.extra));
   } catch (err) {
     log.error(`[${mine.type}-oauth] finish failed for user ${mine.userId}: ${errMsg(err)}`);
     result = { ok: false, error: "internal_error" };

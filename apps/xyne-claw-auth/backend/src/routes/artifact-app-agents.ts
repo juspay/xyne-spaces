@@ -198,7 +198,7 @@ async function resolveAppContext(
   }
 
   if (input.attachmentId) {
-    const att = await chatAttachmentRepository.findById(input.attachmentId);
+    const att = await chatAttachmentRepository.findOwned(input.attachmentId);
     if (!att) return { ok: false, status: 404, error: "Artifact not found" };
     if (att.uploaderUserId !== requesterId) return { ok: false, status: 403, error: "Forbidden" };
 

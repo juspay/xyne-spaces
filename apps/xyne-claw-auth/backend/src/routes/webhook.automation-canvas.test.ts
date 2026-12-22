@@ -59,7 +59,7 @@ vi.mock("../db.js", () => ({
     user: { findUnique: vi.fn(async () => null) },
   },
 }));
-vi.mock("@prisma/client", () => ({ Prisma: { JsonNull: Symbol("JsonNull") }, PrismaClient: class MockPrismaClient {} }));
+vi.mock("@prisma/client", () => ({ Prisma: { JsonNull: Symbol("JsonNull"), defineExtension: (x: unknown) => x }, PrismaClient: class MockPrismaClient {} }));
 vi.mock("../repositories/index.js", () => ({
   agentRepository: {
     findBySlug: vi.fn(async (slug: string, orgId: string) => ({ id: "ag-desk", slug, orgId, name: "Desk", enabled: true, config: {}, spacesAppId: null })),

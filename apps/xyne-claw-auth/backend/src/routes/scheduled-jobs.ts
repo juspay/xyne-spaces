@@ -56,6 +56,7 @@ import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
 import { channelOfConversationId } from "../surfaces/messaging/ids.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
+import { sealCard } from "../lib/card-signing.js";
 import { guard } from "../acl/guard.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { isPerson, principalOf } from "../acl/principal.js";
@@ -330,7 +331,7 @@ async function postScheduledJobApprovalCard(opts: {
   }
   const spacesAppUserId = botAuth.botUserId;
 
-  const flow = withSpacesAppId(buildScheduledJobApprovalFlow({
+  const flow = sealCard(withSpacesAppId(buildScheduledJobApprovalFlow({
     scheduledJobId: row.id,
     creatorUserId: row.userId,
     scheduleSummary,
@@ -338,7 +339,7 @@ async function postScheduledJobApprovalCard(opts: {
     targetChannelId,
     ...(row.label ? { label: row.label } : {}),
     agentSlug: row.agentSlug,
-  }), agent.spacesAppId);
+  }), agent.spacesAppId));
 
   // Prefer the origin thread so the creator sees the card in context; otherwise DM them.
   if (row.channelId && row.conversationId) {
@@ -1216,7 +1217,8 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
       where: { scheduledJobId: id, sessionId: run.sid, completedAt: { not: null } },
       select: { id: true },
     }));
-  } catch {
+  } catch (err) {
+    log.error(`[scheduled-jobs/result] Job ${id}: could not check session ${run.sid}: ${errMsg(err)}`);
     return { status: 503, body: { success: false, error: "try again" } };
   }
   if (!job || !jobRun || !(await userIdAliasesFor(job.userId)).includes(run.uid)) {

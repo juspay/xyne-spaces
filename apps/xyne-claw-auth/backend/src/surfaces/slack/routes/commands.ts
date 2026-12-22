@@ -6,6 +6,8 @@
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../../../lib/errors.js";
 import { guard } from "../../../acl/guard.js";
+import { runAs } from "../../../acl/principal.js";
+import { servicePrincipal } from "../../../acl/identity.js";
 import { createLogger } from "../../../logger.js";
 import { getSurfaceAdapter } from "../../../lib/surface-adapter.js";
 import {
@@ -65,7 +67,7 @@ router.post("/commands", guard({ who: ["public"] }), async (req: Request, res: R
     }
     // Slack's 3-second deadline: acknowledge ephemerally, then work async.
     res.json({ response_type: "ephemeral", text: `Dispatching to ${surfaceAgent.agent.name}…` });
-    void processSlackCommand({
+    void runAs(servicePrincipal("slack-ingress"), () => processSlackCommand({
       tenant,
       surfaceAgent: surfaceAgent as unknown as BoundSlackSurfaceAgent & { agent: { name: string } },
       teamId,
@@ -74,7 +76,7 @@ router.post("/commands", guard({ who: ["public"] }), async (req: Request, res: R
       text: field("text"),
       responseUrl: field("response_url"),
       triggerId: field("trigger_id"),
-    }).catch(async (error) => {
+    })).catch(async (error) => {
       log.error("[surfaces-slack] asynchronous command dispatch failed", {
         command,
         error: errMsg(error),

@@ -87,12 +87,14 @@ describe("configuredBanks", () => {
 
   it("never includes the digital twin bank, even when the allowlist names it", () => {
     process.env["MEMORY_HYGIENE_BANK_ALLOWLIST"] =
-      "xyne-digital-twin,xyne-xyne-spaces-architect";
-    expect(configuredBanks()).toEqual(["xyne-xyne-spaces-architect"]);
+      "xyne-digital-twin,xyne-0a1b2c3d4e5f-architect";
+    expect(configuredBanks()).toEqual(["xyne-0a1b2c3d4e5f-architect"]);
   });
 
-  it("returns the default allowlist when unset", () => {
-    expect(configuredBanks()).toEqual(["xyne-xyne-spaces-architect"]);
+  it("names no bank when unset or blank (no slug-only default)", () => {
+    expect(configuredBanks()).toEqual([]);
+    process.env["MEMORY_HYGIENE_BANK_ALLOWLIST"] = " , ";
+    expect(configuredBanks()).toEqual([]);
   });
 });
 

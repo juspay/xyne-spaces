@@ -3,6 +3,8 @@ import { loopCommandFor } from "xyne-claw-shared";
 import { findCommand, renderCommandHelp } from "@xyne/shared/commands";
 import { experimentRepository } from "../../repositories/index.js";
 import { isAgentAdmin } from "../../middleware/agent-acl.js";
+import { orgRun } from "../../acl/policies/agent-run.js";
+import { currentPrincipal, isSelf } from "../../acl/principal.js";
 import {
   type CustomCommandMatch,
   type ExperimentCommand,
@@ -84,6 +86,13 @@ const handlers: ExperimentHandlers = {
     // currentSessionId (claiming it would chain the next epoch off their
     // completion), so before this they survived stop and kept posting into
     // the thread after the run was already aborted.
+    // An admin stops another person's: open those runs, or the data plane is never told to cancel them.
+    const p = currentPrincipal();
+    if (p && !isSelf(p, run.userId)) {
+      for (const sessionId of [...(run.checkerSessionIds ?? []), ...(run.currentSessionId ? [run.currentSessionId] : [])]) {
+        await orgRun(p, sessionId);
+      }
+    }
     let cancelledCheckers = 0;
     for (const checkerSessionId of run.checkerSessionIds ?? []) {
       try {

@@ -22,6 +22,7 @@ import {
   readSdlcHubKnowledgeForActor,
   writeSdlcWikiPageForActor,
 } from '@/bypassAcl/apiRouteServices';
+import { clawService } from './clawService';
 
 // ─── SDLC service-to-service routes (/internal/sdlc/...): Claw and claw-auth. ──────────────────
 // Same answers as the Express routers they replace (routes/sdlc*Internal.ts), including the
@@ -29,9 +30,9 @@ import {
 
 /**
  * The S2S key check app.ts ran before these routers: `x-s2s-key` must be INTERNAL_S2S_KEY,
- * else the same 401. (Claw services hold no shared key; they sign instead.)
+ * else the same 401. (claw-auth holds no shared key; it signs instead: clawService.)
  */
-export async function s2sKey(input: CheckInput<unknown>): Promise<void> {
+async function s2sKey(input: CheckInput<unknown>): Promise<void> {
   const supplied = input.headers['x-s2s-key'];
   const accepted = [config.internalS2sKey].filter(Boolean);
   if (accepted.length === 0 || !accepted.includes(String(supplied || ''))) {
@@ -40,6 +41,9 @@ export async function s2sKey(input: CheckInput<unknown>): Promise<void> {
 }
 
 const options = { checks: { s2sKey } };
+
+/** The hub routes: claw-auth alone calls them, and signs each call. */
+const clawOptions = { checks: { clawService } };
 
 /**
  * Runs a handler with the answers Express's errorHandler gave it: an AppError as it is, and any
@@ -60,7 +64,7 @@ function actingUserId(headers: Readonly<IncomingHttpHeaders>): string {
 
 // ─── /internal/sdlc/agent ───────────────────────────────────────────────────
 
-export const internalSdlcRepositoryContext = controller(api.internal.sdlc.agent.repositoryContext, options, async ({ body }) =>
+export const internalSdlcRepositoryContext = controller(api.internal.sdlc.agent.repositoryContext, clawOptions, async ({ body }) =>
   asBefore(async () => {
     const input = resolveSdlcAgentRepositorySchema.parse(body);
     return getSdlcRepositoryContextForActor(input);
@@ -73,7 +77,7 @@ const hubKnowledgeSchema = z.object({
 });
 
 /** Claw-auth adds these to every run that starts in the hub. */
-export const internalSdlcHubKnowledge = controller(api.internal.sdlc.agent.hubKnowledge, options, async ({ body }) =>
+export const internalSdlcHubKnowledge = controller(api.internal.sdlc.agent.hubKnowledge, clawOptions, async ({ body }) =>
   asBefore(async () => {
     const input = hubKnowledgeSchema.parse(body);
     const knowledge = await readSdlcHubKnowledgeForActor(input.channelId, input.actorUserId);
@@ -84,7 +88,7 @@ export const internalSdlcHubKnowledge = controller(api.internal.sdlc.agent.hubKn
 const hubSkillSchema = hubKnowledgeSchema.extend({ skillId: z.string().min(1).max(64) });
 
 /** Claw-auth calls this when a skill is created during a run, so a hub run's skill is linked to its hub. */
-export const internalSdlcHubSkill = controller(api.internal.sdlc.agent.hubSkill, options, async ({ body }) =>
+export const internalSdlcHubSkill = controller(api.internal.sdlc.agent.hubSkill, clawOptions, async ({ body }) =>
   asBefore(async () => {
     const input = hubSkillSchema.parse(body);
     return linkSdlcHubSkillForActor(input);
@@ -97,7 +101,7 @@ const agentRegisteredSchema = z.object({
 });
 
 /** Claw-auth calls this when an agent's Spaces app is installed, so hub-created agents join their hub. */
-export const internalSdlcAgentRegistered = controller(api.internal.sdlc.agent.registered, options, async ({ body }) =>
+export const internalSdlcAgentRegistered = controller(api.internal.sdlc.agent.registered, clawOptions, async ({ body }) =>
   asBefore(async () => {
     const { agentId, botUserId } = agentRegisteredSchema.parse(body);
     const hubs = await promoteRegisteredSdlcAgentForBot(agentId, botUserId);

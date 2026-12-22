@@ -15,7 +15,7 @@ export interface SearchEvalRunJobData {
   rankProfileInputs: Record<string, number> | null;
   asOfTimestamp: string | null; // ISO string (Date isn't JSON-safe across the Redis boundary)
   userId: string;
-  /** The run's org: the worker reads and updates the run in it. */
+  /** The run's org: the worker acts as `userId` in it. */
   orgId: string;
   /** Verified workspace at enqueue time — disambiguates two-membership users
    *  during the request-less worker pass. */

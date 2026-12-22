@@ -36,9 +36,9 @@ function runOfAgent(p: Principal, slug: string): boolean {
   return p.kind === "run" && !!p.orgId && agent.ownRun(p, slug);
 }
 
-/** Let this request use everyone's recall hits for this agent, not only the person's own. */
+/** Let this request read everyone's recall hits for this agent, not only the person's own. */
 function openRecallHits(p: Principal, slug: string): void {
-  if (isPersonInOrg(p)) addGrant("MemoryRecallHit", { orgId: p.orgId, agentSlug: slug });
+  if (isPersonInOrg(p)) addGrant("MemoryRecallHit", { orgId: p.orgId, agentSlug: slug }, { read: true });
 }
 
 /** May `p` read this agent's memories? */

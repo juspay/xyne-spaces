@@ -155,17 +155,6 @@ export const chatProjectRepository = {
     return results.reduce((total, result) => total + result.count, 0);
   },
 
-  /** The instruction text to inject, or "" when absent, disabled or blank —
-   *  same contract as userAgentInstructionRepository.getEnabledText. */
-  getEnabledInstructions: async (projectId: string): Promise<string> => {
-    const row = await prisma.chatProject.findUnique({
-      where: { id: projectId },
-      select: { instructions: true, instructionsEnabled: true },
-    });
-    if (!row || !row.instructionsEnabled) return "";
-    return (row.instructions ?? "").trim();
-  },
-
   /** What a run needs: the instructions for whichever project holds this chat,
    *  or "" when it is not in one. Single query via the item's relation. */
   enabledInstructionsForConversation: async (

@@ -15,7 +15,10 @@ import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { withGlobalLlmSlot } from "../lib/llm-slot.js";
+import { addGrant, runAs } from "../acl/principal.js";
+import { agentPrincipal } from "../acl/identity.js";
 import { synthesizeUsagePatterns, usagePatternJob } from "../services/usage-patterns/index.js";
+import { CALL_AGENT_TOOL } from "../services/usage-patterns/extract.js";
 import { USAGE_PATTERN_QUEUE_NAME, type UsagePatternJobData } from "./usage-pattern-queue.js";
 
 const log = createLogger("usage-pattern-worker");
@@ -32,6 +35,21 @@ const SLOT_TTL_MS = 20 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 let worker: Worker<UsagePatternJobData> | undefined;
+
+/**
+ * A roster job has no person behind it, so it runs as the agent itself in its org (an agent-owned
+ * run, lib/agent-owned-run.ts): that owns only this agent's rows there, its shared usage file
+ * included (AgentMemoryFile's `agent` rule, acl/models/memory.ts). The corpus is opened as
+ * extract.ts reads it: the org's runs of this agent and the runs that called it, never one that
+ * used a person's credentials.
+ */
+export function asAgentInOrg<T>(orgId: string, agentSlug: string, fn: () => Promise<T>): Promise<T> {
+  return runAs(agentPrincipal(orgId, agentSlug, `usage-patterns-${agentSlug}`), () => {
+    addGrant("AgentRun", { orgId, agentSlug, usedUserToken: false }, { read: true });
+    addGrant("AgentRun", { orgId, usedUserToken: false, toolsUsed: { has: CALL_AGENT_TOOL } }, { read: true });
+    return fn();
+  });
+}
 
 async function processJob(job: Job<UsagePatternJobData>): Promise<unknown> {
   const { orgId, agentSlug, windowDays, bucket, trigger } = job.data;
@@ -70,7 +88,7 @@ async function processJob(job: Job<UsagePatternJobData>): Promise<unknown> {
       ttlMs: SLOT_TTL_MS,
       label: "usage-pattern-slot",
     },
-    () => synthesizeUsagePatterns(orgId, agentSlug, { start, end }),
+    () => asAgentInOrg(orgId, agentSlug, () => synthesizeUsagePatterns(orgId, agentSlug, { start, end })),
   );
 
   // The only outcome that is a transient failure rather than a finding. Every

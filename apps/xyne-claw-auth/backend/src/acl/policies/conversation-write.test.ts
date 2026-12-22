@@ -41,8 +41,16 @@ const C: Principal = { kind: "user", userId: "c", ids: ["c"], orgId: "org-2" };
 const as = <T>(p: Principal, fn: () => Promise<T> | T) => runAs(p, async () => fn());
 /** write() as a guard settles it: its claim, if any, made. */
 const writes = (p: Principal, id: string) => as(p, async () => settle(await write(p, id)));
-const claimJob = (userId: string, orgId: string, id: string) => claimAtCreation({ userId, ids: [userId], orgId, id, kind: "scheduled" });
-const claimApp = (userId: string, id: string) => claimAtCreation({ userId, ids: [userId], orgId: "org-1", id, kind: "app" });
+/** claimAtCreation as its callers run it: already acting as the owner (a job as its owner, an app run as its person). */
+type Claimed = Parameters<typeof claimAtCreation>[0];
+const claimAs = (c: Claimed) => as(
+  c.userId === "agent"
+    ? { kind: "run", userId: "agent", ids: ["agent"], orgId: c.orgId, sessionId: "s-claim", agentSlug: c.agentSlug! }
+    : { kind: "user", userId: c.userId, ids: [...c.ids], orgId: c.orgId },
+  () => claimAtCreation(c),
+);
+const claimJob = (userId: string, orgId: string, id: string) => claimAs({ userId, ids: [userId], orgId, id, kind: "scheduled" });
+const claimApp = (userId: string, id: string) => claimAs({ userId, ids: [userId], orgId: "org-1", id, kind: "app" });
 const THREAD_A = "cthreada00000000000000000";
 const rows = () => state.tables["Conversation"]!.map((r) => `${r["id"]}:${r["ownerUserId"]}`).sort();
 
@@ -88,6 +96,13 @@ describe("conversation.write: a Spaces thread", () => {
   it("refuses the owner too once Spaces denies every one of their ids", async () => {
     state.fallback = "denied";
     expect(await writes(A, "cthreada00000000000000000")).toBe(false);
+  });
+
+  it("refuses the owner once Spaces denies their Spaces id, though it doesn't know their Claw id", async () => {
+    state.verdicts.set(`${THREAD_A}|a`, "unknown");
+    state.verdicts.set(`${THREAD_A}|a-spaces`, "denied");
+    expect(await writes(A, THREAD_A)).toBe(false);
+    expect(await as(A, () => read(A, THREAD_A))).toBe(false);
   });
 
   it("treats a mix of denied and unknown as a refusal", async () => {
@@ -180,7 +195,7 @@ describe("an id of no known kind", () => {
 
 describe("claimAtCreation", () => {
   it("claims a minted chat with its kind; a row's kind is what reads and writes go by", async () => {
-    expect(await claimAtCreation({ userId: "a", ids: ["a"], orgId: "org-1", id: "chat-minted", kind: "direct" })).toBe(true);
+    expect(await claimAs({ userId: "a", ids: ["a"], orgId: "org-1", id: "chat-minted", kind: "direct" })).toBe(true);
     expect(state.tables["Conversation"]!.find((r) => r["id"] === "chat-minted")?.["kind"]).toBe("direct");
     expect(await writes(A, "chat-minted")).toBe(true);
     expect(await writes(B, "chat-minted")).toBe(false);
@@ -192,8 +207,8 @@ describe("claimAtCreation", () => {
 
   it("checks ownership against all of the runner's ids", async () => {
     state.tables["Conversation"]!.push({ id: "chat-held", ownerUserId: "a-spaces", orgId: "org-1", kind: "direct" });
-    expect(await claimAtCreation({ userId: "a", ids: ["a", "a-spaces"], orgId: "org-1", id: "chat-held", kind: "direct" })).toBe(true);
-    expect(await claimAtCreation({ userId: "b", ids: ["b", "b-spaces"], orgId: "org-1", id: "chat-held", kind: "direct" })).toBe(false);
+    expect(await claimAs({ userId: "a", ids: ["a", "a-spaces"], orgId: "org-1", id: "chat-held", kind: "direct" })).toBe(true);
+    expect(await claimAs({ userId: "b", ids: ["b", "b-spaces"], orgId: "org-1", id: "chat-held", kind: "direct" })).toBe(false);
   });
 
   it("refuses when someone else already holds the job's conversation: the scheduler must not dispatch", async () => {
@@ -233,11 +248,11 @@ describe("conversation.write: a run", () => {
 
   it("an agent's own run holds its agent's conversations only", async () => {
     const agentRun = (agentSlug: string): Principal => ({ kind: "run", userId: "agent", ids: ["agent"], orgId: "org-1", sessionId: `s-${agentSlug}`, agentSlug });
-    expect(await claimAtCreation({ userId: "agent", ids: ["agent"], orgId: "org-1", agentSlug: "helper", id: "scheduled_job-9_1", kind: "scheduled" })).toBe(true);
+    expect(await claimAs({ userId: "agent", ids: ["agent"], orgId: "org-1", agentSlug: "helper", id: "scheduled_job-9_1", kind: "scheduled" })).toBe(true);
     expect(state.tables["Conversation"]!.find((r) => r["id"] === "scheduled_job-9_1")).toMatchObject({ ownerUserId: "agent", agentSlug: "helper" });
     expect(await writes(agentRun("helper"), "scheduled_job-9_1")).toBe(true);
     expect(await writes(agentRun("other"), "scheduled_job-9_1")).toBe(false);
-    expect(await claimAtCreation({ userId: "agent", ids: ["agent"], orgId: "org-1", agentSlug: "other", id: "scheduled_job-9_1", kind: "scheduled" })).toBe(false);
+    expect(await claimAs({ userId: "agent", ids: ["agent"], orgId: "org-1", agentSlug: "other", id: "scheduled_job-9_1", kind: "scheduled" })).toBe(false);
     // A delegation's conversation claimed by an agent's run is its agent's.
     expect(await writes(agentRun("helper"), "a2a_s9")).toBe(true);
     expect(state.tables["Conversation"]!.find((r) => r["id"] === "a2a_s9")).toMatchObject({ ownerUserId: "agent", agentSlug: "helper" });
