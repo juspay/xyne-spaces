@@ -331,7 +331,6 @@ export async function syncCallToGoogleCalendar(
 
   if (!PUSHABLE_ORIGINS.has(call.callOrigin)) return call.updatedAt;
 
-  // Pushed as the creator too: the event goes on their calendar, under the same table ACLs.
   await asCreator(() => pushCallToCalendar(call));
 
   return call.updatedAt;
