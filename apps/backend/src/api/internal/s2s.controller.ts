@@ -117,9 +117,9 @@ export const internalConversationAccess = controller(api.internal.conversationAc
   }
 });
 
-/** POST /internal/email/autodraft-callback/:conversationId/:channelId: Claw's auto-draft result. */
-export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, body }) =>
-  handleAutoDraftClawCallbackInChannelWorkspace(params, body),
+/** POST /internal/email/autodraft-callback/:conversationId/:channelId?runId=: Claw's auto-draft result. */
+export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, query, body }) =>
+  handleAutoDraftClawCallbackInChannelWorkspace({ ...params, runId: query.runId }, body),
 );
 
 /** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
