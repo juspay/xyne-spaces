@@ -11,10 +11,16 @@ import { servicePrincipal } from "../acl/identity.js";
 import { runAs } from "../acl/principal.js";
 import type { SessionTokenPayload } from "./session-tokens.js";
 
-/** What a finishing run still does with its token: free its session lock, record recalled memories. */
-export const ENDED_GRACE_MS = 5 * 60_000;
+/**
+ * How long a finished run's token is still taken: for the pod's cleanup, which is code only, no LLM
+ * call. A run can be marked finished before its pod is done (someone pressed Stop): the pod still
+ * writes the rest of the chat history, uploads it to the bucket, then releases the session lock with
+ * this token. Refused, the lock would stay until it expires (about 90 s) and hold up the chat's next
+ * message. Suggested follow-ups, the one LLM call that may end later, come on the result routes.
+ */
+export const ENDED_GRACE_MS = 60_000;
 
-/** How long an answer is reused: a run makes many calls, and one that just ended has the grace anyway. */
+/** How long an answer is reused: a run makes many calls, and one that just ended may be taken this much longer. */
 const CACHE_MS = 30_000;
 const cache = new Map<string, { completedAt: number | null; at: number }>();
 

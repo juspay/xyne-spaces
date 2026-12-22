@@ -50,7 +50,7 @@ beforeEach(() => { m.findRun.mockReset(); });
 
 describe.each<[string, Gate]>([["requireAgentRun", requireAgentRun as Gate], ["requireSessionToken", requireSessionToken as Gate]])("%s", (_name, gate) => {
   it("takes a run's token while it runs, has no row, or finished within the grace", async () => {
-    for (const row of [{ status: "running", completedAt: null }, null, finished(ENDED_GRACE_MS - 60_000)]) {
+    for (const row of [{ status: "running", completedAt: null }, null, finished(ENDED_GRACE_MS / 2)]) {
       const id = sid();
       m.findRun.mockResolvedValue(row);
       expect(await through(gate, token(id), id)).toBe("next");
