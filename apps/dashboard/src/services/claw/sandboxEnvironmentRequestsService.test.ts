@@ -529,6 +529,30 @@ describe('sandbox environment requests in the dashboard service', () => {
     ]);
   });
 
+  it("asks for the passkey for a read and write repository's branches exactly as they were shown, and never for other ones", async () => {
+    const named = {
+      ...FIELDS,
+      repos: [{ ...FIELDS.repos[0]!, push: ['claw/*', 'dev'] }],
+    } as EnvironmentFields;
+    const approval = approvalFor(named);
+    expect(approval.settings.repos).toEqual([
+      { repo: 'github.com/acme/web', access: 'rw', push: ['claw/*', 'dev'] },
+    ]);
+    answers.byPath[APPROVAL_PATH] = { approval };
+    await approveSandboxEnvironmentRequest('admin', shownRequest({ fields: named }));
+    expect(device.passkeys).toEqual([['sandbox-env-approve', await sandboxEnvApproveTarget(approval)]]);
+    // claw-auth prepares other branches than the screen showed, or none
+    await refusedWithoutPasskey(
+      shownRequest({ fields: named }),
+      { approval: approvalFor({ ...named, repos: [{ ...FIELDS.repos[0]!, push: ['dev'] }] }) },
+      'other branches',
+    );
+    await refusedWithoutPasskey(shownRequest({ fields: named }), PREPARED, 'no branches');
+    // a list the gateway never takes is no request the screen approves
+    const main = { ...FIELDS, repos: [{ ...FIELDS.repos[0]!, push: ['main'] }] };
+    await refusedWithoutPasskey(shownRequest({ fields: main }), PREPARED, 'main');
+  });
+
   it('gets the target claw-auth and the data plane get, for the shared case', async () => {
     expect(await sandboxEnvApproveTarget(SANDBOX_ENV_APPROVE_TARGET_CASE.approval)).toBe(
       SANDBOX_ENV_APPROVE_TARGET_CASE.target,

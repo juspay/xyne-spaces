@@ -9,6 +9,8 @@
  * matchesPushPattern    -> does one pattern cover one branch name
  * coversBranchAnyCase   -> the same, ignoring case: what main, master and a default branch are checked with
  * isPushBranchPattern   -> is this text a pattern a profile may carry ("dev", "fix/*"; never "*", "main" or "rel*")
+ * pushListProblems      -> why a list of patterns can't be one repository's branches (an environment's request, a change
+ *                          of it, the approval screen): the same rules everywhere, each problem in plain words
  * mayPushRef            -> may a push touch this ref, given the repo's patterns
  *
  * Why this is required : "rw" says a sandbox may push to a repo, not where. A run that follows text from a
@@ -16,7 +18,10 @@
  * push may only touch the branches listed here; everything else, tags included, is refused.
  */
 
-/** What a list entry without `push` means. The vault signs no `push`, so this is every "rw" repo's rule. */
+/**
+ * What a list entry without `push` means: an "rw" repo whose environment names no branches for it. A list it names
+ * replaces this one; it does not add to it.
+ */
 export const DEFAULT_PUSH_BRANCHES: readonly string[] = Object.freeze(["claw/*"]);
 
 /** Nobody can allow these, an admin included: a sandbox's work reaches them through a reviewed pull request only. */
@@ -71,6 +76,30 @@ export function isPushBranchPattern(value: unknown): value is string {
   // an empty start ("*" alone) is not branch text; "refs/heads/main" would silently match nothing
   if (!isPlainBranchText(start) || start.startsWith("refs/") || (!value.endsWith("*") && start.endsWith("/"))) return false;
   return !NEVER_PUSH_BRANCHES.some((branch) => coversBranchAnyCase(value, branch)) && !NEVER_PUSH_STARTS.some((s) => coversStartAnyCase(value, s));
+}
+
+/**
+ * Why `push` can't be the branches of one repository whose access is `access`, each problem naming where it is
+ * ("push", "push.3"), never repeating a pattern; empty when it can be. Missing or empty: the default, claw/*. A list
+ * is for "rw" only, at most MAX_PUSH_PATTERNS, each one an isPushBranchPattern, none twice, and none that covers
+ * `branch`, the branch the repository is cloned at and pull requests go to (as #4285's rule for a profile's own
+ * branches). The git gateway refuses main, master, release* and tags whatever a list says.
+ */
+export function pushListProblems(push: unknown, access: unknown, branch?: string): string[] {
+  if (push === undefined) return [];
+  if (!Array.isArray(push)) return ["push: must be a list of branches"];
+  if (push.length === 0) return [];
+  if (access !== "rw") return ["push: a read-only repository is never pushed to, so it has no branches; choose read and write, or leave the list empty"];
+  if (push.length > MAX_PUSH_PATTERNS) return [`push: at most ${MAX_PUSH_PATTERNS} branches`];
+  const seen = new Set<unknown>();
+  return push.flatMap((pattern: unknown, index): string[] => {
+    const at = `push.${index}`;
+    if (!isPushBranchPattern(pattern)) return [`${at}: must be ${PUSH_BRANCH_PATTERN_HELP}`];
+    if (seen.has(pattern)) return [`${at}: is in the list twice`];
+    seen.add(pattern);
+    if (branch && coversBranchAnyCase(pattern, branch)) return [`${at}: covers the repository's own branch, which takes work by pull request only`];
+    return [];
+  });
 }
 
 /**

@@ -38,7 +38,7 @@
  * so no caller can take it for "no such profile" or "that name is free"; a write that fails changes nothing. A row the
  * vault lists as invalid keeps its name taken and is switched off here: the vault gives no claim a bundle for it.
  */
-import type { OrgTokenHashes } from "xyne-claw-shared/sandbox-env/passkey-actions";
+import type { OrgTokenHashes, SandboxEnvApprovalRepo } from "xyne-claw-shared/sandbox-env/passkey-actions";
 import { createHash } from "node:crypto";
 import { DEFAULT_REPO_CONFIGS, GitScopeError, gitScopeReposForProfile, repoAddressProblem } from "xyne-claw-shared";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
@@ -100,6 +100,11 @@ export interface ApprovedEnvironmentRecord {
   files: ApprovedFileSummary[] | null;
   /** What its sandboxes may use: the settings the vault keeps, and the repositories added to its profile since. */
   repos: string[];
+  /**
+   * The signed list its approval gave, as the vault keeps it in the settings: each approved repository's access, and its
+   * branches when the request named some. A change since is in the config (`repoAccess`, profile-edits.ts).
+   */
+  approvedRepos: SandboxEnvApprovalRepo[];
   orgTokens: OrgTokenHashes;
   filesFingerprint: string;
   requestedByUserId: string;
@@ -208,6 +213,7 @@ function asEnvironment(listing: SandboxProfileListing): ApprovedEnvironmentRecor
     fields: record?.fields ?? null,
     files: record?.files ?? null,
     repos: [...new Set([...approvedReposOf(listing), ...auxReposOf(config).flatMap(({ repo }) => repo ?? [])])],
+    approvedRepos: (listing.settings?.repos ?? []).map(({ repo, access, push }) => ({ repo, access, ...(push ? { push: [...push] } : {}) })),
     orgTokens: listing.settings!.orgTokens ?? {},
     filesFingerprint: listing.filesFingerprint!,
     requestedByUserId: listing.requestedBy!,

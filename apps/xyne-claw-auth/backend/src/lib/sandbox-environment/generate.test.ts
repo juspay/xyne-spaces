@@ -521,7 +521,9 @@ describe("generated files", () => {
     expect(linesOf(generate({ network: "none" }), "apply-notes.md")).toContain("- The sandboxes: `example.com/egress: git`, port 3131 of the gatekeeper, which lets nothing through.");
     // whose environment it is, what its disk holds, and what each sandbox clones itself
     expect(notes).toContain(`Claw org \`${TEST_CLAW_ORG}\`. Every sandbox of this environment can read the code of these repositories`);
-    expect(at("- git.example.net/acme/web, branch `main`, read and write: its sandboxes can push to it\n- github.com/acme-org/shared-lib, branch `release/1.x`, read only")).toBeLessThan(at("## Add and apply, in this order"));
+    expect(at("- git.example.net/acme/web, branch `main`\n- github.com/acme-org/shared-lib, branch `release/1.x`\n")).toBeLessThan(at("## Add and apply, in this order"));
+    // what its sandboxes may do with a repository is not in the files: an approved change can switch it later
+    expect(notes).not.toMatch(/read and write|read only|can push/i);
     expect(at("On the disk, cloned by the builder, with their npm packages installed:\n\n- github.com/acme-org/shared-lib, in `shared`")).toBeLessThan(at("## Add and apply, in this order"));
     expect(notes).toContain("Each sandbox clones these when it starts, through the git gateway, which holds the organization's own login; no package is installed for them in advance:\n\n- git.example.net/acme/web, in `web`: it is on Bitbucket");
     expect(notes).toContain("`clone` runs first and is the only one with git.");

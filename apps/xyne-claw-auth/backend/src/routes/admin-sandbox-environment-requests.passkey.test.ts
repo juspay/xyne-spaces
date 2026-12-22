@@ -562,7 +562,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       steps: [{ type: "run", label: "install", cmd: "npm ci" }],
     };
     const stored = () => plane.dp!.profiles.get("org-1:team-web")!;
-    type Form = { baseHash: string; stored: Record<string, unknown>; config: Record<string, unknown>; waitingRequestId: string | null };
+    type Form = { baseHash: string; stored: Record<string, unknown>; config: Record<string, unknown>; repos: Array<Record<string, unknown>> | null; waitingRequestId: string | null };
     const open = async () => (await call("GET", "/profiles/team-web", "asker")).json().data as unknown as Form;
     /** A change as the person's browser sends it: made on the profile as it was opened, and signed. */
     const bodyOf = async (key: string, form: Form, changes: Record<string, unknown>, more: { orgTokens?: Array<{ org: string; box: string }> } & Record<string, unknown> = {}) => {
@@ -581,7 +581,15 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
 
     it("is made only by another admin's passkey for exactly this change", async () => {
       const form = await open();
-      expect(form).toEqual({ key: "team-web", baseHash: await sandboxProfileConfigHash(profile), stored: profile, config: profile, waitingRequestId: null });
+      expect(form).toEqual({
+        key: "team-web",
+        baseHash: await sandboxProfileConfigHash(profile),
+        stored: profile,
+        config: profile,
+        // what its sandboxes get of each repository: here the stand-in vault's settings, read and write, claw/*
+        repos: [{ repo: "github.com/acme-org/web", url: profile.repoUrl, branch: "main", folder: "web", access: "rw", from: "approved" }],
+        waitingRequestId: null,
+      });
       const sent = await send({ name: "Team", idleTimeoutMs: 60_000, steps: [...profile.steps, { type: "services", cmd: "pg_ctl start", healthCheck: { cmd: "pg_isready", successCondition: "all-up", intervalMs: 500, timeoutMs: 5000 } }] });
       expect([sent.status, sent.json().data["kind"], sent.json().data["name"], sent.json().data["status"]]).toEqual([200, "profile-edit", "team-web", "pending"]);
       const id = sent.json().data["id"] as string;
@@ -746,6 +754,47 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       expect((await call("POST", `/${ID}/approve`, "admin", await editProof(ID, edit), {})).status).toBe(200);
       expect(plane.dp!.orgTokens.get(`org-1:${org}`)).toMatchObject({ box: box("first"), version: 1, requestedBy: "asker", approvedBy: "admin" });
       expect(stored().config).toEqual(edit.config);
+    });
+
+    it("switches a repository's access and names its branches, each by another admin's passkey; a list the gateway never takes is refused by name", async () => {
+      const WEB = "github.com/acme-org/web";
+      const refusals: Array<[unknown, string]> = [
+        [{ access: "rw", push: ["*"] }, `repoAccess.${WEB}.push.0: must be`],
+        [{ access: "rw", push: ["main"] }, `repoAccess.${WEB}.push.0: must be`],
+        [{ access: "rw", push: ["master"] }, `repoAccess.${WEB}.push.0: must be`],
+        [{ access: "rw", push: ["release*"] }, `repoAccess.${WEB}.push.0: must be`],
+        [{ access: "rw", push: ["dev", "Release-2"] }, `repoAccess.${WEB}.push.1: must be`],
+        [{ access: "rw", push: ["refs/tags/v1"] }, `repoAccess.${WEB}.push.0: must be`],
+        [{ access: "rw", push: Array.from({ length: 33 }, (_, i) => `team/${i}`) }, `repoAccess.${WEB}.push: at most 32 branches`],
+        [{ access: "r", push: ["dev"] }, `repoAccess.${WEB}.push: a read-only repository is never pushed to`],
+      ];
+      for (const [set, reason] of refusals) {
+        const res = await send({ repoAccess: [{ repo: WEB, ...(set as object) }] });
+        expect([res.status, res.json().error], reason).toEqual([400, expect.stringContaining(reason)]);
+      }
+      expect([queue.rows, stored().config]).toEqual([[], profile]);
+      const approveIt = async (changes: Record<string, unknown>) => {
+        const sent = await send(changes);
+        expect(sent.status, sent.text).toBe(200);
+        const id = sent.json().data["id"] as string;
+        const edit = await prepareEdit(id);
+        expect((await call("POST", `/${id}/approve`, "admin", await editProof(id, edit), {})).status).toBe(200);
+        expect(stored().config).toEqual(edit.config);
+        return (await open()).repos![0];
+      };
+      // read and write to read only: no list stays
+      expect(await approveIt({ repoAccess: [{ repo: WEB, access: "r" }] })).toMatchObject({ repo: WEB, access: "r", from: "changed" });
+      expect(stored().config).toMatchObject({ repoAccess: { [WEB]: { access: "r" } } });
+      // back to read and write, with branches in place of claw/*
+      expect(await approveIt({ repoAccess: [{ repo: WEB, access: "rw", push: ["claw/*", "dev"] }] })).toMatchObject({ repo: WEB, access: "rw", push: ["claw/*", "dev"], from: "changed" });
+      // a list written into the queue's row afterwards is refused at approval too
+      const sent = await send({ repoAccess: [{ repo: WEB, access: "rw", push: ["dev"] }] });
+      const id = sent.json().data["id"] as string;
+      const saved = queue.rows[0]!.fields as { editProfile: { baseHash: string; config: Record<string, unknown> } };
+      queue.rows[0]!.fields = { editProfile: { ...saved.editProfile, config: { ...saved.editProfile.config, repoAccess: { [WEB]: { access: "rw", push: ["main"] } } } } };
+      expect((await call("GET", `/${id}`, "admin")).json().data).toMatchObject({ edit: { problems: [expect.stringContaining(`repoAccess.${WEB}.push.0: must be`)] } });
+      expect((await call("POST", `/${id}/approval`, "admin", {}, {})).status).toBeGreaterThanOrEqual(400);
+      expect((stored().config as { repoAccess: unknown }).repoAccess).toEqual({ [WEB]: { access: "rw", push: ["claw/*", "dev"] } });
     });
 
     it("finishes a change whose answer was lost: never a second edit, under the name of the admin who approved it", async () => {

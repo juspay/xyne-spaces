@@ -34,6 +34,8 @@
 
 import type { GitScopeClaim } from "@xyne/kata-sdk";
 import { z } from "zod";
+import { isPushBranchPattern } from "../../git-scope/push-branches.js";
+import type { GitScopeRepo } from "../../git-scope/token.js";
 import { FOLDER_PATTERN } from "../../sandbox-env/environment-approval.js";
 import type { RepoSetupConfig } from "./tools.js";
 
@@ -167,6 +169,40 @@ export function checkSealedBundle(body: unknown): string | null {
   if (sealed.length > SEALED_BUNDLE_MAX_LENGTH) return "the sealed bundle is too large";
   if (!SEALED_RE.test(sealed)) return "the sealed bundle is not base64";
   return null;
+}
+
+/**
+ * One entry of a signed bundle as the git gateway reads it: `{ repo, access }`, or on "rw" `{ repo, access, push }` with
+ * one or more branch patterns, none twice (git-gateway sealed-bundle.ts). Null for anything else: the gateway refuses
+ * such a bundle whole.
+ */
+function signedEntry(entry: unknown): GitScopeRepo | null {
+  if (!isRecord(entry) || typeof entry["repo"] !== "string" || (entry["access"] !== "r" && entry["access"] !== "rw")) return null;
+  const members = Object.keys(entry).sort().join();
+  if (members === "access,repo") return { repo: entry["repo"], access: entry["access"] };
+  const push = entry["push"];
+  if (members !== "access,push,repo" || entry["access"] !== "rw" || !Array.isArray(push) || push.length === 0 || !push.every(isPushBranchPattern) || new Set(push).size !== push.length) return null;
+  return { repo: entry["repo"], access: "rw", push: [...push] };
+}
+
+/**
+ * The entries of a signed bundle, `{ repo, access }` each and `push` on an "rw" one whose branches the vault signed, read
+ * without its signature: for what the agent is told it can push, never for a decision (git-gateway checks the signature
+ * and decides). The bundle is signed, not encrypted. Undefined when it can't be read, or has an entry the gateway would
+ * not take.
+ */
+export function signedEntriesOf(sealed: string): GitScopeRepo[] | undefined {
+  try {
+    const repos: unknown = (JSON.parse(Buffer.from(sealed, "base64").toString("utf8")) as Record<string, unknown>)["repos"];
+    if (!Array.isArray(repos)) return undefined;
+    const entries = repos.flatMap((entry: unknown): GitScopeRepo[] => {
+      const read = signedEntry(entry);
+      return read ? [read] : [];
+    });
+    return entries.length === repos.length ? entries : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

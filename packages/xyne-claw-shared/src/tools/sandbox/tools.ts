@@ -11,8 +11,9 @@ import { resolve, join, sep } from "node:path";
 import { hasRange, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks the data plane for a sandbox's signed repo list (and an environment's setup)
-import { isSafeGitRef, sealedBundleForProfile, VAULT_SETUP_MEMBERS, type SetupUse, type VaultSetup } from "./git-scope-signer.js";
+import { isSafeGitRef, sealedBundleForProfile, signedEntriesOf, VAULT_SETUP_MEMBERS, type SetupUse, type VaultSetup } from "./git-scope-signer.js";
 import { builtInProfile, isBuiltInProfile, isNoRepoBuiltIn } from "./repo-config-source.js";
+import type { GitScopeRepo } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
 import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
 import {
@@ -118,6 +119,9 @@ const SESSION_PROFILE = new Map<string, string>();
 // What the vault sent with an environment's signed list when the sandbox was made, by sandbox id: the setup a reuse
 // runs. None for a built-in (its setup is the runtime's own code) or a sandbox with no profile.
 const SESSION_SETUP = new Map<string, VaultSetup>();
+// The entries of the list the vault signed for a sandbox, by sandbox id: what it may fetch ("r") and push ("rw"). For
+// what the agent is told only; git-gateway decides from the signed list on the claim.
+const SESSION_SIGNED_REPOS = new Map<string, readonly GitScopeRepo[]>();
 // Sessions younger than this are considered "still warming up" — probe
 // failures during this window get retried/ignored instead of triggering
 // eviction. Matches the SandboxTemplate's prebake budget (~8 min).
@@ -428,6 +432,7 @@ function rememberSession(
   // to the sandbox, not to the chat, and a chat can later be pointed at another sandbox
   if (profile) SESSION_PROFILE.set(session.id, profile);
   if (kept?.setup) SESSION_SETUP.set(session.id, kept.setup);
+  if (kept?.repos) SESSION_SIGNED_REPOS.set(session.id, kept.repos);
 }
 
 /** The profile key a cached session was created for; undefined when it has none. */
@@ -435,9 +440,10 @@ function sessionProfile(session: Session): string | undefined {
   return SESSION_PROFILE.get(session.id);
 }
 
-/** Where gitScopeOptions' hook puts what came with the signed list: an environment's setup. */
+/** Where gitScopeOptions' hook puts what came with the signed list: an environment's setup, and the list's entries. */
 interface KeptSetup {
   setup?: VaultSetup;
+  repos?: readonly GitScopeRepo[];
 }
 
 /**
@@ -462,8 +468,16 @@ function gitScopeOptions(context: ToolExecutionContext, profile: string, use: { 
             if (use.kept) use.kept.setup = vault;
           },
         };
+  const signed = sealedBundleForProfile(profile, context.sealForClaim, setup);
   // kata-sdk calls this hook right before it creates the claim
-  return { sealedBundle: sealedBundleForProfile(profile, context.sealForClaim, setup) };
+  return {
+    sealedBundle: async (claim: Parameters<typeof signed>[0]) => {
+      const sealed = await signed(claim);
+      const repos = signedEntriesOf(sealed);
+      if (use.kept && repos) use.kept.repos = repos;
+      return sealed;
+    },
+  };
 }
 
 /**
@@ -549,6 +563,7 @@ function evictSession(session: Session, storeKey?: string): void {
   SESSION_TEMPLATE.delete(session.id);
   SESSION_PROFILE.delete(session.id);
   SESSION_SETUP.delete(session.id);
+  SESSION_SIGNED_REPOS.delete(session.id);
   forgetSharedSandboxSession(session.id);
   for (const [k, v] of SESSION_STORE.entries()) {
     if (v === session) {
@@ -813,8 +828,9 @@ export interface RepoSetupConfig {
    *  the sandbox is just provisioned on `template`. */
   repoUrl?: string;
   /** Branches by repo, as a claw-auth profile may carry them: { "github.com/acme/app": ["dev", "fix/*"] }. The vault
-   *  signs none of them, so a sandbox pushes an "rw" repo's claw/* only, never main, master or release*. git-gateway
-   *  enforces it (git-scope/push-branches.ts). */
+   *  signs none of these: an environment's branches come from its approval and its approved changes (`repoAccess`,
+   *  sandbox-env/profile-changes.ts), and a built-in's repos are fetch only. git-gateway never lets main, master,
+   *  release* or a tag be pushed (git-scope/push-branches.ts). */
   pushBranches?: Record<string, string[]>;
   defaultBranch: string;
   cloneDepth?: number;
@@ -2261,16 +2277,46 @@ export const BUILT_IN_NO_PUSH_NOTE =
   "This is a built-in sandbox profile: its sandbox can fetch its repositories but cannot push to them. You can still commit in the sandbox; show the user the diff instead of pushing, and open no pull request.";
 
 /**
- * What an agent has to know before it names a branch. The vault signs no branches, so git-gateway lets an "rw"
- * repo be pushed to claw/* only (DEFAULT_PUSH_BRANCHES, git-scope/push-branches.ts) and an "r" repo not at all.
+ * What an agent has to know before it names a branch, when the signed list names no branches: git-gateway lets an "rw"
+ * repo be pushed to claw/* only (DEFAULT_PUSH_BRANCHES, git-scope/push-branches.ts) and an "r" repo not at all. When it
+ * names some, sandboxPushText names them instead.
  */
 export const PUSH_BRANCHES_NOTE =
   "Branches you can push: claw/<short-name> only (never main, master or a release* branch, and no tag); the git gateway refuses any other. A repository this sandbox can only read is fetch only: nothing can be pushed to it.";
 
-/** What a sandbox of profile `profileKey` may push. */
-async function sandboxPushNote(profileKey: string): Promise<string> {
-  const { REPO_CONFIGS } = await import("./repo-configs.js");
-  return Object.hasOwn(REPO_CONFIGS, profileKey) ? BUILT_IN_NO_PUSH_NOTE : PUSH_BRANCHES_NOTE;
+/** What sandboxPushText says of an "rw" repo whose signed entry names no branches. */
+const DEFAULT_PUSH_TEXT = "claw/<short-name> only";
+
+/** Said instead of PUSH_BRANCHES_NOTE when the sandbox's signed list gives no repository write access. */
+export const NOTHING_TO_PUSH_NOTE =
+  "Nothing can be pushed from this sandbox: its signed list gives every repository fetch only. You can still commit in the sandbox; show the user the diff instead of pushing, and open no pull request.";
+
+/** Said instead of PUSH_BRANCHES_NOTE when the entries of the sandbox's signed list could not be read here. */
+export const PUSH_UNKNOWN_NOTE =
+  "Which repositories this sandbox can push is not known here: the entries of its signed list could not be read. The git gateway decides from that list. " +
+  "It refuses a push to a repository the list gives fetch only, and any push to a branch the list does not give: claw/<short-name>, unless the list names other branches for the repository (never main, master or a release* branch, and no tag). " +
+  "If a push is refused, show the user the diff instead, and open no pull request.";
+
+/**
+ * What a sandbox of profile `profileKey` may push, with the repositories its signed list gives fetch only, by name
+ * (`signed`: the list's entries, from the bundle on its claim; undefined when they could not be read). A built-in's
+ * repos are all fetch only. When an "rw" entry names its branches (`push`, which replaces claw/*), each "rw" repo is
+ * named with exactly the branches its entry gives; otherwise PUSH_BRANCHES_NOTE says claw/<short-name> for all.
+ */
+export function sandboxPushText(profileKey: string, signed: readonly GitScopeRepo[] | undefined): string {
+  if (isBuiltInProfile(profileKey)) return BUILT_IN_NO_PUSH_NOTE;
+  if (!signed) return PUSH_UNKNOWN_NOTE;
+  const fetchOnly = signed.filter((entry) => entry.access !== "rw").map((entry) => entry.repo);
+  const named = fetchOnly.length > 0 ? ` Fetch only in this sandbox: ${fetchOnly.join(", ")}.` : "";
+  const pushed = signed.filter((entry) => entry.access === "rw");
+  if (pushed.length === 0) return `${NOTHING_TO_PUSH_NOTE}${named}`;
+  if (!pushed.some((entry) => entry.push && entry.push.length > 0)) return `${PUSH_BRANCHES_NOTE}${named}`;
+  const byRepo = pushed.map((entry) => `${entry.repo}: ${entry.push && entry.push.length > 0 ? entry.push.join(", ") : DEFAULT_PUSH_TEXT}`).join("; ");
+  return (
+    `Branches you can push, by repository (a name ending in * stands for any branch that starts so): ${byRepo}. ` +
+    "Never main, master or a release* branch, and no tag; the git gateway refuses any other. A repository this sandbox can only read is fetch only: nothing can be pushed to it." +
+    named
+  );
 }
 
 /**
@@ -2326,8 +2372,6 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       if (!conversationId) return "Error: No conversationId in context.";
       const storeKey = storeKeyFromContext(context);
       if (!storeKey) return "Error: No userId/conversationId in context.";
-      // In the answer of a sandbox with repos: a delegated agent gets no sandbox primer, so this is where it learns what it may push.
-      const push = await sandboxPushNote(profileKey);
 
       // No-repo profile (e.g. "Browser (no repo)") — nothing to clone or build.
       // Ensure a session exists on this profile's template (browser-only stack)
@@ -2345,7 +2389,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           const workDirs = await prepareAuxRepos(session, noRepo, (params["auxBranches"] as Record<string, string> | undefined) ?? {}, log);
           const { userEmail, userName } = context.meta ?? {};
           await configureGitIdentity(session, workDirs, userEmail, userName, log);
-          return { log: log.map(redactSecrets), push };
+          // a delegated agent gets no sandbox primer, so this is where it learns what it may push
+          return { log: log.map(redactSecrets), push: sandboxPushText(profileKey, SESSION_SIGNED_REPOS.get(session.id)) };
         };
         const existing = SESSION_STORE.get(storeKey);
         if (existing) {
@@ -2484,7 +2529,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
               workDir: kept.workDir,
               defaultBranch: kept.defaultBranch,
               ports: kept.ports || {},
-              push,
+              // a delegated agent gets no sandbox primer, so this is where it learns what it may push
+              push: sandboxPushText(profileKey, SESSION_SIGNED_REPOS.get(cached.id)),
               log: log.map(redactSecrets),
             });
           }
@@ -2526,6 +2572,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       }
       const branchName = askedBranch || setupConfig.defaultBranch;
       const baseBranch = askedBaseBranch ?? setupConfig.defaultBranch;
+      // a delegated agent gets no sandbox primer, so the answer is where it learns what it may push
+      const push = sandboxPushText(profileKey, kept.repos);
       // remember the profile so only this profile reuses the sandbox, and the setup a reuse runs
       rememberSession(storeKey, session, claimTemplate, ownerFromContext(context), profileKey, kept);
       await reportExperimentSandboxCreated(context, session, claimTemplate);
@@ -3200,7 +3248,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       branchName: {
         type: "string",
-        description: "Branch to create/checkout when write=true; left out, the default branch. Name a new branch claw/<short-name>. The answer's `push` says which branches this sandbox can push (none for a built-in profile).",
+        description: "Branch to create/checkout when write=true; left out, the default branch. Name a new branch claw/<short-name>, unless the answer's `push` names other branches for the repository: then one of those. The answer's `push` says which branches this sandbox can push (none for a built-in profile).",
       },
       sessionDurationMs: {
         type: "number",

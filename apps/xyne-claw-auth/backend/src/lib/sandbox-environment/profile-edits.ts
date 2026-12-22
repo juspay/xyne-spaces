@@ -5,9 +5,12 @@
  * a change of an approved sandbox environment that needs no new machine files, asked for by one org admin and approved
  * by another. It goes through the same queue as a new environment (requests.ts); this file says what such a change may be.
  *
- *   may change    the display name, the description, the two timeouts, the boot steps
+ *   may change    the display name, the description, the two timeouts, the boot steps; and for a repository the
+ *                 profile has, its access (read only or read and write) and the branches its sandboxes may push there,
+ *                 in the config's `repoAccess` (xyne-claw-shared sandbox-env/profile-changes.ts). A list is for read
+ *                 and write only, and replaces claw/*; a switch to read only leaves no list behind
  *   may be added  repositories, after the ones the profile has, each read only or read and write as the person who asks
- *                 picked it (`access`, no default). One the profile has keeps its access: a change can't touch it
+ *                 picked it (`access`, no default), and a read and write one with the branches its sandboxes may push
  *   never         everything else, with one answer: ask for a new environment. A built-in profile changes only in code
  *                 (repo-configs.ts)
  *
@@ -28,10 +31,19 @@
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { DEFAULT_REPO_CONFIGS, GitScopeError, isSharedSandboxProfileKey, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
+import { DEFAULT_REPO_CONFIGS, GitScopeError, isCanonicalGitScopeRepo, isSharedSandboxProfileKey, pushListProblems, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
-import type { OrgTokenHashes, SandboxProfileEdit } from "xyne-claw-shared/sandbox-env/passkey-actions";
-import { addedRepos, isBroughtStep, profileChanges, type AddedRepo } from "xyne-claw-shared/sandbox-env/profile-changes";
+import type { OrgTokenHashes, SandboxEnvApprovalRepo, SandboxProfileEdit } from "xyne-claw-shared/sandbox-env/passkey-actions";
+import {
+  addedRepos,
+  environmentRepoList,
+  isBroughtStep,
+  profileChanges,
+  REPO_ACCESS_FIELD,
+  repoAccessOf,
+  type AddedRepo,
+  type EnvironmentRepoAccess,
+} from "xyne-claw-shared/sandbox-env/profile-changes";
 import { gatewayOrgsOf } from "xyne-claw-shared/sandbox-env/repo-orgs";
 import { parseRepoSetupConfig, parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
 import type { OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
@@ -77,6 +89,19 @@ export const profileChangesShape = z.strictObject({
         branch: z.string().refine(isBranchName, "must be a branch name"),
         folder: z.string().regex(FOLDER_PATTERN, "must be letters, digits, '.', '_' or '-', and not start with a dot").optional(),
         access: REPO_ACCESS,
+        /** "rw" only: the branches its sandboxes may push, in place of claw/*. Its rules: editProblems. */
+        push: z.array(z.string()).optional(),
+      }),
+    )
+    .max(MOST_REPOS)
+    .optional(),
+  /** Repositories the profile has, each with the access and branches it is to have. Its rules: editProblems. */
+  repoAccess: z
+    .array(
+      z.strictObject({
+        repo: z.string().refine(isCanonicalGitScopeRepo, "must be a repository as the signed list names it, host/path (such as github.com/acme/app)"),
+        access: REPO_ACCESS,
+        push: z.array(z.string()).optional(),
       }),
     )
     .max(MOST_REPOS)
@@ -100,6 +125,8 @@ export interface EditableProfile {
   stored: Config;
   /** As a run reads it. */
   config: RepoSetupConfig;
+  /** The signed list its approval gave (the vault's settings): each repository's access and branches before any change. */
+  approved: SandboxEnvApprovalRepo[];
 }
 
 export function editableProfile(profiles: OrgProfiles, key: string): { ok: true; profile: EditableProfile } | { ok: false; problem: string } {
@@ -111,7 +138,51 @@ export function editableProfile(profiles: OrgProfiles, key: string): { ok: true;
   if (!stored || !row.workspaceId) return no("the vault says this profile's record no longer checks, so it can't be changed");
   const parsed = parseRepoSetupConfig(row.config);
   if (!parsed.ok) return no(`the stored profile can't be read (${parsed.error}), so it can't be changed here`);
-  return { ok: true, profile: { row, workspaceId: row.workspaceId, stored, config: parsed.config } };
+  const approved = profiles.environments.find((environment) => environment.key === key)?.approvedRepos;
+  if (!approved) return no("the vault says this profile's record no longer checks, so it can't be changed");
+  return { ok: true, profile: { row, workspaceId: row.workspaceId, stored, config: parsed.config, approved } };
+}
+
+/** Each repository of a config with the access and branches its sandboxes get; null when an address or `repoAccess` doesn't read. */
+export function repoListOf(config: Config, approved: readonly SandboxEnvApprovalRepo[]): EnvironmentRepoAccess[] | null {
+  try {
+    return environmentRepoList(config, approved);
+  } catch (err) {
+    if (err instanceof GitScopeError) return null;
+    throw err;
+  }
+}
+
+const sameAccess = (a: EnvironmentRepoAccess | undefined, b: EnvironmentRepoAccess | undefined): boolean => canonicalJson([a?.access ?? null, a?.push ?? []]) === canonicalJson([b?.access ?? null, b?.push ?? []]);
+
+/**
+ * Why a new `repoAccess` can't be this profile's, each line naming the repository (host/path, as on the signed list; no
+ * address with a login). Each one it sets is a repository of the new config, its branches pass the git gateway's rules
+ * (pushListProblems, with the repository's own branch), and each one it changes gets another access or other branches.
+ */
+function repoAccessProblems(before: Config, after: Config, approved: readonly SandboxEnvApprovalRepo[]): string[] {
+  const field = REPO_ACCESS_FIELD;
+  const [was, set] = [repoAccessOf(before[field]), repoAccessOf(after[field])];
+  if (!set) return [`${field}: must name each repository as host/path, with its access ("r" or "rw") and, on "rw", its branches`];
+  const [now, next] = [repoListOf(before, approved), repoListOf(after, approved)];
+  if (!now || !next) return [`${field}: the profile's repositories don't read, so their access can't be changed`];
+  const problems: string[] = [];
+  for (const [repo, entry] of Object.entries(set)) {
+    const listed = next.find((candidate) => candidate.repo === repo);
+    if (!listed) {
+      problems.push(`${field}.${repo}: is not a repository of this profile`);
+      continue;
+    }
+    problems.push(...pushListProblems(entry.push, entry.access, listed.branch).map((problem) => `${field}.${repo}.${problem}`));
+  }
+  if (problems.length > 0) return problems;
+  // a repository whose entry this change sets or drops gets another access or other branches than it has now
+  const touched = [...new Set([...Object.keys(was ?? {}), ...Object.keys(set)])].filter((repo) => canonicalJson(was?.[repo] ?? null) !== canonicalJson(set[repo] ?? null));
+  for (const repo of touched) {
+    const listedNow = now.find((candidate) => candidate.repo === repo);
+    if (listedNow && sameAccess(listedNow, next.find((candidate) => candidate.repo === repo))) problems.push(`${field}.${repo}: this is the access and the branches it has now`);
+  }
+  return problems;
 }
 
 const listOf = (value: unknown): unknown[] | null => (value === undefined || value === null ? [] : Array.isArray(value) ? value : null);
@@ -202,6 +273,9 @@ export function editProblems(profiles: OrgProfiles, profile: EditableProfile, co
         problems.push(...(added ? repoProblems(stored, added, platform) : [needsNewEnvironment("a repository the profile has")]));
         break;
       }
+      case REPO_ACCESS_FIELD:
+        problems.push(...repoAccessProblems(stored, config, profile.approved));
+        break;
       default:
         problems.push(needsNewEnvironment(`"${field}"`));
     }

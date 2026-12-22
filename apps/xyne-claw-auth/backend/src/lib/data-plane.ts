@@ -1014,9 +1014,12 @@ const ClawOrgId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 /** A time as the vault keeps it (unix seconds) or as an ISO text. */
 const VaultTime = z.union([z.number().int().nonnegative().transform((seconds) => new Date(seconds * 1000)), z.coerce.date()]);
 
-/** A generated environment's settings in its summary: what its sandboxes may use. */
+/**
+ * A generated environment's settings in its summary: what its sandboxes may use. `push`: on an "rw" repo whose request
+ * named branches, those branches (they replace claw/*).
+ */
 const ApprovedSettings = z.object({
-  repos: z.array(z.object({ repo: z.string().min(1), access: z.enum(["rw", "r"]) })),
+  repos: z.array(z.object({ repo: z.string().min(1), access: z.enum(["rw", "r"]), push: z.array(z.string()).min(1).optional() })),
   network: z.enum(SANDBOX_NETWORKS),
   orgTokens: z.record(z.string().min(1), z.string().refine(isOrgTokenBoxHash)).optional(),
 });

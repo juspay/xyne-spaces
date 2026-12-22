@@ -692,6 +692,69 @@ describe("the security rules of a request", () => {
   });
 });
 
+describe("a read and write repository's branches to push", () => {
+  let db: ReturnType<typeof memoryStore>;
+  beforeEach(() => {
+    db = memoryStore();
+  });
+  const [web, shared] = testSettings().repos as [ReturnType<typeof testSettings>["repos"][number], ReturnType<typeof testSettings>["repos"][number]];
+  const withPush = (webPush: unknown, sharedOver: Record<string, unknown> = {}) => testSettings({ repos: [{ ...web, push: webPush as string[] }, { ...shared, ...sharedOver }] });
+
+  it("are sent to the data plane with the approval, on the signed list in place of claw/*; none or an empty list leaves it out", async () => {
+    const named = await submitRequest(db.store, PLATFORM, "asker", withPush(["claw/*", "dev", "fix/*"]));
+    expect((await prepare(db.store, PLATFORM, "admin", named.id)).approval.settings.repos).toEqual([
+      { repo: "git.example.net/acme/web", access: "rw", push: ["claw/*", "dev", "fix/*"] },
+      { repo: "github.com/acme-org/shared-lib", access: "r" },
+    ]);
+    const empty = await submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "acme-api", repos: [{ ...web, push: [] }, shared] }));
+    expect((await prepare(db.store, PLATFORM, "admin", empty.id)).approval.settings.repos).toEqual([
+      { repo: "git.example.net/acme/web", access: "rw" },
+      { repo: "github.com/acme-org/shared-lib", access: "r" },
+    ]);
+  });
+
+  it.each([
+    ["every branch", ["*"], /repos\.0\.push\.0: must be a branch name such as "dev"/],
+    ["main", ["main"], /repos\.0\.push\.0: must be a branch name/],
+    ["master", ["master"], /repos\.0\.push\.0: must be a branch name/],
+    ["release*", ["release*"], /repos\.0\.push\.0: must be a branch name/],
+    ["Release-2", ["dev", "Release-2"], /repos\.0\.push\.1: must be a branch name/],
+    ["a tag", ["refs/tags/v1"], /repos\.0\.push\.0: must be a branch name/],
+    ["33 branches", Array.from({ length: 33 }, (_, i) => `team/${i}`), /repos\.0\.push: at most 32 branches/],
+    ["one branch twice", ["dev", "dev"], /repos\.0\.push\.1: is in the list twice/],
+  ])("refuses %s at Send, saves nothing and keeps nothing at the data plane", async (_what, push, reason) => {
+    const dp = recordingPlane();
+    await expect(submitRequest(db.store, PLATFORM, "asker", withPush(push), null, dp.plane)).rejects.toThrow(reason);
+    expect([db.requests, dp.calls]).toEqual([[], []]);
+  });
+
+  it("refuses a list on a read only repository at Send", async () => {
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ repos: [web, { ...shared, push: ["dev"] }] }))).rejects.toThrow(/repos\.1\.push: a read-only repository is never pushed to/);
+    expect(db.requests).toEqual([]);
+  });
+
+  it.each([
+    ["every branch", { push: ["*"] }],
+    ["main", { push: ["main"] }],
+    ["master", { push: ["master"] }],
+    ["release*", { push: ["release*"] }],
+    ["Release-2", { push: ["Release-2"] }],
+    ["a tag", { push: ["refs/tags/v1"] }],
+    ["33 branches", { push: Array.from({ length: 33 }, (_, i) => `team/${i}`) }],
+    ["a list on a read only repository", { access: "r", push: ["dev"] }],
+  ])("refuses %s at approval, in a saved request the checks at Send never saw: nothing is prepared or approved", async (_what, over) => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    // as if the row had been written some other way
+    const row = db.requests[0]!;
+    const fields = row.fields as ReturnType<typeof testSettings>;
+    row.fields = { ...fields, repos: [{ ...fields.repos[0]!, ...over }, fields.repos[1]!] } as never;
+    const dp = recordingPlane();
+    await expect(prepare(db.store, PLATFORM, "admin", request.id)).rejects.toThrow();
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane))).rejects.toThrow();
+    expect([dp.calls, db.environments, db.requests.length]).toEqual([[], [], 1]);
+  });
+});
+
 describe("an approval through the data plane", () => {
   let db: ReturnType<typeof memoryStore>;
   let dp: ReturnType<typeof recordingPlane>;

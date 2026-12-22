@@ -73,6 +73,13 @@ export const sandboxProfileToEditKey = (key: string): unknown[] => [
   key,
 ];
 
+/** What each repository of a profile's sandboxes may do (the Admin Panel's view of it); an approval changes it. */
+export const sandboxProfileAccessKey = (key: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'profile-access',
+  key,
+];
+
 export const sandboxEnvironmentOptionsKey = (): unknown[] => [
   'claw-admin-sandbox-environment-options',
 ];

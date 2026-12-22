@@ -64,6 +64,38 @@ describe("a request's settings", () => {
     for (const access of ["w", "RW", "", null, ["r"], true]) expect(problems({ repos: [web, { ...shared, access }] }), String(access)).toEqual(['repos.1.access: must be "r" (read only) or "rw" (read and write)']);
   });
 
+  it("takes a read and write repository's branches to push, which replace claw/*, and none or an empty list for claw/*", () => {
+    const [web, shared] = testSettings().repos as [ReturnType<typeof testSettings>["repos"][number], ReturnType<typeof testSettings>["repos"][number]];
+    expect(problems({ repos: [{ ...web, push: ["claw/*", "dev", "fix/*"] }, shared] })).toEqual([]);
+    expect(problems({ repos: [{ ...web, push: [] }, shared] })).toEqual([]);
+    expect(problems({ repos: [{ ...web, push: Array.from({ length: 32 }, (_, i) => `team/${i}`) }, shared] })).toEqual([]);
+    const result = parseEnvironmentSettings({ ...testSettings(), repos: [{ ...web, push: ["dev"] }, shared] }, TEST_LISTS, TEST_CLUSTER);
+    expect(result.ok && result.settings.repos[0]).toEqual({ ...web, push: ["dev"] });
+  });
+
+  it.each([
+    ["every branch", "*"],
+    ["main", "main"],
+    ["master", "master"],
+    ["main in another case", "MAIN"],
+    ["a release* branch", "release*"],
+    ["Release-2", "Release-2"],
+    ["a tag", "refs/tags/v1"],
+    ["a full ref", "refs/heads/dev"],
+  ])("refuses %s in a repository's branches to push, naming the repository and the branch", (_what, pattern) => {
+    const [web, shared] = testSettings().repos as [ReturnType<typeof testSettings>["repos"][number], ReturnType<typeof testSettings>["repos"][number]];
+    expect(problems({ repos: [{ ...web, push: ["dev", pattern] }, shared] })).toEqual([expect.stringMatching(/^repos\.0\.push\.1: must be a branch name such as "dev"/)]);
+  });
+
+  it("refuses 33 branches, one twice, the repository's own branch, and a list on a read only repository", () => {
+    const [web, shared] = testSettings().repos as [ReturnType<typeof testSettings>["repos"][number], ReturnType<typeof testSettings>["repos"][number]];
+    expect(problems({ repos: [{ ...web, push: Array.from({ length: 33 }, (_, i) => `team/${i}`) }, shared] })).toEqual(["repos.0.push: at most 32 branches"]);
+    expect(problems({ repos: [{ ...web, push: ["dev", "dev"] }, shared] })).toEqual(["repos.0.push.1: is in the list twice"]);
+    expect(problems({ repos: [{ ...web, branch: "develop", push: ["develop"] }, shared] })).toEqual(["repos.0.push.0: covers the repository's own branch, which takes work by pull request only"]);
+    expect(problems({ repos: [web, { ...shared, push: ["dev"] }] })).toEqual([expect.stringMatching(/^repos\.1\.push: a read-only repository is never pushed to/)]);
+    expect(problems({ repos: [{ ...web, push: "dev" }, shared] })).toEqual([expect.stringMatching(/^repos\.0\.push/)]);
+  });
+
   it("refuses a branch that no sandbox's claim could use, naming the repository", () => {
     const [web] = testSettings().repos as [ReturnType<typeof testSettings>["repos"][number]];
     for (const branch of ["a..b", "a//b", "feat.", "feat/"]) {

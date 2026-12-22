@@ -3,7 +3,7 @@
  * Human explanation of this file :
  *
  * gitScopeReposForProfile -> takes a profile and returns its repos (repoUrl + every auxRepos url)
- * gitScopePushEntriesForProfile -> the same repos, each with the branches a sandbox may push
+ * gitScopePushEntriesForProfile -> the same repos, each with the branches the profile names (checked; the vault signs none)
  * isCanonicalGitScopeRepo -> is this string a repo written in the standard form?
  * isCanonicalGitScopeHost -> is this string a host written in the standard form?
  * GitScopeError           -> the error thrown when a list cannot be built
@@ -69,7 +69,7 @@ export interface GitScopeProfileRepos {
   readonly repoUrl?: string | undefined;
   /** The branch pull requests go to; `pushBranches` may not cover it. */
   readonly defaultBranch?: string | undefined;
-  /** Branches a sandbox may push, by repo (canonical `host/path`, one of this profile's); a repo not named here = DEFAULT_PUSH_BRANCHES. */
+  /** Branches named per repo (canonical `host/path`, one of this profile's). Checked here, but the vault signs none of them: git-gateway lets an "rw" repo be pushed to claw/* only (DEFAULT_PUSH_BRANCHES). */
   readonly pushBranches?: Readonly<Record<string, readonly string[]>> | undefined;
   readonly auxRepos?: readonly { readonly name?: string | undefined; readonly url: string; readonly defaultBranch?: string | undefined }[] | undefined;
 }
@@ -91,18 +91,18 @@ export function gitScopeReposForProfile(config: GitScopeProfileRepos): string[] 
 }
 
 /**
- * gitScopeReposForProfile as "rw" list entries: each repo with the branches its profile lets a sandbox
- * push (`pushBranches`), or without `push` when the profile names none. Throws also when those are not
- * valid patterns, cover the repo's default branch, or are for a repo the profile doesn't have.
+ * gitScopeReposForProfile as "rw" list entries, each with the branches its profile names (`pushBranches`), or without
+ * `push` when it names none. Throws also when those are not valid patterns, cover the repo's default branch, or are
+ * for a repo the profile doesn't have. The vault signs no `push` and its own access per repo, so what a sandbox may
+ * push is not this: an "rw" repo of its signed list, to claw/* only.
  */
-export function gitScopePushEntriesForProfile(config: GitScopeProfileRepos, unnamed?: readonly string[]): { repo: string; access: "rw"; push?: string[] }[] {
+export function gitScopePushEntriesForProfile(config: GitScopeProfileRepos): { repo: string; access: "rw"; push?: string[] }[] {
   // name used only in error messages, e.g. 'profile "lotus"'
   const profile = typeof config.slug === "string" && config.slug ? `profile "${config.slug}"` : "profile";
   const defaults = defaultBranchesByRepo(config, profile);
   const push = pushBranchesByRepo(config.pushBranches, defaults, profile);
   return [...defaults.keys()].sort().map((repo) => {
-    // a repo the profile names no branches for: `unnamed` (the conversation's prefix) when given
-    const branches = push.get(repo) ?? (unnamed ? [...unnamed] : undefined);
+    const branches = push.get(repo);
     return { repo, access: "rw", ...(branches ? { push: branches } : {}) };
   });
 }

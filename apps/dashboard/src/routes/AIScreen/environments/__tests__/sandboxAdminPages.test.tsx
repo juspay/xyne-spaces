@@ -7,7 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // the test run turns JSX into React.createElement, and the pages have no React of their own in scope
 vi.stubGlobal('React', React);
 
-const { clicks, navigate, signedIn, offered, passThrough, nothing, offDisk } = vi.hoisted(() => ({
+const { clicks, navigate, signedIn, offered, passThrough, nothing, offDisk, newRepo } = vi.hoisted(() => ({
+  /** The first repository row of the request form (the service's NEW_SANDBOX_REPO). */
+  newRepo: {} as Record<string, unknown>,
   /** Each button's click, by its words. */
   clicks: new Map<string, (() => void) | undefined>(),
   navigate: vi.fn(),
@@ -79,8 +81,17 @@ vi.mock('@/services/claw/sandboxEnvironmentRequestsService', () => ({
   getSandboxEnvironmentOptions: nothing,
   getSandboxProfileToEdit: nothing,
   listSandboxEnvironmentRequests: nothing,
-  NEW_SANDBOX_REPO: {},
+  NEW_SANDBOX_REPO: newRepo,
+  PUSH_BRANCHES_HINT: 'Read and write only. Empty: claw/* only.',
   personLabel: () => '',
+  // as the service makes it: each repository with the access and branches its sandboxes get now
+  repoAccessForm: (repos: Array<{ repo: string; access: string | null; push?: string[] }> | null) =>
+    Object.fromEntries(
+      (repos ?? []).flatMap(({ repo, access, push }) =>
+        access ? [[repo, { access, push: push ?? [] }]] : [],
+      ),
+    ),
+  sentPush: () => ({}),
   SANDBOX_REPO_ACCESS_OPTIONS: [],
   sandboxAdminActionErrorText: () => '',
   sandboxOrgTokenProblem: () => null,
@@ -314,5 +325,81 @@ describe('the workspace of a request', () => {
     expect(page).not.toContain('Send for review');
     clicks.get('Try again')?.();
     expect(offered.retry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a repository's branches to push", () => {
+  /** A form row's label, as the forms draw it. */
+  const BRANCHES = 'Branches its sandboxes may push';
+  const count = (page: string, text: string): number => page.split(text).length - 1;
+
+  it('asks for them in the request form for a read and write repository only, with claw/* when none are named', () => {
+    for (const key of Object.keys(newRepo)) delete newRepo[key];
+    Object.assign(newRepo, { url: '', branch: 'main', folder: '', access: 'rw', push: ['dev', 'fix/*'] });
+    try {
+      const page = requestForm();
+      expect(count(page, BRANCHES)).toBe(1);
+      expect(page).toContain('aria-label="Branches to push, repository 1"');
+      expect(textOf(page)).toContain('dev');
+      expect(page).toContain('aria-label="Remove fix/*"');
+      Object.assign(newRepo, { access: 'r', push: [] });
+      expect(count(requestForm(), BRANCHES)).toBe(0);
+      Object.assign(newRepo, { access: 'rw', push: [] });
+      expect(requestForm()).toContain('placeholder="claw/* (default)"');
+    } finally {
+      for (const key of Object.keys(newRepo)) delete newRepo[key];
+    }
+  });
+
+  /** The change form, opened on a profile whose repositories get what `repos` says. */
+  function changeForm(repos: unknown): string {
+    const client = new QueryClient();
+    client.setQueryData(sandboxProfileToEditKey('acme-web'), {
+      key: 'acme-web',
+      baseHash: '0'.repeat(64),
+      stored: {},
+      config: {
+        name: 'Acme web',
+        description: '',
+        repoUrl: 'https://github.com/acme/web.git',
+        defaultBranch: 'main',
+        workDir: '/workspace/web',
+        steps: [],
+        auxRepos: [{ name: 'lib', url: 'https://github.com/acme/lib.git', defaultBranch: 'main', workDir: '/workspace/lib' }],
+      },
+      repos,
+      waitingRequestId: null,
+    });
+    return drawnAt(
+      '/ws-1/ai/admin/sandbox/profile/acme-web/edit',
+      '/:workspaceId/ai/admin/sandbox/profile/:key/edit',
+      <SandboxProfileFormPage />,
+      client,
+    );
+  }
+
+  it('offers in the change form a switch of each repository the profile has, and its branches when it is read and write', () => {
+    const page = changeForm([
+      { repo: 'github.com/acme/web', url: 'https://github.com/acme/web.git', branch: 'main', folder: 'web', access: 'rw', push: ['dev'], from: 'approved' },
+      { repo: 'github.com/acme/lib', url: 'https://github.com/acme/lib.git', branch: 'main', folder: 'lib', access: 'r', from: 'approved' },
+    ]);
+    const chosen = (trigger: string): string | undefined => {
+      const at = page.indexOf(`data-trigger="${trigger}"`);
+      const start = page.lastIndexOf('<span data-chosen', at);
+      return at < 0 ? undefined : /^<span data-chosen="([^"]*)"/.exec(page.slice(start))?.[1];
+    };
+    expect(chosen('profile-edit-access-github.com/acme/web')).toBe('rw');
+    expect(chosen('profile-edit-access-github.com/acme/lib')).toBe('r');
+    // the read only one has no list
+    expect(count(page, BRANCHES)).toBe(1);
+    expect(page).toContain('aria-label="Branches to push, github.com/acme/web"');
+    expect(page).toContain('aria-label="Remove dev"');
+    expect(textOf(page)).toContain('can be changed: read only or read and write, and the branches they may push');
+  });
+
+  it('says so, and offers no switch, when claw-auth could not say what the repositories get', () => {
+    const page = changeForm(null);
+    expect(page).not.toContain('data-trigger="profile-edit-access-');
+    expect(textOf(page)).toContain('The access of these repositories could not be read, so it can&#x27;t be changed');
   });
 });
