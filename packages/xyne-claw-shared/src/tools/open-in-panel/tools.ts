@@ -67,13 +67,13 @@ export const openInPanel: ToolDefinition = {
   },
 };
 
-const SETTINGS_HINT = "Tell the user the switch is in Settings → Preferences → Show agent threads in sidebar.";
+const SETTINGS_HINT = "Tell the user the switch is in Settings → Preferences → Show agent threads in the sidebar.";
 
 export const showAgentThreads: ToolDefinition = {
   slug: "show-agent-threads",
-  name: "Show agent threads in sidebar",
+  name: "Show agent threads in the sidebar",
   description:
-    "Turn the user's \"show agent threads in sidebar\" preference on or off. When on, a channel's agent threads are listed " +
+    "Turn the user's \"show agent threads in the sidebar\" preference on or off. When on, a channel's agent threads are listed " +
     "under it in the Spaces sidebar. Use it only when the user, in a thread, plainly asks to show or hide agent threads in " +
     "the sidebar, and tell them what you changed.",
   source: "custom:open-in-panel",
