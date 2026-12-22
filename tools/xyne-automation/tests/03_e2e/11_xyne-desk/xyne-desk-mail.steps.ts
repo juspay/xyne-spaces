@@ -286,20 +286,6 @@ export default class XyneDeskMailSteps {
     assert.equal(details.ticket?.statusV2, status);
   }
 
-  @Step('verifying mock Desk emails <firstMailAlias> and <secondMailAlias> share one conversation')
-  public async verifyMockDeskEmailsShareConversation(
-    firstMailAlias: string,
-    secondMailAlias: string
-  ): Promise<void> {
-    const first = assertFixture(firstMailAlias);
-    const second = assertFixture(secondMailAlias);
-    assert.ok(
-      first.conversationId && second.conversationId,
-      'Expected both emails to be ingested.'
-    );
-    assert.equal(second.conversationId, first.conversationId);
-  }
-
   @Step(
     'verifying mock Desk emails <firstMailAlias> and <secondMailAlias> have separate conversations'
   )

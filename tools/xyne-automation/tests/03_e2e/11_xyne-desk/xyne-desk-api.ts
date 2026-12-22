@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type APIRequestContext, type APIResponse, request } from '@playwright/test';
 import { config } from '@/config';
+import { BASELINE_USER_ALIAS } from '@/fixtures/baseline';
 import { buildRandomSuffix, getStoredUser } from '@/fixtures/fixture-helpers';
 import { getUserCatalogEntry } from '@/fixtures/user-catalog';
 import {
@@ -39,12 +40,20 @@ type DeskChannelKind = 'DL' | 'personal' | 'Slack';
 // API context + response helpers
 // ---------------------------------------------------------------------------
 
-async function createDevAuthenticatedApiContext(userAlias: string): Promise<APIRequestContext> {
+/**
+ * `workspaceId` is for a user who has not logged in during the scenario (so has no stored
+ * workspace yet), e.g. the workspace owner acting in another user's workspace.
+ */
+async function createDevAuthenticatedApiContext(
+  userAlias: string,
+  workspaceId?: string
+): Promise<APIRequestContext> {
   const existingContext = apiContextsByUserAlias.get(userAlias);
   if (existingContext) return existingContext;
 
   const user = getStoredUser(userAlias);
-  assert.ok(user.workspaceId, `Expected user "${userAlias}" to have a workspaceId.`);
+  const userWorkspaceId = workspaceId ?? user.workspaceId;
+  assert.ok(userWorkspaceId, `Expected user "${userAlias}" to have a workspaceId.`);
 
   // Desk backend setup/assertion calls are API-only, but they must use the same
   // test-auth cookie path as the browser. In Docker/Jenkins the backend sees
@@ -56,7 +65,7 @@ async function createDevAuthenticatedApiContext(userAlias: string): Promise<APIR
     baseURL: config.backend.baseUrl,
     extraHTTPHeaders: {
       Accept: 'application/json',
-      'x-workspace-id': user.workspaceId,
+      'x-workspace-id': userWorkspaceId,
       'x-device-id': randomUUID(),
     },
   });
@@ -99,14 +108,43 @@ export async function withDevAuthenticatedApiContext<T>(
 export async function runSyncMutation(
   userAlias: string,
   name: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  workspaceId?: string
 ): Promise<void> {
-  const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-    apiContext.post('/api/zero/push-fallback', { data: { name, args } })
-  );
+  const apiContext = await createDevAuthenticatedApiContext(userAlias, workspaceId);
+  const response = await apiContext.post('/api/zero/push-fallback', { data: { name, args } });
   await assertStatus(response, `Sync mutation ${name}`);
   const body = (await response.json()) as { success?: boolean; message?: string };
   assert.equal(body.success, true, `Sync mutation ${name} failed: ${JSON.stringify(body)}`);
+}
+
+// The workspace's owner is the first user test login creates (the baseline user); every other
+// test user joins as a member. Owner/admin-only Desk setup runs as an admin catalog user, so the
+// owner makes that user a workspace admin once, through the app's own users.updateRole mutation.
+const deskWorkspaceAdmins = new Set<string>();
+
+/** Makes an admin catalog user a workspace admin (once per worker), as the workspace owner would. */
+export async function ensureDeskWorkspaceAdmin(userAlias: string): Promise<void> {
+  if (userAlias === BASELINE_USER_ALIAS || deskWorkspaceAdmins.has(userAlias)) return;
+  if (getUserCatalogEntry(userAlias).role !== 'admin') return;
+  const user = getStoredUser(userAlias);
+  assert.ok(
+    user.id && user.workspaceId,
+    `Expected user "${userAlias}" to have an id and workspace.`
+  );
+  // The owner is in the same workspace, but has not logged in during the scenario.
+  await runSyncMutation(
+    BASELINE_USER_ALIAS,
+    'users.updateRole',
+    {
+      workspaceId: user.workspaceId,
+      userId: user.id,
+      updates: { role: 'ADMIN' },
+      timestamp: Date.now(),
+    },
+    user.workspaceId
+  );
+  deskWorkspaceAdmins.add(userAlias);
 }
 
 /** Throws with the response body when the status is not one of `expected` (default 200). */
@@ -266,6 +304,7 @@ export async function ensureWorkspaceMailbox(userAlias: string): Promise<string>
   assert.ok(user.workspaceId, `Expected user "${userAlias}" to have a workspaceId.`);
   const email = buildWorkspaceMailboxEmail(user.workspaceId);
 
+  await ensureDeskWorkspaceAdmin(userAlias);
   const init = await requestWorkspaceMailboxConnect(userAlias);
   if (init.status() === 409) return email;
   await assertStatus(init, 'Workspace Desk mailbox connect');
@@ -384,6 +423,7 @@ export async function createDeskChannelViaApi(
     deskChannelInboxes.set(channelAlias, mailboxEmail);
   } else {
     if (kind === 'Slack') {
+      await ensureDeskWorkspaceAdmin(userAlias);
       const workspaceResponse = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
         apiContext.post('/api/test/desk/slack-workspace', {
           data: { signingSecret: MOCK_SLACK_SIGNING_SECRET, botOauthToken: MOCK_SLACK_BOT_TOKEN },

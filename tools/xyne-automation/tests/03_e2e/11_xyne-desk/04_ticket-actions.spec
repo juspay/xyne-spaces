@@ -41,21 +41,6 @@
 * verifying latest mock Desk sent reply-all mail matches incoming email "recipient-filter-mail-1"
 * verifying Desk priority and status filters work for channel "channel-desk-recipients-filters" user "admin-1"
 
-## Auto Merge ON combines matching emails
-tags: quarantine
-
-Quarantined: auto-merge duplicate detection queries Vespa (vespaDuplicateDetector), which the Docker test stack does not run.
-
-* using browser
-* Ensuring user "admin-1" is logged in
-* Creating personal Desk channel "channel-desk-auto-merge-on" for user "admin-1" in project "project-1"
-* setting Desk auto-merge "on" for channel "channel-desk-auto-merge-on" user "admin-1"
-* generating mock Desk email pair "auto-merge-on-mail-1" and "auto-merge-on-mail-2" with the same subject and domain
-* injecting mock incoming Desk email "auto-merge-on-mail-1" into channel "channel-desk-auto-merge-on" for user "admin-1"
-* waiting for "2" seconds
-* injecting mock incoming Desk email "auto-merge-on-mail-2" into channel "channel-desk-auto-merge-on" for user "admin-1"
-* verifying mock Desk emails "auto-merge-on-mail-1" and "auto-merge-on-mail-2" share one conversation
-
 ## Auto Merge OFF keeps emails separate and manual merge/demerge remains available
 * using browser
 * Ensuring user "admin-1" is logged in

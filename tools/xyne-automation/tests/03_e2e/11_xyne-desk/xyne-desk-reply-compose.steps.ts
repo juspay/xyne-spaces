@@ -11,6 +11,7 @@ import {
   getLatestSentMail,
   getStoredChannelId,
   waitForComposedConversationId,
+  waitUntil,
   withDevAuthenticatedApiContext,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
 import {
@@ -51,8 +52,15 @@ async function replyFromDeskChannel(
 
   await openDeskTicketBySubject(channelAlias, userAlias, mail.subject);
   await openDeskReplyComposer(mode, mail.messageId);
+  const conversationId = assertConversationId(mail);
+  const sentBefore = (await fetchSentMails({ conversationId })).length;
   await sendDeskEmailFromComposer(body);
-  await testContext.activePage.waitForTimeout(500);
+  // Until the backend has sent it to the fake Gmail, however long a slow host takes.
+  await waitUntil(
+    async () => ((await fetchSentMails({ conversationId })).length > sentBefore ? true : undefined),
+    DESK_UI_TIMEOUT_MS,
+    () => `The ${mode} to "${mail.subject}" never reached the mock Gmail.`
+  );
 }
 
 /** Asserts the latest captured reply for the mail's conversation. */
@@ -146,7 +154,6 @@ export default class XyneDeskReplyComposeSteps {
       getStoredChannelId(channelAlias, userAlias),
       mail.subject
     );
-    await page.waitForTimeout(500);
     mockDeskMails.set(mailAlias, mail);
   }
 
@@ -212,7 +219,15 @@ export default class XyneDeskReplyComposeSteps {
     await clickWhenVisible(
       testContext.activePage.locator("[data-track-name='UnmergeTicket']").first()
     );
-    await testContext.activePage.waitForTimeout(500);
+    // Until the backend has restored the source ticket.
+    await waitUntil(
+      async () => {
+        const source = await fetchAndStoreDeskTicketDetails(sourceMailAlias);
+        return source.ticket?.mergedIntoTicketId === null ? true : undefined;
+      },
+      DESK_UI_TIMEOUT_MS,
+      () => `Ticket "${sourceMailAlias}" was not unmerged after clicking Unmerge.`
+    );
   }
 
   // ---------------------------------------------------------------------------

@@ -7,7 +7,6 @@ import { getUserCatalogEntry } from '@/fixtures/user-catalog';
 import { getStoredChannelId } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
 import { DESK_UI_TIMEOUT_MS } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
 import { testContext } from '@/tests/shared/runtime/test-context';
-import { mirrorBackendAuthCookiesToDashboard } from '@/tests/shared/support/auth-cookies';
 import { assertValidUserAlias } from '@/tests/shared/support/literal-validation';
 
 export function escapeRegExp(value: string): string {
@@ -117,12 +116,13 @@ async function ensureBrowserAuthenticatedForDesk(
     setAsNewUser: 'false',
   });
 
-  // The backend binds the login session to x-device-id; the dashboard sends the
-  // key it keeps in localStorage `xd`, so store the same key for every page.
+  // Logged in through the dashboard address, like the shared login step, so the browser keeps
+  // the session cookies on the dashboard itself. The backend binds the login session to
+  // x-device-id; the dashboard sends the key it keeps in localStorage `xd`, so store the same key.
   const deviceKey = randomUUID();
   const { context } = testContext.currentSession;
   const response = await context.request.post(
-    `${config.backend.baseUrl}/api/test/auth/login?${params.toString()}`,
+    `${config.dashboard.baseUrl}/api/test/auth/login?${params.toString()}`,
     {
       data: {},
       timeout: DESK_UI_TIMEOUT_MS,
@@ -147,7 +147,6 @@ async function ensureBrowserAuthenticatedForDesk(
   await testContext.activePage
     .evaluate((key) => localStorage.setItem('xd', key), deviceKey)
     .catch(() => undefined);
-  await mirrorBackendAuthCookiesToDashboard(context, response);
   await assertDashboardAuthCookieForWorkspace(storedUser.workspaceId, userAlias);
 }
 
