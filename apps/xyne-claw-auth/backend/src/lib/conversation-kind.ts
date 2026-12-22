@@ -14,6 +14,15 @@ export function isSpacesThreadId(conversationId: string | null | undefined): boo
   return !!id && (CUID.test(id) || UUID.test(id));
 }
 
+/**
+ * A new chat's id: `chat-` and a UUID. The browser may name its new chat, because the device signs
+ * the run with the conversation id before it is sent, so the form is checked when it is claimed: a
+ * short or guessable id (`chat-1`) can't be taken.
+ */
+export function isNewChatId(id: string): boolean {
+  return id.startsWith("chat-") && UUID.test(id.slice("chat-".length));
+}
+
 export type ConversationKind = "direct" | "app" | "a2a" | "scheduled" | "automation" | "agent" | "thread" | "other";
 
 /**

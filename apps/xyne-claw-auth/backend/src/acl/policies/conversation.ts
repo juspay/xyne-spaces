@@ -5,7 +5,8 @@
  * kind is its row's; an unclaimed one's is read from the id's form (lib/conversation-kind.ts),
  * and only ids a client mints may be claimed by naming them:
  *
- *   direct      a chat (`chat-<uuid>`): claimed by its first writer, then its owner's
+ *   direct      a chat (`chat-<uuid>`; a new one in any other form is refused): claimed by its first
+ *               writer, then its owner's
  *   thread      a Spaces thread: a member Spaces says "ok" for (any of the person's ids), who
  *               claims it if nobody has. Denied for every id refuses, the owner too. While Spaces
  *               can't answer, only the thread's owner keeps reading and writing; nothing is claimed.
@@ -30,7 +31,7 @@
  */
 import { prisma } from "../../db.js";
 import { baseConversationId, checkConversationAccess } from "../../lib/conversation-access.js";
-import { conversationKind, type ConversationKind } from "../../lib/conversation-kind.js";
+import { conversationKind, isNewChatId, type ConversationKind } from "../../lib/conversation-kind.js";
 import type { Claim, Verdict } from "../guard.js";
 import { isAgentRunUser } from "../../lib/agent-owned-run.js";
 import { isPersonInOrg, type PersonInOrg, type Principal } from "../principal.js";
@@ -147,6 +148,7 @@ export async function write(p: Principal, rawId: string): Promise<Verdict> {
   if (owner) return true;
   // Someone else's. Unclaimed: a person claims their own chat; a run, a delegation's conversation.
   if (row || kind !== (p.kind === "user" ? "direct" : "a2a")) return false;
+  if (kind === "direct" && !isNewChatId(id)) return false;
   return { ok: true, claim: ownerClaim(p, id, kind) };
 }
 

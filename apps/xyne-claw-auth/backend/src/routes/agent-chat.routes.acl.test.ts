@@ -132,14 +132,14 @@ describe("a new chat", () => {
   });
 
   it("refuses an agent the person can't see (its check comes first), and claims nothing", async () => {
-    expect(await call(B, "POST", "/private/chat", { message: "hi", conversationId: "chat-new" })).toEqual(NOT_FOUND);
+    expect(await call(B, "POST", "/private/chat", { message: "hi", conversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e01" })).toEqual(NOT_FOUND);
     expect(owners()).toEqual(["chat-a:user-a"]);
   });
 
   it("claims a named new chat only when every check of the guard passes: a later check failing leaves no row", async () => {
     // conversationId passes conversation.write (unclaimed chat-), then designArtifactAttachmentId
     // fails attachment.own: the claim waited for it, so nothing is written.
-    expect(await call(B, "POST", "/helper/chat", { message: "hi", conversationId: "chat-new", designArtifactAttachmentId: "att-theirs" })).toEqual(NOT_FOUND);
+    expect(await call(B, "POST", "/helper/chat", { message: "hi", conversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e01", designArtifactAttachmentId: "att-theirs" })).toEqual(NOT_FOUND);
     expect(owners()).toEqual(["chat-a:user-a"]);
   });
 });
@@ -149,8 +149,8 @@ describe("forking a conversation", () => {
     // No Agent rows: a lookup by the requester's one id finds nothing; the guard's row is used.
     state.tables["Agent"] = [];
     state.clones = [];
-    const res = await call(A, "POST", "/helper/chat/chat-a/fork", { targetConversationId: "chat-forked", deviceSignature: "sig" });
+    const res = await call(A, "POST", "/helper/chat/chat-a/fork", { targetConversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e07", deviceSignature: "sig" });
     expect(res).toEqual({ status: 502, body: { success: false, error: "stop here" } });
-    expect(state.clones).toEqual([expect.objectContaining({ targetConversationId: expect.stringContaining("chat-forked") })]);
+    expect(state.clones).toEqual([expect.objectContaining({ targetConversationId: expect.stringContaining("chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e07") })]);
   });
 });

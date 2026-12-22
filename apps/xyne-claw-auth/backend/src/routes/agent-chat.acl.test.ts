@@ -147,13 +147,13 @@ describe("POST /:slug/chat into a conversation", () => {
   });
 
   it("claims a new id for its first writer; later the owner alone writes", async () => {
-    expect(await post(CHAT, B, { params: { slug: "helper" }, body: { conversationId: "chat-new" } })).toBe(200);
-    expect(rows("Conversation").find((c) => c["id"] === "chat-new")).toMatchObject({ ownerUserId: "user-b", orgId: "org-1" });
-    expect(await post(CHAT, A, { params: { slug: "helper" }, body: { conversationId: "chat-new" } })).toBe(404);
+    expect(await post(CHAT, B, { params: { slug: "helper" }, body: { conversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e01" } })).toBe(200);
+    expect(rows("Conversation").find((c) => c["id"] === "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e01")).toMatchObject({ ownerUserId: "user-b", orgId: "org-1" });
+    expect(await post(CHAT, A, { params: { slug: "helper" }, body: { conversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e01" } })).toBe(404);
   });
 
   it("refuses an agent the caller can't see, and a design artifact they didn't upload", async () => {
-    expect(await post(CHAT, B, { params: { slug: "private-a" }, body: { conversationId: "chat-b" } })).toBe(404);
+    expect(await post(CHAT, B, { params: { slug: "private-a" }, body: { conversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e03" } })).toBe(404);
     expect(await post(CHAT, B, { params: { slug: "helper" }, body: { designArtifactAttachmentId: "att-a" } })).toBe(404);
     expect(rows("ChatMessage")).toHaveLength(1);
   });
@@ -165,26 +165,26 @@ describe("POST /:slug/chat into a conversation", () => {
 
 describe("POST /:slug/chat/:convId/fork", () => {
   it("lets the owner fork into a new conversation, which becomes theirs", async () => {
-    expect(await post(FORK, A, { params: { slug: "helper", convId: "chat-a" }, body: { targetConversationId: "chat-fork" } })).toBe(200);
-    expect(rows("Conversation").find((c) => c["id"] === "chat-fork")).toMatchObject({ ownerUserId: "user-a" });
+    expect(await post(FORK, A, { params: { slug: "helper", convId: "chat-a" }, body: { targetConversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e02" } })).toBe(200);
+    expect(rows("Conversation").find((c) => c["id"] === "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e02")).toMatchObject({ ownerUserId: "user-a" });
   });
 
   it("404s forking into someone else's conversation, from B in the org and C outside it", async () => {
     // B and C fork their own new chat into A's conversation.
-    for (const p of [B, C]) {
-      expect(await post(FORK, p, { params: { slug: "helper", convId: `chat-${p.kind === "user" ? p.userId : "x"}` }, body: { targetConversationId: "chat-a" } })).toBe(404);
+    for (const [p, own] of [[B, "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e08"], [C, "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e09"]] as const) {
+      expect(await post(FORK, p, { params: { slug: "helper", convId: own }, body: { targetConversationId: "chat-a" } })).toBe(404);
     }
     expect(rows("ChatMessage").filter((m) => m["conversationId"] === "chat-a")).toHaveLength(1);
   });
 
   it("404s forking out of someone else's conversation", async () => {
-    expect(await post(FORK, B, { params: { slug: "helper", convId: "chat-a" }, body: { targetConversationId: "chat-b2" } })).toBe(404);
-    expect(rows("ChatMessage").filter((m) => m["conversationId"] === "chat-b2")).toHaveLength(0);
+    expect(await post(FORK, B, { params: { slug: "helper", convId: "chat-a" }, body: { targetConversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e04" } })).toBe(404);
+    expect(rows("ChatMessage").filter((m) => m["conversationId"] === "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e04")).toHaveLength(0);
   });
 
   it("stops the fork when the agent isn't visible to the caller", async () => {
-    expect(await post(FORK, B, { params: { slug: "private-a", convId: "chat-b3" }, body: { targetConversationId: "chat-b4" } })).toBe(404);
-    expect(rows("ChatMessage").filter((m) => m["conversationId"] === "chat-b4")).toHaveLength(0);
+    expect(await post(FORK, B, { params: { slug: "private-a", convId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e05" }, body: { targetConversationId: "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e06" } })).toBe(404);
+    expect(rows("ChatMessage").filter((m) => m["conversationId"] === "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e06")).toHaveLength(0);
   });
 
   it("requires a target", async () => {

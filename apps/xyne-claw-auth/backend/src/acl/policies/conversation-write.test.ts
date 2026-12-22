@@ -98,20 +98,27 @@ describe("conversation.write: a Spaces thread", () => {
   });
 });
 
+const CHAT = "chat-6f1c2a9e-7b1d-4c8a-9e2f-0a1b2c3d4e5f";
+
 describe("conversation.write: Claw's own ids", () => {
   it("claims a direct chat for its first writer without asking Spaces, and refuses everyone else", async () => {
-    expect(await writes(A, "chat-1")).toBe(true);
-    expect(await writes(B, "chat-1")).toBe(false);
-    expect(await writes(C, "chat-1")).toBe(false);
+    expect(await writes(A, CHAT)).toBe(true);
+    expect(await writes(B, CHAT)).toBe(false);
+    expect(await writes(C, CHAT)).toBe(false);
     expect(state.asked).toEqual([]);
-    expect(rows()).toEqual(["chat-1:a", "cthreada00000000000000000:a"]);
+    expect(rows()).toEqual([`${CHAT}:a`, "cthreada00000000000000000:a"]);
+  });
+
+  it.each(["chat-1", "chat-", "chat-hello", `x${CHAT}`, `${CHAT}0`])("refuses a new chat whose id isn't chat-<uuid>: %s", async (id) => {
+    expect(await writes(A, id)).toBe(false);
+    expect(rows()).toEqual(["cthreada00000000000000000:a"]);
   });
 
   it("refuses a person with no org and a service", async () => {
     const noOrg = { ...A, orgId: undefined } as Principal;
-    expect(await writes(noOrg, "chat-2")).toBe(false);
+    expect(await writes(noOrg, CHAT)).toBe(false);
     const svc: Principal = { kind: "service", name: "xyne-spaces" };
-    expect(await writes(svc, "chat-2")).toBe(false);
+    expect(await writes(svc, CHAT)).toBe(false);
     expect(rows()).toEqual(["cthreada00000000000000000:a"]);
   });
 });
