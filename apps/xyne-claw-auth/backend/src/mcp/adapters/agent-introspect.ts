@@ -19,12 +19,14 @@ import { prisma } from "../../db.js";
 import { rawScope } from "../../acl/raw-scope.js";
 import { currentPrincipal, isPerson, type PersonPrincipal } from "../../acl/principal.js";
 import { see } from "../../acl/policies/agent.js";
+import { agentView } from "../../acl/policies/agent-run.js";
 import { visibleSlugs, visibleWhere } from "../../acl/policies/agent-list.js";
 import type { McpToolInfo } from "../types.js";
 import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
 import { WEBFETCH_SERVER_NAME } from "xyne-claw-shared/mcp/webfetch-tools";
 
 import { createLogger } from "../../logger.js";
+import { AGENT_RUN_USER } from "../../lib/agent-owned-run.js";
 import { findAgents, INDEX_KINDS, type IndexKind } from "../../services/agent-index/index.js";
 import { listTools, searchTools } from "../../services/tool-index/index.js";
 import { handleGetFleetStats } from "./fleet-stats.js";
@@ -306,6 +308,10 @@ export async function handleGetAgentRuns(
     return JSON.stringify({ error: `No agent with slug "${agentSlug}"` });
   }
 
+  // Whoever may edit the agent gets all its runs; anyone else the figures of their own, and is told so.
+  const viewer = actingIn(contextOrgId);
+  const allRuns = !!viewer && (await agentView(viewer, agentSlug));
+
   const windowDays = Math.min(Math.max(Math.trunc(Number(params["days"]) || 30), 1), 90);
   const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
 
@@ -418,7 +424,7 @@ export async function handleGetAgentRuns(
       AND COALESCE("usedUserToken", false) = false
       AND (
         "userId" = ${requestingUserId}
-        OR "triggerSource" IN ('scheduled', 'automation')
+        OR "userId" = ${AGENT_RUN_USER}
       )
     ORDER BY "startedAt" DESC
     LIMIT ${limit}
@@ -428,6 +434,7 @@ export async function handleGetAgentRuns(
     agentSlug: agent.slug,
     agentName: agent.name,
     windowDays,
+    scope: allRuns ? "all runs of this agent" : "only your own runs of this agent",
     aggregates: {
       totalRuns,
       completedPct: pct(completedRuns, totalRuns),
@@ -479,10 +486,11 @@ export async function handleFindAgents(params: Record<string, unknown>, contextO
   try {
     const found = await findAgents(contextOrgId, taskDescription, {
       limit,
+      visible,
       ...(kinds.length ? { kinds } : {}),
       ...(requiredToolSlugs.length ? { requiresCapability: requiredToolSlugs } : {}),
     });
-    const matches = found.filter((m) => visible.has(m.slug));
+    const matches = found;
     return JSON.stringify({
       count: matches.length,
       ...(requiredToolSlugs.length ? { requiredToolSlugs } : {}),

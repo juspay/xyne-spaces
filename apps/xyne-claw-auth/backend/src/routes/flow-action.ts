@@ -1985,7 +1985,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             context: proposalContext,
             eventType: "APP_MENTIONED",
             // The click's signature, for when it starts (webhook.ts redispatchQueuedMessage).
-            ...(cardRun?.deviceSignature ? { runApproval: cardRun.deviceSignature, runMessage: messageId, runCard: { action: actionId, values } } : {}),
+            ...(cardRun?.deviceSignature ? { runApproval: cardRun.deviceSignature, runMessage: messageId, runCard: { action: actionId, values }, ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}) } : {}),
             ts: Date.now(),
           };
           const enq = await enqueueMessage(queuedMsg);
@@ -2386,10 +2386,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
 
       if (actionId === "capacity-retry-cancel") {
-        if (!(await cancelRetryByToken(retryToken, callerIds).catch(() => false))) {
-          res.status(404).json({ type: "error", message: "Not found" } satisfies AppActionResponse);
-          return;
-        }
+        // A retry that is gone (it started, or its 4h ran out) is stopped too: the card closes.
+        await cancelRetryByToken(retryToken, callerIds);
         resp = { type: "close_screen", finalMessage: "Auto-retry stopped." };
         res.json(resp);
         void replaceFlowCardWithText(
@@ -2402,15 +2400,29 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
 
       // capacity-retry-now
-      const dispatched = await retryNowByToken(retryToken, callerIds).catch(() => false);
-      resp = { type: "close_screen", finalMessage: dispatched ? "▶ Retrying now…" : "Couldn't retry — the request expired. Mention me again." };
+      const outcome = await retryNowByToken(retryToken, callerIds).catch(() => "failed" as const);
+      if (outcome === "ended") {
+        const ended = "This retry can no longer be started from here. Mention me again if you still need it.";
+        res.json({ type: "close_screen", finalMessage: ended } satisfies AppActionResponse);
+        void replaceFlowCardWithText(messageId, capAgentSlug, ended, capConversationId, capChannelId, capSpacesAppId);
+        log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} ended`);
+        return;
+      }
+      if (outcome === "failed") {
+        // Nothing started: the card and its automatic retries stay, so the click can be made again.
+        await releaseSealedCard(data);
+        res.json({ type: "error", message: "Couldn't start the retry. Try again, or mention me again." } satisfies AppActionResponse);
+        log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} dispatched=false`);
+        return;
+      }
+      resp = { type: "close_screen", finalMessage: "▶ Retrying now…" };
       res.json(resp);
       void replaceFlowCardWithText(
         messageId, capAgentSlug,
-        dispatched ? "▶ **Retrying now.**" : "This retry request expired. Mention me again to try.",
+        "▶ **Retrying now.**",
         capConversationId, capChannelId, capSpacesAppId,
       );
-      log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} dispatched=${dispatched}`);
+      log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} dispatched=true`);
       return;
     }
 

@@ -225,6 +225,8 @@ export interface StartRunInput {
   rootSessionId?: string | null;
   canvasConversationId?: string | null;
   workspaceId?: string | null;
+  /** A retry of a run that used its person's own credential: it resumes that run's session, so it is as private. */
+  usedUserToken?: boolean;
 }
 
 export interface FinalizeRunInput {
@@ -542,6 +544,7 @@ export const agentRunRepository = {
           rootSessionId: input.rootSessionId ?? input.sessionId,
           ...(input.canvasConversationId ? { canvasConversationId: input.canvasConversationId } : {}),
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          ...(input.usedUserToken ? { usedUserToken: true } : {}),
         },
       });
       log.info(
@@ -585,7 +588,7 @@ export const agentRunRepository = {
 
   /**
    * A retry's row, written before it is dispatched: run `fromSessionId`'s binding (its root, job,
-   * desk canvas and workspace) and attribution copied, under the retry's own session and
+   * desk canvas and workspace), attribution and private mark copied, under the retry's own session and
    * conversation. Null when that run has no row: the retry is bound to nothing.
    */
   startRetry: async (fromSessionId: string, sessionId: string, conversationId: string) => {
@@ -607,6 +610,7 @@ export const agentRunRepository = {
       rootSessionId: from.rootSessionId ?? from.sessionId,
       canvasConversationId: from.canvasConversationId,
       workspaceId: from.workspaceId,
+      usedUserToken: from.usedUserToken,
     });
   },
 
@@ -1096,39 +1100,12 @@ export const agentRunRepository = {
   findBySessionId: (sessionId: string) =>
     prisma.agentRun.findUnique({ where: { sessionId } }),
 
-  /**
-   * The most-recent RUNNING run for a conversation, excluding one session id.
-   * Returns null when nothing else is running. Newest-first so a stale row
-   * can't shadow the live run.
-   *
-   * `excludeSessionId` is required — pass `undefined` only if you genuinely
-   * have no session of your own, and mean it. Both chat surfaces write their
-   * own AgentRun row at status "running" BEFORE dispatch (see
-   * lib/chat-run-record.ts for why), and that row is by definition the newest
-   * `startedAt` on the conversation. Without the exclusion this findFirst
-   * returns the caller's OWN row, so awaitTurnHandoff interrupted a session
-   * xyne-claw had never started and then polled it until the handoff timeout:
-   * prod 2026-09-28 09:00-12:30Z saw 55/55 handoffs end `remote_timeout` and
-   * zero wrap up, a flat ~30s added to every chat turn. Regression-tested in
-   * agentRunRepository.findRunningByConversation.test.ts and
-   * lib/run-turn-handoff.test.ts.
-   */
-  findRunningByConversation: (conversationId: string, excludeSessionId: string | undefined) =>
-    prisma.agentRun.findFirst({
-      where: {
-        conversationId,
-        status: "running",
-        ...(excludeSessionId ? { sessionId: { not: excludeSessionId } } : {}),
-      },
-      orderBy: { startedAt: "desc" },
-      select: { sessionId: true, userId: true, agentSlug: true, conversationId: true, status: true },
-    }),
-
   findLatestByConversation: (conversationId: string, agentSlug?: string) =>
     prisma.agentRun.findFirst({
       where: { conversationId, ...(agentSlug ? { agentSlug } : {}) },
       orderBy: { startedAt: "desc" },
       select: {
+        usedUserToken: true,
         sessionId: true,
         userId: true,
         agentSlug: true,

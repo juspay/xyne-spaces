@@ -246,20 +246,22 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
 
 /**
  * Cancel `userId`'s run. The runtime aborts the run; the data plane is what
- * makes it stop, and only for the run's owner (any of `userIds`).
+ * makes it stop, and only for the run's owner (any of `userIds`). The row is looked up first: a
+ * teammate sees it only while it runs (acl/policies/agent-run.ts threadRuns).
  */
 export async function cancelRun(sessionId: string, userId: string, userIds: string[] = [userId]): Promise<RunControlResult> {
-  const result = await controlRun("cancel", sessionId, userId);
   const owners = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
   const owned = owners.length
     ? await prisma.agentRun
         .findFirst({ where: { sessionId, userId: { in: owners } }, select: { sessionId: true } })
         .catch((err: unknown) => {
-          // Best-effort: the claw cancel above already went out. A backstop refusal lands here too, so say so.
+          // Best-effort: the claw cancel below still goes out. A backstop refusal lands here too, so say so.
           log.warn(`[cancelRun] run lookup failed sessionId=${sessionId}: ${errMsg(err)}`);
           return null;
         })
     : null;
+  if (!owned) log.warn(`[cancelRun] no run of its owner visible sessionId=${sessionId}: not cancelled at the data plane`);
+  const result = await controlRun("cancel", sessionId, userId);
   if (owned) await cancelDataPlaneRun(sessionId);
   return result;
 }

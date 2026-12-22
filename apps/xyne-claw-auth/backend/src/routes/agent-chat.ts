@@ -3853,10 +3853,14 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       // usedUserToken + ownership live in OUR DB (xyne-claw snapshots don't
       // carry usedUserToken), so resolve sessionId → {owner, hidden} here.
       const aclRuns = await agentRunRepository.listSessionAclForConversation(req.params.convId);
-      const hiddenSessionIds = new Set(
-        aclRuns.filter((r) => r.usedUserToken && !requesterAliasSet.has(r.userId)).map((r) => r.sessionId),
-      );
       const ownerBySession = new Map(aclRuns.map((r) => [r.sessionId, r.userId]));
+      // Only what these rows allow is shown: a thread's bundle can hold another agent's runs, whose rows
+      // this editor may not read, so a session with no row here is hidden too.
+      const shownSessionIds = new Set(
+        aclRuns.filter((r) => !r.usedUserToken || requesterAliasSet.has(r.userId)).map((r) => r.sessionId),
+      );
+      const hidden = (sid: string | undefined, ownerUserId?: string | null): boolean =>
+        !(ownerUserId && requesterAliasSet.has(ownerUserId)) && !(sid && shownSessionIds.has(sid));
       // Agent-owned runs have no human owner, so "readable" for them means the
       // contributor can read them — that IS the audit trail for an agent acting
       // unattended. See lib/agent-owned-runs.ts.
@@ -3870,10 +3874,10 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
         !!sid && (agentOwnedSessions.has(sid) || requesterAliasSet.has(ownerBySession.get(sid) ?? ""));
 
       const d = body.data;
-      const hideDebugSession = d.debugSession?.sessionId ? hiddenSessionIds.has(d.debugSession.sessionId) : false;
+      const hideDebugSession = !!d.debugSession && hidden(d.debugSession.sessionId, d.debugSession.userId);
       const debugSessionOwned = readable(d.debugSession?.sessionId, d.debugSession?.userId);
       const visibleRuns = (d.runs ?? [])
-        .filter((r) => !hiddenSessionIds.has(r.data?.sessionId ?? ""))
+        .filter((r) => !hidden(r.data?.sessionId, r.data?.userId))
         .map((r) =>
           readable(r.data?.sessionId, r.data?.userId)
             ? r
@@ -3893,7 +3897,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
             : (metadataOnlyDeep(d.debugEvents ?? []) as unknown[]),
         runs: visibleRuns,
         subagents: (d.subagents ?? [])
-          .filter((s) => !hiddenSessionIds.has(s.data?.parentSessionId ?? ""))
+          .filter((s) => !hidden(s.data?.parentSessionId))
           .map((s) =>
             ownsSession(s.data?.parentSessionId) ? s : { ...s, data: metadataOnlyDeep(s.data) as typeof s.data },
           ),

@@ -109,6 +109,11 @@ export interface RecoverySessionContext {
   agentSlug?: string | undefined;
   agentName?: string | undefined;
   responseMode: "conversation" | "approval";
+  /** The sender's approval and what it names, for a run put back in the queue (session-context.ts). */
+  runApproval?: string;
+  runMessage?: string;
+  spacesAgent?: string;
+  senderSpacesUserId?: string;
   /** Posts as the agent's bot (fresh token per call). */
   bot: BotRef;
   spacesAppId: string;
@@ -366,6 +371,10 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(dispatchPayload.context ? { context: dispatchPayload.context } : {}),
     ...(sessionContext.resultForwardUrl ? { resultForwardUrl: sessionContext.resultForwardUrl } : {}),
     ...(sessionContext.resolveMentions ? { resolveMentions: sessionContext.resolveMentions } : {}),
+    ...(sessionContext.runApproval ? { runApproval: sessionContext.runApproval } : {}),
+    ...(sessionContext.runMessage ? { runMessage: sessionContext.runMessage } : {}),
+    ...(sessionContext.spacesAgent ? { spacesAgent: sessionContext.spacesAgent } : {}),
+    ...(sessionContext.runMessage && sessionContext.senderSpacesUserId ? { spacesUserId: sessionContext.senderSpacesUserId } : {}),
     // Keep the experiment context across the queue hop, or the drained run comes
     // back without its ledger tools (see RecoveryDispatchPayload.experiment).
     ...(dispatchPayload.experiment ? { experiment: dispatchPayload.experiment } : {}),

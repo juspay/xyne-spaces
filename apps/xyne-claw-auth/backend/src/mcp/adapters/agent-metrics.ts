@@ -330,7 +330,8 @@ async function resolveContext(
     ...(agentSlug ? { agentSlugs: [agentSlug] } : {}),
   });
   if ("error" in scoped) return { error: scoped.error };
-  return { window: scoped.window, scope: scoped.scope, days, agentSlug };
+  // An agent's own run is pinned to its agent, named or not.
+  return { window: scoped.window, scope: scoped.scope, days, agentSlug: agentSlug ?? scoped.window.agentSlugs?.[0] ?? null };
 }
 
 const summaryBlock = (w: AnalyticsWindow) =>

@@ -4,7 +4,7 @@
  * acting person's rows, OR a grant a policy opened for this request; a service listed for the
  * model sees every row; anyone else is refused.
  *
- * Grants are translated field by field; only plain values and `{ in: [...] }` are supported, so a
+ * Grants are translated field by field; only strings, booleans and `{ in: [...] }` are supported, so a
  * grant this file can't express refuses rather than widening.
  */
 import { Prisma } from "@prisma/client";
@@ -20,6 +20,7 @@ function column(field: string, alias: string | undefined): Prisma.Sql {
 function grantSql(model: string, where: object, alias: string | undefined): Prisma.Sql {
   const parts = Object.entries(where).map(([field, value]) => {
     if (typeof value === "string") return Prisma.sql`${column(field, alias)} = ${value}`;
+    if (typeof value === "boolean") return Prisma.sql`${column(field, alias)} = ${value}`;
     const list = (value as { in?: unknown } | null)?.in;
     if (Array.isArray(list) && list.every((v) => typeof v === "string")) {
       return Prisma.sql`${column(field, alias)} = ANY(${list}::text[])`;

@@ -30,6 +30,7 @@ import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { sealCard } from "../lib/card-signing.js";
+import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 
 const log = createLogger("provider-retry");
 
@@ -73,12 +74,16 @@ export interface RetryRedispatch {
   fastMode?: boolean;
   /** Automation runs forward their result instead of posting a thread reply. */
   resultForwardUrl?: string;
+  /** The workspace the original run started in. */
+  workspaceId?: string;
   /** Preserve experiment/understanding context across the retry. */
   experiment?: Record<string, unknown>;
   /** The user's device signature for the original run (SessionContext.runApproval). */
   runApproval?: string;
   /** The Spaces message the run answers, which the signature names (a thread or DM run). */
   message?: string;
+  /** Spaces' signed word for which agent that message went to (SessionContext.spacesAgent). */
+  spacesAgent?: string;
   /** An agent's own run (lib/agent-owned-run.ts): the retry runs in its new session's conversation,
    *  not `conversationId` (the Spaces thread the card is posted in). */
   agentOwned?: boolean;
@@ -162,13 +167,19 @@ async function ownRetry(retryToken: string, ownerIds: readonly string[]): Promis
   return ownerIds.includes(ctx.redispatch.userId) ? ctx : null;
 }
 
-/** "Retry now" button: dispatch immediately and stop the poller. Returns
- *  whether the dispatch was accepted (false if the token expired or isn't the person's). */
-export async function retryNowByToken(retryToken: string, ownerIds: readonly string[]): Promise<boolean> {
+/** How a retry's start went: `ended` can't work again (the user's approval ran out, or the retry is
+ *  gone); `failed` may, later. */
+export type RetryStart = "started" | "failed" | "ended";
+
+/** "Retry now" button: dispatch immediately and stop the poller; after a failure that may pass, the
+ *  poller goes on. `ended` too when the token isn't the person's. */
+export async function retryNowByToken(retryToken: string, ownerIds: readonly string[]): Promise<RetryStart> {
   const ctx = await ownRetry(retryToken, ownerIds);
-  if (!ctx) return false;
+  if (!ctx) return "ended";
   await cancelProviderRetry(retryToken);
-  return redispatch({ ...ctx, attempt: 0, startedAt: Date.now() });
+  const outcome = await redispatch({ ...ctx, attempt: 0, startedAt: Date.now() });
+  if (outcome === "failed") await redisService.getConnection().del(cancelKey(retryToken));
+  return outcome;
 }
 
 /** "Stop retrying" button: stop the poller of the person's own retry. False when it isn't theirs (or expired). */
@@ -218,28 +229,33 @@ async function probe(job: ProviderRetryJob): Promise<"available" | "capacity" | 
 /** The retried run's own principal, for the worker (no request): the agent for its own run, else its person, in the run's org. */
 async function retryPrincipal(r: RetryRedispatch): Promise<Principal | null> {
   if (!r.userId || !r.orgId) return null;
-  return isAgentRunUser(r.userId) ? agentPrincipal(r.orgId, r.agentSlug, `capacity-retry-${randomUUID()}`) : userPrincipal(r.userId, r.orgId);
+  return isAgentRunUser(r.userId) ? agentPrincipal(r.orgId, r.agentSlug, `capacity-retry-${randomUUID()}`, r.workspaceId) : userPrincipal(r.userId, r.orgId);
 }
 
 /** Start the original run again. Idempotency key = conversation+task so a run that
  *  actually completed elsewhere isn't double-executed. A button click runs as its person
  *  (the run's own, checked by ownRetry); the worker acts as the run's own principal. */
-async function redispatch(job: ProviderRetryJob): Promise<boolean> {
+async function redispatch(job: ProviderRetryJob): Promise<RetryStart> {
   try {
     let principal: Principal | null = null;
     if (!currentPrincipal()) {
       principal = await retryPrincipal(job.redispatch);
       if (!principal) {
         log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: no principal for user=${job.redispatch.userId} agent=${job.redispatch.agentSlug}`);
-        return false;
+        return "ended";
       }
     }
     const started = principal ? await runAs(principal, () => rerun(job.redispatch)) : await rerun(job.redispatch);
-    if (!started.ok) log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: ${started.error}`);
-    return started.ok;
+    if (!started.ok) {
+      log.warn(`[capacity-retry] redispatch refused token=${job.retryToken}: ${started.error}`);
+      return started.error === RUN_APPROVAL_REQUIRED ? "ended" : "failed";
+    }
+    // Started once: a card that couldn't be updated must not start it again.
+    await redisService.getConnection().del(ctxKey(job.retryToken)).catch(() => 0);
+    return "started";
   } catch (err) {
     log.error(`[capacity-retry] redispatch failed token=${job.retryToken}: ${errMsg(err)}`);
-    return false;
+    return "failed";
   }
 }
 
@@ -265,6 +281,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         orgId: r.orgId,
         conversationId: retry.conversationId,
         channelId: r.channelId,
+        ...(r.workspaceId ? { workspaceId: r.workspaceId } : {}),
         callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
         ...(r.eventType ? { eventType: r.eventType } : {}),
@@ -275,7 +292,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
       },
       {
         userId: r.userId || undefined,
-        ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message } } : {}) } } : {}),
+        ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message, ...(r.spacesAgent ? { spacesAgent: r.spacesAgent } : {}) } } : {}) } } : {}),
       },
     );
   } catch (err) {
@@ -291,7 +308,7 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
   if (!job.card?.messageId) return;
   const agent = await agentRepository.findBySlug(job.redispatch.agentSlug, job.redispatch.orgId).catch(() => null);
   if (!agent) return;
-  const botAuth = await getAgentBotAuth(agent.id, null);
+  const botAuth = await getAgentBotAuth(agent.id, job.redispatch.workspaceId);
   if (!botAuth) return;
   const flow = sealCard(buildCapacityRetryFlow(job.provider, {
     agentSlug: job.redispatch.agentSlug,
@@ -329,8 +346,7 @@ async function processRetryJob(bullJob: Job<ProviderRetryJob>): Promise<void> {
   const state = await probe(job);
 
   if (state === "available") {
-    const ok = await redispatch(job);
-    if (ok) {
+    if ((await redispatch(job)) === "started") {
       await cancelProviderRetry(job.retryToken); // stop any sibling attempts
       await updateCard(job, "retrying");
       log.info(`[capacity-retry] token=${job.retryToken} provider back — re-dispatched (attempt ${job.attempt})`);

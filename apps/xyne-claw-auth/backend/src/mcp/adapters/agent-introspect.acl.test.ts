@@ -49,8 +49,8 @@ vi.mock("../../middleware/agent-acl.js", () => ({
 }));
 vi.mock("../../services/agent-index/index.js", () => ({
   INDEX_KINDS: ["usage", "persona", "identity"],
-  findAgents: vi.fn(async (orgId: string) =>
-    state.agents.filter((a) => a["orgId"] === orgId).map((a) => ({ slug: a["slug"], agentId: a["id"], score: 1, matchedKinds: ["identity"], evidence: "x" }))),
+  findAgents: vi.fn(async (orgId: string, _need: string, opts: { visible?: ReadonlySet<string> }) =>
+    state.agents.filter((a) => a["orgId"] === orgId && opts.visible?.has(a["slug"])).map((a) => ({ slug: a["slug"], agentId: a["id"], score: 1, matchedKinds: ["identity"], evidence: "x" }))),
 }));
 vi.mock("../../services/tool-index/index.js", () => ({ listTools: vi.fn(), searchTools: vi.fn() }));
 vi.mock("./fleet-stats.js", () => ({ handleGetFleetStats: vi.fn() }));
@@ -95,6 +95,34 @@ describe("agent introspection: private agents", () => {
     // Its owner's run, and an agent admin's, do see it.
     expect((await call(runOf("user-a", "global-bot"), "get_agent_config", { slug: "acme-legal" }))["systemPrompt"]).toBe("A's secret prompt");
     expect(slugsOf(await call(runOf("user-m", "global-bot"), "list_agents"))).toEqual(["acme-legal", "b-bot", "global-bot"]);
+  });
+
+  it("get_agent_runs: an editor's figures cover every run of the agent, anyone else's only their own", async () => {
+    const queried = () => state.queryRaw.flat(3).flatMap((v) => (v && typeof v === "object" && "text" in v ? [(v as { text: string }).text] : []));
+    // The agent's owner and an agent admin: their scope has the whole agent OR'd in.
+    for (const p of [runOf("user-a", "acme-legal"), runOf("user-m", "global-bot")]) {
+      state.queryRaw = [];
+      expect((await call(p, "get_agent_runs", { agentSlug: "acme-legal" }))["scope"]).toBe("all runs of this agent");
+      expect(queried().some((t) => t.includes(" OR "))).toBe(true);
+    }
+    state.queryRaw = [];
+    expect((await call(runOf("user-b", "b-bot"), "get_agent_runs", { agentSlug: "global-bot" }))["scope"]).toBe("only your own runs of this agent");
+    expect(queried().some((t) => t.includes(" OR "))).toBe(false);
+  });
+
+  it("get_agent_runs: every figure an admin gets is bound to the agent asked for, in the admin's org", async () => {
+    await call(runOf("user-m", "global-bot"), "get_agent_runs", { agentSlug: "acme-legal" });
+    expect(state.queryRaw.length).toBeGreaterThan(0);
+    for (const args of state.queryRaw as unknown[][]) {
+      const sql = (args[0] as string[]).join("?");
+      expect(sql).toMatch(/"agentSlug" = \?\s+AND "orgId" = \?/);
+      const at = (args[0] as string[]).findIndex((part) => part.endsWith('"agentSlug" = '));
+      expect(args.slice(at + 1, at + 3)).toEqual(["acme-legal", ORG1]);
+      const scope = args.find((v) => !!v && typeof v === "object" && ((v as { values?: unknown[] }).values?.length ?? 0) > 0) as { values: unknown[] };
+      expect(scope.values).toContain("acme-legal");
+      expect(scope.values).toContain(ORG1);
+      expect(scope.values).not.toContain(ORG2);
+    }
   });
 
   it("an agent-owned run sees the org's global agents and itself, not another private agent", async () => {

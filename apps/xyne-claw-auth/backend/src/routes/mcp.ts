@@ -2284,15 +2284,18 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // this EXCLUDES the ambient Spaces session (xyne-spaces also resolves to
     // source "user") — every spaces-agent run reads Spaces, so marking it
     // would hide nearly everything and defeat the feature. See
-    // isPrivateUserCredential. Fire-and-forget — never block the tool call.
+    // isPrivateUserCredential. It also hides the run from the thread's other
+    // members (acl/policies/agent-run.ts sharedRuns), so unmarked means not run.
     if (isPrivateUserCredential(serverType, effective.source)) {
-      agentRunRepository
-        .markUsedUserToken(req.params.sessionId)
-        .catch((e) =>
-          log.warn(
-            `[mcp/call] markUsedUserToken failed for ${req.params.sessionId}: ${errMsg(e)}`,
-          ),
-        );
+      // Not recorded, not run.
+      try {
+        const marked = await agentRunRepository.markUsedUserToken(req.params.sessionId);
+        if (marked.count === 0) log.warn(`[mcp/call] no run row to mark for ${req.params.sessionId}`);
+      } catch (e) {
+        log.warn(`[mcp/call] could not record personal connection use for ${req.params.sessionId}: ${errMsg(e)}`);
+        res.status(503).json({ success: false, error: "Could not record this run's use of your connection; try again" });
+        return;
+      }
     }
 
     // Write tools always require approval — cannot be overridden by agent config.

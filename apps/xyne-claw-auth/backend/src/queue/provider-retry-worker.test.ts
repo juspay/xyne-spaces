@@ -17,6 +17,7 @@ vi.mock("../redis.js", () => ({
         mocks.store.set(k, v);
         return "OK";
       },
+      del: async (k: string) => (mocks.store.delete(k) ? 1 : 0),
     }),
   },
 }));
@@ -29,8 +30,8 @@ vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId }),
-  agentPrincipal: (orgId: string, agentSlug: string, sessionId: string) =>
-    ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId, agentSlug }),
+  agentPrincipal: (orgId: string, agentSlug: string, sessionId: string, workspaceId?: string) =>
+    ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId, agentSlug, workspaceId }),
 }));
 
 import { cancelRetryByToken, rerun, retryNowByToken } from "./provider-retry-worker.js";
@@ -52,19 +53,30 @@ describe("Retry now", () => {
 
   it("starts the run again with the user's device signature from the original run", async () => {
     mocks.runFor.mockResolvedValue({ ok: true, sessionId: "s" });
-    stored({ runApproval: "dev.payload.sig", message: "msg-1" });
-    expect(await retryNowByToken("tok", ["spaces-user-1", "claw-user-1"])).toBe(true);
+    stored({ runApproval: "dev.payload.sig", message: "msg-1", spacesAgent: "word", workspaceId: "ws-1" });
+    expect(await retryNowByToken("tok", ["spaces-user-1", "claw-user-1"])).toBe("started");
     expect(mocks.runFor).toHaveBeenCalledWith(
-      expect.objectContaining({ conversationId: "c-1", userId: "claw-user-1" }),
-      { userId: "claw-user-1", browser: { deviceSignature: "dev.payload.sig", signed: { message: "msg-1" } } },
+      expect.objectContaining({ conversationId: "c-1", userId: "claw-user-1", workspaceId: "ws-1" }),
+      { userId: "claw-user-1", browser: { deviceSignature: "dev.payload.sig", signed: { message: "msg-1", spacesAgent: "word" } } },
     );
+    // Started once: a second click, or the poller, finds nothing to start.
+    expect(await retryNowByToken("tok", ["claw-user-1"])).toBe("ended");
+    expect(mocks.runFor).toHaveBeenCalledOnce();
   });
 
-  it("says it couldn't when the data plane refuses (no or expired approval)", async () => {
-    mocks.runFor.mockResolvedValue({ ok: false, status: 400, error: "signature-expired" });
+  it("is over when the user's approval ran out: no retry can start it", async () => {
+    mocks.runFor.mockResolvedValue({ ok: false, status: 403, error: "approval-required" });
     stored();
-    expect(await retryNowByToken("tok", ["claw-user-1"])).toBe(false);
-    expect(mocks.runFor.mock.calls[0]?.[1]).toEqual({ userId: "claw-user-1" });
+    expect(await retryNowByToken("tok", ["claw-user-1"])).toBe("ended");
+    expect(mocks.store.has("capacity-retry-cancel:tok")).toBe(true);
+  });
+
+  it("leaves the automatic retries running after a failure that may pass", async () => {
+    mocks.runFor.mockResolvedValue({ ok: false, status: 503, error: "Could not start the run" });
+    stored();
+    expect(await retryNowByToken("tok", ["claw-user-1"])).toBe("failed");
+    expect(mocks.store.has("capacity-retry-cancel:tok")).toBe(false);
+    expect(mocks.store.has("capacity-retry-ctx:tok")).toBe(true);
   });
 });
 
@@ -77,20 +89,20 @@ describe("the worker's redispatch acts as the retried run", () => {
   it("an agent-owned automation runs as the agent's own run principal, in the agent's org", async () => {
     let seen: unknown;
     mocks.runFor.mockImplementation(async () => { seen = currentPrincipal(); return { ok: true, sessionId: "s" }; });
-    stored({ userId: "agent", eventType: "automation" });
-    expect(await retryNowByToken("tok", ["agent"])).toBe(true);
-    expect(seen).toMatchObject({ kind: "run", userId: "agent", ids: ["agent"], orgId: "o", agentSlug: "a" });
+    stored({ userId: "agent", eventType: "automation", workspaceId: "ws-1" });
+    expect(await retryNowByToken("tok", ["agent"])).toBe("started");
+    expect(seen).toMatchObject({ kind: "run", userId: "agent", ids: ["agent"], orgId: "o", agentSlug: "a", workspaceId: "ws-1" });
   });
 
   it("a person's run runs as that person in the run's org; a run that names no org doesn't run", async () => {
     let seen: unknown;
     mocks.runFor.mockImplementation(async () => { seen = currentPrincipal(); return { ok: true, sessionId: "s" }; });
     stored();
-    expect(await retryNowByToken("tok", ["claw-user-1"])).toBe(true);
+    expect(await retryNowByToken("tok", ["claw-user-1"])).toBe("started");
     expect(seen).toMatchObject({ kind: "user", userId: "claw-user-1", orgId: "o" });
     mocks.runFor.mockClear();
     stored({ userId: "agent", orgId: undefined });
-    expect(await retryNowByToken("tok", ["agent"])).toBe(false);
+    expect(await retryNowByToken("tok", ["agent"])).toBe("ended");
     expect(mocks.runFor).not.toHaveBeenCalled();
   });
 });
@@ -147,7 +159,7 @@ describe("a retry token is its run's person's only", () => {
     stored();
     // claw-user-2 is in the same org, claw-user-3 in another: neither is the retried run's person.
     for (const ids of [["claw-user-2"], ["claw-user-3", "spaces-user-3"]]) {
-      expect(await retryNowByToken("tok", ids)).toBe(false);
+      expect(await retryNowByToken("tok", ids)).toBe("ended");
       expect(await cancelRetryByToken("tok", ids)).toBe(false);
     }
     expect(mocks.runFor).not.toHaveBeenCalled();
