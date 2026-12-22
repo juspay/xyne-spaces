@@ -5,7 +5,7 @@ import { orgIdForSpacesUser } from "./users-jit.js";
 import { createLogger } from "../logger.js";
 import { signalArtifacts } from "./panel-signals.js";
 import { baseConversationId, checkConversationAccess } from "./conversation-access.js";
-import { isDirectChatConversation } from "./conversation-kind.js";
+import { isChatConversation, isDirectChatConversation } from "./conversation-kind.js";
 
 const log = createLogger("conversation-artifacts");
 
@@ -258,9 +258,11 @@ export async function canReadConversation(
   userIds: string[],
   spacesUserId?: string,
 ): Promise<boolean> {
-  if (await userOwnsConversation(conversationId, userIds)) return true;
   const base = baseConversationId(conversationId);
-  if (!base || !spacesUserId || isDirectChatConversation(base)) return false;
+  if (!base || !isChatConversation(base) || isDirectChatConversation(base)) {
+    return userOwnsConversation(conversationId, userIds);
+  }
+  if (!spacesUserId) return false;
   return (await checkConversationAccess(base, spacesUserId)) === "ok";
 }
 

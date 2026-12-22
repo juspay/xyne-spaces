@@ -27,6 +27,7 @@ import { gcsService } from "../services/storageService.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { APP_VISIBILITY_WORKSPACE as VISIBILITY_WORKSPACE, canOpenApp } from "../lib/artifact-app-access.js";
 import { buildReactArtifact } from "xyne-claw-shared/tools/react-artifact";
 import { ICON_META } from "@xyne/icons/meta";
 import { createLogger } from "../logger.js";
@@ -39,7 +40,6 @@ export const artifactAppsRouter: Router = Router();
 export const artifactAppsInternalRouter: Router = Router();
 
 const VISIBILITY_PRIVATE = "PRIVATE";
-const VISIBILITY_WORKSPACE = "WORKSPACE";
 
 const ARTIFACT_MIME = "application/json";
 const MAX_TITLE = 120;
@@ -1230,7 +1230,7 @@ const getApp = async (req: Request<{ id: string }>, res: Response): Promise<void
   const isOwner = app.ownerUserId === requesterId;
   if (!isOwner) {
     const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req));
-    if (workspaceId !== app.workspaceId || app.visibility !== VISIBILITY_WORKSPACE) {
+    if (!canOpenApp(app, requesterId, workspaceId)) {
       res.status(404).json({ success: false, error: "App not found" });
       return;
     }
@@ -1301,8 +1301,7 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
   const isOwner = app.ownerUserId === requesterId;
   if (!isOwner) {
     const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req));
-    const sameWorkspace = workspaceId !== null && workspaceId === app.workspaceId;
-    if (!sameWorkspace || app.visibility !== VISIBILITY_WORKSPACE) {
+    if (!canOpenApp(app, requesterId, workspaceId)) {
       res.status(403).json({ success: false, error: "Forbidden" });
       return;
     }

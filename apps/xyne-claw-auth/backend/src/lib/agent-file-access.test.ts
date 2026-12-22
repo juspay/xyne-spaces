@@ -221,6 +221,14 @@ describe("who can open an agent file", () => {
     expect(await mayRead(request("stranger", "stranger-spaces"))).toBe(false);
   });
 
+  it("refuses a removed member who once posted in the thread", async () => {
+    postedInThread();
+    listedInPanel();
+    state.messages.push({ id: "msg-2", conversationId: THREAD, agentSlug: "", role: "user", userId: "removed" });
+    member(THREAD, "removed-spaces", "denied");
+    expect(await mayRead(request("removed", "removed-spaces"))).toBe(false);
+  });
+
   it("refuses when Spaces cannot answer", async () => {
     postedInThread();
     listedInPanel();

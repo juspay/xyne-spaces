@@ -3,6 +3,8 @@ import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { getRequesterAliases, spacesUserIdOf } from "../middleware/pin-user-id-param.js";
+import { canOpenApp } from "../lib/artifact-app-access.js";
+import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import {
   findArtifactsByRef,
   getConversationArtifact,
@@ -65,23 +67,50 @@ function isClawFile(row: NonNullable<ArtifactRow>): boolean {
   return (row.kind === "FILE" || row.kind === "UPLOAD") && row.refService === "CLAW";
 }
 
-async function clawFileDetails(rows: ReadonlyArray<NonNullable<ArtifactRow>>): Promise<Map<string, ClawFileDetails>> {
+async function openableAppIds(appIds: readonly string[], req: Request): Promise<ReadonlySet<string>> {
+  const requesterId = getRequesterId(req);
+  if (!requesterId || appIds.length === 0) return new Set();
+  const apps = await prisma.artifactApp.findMany({
+    where: { id: { in: [...new Set(appIds)] } },
+    select: { id: true, ownerUserId: true, workspaceId: true, visibility: true, isArchived: true },
+  });
+  const workspaceId = apps.some((app) => app.ownerUserId !== requesterId)
+    ? await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req))
+    : null;
+  return new Set(apps.filter((app) => canOpenApp(app, requesterId, workspaceId)).map((app) => app.id));
+}
+
+async function clawFileDetails(
+  rows: ReadonlyArray<NonNullable<ArtifactRow>>,
+  req: Request,
+): Promise<Map<string, ClawFileDetails>> {
   const attachmentIds = rows.filter(isClawFile).map((row) => row.refId);
   if (attachmentIds.length === 0) return new Map();
   const attachments = await prisma.chatAttachment.findMany({
     where: { id: { in: attachmentIds } },
     select: { id: true, metadata: true, mimeType: true, size: true, thumbnailUrl: true },
   });
+  const apps = new Map(attachments.map((attachment) => [attachment.id, appRefOf(attachment.metadata)]));
+  const openable = await openableAppIds(
+    [...apps.values()].flatMap((app) => (app ? [app.appId] : [])),
+    req,
+  ).catch((err: unknown): ReadonlySet<string> => {
+    log.warn("app access lookup failed", err);
+    return new Set();
+  });
   return new Map(
-    attachments.map((attachment) => [
-      attachment.id,
-      {
-        app: appRefOf(attachment.metadata),
-        mimeType: attachment.mimeType,
-        size: attachment.size,
-        hasThumbnail: Boolean(attachment.thumbnailUrl),
-      },
-    ]),
+    attachments.map((attachment) => {
+      const app = apps.get(attachment.id) ?? null;
+      return [
+        attachment.id,
+        {
+          app: app && openable.has(app.appId) ? app : null,
+          mimeType: attachment.mimeType,
+          size: attachment.size,
+          hasThumbnail: Boolean(attachment.thumbnailUrl),
+        },
+      ];
+    }),
   );
 }
 
@@ -116,7 +145,7 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
     const canReadThread = await canReadConversation(conversationId, [...requesterAliases], spacesUserIdOf(req));
     const rows = await listConversationArtifacts(conversationId, requesterAliases, canReadThread);
     const [files, commands, preference] = await Promise.all([
-      clawFileDetails(rows).catch((err: unknown) => {
+      clawFileDetails(rows, req).catch((err: unknown) => {
         log.warn("file details lookup failed", err);
         return new Map<string, ClawFileDetails>();
       }),

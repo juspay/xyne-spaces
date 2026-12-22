@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   panelCommands: [] as Array<Record<string, unknown>>,
   preference: null as string | null,
   readAliases: [] as readonly string[],
+  apps: [] as Array<{ id: string; ownerUserId: string; workspaceId: string; visibility: string; isArchived: boolean }>,
+  workspaceId: "ws-1" as string | null,
 }));
 
 // Keep the suite hermetic: these modules pull in the generated Prisma client
@@ -30,6 +32,11 @@ vi.mock("../lib/conversation-access.js", () => ({
     state.accessChecks.push({ conversationId, userId });
     return state.spacesAccess.has(`${conversationId}|${userId}`) ? "ok" : "denied";
   }),
+}));
+
+vi.mock("../lib/spaces-db.js", () => ({
+  getWorkspaceIdForUser: vi.fn(async () => state.workspaceId),
+  requestWorkspaceHint: () => undefined,
 }));
 
 vi.mock("../logger.js", () => ({
@@ -61,6 +68,11 @@ vi.mock("../db.js", () => ({
     chatAttachment: {
       findMany: vi.fn(async (args: { where: { id: { in: string[] } } }) =>
         state.attachments.filter((a) => args.where.id.in.includes(a.id)),
+      ),
+    },
+    artifactApp: {
+      findMany: vi.fn(async (args: { where: { id: { in: string[] } } }) =>
+        state.apps.filter((app) => args.where.id.in.includes(app.id)),
       ),
     },
     chatMessage: {
@@ -138,6 +150,8 @@ describe("conversation artifact route authorization", () => {
     state.attachments = [];
     state.panelCommands = [];
     state.preference = null;
+    state.apps = [];
+    state.workspaceId = "ws-1";
     vi.clearAllMocks();
   });
 
@@ -165,7 +179,50 @@ describe("conversation artifact route authorization", () => {
     expect(JSON.stringify(listed.body)).not.toContain("_thumb.jpg");
   });
 
+  it("names a build's app only to people the app lets in, and keeps the file either way", async () => {
+    const base = { ...state.artifacts[0], kind: "FILE", refService: "CLAW" };
+    const builds = ["private", "shared", "archived", "elsewhere"];
+    state.artifacts = builds.map((name) => ({ ...base, id: `art-${name}`, refId: `att-${name}`, title: `${name}.tsx` }));
+    state.attachments = builds.map((name) => ({
+      id: `att-${name}`,
+      metadata: { reactArtifact: { appId: `app-${name}`, versionId: `ver-${name}`, title: name } },
+      mimeType: "application/json",
+      size: 10,
+      thumbnailUrl: null,
+    }));
+    const app = { ownerUserId: "user-a", workspaceId: "ws-1", visibility: "WORKSPACE", isArchived: false };
+    state.apps = [
+      { ...app, id: "app-private", visibility: "PRIVATE" },
+      { ...app, id: "app-shared" },
+      { ...app, id: "app-archived", isArchived: true },
+      { ...app, id: "app-elsewhere", workspaceId: "ws-2" },
+    ];
+    state.spacesAccess.add("conv-1|user-b");
+    const appsFor = async (userId: string): Promise<Record<string, unknown>> => {
+      const listed = await requestJson("GET", "/?conversationId=conv-1", { userId });
+      expect(listed.body["artifacts"]).toHaveLength(builds.length);
+      return Object.fromEntries(
+        listed.body["artifacts"].map((a: Record<string, any>) => [a["id"], a["app"]?.appId ?? null]),
+      );
+    };
+    expect(await appsFor("user-a")).toEqual({
+      "art-private": "app-private",
+      "art-shared": "app-shared",
+      "art-archived": null,
+      "art-elsewhere": "app-elsewhere",
+    });
+    expect(await appsFor("user-b")).toEqual({
+      "art-private": null,
+      "art-shared": "app-shared",
+      "art-archived": null,
+      "art-elsewhere": null,
+    });
+    state.workspaceId = null;
+    expect(Object.values(await appsFor("user-b")).every((appId) => appId === null)).toBe(true);
+  });
+
   it("lets a participant GET an artifact they did not create", async () => {
+    state.spacesAccess.add("conv-1|user-b");
     const got = await requestJson("GET", "/art-1", { userId: "user-b" });
     expect(got.status).toBe(200);
     expect(got.body["artifact"]).toMatchObject({ id: "art-1", title: "A's canvas" });
@@ -173,6 +230,7 @@ describe("conversation artifact route authorization", () => {
   });
 
   it("refuses a PATCH from a participant who did not create the artifact", async () => {
+    state.spacesAccess.add("conv-1|user-b");
     const patched = await requestJson("PATCH", "/art-1", { userId: "user-b", body: { title: "hijacked" } });
     expect(patched.status).toBe(403);
     expect(state.artifacts[0]?.["title"]).toBe("A's canvas");
@@ -265,6 +323,23 @@ describe("conversation artifact route authorization", () => {
       const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-e", spacesUserId: "spaces-e" });
       expect(listed.body["artifacts"]).toEqual([]);
       expect((await requestJson("GET", "/art-thread", { userId: "user-e", spacesUserId: "spaces-e" })).status).toBe(404);
+    });
+
+    it("keeps a removed member who once posted to their own items", async () => {
+      state.messages.push({ conversationId: "thread-1", userId: "user-e" });
+      state.artifacts.push({ ...state.artifacts[1], id: "art-own", refId: "pv-3", createdByUserId: "user-e" });
+      state.panelCommands = [{ home: true }];
+      const listed = await requestJson("GET", "/?conversationId=thread-1", { userId: "user-e", spacesUserId: "spaces-e" });
+      expect(listed.body["artifacts"].map((a: { id: string }) => a.id)).toEqual(["art-own"]);
+      expect(listed.body).not.toHaveProperty("commands");
+      expect((await requestJson("GET", "/art-thread", { userId: "user-e", spacesUserId: "spaces-e" })).status).toBe(404);
+      expect((await requestJson("GET", "/art-own", { userId: "user-e", spacesUserId: "spaces-e" })).status).toBe(200);
+    });
+
+    it("lets the owner of a direct chat read it without asking Spaces", async () => {
+      const listed = await requestJson("GET", "/?conversationId=chat-abc", { userId: "user-a" });
+      expect(listed.body["artifacts"].map((a: { id: string }) => a.id)).toEqual(["art-chat"]);
+      expect(state.accessChecks).toEqual([]);
     });
 
     it("does not consult Spaces for direct chats, so they keep the posted-or-created rule", async () => {

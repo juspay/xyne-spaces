@@ -700,7 +700,7 @@ export const auth = defineAuth(api, {
       clientManifest: 'public',
     },
     // The controllers' access checks: INTERNAL_S2S_KEY (s2sKey) for the other services,
-    // claw-auth's service assertion (clawService) for the Claw callbacks and user profile.
+    // claw-auth's service assertion (clawService) for the Claw callbacks, user profile and conversation access.
     postAsUser: 'public',
     reactAsUser: 'public',
     getOrCreateDm: 'public',

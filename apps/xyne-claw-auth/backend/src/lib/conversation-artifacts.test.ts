@@ -345,9 +345,26 @@ describe("canReadConversation (XYNE-66344)", () => {
     state.accessChecks = [];
   });
 
-  it("grants a poster without asking Spaces", async () => {
+  it("refuses a poster Spaces no longer lets into the thread", async () => {
     state.postedBy = ["claw_d"];
+    expect(await canReadConversation("thread_1", ["claw_d", "spaces_d"], "spaces_d")).toBe(false);
+    expect(state.accessChecks).toEqual([{ conversationId: "thread_1", userId: "spaces_d" }]);
+  });
+
+  it("grants a poster Spaces still lets in", async () => {
+    state.postedBy = ["claw_d"];
+    state.accessVerdict = "ok";
     expect(await canReadConversation("thread_1", ["claw_d", "spaces_d"], "spaces_d")).toBe(true);
+  });
+
+  it("keeps direct chats and non-chat runs to the people who posted in them", async () => {
+    state.accessVerdict = "ok";
+    state.postedBy = ["claw_d"];
+    expect(await canReadConversation("chat-abc", ["claw_d"], "spaces_d")).toBe(true);
+    expect(await canReadConversation("chat-abc__branch__msg_1", ["claw_d"], "spaces_d")).toBe(true);
+    expect(await canReadConversation("app_9", ["claw_d"], "spaces_d")).toBe(true);
+    expect(await canReadConversation("chat-abc", ["claw_e"], "spaces_e")).toBe(false);
+    expect(await canReadConversation("scheduled_9", ["claw_e"], "spaces_e")).toBe(false);
     expect(state.accessChecks).toEqual([]);
   });
 
