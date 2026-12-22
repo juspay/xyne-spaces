@@ -51,6 +51,7 @@ function stdioAdapter(type: string, buildCommand: (c: Record<string, unknown>) =
 stdioAdapter("echo", (c) => ({ cmd: process.execPath, args: [FIXTURE], env: { FIXTURE_TOKEN: String(c["token"] ?? "") } }));
 stdioAdapter("echo-files", () => ({ cmd: process.execPath, args: [FIXTURE], env: { FIXTURE_TOKEN: "{{file:key.json}}" }, files: { "key.json": "{\"secret\":1}" } }));
 stdioAdapter("echo-missing", () => ({ cmd: process.execPath, args: [path.join(path.dirname(FIXTURE), "missing-server.mjs")], env: {} }));
+stdioAdapter("echo-noisy", (c) => ({ cmd: process.execPath, args: [path.join(path.dirname(FIXTURE), `missing-${String(c["token"])}.mjs`)], env: {} }));
 const REFUSED: Command[] = [
   { cmd: process.execPath, args: ["-e", "process.exit(3)"], env: {} },
   { cmd: "/bin/sh", args: ["-c", "id"], env: {} },
@@ -342,6 +343,33 @@ describe("xyne-claw-mcp service", () => {
     const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
     expect(status).toBe(502);
     expect(json).toMatchObject({ ok: false, code: "tool-error", error: "Unknown tool: nope" });
+  });
+
+  it("leaves the credential's value out of an error, in the reply and in the log", async () => {
+    const written: string[] = [];
+    // Where the logger's console transport writes.
+    const { _stdout, _stderr } = console as unknown as Record<"_stdout" | "_stderr", NodeJS.WriteStream>;
+    const spies = [_stdout, _stderr].map((s) => vi.spyOn(s, "write").mockImplementation((chunk) => (written.push(String(chunk)), true)));
+    try {
+      const token = "typed-token-1";
+      const d = MCP_SERVICE_PATHS.dispatch;
+      const run = async (connector: Record<string, unknown>, rest: Record<string, unknown>) => {
+        const body = JSON.stringify({ ...dispatchBody("u40:echo", "h", {}), connector: { ...connector, credentials: { opened: { token } } }, ...rest });
+        return (await rawPostJson(d, body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body))).json;
+      };
+      // A server that repeats it; a header the client can't send, refused before any request.
+      expect(await run({ serverType: "echo" }, { tool: token })).toMatchObject({ code: "tool-error", error: "Unknown tool: [hidden]" });
+      const httpTemplate = { url: "https://1.1.1.1/mcp", fallbackUrl: "", headers: { "x-key": "a\n{{token}}" } };
+      const listed = await run({ serverType: "acme", httpTemplate }, { session: { key: "u40:acme", serverType: "acme", fingerprint: "" }, action: "list", tool: "" });
+      expect(listed).toMatchObject({ code: "tool-error", error: expect.stringMatching(/\[hidden\].*invalid header value/s) });
+      // What its process writes.
+      await run({ serverType: "echo-noisy" }, { session: { key: "u40:noisy", serverType: "echo-noisy", fingerprint: "" } });
+      await vi.waitFor(() => expect(written.join("")).toContain("stderr"));
+      expect(written.join("")).toContain("list acme failed");
+      expect(written.join("")).not.toContain(token);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
   });
 
   it("refuses a dispatch with an unopened credential, a launch of its own, an unknown connector or bad flags", async () => {
