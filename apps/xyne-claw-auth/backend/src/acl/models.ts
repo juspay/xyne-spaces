@@ -10,7 +10,8 @@
  *   services  services that act on the model across people, and how ("read" or "write"; write
  *             includes read). A service not listed is refused.
  *
- * A model with no rule here isn't checked: only the route guards (acl/guard.ts) keep its rows apart.
+ * A model with no rule isn't checked: only the route guards (acl/guard.ts) keep its rows apart. Each
+ * one is listed with its reason in acl/unruled.ts.
  *
  * Rows beyond a person's own (a Spaces thread's other members, an admin's org view) are opened
  * per request by a policy decision (acl/policies), never by widening a rule here.
@@ -22,6 +23,7 @@ import { MEMORY_MODELS } from "./models/memory.js";
 import { AGENT_VIEW_MODELS } from "./models/agent-views.js";
 import { RUNTIME_MODELS } from "./models/runtime.js";
 import { CATALOG_MODELS } from "./models/catalog.js";
+import type { UNRULED } from "./unruled.js";
 
 export interface ModelRule {
   owner?: string;
@@ -37,6 +39,22 @@ type Column<M extends Prisma.ModelName> = keyof Prisma.TypeMap["model"][M]["payl
 export type ModelRules = {
   [M in Prisma.ModelName]?: { owner?: Column<M>; org?: Column<M>; agent?: Column<M>; services?: ModelRule["services"] };
 };
+
+type Ruled =
+  | keyof typeof CONVERSATION_MODELS
+  | keyof typeof MEMORY_MODELS
+  | keyof typeof AGENT_VIEW_MODELS
+  | keyof typeof RUNTIME_MODELS
+  | keyof typeof CATALOG_MODELS;
+
+/**
+ * Every model has a rule or a reason in acl/unruled.ts, never both, so a new model doesn't compile
+ * until someone decides. The type error names the models: `missing` has neither, `both` has both.
+ */
+type Missing = Exclude<Prisma.ModelName, Ruled | keyof typeof UNRULED>;
+type Both = Extract<Ruled, keyof typeof UNRULED>;
+const everyModelDecided: [Missing, Both] extends [never, never] ? true : { missing: Missing; both: Both } = true;
+void everyModelDecided;
 
 function merge(...groups: Record<string, ModelRule>[]): Record<string, ModelRule> {
   const out: Record<string, ModelRule> = {};
