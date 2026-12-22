@@ -66,6 +66,7 @@ import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, type ProviderConfig, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
+import { textShouldBeSealed, turnRunsOnDevice } from "../lib/turn-text.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
@@ -144,7 +145,7 @@ function isSessionLockedError(error: unknown): boolean {
 }
 
 function widgetErrorContent(error: unknown, fallback: string): string {
-  return isSessionLockedError(error) ? SESSION_LOCKED_MESSAGE : fallback;
+  return isSessionLockedError(error) ? SESSION_LOCKED_MESSAGE : (sealedTurnMessage(error) ?? fallback);
 }
 
 /**
@@ -356,7 +357,7 @@ import {
 } from "./lib/branching.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 import { z } from "zod";
-import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIRED, sealedTaskFromBody, TransitKey, type BrowserRun } from "../lib/transit.js";
+import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIRED, REFRESH_REQUIRED, sealedTaskFromBody, sealedTurnMessage, TransitKey, type BrowserRun } from "../lib/transit.js";
 import { citationTokensOf, credentialIntakeKey, DataPlaneError, openForBrowser, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
 import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
 
@@ -1368,6 +1369,15 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       res.status(400).json({ success: false, error: `Unknown provider override "${providerOverride.provider}"` });
       return;
     }
+    if (!sealedTask && (await textShouldBeSealed({
+      text: message,
+      signed: Boolean(browserRunFromRequest(req).deviceSignature),
+      studio: studioMode === "design",
+      userId, orgId: agent.orgId, agentSlug: slug, agentConfig: agent.config, conversationId, localProvider: pinnedHarnessProvider, attachedContext,
+    }))) {
+      res.status(409).json({ success: false, error: REFRESH_REQUIRED });
+      return;
+    }
     // Personal-cred providers (copilot/claude/codex) require the USER's own key.
     // "litellm" is exempt: it rides the AGENT's shared LiteLLM credential (admin-
     // set), so any chat participant may switch among that key's models for the
@@ -1510,6 +1520,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
 
       const userMsg = await chatMessageRepository.create({
         conversationId, agentSlug: slug, userId, role: "user", content: message.trim(),
+        ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
         parentId: requestedParent?.id ?? null,
         orgId: agent.orgId,
         ...(persistedAttachedContext.length > 0 ? { attachedContext: persistedAttachedContext } : {}),
@@ -1527,6 +1538,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
 
       const userMsg = await chatMessageRepository.create({
         conversationId, agentSlug: slug, userId, role: "user", content: message.trim(),
+        ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
         parentId: userParentId,
         orgId: agent.orgId,
         ...(persistedAttachedContext.length > 0 ? { attachedContext: persistedAttachedContext } : {}),
@@ -1907,7 +1919,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const sealedRun = sealedTask
       ? {
           ...(studioMode === "design" ? { taskCommand: "/design" } : {}),
-          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId }, marker),
+          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId, regeneratedMessageId: parentUserMessageId }, marker),
         }
       : {};
     const forwardBody: Record<string, unknown> = {
@@ -1974,7 +1986,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     const workspaceRun = Boolean(localFolderWorkspace) && (!isTaskCommandRun || deviceSandboxMode);
 
     // A sealed turn never goes to a local harness (it needs the text on the device): it runs on
-    // the server, or fails when only the harness can run it (a local folder's run).
+    // the server, or fails when the turn is for the device (a local folder, or a local model picked).
     const harnessBlockedByCommand = Boolean(sealedTask) || (isTaskCommandRun && !localSandboxRequested && !workspaceRun);
     if (harnessBlockedByCommand) {
       log.info(`[agent-chat] local-harness skipped for conv=${conversationId}: task command (sandboxMode=${sandboxMode ?? "remote"})`);
@@ -2052,7 +2064,10 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
 
     let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
-    if (sealedTask && workspaceRun) {
+    const pickedDevice = sealedTask && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
+      ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch(() => undefined)
+      : undefined;
+    if (sealedTask && (workspaceRun || pickedDevice)) {
       runBody = { success: false, error: PLAIN_TASK_REQUIRED };
     } else if (workspaceRun && localFolderWorkspace && !localTarget) {
       runBody = { success: false, error: localFolderUnavailableMessage(localFolderWorkspace.name) };
@@ -3016,11 +3031,12 @@ router.get("/:slug/chat/stream-keys/:runId", async (req: Request<{ slug: string;
   res.json({ success: true, data: { runId: req.params.runId, streamKeys } });
 });
 
-// GET /agents/:slug/task-intake — what a browser seals a chat turn's text with for this agent:
-// the data plane's intake key, and the org, user and agent a run's scope token names
-// (runScopeOwner), which the box is bound to with the conversation. `plainOnly` when this
-// user's turns to this agent go to a local harness, which needs the text: the browser sends it
-// as typed. 503 when there is no intake key to seal to.
+const IntakeQuery = z.object({ conversation: z.string().max(200).optional().catch(undefined), localProvider: z.string().max(100).optional().catch(undefined) });
+
+// GET /agents/:slug/task-intake?conversation=&localProvider= — how a browser sends a chat turn to
+// this agent: sealed with the data plane's intake key, bound to the org, user and agent a run's
+// scope token names (runScopeOwner), or `plainOnly` when it runs on the user's own device, which
+// needs the text.
 router.get("/:slug/task-intake", async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
@@ -3034,22 +3050,15 @@ router.get("/:slug/task-intake", async (req: Request<{ slug: string }>, res: Res
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
-    if (!CONFIG.clawEncryptionUrl) {
-      res.status(503).json({ success: false, error: "Encryption is not configured" });
+    const { conversation, localProvider } = IntakeQuery.parse(req.query);
+    if (await turnRunsOnDevice({ userId, orgId: agent.orgId, agentSlug: slug, agentConfig: agent.config, conversationId: conversation, localProvider })) {
+      res.json({ success: true, data: { plainOnly: true } });
       return;
     }
     // The user as start-run resolves them, so the box opens for the run's token.
     const owner = runScopeOwner({ id: agent.id, orgId: agent.orgId }, await resolveCanonicalUserIdOrSelf(userId));
-    // The chat route's own local-harness resolution, as a turn without a per-turn pin.
-    const rawOrder = (agent.config as Record<string, unknown> | null)?.["providerOrder"];
-    const providerOrder = Array.isArray(rawOrder) ? rawOrder.filter((p): p is string => typeof p === "string") : [];
-    const personalProvider = (await userAgentConfigRepository.findByUserAndAgent(userId, agent.orgId, slug).catch(() => null))?.provider;
-    const harness = await resolveLocalHarnessTarget({ userId, orgId: agent.orgId, providerOrder, personalProvider }).catch(() => undefined);
     const { keyId, publicKey } = await credentialIntakeKey();
-    res.json({
-      success: true,
-      data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId, ...(harness ? { plainOnly: true } : {}) },
-    });
+    res.json({ success: true, data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId } });
   } catch (err) {
     log.warn(`[agent-chat/task-intake] ${req.params.slug}: ${errMsg(err)}`);
     const unavailable = err instanceof DataPlaneError && err.status === 503;

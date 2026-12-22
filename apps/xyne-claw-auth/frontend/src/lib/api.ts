@@ -3037,6 +3037,9 @@ export interface ChatMsg {
   agentSlug?: string;
   attachments?: ChatAttachmentMeta[];
   contextItems?: AttachedContextRef[];
+  /** A question whose text this browser doesn't have (`content` is a label for it): it can't be
+   *  sent again or edited. */
+  textUnavailable?: boolean;
 }
 
 /** `conversation` = every agent's turns in a direct chat, for a window that
@@ -3561,7 +3564,7 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
  * plane and `sealedTask` is sent in its place (prepareChatTurn); with `plain`, never.
  */
-async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[], plain = false): ReturnType<typeof prepareChatTurn> {
+async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[], plain = false, localProvider?: string): ReturnType<typeof prepareChatTurn> {
   await devices.ensure({ name: userId });
   if (plain) return { headers: await runSignatureHeaders(conversationId, agent, message, transitKey, attached) };
   return prepareChatTurn({
@@ -3571,6 +3574,7 @@ async function runApproval(userId: string, conversationId: string, agent: string
     text: message,
     transitKey,
     attached,
+    localProvider,
     fetch: (url, init) => fetch(url, { ...init, headers: { ...init?.headers, "x-user-id": userId } }),
   });
 }
@@ -3766,7 +3770,7 @@ export async function sendChatMessage(
   // A new chat names its conversation here, so the device can sign the run for it.
   const chatId = conversationId ?? `chat-${crypto.randomUUID()}`;
   // A studio turn is the /design command, which goes plain like every command.
-  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext, requestOptions?.studioMode !== undefined);
+  const turn = await runApproval(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext, requestOptions?.studioMode !== undefined, requestOptions?.providerOverride?.provider === "local-harness" ? requestOptions.providerOverride.model : undefined);
   const res = await fetch(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {
     method: "POST",
     credentials: "include",
@@ -3804,7 +3808,12 @@ export async function sendChatMessage(
     ...(requestSignal ? { signal: requestSignal } : {}),
   });
 
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const error = ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error;
+    // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
+    if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new Error(error.slice("refresh-required: ".length));
+    throw new Error(`HTTP ${res.status}`);
+  }
 
   const reader = res.body?.getReader();
   if (!reader) throw new Error("No response body");
@@ -3825,7 +3834,7 @@ export async function sendChatMessage(
     try {
       const data = JSON.parse(dataStr);
       // The data plane's intake key changed: the next turn asks claw-auth for it again.
-      if (data?.errorCode === "intake-key-changed") forgetTaskIntake(slug);
+      if (data?.errorCode === "intake-key-changed") forgetTaskIntake();
       if (currentEvent === "meta" && data.conversationId) {
         convId = data.conversationId;
         if (cb.onConversationId) cb.onConversationId(String(data.conversationId));
@@ -4075,7 +4084,8 @@ export async function pollChatMessages(
 async function openTransitHistory<
   T extends { data: ChatMsg[]; invocationsByMsgId?: Record<string, ToolInvocation[]>; citationTokensByMsgId?: Record<string, string[]> },
 >(slug: string, conversationId: string, history: T): Promise<T> {
-  if (!JSON.stringify(history).includes("⟦ref:")) return history;
+  const unsent = (m: ChatMsg) => m.role === "user" && m.status === "failed" && !m.content;
+  if (!JSON.stringify(history).includes("⟦ref:") && !history.data.some(unsent)) return history;
   const transit = new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {});
   const opened = await transit.openMarkers(conversationId, history).catch((err: unknown) => {
     console.warn(`[transit] history not opened: ${String(err)}`);
@@ -4085,7 +4095,13 @@ async function openTransitHistory<
   return {
     ...opened,
     data: opened.data.map((m) =>
-      answers.has(m.id) ? { ...m, content: answers.get(m.id)! } : m.role === "user" && isSealedText(m.content) ? { ...m, content: "Encrypted message" } : m,
+      answers.has(m.id)
+        ? { ...m, content: answers.get(m.id)! }
+        : m.role === "user" && isSealedText(m.content)
+          ? { ...m, content: "Encrypted message", textUnavailable: true }
+          : unsent(m)
+            ? { ...m, content: "Message not sent", textUnavailable: true }
+            : m,
     ),
   };
 }

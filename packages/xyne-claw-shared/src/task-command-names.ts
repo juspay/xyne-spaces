@@ -28,3 +28,8 @@ export function isTurnControlCommand(task: string): boolean {
   const trimmed = task.trim();
   return TURN_CONTROL_COMMAND_RE.test(trimmed) || /^\/(?:stop|cancel|clear)\b/i.test(trimmed);
 }
+
+/** Text a browser sends as typed, never sealed: blank, a slash command, or a turn-control message. */
+export function isPlainTurnText(text: string): boolean {
+  return text.trim() === "" || text.trimStart().startsWith("/") || isTurnControlCommand(text);
+}

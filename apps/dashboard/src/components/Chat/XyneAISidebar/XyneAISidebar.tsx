@@ -1858,7 +1858,7 @@ const XyneAISidebar = ({
         break;
       }
     }
-    if (!lastUserMessage) return;
+    if (!lastUserMessage || lastUserMessage.textUnavailable) return;
 
     abortCurrentRequest();
 
@@ -2865,7 +2865,10 @@ const XyneAISidebar = ({
                                     onInterceptPendingAction={onInterceptPendingAction}
                                     onRatingChange={handleRatingChange}
                                     onRegenerate={
-                                      !isLegacyConversation && isLatestBotMessage
+                                      !isLegacyConversation &&
+                                      isLatestBotMessage &&
+                                      ![...displayMessages].reverse().find(m => m.type === 'user')
+                                        ?.textUnavailable
                                         ? () => void handleRegenerate()
                                         : undefined
                                     }
@@ -2883,13 +2886,18 @@ const XyneAISidebar = ({
                                         : undefined
                                     }
                                     onEditSubmit={
-                                      !isLegacyConversation && isLatestUserMessage
+                                      !isLegacyConversation &&
+                                      isLatestUserMessage &&
+                                      !message.textUnavailable
                                         ? (newContent: string, context?: EditedMessageContext) =>
                                             void handleEditMessage(message.id, newContent, context)
                                         : undefined
                                     }
                                     onEditMobile={
-                                      !isLegacyConversation && isLatestUserMessage && isMobile
+                                      !isLegacyConversation &&
+                                      isLatestUserMessage &&
+                                      isMobile &&
+                                      !message.textUnavailable
                                         ? () => handleEditMobile(message.id)
                                         : undefined
                                     }

@@ -1876,7 +1876,7 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
         break;
       }
     }
-    if (!lastUserMessage) return;
+    if (!lastUserMessage || lastUserMessage.textUnavailable) return;
 
     abortCurrentRequest();
 
@@ -2840,12 +2840,16 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
                             : undefined
                         }
                         onEditSubmit={
-                          branchEnabled && isLatestUserMessage
+                          branchEnabled && isLatestUserMessage && !message.textUnavailable
                             ? (newContent: string) => void handleEditMessage(message.id, newContent)
                             : undefined
                         }
                         onRegenerate={
-                          branchEnabled && isLatestBotMessage && !message.isStreaming
+                          branchEnabled &&
+                          isLatestBotMessage &&
+                          !message.isStreaming &&
+                          ![...displayMessages].reverse().find(m => m.type === 'user')
+                            ?.textUnavailable
                             ? () => void handleRegenerate()
                             : undefined
                         }

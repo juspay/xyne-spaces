@@ -79,6 +79,20 @@ export const INTAKE_KEY_CHANGED = "intake-key-changed";
 export const TASK_SEAL_REFUSED = "task-seal-refused";
 export const PLAIN_TASK_REQUIRED = "plain-task-required";
 
+const SEALED_TURN_MESSAGES: Record<string, string> = {
+  [INTAKE_KEY_CHANGED]: "The encryption key changed before your message was sent. Please send it again.",
+  [TASK_SEAL_REFUSED]: "Your encrypted message could not be verified. Refresh this page and send it again.",
+  [PLAIN_TASK_REQUIRED]: "This chat runs on your own device, which was not ready when your message was sent. Please send it again.",
+};
+
+/** What the user reads for one of the codes above; undefined for any other error. */
+export function sealedTurnMessage(error: unknown): string | undefined {
+  return typeof error === "string" ? SEALED_TURN_MESSAGES[error] : undefined;
+}
+
+/** The answer to a turn sent as text that this browser should have sealed: an out-of-date page. */
+export const REFRESH_REQUIRED = "refresh-required: This page is out of date. Refresh it, then send your message again.";
+
 /**
  * A chat turn's `sealedTask`, checked. `plain` is the body's text field, named `field` in errors:
  * a sealed turn carries none. A body without `sealedTask` is `{ ok: true }`.

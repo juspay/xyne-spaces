@@ -182,6 +182,7 @@ export {
   LOCAL_SANDBOX_COMMAND_RE,
   parseLocalSandboxCommand,
   isTurnControlCommand,
+  isPlainTurnText,
 } from "./task-command-names.js";
 export type { TaskCommandName, LocalSandboxCommandName } from "./task-command-names.js";
 export {

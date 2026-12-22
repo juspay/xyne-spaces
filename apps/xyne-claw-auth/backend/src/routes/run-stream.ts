@@ -16,6 +16,7 @@ import { getRequesterId, getAgentEditAccess, isAgentAdmin } from "../middleware/
 import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
+import { textShouldBeSealed } from "../lib/turn-text.js";
 import { dispatchLocalHarnessRun, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 import { isLocalHarnessProvider, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
@@ -75,7 +76,7 @@ import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeade
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
-import { browserRunFromRequest, PLAIN_TASK_REQUIRED, sealedTaskFromBody, type BrowserRun } from "../lib/transit.js";
+import { browserRunFromRequest, PLAIN_TASK_REQUIRED, REFRESH_REQUIRED, sealedTaskFromBody, sealedTurnMessage, type BrowserRun } from "../lib/transit.js";
 import { transitCitationTokens } from "../lib/data-plane.js";
 const log = createLogger("run-stream");
 const SESSION_LOCKED_MESSAGE = "Still finishing your previous answer - try again in a few seconds.";
@@ -153,7 +154,7 @@ function isSessionLockedError(error: unknown): boolean {
 }
 
 function widgetErrorContent(error: unknown, fallback: string): string {
-  return isSessionLockedError(error) ? SESSION_LOCKED_MESSAGE : fallback;
+  return isSessionLockedError(error) ? SESSION_LOCKED_MESSAGE : (sealedTurnMessage(error) ?? fallback);
 }
 
 // `session_locked` is an internal HA signal (another worker owns the
@@ -886,6 +887,15 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       (pinnedOverride?.provider === "litellm" || pinnedOverride?.provider === "spaces") &&
       Boolean(pinnedOverride?.model);
     const forwardedProviderOverride = harnessPinned ? undefined : providerOverride;
+    if (!sealedTask && (await textShouldBeSealed({
+      text: task,
+      signed: Boolean(browserRunFromRequest(req).deviceSignature),
+      studio: studioMode === "design",
+      userId, orgId, agentSlug: slug, agentConfig: agentRow.config, conversationId: convId, localProvider: harnessPinned ? pinnedOverride?.model : undefined, attachedContext,
+    }))) {
+      res.status(409).json({ success: false, error: REFRESH_REQUIRED });
+      return;
+    }
 
     const personalConfigProvider = (await userAgentConfigRepository.findByUserAndAgent(userId, orgId, slug).catch(() => null))?.provider;
     const rawPersonalProvider = CONFIG.localHarnessEnabled ? personalConfigProvider : undefined;
@@ -1055,6 +1065,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
             userId,
             role: "user",
             content: task.trim(),
+            ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
             parentId: requestedParent?.id ?? null,
             orgId,
             ...(Array.isArray(attachedContext) && attachedContext.length > 0
@@ -1092,6 +1103,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
             userId,
             role: "user",
             content: task.trim(),
+            ...(sealedTask ? { status: "failed" } : {}), // until recordSealedTask: not sent yet
             parentId: userParentId,
             orgId,
             ...(Array.isArray(attachedContext) && attachedContext.length > 0
@@ -1605,7 +1617,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const sealedRun = sealedTask
       ? {
           ...(studioMode === "design" ? { taskCommand: "/design" } : {}),
-          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId }, marker),
+          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
         }
       : {};
     const runRequestBody: Record<string, unknown> = {
@@ -1787,7 +1799,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       !(Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) ||
       Boolean(attachedContextPrefix);
     // A sealed turn never goes to a local harness (it needs the text on the device): it runs on
-    // the server, or fails when only the harness can run it (a local folder's run).
+    // the server, or fails when the turn is for the device (a local folder, or a local model picked).
     const harnessEligible =
       !sealedTask &&
       (workspaceRun ||
@@ -1807,7 +1819,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const pinnedHarnessProvider = harnessPinned && typeof pinnedOverride?.model === "string"
       ? pinnedOverride.model.replace(/^local-harness:/, "")
       : undefined;
-    const pinnedHarnessTarget = harnessEligible && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
+    const pinnedHarnessTarget = (harnessEligible || sealedTask) && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch((harnessErr: unknown) => {
           log.warn("[run-stream] pinned local-harness resolution failed:", errMsg(harnessErr));
           return undefined;
@@ -1817,7 +1829,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       log.info(`[run-stream] pinned local-harness provider=${pinnedHarnessProvider} has no online device — falling back`);
     }
 
-    const localTarget = pinnedHarnessTarget ?? (harnessEligible && (!serverPinned || workspaceRun)
+    const localTarget = (sealedTask ? undefined : pinnedHarnessTarget) ?? (harnessEligible && (!serverPinned || workspaceRun)
       ? await resolveLocalHarnessTarget({
           userId,
           orgId,
@@ -1844,10 +1856,10 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // A conversation attached to a local folder can only run on the desktop
     // harness — the server has no copy of the user's working tree, so falling
     // back to it would silently answer about the wrong thing.
-    if (workspaceRun && localFolderWorkspace && (sealedTask || !localTarget)) {
+    if ((sealedTask && pinnedHarnessTarget) || (workspaceRun && localFolderWorkspace && (sealedTask || !localTarget))) {
       pendingStreams.delete(streamId);
       streamMeta.delete(streamId);
-      const errContent = sealedTask ? PLAIN_TASK_REQUIRED : localFolderUnavailableMessage(localFolderWorkspace.name);
+      const errContent = sealedTask || !localFolderWorkspace ? sealedTurnMessage(PLAIN_TASK_REQUIRED)! : localFolderUnavailableMessage(localFolderWorkspace.name);
       try {
         if (assistantMsg) {
           await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });

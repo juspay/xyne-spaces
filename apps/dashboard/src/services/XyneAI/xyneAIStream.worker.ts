@@ -18,6 +18,7 @@ import {
   HttpError,
   prepareChatTurn,
   runSignatureHeaders,
+  TaskIntakeError,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 /**
  * Web Worker for XyneAI Streaming
@@ -312,6 +313,8 @@ async function executeStream(
               text: requestBody.query,
               transitKey,
               attached: requestBody.attachedContext,
+              localProvider:
+                requestBody.modelProvider === 'local-harness' ? requestBody.model : undefined,
             })
       ).catch((err: unknown) => {
         throw err instanceof HttpError ? new Error(CLAW_DEVICE_REQUIRED) : err;
@@ -464,7 +467,7 @@ async function executeStream(
             // Ignore heartbeat pings sent to keep the connection alive
             if (data['type'] === 'ping') continue;
             // The data plane's intake key changed: the next turn asks claw-auth for it again.
-            if (data['errorCode'] === 'intake-key-changed') forgetTaskIntake(agentSlug);
+            if (data['errorCode'] === 'intake-key-changed') forgetTaskIntake();
 
             if (data['type'] === 'transit_meta') {
               const meta = TransitMeta.safeParse(data).data;
@@ -508,6 +511,15 @@ async function executeStream(
     };
     self.postMessage(completeMessage);
   } catch (err) {
+    // The session expired before the turn could be sealed: the manager refreshes it and sends again.
+    if (err instanceof TaskIntakeError && err.status === 401) {
+      const unauthorized: WorkerStreamUnauthorizedMessage = {
+        type: 'STREAM_UNAUTHORIZED',
+        payload: { streamId },
+      };
+      self.postMessage(unauthorized);
+      return;
+    }
     if (err instanceof Error && err.name === 'AbortError') {
       // Stream was aborted - don't send error
       return;

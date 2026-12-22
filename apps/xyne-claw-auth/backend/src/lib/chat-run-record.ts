@@ -76,11 +76,13 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
 
 /**
  * Give a sealed chat turn's rows (lib/transit.ts) the marker its text is kept under: the user's
- * message, when the turn wrote one, and the run, both written before dispatch with no text.
+ * message and the run, both written before dispatch with no text. The message is the one the turn
+ * wrote, or for a regenerate the one it answers again, when an earlier send left that without text.
  * Throws when a row isn't written; start-run then stops the run (StartRunInput.onTaskSealed).
  */
-export async function recordSealedTask(rows: { sessionId: string; userMessageId?: string | undefined }, marker: string): Promise<void> {
-  if (rows.userMessageId) await chatMessageRepository.update(rows.userMessageId, { content: marker });
+export async function recordSealedTask(rows: { sessionId: string; userMessageId?: string | undefined; regeneratedMessageId?: string | undefined }, marker: string): Promise<void> {
+  if (rows.userMessageId) await chatMessageRepository.update(rows.userMessageId, { content: marker, status: "completed" });
+  else if (rows.regeneratedMessageId) await chatMessageRepository.setUnsentText(rows.regeneratedMessageId, marker);
   if ((await agentRunRepository.setTask(rows.sessionId, marker)) === 0) throw new Error(`no run row for session ${rows.sessionId}`);
 }
 

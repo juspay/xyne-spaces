@@ -171,6 +171,14 @@ export const chatMessageRepository = {
       data: { ...data, ...(data.parts ? { parts: data.parts as unknown as Prisma.InputJsonValue } : {}) },
     }),
 
+  /** Give a sealed question that was never sent (lib/chat-run-record.ts recordSealedTask) its
+   *  marker. No-op on any other message. */
+  setUnsentText: (id: string, content: string) =>
+    prisma.chatMessage.updateMany({
+      where: { id, role: "user", status: "failed", content: "" },
+      data: { content, status: "completed" },
+    }),
+
   /** Hard-delete a single message by id. Used to drop a duplicate run's
    *  pre-created assistant placeholder when that run is skipped because another
    *  worker already owns the conversation (deferred / lock-skip) — so the user

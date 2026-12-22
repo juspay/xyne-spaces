@@ -27,7 +27,7 @@ import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { aesSeal, sealingKey } from "./sealed-box";
-import { isTurnControlCommand } from "../src/task-command-names";
+import { isPlainTurnText } from "../src/task-command-names";
 
 export { HttpError, canonicalJson };
 
@@ -689,32 +689,45 @@ export async function sealTask(intake: TaskIntake, conversation: string, text: s
   return { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) };
 }
 
-/** claw-auth's task-intake answer: the intake key and whose run, or `plainOnly` when this agent's turns are sent as text. */
+/** claw-auth's task-intake answer: the intake key and whose run, or `plainOnly` when the turn runs on the user's own device and is sent as text. */
 const TaskIntakeReply = z.object({
   success: z.literal(true),
-  data: z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string(), user: z.string(), agent: z.string().optional(), plainOnly: z.boolean().optional() }),
+  data: z.union([
+    z.object({ plainOnly: z.literal(true) }),
+    z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string(), user: z.string(), agent: z.string().optional() }),
+  ]),
 });
 const INTAKE_CACHE_MS = 60_000;
-const intakes = new Map<string, { at: number; intake: Promise<TaskIntake | undefined> }>();
+const intakes = new Map<string, { at: number; intake: TaskIntake }>();
 
-/** The intake key for `slug`'s turns, or undefined when they go as text: asked once a minute per agent. */
-function taskIntake(clawApiBase: string, slug: string, fetchFn: typeof fetch): Promise<TaskIntake | undefined> {
-  const hit = intakes.get(slug);
-  if (hit && Date.now() - hit.at < INTAKE_CACHE_MS) return hit.intake;
-  const intake = fetchFn(`${clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake`, { credentials: "include" })
-    .then(async (res) => {
-      const reply = res.status === 200 ? TaskIntakeReply.safeParse(await res.json()).data : undefined;
-      return reply && !reply.data.plainOnly ? reply.data : undefined;
-    })
-    .catch(() => undefined);
-  intakes.set(slug, { at: Date.now(), intake });
-  return intake;
+/** claw-auth didn't say how to send this turn, so it isn't sent; `status` is its answer (0: none came). */
+export class TaskIntakeError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super("Your message could not be encrypted, so it was not sent. Please try again.");
+    this.status = status;
+    this.name = "TaskIntakeError";
+  }
 }
 
-/** Ask for `slug`'s intake key again on the next turn (every agent's when no slug), as after `intake-key-changed`. */
-export function forgetTaskIntake(slug?: string): void {
-  if (slug === undefined) intakes.clear();
-  else intakes.delete(slug);
+/**
+ * The intake key for a turn, or undefined when claw-auth says it goes as text. A key is kept for
+ * a minute; anything else is asked again, and no clear answer rejects with a TaskIntakeError.
+ */
+async function taskIntake(url: string, fetchFn: typeof fetch): Promise<TaskIntake | undefined> {
+  const hit = intakes.get(url);
+  if (hit && Date.now() - hit.at < INTAKE_CACHE_MS) return hit.intake;
+  const res = await fetchFn(url, { credentials: "include" }).catch(() => undefined);
+  const reply = res?.status === 200 ? TaskIntakeReply.safeParse(await res.json().catch(() => undefined)).data : undefined;
+  if (!reply) throw new TaskIntakeError(res?.status ?? 0);
+  if ("plainOnly" in reply.data) return undefined;
+  intakes.set(url, { at: Date.now(), intake: reply.data });
+  return reply.data;
+}
+
+/** Ask for the intake key again on the next turn, as after `intake-key-changed`. */
+export function forgetTaskIntake(): void {
+  intakes.clear();
 }
 
 /** Whether `s` is exactly one reference marker: the stored form of a sealed task. */
@@ -723,11 +736,11 @@ export function isSealedText(s: unknown): boolean {
 }
 
 /**
- * The device signature for one chat turn, and the task box when the turn is sealed. A turn is
- * sealed when this browser has an approved device, claw-auth names an intake key for `slug`, and
- * the text is not blank, not a slash command and not a turn-control message: then the box goes in
- * place of the text. Otherwise the headers sign the text, which is sent as is. A key the text
- * cannot be sealed to rejects.
+ * The device signature for one chat turn, and the task box in place of the text. The text is
+ * signed and sent as typed only when it is a command, a turn-control message or blank
+ * (`isPlainTurnText`), or the turn runs on the user's own device: a local folder is attached, or
+ * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
+ * Otherwise a turn that can't be sealed rejects.
  */
 export async function prepareChatTurn(input: {
   clawApiBase: string;
@@ -736,12 +749,16 @@ export async function prepareChatTurn(input: {
   text: string;
   transitKey?: string | undefined;
   attached?: readonly AttachedItem[] | undefined;
+  localProvider?: string | undefined;
   fetch?: typeof fetch | undefined;
 }): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string } }> {
-  const { slug, conversationId, text, transitKey, attached } = input;
-  const sealable = text.trim() !== "" && !text.trimStart().startsWith("/") && !isTurnControlCommand(text);
-  const intake = sealable && (await stored()) ? await taskIntake(input.clawApiBase, slug, input.fetch ?? fetch) : undefined;
-  if (!intake) return { headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached) };
+  const { slug, conversationId, text, transitKey, attached, localProvider } = input;
+  const plain = async () => ({ headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached) });
+  // Without an approved device, signing rejects and nothing is sent.
+  if (isPlainTurnText(text) || attached?.some((item) => item.type === "local-folder") || !(await stored())) return plain();
+  const query = new URLSearchParams({ conversation: conversationId, ...(localProvider ? { localProvider } : {}) });
+  const intake = await taskIntake(`${input.clawApiBase}/api/v1/agent-chat/${encodeURIComponent(slug)}/task-intake?${query}`, input.fetch ?? fetch);
+  if (!intake) return plain();
   const sealedTask = await sealTask(intake, conversationId, text);
   return { headers: await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached), sealedTask };
 }

@@ -447,14 +447,20 @@ export async function fetchV2ConversationMessages(
             : MESSAGE_GONE
           : undefined;
 
+    // A sealed question this browser couldn't open, or one that failed before it was sent.
+    const questionLabel = !isUser
+      ? undefined
+      : isSealedText(msg.content)
+        ? 'Encrypted message'
+        : msg.status === 'failed' && !msg.content
+          ? 'Message not sent'
+          : undefined;
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: errorInfo
-        ? ''
-        : isUser && isSealedText(msg.content)
-          ? 'Encrypted message'
-          : msg.content,
+      content: errorInfo ? '' : (questionLabel ?? msg.content),
+      ...(questionLabel ? { textUnavailable: true } : {}),
       ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
       isStreaming: false,

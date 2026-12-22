@@ -117,24 +117,25 @@ describe("prepareChatTurn", () => {
   });
   const intakeFetch = (status: number, data: Record<string, unknown> = {}) =>
     vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ success: status === 200, data: { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a", ...data } }), { status }));
-  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch) => prepareChatTurn({ clawApiBase: "https://claw.test", slug, conversationId: "chat-1", text, fetch });
+  const turn = (slug: string, text: string, fetch: typeof globalThis.fetch, more: { attached?: { type: string; id: string }[]; localProvider?: string } = {}) =>
+    prepareChatTurn({ clawApiBase: "https://claw.test", slug, conversationId: "chat-1", text, fetch, ...more });
 
   it("seals the text and signs the box when claw-auth names an intake key, asking once a minute", async () => {
     const fetch = intakeFetch(200);
     const { headers, sealedTask } = await turn("sealed-agent", "summarise this", fetch);
-    expect(fetch).toHaveBeenCalledWith("https://claw.test/api/v1/agent-chat/sealed-agent/task-intake", { credentials: "include" });
+    expect(fetch).toHaveBeenCalledWith("https://claw.test/api/v1/agent-chat/sealed-agent/task-intake?conversation=chat-1", { credentials: "include" });
     expect(sealedTask?.keyId).toBe("k1");
     const payload = await opened(headers["x-claw-device-signature"]!);
     expect(payload).toMatchObject({ intakeKey, sealedTask: Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(sealedTask!.sealed, "base64url"))).toString("hex") });
     expect(payload).not.toHaveProperty("task");
     await turn("sealed-agent", "again", fetch);
     expect(fetch).toHaveBeenCalledTimes(1);
-    forgetTaskIntake("sealed-agent");
+    forgetTaskIntake();
     await turn("sealed-agent", "again", fetch);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("signs the text as sent for a command, a turn-control message, plainOnly or no intake key", async () => {
+  it("signs the text as sent for a command, a turn-control message, a local folder or plainOnly", async () => {
     const plain = async (slug: string, text: string, fetch: typeof globalThis.fetch) => {
       const { headers, sealedTask } = await turn(slug, text, fetch);
       expect(sealedTask).toBeUndefined();
@@ -143,8 +144,28 @@ describe("prepareChatTurn", () => {
     const commands = intakeFetch(200);
     for (const text of ["  /design a poster", "/stop", "please wait /cancel", "   "]) await plain("commands", text, commands);
     expect(commands).not.toHaveBeenCalled();
-    await plain("plain-only", "hello", intakeFetch(200, { plainOnly: true }));
-    await plain("no-intake", "hello", intakeFetch(503));
+    const onDevice = vi.fn(async () => new Response(JSON.stringify({ success: true, data: { plainOnly: true } })));
+    await plain("plain-only", "hello", onDevice);
+    await plain("plain-only", "hello", onDevice);
+    expect(onDevice).toHaveBeenCalledTimes(2); // only a key is kept
+    const { sealedTask } = await turn("folder", "hello", commands, { attached: [{ type: "local-folder", id: "f1" }] });
+    expect(sealedTask).toBeUndefined();
+    expect(commands).not.toHaveBeenCalled();
+  });
+
+  it("names the local model picked for the turn", async () => {
+    const fetch = intakeFetch(200);
+    await turn("picked", "hello", fetch, { localProvider: "local-harness:codex-cli" });
+    expect(String(fetch.mock.calls[0]![0])).toBe("https://claw.test/api/v1/agent-chat/picked/task-intake?conversation=chat-1&localProvider=local-harness%3Acodex-cli");
+  });
+
+  it("rejects when claw-auth gives no clear answer, and asks again on the next turn", async () => {
+    for (const status of [401, 404, 502, 503]) {
+      await expect(turn("unclear", "hello", intakeFetch(status))).rejects.toMatchObject({ name: "TaskIntakeError", status });
+    }
+    await expect(turn("unclear", "hello", vi.fn(async () => Promise.reject(new TypeError("offline"))))).rejects.toMatchObject({ status: 0 });
+    await expect(turn("unclear", "hello", vi.fn(async () => new Response("<html>")))).rejects.toMatchObject({ status: 200 });
+    expect((await turn("unclear", "hello", intakeFetch(200))).sealedTask?.keyId).toBe("k1");
   });
 
   it("rejects when the text cannot be sealed to the key named", async () => {
