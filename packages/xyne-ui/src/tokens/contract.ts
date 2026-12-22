@@ -28,7 +28,6 @@ export const REQUIRED_TOKENS = {
   "--color-action-primary": "reacted reaction Toggle border",
   "--color-status-success": "success Badge tint and text",
   "--color-status-scheduled": "info Badge tint and text",
-  "--color-status-failure": "error Badge tint and text",
   "--radius-sm": "small corners",
   "--radius-md": "xs and sm Button corners",
   "--radius-lg": "Button corners",

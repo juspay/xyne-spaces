@@ -6,7 +6,7 @@ import type {
 
 export const CALLS_ADMIN_TRACK = 'Calls Admin';
 
-type BadgeVariant = 'info' | 'secondary' | 'error' | 'success' | 'outline';
+type BadgeVariant = 'info' | 'secondary' | 'destructive' | 'success' | 'outline';
 
 export const ACTION_LABELS: Record<CallAdminAction, string> = {
   cancel: 'Cancel',
@@ -43,7 +43,7 @@ export const summaryStatusVariant = (status: CallAdminSummaryStatus): BadgeVaria
     case 'ready':
       return 'success';
     case 'failed':
-      return 'error';
+      return 'destructive';
     default:
       return 'info';
   }

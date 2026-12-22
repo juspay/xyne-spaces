@@ -196,7 +196,7 @@ const ProviderCard = ({
           </div>
         </div>
         {hasKey && checking && <Badge variant='secondary'>Checking…</Badge>}
-        {hasKey && !checking && isBroken && <Badge variant='error'>Invalid key</Badge>}
+        {hasKey && !checking && isBroken && <Badge variant='destructive'>Invalid key</Badge>}
         {hasKey && !checking && !isBroken && (
           <Badge variant='success'>
             <span className='size-1.5 rounded-full bg-current' />

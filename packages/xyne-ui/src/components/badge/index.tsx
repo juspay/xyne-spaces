@@ -20,12 +20,11 @@ const badgeVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
         // Xyne variant edit (21 Dec 2026): status tints, the same style as
         // destructive, on the host's status tokens. They need no dark: pair
-        // because the tokens already change per theme.
+        // because the tokens already change per theme. A failed status uses
+        // the stock destructive (ruled 22 Dec 2026).
         success:
           "bg-status-success/10 text-status-success focus-visible:ring-status-success/20 [a]:hover:bg-status-success/20",
         info: "bg-status-scheduled/10 text-status-scheduled focus-visible:ring-status-scheduled/20 [a]:hover:bg-status-scheduled/20",
-        error:
-          "bg-status-failure/10 text-status-failure focus-visible:ring-status-failure/20 [a]:hover:bg-status-failure/20",
       },
     },
     defaultVariants: {

@@ -19,13 +19,13 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,}$/;
 
 const STATUS: Record<
   NotionImportJob['status'],
-  { label: string; variant: 'success' | 'secondary' | 'error' | 'outline' }
+  { label: string; variant: 'success' | 'secondary' | 'destructive' | 'outline' }
 > = {
   collecting: { label: 'In progress', variant: 'secondary' },
   awaiting_review: { label: 'Organise', variant: 'outline' },
   ingesting: { label: 'In progress', variant: 'secondary' },
   completed: { label: 'Completed', variant: 'success' },
-  failed: { label: 'Failed', variant: 'error' },
+  failed: { label: 'Failed', variant: 'destructive' },
   cancelled: { label: 'Discarded', variant: 'secondary' },
 };
 
