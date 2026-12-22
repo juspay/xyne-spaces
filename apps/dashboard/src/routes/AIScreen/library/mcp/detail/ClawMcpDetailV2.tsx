@@ -8,7 +8,6 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button/Button';
 import { useAuth } from '@/hooks/useAuth';
 import {
-  autoConnectSpaces,
   canEditMcpDefinition,
   createMcpConnection,
   deleteMcpConnection,
@@ -112,8 +111,8 @@ const ClawMcpDetailV2 = (): ReactElement => {
   const credentialFields = fieldsFor(server);
   const connection = server ? connectionsByServerId.get(server.id) : undefined;
   // Only connectors with fields have anything to re-enter; an OAuth connector
-  // is re-authorised by connecting again, not by editing a form, and Spaces needs none.
-  const canEditCredentials = credentialFields.length > 0 && server?.type !== 'xyne-spaces';
+  // is re-authorised by connecting again, not by editing a form.
+  const canEditCredentials = credentialFields.length > 0;
   const signsIn =
     !!server && (server.oauth || server.type === 'google' || server.type === 'microsoft');
   const health = useMcpHealth(connected ? connection?.id : undefined, {
@@ -186,7 +185,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
 
   /**
    * Same branch order claw's own MCP page uses: OAuth connectors redirect to
-   * consent, Spaces self-connects from the session, and anything else with no
+   * consent, and anything else with no
    * credential form is created outright. Credential-form connectors are not
    * handled here — see the note rendered beside the button.
    */
@@ -204,10 +203,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
 
     setConnecting(true);
     try {
-      if (server.type === 'xyne-spaces') {
-        await autoConnectSpaces(user.id);
-        refetch();
-      } else if (signsIn) {
+      if (signsIn) {
         openOAuthConsent(await startMcpOAuth(user.id, server.type));
         return;
       } else {

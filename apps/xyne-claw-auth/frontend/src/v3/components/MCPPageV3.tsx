@@ -544,7 +544,7 @@ export function MCPPageV3({ userId }: Props) {
   const requiresCredentials = useCallback(
     (s: McpServer, resolvedFields?: CredentialField[]) => {
       if (s.oauth) return false;
-      if (s.type === "google" || s.type === "microsoft" || s.type === "xyne-spaces") return false;
+      if (s.type === "google" || s.type === "microsoft") return false;
       if (resolvedFields) return resolvedFields.length > 0;
       const hasFormFields = (s.credentialForm?.fields?.length ?? 0) > 0;
       const hasSchema = !!s.credentialSchema && Object.keys(s.credentialSchema).length > 0;

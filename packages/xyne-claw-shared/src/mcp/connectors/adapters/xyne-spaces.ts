@@ -76,8 +76,8 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     { name: "token", label: "Google Auth Token", type: "password", placeholder: "Paste your google_access_token" },
   ],
   buildCommand(credentials) {
-    const url = String(credentials["url"] ?? "").replace(/\/+$/, "");
-    const token = String(credentials["token"] ?? "");
+    const url = (credentials["url"] as string).replace(/\/+$/, "");
+    const token = credentials["token"] as string;
     const sessionId = (credentials["sessionId"] as string | undefined) ?? "";
     const workspaceId = (credentials["workspaceId"] as string | undefined) ?? "";
     const userId = (credentials["userId"] as string | undefined) ?? "";

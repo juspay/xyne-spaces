@@ -45,6 +45,7 @@ import type { DecideQuestion } from "xyne-claw-shared";
 import type { SubagentSample } from "../lib/subagent-resolver.js";
 
 import { createLogger } from "../logger.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("subagents");
 
 const router = Router();
@@ -738,7 +739,7 @@ async function resolveEditableSubagent(req: Request): Promise<NonNullable<DbRow>
 router.get("/:name/mcp/connections", guard({ who: ["user"], params: { name: subagent.edit } }), asyncHandler(async (req: Request, res: Response) => {
   const subagent = await resolveEditableSubagent(req);
   const connections = await prisma.subagentMcpConnection.findMany({
-    where: { subagentDefinitionId: subagent.id },
+    where: { subagentDefinitionId: subagent.id, mcpServer: { type: { notIn: [...SPACES_SERVERS] } } },
     include: { mcpServer: { select: { id: true, type: true, name: true } } },
     orderBy: [{ mcpServerId: "asc" }, { createdAt: "asc" }],
   });

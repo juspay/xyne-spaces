@@ -20,10 +20,9 @@ async function startOAuth(userId: string, serverType: string): Promise<{ authUrl
   );
 }
 
-export type ConnectStrategy = 'auto' | 'oauth' | 'credentials';
+export type ConnectStrategy = 'oauth' | 'credentials';
 
 export function connectStrategyFor(server: McpServer): ConnectStrategy {
-  if (server.type === 'xyne-spaces') return 'auto';
   if (server.type === 'google' || server.type === 'microsoft' || server.oauth) return 'oauth';
   return 'credentials';
 }

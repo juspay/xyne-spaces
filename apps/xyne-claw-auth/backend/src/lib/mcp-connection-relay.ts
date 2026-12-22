@@ -163,8 +163,8 @@ export async function storedConnectionHealth(actorUserId: string, conn: StoredCo
     ...(await connectionTarget(conn.sessionUserId, conn.serverType, conn.sealed, conn.agentSlug, conn.instance)),
     owner: conn.owner,
     proof,
-    // Healthy when the server lists tools: "__list_tools__", and Spaces, whose tools work only in a run.
-    healthTool: name === "__list_tools__" || conn.serverType === "xyne-spaces" ? undefined : { name, params },
+    // "__list_tools__": healthy when the server lists tools.
+    healthTool: name === "__list_tools__" ? undefined : { name, params },
   });
 }
 

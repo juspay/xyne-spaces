@@ -54,12 +54,9 @@ describe("connector credentials", () => {
     expect(plane.obtain.mock.calls[0]![2]).toMatchObject({ required: [], check: undefined });
   });
 
-  it("connects Spaces with nothing typed, though its definition has fields", async () => {
-    const { xyneSpacesAdapter } = await import("xyne-claw-shared/mcp/connectors/adapters/xyne-spaces");
-    definitions.resolve.mockResolvedValue(xyneSpacesAdapter);
-    await save({ server: { type: "xyne-spaces", name: "Xyne Spaces" }, box: undefined });
-    expect(plane.obtain.mock.calls[0]![2]).toMatchObject({ box: undefined, required: [], check: undefined });
-    expect(() => xyneSpacesAdapter.buildCommand({})).not.toThrow();
+  it("never stores a connection to Spaces, which every run already has", async () => {
+    await expect(save({ server: { type: "xyne-spaces", name: "Xyne Spaces" } })).rejects.toMatchObject({ status: 400 });
+    expect(plane.obtain).not.toHaveBeenCalled();
   });
 
   it("passes on a refusal's reason, and hides a failure's", async () => {

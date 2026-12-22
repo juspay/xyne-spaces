@@ -11,11 +11,9 @@ import { badRequest, HttpError } from "./http.js";
 import { mcpScopeOf, sealedColumns, type McpCredentialColumns, type McpRowRef } from "./mcp-credential-vault.js";
 import type { CredentialScope } from "./provider-credential-scope.js";
 import { createLogger } from "../logger.js";
+import { SPACES_SERVERS } from "./spaces-session-server-types.js";
 
 const log = createLogger("connector-credentials");
-
-/** Connectors that work only inside a run, with what the run brings: nothing to type, nothing to try. */
-const UNCHECKED = new Set(["xyne-spaces", "xyne-spaces-app-tools"]);
 
 const intakeKind = (serverType: string) => `mcp:${serverType}`;
 
@@ -55,10 +53,11 @@ export async function sealTypedConnector(input: {
   box: TypedKeyBox | undefined;
 }): Promise<McpCredentialColumns> {
   const { server, box } = input;
+  if (SPACES_SERVERS.has(server.type)) throw badRequest(`${server.name} is always connected.`);
   const scope = await scopeOf(input.ref);
   const definition = await resolveConnectorDefinition(server.type, scope.org);
   if (!definition) throw badRequest(`Unknown server type: ${server.type}`);
-  const required = UNCHECKED.has(server.type) ? [] : definition.credentialFields.filter((f) => !f.optional).map((f) => f.name);
+  const required = definition.credentialFields.filter((f) => !f.optional).map((f) => f.name);
   if (required.length > 0 && !box) throw badRequest(`${server.type} requires '${required[0]}'`);
   const { name, params } = definition.healthCheck;
   const sealed = obtainConnectorCredential(await connectionActor(input.actorUserId), scope, {

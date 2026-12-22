@@ -17,7 +17,6 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { useMcpCatalog } from '@/src/hooks/useMcpCatalog';
 import { useMcpCredentialFields } from '@/src/hooks/useMcpCredentialFields';
 import {
-  autoConnectSpaces,
   createMcpConnection,
   mcpRequiresCredentials,
   startMcpOAuth,
@@ -224,10 +223,7 @@ const FlowMcpSuggestMessageComponent = ({
 
       setBusyType(serverType);
       try {
-        if (server.type === 'xyne-spaces') {
-          await autoConnectSpaces(userId);
-          refetch();
-        } else if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
+        if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
           const authUrl = await startMcpOAuth(userId, server.type, OAUTH_RETURN_TO);
           const result = await WebBrowser.openAuthSessionAsync(authUrl, OAUTH_RETURN_TO);
           if (result.type === 'success' && urlHasConnectedFlag(result.url)) {

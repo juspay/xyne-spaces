@@ -70,7 +70,6 @@ vi.mock("../db.js", () => ({
       upsert: fn.connectionUpsert,
     },
     mcpServer: {
-      findFirst: vi.fn(async () => ({ id: "srv-spaces", type: "xyne-spaces" })),
       findMany: vi.fn(async () => state.servers),
       // lib/catalog-prune.ts: the connector's custom org.
       findUnique: vi.fn(async ({ where }: { where: { type: string } }) => state.servers.find((s) => s["type"] === where.type) ?? null),
@@ -138,6 +137,7 @@ const { usersRouter } = await import("./users.js");
 const { connectionsRouter } = await import("./connections.js");
 const { adminRouter } = await import("./admin.js");
 const { toolsRouter } = await import("./tools.js");
+const { serversRouter } = await import("./servers.js");
 
 const person = (userId: string, orgId: string | undefined): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = person("user-a", "org-1");
@@ -150,7 +150,7 @@ const runOf = (p: Principal & { userId: string; orgId: string | undefined }): Pr
   ({ kind: "run", userId: p.userId, ids: [p.userId], orgId: p.orgId, sessionId: "sess-1", agentSlug: "helper" });
 
 interface Call { status: number; body: Row }
-function call(router: Router, p: Principal, method: string, url: string, opts: { body?: unknown; cookie?: string } = {}): Promise<Call> {
+function call(router: Router, p: Principal, method: string, url: string, opts: { body?: unknown } = {}): Promise<Call> {
   return new Promise((resolve, reject) => {
     let status = 200;
     const headers: Record<string, string> = {};
@@ -158,7 +158,6 @@ function call(router: Router, p: Principal, method: string, url: string, opts: {
       headers["x-user-id"] = p.userId;
       if (p.orgId) headers["x-org-id"] = p.orgId;
     }
-    if (opts.cookie) headers["cookie"] = opts.cookie;
     const u = new URL(url, "http://test");
     const req = { method, url, originalUrl: url, headers, body: opts.body ?? {}, query: Object.fromEntries(u.searchParams) } as unknown as Request;
     const res = {
@@ -256,17 +255,15 @@ describe("users", () => {
 });
 
 describe("connections", () => {
-  const cookie = "xyne_last_workspace=ws-1; xyne_ws_ws-1_token=own.jwt.token";
-
-  it("connects Spaces without storing the session's token", async () => {
-    expect((await call(connectionsRouter, A, "POST", "/user-a/connections/auto-connect-spaces", { cookie, body: { spacesToken: "any.jwt" } })).status).toBe(200);
-    expect(fn.connectionUpsert).toHaveBeenCalledTimes(1);
-    expect(fn.sealTypedConnector).toHaveBeenCalledWith(expect.objectContaining({ box: undefined }));
-    expect(JSON.stringify([fn.sealTypedConnector.mock.calls, fn.connectionUpsert.mock.calls])).not.toContain("jwt");
+  it("lists no connector for Spaces, which every run already has", async () => {
+    state.servers = ["xyne-spaces", "xyne-spaces-app-tools", "github"].map((type) => ({ id: `srv-${type}`, type, enabled: true, custom: null, globalCredentials: [] }));
+    const types = (got: Call) => (got.body as { data: Array<{ type: string }> }).data.map((s) => s.type);
+    expect(types(await call(serversRouter, A, "GET", "/"))).toEqual(["github"]);
+    expect(types(await call(adminRouter, ADMIN, "GET", "/mcp-servers"))).toEqual(["github"]);
   });
 
   it("refuses another person's connection routes", async () => {
-    expect((await call(connectionsRouter, B, "POST", "/user-a/connections/auto-connect-spaces", { cookie })).status).toBe(404);
+    expect((await call(connectionsRouter, B, "GET", "/user-a/connections")).status).toBe(404);
     expect((await call(connectionsRouter, B, "POST", "/user-b/connections/conn-1/tools")).status).toBe(404);
     expect(fn.connectionUpsert).not.toHaveBeenCalled();
   });

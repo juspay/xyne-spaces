@@ -3,7 +3,6 @@ import type { UserConnection, HealthResult } from "../lib/types";
 import { isCurrentUser } from "../lib/identity";
 import {
   checkConnectionHealth,
-  autoConnectSpaces,
   connectOAuth,
   connectWithApiKey,
   requestServerPublish,
@@ -363,13 +362,10 @@ function OAuthConnectCard({
 
 export function ConnectionList({ connections, loading, userId, onDelete, onEdit, onEditDefinition, onUpdate }: Props) {
   const [healthStatus, setHealthStatus] = useState<Record<string, HealthResult | "loading">>({});
-  const [connectingSpaces, setConnectingSpaces] = useState(false);
   const [providerState, setProviderState] = useState<Record<string, ProviderUiState>>({});
   const [apiKeyState, setApiKeyState] = useState<Record<string, ApiKeyUiState>>({});
   const [oauthExpanded, setOauthExpanded] = useState(false);
   const [connectionsExpanded, setConnectionsExpanded] = useState(false); 
-
-  const hasSpaces = connections.some((c) => c.mcpServer.type === "xyne-spaces");
 
   const connectedTypes = useMemo(
     () => new Set(connections.map((c) => c.mcpServer.type)),
@@ -420,18 +416,6 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, [onUpdate, setProvider, userId]);
-
-  const handleAutoConnect = useCallback(async () => {
-    setConnectingSpaces(true);
-    try {
-      await autoConnectSpaces(userId);
-      onUpdate();
-    } catch {
-      // silently fail
-    } finally {
-      setConnectingSpaces(false);
-    }
-  }, [userId, onUpdate]);
 
   const handleOAuthConnect = useCallback(
     async (provider: OAuthProvider) => {
@@ -497,8 +481,8 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
     return <p className="text-sm text-zinc-500">Loading connections…</p>;
   }
 
-  // How many OAuth providers aren't connected yet (excluding Spaces which has its own card)
-  const unconnectedCount = unconnectedProviders.length + unconnectedApiKeyProviders.length + (!hasSpaces ? 1 : 0);
+  // How many OAuth providers aren't connected yet
+  const unconnectedCount = unconnectedProviders.length + unconnectedApiKeyProviders.length;
 
   // Banners + collapsible "Connect more services" panel. Shared between empty + non-empty states.
   const tiles = (
@@ -531,21 +515,6 @@ export function ConnectionList({ connections, loading, userId, onDelete, onEdit,
 
           {oauthExpanded && (
             <div className="border-t border-zinc-800 px-4 pb-4 pt-3 space-y-3">
-              {!hasSpaces && (
-                <div className="rounded-lg border border-blue-800/50 bg-blue-950/30 p-4 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-blue-300">Xyne Spaces not connected</p>
-                    <p className="text-xs text-blue-400/70">Auto-connect using your current session</p>
-                  </div>
-                  <button
-                    onClick={handleAutoConnect}
-                    disabled={connectingSpaces}
-                    className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:opacity-50"
-                  >
-                    {connectingSpaces ? 'Connecting...' : 'Connect Spaces'}
-                  </button>
-                </div>
-              )}
               {unconnectedProviders.map((p) => (
                 <OAuthConnectCard
                   key={p.type}

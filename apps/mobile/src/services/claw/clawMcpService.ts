@@ -52,14 +52,6 @@ export function createMcpConnection(userId: string, mcpServerId: string): Promis
   });
 }
 
-/** The Spaces connector authenticates from the session, so it self-connects. */
-export function autoConnectSpaces(userId: string): Promise<unknown> {
-  return clawApiRequest<unknown>(
-    `/users/${encodeURIComponent(userId)}/connections/auto-connect-spaces`,
-    { method: 'POST', body: {}, userId },
-  );
-}
-
 /**
  * Fields from the connector's own DB columns / schema (fallback when the
  * registry is unavailable). Prefer `getCredentialFields` / ensureFieldsFor.
@@ -101,7 +93,7 @@ export function mcpRequiresCredentials(
   resolvedFields?: readonly CredentialField[],
 ): boolean {
   if (server.oauth) return false;
-  if (server.type === 'google' || server.type === 'microsoft' || server.type === 'xyne-spaces') {
+  if (server.type === 'google' || server.type === 'microsoft') {
     return false;
   }
   if (resolvedFields) return resolvedFields.length > 0;

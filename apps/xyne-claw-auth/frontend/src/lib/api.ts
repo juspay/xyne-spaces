@@ -1565,13 +1565,6 @@ export async function registerAgentApp(slug: string): Promise<void> {
   );
 }
 
-export async function autoConnectSpaces(userId: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/users/${userId}/connections/auto-connect-spaces`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-}
-
 /** Start a connector's OAuth sign-in: the consent URL (https) to redirect the browser to. */
 export async function connectOAuth(userId: string, serverType: string): Promise<string> {
   const data = await request<{ success: boolean; data: { authUrl: string } }>(

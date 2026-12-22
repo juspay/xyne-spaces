@@ -17,6 +17,7 @@ import * as userAcl from "../acl/policies/user.js";
 import * as mcpConnection from "../acl/policies/mcp-connection.js";
 
 import { createLogger } from "../logger.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("connections");
 
 const router = Router();
@@ -34,7 +35,7 @@ router.get("/:userId/connections", guard({ who: ["user"], params: { userId: user
   const userId = canonicalUserId(req);
 
   const connections = await prisma.userMcpConnection.findMany({
-    where: { userId },
+    where: { userId, mcpServer: { type: { notIn: [...SPACES_SERVERS] } } },
     include: { mcpServer: true },
     orderBy: { createdAt: "desc" },
   });
@@ -54,7 +55,7 @@ router.get("/:userId/connections", guard({ who: ["user"], params: { userId: user
 // GET /:userId/connections/availability
 router.get("/:userId/connections/availability", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
-  const servers = await prisma.mcpServer.findMany({ where: { enabled: true }, select: { id: true, type: true } });
+  const servers = await prisma.mcpServer.findMany({ where: { enabled: true, type: { notIn: [...SPACES_SERVERS] } }, select: { id: true, type: true } });
   const availability = await availabilityForServerIds(userId, servers.map((s) => s.id));
 
   ok(
@@ -225,31 +226,4 @@ router.post("/:userId/connections/:id/tools", guard({ who: ["user"], params: { u
 
 // Marks Spaces as connected. The row holds no credential: a run acts in Spaces with tokens Spaces
 // gives its agent (lib/credentials-loader.ts), never with the person's session.
-router.post("/:userId/connections/auto-connect-spaces", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
-  const userId = canonicalUserId(req);
-  const serverType = "xyne-spaces";
-  let server = await prisma.mcpServer.findFirst({ where: { type: serverType } });
-  if (!server) {
-    server = await prisma.mcpServer.create({
-      data: { name: "Xyne Spaces", type: serverType, url: "", description: "Internal Xyne Spaces platform integration" },
-    });
-  }
-
-  const sealed = await sealTypedConnector({ actorUserId: userId, ref: { kind: "user", userId, mcpServerId: server.id }, server, box: undefined });
-
-  const connection = await prisma.userMcpConnection.upsert({
-    where: { userId_mcpServerId: { userId, mcpServerId: server.id } },
-    create: { userId, mcpServerId: server.id, ...sealed },
-    update: sealed,
-    include: { mcpServer: true },
-  });
-
-  await evictSession(userId, serverType).catch((err) => {
-    log.error(`[connections] evictSession failed for ${serverType}:`, err);
-  });
-
-  log.info(`[connections] Auto-connected xyne-spaces for user ${userId}`);
-  ok(res, { id: connection.id, mcpServer: connection.mcpServer });
-}));
-
 export { router as connectionsRouter };

@@ -76,6 +76,7 @@ import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("agents");
 
 const router = Router();
@@ -3367,7 +3368,7 @@ router.get("/:slug/mcp/connections", guard({ who: ["user"], params: { slug: edit
   try {
     const agent = req.agentContext!.agent;
     const connections = await prisma.agentMcpConnection.findMany({
-      where: { agentId: agent.id },
+      where: { agentId: agent.id, mcpServer: { type: { notIn: [...SPACES_SERVERS] } } },
       include: { mcpServer: { select: { id: true, type: true, name: true } } },
       orderBy: [{ mcpServerId: "asc" }, { createdAt: "asc" }],
     });

@@ -56,7 +56,8 @@ describe("org credentials", () => {
     const byType = await availableServerTypes("user-1", ["grafana", "google", "notion-remote", "xyne-spaces"]);
 
     expect([...byId.org]).toEqual(["srv-grafana"]);
-    expect([...byType]).toEqual(["grafana"]);
+    // Every run has Spaces, connected by nobody.
+    expect([...byType].sort()).toEqual(["grafana", "xyne-spaces"]);
     const [idQuery, typeQuery] = prisma.mcpServer.findMany.mock.calls.map((c) => (c as unknown[])[0]) as Array<{ where: { globalCredentials: unknown } }>;
     expect(idQuery?.where.globalCredentials).toEqual({ some: { orgId: "org-agent" } });
     expect(typeQuery?.where.globalCredentials).toEqual({ some: { orgId: "org-user" } });

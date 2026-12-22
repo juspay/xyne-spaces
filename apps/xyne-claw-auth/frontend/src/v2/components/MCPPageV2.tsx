@@ -9,7 +9,6 @@ import {
   listServers,
   createServer,
   getCredentialFields,
-  autoConnectSpaces,
   connectOAuth,
   hasGoogleConnection,
   hasMicrosoftConnection,
@@ -161,7 +160,6 @@ export function MCPPageV2({ userId }: Props) {
   const [editServerId, setEditServerId] = useState<string | undefined>(undefined);
 
   // OAuth feedback state
-  const [connectingSpaces, setConnectingSpaces] = useState(false);
   const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [connectingMicrosoft, setConnectingMicrosoft] = useState(false);
 
@@ -255,7 +253,6 @@ export function MCPPageV2({ userId }: Props) {
     }
   };
 
-  const hasSpaces = connections.some((c) => c.mcpServer.type === "xyne-spaces");
   const hasGoogle = hasGoogleConnection(connections);
   const hasMicrosoft = hasMicrosoftConnection(connections);
 
@@ -298,22 +295,6 @@ export function MCPPageV2({ userId }: Props) {
         <div className="py-16 text-center text-sm text-zinc-400">Loading integrations…</div>
       ) : (
         <section className="mt-8 space-y-3">
-          {/* Xyne Spaces banner */}
-          {!hasSpaces && (
-            <IntegrationBanner
-              color="blue"
-              title="Xyne Spaces not connected"
-              subtitle="Auto-connect using your current session"
-              actionLabel="Connect Spaces"
-              loading={connectingSpaces}
-              onClick={async () => {
-                setConnectingSpaces(true);
-                try { await autoConnectSpaces(userId); loadConnections(); }
-                catch { /* silently fail */ }
-                finally { setConnectingSpaces(false); }
-              }}
-            />
-          )}
 
           {/* Google banner */}
           {!hasGoogle && (
@@ -356,7 +337,7 @@ export function MCPPageV2({ userId }: Props) {
           )}
 
           {/* Existing connections */}
-          {connections.length === 0 && hasSpaces && hasGoogle && hasMicrosoft && (
+          {connections.length === 0 && hasGoogle && hasMicrosoft && (
             <div className="rounded-2xl border border-dashed border-zinc-300 p-16 text-center">
               <p className="text-sm text-zinc-400">No other MCP connections configured.</p>
               <p className="mt-1 text-xs text-zinc-400">

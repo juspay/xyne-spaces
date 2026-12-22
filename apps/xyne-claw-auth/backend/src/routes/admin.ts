@@ -29,6 +29,7 @@ import * as connector from "../acl/policies/connector.js";
 import * as credential from "../acl/policies/provider-credential.js";
 import { orgAgent } from "../acl/policies/agent.js";
 import { createLogger } from "../logger.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 const log = createLogger("admin");
 
 const router = Router();
@@ -378,7 +379,7 @@ router.get("/mcp-servers", guard({ who: ["user"], check: org.admin }), asyncHand
     include: { globalCredentials: { where: { orgId } }, custom: { select: { orgId: true, status: true } } },
     orderBy: { name: "asc" },
   });
-  ok(res, servers.filter((s) => isVisibleInOrg(s, orgId)).map((s) => {
+  ok(res, servers.filter((s) => isVisibleInOrg(s, orgId) && !SPACES_SERVERS.has(s.type)).map((s) => {
     const orgCreds = s.globalCredentials[0] ?? null;
     return {
       id: s.id,

@@ -10,7 +10,6 @@ import { McpLogo } from '../../../routes/AIScreen/library/shared/pickers/mcp/Mcp
 import { McpConnectDialog } from '../../../routes/AIScreen/library/mcp/detail/McpConnectDialog';
 import { openOAuthConsent } from '../../../routes/AIScreen/library/shared/pickers/mcp/openOAuthConsent';
 import {
-  autoConnectSpaces,
   createMcpConnection,
   mcpRequiresCredentials,
   startMcpOAuth,
@@ -84,10 +83,7 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
 
     setBusyType(serverType);
     try {
-      if (server.type === 'xyne-spaces') {
-        await autoConnectSpaces(user.id);
-        refetch();
-      } else if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
+      if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
         openOAuthConsent(await startMcpOAuth(user.id, server.type));
         return;
       } else {

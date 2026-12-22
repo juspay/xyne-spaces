@@ -6,7 +6,6 @@ import {
   listServers,
   createConnection,
   deleteConnection,
-  autoConnectSpaces,
   connectOAuth,
   checkConnectionHealth,
 } from "../../lib/api";
@@ -69,10 +68,7 @@ export function useMcpConnectors(userId: string): UseMcpConnectorsReturn {
   async function connect(server: McpServer) {
     setConnectingId(server.id);
     try {
-      if (server.type === "xyne-spaces") {
-        await autoConnectSpaces(userId);
-        reload();
-      } else if (server.type === "google") {
+      if (server.type === "google") {
         window.location.href = await connectOAuth(userId, "google");
       } else if (server.type === "microsoft") {
         window.location.href = await connectOAuth(userId, "microsoft");

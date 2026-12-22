@@ -301,14 +301,6 @@ export function mcpCredentialFields(server: McpServer): CredentialField[] {
   });
 }
 
-/** The Spaces connector authenticates from the session, so it self-connects. */
-export function autoConnectSpaces(userId: string): Promise<unknown> {
-  return clawApiRequest<unknown>(
-    `/users/${encodeURIComponent(userId)}/connections/auto-connect-spaces`,
-    { method: 'POST', body: JSON.stringify({}), userId },
-  );
-}
-
 /** Remove one of the user's connections. */
 export function deleteMcpConnection(userId: string, connectionId: string): Promise<unknown> {
   return clawApiRequest<unknown>(
@@ -335,7 +327,7 @@ export function mcpRequiresCredentials(
   resolvedFields?: readonly CredentialField[],
 ): boolean {
   if (server.oauth) return false;
-  if (server.type === 'google' || server.type === 'microsoft' || server.type === 'xyne-spaces') {
+  if (server.type === 'google' || server.type === 'microsoft') {
     return false;
   }
   if (resolvedFields) return resolvedFields.length > 0;

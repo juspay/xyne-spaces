@@ -187,10 +187,6 @@ curl -H "x-user-id: <USER_ID>" http://localhost:3003/claw/api/v1/servers
 
 # List current user connections
 curl -H "x-user-id: <USER_ID>" "http://localhost:3003/claw/api/v1/connections/<USER_ID>"
-
-# Auto-connect Xyne Spaces
-curl -X POST -H "x-user-id: <USER_ID>" \
-  "http://localhost:3003/claw/api/v1/connections/<USER_ID>/auto-connect-spaces"
 ```
 
 > The `x-user-id` header is accepted by the backend's auth middleware as a dev bypass — no OAuth token needed for direct API calls.
