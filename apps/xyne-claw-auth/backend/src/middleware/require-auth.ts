@@ -60,7 +60,8 @@ async function userPrincipalFor(req: Request, userId: string, orgId: string | un
 /**
  * The run's principal, as acl/identity.ts runPrincipal builds it, without repeating the lookups
  * this request already made: the org attachOrgContext read for the run's user (`orgId`), and the
- * ids of a principal a stacked gate built for them. An agent-owned run takes the agent's org.
+ * ids of a principal a stacked gate built for them. An agent-owned run takes the agent's org. A field
+ * added to a run's principal there is needed here too.
  */
 async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: string): Promise<Principal> {
   if (run.uid === AGENT_RUN_USER) return runPrincipal(run);

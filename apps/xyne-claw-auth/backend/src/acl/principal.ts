@@ -81,12 +81,16 @@ export function currentPrincipal(): Principal | undefined {
   return store.getStore()?.principal;
 }
 
-/** The request's principal (set by its auth gate), for code that has the request at hand. */
+/** The request's principal (set by its auth gate, enterAs), for code that has the request at hand; undefined when no gate ran. */
 export function principalOf(req: Request): Principal | undefined {
   return byRequest.get(req) ?? currentPrincipal();
 }
 
-/** Set by an auth gate once it has verified who is calling; the rest of the request runs as it. */
+/**
+ * Set by an auth gate once it has verified who is calling; the rest of the request runs as it. Every
+ * gate ends here (requireAuth, requireAgentRun, requireService, a signed Spaces event, ...), so a
+ * search for `enterAs(` finds every place a request's principal comes from.
+ */
 export function enterAs(req: Request, principal: Principal, next: () => void): void {
   byRequest.set(req, principal);
   runAs(principal, next);
