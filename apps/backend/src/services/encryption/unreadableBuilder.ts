@@ -37,7 +37,19 @@ export type ComposedTranscript =
   | { sealed: false; object: Buffer };
 
 /** composeBatch's result for one request: a value, `unchanged`, or (with `container`) a transcript. */
-export type ComposeBatchResult = ComposeResult | { unchanged: false; transcript: ComposedTranscript };
+export type ComposeBatchResult = ComposeResult | { unchanged: false; transcript: ComposedTranscript } | { unchanged: false; gatewayValue: GatewaySealedValue };
+
+/**
+ * A value the encryption service sealed to the Vespa gateway: text built for the search index with the real values
+ * in place of DLP tokens. Its own type, so it cannot be taken for workspace ciphertext (an UnreadableString): it must
+ * never be stored, re-sealed or sent anywhere but the gateway, which is the only one that can open it.
+ */
+export class GatewaySealedValue {
+  constructor(
+    /** Transit ciphertext for the Vespa gateway (`ENC:v1|tk-…`). */
+    readonly forGateway: string,
+  ) {}
+}
 
 /**
  * For a value built to leave the system (a mail): DLP tokens in its inputs are rewritten before
@@ -45,6 +57,29 @@ export type ComposeBatchResult = ComposeResult | { unchanged: false; transcript:
  * reply to the customer). The counts of every item are added to `totals`.
  */
 export type ComposeEgress = { restore?: DlpRestore; totals?: DlpEgressCounts };
+
+/**
+ * What composeIndexValues answers with `restoreForIndex`: one value per request, each sealed to the Vespa gateway
+ * with the real text in place of DLP tokens, and `degraded`.
+ *
+ * `degraded: true` means the DLP service could not be reached for at least one value, which was then built with
+ * placeholders (`[PHONE]`) instead. Index the document anyway, so a DLP outage never stops indexing, and feed it
+ * again later: until then its hidden values are not searchable. It is part of the answer, not an option, so a caller
+ * cannot index placeholder text without knowing.
+ */
+export type RestoredIndexValues = { values: GatewaySealedValue[]; degraded: boolean };
+
+/** The compose option and the gateway key a restore for the index is asked with. */
+function indexRestore(workspaceId: string) {
+  const version = config.vespa.gatewayTransitKeyVersion;
+  if (!version) {
+    throw new Error('VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set, so real values cannot be built for the search index');
+  }
+  return {
+    dlp: { workspaceId, mode: 'restore' as const, purpose: 'index' as const },
+    proxyClient: { role: 'vespa-gateway' as const, version },
+  };
+}
 
 /**
  * Builds a value the server stores but cannot build itself, because it holds its parts only
@@ -80,13 +115,23 @@ export async function composeBatch(
   requests: readonly (ComposeRequest & { container?: undefined })[],
   options: { workspaceId: string; egress?: ComposeEgress },
 ): Promise<ComposeResult[]>;
-export async function composeBatch(requests: readonly ComposeRequest[], options: { workspaceId: string }): Promise<ComposeBatchResult[]>;
 export async function composeBatch(
   requests: readonly ComposeRequest[],
-  options: { workspaceId: string; egress?: ComposeEgress },
+  options: { workspaceId: string; restoreForIndex?: { totals: DlpEgressCounts } },
+): Promise<ComposeBatchResult[]>;
+export async function composeBatch(
+  requests: readonly ComposeRequest[],
+  options: { workspaceId: string; egress?: ComposeEgress; restoreForIndex?: { totals: DlpEgressCounts } },
 ): Promise<ComposeBatchResult[]> {
   if (requests.length === 0) return [];
-  const dlp = options.egress && dlpEgressOptions(options.workspaceId, options.egress.restore);
+  const source: MetricSource = config.enc.enableDbEncryption ? 'enc-rust' : 'local';
+  // Restore for the search index exists only with client encryption on: the encryption service builds the value and
+  // seals it to the Vespa gateway.
+  if (options.restoreForIndex && source !== 'enc-rust') {
+    throw new Error('restoreForIndex needs client encryption: with it off there is no sealed path to build real values for the search index');
+  }
+  const forIndex = options.restoreForIndex ? indexRestore(options.workspaceId) : undefined;
+  const dlp = forIndex?.dlp ?? (options.egress && dlpEgressOptions(options.workspaceId, options.egress.restore));
   const items = requests.map(({ template, inputs, current, container }) => ({
     template: template.name,
     inputs: heldInputs(template, inputs as Record<string, unknown>),
@@ -94,13 +139,17 @@ export async function composeBatch(
     ...(container && { container: { kind: 'transcript' as const, callId: container.callId } }),
     ...(dlp && { dlp }),
   }));
-  const source: MetricSource = config.enc.enableDbEncryption ? 'enc-rust' : 'local';
 
   let results: Array<ComposeItemResult | { unchanged: false; localTranscript: Buffer }>;
   try {
     results =
       source === 'enc-rust'
-        ? await getEncryptionProvider().compose({ items, entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE })
+        ? await getEncryptionProvider().compose({
+            items,
+            entityId: options.workspaceId,
+            entityType: WORKSPACE_ENTITY_TYPE,
+            ...(forIndex && { proxyClient: forIndex.proxyClient }),
+          })
         : await Promise.all(items.map(composeLocally));
   } catch (error) {
     // Counted with the mutator inside one, with the route (or background) otherwise.
@@ -109,7 +158,7 @@ export async function composeBatch(
     throw error;
   }
 
-  const totals = options.egress?.totals;
+  const totals = options.restoreForIndex?.totals ?? options.egress?.totals;
   if (totals) {
     for (const result of results) {
       const counts = 'dlp' in result ? result.dlp : null;
@@ -131,6 +180,14 @@ export async function composeBatch(
 
   return results.map(result => {
     if (result.unchanged) return result;
+    // Asked for the index: only a value the encryption service marked as sealed to the gateway is accepted, and it
+    // keeps its own type. Anything else here would be workspace ciphertext or plaintext passed off as it.
+    if (forIndex) {
+      if (!('value' in result) || result.sealedFor !== 'vespa-gateway') {
+        throw new Error('compose: a value asked for the search index did not come back sealed to the Vespa gateway');
+      }
+      return { unchanged: false, gatewayValue: new GatewaySealedValue(result.value) };
+    }
     if ('localTranscript' in result) return { unchanged: false, transcript: { sealed: false, object: result.localTranscript } };
     if ('container' in result) {
       const { sealed, wrappedKey, stats } = result.container;
@@ -146,11 +203,30 @@ export async function composeBatch(
  * template built here. One value per request, in order, still sealed: the search document opens each one through
  * textForIndex (vespa/indexText.ts), so the indexer passes them on without reading them.
  */
+export async function composeIndexValues(requests: readonly Omit<ComposeRequest, 'current'>[], options: { workspaceId: string }): Promise<UnreadableString[]>;
+/**
+ * With `restoreForIndex`: the same values with the real text in place of DLP tokens, each sealed to the Vespa gateway,
+ * and whether any had to be built with placeholders (see RestoredIndexValues). Client encryption on only: with it off
+ * the call throws.
+ */
 export async function composeIndexValues(
   requests: readonly Omit<ComposeRequest, 'current'>[],
-  options: { workspaceId: string },
-): Promise<UnreadableString[]> {
-  const results = await composeBatch(requests, options);
+  options: { workspaceId: string; restoreForIndex: true },
+): Promise<RestoredIndexValues>;
+export async function composeIndexValues(
+  requests: readonly Omit<ComposeRequest, 'current'>[],
+  options: { workspaceId: string; restoreForIndex?: true },
+): Promise<UnreadableString[] | RestoredIndexValues> {
+  if (options.restoreForIndex) {
+    const totals: DlpEgressCounts = { restored: 0, placeholders: 0, degraded: false };
+    const sealed = await composeBatch(requests, { workspaceId: options.workspaceId, restoreForIndex: { totals } });
+    const values = sealed.map(result => {
+      if (result.unchanged || !('gatewayValue' in result)) throw new Error('composeIndexValues: a result did not come back sealed to the Vespa gateway');
+      return result.gatewayValue;
+    });
+    return { values, degraded: totals.degraded };
+  }
+  const results = await composeBatch(requests, { workspaceId: options.workspaceId });
   return results.map(result => {
     // Without a `current` to compare with, a result is never `unchanged`.
     if (result.unchanged) throw new Error('composeIndexValues: a result came back unchanged');

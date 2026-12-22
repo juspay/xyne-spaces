@@ -166,3 +166,40 @@ test('compose-batch with dlp rewrites the mail parts before the message is built
       assert.ok(json.results[2].includes('dlp1.'), 'an item without dlp is built as it is');
       assert.deepEqual(json.dlp, [{ restored: 1, placeholders: 1, degraded: false }, { restored: 0, placeholders: 2, degraded: false }, null]);
     }, dlp)));
+
+test('compose-batch with dlp purpose index restores without a conversation and tells the DLP service the purpose', () =>
+  withDlp({ [MINE]: '98765', [OTHER]: '43210' }, 200, (dlp, seen) =>
+    withServer(async (call) => {
+      const { status, json } = await call('/compose-batch', {
+        items: [{ template: 'vespaPlainText', inputs: { content: `<p>Hi ⟦${MINE}⟧ / ⟦${OTHER}⟧</p>` }, dlp: { workspaceId: 'ws_1', mode: 'restore', purpose: 'index' } }],
+      });
+      assert.equal(status, 200);
+      assert.equal(json.results[0], 'Hi 98765 / 43210');
+      assert.deepEqual(json.dlp, [{ restored: 2, placeholders: 0, degraded: false }]);
+      assert.deepEqual(seen[0].body, { workspaceId: 'ws_1', tokens: [MINE, OTHER], purpose: 'index' });
+    }, dlp)));
+
+test('compose-batch with dlp purpose index and the DLP service down: placeholders and degraded', () =>
+  withDlp({}, 500, (dlp) =>
+    withServer(async (call) => {
+      const { status, json } = await call('/compose-batch', {
+        items: [{ template: 'vespaPlainText', inputs: { content: `<p>Hi ⟦${MINE}⟧</p>` }, dlp: { workspaceId: 'ws_1', mode: 'restore', purpose: 'index' } }],
+      });
+      assert.equal(status, 200);
+      assert.equal(json.results[0], 'Hi [PHONE]');
+      assert.deepEqual(json.dlp, [{ restored: 0, placeholders: 1, degraded: true }]);
+    }, dlp)));
+
+test('purpose index is refused outside a compose item, without a workspace, and with placeholder mode', () =>
+  withServer(async (call) => {
+    assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', purpose: 'index', items: [{ text: 'x' }] })).status, 400);
+    const item = (dlp: object, template = 'vespaPlainText') => ({ items: [{ template, inputs: template === 'mailText' ? { parts: ['x'] } : { content: 'x' }, dlp }] });
+    // only the indexing templates: a mail can never be built with every value of the workspace
+    const mail = await call('/compose-batch', item({ workspaceId: 'ws_1', mode: 'restore', purpose: 'index' }, 'mailText'));
+    assert.equal(mail.status, 400);
+    assert.equal((await call('/compose-batch', item({ workspaceId: '', mode: 'restore', purpose: 'index' }))).status, 400);
+    assert.equal((await call('/compose-batch', item({ workspaceId: 'ws_1', mode: 'placeholder', purpose: 'index' }))).status, 400);
+    // a reply still needs its conversation
+    assert.equal((await call('/compose-batch', item({ workspaceId: 'ws_1', mode: 'restore' }, 'mailText'))).status, 400);
+  }));
+
