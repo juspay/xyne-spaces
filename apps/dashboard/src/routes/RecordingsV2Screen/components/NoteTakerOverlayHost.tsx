@@ -36,8 +36,8 @@ export function NoteTakerOverlayHost(): ReactElement {
   const { pathname } = useLocation();
   // hide the overlay when live recording detail screen entered.
   const isViewingThisRecording =
-    Boolean(externalId) && pathname.replace(/\/+$/, '').endsWith(`/recordings/${externalId}`);
-  const isOnRecordingsSection = /^\/[^/]+\/recordings(\/|$)/.test(pathname);
+    Boolean(externalId) && pathname.replace(/\/+$/, '').endsWith(`/${externalId}`);
+  const isOnRecordingsSection = /^\/[^/]+\/(recordings|oats)(\/|$)/.test(pathname);
 
   const handleStop = useStopRecording();
 

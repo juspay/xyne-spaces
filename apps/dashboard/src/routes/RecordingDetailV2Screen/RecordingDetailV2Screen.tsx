@@ -79,7 +79,7 @@ import { cn, Tooltip } from '../../components/ui/Tooltip';
 //   DropdownMenuTrigger,
 // } from '../../components/ui/dropdown-menu';
 import XyneAIStar from '../../components/icons/xyne-ai/XyneAIStar';
-import { RecordingDetailV2Header } from './components/RecordingDetailV2Header';
+import { RecordingBreadcrumb, RecordingDetailV2Header } from './components/RecordingDetailV2Header';
 import { RecordingShareModal } from './components/RecordingShareModal';
 import { RecordingDetailV2Skeleton } from './components/RecordingDetailV2Skeleton';
 import { RecordingLoadError } from './components/RecordingLoadError/RecordingLoadError';
@@ -230,12 +230,17 @@ interface RecordingDetailV2ScreenProps {
    * has no page to go back to, like a popup that should just close.
    */
   onBack?: () => void;
+  /**
+   * An embedded host that does have a list to go back to (Oats) names it here, and gets the breadcrumb with this as its first crumb. Going back is `onBack`.
+   */
+  breadcrumbRoot?: string;
 }
 
 export default function RecordingDetailV2Screen({
   embedded = false,
   recordingId: recordingIdOverride,
   onBack,
+  breadcrumbRoot,
 }: RecordingDetailV2ScreenProps): ReactElement {
   const { isMobile, isElectron } = usePlatform();
   const askAIAvailable = useAskAIAvailable();
@@ -1343,7 +1348,7 @@ export default function RecordingDetailV2Screen({
                 so the embedded copy would otherwise be a dead end. `replace` keeps
                 the feed from stacking a recording entry to bounce back into, the
                 way ThreadPannel's close does. */}
-            {embedded && isMobile && (
+            {embedded && isMobile && !breadcrumbRoot && (
               <Button
                 type='button'
                 variant='ghost'
@@ -1360,29 +1365,13 @@ export default function RecordingDetailV2Screen({
             {/* Embedded, the activity list is the way back and the recordings list
                 was never open — a "Recordings /" crumb would point at a page the
                 user has not been to. */}
-            {!embedded && (
-              <nav aria-label='Breadcrumb' className='min-w-0'>
-                <ol className='flex items-center gap-1.5 text-sm'>
-                  <li>
-                    <button
-                      type='button'
-                      onClick={() => goBack()}
-                      className='flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground duration-300'
-                      data-track-category='RecordingDetailV2'
-                      data-track-name='breadcrumb_recordings'
-                    >
-                      Recordings
-                    </button>
-                  </li>
-                  <li aria-hidden='true' className='text-muted-foreground'>
-                    /
-                  </li>
-                  {/* Plain text here — the breadcrumb is a navigation label, not a status. */}
-                  <li className='truncate text-foreground'>
-                    {isGeneratingTitle ? 'Generating title…' : breadcrumbTitle}
-                  </li>
-                </ol>
-              </nav>
+            {(!embedded || breadcrumbRoot) && (
+              <RecordingBreadcrumb
+                rootLabel={breadcrumbRoot ?? 'Recordings'}
+                onRoot={() => goBack()}
+                title={isGeneratingTitle ? 'Generating title…' : breadcrumbTitle}
+                trackCategory='RecordingDetailV2'
+              />
             )}
 
             {/* ml-auto keeps the actions right-aligned when the breadcrumb is gone. */}
@@ -1433,7 +1422,7 @@ export default function RecordingDetailV2Screen({
             onOpenShare={() => setShowShareModal(true)}
             {...(ownsLiveSession ? { onMinimize: handleMinimize } : {})}
           />
-          <motion.div layoutRoot className='flex flex-col pt-2'>
+          <div className='z-10 -mx-4 bg-background px-4 pt-3 md:sticky md:top-14'>
             <LiveRecordingControlBar
               recording={recording}
               isLive={isLive}
@@ -1450,7 +1439,8 @@ export default function RecordingDetailV2Screen({
                 ? { onMarkerSelect: handleMarkerSelect, onOpenTranscript: openTranscriptPanel }
                 : {})}
             />
-
+          </div>
+          <motion.div layoutRoot className='isolate flex flex-col'>
             <div className='mb-4 flex items-center justify-between border-b border-border/70 pb-2'>
               {/* Templates are only offered once the recording has ended — while live
                   the second segment is the transcript and there is nothing to
@@ -2029,6 +2019,7 @@ function NotesCanvas({ canvasId }: { canvasId: string }): ReactElement {
       editable={true}
       placeholder='Add your notes here, you can view the transcript live in the transcript tab'
       className={`min-h-0 w-full flex-1 ${CANVAS_POPOVER_LAYER_CLASS}
+        recording-notes-canvas-editor
         [&_.bn-side-menu]:hidden!
         [&_.thin-scrollbar]:pt-2!
         [&_.bn-editor]:px-0!

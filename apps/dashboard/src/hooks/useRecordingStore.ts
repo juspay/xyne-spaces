@@ -32,6 +32,14 @@ export type RecordingStoreEvent =
       defaultLayout?: RecordingLayout;
       conversationId?: string;
       channelId?: string;
+      transport?: 'livekit' | 'websocket';
+    }
+  | {
+      type: 'oatsRecordingStarted';
+      externalId: string;
+      startTime: number;
+      notesCanvasId: string | null;
+      defaultLayout?: RecordingLayout;
     }
   | {
       type: 'recordingStarted';
