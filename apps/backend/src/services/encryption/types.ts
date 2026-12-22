@@ -644,8 +644,6 @@ export interface EncryptionProvider {
    * else the service answers 400 `TRANSIT_KEY_REQUIRED`.
    */
   encryptResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
-  /** Decrypt the transit ciphertext in `body`, which the client of `caller` encrypted. */
-  decryptRequest<T>(body: T, caller: TransitCaller): Promise<T>;
   initializeOrg(orgId: string): Promise<void>;
   provisionEntity(input: ProvisionEntityInput): Promise<void>;
   backfillEntities(items: ProvisionEntityInput[]): Promise<ProvisionEntityResult[]>;
@@ -709,7 +707,7 @@ export interface EncryptionProvider {
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
   /**
-   * Rule-driven counterpart of decryptRequest. Transit-encrypted fields the rule marks
+   * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to
    * store as-is) or plaintext (`transform: NONE`); everything else is returned as sent, so
    * the backend never holds the plaintext of a MASTER_DEK field. `derived` carries the

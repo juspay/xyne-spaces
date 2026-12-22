@@ -15,7 +15,7 @@ jest.mock('@xyne/spec', () => ({ UnreadableString: class {}, openForEgress: (val
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiEgress: jest.fn() }));
-// No decryptRequest: a LiveKit answer is never decrypted here.
+// A LiveKit answer is never decrypted here: the provider has no decrypt.
 jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ sealEvent: mockSealEvent }) }));
 jest.mock('@/services/callAi/gatewayLlm', () => ({
   gatewayAnswerFacts: (...args: unknown[]) => mockGatewayAnswerFacts(...args),

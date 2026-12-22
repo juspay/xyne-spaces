@@ -126,11 +126,6 @@ const provider: EncryptionProvider = {
     return unsupported('encryptResponse');
   },
 
-  async decryptRequest<T>(body: T, _caller: TransitCaller): Promise<T> {
-    if (!config.enc.apiClientEncryptionEnabled) return body;
-    return unsupported('decryptRequest');
-  },
-
   async transformRequest<T>(input: TransformRequestInput<T>): Promise<TransformRequestResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body: input.body };
     return unsupported('transformRequest');
