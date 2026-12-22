@@ -117,3 +117,80 @@ describe("Toggle rest, hover and pressed text", () => {
     expect(cls).not.toContain("text-muted-foreground")
   })
 })
+
+// Xyne edit: variant="reaction" for emoji reaction chips. Pressed is the neutral accent fill with the host's
+// action-colour border (the dashboard chip's original tokens, ruled 22 Dec), so it stays out of
+// toggleVariants, which ToggleGroup shares.
+describe('Toggle variant="reaction"', () => {
+  const reaction = (size?: "xs" | "icon-sm", extra: Record<string, unknown> = {}): string[] =>
+    classOf(renderToStaticMarkup(<Toggle variant="reaction" size={size} aria-label="x" {...extra} />))
+
+  it("is a pill in ink text, with the accent fill and the action-colour border when pressed", () => {
+    const cls = reaction("xs")
+    expect(cls).toEqual(
+      expect.arrayContaining([
+        "rounded-4xl",
+        "h-6",
+        "text-foreground",
+        "aria-pressed:bg-accent",
+        "aria-pressed:border-action-primary",
+        "enabled:aria-pressed:hover:bg-accent/80",
+      ])
+    )
+    expect(cls).not.toContain("text-muted-foreground")
+    expect(cls).not.toContain("aria-pressed:bg-muted")
+    expect(cls.filter((c) => /(^|:)(bg|border)-primary/.test(c))).toEqual([])
+    expect(cls.filter((c) => c.startsWith("rounded-[") || c === "rounded-lg")).toEqual([])
+  })
+
+  it("rests on the muted fill as a chip and transparent as an icon, with the Toggle's square corners", () => {
+    expect(reaction("xs")).toEqual(expect.arrayContaining(["bg-muted", "enabled:hover:bg-accent"]))
+    const icon = reaction("icon-sm")
+    expect(icon).toEqual(
+      expect.arrayContaining(["size-7", "rounded-[min(--theme(--radius-md),12px)]", "bg-transparent", "enabled:hover:bg-accent"])
+    )
+    expect(icon).not.toContain("bg-muted")
+    expect(icon).not.toContain("rounded-4xl")
+  })
+
+  it("lets the focus ring's border replace the action-colour one", () => {
+    expect(reaction("xs")).toEqual(
+      expect.arrayContaining(["focus-visible:aria-pressed:border-ring", "focus-visible:ring-[3px]"])
+    )
+  })
+
+  it("keeps a disabled (read-only) chip's look and pointer events, without hover", () => {
+    const html = renderToStaticMarkup(<Toggle variant="reaction" size="xs" pressed disabled aria-label="x" />)
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toMatch(/\sdisabled=""/)
+    expect(classOf(html)).toEqual(
+      expect.arrayContaining(["disabled:opacity-100", "disabled:pointer-events-auto", "disabled:cursor-default"])
+    )
+    expect(classOf(html).filter((c) => /^hover:bg-/.test(c))).toEqual(["hover:bg-muted"])
+  })
+
+  it("stays out of toggleVariants, so ToggleGroup cannot draw it", () => {
+    expect(allClasses().filter((c) => /primary|rounded-4xl/.test(c))).toEqual([])
+  })
+
+  it("leaves the other variants neutral when pressed", () => {
+    for (const variant of VARIANTS) {
+      const cls = classOf(renderToStaticMarkup(<Toggle variant={variant} aria-label="x" />))
+      expect(cls).toContain("aria-pressed:bg-muted")
+      expect(cls.filter((c) => c.includes("primary"))).toEqual([])
+    }
+  })
+
+  it("only uses color tokens listed in the contract", () => {
+    const COLOR = /(?:^|:)(?:bg|text|border|ring)-([a-z]+(?:-[a-z]+)*)(?:\/\d+)?$/
+    const used = new Set<string>()
+    for (const size of ["xs", "icon-sm"] as const)
+      for (const c of reaction(size)) {
+        const name = c.match(COLOR)?.[1]
+        if (name && !["transparent", "xs", "sm", "lg", "base"].includes(name)) used.add(`--color-${name}`)
+      }
+    expect(used).toContain("--color-action-primary")
+    expect(used).toContain("--color-accent")
+    expect([...used].filter((t) => !(t in REQUIRED_TOKENS))).toEqual([])
+  })
+})

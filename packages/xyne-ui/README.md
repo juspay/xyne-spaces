@@ -127,6 +127,9 @@ A variant changes only when the team decides that Xyne's most used look should b
 `badge/index.tsx` (decided 21 Dec 2026):
 - **Three status tints: `success`, `info` and `error`.** Each one is a 10% fill of a host status token with text in that token, built like shadcn's `destructive` tint: `success` reads `--color-status-success` (green: done, connected), `info` reads `--color-status-scheduled` (blue: active, in progress, pending) and `error` reads `--color-status-failure` (red: failed). The tokens already change per theme, so none of them needs a `dark:` pair. `error` exists because the stock `destructive` tint read 3.3:1 for a failed status, worse than the dashboard's solid red. `destructive` stays for destructive actions. All three tokens are in `REQUIRED_TOKENS`, so a host without them fails the token check.
 
+`toggle/index.tsx` (decided 22 Dec 2026):
+- **`reaction`** is a variant for emoji reaction chips only: a pill on the `muted` fill at the text sizes, the Toggle's own square corners and a transparent rest at the icon sizes, ink text at every state, and no fade when disabled so a read-only chip keeps its tooltip. Reacted (`aria-pressed`) is the neutral `accent` fill (`accent/80` on hover) with a border in the host's action colour, the look the dashboard's chips already had; keyboard focus swaps that border for the ring colour. It lives in a private `reactionToggleVariants` and is kept out of `toggleVariants`, so ToggleGroup's `variant` type never gains it. It reads one token shadcn lacks, `--color-action-primary` (green in Classic, blue in Midnight), which is in `REQUIRED_TOKENS`, so a host without it fails the token check.
+
 ### Xyne size edits
 
 A size is added only when the team decides Xyne needs one shadcn's scale lacks. Existing sizes stay shadcn's.

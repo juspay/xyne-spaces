@@ -54,6 +54,7 @@ import {
 } from 'lucide-react';
 import { MobileMessageMyBubble } from './MobileMessageMyBubble';
 import { Button } from '../Button/Button';
+import { ReactionToggle } from '../../Chat/ReactionToggle';
 import EmojiPicker, { EmojiStyle, Theme as EmojiTheme } from 'emoji-picker-react';
 import { BotBubble } from '../../Chat/BotBubble';
 import { LinkPreview } from '../../Chat/LinkPreview/LinkPreview';
@@ -1950,36 +1951,26 @@ export const ReactionView = ({
               showArrow={false}
               className='w-max max-w-[calc(100vw-2rem)] whitespace-normal wrap-break-word border border-border bg-popover text-center text-popover-foreground text-wrap shadow-md sm:max-w-md'
             >
-              <button
-                type='button'
+              <ReactionToggle
                 data-testid='message-reaction-chip'
-                disabled={readOnly}
-                className={`inline-flex items-center gap-1 h-6 px-2 rounded-full text-sm transition duration-150 ${
-                  readOnly ? 'cursor-default' : 'cursor-pointer'
-                } ${
-                  reaction.userHasReacted
-                    ? `bg-accent border border-action-primary ${readOnly ? '' : 'hover:bg-accent/80'}`
-                    : `bg-muted ${readOnly ? '' : 'hover:bg-accent'}`
-                }`}
-                onClick={e => {
-                  if (readOnly) {
-                    e.stopPropagation();
-                    return;
-                  }
+                reacted={reaction.userHasReacted}
+                readOnly={readOnly}
+                onToggle={() =>
                   toggleReaction({
                     messageId: messageId,
                     emoji: reaction.emojiName,
                     hasReacted: reaction.userHasReacted,
-                  });
-                  e.stopPropagation();
+                  })
+                }
+                track={{
+                  category: 'MESSAGE',
+                  name: 'TOGGLE_REACTION',
+                  metadata: {
+                    messageId,
+                    emojiName: reaction.emojiName,
+                    hadReacted: reaction.userHasReacted,
+                  },
                 }}
-                data-track-category='MESSAGE'
-                data-track-name='TOGGLE_REACTION'
-                data-track-metadata={JSON.stringify({
-                  messageId,
-                  emojiName: reaction.emojiName,
-                  hadReacted: reaction.userHasReacted,
-                })}
                 onTouchStart={e => {
                   if (isMobile) {
                     e.stopPropagation();
@@ -2019,7 +2010,7 @@ export const ReactionView = ({
                 {reaction.count > 1 && (
                   <span className='text-xs font-medium text-foreground'>{reaction.count}</span>
                 )}
-              </button>
+              </ReactionToggle>
             </Tooltip>
           );
         })}

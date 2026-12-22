@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { useInlineQuickReactions } from '../../../hooks/useFrequentEmojis';
 import { getEmojiDisplayName, renderEmoji } from '../../../utils/customEmojiUtils';
-import { cn } from '../../../utils/classNames';
+import { Toggle } from '../../ui/Toggle';
 
 interface InlineQuickReactionsProps {
   /** Receives the stored reaction token — unicode char, or `custom:<emojiId>:<name>`. */
@@ -35,32 +35,30 @@ export const InlineQuickReactions = ({
     <div className='flex items-center gap-0.5' data-testid='inline-quick-reactions'>
       {frozenEmojis.map(emoji => {
         const reacted = hasReacted?.(emoji) ?? false;
-        const label = reacted
-          ? `Remove ${getEmojiDisplayName(emoji)} reaction`
-          : `React with ${getEmojiDisplayName(emoji)}`;
+        const name = getEmojiDisplayName(emoji);
+        // The pressed state says whether it is on, so the label stays put. The title and the event label
+        // keep the action wording they always had.
+        const action = reacted ? `Remove ${name} reaction` : `React with ${name}`;
 
         return (
-          <button
+          <Toggle
             key={emoji}
-            type='button'
+            variant='reaction'
+            size='icon-sm'
+            pressed={reacted}
             onClick={() => onSelect(emoji)}
-            title={label}
-            aria-label={label}
-            aria-pressed={reacted}
+            label={`React with ${name}`}
+            title={action}
             data-testid={`inline-quick-reaction-${emoji}`}
-            data-track-category='HOVER_ACTIONS_TOOLBAR'
-            data-track-name='INLINE_QUICK_REACTION'
-            data-track-metadata={trackMetadata}
-            className={cn(
-              'flex size-7 items-center justify-center rounded',
-              'hover:bg-accent focus-visible:bg-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring',
-              // Mirrors the reaction chip so an already-applied reaction reads as "on"
-              // rather than silently toggling off on the next click.
-              reacted && 'border border-action-primary bg-accent',
-            )}
+            track={{
+              category: 'HOVER_ACTIONS_TOOLBAR',
+              name: 'INLINE_QUICK_REACTION',
+              label: action,
+              ...(trackMetadata !== undefined && { metadata: trackMetadata }),
+            }}
           >
             {renderEmoji(emoji, 'w-4 h-4', 'text-base')}
-          </button>
+          </Toggle>
         );
       })}
     </div>

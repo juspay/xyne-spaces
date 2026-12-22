@@ -51,6 +51,7 @@
   --border: hsl(240 5.9% 90%);
   --input: hsl(240 5.9% 90%);
   --ring: hsl(240 5.9% 80%);
+  --action-primary: #57ab02;
 
   /* Charts */
   --chart-1: hsl(12 76% 61%);
@@ -103,6 +104,7 @@
   --border: hsl(240 5.9% 90%);
   --input: hsl(240 5.9% 90%);
   --ring: hsl(240 5.9% 80%);
+  --action-primary: #6e7aa6;
 
   /* Charts */
   --chart-1: hsl(12 76% 61%);
@@ -155,6 +157,7 @@
   --border: hsl(233 8% 23%);
   --input: hsl(231 5% 26%);
   --ring: hsl(213 6% 28%);
+  --action-primary: #0073bf;
 
   /* Charts */
   --chart-1: hsl(12 76% 65%);
@@ -200,6 +203,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-action-primary: var(--action-primary);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
