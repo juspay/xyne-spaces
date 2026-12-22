@@ -98,12 +98,13 @@ export async function ownedBy(o: Owner, id: string): Promise<boolean> {
 
 /**
  * Spaces keys thread membership by its own ids: any of the person's ids may be the member.
- * "member" when Spaces says ok for one, "denied" when it denies every one, else "unanswered".
+ * "member" when Spaces says ok for one, else "denied" when it denies one, else "unanswered". One
+ * denial is enough: Spaces never knows the person's Claw id, so it can't deny every id.
  */
 async function spacesVerdict(p: PersonInOrg, id: string): Promise<"member" | "denied" | "unanswered"> {
   const verdicts = await Promise.all(p.ids.map((userId) => checkConversationAccess(id, userId)));
   if (verdicts.includes("ok")) return "member";
-  return verdicts.every((v) => v === "denied") ? "denied" : "unanswered";
+  return verdicts.includes("denied") ? "denied" : "unanswered";
 }
 
 /** Claim the id for `o` if nobody has (one atomic insert); an agent's run claims it for its agent. */

@@ -98,6 +98,13 @@ describe("conversation.write: a Spaces thread", () => {
     expect(await writes(A, "cthreada00000000000000000")).toBe(false);
   });
 
+  it("refuses the owner once Spaces denies their Spaces id, though it doesn't know their Claw id", async () => {
+    state.verdicts.set(`${THREAD_A}|a`, "unknown");
+    state.verdicts.set(`${THREAD_A}|a-spaces`, "denied");
+    expect(await writes(A, THREAD_A)).toBe(false);
+    expect(await as(A, () => read(A, THREAD_A))).toBe(false);
+  });
+
   it("treats a mix of denied and unknown as a refusal", async () => {
     state.verdicts.set("cthreadnew000000000000000|b", "denied");
     state.verdicts.set("cthreadnew000000000000000|b-spaces", "unknown");
