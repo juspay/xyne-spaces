@@ -726,8 +726,6 @@ export const auth = defineAuth(api, {
 export const clawSessionRoutes = [
   api.auth.me,
   api.collections.accessible,
-  api.automations.schemaTriggers,
-  api.automations.schemaTrigger,
   api.sdlc.listRepositoryContexts,
   api.sdlc.channelContext,
   api.sdlc.repositoryContext,

@@ -66,12 +66,19 @@ export const clawTokenCookieName = (workspaceId: string): string => `xyne_claw_$
 
 /**
  * The paths a browser sends the JWT cookie on: the backend and sync, never claw-auth's /claw/api.
- * A native mobile client reads its cookie jar by origin, so its cookie sits on "/".
+ * A new top-level path that needs the login goes in this list; anything under these already has it.
+ * scripts/validate-api-contracts.mjs checks the backend's own paths against it.
+ * The mobile app reads its cookie jar by origin, so its cookie sits on "/". So does that of the
+ * dashboard inside the app: the two share a jar, and iOS reads it back by name, whatever the path.
  */
 const BROWSER_TOKEN_COOKIE_PATHS = ['/api', '/zero'];
 const NATIVE_TOKEN_COOKIE_PATHS = ['/'];
 
+/** The dashboard inside the mobile app (applicationNameForUserAgent in DashboardWebViewLayer.tsx). */
+const MOBILE_WEB_VIEW_AGENT = /lotusWebEngine/i;
+
 const tokenCookiePaths = (req: CookieRequest): string[] => {
+  if (MOBILE_WEB_VIEW_AGENT.test(req.headers['user-agent'] ?? '')) return NATIVE_TOKEN_COOKIE_PATHS;
   const platform = resolveDevicePlatform(req);
   return platform === 'android' || platform === 'ios' ? NATIVE_TOKEN_COOKIE_PATHS : BROWSER_TOKEN_COOKIE_PATHS;
 };

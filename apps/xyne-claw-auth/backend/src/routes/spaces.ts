@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { SpacesApiError, spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { listSpacesBoards, listSpacesProjects } from "xyne-claw-shared/mcp/spaces-api/tickets";
 import { spacesAppFetchGet } from "../lib/spaces-api.js";
@@ -298,68 +298,6 @@ router.get("/boards", guard({ who: ["user"] }), async (req: Request, res: Respon
       success: false,
       error: err instanceof Error ? err.message : "Failed to list boards",
     });
-  }
-});
-
-// GET /api/v1/spaces/automations-schema/triggers
-// Proxies to Spaces GET /api/automations/schema/triggers as the signed-in user.
-router.get("/automations-schema/triggers", guard({ who: ["user"] }), async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    res.status(401).json({ success: false, error: "x-user-id required" });
-    return;
-  }
-
-  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), requestSpacesAccess(req)).catch(() => null);
-  if (!userAuth) {
-    res.status(412).json({
-      success: false,
-      error: "Xyne Spaces MCP connection not found for this user. Connect Spaces first.",
-    });
-    return;
-  }
-
-  try {
-    res.json(await spacesFetch("/api/automations/schema/triggers", { signal: AbortSignal.timeout(10_000) }, userAuth));
-  } catch (err) {
-    if (err instanceof SpacesApiError && err.status) {
-      res.status(err.status).json({ success: false, error: err.message.slice(0, 200) });
-      return;
-    }
-    log.error("[spaces/automations-schema/triggers] error:", err);
-    res.status(500).json({ success: false, error: "Failed to fetch trigger schema" });
-  }
-});
-
-// GET /api/v1/spaces/automations-schema/triggers/:type
-// Proxies to Spaces GET /api/automations/schema/triggers/:type as the signed-in user.
-router.get("/automations-schema/triggers/:type", guard({ who: ["user"] }), async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    res.status(401).json({ success: false, error: "x-user-id required" });
-    return;
-  }
-
-  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), requestSpacesAccess(req)).catch(() => null);
-  if (!userAuth) {
-    res.status(412).json({
-      success: false,
-      error: "Xyne Spaces MCP connection not found for this user. Connect Spaces first.",
-    });
-    return;
-  }
-
-  try {
-    const triggerType = req.params.type as string;
-    const path = `/api/automations/schema/triggers/${encodeURIComponent(triggerType)}`;
-    res.json(await spacesFetch(path, { signal: AbortSignal.timeout(10_000) }, userAuth));
-  } catch (err) {
-    if (err instanceof SpacesApiError && err.status) {
-      res.status(err.status).json({ success: false, error: err.message.slice(0, 200) });
-      return;
-    }
-    log.error("[spaces/automations-schema/triggers/:type] error:", err);
-    res.status(500).json({ success: false, error: "Failed to fetch trigger schema" });
   }
 });
 

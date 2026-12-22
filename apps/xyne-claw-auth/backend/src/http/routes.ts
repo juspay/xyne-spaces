@@ -191,7 +191,7 @@ function mountCoreApi(app: Express): void {
   // Disabled: WhatsApp is off until approvals and number links are proven at the data plane.
   // app.use(`${BASE}/surfaces/:channel`, messagingRouter);
   // Off: Spaces thread mentions only (2026-11-12).
-  // Its triggers also need the automations write routes in the spec's clawSessionRoutes.
+  // Its triggers also need Spaces' automations routes (trigger types, create, submit, delete, webhook) for a user.
   // app.use(`${BASE}/chain-workflows`, requireAuth, chainWorkflowsRouter);
   app.use(`${BASE}/spaces`, requireAuth, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);

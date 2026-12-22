@@ -56,6 +56,13 @@ describe('the paths a session is sent on', () => {
     ]);
   });
 
+  it('gives the dashboard inside the mobile app the same single "/" cookie, set and cleared', () => {
+    const webView = { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 lotusWebEngine' };
+    const native = ['xyne_claw_ws-1_token /claw/api', 'xyne_last_workspace /', 'xyne_ws_ws-1_token /'];
+    expect(cookies(webView, (req, res) => setAccessCookies(req, res, 'ws-1', minted))).toEqual(native);
+    expect(cookies(webView, (req, res) => clearAccessCookies(req, res))).toEqual(native);
+  });
+
   it('clears each cookie on the path it was set for', () => {
     expect(cookies({}, (req, res) => clearAccessCookies(req, res))).toEqual(browser);
   });
