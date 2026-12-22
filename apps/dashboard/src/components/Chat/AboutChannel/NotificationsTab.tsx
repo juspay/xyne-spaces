@@ -3,7 +3,7 @@ import { useZero } from '../../../hooks/useZero';
 import { Channel, NotificationLevel, ChannelScopeType } from '@xyne/shared';
 import { mutators } from '../../../zero/mutators';
 import { Monitor, Smartphone } from 'lucide-react';
-import * as Switch from '@radix-ui/react-switch';
+import { Switch } from '../../ui/Switch';
 
 import { cn } from '../../../utils/classNames';
 import { useGlobalNotificationSettings } from '../../../hooks/useGlobalNotificationSettings';
@@ -99,18 +99,6 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
     );
   };
 
-  const switchClass = cn(
-    'relative inline-flex h-5 w-9 items-center rounded-full',
-    'bg-muted transition-colors duration-200',
-    'data-[state=checked]:bg-primary',
-    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40',
-  );
-  const thumbClass = cn(
-    'block h-4 w-4 rounded-full bg-background shadow-xs',
-    'transition-transform duration-200',
-    'translate-x-0.5 data-[state=checked]:translate-x-4',
-  );
-
   if (!isParticipant) {
     return (
       <div className='p-4 text-sm text-muted-foreground'>
@@ -135,7 +123,7 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                   Desktop
                 </label>
               </div>
-              <Switch.Root
+              <Switch
                 id='desktop-toggle'
                 checked={desktopEnabled}
                 disabled={!settingsReady}
@@ -144,10 +132,8 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                 }
                 data-track-category='NOTIFICATIONS'
                 data-track-name='toggle_desktop_notifications'
-                className={cn(switchClass, !settingsReady && 'opacity-40 cursor-not-allowed')}
-              >
-                <Switch.Thumb className={thumbClass} />
-              </Switch.Root>
+                trackMetadata={null}
+              />
             </div>
 
             {/* Level picker — only for regular channels when toggle is ON */}
@@ -188,7 +174,7 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                   Mobile
                 </label>
               </div>
-              <Switch.Root
+              <Switch
                 id='mobile-toggle'
                 checked={mobileEnabled}
                 disabled={!settingsReady}
@@ -197,10 +183,8 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                 }
                 data-track-category='NOTIFICATIONS'
                 data-track-name='toggle_mobile_notifications'
-                className={cn(switchClass, !settingsReady && 'opacity-40 cursor-not-allowed')}
-              >
-                <Switch.Thumb className={thumbClass} />
-              </Switch.Root>
+                trackMetadata={null}
+              />
             </div>
 
             {/* Level picker — only for regular channels when toggle is ON */}
@@ -245,7 +229,7 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                     )}
                   </div>
                 </div>
-                <Switch.Root
+                <Switch
                   id='channel-thread-reply-toggle'
                   checked={displayedThreadReply}
                   disabled={!settingsReady || !hasAnyDeliveryEnabled}
@@ -260,13 +244,8 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                   }}
                   data-track-category='NOTIFICATIONS'
                   data-track-name='toggle_channel_thread_reply'
-                  className={cn(
-                    switchClass,
-                    (!settingsReady || !hasAnyDeliveryEnabled) && 'opacity-40 cursor-not-allowed',
-                  )}
-                >
-                  <Switch.Thumb className={thumbClass} />
-                </Switch.Root>
+                  trackMetadata={null}
+                />
               </div>
 
               {/* @channel / @here */}
@@ -284,7 +263,7 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                     )}
                   </div>
                 </div>
-                <Switch.Root
+                <Switch
                   id='channel-wide-mentions-toggle'
                   checked={displayedChannelWideMentions}
                   disabled={!settingsReady || !hasAnyDeliveryEnabled}
@@ -299,13 +278,8 @@ const NotificationsTab = ({ channel, isParticipant }: NotificationsTabProps): Re
                   }}
                   data-track-category='NOTIFICATIONS'
                   data-track-name='toggle_channel_wide_mentions'
-                  className={cn(
-                    switchClass,
-                    (!settingsReady || !hasAnyDeliveryEnabled) && 'opacity-40 cursor-not-allowed',
-                  )}
-                >
-                  <Switch.Thumb className={thumbClass} />
-                </Switch.Root>
+                  trackMetadata={null}
+                />
               </div>
             </>
           )}

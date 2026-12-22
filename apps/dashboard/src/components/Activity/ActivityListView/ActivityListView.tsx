@@ -15,7 +15,6 @@ import { isCanvasActivity } from '../isCanvasActivity';
 import { isAllVisibleActivity } from '../../../utils/activityVisibility';
 import { NofocusRefProvider } from '../ActivityItemCard';
 import { GroupedTicketActivity } from '../GroupedTicketActivity';
-import * as Switch from '@radix-ui/react-switch';
 import { cn } from '../../../utils/classNames';
 import type { ActivityWithRelated } from '../../../types/activity';
 import { ActivityClassification, UserType } from '@xyne/shared';
@@ -72,6 +71,7 @@ import {
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '@/components/ui/Button';
+import { Switch } from '../../ui/Switch';
 
 type ActivityTab =
   | 'all'
@@ -978,30 +978,17 @@ const ActivityListView = (): ReactElement => {
               className='flex h-7 items-center gap-2 px-2 rounded-[10px] cursor-pointer select-none transition-colors hover:bg-foreground/6'
             >
               <span className='text-sm font-medium text-muted-foreground'>Unread</span>
-              <Switch.Root
+              <Switch
                 id='activity-unread-toggle'
+                size='sm'
                 checked={showUnreadOnly}
                 onCheckedChange={handleUnreadToggle}
                 aria-label='Show unread only'
                 data-track-category='ACTIVITY'
                 data-track-name='UNREAD_FILTER_TOGGLE'
-                data-track-metadata={JSON.stringify({ filter_value: !showUnreadOnly })}
+                trackMetadata={{ filter_value: !showUnreadOnly }}
                 data-testid='activity-unread-toggle'
-                className={cn(
-                  'relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full',
-                  'bg-sidebar-border transition-colors duration-200',
-                  'data-[state=checked]:bg-primary',
-                  'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40',
-                )}
-              >
-                <Switch.Thumb
-                  className={cn(
-                    'block size-2.5 rounded-full bg-white shadow-xs',
-                    'transition-transform duration-200',
-                    'translate-x-0.5 data-[state=checked]:translate-x-3',
-                  )}
-                />
-              </Switch.Root>
+              />
             </label>
 
             {/* Agent / User actor filter */}
@@ -1159,30 +1146,14 @@ const ActivityListView = (): ReactElement => {
                   {/* Actionable Toggle */}
                   <div className='px-4 py-2 flex items-center justify-between'>
                     <span className='text-sm font-medium text-muted-foreground'>Actionable</span>
-                    <Switch.Root
+                    <Switch
                       checked={actionableToggle}
                       onCheckedChange={handleActionableToggle}
                       data-track-category='ACTIVITY'
                       data-track-name='ACTIONABLE_FILTER_TOGGLE'
-                      data-track-metadata={JSON.stringify({
-                        filter_value: !actionableToggle,
-                      })}
+                      trackMetadata={{ filter_value: !actionableToggle }}
                       data-testid='activity-actionable-toggle'
-                      className={cn(
-                        'relative inline-flex h-5 w-9 items-center rounded-full',
-                        'bg-sidebar-border transition-colors duration-200',
-                        'data-[state=checked]:bg-primary',
-                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40',
-                      )}
-                    >
-                      <Switch.Thumb
-                        className={cn(
-                          'block h-4 w-4 rounded-full bg-white shadow-xs',
-                          'transition-transform duration-200',
-                          'translate-x-0.5 data-[state=checked]:translate-x-4',
-                        )}
-                      />
-                    </Switch.Root>
+                    />
                   </div>
 
                   <div className='border-t border-border my-1'></div>
