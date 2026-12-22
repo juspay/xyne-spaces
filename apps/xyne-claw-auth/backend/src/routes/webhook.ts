@@ -6878,6 +6878,12 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   }
 }
 
+/**
+ * How long a message waits for Redis: Spaces sends it once and stops listening after 15 seconds,
+ * but its run still starts. Well inside the five minutes the sender's approval lasts.
+ */
+const EVENT_CLAIM_WAIT_MS = 2 * 60_000;
+
 // ── Claw agents (Spaces apps with an AGENT bot) ─────────────────────────────
 // Spaces delivers mentions / DMs for an agent's bot user here, with an event
 // token (x-spaces-event) it signed: names the sender (sub), the agent's app
@@ -6902,7 +6908,12 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
     res.status(401).json({ success: false, error: "invalid event token" });
     return;
   }
-  if (!(await claimEventJti(ev.jti))) {
+  const claim = await claimEventJti(ev.jti, EVENT_CLAIM_WAIT_MS);
+  if (claim === "unavailable") {
+    res.status(503).json({ success: false, error: "Service authentication unavailable" });
+    return;
+  }
+  if (claim === "replay") {
     clog.warn(`[webhook/app] event replayed app=${appId} jti=${ev.jti}`);
     res.status(401).json({ success: false, error: "event replayed" });
     return;

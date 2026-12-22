@@ -3094,7 +3094,12 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
   }
-  if (!(await claimEventJti(ev.jti))) {
+  const claim = await claimEventJti(ev.jti);
+  if (claim === "unavailable") {
+    res.status(503).json({ type: "error", message: "Please try again in a moment." } satisfies AppActionResponse);
+    return;
+  }
+  if (claim === "replay") {
     log.warn(`[flow-action/agent] click token replayed app=${sanitizeForLog(appId)}`);
     res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
     return;
