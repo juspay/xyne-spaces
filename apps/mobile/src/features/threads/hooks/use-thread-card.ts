@@ -2,7 +2,10 @@ import { ChannelScopeType, ChannelVisibility } from '@xyne/shared';
 import { queries } from '@xyne/shared/zero/queries';
 import { useMemo } from 'react';
 
-import type { MessageAttachment } from '@/src/hooks/useThreadConversationPreview';
+import {
+  toMessageAttachment,
+  type MessageAttachment,
+} from '@/src/hooks/useThreadConversationPreview';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { useChannel, useChannelDisplayName } from '@/src/hooks/useChannels';
 import { useUsersById } from '@/src/hooks/useUsers';
@@ -37,24 +40,6 @@ export type ThreadCardData =
       isYourThread: boolean;
       card: ThreadCardModel<ThreadCardMessage>;
     };
-
-type QueryAttachment = {
-  readonly id: string;
-  readonly mimetype?: string | null;
-  readonly originalFilename?: string | null;
-  readonly size?: number | null;
-  readonly metadata?: unknown;
-};
-
-function toAttachment(attachment: QueryAttachment): MessageAttachment {
-  return {
-    id: attachment.id,
-    mimetype: attachment.mimetype ?? 'application/octet-stream',
-    ...(attachment.originalFilename ? { originalFilename: attachment.originalFilename } : {}),
-    ...(attachment.size !== null && attachment.size !== undefined ? { size: attachment.size } : {}),
-    ...(attachment.metadata ? { metadata: attachment.metadata as { duration?: number } } : {}),
-  };
-}
 
 /**
  * One thread of the list, as its card shows it: where it lives, who's in it,
@@ -96,7 +81,7 @@ export function useThreadCard(row: ConversationParticipantRow, selfId: string): 
       edited: !!message.edited,
       msgType: String(message.msgType ?? ''),
       senderName: message.senderId === selfId ? 'You' : nameOf(message.senderId),
-      attachments: (message.attachments ?? []).map(toAttachment),
+      attachments: (message.attachments ?? []).map(toMessageAttachment),
     }));
 
     // The participant row is live; the list's row can be a page behind. A
