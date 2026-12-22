@@ -32,7 +32,7 @@ import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-
 import { twinReplyMetricsRouter } from "./control-center-twin-metrics.js";
 import { normalizeError } from "../mcp/adapters/fleet-stats.js";
 import { guard } from "../acl/guard.js";
-import { isPerson, principalOf } from "../acl/principal.js";
+import { addGrant, isPerson, principalOf, runAs } from "../acl/principal.js";
 import { orgRun, orgView } from "../acl/policies/agent-run.js";
 import { member } from "../acl/policies/org.js";
 
@@ -64,12 +64,14 @@ async function ensureCCSubscriber(): Promise<void> {
   sub.on("message", (_ch: string, msg: string) => ccBus.emit("cc", msg));
 }
 
-/** sessionId → its AgentRun's org and person, for org-filtering events and approvals. */
+/** org + sessionId → the run's org and person, for filtering events. Keyed by the asking admin's org: what
+ *  one org's admin can't see must not answer for another's. */
 const sessionRunCache = new Map<string, Promise<{ orgId: string; userId: string } | null>>();
 const SESSION_ORG_CACHE_MAX = 10_000;
 
-function runOfSession(sessionId: string): Promise<{ orgId: string; userId: string } | null> {
-  const cached = sessionRunCache.get(sessionId);
+function runOfSession(orgId: string, sessionId: string): Promise<{ orgId: string; userId: string } | null> {
+  const key = `${orgId}:${sessionId}`;
+  const cached = sessionRunCache.get(key);
   if (cached) return cached;
   if (sessionRunCache.size >= SESSION_ORG_CACHE_MAX) {
     const oldest = sessionRunCache.keys().next().value;
@@ -78,14 +80,15 @@ function runOfSession(sessionId: string): Promise<{ orgId: string; userId: strin
   const lookup = prisma.agentRun
     .findUnique({ where: { sessionId }, select: { orgId: true, userId: true } })
     .catch(() => null);
-  sessionRunCache.set(sessionId, lookup);
+  sessionRunCache.set(key, lookup);
   // Cache only hits: a cc:events start signal can arrive before its run row is written.
-  void lookup.then((run) => { if (!run) sessionRunCache.delete(sessionId); });
+  void lookup.then((run) => { if (!run) sessionRunCache.delete(key); });
   return lookup;
 }
 
+/** The org of the run, when the caller may see it. */
 async function orgOfSession(sessionId: string): Promise<string | null> {
-  return (await runOfSession(sessionId))?.orgId ?? null;
+  return (await prisma.agentRun.findUnique({ where: { sessionId }, select: { orgId: true } }))?.orgId ?? null;
 }
 
 /* ─────────────────────────────────────────────────────────────────────
@@ -200,9 +203,7 @@ async function getAllApprovals(): Promise<ControlCenterApproval[]> {
  * run (heartbeat / reflex, lib/agent-owned-runs.ts). A run with no row is
  * treated as a person's.
  */
-async function canResolveApproval(req: Request, sessionId: string, orgId: string): Promise<boolean> {
-  const requesterId = getRequesterId(req);
-  const admin = !!requesterId && (await isAgentAdmin(requesterId, orgId));
+async function canResolveApproval(req: Request, sessionId: string, orgId: string, admin: boolean): Promise<boolean> {
   const run = await prisma.agentRun.findUnique({
     where: { sessionId },
     select: { userId: true, triggerSource: true, orgId: true },
@@ -223,10 +224,15 @@ async function resolveApproval(
   const raw = await redis.get(`${APPROVAL_PREFIX}${id}`);
   if (!raw) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
   const approval = JSON.parse(raw) as ControlCenterApproval;
+  if (!orgId) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+  // An agent admin may look at the org's run, to see whose it is.
+  const requesterId = getRequesterId(req);
+  const admin = !!requesterId && (await isAgentAdmin(requesterId, orgId));
+  if (admin) addGrant("AgentRun", { sessionId: approval.sessionId, orgId }, { read: true });
   // Another org's approval is "not found"; an approval without orgId takes its run's org.
   const approvalOrgId = approval.orgId ?? (await orgOfSession(approval.sessionId));
-  if (!orgId || approvalOrgId !== orgId) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
-  if (!(await canResolveApproval(req, approval.sessionId, orgId))) {
+  if (approvalOrgId !== orgId) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+  if (!(await canResolveApproval(req, approval.sessionId, orgId, admin))) {
     throw Object.assign(new Error("FORBIDDEN"), { code: "FORBIDDEN" });
   }
   if (approval.status !== "pending") {
@@ -726,7 +732,11 @@ router.get("/events", guard({ who: ["user"], check: orgView }), async (req: Requ
     try { event = JSON.parse(msg) as Record<string, unknown>; } catch { return; }
     const sessionId = event["sessionId"];
     if (typeof sessionId !== "string" || !orgId) return;
-    void runOfSession(sessionId).then((run) => {
+    // The bus delivers outside this request: look the run up as the admin, with the org's runs open.
+    void runAs(p, () => {
+      addGrant("AgentRun", { orgId }, { read: true });
+      return runOfSession(orgId, sessionId);
+    }).then((run) => {
       if (run?.orgId !== orgId || res.writableEnded) return;
       if ("toolLabel" in event && !ids.includes(run.userId)) {
         const { toolLabel: _withheld, ...rest } = event;

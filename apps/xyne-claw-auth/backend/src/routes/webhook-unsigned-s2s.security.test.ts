@@ -106,7 +106,7 @@ vi.mock("./tools.js", () => ({
 // so stub the package. Prisma.JsonNull and PrismaClient are the only
 // runtime values the graph touches at module scope.
 vi.mock("@prisma/client", () => ({
-  Prisma: { JsonNull: Symbol("JsonNull") },
+  Prisma: { JsonNull: Symbol("JsonNull"), defineExtension: (x: unknown) => x },
   PrismaClient: class MockPrismaClient {},
 }));
 

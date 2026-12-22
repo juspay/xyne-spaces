@@ -41,6 +41,12 @@ describe("agentRunRepository.startRetry", () => {
     });
   });
 
+  it("keeps the mark of a run that used its person's own credential, so its thread doesn't share the retry", async () => {
+    db.rows = [{ ...root, usedUserToken: true }];
+    await agentRunRepository.startRetry("sess-root", "sess-retry-1", "c");
+    expect(db.rows.find((r) => r["sessionId"] === "sess-retry-1")?.["usedUserToken"]).toBe(true);
+  });
+
   it("keeps the first run as the root of a retry of a retry", async () => {
     await agentRunRepository.startRetry("sess-root", "sess-retry-1", "c");
     await agentRunRepository.startRetry("sess-retry-1", "sess-retry-2", "c");

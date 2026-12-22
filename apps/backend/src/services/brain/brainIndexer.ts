@@ -37,6 +37,7 @@ import { db } from '@/database/client';
 import { getStorageService } from '@/services/storage';
 import { SafeStorageService } from '@/services/storage/safeStorageService';
 import { getEncryptionProvider } from '@/services/encryption/provider';
+import { config } from '@/config/env';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { writeBrainDocument } from '@/services/indexing/orchestratorClient';
 import { VESPA_NAMESPACE } from '@/vespa/client';
@@ -152,6 +153,10 @@ export async function extractItem<P>(item: Pick<Item, 'id' | 'name'>, workspaceI
       plain: result.brain.plain as P,
       sealed: boxAll(result.brain.sealed),
     };
+  }
+  // With encryption on, a file that isn't sealed is a fault upstream: its text isn't read or indexed here.
+  if (config.enc.enableDbEncryption || config.enc.enableStorageEncryption) {
+    throw new Error(`brain: the stored file of item ${item.id} is not encrypted; not indexed`);
   }
   const converted = toText(item.name, bytes);
   if (!converted) throw new Error(`brain: "${item.name}" is not a text or Markdown file`);

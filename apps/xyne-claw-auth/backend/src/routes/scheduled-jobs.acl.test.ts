@@ -329,6 +329,10 @@ describe("a run listing jobs (GET / and /runs)", () => {
 });
 
 describe("a job's result (handleScheduledJobResult)", () => {
+  /** The callback as asRun makes it (lib/run-callbacks.ts): acting as the session's own user. */
+  const resultOf = (run: { sid: string; uid: string }, id: string, payload: Parameters<typeof handleScheduledJobResult>[2]) =>
+    runAs({ kind: "run", userId: run.uid, ids: [run.uid], orgId: ORG1, sessionId: run.sid, agentSlug: "helper" }, () => handleScheduledJobResult(run, id, payload));
+
   beforeEach(() => {
     state.tables["AgentRun"] = [
       { id: "ar-1", sessionId: "sess-job-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", scheduledJobId: "job-a", rootSessionId: "sess-job-a" },
@@ -339,26 +343,26 @@ describe("a job's result (handleScheduledJobResult)", () => {
   });
 
   it("takes the run the scheduler started for this job, or a recovery retry of it", async () => {
-    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).status).toBe(200);
-    expect((await handleScheduledJobResult({ sid: "sess-retry", uid: "user-a" }, "job-a", {})).status).toBe(200);
+    expect((await resultOf({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).status).toBe(200);
+    expect((await resultOf({ sid: "sess-retry", uid: "user-a" }, "job-a", {})).status).toBe(200);
   });
 
   it("delivers once per run: a repeat for a session already delivered is acked and does nothing", async () => {
     state.tables["ScheduledJobRun"] = [{ id: "jr-1", scheduledJobId: "job-a", sessionId: "sess-job-a", status: "completed", completedAt: new Date() }];
-    const repeat = await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", { sessionId: "sess-job-a", status: "completed" });
+    const repeat = await resultOf({ sid: "sess-job-a", uid: "user-a" }, "job-a", { sessionId: "sess-job-a", status: "completed" });
     expect(repeat.status).toBe(200);
     expect(repeat.after).toBeUndefined();
     // A run still waiting for its result is delivered.
     state.tables["ScheduledJobRun"] = [{ id: "jr-1", scheduledJobId: "job-a", sessionId: "sess-job-a", status: "started", completedAt: null }];
-    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).after).toBeTypeOf("function");
+    expect((await resultOf({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).after).toBeTypeOf("function");
   });
 
   it("refuses a session with no row: nothing ties it to the job", async () => {
-    expect((await handleScheduledJobResult({ sid: "sess-unbound", uid: "user-a" }, "job-a", {})).status).toBe(403);
+    expect((await resultOf({ sid: "sess-unbound", uid: "user-a" }, "job-a", {})).status).toBe(403);
   });
 
   it("refuses another run of the job's owner, and this job's run under another user", async () => {
-    expect((await handleScheduledJobResult({ sid: "sess-chat-a", uid: "user-a" }, "job-a", {})).status).toBe(403);
-    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-b" }, "job-a", {})).status).toBe(403);
+    expect((await resultOf({ sid: "sess-chat-a", uid: "user-a" }, "job-a", {})).status).toBe(403);
+    expect((await resultOf({ sid: "sess-job-a", uid: "user-b" }, "job-a", {})).status).toBe(403);
   });
 });

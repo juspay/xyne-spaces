@@ -4,6 +4,7 @@
  */
 import { BRAIN_FOLDERS } from '@xyne/brain-core';
 import { inWorkspace } from '@/bypassAcl/base';
+import { db } from '@/database/client';
 import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import {
   createMissingFolders,
@@ -62,31 +63,38 @@ const ENSURE_ATTEMPTS = 20;
 const ENSURE_RETRY_MS = 250;
 const ENSURE_LOCK_SECONDS = 30;
 
+/** Whether the person claw-auth names is in the workspace it names: the two s2s calls below act for no one else. */
+async function isInWorkspace(userId: string, workspaceId: string): Promise<boolean> {
+  const user = await db.user.findFirst({ where: { id: userId, workspaceId }, select: { id: true } });
+  return user !== null;
+}
+
 /**
  * internal/brain-build-ended: claw-auth says the person's build run ended (an s2s call, no
- * request user). The batch it left unfinished is stopped, in the person's workspace.
+ * request user). The batch it left unfinished is stopped, in the person's workspace. Null when the
+ * person isn't in that workspace.
  */
 export function endBuildRunInWorkspace(
   userId: string,
   workspaceId: string,
   runStartedAt?: number,
   stoppedByPerson?: boolean,
-): Promise<{ stopped: boolean; waiting: number; lastBatchFailed: boolean }> {
+): Promise<{ stopped: boolean; waiting: number; lastBatchFailed: boolean } | null> {
   return inWorkspace(
-    ['BrainInboxItem', 'BrainPage', 'Collection', 'CollectionItem'],
+    ['User', 'BrainInboxItem', 'BrainPage', 'Collection', 'CollectionItem'],
     'brain: stop the batch a build run left unfinished and count what still waits',
     { userId, workspaceId },
-    () => endBuildRun(userId, workspaceId, runStartedAt, stoppedByPerson),
+    async () => ((await isInWorkspace(userId, workspaceId)) ? endBuildRun(userId, workspaceId, runStartedAt, stoppedByPerson) : null),
   );
 }
 
-/** internal/brain-retry-given-up: the person asked, on their brain card, to try the sources given up on again. */
-export function retryGivenUpInWorkspace(userId: string, workspaceId: string): Promise<number> {
+/** internal/brain-retry-given-up: the person asked, on their brain card, to try the sources given up on again. Null as above. */
+export function retryGivenUpInWorkspace(userId: string, workspaceId: string): Promise<number | null> {
   return inWorkspace(
-    ['BrainInboxItem'],
+    ['User', 'BrainInboxItem'],
     'brain: put the sources given up on back in the queue',
     { userId, workspaceId },
-    () => retryGivenUp(userId, workspaceId),
+    async () => ((await isInWorkspace(userId, workspaceId)) ? retryGivenUp(userId, workspaceId) : null),
   );
 }
 

@@ -18,6 +18,7 @@ const brainFailureReason = z.enum(['empty', 'unreadable', 'pages-refused', 'out-
  * state or a key, never free text (@xyne/brain-core leaves anything else out before it is sent).
  */
 const dayOrEmpty = z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/);
+const sourceId = z.string().regex(/^s_[0-9a-f]{12}$/);
 const sourceIdOrEmpty = z.string().regex(/^(s_[0-9a-f]{12})?$/);
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/);
 const slugOrEmpty = z.string().regex(/^([a-z0-9][a-z0-9-]{0,99})?$/);
@@ -25,16 +26,25 @@ const slugOrEmpty = z.string().regex(/^([a-z0-9][a-z0-9-]{0,99})?$/);
 const name = z.string().min(1).max(100).regex(/^\P{Cc}*$/u);
 const nameOrEmpty = z.string().max(100).regex(/^\P{Cc}*$/u);
 
-/** A brain page's row fields, as @xyne/brain-core `pageFieldsOf` reads them from the page. */
+/** Every kind of thing and event page (@xyne/brain-core THING_KINDS and EVENT_KINDS). */
+const pageKind = z.enum([
+  'product', 'project', 'track', 'component', 'ticket', 'document', 'concept', 'tool', 'team', 'customer', 'meeting-series', 'person',
+  'decision', 'meeting', 'incident', 'release', 'change', 'status', 'milestone', 'restructure',
+]);
+
+/**
+ * A brain page's row fields, as @xyne/brain-core `pageFieldsOf` reads them from the page. The list limits are
+ * its ROW_LIMITS, which the encryption service holds an extracted file to as well (brain_plain.rs).
+ */
 const brainPageRowFields = z.object({
-  kind: z.string().min(1).max(50),
+  kind: pageKind,
   date: dayOrEmpty,
   partOf: slugOrEmpty,
   affects: z.array(slug).max(200),
   causedBy: z.array(slug).max(200),
   supersedes: z.array(slug).max(200),
   links: z.array(slug).max(2000),
-  sourceIds: z.array(z.string().max(50)).max(2000),
+  sourceIds: z.array(sourceId).max(2000),
   participants: z.array(name).max(200),
   state: z.enum(['', 'not-started', 'in-progress', 'blocked', 'in-review', 'done', 'dropped']),
   owner: nameOrEmpty,
@@ -56,7 +66,7 @@ const brainTaskRowFields = z.object({
   firstDate: dayOrEmpty,
   firstSourceId: sourceIdOrEmpty,
   lastDate: dayOrEmpty,
-  sourceIds: z.array(z.string().max(50)).max(2000),
+  sourceIds: z.array(sourceId).max(2000),
 });
 
 /**

@@ -432,8 +432,6 @@ export type SealValueFileInput = {
   workspaceId: string;
   /** The sealed value, as `openForEncryptionService` hands it over (still ciphertext). */
   value: string;
-  /** Plaintext bytes per chunk; the service's default when omitted. */
-  chunkSize?: number;
 };
 
 export type OpenFileChunksInput = TransitCaller & {

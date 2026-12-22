@@ -5,8 +5,12 @@ const isAgentAdmin = vi.fn();
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../db.js", () => ({ prisma: { agentRun: { findMany } } }));
-vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin }));
+vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin, isOrgAdmin: vi.fn(async () => false) }));
 
+const { runAs, grantsFor } = await import("../../acl/principal.js");
+type Principal = import("../../acl/principal.js").Principal;
+// The tool runs under the calling run's principal (routes/mcp.ts): here an admin's run in "org".
+const adminRun: Principal = { kind: "run", userId: "admin", ids: ["admin"], orgId: "org", sessionId: "s-ops", agentSlug: "ops" };
 const { buildFleetStats, handleGetFleetStats, normalizeError, summarizeBaseline, summarizeToolUsage } = await import("./fleet-stats.js");
 type Row = import("./fleet-stats.js").FleetRunRow;
 
@@ -172,6 +176,16 @@ describe("handleGetFleetStats", () => {
     expect(findMany).not.toHaveBeenCalled();
   });
 
+  it("refuses an admin's run acting in another org, and an agent-owned run", async () => {
+    isAgentAdmin.mockResolvedValue(true);
+    const elsewhere: Principal = { ...adminRun, orgId: "org-2" };
+    expect(JSON.parse(await runAs(elsewhere, () => handleGetFleetStats({}, "org", "admin"))).error).toMatch(/admins of this org/);
+    isAgentAdmin.mockImplementation(async (userId: string) => userId !== "agent");
+    const agentRun: Principal = { kind: "run", userId: "agent", ids: ["agent"], orgId: "org", sessionId: "s-a", agentSlug: "ops" };
+    expect(JSON.parse(await runAs(agentRun, () => handleGetFleetStats({}, "org", "agent"))).error).toMatch(/admins of this org/);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
   it("requires an org and a requester", async () => {
     expect(JSON.parse(await handleGetFleetStats({}, undefined, "user")).error).toMatch(/contextOrgId/);
     expect(JSON.parse(await handleGetFleetStats({}, "org", undefined)).error).toMatch(/admins of this org/);
@@ -192,7 +206,14 @@ describe("handleGetFleetStats", () => {
       .mockResolvedValueOnce([
         { agentSlug: "a", status: "completed", error: null, startedAt: started, completedAt: new Date(started.getTime() + 12_000) },
       ]);
-    const out = JSON.parse(await handleGetFleetStats({ hours: 999, baselineDays: 0, agentSlugs: ["a", " ", 3] }, "org", "admin"));
+    let grants: readonly object[] = [];
+    const out = JSON.parse(await runAs(adminRun, async () => {
+      const text = await handleGetFleetStats({ hours: 999, baselineDays: 0, agentSlugs: ["a", " ", 3] }, "org", "admin");
+      grants = grantsFor("AgentRun");
+      return text;
+    }));
+    // The org's runs open to the admin's run, so the backstop doesn't narrow them to the admin's own.
+    expect(grants).toEqual([{ orgId: "org" }]);
     expect(out.window.hours).toBe(168);
     expect(out.baselineDays).toBe(1);
     expect(out.agents[0]).toMatchObject({ agentSlug: "a", runs: 1, p50S: 12, ratingsUp: 1, p95ChangePct: 0 });

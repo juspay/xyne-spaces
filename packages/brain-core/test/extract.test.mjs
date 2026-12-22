@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyTaskChange, brainExtract, isBrainExtractProfile, pageFieldsOf, parsePage, renderTask } from "../dist/index.js";
+import { applyTaskChange, brainExtract, isBrainExtractProfile, pageFieldsOf, parsePage, renderTask, ROW_LIMITS } from "../dist/index.js";
 
 const S1 = "s_0123456789ab";
 
@@ -94,4 +94,13 @@ test("brain extract: a page that doesn't parse is refused without quoting it", (
   assert.throws(() => brainExtract("brain-thing", "x.md", "no frontmatter, secret words"), (err) => !String(err.message).includes("secret"));
   assert.ok(isBrainExtractProfile("brain-task"));
   assert.ok(!isBrainExtractProfile("text"));
+});
+
+test("a row field stops at its limit, in the write tools and the file job alike", () => {
+  const people = Array.from({ length: ROW_LIMITS.participants + 5 }, (_, i) => `Person ${i}`);
+  const slugs = Array.from({ length: ROW_LIMITS.refs + 5 }, (_, i) => `page-${i}`);
+  const big = page.replace("participants: [Asha K]", `participants: [${people.join(", ")}]`).replace("affects: [vespa]", `affects: [${slugs.join(", ")}]`);
+  const { plain } = brainExtract("brain-event", "moved-to-vespa.md", big).brain;
+  const fields = pageFieldsOf(parsePage("event/moved-to-vespa.md", big).page);
+  for (const row of [plain, fields]) assert.deepEqual([row.participants.length, row.affects.length], [ROW_LIMITS.participants, ROW_LIMITS.refs]);
 });

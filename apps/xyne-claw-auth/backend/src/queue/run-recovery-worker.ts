@@ -12,7 +12,9 @@ import type { BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
-import { retrySession } from "../lib/agent-owned-run.js";
+import { isAgentRunUser, retrySession } from "../lib/agent-owned-run.js";
+import { runAs, type Principal } from "../acl/principal.js";
+import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
 const log = createLogger("run-recovery-worker");
 
@@ -109,6 +111,11 @@ export interface RecoverySessionContext {
   agentSlug?: string | undefined;
   agentName?: string | undefined;
   responseMode: "conversation" | "approval";
+  /** The sender's approval and what it names, for a run put back in the queue (session-context.ts). */
+  runApproval?: string;
+  runMessage?: string;
+  spacesAgent?: string;
+  senderSpacesUserId?: string;
   /** Posts as the agent's bot (fresh token per call). */
   bot: BotRef;
   spacesAppId: string;
@@ -366,6 +373,10 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     ...(dispatchPayload.context ? { context: dispatchPayload.context } : {}),
     ...(sessionContext.resultForwardUrl ? { resultForwardUrl: sessionContext.resultForwardUrl } : {}),
     ...(sessionContext.resolveMentions ? { resolveMentions: sessionContext.resolveMentions } : {}),
+    ...(sessionContext.runApproval ? { runApproval: sessionContext.runApproval } : {}),
+    ...(sessionContext.runMessage ? { runMessage: sessionContext.runMessage } : {}),
+    ...(sessionContext.spacesAgent ? { spacesAgent: sessionContext.spacesAgent } : {}),
+    ...(sessionContext.runMessage && sessionContext.senderSpacesUserId ? { spacesUserId: sessionContext.senderSpacesUserId } : {}),
     // Keep the experiment context across the queue hop, or the drained run comes
     // back without its ledger tools (see RecoveryDispatchPayload.experiment).
     ...(dispatchPayload.experiment ? { experiment: dispatchPayload.experiment } : {}),
@@ -678,7 +689,21 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
 
 const QUEUED_RECHECK_MS = 60_000;
 
+/** A recovery job acts as its run: the run's person in its org, or the agent for its own run. */
+async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | null> {
+  const { userId, orgId, agentSlug } = state.dispatchPayload;
+  if (!userId || !orgId) return null;
+  return isAgentRunUser(userId) ? agentPrincipal(orgId, agentSlug, state.activeSessionId) : userPrincipal(userId, orgId);
+}
+
 async function processRecoveryJob(job: Job<RunRecoveryJobData>): Promise<void> {
+  const state = await loadState(job.data.rootSessionId);
+  const principal = state ? await recoveryPrincipal(state) : null;
+  if (!principal) return processRecoveryJobAs(job);
+  return runAs(principal, () => processRecoveryJobAs(job));
+}
+
+async function processRecoveryJobAs(job: Job<RunRecoveryJobData>): Promise<void> {
   const data = job.data;
 
   if (data.type === "dispatch") {

@@ -6,8 +6,8 @@ import { transitProxy } from './transit-proxy/index.js';
 import { appsChatActionResponseSchema } from '../apps/chat/index.js';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
-// ─── Claw run callbacks): `x-s2s-key` must be INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY, checked ───
-// ─── by the controllers. Bodies are open here: the controllers check them as app.ts did, ───────
+// ─── Claw run callbacks): claw-auth calls them with its service assertion, checked by the ───────
+// ─── controllers. Bodies are open here: the controllers check them as app.ts did, ───────────────
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
 
 const body = z.unknown();
@@ -84,11 +84,15 @@ export const internal = route('/internal', {
     body,
     response: z.object({ exists: z.boolean(), canAccess: z.boolean() }),
   },
-  /** Claw's result for an email auto-draft run. */
+  /**
+   * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
+   * conversation and channel; `persisted` is false when no such run is waiting.
+   */
   autodraftCallback: {
     method: 'POST',
     path: '/email/autodraft-callback/:conversationId/:channelId',
     params: z.object({ conversationId: z.string(), channelId: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: callbackResponse,
   },
@@ -147,7 +151,8 @@ export const internal = route('/internal', {
   /**
    * A person's brain build run ended, however it ended (xyne-claw-auth, when the run's result comes
    * back or its recovery gives up). The backend stops the batch the run left unfinished, so the
-   * brain card shows Continue at once. Claw-only: claw-auth's service assertion.
+   * brain card shows Continue at once. Claw-only: claw-auth's service assertion. 404 when the person isn't in
+   * the workspace.
    */
   brainBuildEnded: {
     method: 'POST',
@@ -164,7 +169,8 @@ export const internal = route('/internal', {
   },
   /**
    * The person clicked Try again on their brain card: the sources given up on (3 failed tries) wait for
-   * the next Build all again. claw-auth checked that the clicker is the brain's owner.
+   * the next Build all again. claw-auth checks that the clicker is the brain's owner; the backend, that this
+   * person is in this workspace (404 otherwise).
    */
   brainRetryGivenUp: {
     method: 'POST',

@@ -32,6 +32,7 @@ import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
 import { createHash, randomUUID } from 'node:crypto';
 import { redisService } from './redisService';
+import { registerAutoDraftRun } from './autoDraftRunStore';
 import {
   clearConversationAgentProgress,
   listConversationAgentProgress,
@@ -827,7 +828,8 @@ export class EmailService {
             conversationId,
           });
       const clawTask = await unreadableTextValue(clawTaskText, { workspaceId });
-      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
+      // The callback is accepted only for this run, so an unrecorded run is not dispatched.
+      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}${await registerAutoDraftRun(conversationId, channelId)}`;
       const dispatched = await clawClient.runAgentForAutomation({
         sessionId: randomUUID(),
         agentSlug: effectiveAgentSlug,

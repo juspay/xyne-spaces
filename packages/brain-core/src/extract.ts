@@ -62,17 +62,23 @@ export interface BrainPageFields {
   updatedAt: string;
 }
 
+/**
+ * How many entries a row field may have, as the backend's contract (brainPageRowFields in @xyne/spec) and the
+ * encryption service (brain_plain.rs) check. The file keeps them all; only its row stops at these.
+ */
+export const ROW_LIMITS = { refs: 200, participants: 200, aliases: 100, links: 2000, sourceIds: 2000 } as const;
+
 /** The names and slugs of a page that may be readable: anything else in their place (free text) is left out. */
 function readableOf(page: Page | BrainPagePlain) {
-  const slugs = (values: string[]): string[] => values.filter((value) => SLUG_RE.test(value));
+  const slugs = (values: string[]): string[] => values.filter((value) => SLUG_RE.test(value)).slice(0, ROW_LIMITS.refs);
   return {
     partOf: SLUG_RE.test(page.partOf) ? page.partOf : "",
     affects: slugs(page.affects),
     causedBy: slugs(page.causedBy),
     supersedes: slugs(page.supersedes),
-    participants: page.participants.filter(isName),
+    participants: page.participants.filter(isName).slice(0, ROW_LIMITS.participants),
     owner: isName(page.owner) ? page.owner : "",
-    aliases: page.kind === "person" ? page.aliases.filter(isName) : [],
+    aliases: page.kind === "person" ? page.aliases.filter(isName).slice(0, ROW_LIMITS.aliases) : [],
   };
 }
 
@@ -82,8 +88,8 @@ export function pageFieldsOf(page: Page | BrainPagePlain): BrainPageFields {
     ...readableOf(page),
     kind: page.kind,
     date: page.date,
-    links: [...new Set(Object.values(page.links))].filter((slug) => SLUG_RE.test(slug)),
-    sourceIds: page.sourceIds,
+    links: [...new Set(Object.values(page.links))].filter((slug) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.links),
+    sourceIds: page.sourceIds.slice(0, ROW_LIMITS.sourceIds),
     state: page.state,
     updatedAt: page.updatedAt,
   };
@@ -145,7 +151,7 @@ export function taskFieldsOf(task: Task): BrainTaskFields {
     firstDate: first?.date ?? "",
     firstSourceId: first?.sourceId ?? "",
     lastDate: task.history.at(-1)?.date ?? "",
-    sourceIds: [...new Set(task.history.map((entry) => entry.sourceId))],
+    sourceIds: [...new Set(task.history.map((entry) => entry.sourceId))].slice(0, ROW_LIMITS.sourceIds),
   };
 }
 
@@ -194,12 +200,12 @@ function extractPage(folder: "thing" | "event", fileName: string, text: string):
         type: page.type,
         kind: page.kind,
         date: page.date,
-        links: Object.fromEntries(Object.entries(page.links).filter(([, slug]) => SLUG_RE.test(slug))),
+        links: Object.fromEntries(Object.entries(page.links).filter(([, slug]) => SLUG_RE.test(slug)).slice(0, ROW_LIMITS.links)),
         state: page.state,
         status: page.status === "validated" ? "validated" : "draft",
         updatedAt: page.updatedAt,
-        footnotes: Object.values(page.footnotes),
-        sourceIds: page.sourceIds,
+        footnotes: Object.values(page.footnotes).slice(0, ROW_LIMITS.sourceIds),
+        sourceIds: page.sourceIds.slice(0, ROW_LIMITS.sourceIds),
         path: `${page.type}/${page.slug}.md`,
         problems: errors.length,
       },

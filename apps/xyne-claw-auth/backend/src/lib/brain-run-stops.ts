@@ -9,10 +9,21 @@ import { redisService } from "../redis.js";
 const stoppedKey = (sessionId: string) => `brain-card:stopped:${sessionId}`;
 const STOPPED_TTL_SECONDS = 24 * 60 * 60;
 
-/** Remember that run `sessionId` was stopped. Never throws. */
+/** How long a stop waits for Redis before it goes on without the note: Redis being down must not hold up a stop. */
+const NOTE_WAIT_MS = 500;
+
+/** Remember that run `sessionId` was stopped. Never throws, and never holds the stop up for long. */
 export async function noteRunStopped(sessionId: string): Promise<void> {
   if (!sessionId) return;
-  await redisService.getConnection().set(stoppedKey(sessionId), "1", "EX", STOPPED_TTL_SECONDS).catch(() => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const noted = redisService.getConnection().set(stoppedKey(sessionId), "1", "EX", STOPPED_TTL_SECONDS).catch(() => undefined);
+    await Promise.race([noted, new Promise((resolve) => { timer = setTimeout(resolve, NOTE_WAIT_MS); })]);
+  } catch {
+    // No Redis connection: the stop itself still goes ahead.
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Whether any of these runs was stopped. */

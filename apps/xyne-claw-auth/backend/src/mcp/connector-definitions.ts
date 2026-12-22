@@ -92,7 +92,7 @@ export function isWriteToolUnderPolicy(
  */
 export function isWriteTool(definition: ResolvedConnectorDefinition | undefined, tool: string): boolean {
   if (!definition) return true;
-  if (definition.selfScopedWrites.includes(tool)) return false;
+  if (definition.selfScopedWrites?.includes(tool)) return false;
   if (definition.writePolicy) return isWriteToolUnderPolicy(definition.writePolicy, tool);
   return !definition.readTools.includes(tool);
 }
@@ -117,8 +117,7 @@ function buildDynamicDefinition(server: McpServer, row: CustomConnector): Resolv
     healthCheck: parseHealthCheck(row),
     writeTools: writeToolsFromPolicy(writePolicy),
     readTools: writePolicy.mode === "denylist" ? (writePolicy.tools ?? []) : [],
-    // Only code-defined adapters may declare self-scoped writes.
-    selfScopedWrites: [],
+    // No selfScopedWrites: only code-defined adapters may declare them.
     writePolicy,
     staticTools: [],
     forwardFiles: server.forwardFiles === true,

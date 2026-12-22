@@ -6,6 +6,7 @@
  * row. A Spaces write runs at the data plane as the approver (mcp/runner.ts callTool).
  */
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
+import { isConnectorTool } from "xyne-claw-shared/mcp/connector-tools/index";
 import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 import { prisma } from "../db.js";
 import { resolveConnectorDefinitionForUser } from "../mcp/connector-definitions.js";
@@ -113,6 +114,8 @@ export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ re
     write.agentSlug,
     effective.instance,
     {},
+    // Claw's own tools for the connector run in their own server, as in a run (routes/mcp.ts).
+    { connectorTools: isConnectorTool(write.serverType, write.tool) },
   );
   // The agent the write is for, whose grants a connection that isn't the person's own needs
   // (data plane grants.rs); in the connection's org when the caller had none, as the loader falls

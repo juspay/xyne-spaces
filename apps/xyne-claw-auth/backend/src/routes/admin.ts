@@ -20,7 +20,7 @@ import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg } from "../lib/con
 import { orgCredentialsFallBack } from "../lib/connector-availability.js";
 
 import { guard, type GuardSpec } from "../acl/guard.js";
-import { isPersonInOrg, principalOf } from "../acl/principal.js";
+import { addGrant, isPersonInOrg, principalOf } from "../acl/principal.js";
 // The run views below are an agent admin's: orgView checks that and opens the org's runs.
 import { orgView } from "../acl/policies/agent-run.js";
 import * as org from "../acl/policies/org.js";
@@ -305,6 +305,7 @@ router.get("/scheduled-jobs", guard({ who: ["user"], check: org.agentAdmin }), a
   // The admin's org-wide view (the guard checked they're an agent admin): their own org's jobs.
   const p = principalOf(req);
   if (!isPersonInOrg(p)) throw notFound("Not found");
+  addGrant("ScheduledJob", { orgId: p.orgId }, { read: true });
 
   const where: Record<string, unknown> = { orgId: p.orgId };
   if (status) where["status"] = status;

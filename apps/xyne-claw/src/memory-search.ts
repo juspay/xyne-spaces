@@ -7,7 +7,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { bankIdForAgent, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { bankIdForAgent, bankIdForAgentOrg, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import type { RecalledMemory } from "xyne-claw-shared";
 import { HINDSIGHT, SERVER } from "./config.js";
 import { jaccard, wordSet } from "./text-similarity.js";
@@ -19,6 +19,17 @@ const log = createLogger("memory-search");
 
 const MAX_LIMIT = 12;
 const MIN_LIMIT = 1;
+
+/**
+ * The shared agent bank a run searches: the id claw-auth sent, else the agent's bank in the run's
+ * org. No org → none (there is no slug-only bank). Used by /run and the queued path alike.
+ */
+export function runMemoryBankId(agentSlug: string | undefined, orgId: string | undefined, memoryBankId: string | undefined): string | undefined {
+  const sent = memoryBankId?.trim();
+  if (sent) return sent;
+  const org = orgId?.trim();
+  return org && agentSlug ? bankIdForAgentOrg(agentSlug, org) : undefined;
+}
 
 export function buildMemorySearchTool(
   agentSlug: string,
@@ -135,9 +146,9 @@ export function buildMemorySearchTool(
       const tags = isDigitalTwin ? [userTag, ...(subTag ? [subTag] : [])] : [subTag || "shared"];
       try {
         const provider = getMemoryProvider();
-        const bankId = isDigitalTwin
-          ? bankIdForAgent(agentSlug)
-          : memoryBankId?.trim() || bankIdForAgent(agentSlug);
+        // A shared agent's bank is per org (runMemoryBankId); the twin's is the one fixed bank.
+        const bankId = isDigitalTwin ? bankIdForAgent(agentSlug) : memoryBankId?.trim();
+        if (!bankId) return { content: [{ type: "text" as const, text: "No memory bank for this run." }], details: { error: true } };
         // Over-fetch 2x: session-ingest banks hold many near-copies of the
         // same fact (447 overlapping sessions), and the reranker happily fills
         // the top-N with them. dedupeSimilar below collapses the copies, so we

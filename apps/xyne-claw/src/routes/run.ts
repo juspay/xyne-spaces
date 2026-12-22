@@ -196,7 +196,8 @@ import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../confi
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
-import { buildMemorySearchTool } from "../memory-search.js";
+import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
+import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
 import { buildTwinDeliverTool, type TwinDeliverRef } from "../twin-deliver.js";
@@ -621,7 +622,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryBankId: payloadMemoryBankId,
     senderName,
     channelName,
     mode,
@@ -629,7 +630,10 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     planContinuation,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
+    orgId,
   } = req.body as ValidatedRunPayload;
+  // Agent memory banks are per org; the queued path (run-execution.ts) derives it the same way.
+  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();
@@ -2985,7 +2989,8 @@ async function processBoundTask(
     const effectiveModel = parentProviderConfig?.model ?? LITELLM.model;
     log(`provider=${provider ?? "spaces"} model=${effectiveModel}`);
 
-    if (agentSlug && memoryEnabled) {
+    // Disabled: shared agent memory is off, so only the Digital Twin (per-user memory) gets the tool.
+    if (agentSlug && memoryEnabled && isTwinAgent) {
       allTools.push(buildMemorySearchTool(agentSlug, userId, sessionId, memoryBankId));
       log("Memory enabled — injected memory-search tool");
       // Deterministic file-memory tools (read/write named files) — twin only,
@@ -4359,23 +4364,7 @@ async function processBoundTask(
       ...getPendingActions(),
       ...getCustomPendingActions(),
     ];
-    const dedupedPendingActions = (() => {
-      const seen = new Set<string>();
-      const out: Array<Record<string, unknown>> = [];
-      for (const action of pendingActions) {
-        if (!action || typeof action !== "object") {
-          out.push(action);
-          continue;
-        }
-        const record = action as Record<string, unknown>;
-        const signature = typeof record.signature === "string" ? record.signature : "";
-        const key = signature.length > 0 ? `sig:${signature}` : `raw:${JSON.stringify(record)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(action);
-      }
-      return out;
-    })();
+    const dedupedPendingActions = dedupePendingActions(pendingActions);
     const pendingResponses = getPendingResponses();
     const completedProvider =
       completedAttempt?.provider ?? runtimeProvider ?? "spaces";
@@ -4857,16 +4846,7 @@ async function processBoundTask(
       ...(mcpGetPendingActions?.() ?? []),
       ...(customToolsResult?.getPendingActions() ?? []),
     ];
-    const dedupedPendingActionsAtError = pendingActionsAtError.filter(
-      (action, index, actions) =>
-        index ===
-        actions.findIndex(
-          (candidate) =>
-            candidate.kind === action.kind &&
-            candidate.title === action.title &&
-            candidate.payloadUrl === action.payloadUrl,
-        ),
-    );
+    const dedupedPendingActionsAtError = dedupePendingActions(pendingActionsAtError);
     // An explicit user stop wins over a just-generated answer. Without this, a
     // fast run (e.g. "count to 100") that calls respond-to-user a beat before
     // the cancel lands would post status="completed" and overwrite the user's

@@ -102,7 +102,7 @@ import { runsInternalRouter, runsRouter } from "../routes/runs.js";
 import { metricsRouter } from "../routes/metrics.js";
 import { metricsToolsRouter } from "../routes/metrics-tools.js";
 import { usageRouter, usageInternalRouter } from "../routes/usage.js";
-import { memoryInternalRouter, memoryRouter } from "../routes/memory.js";
+import { memoryInternalRouter, memoryRouter, twinMemoryOnly } from "../routes/memory.js";
 import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
 import { digitalTwinRouter } from "../routes/digital-twin.js";
@@ -370,7 +370,8 @@ function mountWorkspace(app: Express): void {
   // future route that forgets it must still fail closed at the mount. The
   // runtime's memory calls are under /internal/memory (requireAgentRun).
   // The per-request memoization in require-auth.ts makes the second layer free.
-  app.use(`${BASE}/memory`, requireAuth, memoryRouter);
+  // Disabled: shared agent memory is off (twinMemoryOnly).
+  app.use(`${BASE}/memory`, requireAuth, twinMemoryOnly, memoryRouter);
   app.use(`${BASE}/agent-index`, requireAuth, agentIndexRouter);
   app.use(`${BASE}/tool-index`, requireAuth, toolIndexRouter);
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);

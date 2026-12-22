@@ -510,6 +510,7 @@ export async function persistRunStreamResult(args: {
           data: {
             chatMessageId: assistantMsg.id,
             uploaderUserId: args.userId,
+            orgId: args.orgId,
             storageProvider: "gcs",
             url: destPath,
             originalFilename: att.fileName,
@@ -943,7 +944,7 @@ publicRouter.post(
     // brand-new conversation returns []), and the data is a flat list — no
     // recursive joins.
     const existingMessageRows = convId
-      ? await chatMessageRepository.findByConversation(convId)
+      ? await chatMessageRepository.forConversation(convId)
       : [];
     const existingMessages: ChatTreeMessage[] = existingMessageRows.map((m) => ({
           id: m.id,
@@ -1221,6 +1222,7 @@ publicRouter.post(
           const row = await prisma.chatAttachment.create({
             data: {
               uploaderUserId: userId,
+              orgId,
               storageProvider: "gcs",
               url: destPath,
               originalFilename: att.fileName,

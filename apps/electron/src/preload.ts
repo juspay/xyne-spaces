@@ -286,6 +286,7 @@ const electronAPI = {
   generateCSR: (label: string, subjectCN: string) => ipcRenderer.invoke('generate-csr', label, subjectCN),
   storeCertificate: (pem: string) => ipcRenderer.invoke('store-certificate', pem),
   deleteKeys: (commonName: string) => ipcRenderer.invoke('delete-keys', commonName),
+  reEnrollDevice: () => ipcRenderer.invoke('re-enroll-device'),
   checkKeys: (commonName: string) => ipcRenderer.invoke('check-keys', commonName),
   getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
   setUserEmail: (email: string) => ipcRenderer.send('set-user-email', email),

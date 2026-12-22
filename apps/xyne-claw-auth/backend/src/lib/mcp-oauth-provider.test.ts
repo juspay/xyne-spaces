@@ -10,6 +10,7 @@ vi.mock("../config.js", () => ({
 const db = vi.hoisted(() => ({
   prisma: {
     mcpServer: { findUnique: async () => ({ id: "srv" }) },
+    user: { findUnique: async () => ({ orgId: "org-1" }) },
     userMcpConnection: { findFirst: async () => null, create: vi.fn(async () => ({})), update: vi.fn() },
   },
 }));
@@ -39,7 +40,7 @@ const auth = vi.hoisted(() => ({
   verifiedUser: vi.fn<() => { userId: string; via: string } | undefined>(),
 }));
 vi.mock("../middleware/require-auth.js", () => auth);
-vi.mock("./users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id }));
+vi.mock("./users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id, userIdAliasesFor: async (id: string) => [id] }));
 vi.mock("./mcp-credential-vault.js", () => ({ sealMcpCredentials: async () => ({ sealed: true }) }));
 vi.mock("../middleware/rate-limiters.js", () => ({ oauthLimiter: (_req: unknown, _res: unknown, next: () => void) => next() }));
 // The token endpoints are stubbed hosts; the stub stands in for the network, so skip

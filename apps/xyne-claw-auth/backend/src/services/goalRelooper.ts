@@ -121,4 +121,4 @@ export async function persistGoalStart(args: {
   await activeGoalRepository.startOrReplace(args);
 }
 
-export { recordTurnAndDecide, type RelooperDecision } from "../loop-graph/specs/goal.js";
+export { isGoalTurn, recordTurnAndDecide, type RelooperDecision } from "../loop-graph/specs/goal.js";

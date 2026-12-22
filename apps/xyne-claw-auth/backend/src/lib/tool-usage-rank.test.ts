@@ -5,6 +5,7 @@ vi.mock("../repositories/agentRunRepository.js", () => ({
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: vi.fn(), info: vi.fn() }) }));
 
+import { currentPrincipal, grantsFor, runAs } from "../acl/principal.js";
 import { agentRunRepository } from "../repositories/agentRunRepository.js";
 import { createToolUsageRankCache, rankToolsByRuns, TOOL_USAGE_RANK_LIMIT, TOOL_USAGE_WINDOW_MS, toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
 
@@ -122,5 +123,26 @@ describe("toolUsageRankFor", () => {
     inOrg.mockClear();
     expect(await toolUsageRankFor("busy-agent", "org-own")).toEqual(["webfetch"]);
     expect(inOrg).not.toHaveBeenCalled();
+  });
+});
+
+describe("whose runs the shared rank counts", () => {
+  it("the agent's in its org, whoever's run asks: never only that person's, never another org's", async () => {
+    const seen: unknown[] = [];
+    const record = async () => {
+      const p = currentPrincipal();
+      seen.push([p?.kind === "run" ? [p.userId, p.orgId, p.agentSlug] : p, grantsFor("AgentRun")]);
+      return [];
+    };
+    vi.mocked(agentRunRepository.toolsUsedSince).mockImplementationOnce(record);
+    vi.mocked(agentRunRepository.toolsUsedSinceInOrg).mockImplementationOnce(record);
+    const asker = { kind: "user", userId: "u1", ids: ["u1"], orgId: "org-rank" } as const;
+    const left = await runAs(asker, async () => { await toolUsageRankFor("agent-rank", "org-rank"); return grantsFor("AgentRun"); });
+    expect(seen).toEqual([
+      [["agent", "org-rank", "agent-rank"], [{ orgId: "org-rank", agentSlug: "agent-rank" }]],
+      [["agent", "org-rank", "*"], [{ orgId: "org-rank" }]],
+    ]);
+    // Nothing opens for the person whose run asked.
+    expect(left).toEqual([]);
   });
 });

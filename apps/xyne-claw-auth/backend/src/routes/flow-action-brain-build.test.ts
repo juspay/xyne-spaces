@@ -37,7 +37,7 @@ describe("flow-action brain-build", () => {
   });
 
   it("starts only the brain-builder agent the click came to, in the card's own conversation", () => {
-    expect(branch).toContain("findAgentForFlow(BRAIN_BUILDER_AGENT_SLUG, clickAppId)");
+    expect(branch).toContain("findAgentForFlow(BRAIN_BUILDER_AGENT_SLUG, clickAppId, clickOrg())");
     expect(branch).toContain("brainAgent.slug !== BRAIN_BUILDER_AGENT_SLUG");
     expect(branch).toContain("conversationId: brainConversationId");
   });

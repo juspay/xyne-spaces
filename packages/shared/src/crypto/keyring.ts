@@ -56,7 +56,10 @@ export class TransitKeyUnavailableError extends Error {
 }
 
 const TRANSIT_KEY_ID_PREFIX = 'tk-';
+/** What the service encrypts to this client (decrypt only). */
 const DERIVE_INFO = 'transit/v1';
+/** What this client encrypts to the service (encrypt only; F-002). */
+const INBOUND_INFO = 'transit-in/v1';
 const CANVAS_OPEN_INFO = 'canvas-open/v1';
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const;
 
@@ -144,11 +147,15 @@ async function deriveFromShared(
 /**
  * Transit keys by server key version, derived from the client's key pair and the server's
  * public keys. New ciphertext goes under the current version; any listed version decrypts.
+ * One key per direction (F-002): `current()` is what this client encrypts to the service
+ * (info `transit-in/v1`, the only transit key the service opens), `forKeyId()` what the service
+ * encrypted to this client (info `transit/v1`).
  * A key id naming a version not seen yet (a rotated server key) triggers one refetch of the
  * server keys. Keys never leave memory.
  */
 export class TransitKeyring {
   private readonly derived = new Map<number, Promise<TransitAesKey>>();
+  private readonly inbound = new Map<number, Promise<TransitAesKey>>();
   private serverKeys: TransitServerKeys;
   private refetching: Promise<TransitServerKeys> | null = null;
 
@@ -165,11 +172,13 @@ export class TransitKeyring {
     return this.pair.publicKey;
   }
 
+  /** The key new ciphertext for the service goes under (`transit-in/v1`). */
   async current(): Promise<{ key: TransitAesKey; keyId: string }> {
     const version = this.serverKeys.current;
-    return { key: await this.forVersion(version), keyId: transitKeyId(version) };
+    return { key: await this.forVersion(version, this.inbound, INBOUND_INFO), keyId: transitKeyId(version) };
   }
 
+  /** The key the service encrypted `keyId` ciphertext to this client under (`transit/v1`). */
   async forKeyId(keyId: string): Promise<TransitAesKey> {
     const version = parseTransitKeyId(keyId);
     if (version === null) throw new Error(`Not a transit key id: ${keyId}`);
@@ -202,15 +211,19 @@ export class TransitKeyring {
     return this.serverKeys.keys.some(k => k.version === version);
   }
 
-  private forVersion(version: number): Promise<TransitAesKey> {
-    let pending = this.derived.get(version);
+  private forVersion(
+    version: number,
+    cache: Map<number, Promise<TransitAesKey>> = this.derived,
+    info: string = DERIVE_INFO,
+  ): Promise<TransitAesKey> {
+    let pending = cache.get(version);
     if (!pending) {
       const server = this.serverKeys.keys.find(k => k.version === version);
       if (!server)
         return Promise.reject(new Error(`Server transit key version ${version} is not available`));
-      pending = deriveTransitKey(this.pair, server.publicKey);
-      pending.catch(() => this.derived.delete(version));
-      this.derived.set(version, pending);
+      pending = deriveLabeledKey(this.pair, server.publicKey, info);
+      pending.catch(() => cache.delete(version));
+      cache.set(version, pending);
     }
     return pending;
   }
