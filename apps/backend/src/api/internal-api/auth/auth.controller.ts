@@ -1,7 +1,13 @@
+import { AuthProvider } from '@xyne/shared';
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { findOrgMemberForLogin, getLoginPasswordHash } from '@/bypassAcl/authServices';
-import { verifyPassword } from '@/utils/passwordUtils';
+import { findAuthIdentityByEmailData } from '@/bypassAcl/userServices';
+import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
+import { startEmailLoginAttempt } from '@/services/emailLoginLimitService';
+import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
+import { logger } from '@/utils/logger';
+import { DUMMY_PASSWORD_HASH, verifyEmailPassword } from '@/utils/passwordUtils';
 
 type EmailLoginAnswer = {
   success: boolean;
@@ -19,7 +25,8 @@ type EmailLoginAnswer = {
  * POST /internal/auth/email/login (routes/internal.ts before), internal-service login.
  * Validates email/password for an active org member:
  * - 200 { success: true, user: { email, name, orgId, orgName, orgRole, memberId } } when credentials are valid
- * - 200 { success: false } if the member does not exist, is inactive, has no password hash, or the password is incorrect
+ * - 200 { success: false } if the member does not exist, is inactive, has no password hash, or the password is incorrect,
+ *   and also when the email domain is not allowed, the account uses SSO, or the email is locked out
  * - 400 { error: "Bad Request", message: "email and password are required" } if email or password is missing
  * - 400 { error: "Bad Request", message: "password must be between 1 and 128 characters" } if password length is invalid
  * - 503 { error: "Service Unavailable" } on database errors
@@ -51,22 +58,45 @@ export const emailLogin = controller(internalApi.auth.emailLogin, async ({ body 
     });
   }
 
+  // The caller gets the same answer for every refusal, so the reason is only in the log.
+  const reject = (reason: string): EmailLoginAnswer => {
+    logger.warn(`[AUTH] Internal email login rejected (reason=${reason})`);
+    return { success: false };
+  };
+
+  if (!isEmailDomainAllowed(normalizedEmail)) {
+    return reject('email_domain_not_allowed');
+  }
+
   try {
+    const attempt = await startEmailLoginAttempt(normalizedEmail);
+    if (attempt.lockout) {
+      return reject(`rate_limited, scope=${attempt.lockout.scope}`);
+    }
+
     const member = await findOrgMemberForLogin(normalizedEmail);
+    const storedHash = member && !member.leftAt ? await getLoginPasswordHash(member.memberId) : null;
 
-    if (!member || member.leftAt !== null) {
-      return { success: false };
+    // With no password to check, the dummy hash keeps the answer as slow as a wrong password.
+    const isValid = await verifyEmailPassword(password, storedHash ?? DUMMY_PASSWORD_HASH);
+
+    if (!member || !storedHash || !isValid) {
+      await attempt.fail();
+      return reject('invalid_credentials');
     }
 
-    const storedHash = await getLoginPasswordHash(member.memberId);
-    if (!storedHash) {
-      return { success: false };
+    // Same as the main login: repair a placeholder identity first, then refuse an account that uses SSO.
+    await migrateLegacyIdentity({
+      email: normalizedEmail,
+      authProvider: AuthProvider.EMAIL,
+      providerUserId: `email-${normalizedEmail}`,
+    });
+    const identity = await findAuthIdentityByEmailData(normalizedEmail);
+    if (identity && identity.authProvider !== AuthProvider.EMAIL) {
+      return reject('provider_mismatch');
     }
 
-    const isValid = await verifyPassword(password, storedHash);
-    if (!isValid) {
-      return { success: false };
-    }
+    await attempt.succeed();
 
     const name = normalizedEmail.split('@')[0] || normalizedEmail;
     return {
