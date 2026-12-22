@@ -232,6 +232,7 @@ function parseSignedAction(raw: unknown): SignedWriteAction | null {
     ...(str(r["agentSlug"]) ? { agentSlug: str(r["agentSlug"]) } : {}),
     ...(str(r["spacesAppId"]) ? { spacesAppId: str(r["spacesAppId"]) } : {}),
     ...(str(r["subagentId"]) ? { subagentId: str(r["subagentId"]) } : {}),
+    ...(str(r["queuedBy"]) ? { queuedBy: str(r["queuedBy"]) } : {}),
   };
 }
 

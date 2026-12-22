@@ -366,6 +366,9 @@ export interface AgentUpdateApprovalAction {
   signature: string;
   agentSlug: string;
   subagentId?: string;
+  /** Signed: the called agent that queued the write, and the card's own id. */
+  queuedBy?: string;
+  cardId?: string;
   channelId?: string;
   conversationId?: string;
 }
@@ -423,6 +426,8 @@ export function buildAgentUpdateApprovalFlow(
       signature: action.signature,
       agentSlug: action.agentSlug,
       ...(action.subagentId ? { subagentId: action.subagentId } : {}),
+      ...(action.queuedBy ? { queuedBy: action.queuedBy } : {}),
+      ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
     })

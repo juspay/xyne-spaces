@@ -785,7 +785,7 @@ export type ApprovalCardTarget = Pick<
  * The approval cards of a run whose result isn't posted to a thread by /webhook/result
  * (scheduled jobs, forwarded automations): in its thread or channel, else in the person's DM.
  * Never throws: a card that can't be posted is logged, and its write never runs.
- * Returns how many were posted.
+ * Returns how many can be approved.
  */
 export async function postRunApprovalCards(actions: unknown, target: ApprovalCardTarget, bot: BotRef): Promise<number> {
   if (!Array.isArray(actions) || actions.length === 0) return 0;
@@ -803,6 +803,11 @@ export async function postRunApprovalCards(actions: unknown, target: ApprovalCar
       if (!dm.channelId) throw new Error("Spaces opened no DM");
       ctx = { ...ctx, channelId: dm.channelId, conversationId: "" };
     }
+    // Whoever can see its thread approves an agent's own write, so the card must be in one.
+    if (isAgentRunUser(ctx.senderId) && !ctx.conversationId) {
+      clog.warn(`[approval-cards] ${actions.length} write(s) of agent=${ctx.agentSlug} have no thread to be approved in`);
+      return 0;
+    }
     for (const action of actions as Array<Record<string, unknown>>) {
       try {
         const targetValidation = await pendingActionTargetValidation(action, ctx, bot);
@@ -810,8 +815,7 @@ export async function postRunApprovalCards(actions: unknown, target: ApprovalCar
           clog.info(`[approval-cards] skipped tool=${String(action["tool"] ?? "")}: ${targetValidation.error}`);
           continue;
         }
-        await postWriteApprovalAction({ action, ctx, token: bot, targetValidation });
-        sent += 1;
+        if (await postWriteApprovalAction({ action, ctx, token: bot, targetValidation })) sent += 1;
       } catch (err) {
         clog.warn(`[approval-cards] card failed tool=${String(action["tool"] ?? "")}: ${errMsg(err)}`);
       }
@@ -821,6 +825,25 @@ export async function postRunApprovalCards(actions: unknown, target: ApprovalCar
   }
   clog.info(`[approval-cards] posted ${sent}/${actions.length} agent=${ctx.agentSlug} channelId=${ctx.channelId}`);
   return sent;
+}
+
+/** What a person outside Spaces (Slack, WhatsApp) is told about their run's approval cards. */
+export function approvalCardsNote(sent: number, total: number): string {
+  if (sent === 0) return "This needs your approval, but I couldn't send you the approval card in Xyne Spaces, so it won't run.";
+  const where = `This needs your approval before it runs. The approval card${sent > 1 ? "s are" : " is"} in your DM with me in Xyne Spaces.`;
+  return sent < total ? `${where} I couldn't send ${total - sent} of ${total}, so ${total - sent > 1 ? "those" : "that one"} won't run.` : where;
+}
+
+/** Callbacks of the runs an automation started (Spaces run-agent.step.ts, workflows v2). Other
+ *  forwarded runs (email drafts, desk reports, untagged messages) answer in a draft nobody asked
+ *  for: a write they want gets no card. */
+const AUTOMATION_CALLBACK = /^\/api\/internal\/(?:automations|workflows-v2)\/claw-callback\//;
+function isAutomationCallback(url: string): boolean {
+  try {
+    return AUTOMATION_CALLBACK.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
 }
 
 /** A Slack run's approval cards, in the person's Spaces DM: Slack can't carry the approver's browser signature. */
@@ -845,13 +868,14 @@ async function postSlackRunCards(actions: unknown, ctx: SessionContext): Promise
   }
 }
 
+/** False when the agent draft of a create-agent write could not be put up for approval (the person was told). */
 async function postWriteApprovalAction(args: {
   action: Record<string, unknown>;
   ctx: ApprovalCardTarget;
   token: BotRef;
   targetValidation: { channelName?: string };
   runOwnerId?: string | undefined;
-}): Promise<void> {
+}): Promise<boolean> {
   const { action, ctx, token, targetValidation } = args;
   const params = action["params"] as Record<string, unknown>;
 
@@ -861,7 +885,7 @@ async function postWriteApprovalAction(args: {
   if (action["tool"] === "create-agent" && ctx.agentSlug && ctx.agentOrgId) {
     const spec = draftSpecFromCreateAgentParams(params);
     if (spec) {
-      await postAgentDraftCard({
+      const draft = await postAgentDraftCard({
         spec,
         ctx: {
           agentSlug: ctx.agentSlug,
@@ -876,7 +900,7 @@ async function postWriteApprovalAction(args: {
         runOwnerId: args.runOwnerId ?? ctx.senderId,
         log: clog,
       });
-      return;
+      return draft.status === "posted";
     }
     clog.warn(`[agent-card] create-agent params were not a usable draft; falling back to the write card`);
   }
@@ -954,6 +978,7 @@ async function postWriteApprovalAction(args: {
 
   try {
     await postCard(writeFlow);
+    return true;
   } catch (err) {
     // The rich `ticket` component isn't rendered by every deployed Spaces
     // backend; when it isn't, /chat/postMessage rejects the ENTIRE card with a
@@ -969,7 +994,8 @@ async function postWriteApprovalAction(args: {
     clog.warn(
       `[webhook/result] rich approval card rejected by Spaces flow schema; falling back to generic approval card tool=${cardAction.tool} channelId=${ctx.channelId} conversationId=${ctx.conversationId ?? ""}`,
     );
-    await postCard(withSpacesAppId(buildWriteApprovalFlow(actionDesc, cardAction), spacesAppId));
+    await postCard(withSpacesAppId(buildWriteApprovalFlow(actionDesc, cardAction, { canContinue: !isAgentRunUser(cardAction.userId) }), spacesAppId));
+    return true;
   }
 }
 
@@ -3506,7 +3532,8 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
     const rejected = pendingActionList.filter((a) => pendingActionValidation.get(a)?.error);
 
     const lines: string[] = [];
-    if (queued.length > 0) {
+    // Slack is told once its cards are posted (approveNote); a forwarded draft gets no cards.
+    if (queued.length > 0 && !ctx.slackDelivery && (!ctx.resultForwardUrl || isAutomationCallback(ctx.resultForwardUrl))) {
       const names = [...new Set(queued.map(toolOf))].slice(0, 6).map((t) => `\`${t}\``);
       const noun = queued.length === 1 ? "action is" : "actions are";
       lines.push(
@@ -3787,11 +3814,9 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
   // then delivered to the originating thread instead of a Spaces conversation.
   if (ctx?.slackDelivery) {
     await deleteSession(sessionId);
-    const approveNote = pendingActionList.length > 0
-      ? (await postSlackRunCards(pendingActionList, ctx)) > 0
-        ? "This needs your approval before it runs. The approval card is in your DM with me in Xyne Spaces."
-        : "This needs your approval, but I couldn't send you the approval card in Xyne Spaces, so it won't run."
-      : "";
+    // What the result already said was not queued has no card.
+    const queued = pendingActionList.filter((a) => !pendingActionValidation.get(a)?.error);
+    const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx), queued.length) : "";
     await deliverSlackResult({
       target: ctx.slackDelivery,
       status: payload.status ?? "failed",
@@ -4222,8 +4247,7 @@ export async function handleRunResult(payload: RunResultPayload): Promise<void> 
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
     await forwardResult(ctx.resultForwardUrl, payload, forwardText);
-    // An untagged run's writes are refused, and its answer is a draft: never a card.
-    if (ctx.bot && !isProactivityRun(ctx.triggerSource)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
+    if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
     return;
   }
 

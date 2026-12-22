@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { buildTicketProposalFlow, buildWriteApprovalFlow, type FlowDefinition } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
@@ -21,6 +22,8 @@ export interface PendingWriteAction {
   /** Signed in when a subagent's own credential decided the call; the approval
    *  resolves that credential from it. See writeActionPayload in routes/mcp.ts. */
   subagentId?: string;
+  /** Signed in when an agent the run called queued it: its connection runs it. */
+  queuedBy?: string;
 }
 
 /** Routing the card is bound to. Empty strings give absent fields one form. */
@@ -39,6 +42,9 @@ export interface WriteCardAction {
   signature: string;
   agentSlug: string;
   subagentId?: string;
+  queuedBy?: string;
+  /** This card's own id, signed with where it was posted: it runs once, and only from there. */
+  cardId: string;
   channelId?: string;
   conversationId?: string;
   /** Claw's original signature — how a surface that also renders raw pending
@@ -273,6 +279,7 @@ export function readPendingWriteAction(raw: unknown): PendingWriteAction | null 
   const signature = typeof r["signature"] === "string" ? r["signature"] : "";
   if (!serverType || !tool || !userId || !signature) return null;
   const subagentId = typeof r["subagentId"] === "string" ? r["subagentId"] : "";
+  const queuedBy = typeof r["queuedBy"] === "string" ? r["queuedBy"] : "";
   return {
     serverType,
     tool,
@@ -280,11 +287,22 @@ export function readPendingWriteAction(raw: unknown): PendingWriteAction | null 
     userId,
     signature,
     ...(subagentId ? { subagentId } : {}),
+    ...(queuedBy ? { queuedBy } : {}),
   };
 }
 
-/** Binds the trusted session agent to the signature, so the card cannot be
- *  replayed with another org's app credentials. */
+/** What a card's signature covers besides the action: flow-action builds the same on the click. */
+export function writeCardBinding(card: { agentSlug?: unknown; spacesAppId?: unknown; cardId?: unknown; channelId?: unknown; conversationId?: unknown }): Record<string, string> {
+  const text = (v: unknown): string => (typeof v === "string" ? v : "");
+  return {
+    agentSlug: text(card.agentSlug),
+    spacesAppId: text(card.spacesAppId),
+    // A card posted before cards had an id signs the first two only.
+    ...(card.cardId ? { cardId: text(card.cardId), channelId: text(card.channelId), conversationId: text(card.conversationId) } : {}),
+  };
+}
+
+/** The card's signature covers the action, the session's agent and app, the card's own id and where it is posted. */
 export async function mintWriteCardAction(
   action: PendingWriteAction,
   id: WriteCardIdentity,
@@ -294,14 +312,12 @@ export async function mintWriteCardAction(
   if (!verifyActionSignature(pendingActionPayload, action.signature)) {
     throw new Error("Invalid pending write-action signature");
   }
+  const cardId = randomUUID();
   return {
     ...pendingActionPayload,
-    signature: signAction({
-      ...pendingActionPayload,
-      agentSlug: id.agentSlug,
-      spacesAppId: id.spacesAppId,
-    }),
+    signature: signAction({ ...pendingActionPayload, ...writeCardBinding({ ...id, cardId }) }),
     agentSlug: id.agentSlug,
+    cardId,
     ...(id.channelId !== undefined ? { channelId: id.channelId } : {}),
     ...(id.conversationId !== undefined ? { conversationId: id.conversationId } : {}),
     pendingSignature: action.signature,
@@ -343,7 +359,8 @@ export async function buildWriteApprovalCardFlow(
       })
     : null;
   if (agentUpdate) return { flow: agentUpdate, usedRichCard: true };
-  const ticket = buildTicketProposalCardFlow(action);
+  // The ticket card always offers to continue; an agent's own run has no person to continue as.
+  const ticket = isAgentRunUser(action.userId) ? null : buildTicketProposalCardFlow(action);
   return ticket
     ? { flow: ticket, usedRichCard: true }
     : { flow: buildWriteApprovalFlow(actionDesc, action, { canContinue: !isAgentRunUser(action.userId) }), usedRichCard: false };
