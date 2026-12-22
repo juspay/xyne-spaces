@@ -83,7 +83,7 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
   ): Promise<void> {
     // A Claw call as a user: its door step already transformed it (clawDoorTransform).
     if (res.locals.clawDoor) return next();
-    if (!config.enc.apiClientEncryptionEnabled) {
+    if (!config.enc.enableDbEncryption) {
       recordEncTransformSkipped({ ...labels, reason: 'client_encryption_off' });
       return next();
     }

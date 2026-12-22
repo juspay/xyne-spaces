@@ -33,7 +33,7 @@ export async function transformPayloadForClient<T>(payload: T, caller: TransitCa
  */
 export function indexesBehindEncryption(): boolean {
   const gatewayHasKey = Boolean(config.vespa.gatewayTransitKeyVersion);
-  return config.enc.apiClientEncryptionEnabled && gatewayHasKey;
+  return config.enc.enableDbEncryption && gatewayHasKey;
 }
 
 /**
