@@ -65,11 +65,13 @@ const log = createLogger("sandbox-environment-requests");
  * A sandbox environment request, from the form to the vault's record. claw-auth's table is a queue of waiting
  * requests only: a request leaves it when it is approved or rejected.
  *
- * Everything here is one Claw org's. The store is made for the org of the signed-in admin (requestStoreOf), so another
+ * Everything here is one Claw org's. The store is made for the signed-in admin and their org (requestStoreOf), so another
  * org's request is not found, listed, approved or rejected by anybody else, its git tokens are never counted, and a
- * request can be for a workspace of its own org only, and is sent only by a member of that workspace. Who is an admin of
- * the org is checked by the routes and, with the passkey, by the data plane. What every org shares is the cluster: a
- * name is taken once for all of them.
+ * request can be for a workspace of its own org only. A request, or a change of a profile, is sent only by a member of
+ * its workspace, and approved only while that person is still one. Who is an admin of the org is checked by the routes
+ * and by the data plane, from its own list: with the passkey, and for the org's git tokens and a request's ask and
+ * tokens (the list is read for the signed-in admin, never for claw-auth itself). What every org shares is the cluster:
+ * a name is taken once for all of them.
  *
  *   submit   → a pending row. What is asked for, signed by the device of the person who asks (claw-shared asks.ts),
  *              goes to the data plane first: it approves nothing else, and nobody else as the one who asked. So do
@@ -79,7 +81,8 @@ const log = createLogger("sandbox-environment-requests");
  *              which orgs, with each box's hash
  *   reject   → in one transaction the row is deleted, its audit entry (with
  *              the workspace and the reason) is written, and the data plane
- *              drops what it keeps for it. Refused once the data
+ *              drops what it keeps for it, with the rejecting admin's passkey
+ *              (sandbox-env-reject on the request's id). Refused once the data
  *              plane has an environment for the request
  *   prepare  → (prepareApproval) reads the settings from the row (never from
  *              the caller), checks them again, generates the deploy files and
@@ -134,6 +137,8 @@ export type RequestRow = SandboxRepoConfigRequest & { /** An approved one's, fro
 export interface RequestStore extends WarningSources {
   /** The org every row this store reads and writes belongs to. */
   readonly clawOrg: string;
+  /** The signed-in admin of that org (its org is `clawOrg`): who the data plane's list of the org's git tokens is read for. */
+  readonly admin: SandboxActor;
   /** A waiting request, or the approved environment a request made (from the data plane). */
   find(id: string): Promise<RequestRow | null>;
   /** Waiting requests and approved environments ("approved": the data plane's). */
@@ -186,8 +191,9 @@ function approvedRow(environment: ApprovedEnvironmentRecord): RequestRow {
   };
 }
 
-/** The requests, profiles and git tokens of one Claw org. */
-export function requestStoreOf(clawOrg: string): RequestStore {
+/** The requests, profiles and git tokens of the signed-in admin's Claw org. */
+export function requestStoreOf(admin: SandboxActor): RequestStore {
+  const clawOrg = admin.org;
   const queue = sandboxRepoConfigRequestRepository;
   const approvedWhere = async (wanted: (environment: ApprovedEnvironmentRecord) => boolean): Promise<RequestRow | null> => {
     const environment = (await approvedEnvironments(clawOrg)).find(wanted);
@@ -195,6 +201,7 @@ export function requestStoreOf(clawOrg: string): RequestStore {
   };
   return {
     clawOrg,
+    admin,
     find: async (id) => (await queue.find(clawOrg, id)) ?? approvedWhere((environment) => environment.id === id),
     list: async (status) => {
       const waiting = status === "approved" ? [] : await queue.list(clawOrg, status);
@@ -207,7 +214,7 @@ export function requestStoreOf(clawOrg: string): RequestStore {
     ownsWorkspace: async (workspaceId) => (await workspaceOrgId(workspaceId)) === clawOrg,
     isWorkspaceMember: queue.isWorkspaceMember,
     approvedOf: (id) => approvedWhere((environment) => environment.id === id),
-    orgTokens: async () => (await onDataPlane("git org tokens", () => listSandboxOrgTokens(clawOrg))).map((token) => token.org),
+    orgTokens: async () => (await onDataPlane("git org tokens", () => listSandboxOrgTokens(admin))).map((token) => token.org),
     reject: (input, confirm) => queue.reject(clawOrg, input, confirm),
     approve: (input, confirm) => queue.approve(clawOrg, input, confirm),
     people: queue.people,
@@ -236,8 +243,8 @@ export interface ApprovalPlane {
   keepAsk(input: { actor: SandboxActor; environment: string; requestId: string } & SentAsk): Promise<void>;
   /** A typed git org token in its box, kept for this request only (sandbox-env/org-token). */
   keepToken(input: { actor: SandboxActor; environment: string | null; requestId: string } & SentOrgToken): Promise<void>;
-  /** What is kept for this request dropped (sandbox-env/reject): its ask and its tokens. */
-  dropPending(input: { actor: SandboxActor; environment: string | null; requestId: string }): Promise<unknown>;
+  /** What is kept for this request dropped (sandbox-env/reject): its ask and its tokens. The passkey is checked there for this request. */
+  dropPending(input: { actor: SandboxActor; passkey: AdminPasskeyProof; environment: string | null; requestId: string }): Promise<unknown>;
   /** A replace request approved (sandbox-org-tokens/replace): the passkey is checked there for this request, org and box. */
   replaceToken(input: { actor: SandboxActor; passkey: AdminPasskeyProof; requestId: string; org: string }): Promise<{ version: number }>;
   /** A change of a profile approved (sandbox-env/profile-edit): the passkey is checked there for exactly this edit. */
@@ -444,9 +451,44 @@ async function ownWorkspaceOrRefuse(store: RequestStore, workspaceId: string): P
   if (!(await store.ownsWorkspace(workspaceId))) throw badRequest("workspaceId: not a workspace of your organization");
 }
 
-/** The person who asks is a member of the workspace the environment is for (their role there is not checked here). */
-async function memberOrRefuse(store: RequestStore, workspaceId: string, userId: string): Promise<void> {
-  if (!(await store.isWorkspaceMember(workspaceId, userId))) throw badRequest("workspaceId: you are not a member of this workspace, so you can't ask for an environment for it");
+/**
+ * The approval screen's line, in red with the other reasons it can't be approved (requestDetail), for a request whose
+ * workspace is not one of the org's now: the approval refuses it (ownWorkspaceOrRefuse).
+ */
+const NOT_OUR_WORKSPACE_SHOWN = "This request's workspace is not one of your organization's now, so it can't be approved. You can still reject it.";
+
+/** What memberOrRefuse says to the person who asks, to the admin who approves, and to the admin who switches a profile. */
+const NOT_A_MEMBER = {
+  request: "workspaceId: you are not a member of this workspace, so you can't ask for an environment for it",
+  edit: "you are not a member of this profile's workspace, so you can't ask for a change of it",
+  approval: "The person who asked for this is not a member of its workspace now, so it can't be approved. Nothing was changed. You can still reject it.",
+  /** The approval screen's line, in red with the other reasons it can't be approved (requestDetail). */
+  shown: "The person who asked for this is not a member of its workspace now. You can still reject it.",
+  switch: "You are not a member of this profile's workspace, so you can't switch it on or off. Nothing was changed.",
+};
+
+/**
+ * The person who asks is a member of the workspace the environment or profile is for (their role there is not checked
+ * here): when they ask, and again when it is approved.
+ */
+async function memberOrRefuse(store: Pick<RequestStore, "isWorkspaceMember">, workspaceId: string, userId: string, refusal: string): Promise<void> {
+  if (!(await store.isWorkspaceMember(workspaceId, userId))) throw badRequest(refusal);
+}
+
+/**
+ * A workspace's profile is switched on or off only by a member of that workspace, as a change of it is asked for only
+ * by one (admin-sandbox-repos.ts, sandbox-profiles-internal.ts). A built-in belongs to no workspace: an admin of the
+ * org switches it for the org, as before. `userId`: the Claw user who switches it.
+ */
+export async function switchedByMemberOrRefuse(
+  profile: { key: string; workspaceId: string | null },
+  userId: string,
+  store: Pick<RequestStore, "isWorkspaceMember"> = sandboxRepoConfigRequestRepository,
+): Promise<void> {
+  if (Object.hasOwn(DEFAULT_REPO_CONFIGS, profile.key)) return;
+  // any other profile with no workspace has no member, so nobody switches it
+  if (!profile.workspaceId) throw badRequest(NOT_A_MEMBER.switch);
+  await memberOrRefuse(store, profile.workspaceId, userId, NOT_A_MEMBER.switch);
 }
 
 /** The files a request would give, generated from the saved row. Nothing is saved. */
@@ -528,9 +570,11 @@ async function checkSentTokens(store: RequestStore, platform: SandboxEnvironment
 
 /**
  * Hands what came with a request to the data plane (what is asked for, as signed, and the tokens in their boxes), then
- * saves the request (`save`). Nothing is left behind when either fails: the data plane is asked to drop what it kept for
- * this id. An id in use is refused before anything is sent, so one request's never stands in another's place.
- * `environment`: null for a request that only replaces an org's token. Its box is all it asks for, so it has no `ask`.
+ * saves the request (`save`). An id in use is refused before anything is sent, so one request's never stands in another's
+ * place. When either fails, what the data plane kept for this id stays there: dropping it takes an admin's passkey
+ * (sandbox-env/reject), which a request does not carry. Nothing approves it without a saved row and a passkey for
+ * exactly that approval, and the same id sent again replaces it. `environment`: null for a request that only replaces
+ * an org's token. Its box is all it asks for, so it has no `ask`.
  */
 async function keepThen(
   store: RequestStore,
@@ -548,7 +592,7 @@ async function keepThen(
     for (const { org, box, deviceSignature } of tokens) await onDataPlane(`git token of ${org}`, () => plane.keepToken({ actor, environment, requestId, org, box, deviceSignature }));
     return await save();
   } catch (err) {
-    await plane.dropPending({ actor, environment, requestId }).catch((dropErr: unknown) => log.error(`[request] the data plane could not drop what it keeps for request ${requestId}: ${errMsg(dropErr)}`));
+    log.warn(`[request] request ${requestId} was not saved; what the data plane kept for it stays until the same id is sent again: ${errMsg(err)}`);
     throw err;
   }
 }
@@ -563,7 +607,7 @@ export async function submitRequest(
 ): Promise<RequestView> {
   const settings = settingsOrRefuse(input, platform, store.clawOrg);
   await ownWorkspaceOrRefuse(store, settings.workspaceId);
-  await memberOrRefuse(store, settings.workspaceId, userId);
+  await memberOrRefuse(store, settings.workspaceId, userId, NOT_A_MEMBER.request);
   const taken = await nameProblem(store, settings.name, platform.cluster ? { reservedNames: platform.cluster.reservedNames } : {});
   if (taken) throw conflict(taken);
   const { requestId, ask, tokens } = sent;
@@ -635,6 +679,9 @@ export async function submitEdit(
   const found = editableProfile(profiles, key);
   if (!found.ok) throw conflict(found.problem);
   const { stored, workspaceId } = found.profile;
+  // the profile's workspace is one of the org's, as for a new environment, before who is in it is asked
+  await ownWorkspaceOrRefuse(store, workspaceId);
+  await memberOrRefuse(store, workspaceId, userId, NOT_A_MEMBER.edit);
   const { baseHash, changes } = asked;
   if (configHash(stored) !== baseHash) throw conflict("This profile was changed after you opened it; open it again and make your change from there", "profile-changed");
   if ((await store.activeForKey(key))?.status === "pending") throw conflict(`a change of "${key}" is already waiting for review; it must be approved or rejected first`);
@@ -669,7 +716,7 @@ export interface OrgTokenList {
 }
 
 export async function orgTokenList(store: RequestStore, platform: SandboxEnvironmentPlatform, list: typeof listSandboxOrgTokens = listSandboxOrgTokens): Promise<OrgTokenList> {
-  const tokens = await onDataPlane("git org tokens", () => list(store.clawOrg));
+  const tokens = await onDataPlane("git org tokens", () => list(store.admin));
   const people = new Map((await store.people([...new Set(tokens.flatMap((token) => [token.requestedBy, token.approvedBy]))])).map((person) => [person.id, person]));
   const person = (id: string): Person => ({ id, name: people.get(id)?.name ?? null, email: people.get(id)?.email ?? null });
   const waiting = new Set((await store.list("pending")).flatMap((row) => replacedOrg(row) ?? []));
@@ -729,7 +776,11 @@ export interface RequestDetail extends RequestView {
   preview: Preview | null;
   /** The git orgs of a waiting environment's repositories, and whether this Claw org has a token for each. */
   orgs: OrgTokenState[] | null;
-  /** What the approval screen points out about a waiting request (approval-warnings.ts): to read, never to refuse. */
+  /**
+   * What the approval screen points out about a waiting request (approval-warnings.ts): to read, never to refuse. What
+   * refuses it is in `preview` or `edit`'s problems: a person who asked and is not a member of the workspace now is
+   * refused at approval, and listed there.
+   */
   warnings: ApprovalWarnings | null;
   /** A waiting change of a profile: exactly what an approval would send, what the profile is now, and why it can't be approved. */
   edit: (Pick<EditState, "before" | "workspaceId" | "problems"> & { proposal: SandboxProfileEdit | null }) | null;
@@ -776,14 +827,24 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
   if (isEditRequest(row)) {
     const { state, orgs, problems } = await editOfRow(store, platform, row);
     const warnings = await approvalWarnings(store, { id: rowId, workspaceId: state.workspaceId, requestedByUserId, settings: null, change: { orgs: state.newOrgs }, withToken: alreadyWithToken(orgs) });
-    return { ...view!, ...nothing, orgs, warnings, edit: { proposal: state.edit, before: state.before, workspaceId: state.workspaceId, problems }, alreadyApproved: state.done !== null };
+    // the approval refuses it (editFor), unless the vault has the change already
+    const open = state.done === null ? state.workspaceId : null;
+    const notOurs = open !== null && !(await store.ownsWorkspace(open));
+    const left = open !== null && !(await store.isWorkspaceMember(open, requestedByUserId));
+    const edit = { proposal: state.edit, before: state.before, workspaceId: state.workspaceId, problems: [...problems, ...(notOurs ? [NOT_OUR_WORKSPACE_SHOWN] : []), ...(left ? [NOT_A_MEMBER.shown] : [])] };
+    return { ...view!, ...nothing, orgs, warnings, edit, alreadyApproved: state.done !== null };
   }
   // the request is still shown when the data plane can't be read; it can't be approved then either
   const alreadyApproved = (await store.approvedOf(rowId).catch(() => null)) !== null;
   const orgs = await orgsOfRow(store, platform, row);
   const problems = orgTokenProblems(orgs);
   // a token missing, or one another request added first: the approval refuses it, so it is not shown as approvable
-  const preview: Preview = problems.length > 0 ? { ok: false, problems } : previewOf(platform, row);
+  const generated: Preview = problems.length > 0 ? { ok: false, problems } : previewOf(platform, row);
+  // so is one whose workspace is not one of the org's now, or whose person left it (approvalFor), unless the vault has it already
+  const notOurs = !alreadyApproved && !(await store.ownsWorkspace(workspaceId));
+  const left = !alreadyApproved && !(await store.isWorkspaceMember(workspaceId, requestedByUserId));
+  const shown = [...(notOurs ? [NOT_OUR_WORKSPACE_SHOWN] : []), ...(left ? [NOT_A_MEMBER.shown] : [])];
+  const preview: Preview = shown.length > 0 ? { ok: false, problems: [...(generated.ok ? [] : generated.problems), ...shown] } : generated;
   // settings that no longer pass can't be approved: the preview says why, and there is nothing to point out in them
   const parsed = platform.lists ? parseEnvironmentSettings(savedRequest(row.fields).settings, platform.lists, ownCluster(platform, row.orgId)) : null;
   return { ...view!, preview, orgs, edit: null, alreadyApproved, warnings: await approvalWarnings(store, { id: rowId, workspaceId, requestedByUserId, settings: parsed?.ok ? parsed.settings : null, withToken: alreadyWithToken(orgs) }) };
@@ -792,7 +853,8 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
 /**
  * Rejects a request BY ID: in one transaction its row is deleted, the audit entry (who, the workspace, the reason) is
  * written, and the data plane drops what it keeps for it. Refused once the data plane has an
- * environment for this request: it was approved. `actorOf`: the rejecting admin as the data plane names them.
+ * environment for this request: it was approved. `approverOf`: the rejecting admin as the data plane names them, and
+ * their passkey, which the data plane checks for sandbox-env-reject on this request's id; without it nothing changes.
  */
 export async function rejectRequest(
   store: RequestStore,
@@ -800,7 +862,7 @@ export async function rejectRequest(
   userId: string,
   id: string,
   note: unknown,
-  actorOf: () => Promise<SandboxActor>,
+  approverOf: () => Promise<{ actor: SandboxActor; passkey: AdminPasskeyProof }>,
   plane: ApprovalPlane = defaultApprovalPlane,
 ): Promise<RequestView> {
   const row = await store.find(id);
@@ -819,8 +881,8 @@ export async function rejectRequest(
     metadata: { kind: "sandboxEnvironmentRequest", requestId: row.id, name: row.key, workspaceId: row.workspaceId, requestedByUserId: row.requestedByUserId, reason: text },
   };
   const drop = async (): Promise<void> => {
-    const actor = await actorOf();
-    await onDataPlane("rejection", () => plane.dropPending({ actor, environment: replacedOrg(row) ? null : row.key, requestId: row.id }));
+    const { actor, passkey } = await approverOf();
+    await onDataPlane("rejection", () => plane.dropPending({ actor, passkey, environment: replacedOrg(row) ? null : row.key, requestId: row.id }));
   };
   if (!(await store.reject({ id, audit }, drop))) throw conflict("Request is no longer pending");
   const rejected: RequestRow = { ...row, status: "rejected", reviewedByUserId: userId, reviewedAt: new Date(), reviewNote: text };
@@ -857,6 +919,7 @@ async function approvalFor(
     throw badRequest(`The deploy files cannot be generated until the platform's cluster values are filled in:\n${platform.clusterProblems.join("\n")}`);
   }
   await ownWorkspaceOrRefuse(store, settings.workspaceId);
+  await memberOrRefuse(store, settings.workspaceId, row.requestedByUserId, NOT_A_MEMBER.approval);
   const taken = await nameProblem(store, settings.name, { exceptRequestId: row.id, reservedNames: platform.cluster.reservedNames });
   if (taken) throw conflict(taken);
   // every org has a token, or this request brings its first one; the vault refuses one that came too late as well
@@ -931,19 +994,28 @@ const editedAudit = (row: RequestRow, edit: SandboxProfileEdit, approver: string
 const editApproved = async (store: RequestStore, row: RequestRow, approver: string, viewerId: string): Promise<RequestView> =>
   (await views(store, [{ ...row, status: "approved", reviewedByUserId: approver, reviewedAt: new Date() }], viewerId))[0]!;
 
-/** A change the vault already has: the request is taken off the queue, and the data plane drops what it still keeps for it. */
-async function finishEdit(store: RequestStore, plane: ApprovalPlane, row: RequestRow, edit: SandboxProfileEdit, approver: string, actor: SandboxActor): Promise<RequestView> {
-  const drop = async (): Promise<void> => void (await onDataPlane("approval", () => plane.dropPending({ actor, environment: row.key, requestId: row.id })));
-  if (!(await store.approve({ id: row.id, audit: editedAudit(row, edit, approver, null) }, drop))) throw conflict("Request is no longer pending");
-  return editApproved(store, row, approver, actor.user);
+/**
+ * A change the vault already has: the request is only taken off the queue, as an environment's (finishApproved). The
+ * data plane dropped what it kept for it when the vault took the change; dropping it again takes a reject's passkey.
+ */
+async function finishEdit(store: RequestStore, row: RequestRow, edit: SandboxProfileEdit, approver: string, viewerId: string): Promise<RequestView> {
+  if (!(await store.approve({ id: row.id, audit: editedAudit(row, edit, approver, null) }, async () => undefined))) throw conflict("Request is no longer pending");
+  return editApproved(store, row, approver, viewerId);
 }
 
-/** The change an approval would make, checked again against the profile as it is now; or that the vault already has it. */
+/**
+ * The change an approval would make, checked again against the profile as it is now: its workspace one of the org's, as
+ * for a new environment, and the person who asked still a member of it; or that the vault already has it.
+ */
 async function editFor(store: RequestStore, platform: SandboxEnvironmentPlatform, row: RequestRow): Promise<{ edit: SandboxProfileEdit; before: Record<string, unknown> | null; done: EditState["done"] }> {
   const { state, problems } = await editOfRow(store, platform, row);
-  if (state.edit && state.done) return { edit: state.edit, before: null, done: state.done };
-  if (problems.length > 0 || !state.edit) throw conflict(problems.join("\n"));
-  return { edit: state.edit, before: state.before, done: null };
+  const { edit, before, done, workspaceId } = state;
+  if (edit && done) return { edit, before: null, done };
+  // a profile with no workspace has a problem already
+  if (problems.length > 0 || !edit || !workspaceId) throw conflict(problems.join("\n"));
+  await ownWorkspaceOrRefuse(store, workspaceId);
+  await memberOrRefuse(store, workspaceId, row.requestedByUserId, NOT_A_MEMBER.approval);
+  return { edit, before, done: null };
 }
 
 /**
@@ -965,7 +1037,7 @@ export async function prepareApproval(
   if (replacedOrg(row)) throw badRequest("This request replaces a git org's token: there is nothing to prepare, it is approved with a passkey");
   if (isEditRequest(row)) {
     const { edit, done } = await editFor(store, platform, row);
-    return done ? { approved: await finishEdit(store, plane, row, edit, done.approvedByUserId ?? userId, await actorOf()) } : { edit };
+    return done ? { approved: await finishEdit(store, row, edit, done.approvedByUserId ?? userId, userId) } : { edit };
   }
   const approved = await finishApproved(store, row, userId);
   if (approved) return { approved };
@@ -1038,7 +1110,7 @@ async function approveReplacement(store: RequestStore, who: { actor: SandboxActo
 async function approveEdit(store: RequestStore, platform: SandboxEnvironmentPlatform, who: { actor: SandboxActor; passkey: AdminPasskeyProof }, row: RequestRow, plane: ApprovalPlane): Promise<RequestView> {
   const { actor, passkey } = who;
   const { edit, before, done } = await editFor(store, platform, row);
-  if (done) return finishEdit(store, plane, row, edit, done.approvedByUserId ?? actor.user, actor);
+  if (done) return finishEdit(store, row, edit, done.approvedByUserId ?? actor.user, actor.user);
   const confirm = () => onDataPlane("approval", () => plane.editProfile({ actor, passkey, requestId: row.id, ...edit }));
   if (!(await store.approve({ id: row.id, audit: editedAudit(row, edit, actor.user, before) }, confirm))) throw conflict("Request is no longer pending");
   return editApproved(store, row, actor.user, actor.user);

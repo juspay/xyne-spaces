@@ -49,9 +49,12 @@ describe('switching a sandbox profile', () => {
     );
   });
 
-  it('off goes through Spaces and asks for no passkey', async () => {
+  it('off asks for the passkey for exactly this profile, and hands it to claw-auth, not to Spaces', async () => {
     await switchSandboxProfile(of(false));
-    expect(asked).toEqual(['spaces /sdlc/sandbox-profiles/acme%20web/enabled {"enabled":false}']);
+    expect(asked).toEqual([
+      'passkey sandbox-profile-disable acme web',
+      'claw /claw/api/v1/admin/sandbox-repos/acme%20web/enabled TEST-ONLY-proof {"enabled":false}',
+    ]);
   });
 
   it('on asks for the passkey for exactly this profile, and hands it to claw-auth, not to Spaces', async () => {
@@ -62,12 +65,14 @@ describe('switching a sandbox profile', () => {
     ]);
   });
 
-  it('changes nothing when the passkey is not given', async () => {
+  it('changes nothing when the passkey is not given, on or off', async () => {
     passkey.mockRejectedValue(new Error('passkey-cancelled'));
-    await expect(switchSandboxProfile(of(true))).rejects.toThrow('passkey-cancelled');
-    await expect(switchSandboxProfile({ ...of(true), userId: undefined })).rejects.toThrow(
-      'Sign in again',
-    );
+    for (const enabled of [true, false]) {
+      await expect(switchSandboxProfile(of(enabled))).rejects.toThrow('passkey-cancelled');
+      await expect(switchSandboxProfile({ ...of(enabled), userId: undefined })).rejects.toThrow(
+        'Sign in again',
+      );
+    }
     expect(asked).toEqual([]);
   });
 

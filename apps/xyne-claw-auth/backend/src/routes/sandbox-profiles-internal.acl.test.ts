@@ -1,7 +1,7 @@
 /**
- * Spaces relays a sandbox profile's switch-off for a named actor (the only change it relays); claw-auth itself
- * requires that actor to be an org admin, and switches only in their own org. A: admin of org-1; B: member of
- * org-1; C: admin of org-2.
+ * Spaces relays no change of a sandbox profile: switching one on or off takes an org admin's passkey, which their
+ * browser gives claw-auth itself. A switch Spaces sends for a named actor is refused, and claw-auth still requires that
+ * actor to be an org admin first. A: admin of org-1; B: member of org-1; C: admin of org-2.
  */
 import type { NextFunction, Request, Response } from "express";
 import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
@@ -83,10 +83,12 @@ beforeEach(() => {
 });
 
 describe("sandbox profile changes need an org admin, in claw-auth", () => {
-  it("lets an org admin switch their org's built-in off, acting as themselves", async () => {
-    expect((await call("post", "/:key/enabled", { actorUserId: "spaces-a", workspaceId: "ws-1", enabled: false })).status).toBe(200);
-    expect(m.switched).toHaveBeenCalledWith({ actor: { org: "org-1", user: "spaces-a" }, key: builtIn, enabled: false });
-    expect(m.actingAs).toEqual([expect.objectContaining({ kind: "user", userId: "user-a", orgId: "org-1" })]);
+  it("switches nothing on or off for an org admin through Spaces: each takes their passkey, on claw-auth's own route", async () => {
+    for (const enabled of [false, true]) {
+      expect((await call("post", "/:key/enabled", { actorUserId: "spaces-a", workspaceId: "ws-1", enabled })).status).toBe(403);
+    }
+    expect(m.switched).not.toHaveBeenCalled();
+    expect(m.actingAs).toEqual([]);
   });
 
   it("refuses a member who is not an admin, and changes nothing", async () => {
@@ -95,10 +97,9 @@ describe("sandbox profile changes need an org admin, in claw-auth", () => {
     expect(m.switched).not.toHaveBeenCalled();
   });
 
-  it("keeps another org's admin to their own org", async () => {
-    expect((await call("post", "/:key/enabled", { actorUserId: "spaces-c", workspaceId: "ws-1", enabled: false })).status).toBe(200);
-    expect(m.load).toHaveBeenCalledWith("org-2");
-    expect(m.switched).toHaveBeenCalledWith(expect.objectContaining({ actor: { org: "org-2", user: "spaces-c" }, key: builtIn, enabled: false }));
+  it("switches nothing for another org's admin either", async () => {
+    expect((await call("post", "/:key/enabled", { actorUserId: "spaces-c", workspaceId: "ws-1", enabled: false })).status).toBe(403);
+    expect(m.switched).not.toHaveBeenCalled();
   });
 
   it("refuses an actor claw-auth doesn't know, and a change with no actor", async () => {

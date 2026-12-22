@@ -3,7 +3,9 @@
  * Human explanation of this file :
  *
  * what the approval screen points out about a waiting request, beside the request itself. Only to read: nothing here
- * refuses a request, and nothing here is part of what is approved, of the checklist or of the fingerprint.
+ * refuses a request, and nothing here is part of what is approved, of the checklist or of the fingerprint. A person who
+ * asked and is not a member of the workspace (requester.place) is refused at approval all the same: requests.ts checks
+ * it, and lists it with the reasons the request can't be approved.
  *
  *   isNew      -> the git orgs (a GitHub owner, a Bitbucket project) and the image that this Claw org has not used yet:
  *                 none of its approved environments has them (the vault's list, read through the data plane), and for a

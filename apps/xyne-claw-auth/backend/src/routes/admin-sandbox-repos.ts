@@ -8,8 +8,9 @@
  * be reached.
  *
  *   GET  /              -> every profile: the built-ins from code, the rows, and whether each is active
- *   POST /:key/enabled  -> { enabled }: switch a profile on or off, whatever made it. On takes the admin's passkey
- *                          for `sandbox-profile-enable` on the key; off takes none
+ *   POST /:key/enabled  -> { enabled }: switch a profile on or off, whatever made it, with the admin's passkey for
+ *                          `sandbox-profile-enable` (on) or `sandbox-profile-disable` (off) on the key. A workspace's
+ *                          profile only by a member of that workspace; a built-in by any admin, for the org
  *   POST /:key/reset    -> a built-in back to its version in code, with their passkey for `sandbox-profile-reset`
  *
  * claw-auth only hands a passkey on: the data plane checks it in the call that acts, and whether its person is an admin
@@ -23,6 +24,7 @@ import { asyncHandler, badRequest, notFound, ok } from "../lib/http.js";
 import { requireRequester, requireSessionOrg } from "../middleware/agent-acl.js";
 import { loadProfiles, resetProfile, setProfileEnabled, type ProfileRow } from "../lib/sandbox-profile-store.js";
 import { adminPasskeyActor } from "../lib/admin-passkey.js";
+import { switchedByMemberOrRefuse } from "../lib/sandbox-environment/requests.js";
 import { SANDBOX_REPO_KEY_PATTERN, effectiveRepoConfigsFromRows } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -80,9 +82,9 @@ adminSandboxReposRouter.post(
     const requesterId = requireRequester(req);
     const orgId = requireSessionOrg(req);
     const row = await profileRow(orgId, key);
-    const switched = enabled
-      ? await setProfileEnabled({ ...(await adminPasskeyActor(req)), key, enabled })
-      : await setProfileEnabled({ actor: { org: orgId, user: requesterId }, key, enabled });
+    await switchedByMemberOrRefuse({ key, workspaceId: row?.workspaceId ?? null }, requesterId);
+    // on or off, the data plane checks the passkey (sandbox-profile-enable or sandbox-profile-disable, on this key)
+    const switched = await setProfileEnabled({ ...(await adminPasskeyActor(req)), key, enabled });
     log.info(`[admin-sandbox-repos] ${requesterId} switched "${key}" ${enabled ? "on" : "off"}`);
     void writeAuditLog({
       actorUserId: requesterId,

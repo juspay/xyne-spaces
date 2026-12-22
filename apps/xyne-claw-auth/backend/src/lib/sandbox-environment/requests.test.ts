@@ -61,7 +61,8 @@ const prepare = async (store: RequestStore, platform: SandboxEnvironmentPlatform
   if (!("approval" in prepared)) throw new Error(`TEST-ONLY: prepared ${Object.keys(prepared)[0]}`);
   return prepared;
 };
-const rejectRequest = (store: RequestStore, user: string, id: string, note: unknown, plane: ApprovalPlane = PLANE) => reject(store, PLATFORM, user, id, note, async () => actor(user, store.clawOrg), plane);
+/** A rejection as an admin's browser sends it: with their passkey, which the stand-in data planes here take as it is. */
+const rejectRequest = (store: RequestStore, user: string, id: string, note: unknown, plane: ApprovalPlane = PLANE) => reject(store, PLATFORM, user, id, note, async () => ({ actor: actor(user, store.clawOrg), passkey: PASSKEY }), plane);
 /** TEST ONLY: a git org token as a browser sends it; nothing here opens its box. */
 const BOX = { box: testOrgTokenBox("new"), deviceSignature: "TEST-ONLY-signature" };
 /** Each org with the hash of the box sent for it below. */
@@ -157,6 +158,7 @@ function memoryStore() {
     const ours = <Row extends { orgId: string }>(rows: Row[]): Row[] => rows.filter((row) => row.orgId === orgId);
     return {
       clawOrg: orgId,
+      admin: actor("admin", orgId),
       waitingInAnyOrg: async (key) => requests.find((row) => row.key === key)?.id ?? null,
       ownsWorkspace: async (workspaceId) => WORKSPACES[workspaceId] === orgId,
       isWorkspaceMember: async (workspaceId, userId) => !state.outsiders.has(`${workspaceId}/${userId}`),
@@ -710,7 +712,7 @@ describe("an approval through the data plane", () => {
   it("drops what was signed at a rejection, also with no git token: the row and its audit entry go in one transaction", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     await rejectRequest(db.store, "admin", request.id, "no", dp.plane);
-    expect(dp.calls).toEqual([{ op: "dropPending", input: { actor: actor("admin"), environment: "acme-web", requestId: request.id } }]);
+    expect(dp.calls).toEqual([{ op: "dropPending", input: { actor: actor("admin"), passkey: PASSKEY, environment: "acme-web", requestId: request.id } }]);
     expect(db.requests).toEqual([]);
     expect(db.audits.map((entry) => entry.eventType)).toEqual(["SANDBOX_ENVIRONMENT_REJECTED"]);
   });
@@ -872,14 +874,13 @@ describe("git org tokens", () => {
     expect([dp.calls.length, db.requests.length]).toEqual([calls, 1]);
   });
 
-  it("leaves nothing behind when a box is refused or the row can't be saved", async () => {
+  it("saves no request when a box is refused or the row can't be saved, and asks no drop: that takes an admin's passkey", async () => {
     const refusing = recordingPlane({ keepToken: new DataPlaneError(409, "data plane 409", "org-token-exists: the org already has a token") });
     await expect(submitRequest(db.store, PLATFORM, "asker", testSettings(), sent(["github.com/acme-org"]), refusing.plane)).rejects.toMatchObject({ status: 409, code: "org-token-exists", message: expect.stringContaining("another request already added") });
-    expect(refusing.calls.map((call) => call.op)).toEqual(["keepAsk", "keepToken", "dropPending"]);
-    expect(refusing.calls[2]!.input).toEqual({ actor: actor("asker"), environment: "acme-web", requestId: ID });
+    expect(refusing.calls.map((call) => call.op)).toEqual(["keepAsk", "keepToken"]);
     db.state.failCreate = true;
     await expect(submit(["github.com/acme-org"])).rejects.toThrow("could not be saved");
-    expect(dp.calls.map((call) => call.op)).toEqual(["keepAsk", "keepToken", "dropPending"]);
+    expect(dp.calls.map((call) => call.op)).toEqual(["keepAsk", "keepToken"]);
     expect(db.requests).toEqual([]);
   });
 
@@ -908,7 +909,7 @@ describe("git org tokens", () => {
     await expect(rejectRequest(db.store, "admin", ID, "no", away.plane)).rejects.toMatchObject({ status: 502 });
     expect([db.requests.length, db.audits]).toEqual([1, []]);
     await rejectRequest(db.store, "admin", ID, "no", dp.plane);
-    expect(dp.calls.at(-1)).toEqual({ op: "dropPending", input: { actor: actor("admin"), environment: "acme-web", requestId: ID } });
+    expect(dp.calls.at(-1)).toEqual({ op: "dropPending", input: { actor: actor("admin"), passkey: PASSKEY, environment: "acme-web", requestId: ID } });
     expect([db.requests.length, db.audits.length]).toEqual([0, 1]);
   });
 
@@ -1040,7 +1041,7 @@ describe("git org tokens", () => {
       await expect(approveRequest(db.store, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, ID, refusing.plane)).rejects.toMatchObject({ status: 403, code: "challenge-wrong-action" });
       expect([db.requests.length, db.audits]).toEqual([1, []]);
       await rejectRequest(db.store, "asker", ID, null, dp.plane);
-      expect(dp.calls.at(-1)).toEqual({ op: "dropPending", input: { actor: actor("asker"), environment: null, requestId: ID } });
+      expect(dp.calls.at(-1)).toEqual({ op: "dropPending", input: { actor: actor("asker"), passkey: PASSKEY, environment: null, requestId: ID } });
       expect([db.requests, db.state.orgs!.has(ORG)]).toEqual([[], true]);
     });
 
@@ -1051,7 +1052,12 @@ describe("git org tokens", () => {
         { org: "github.com/zeta", version: 1, requestedBy: "asker", approvedBy: "ghost", approvedAt: at },
         { org: ORG, version: 3, requestedBy: "asker", approvedBy: "admin", approvedAt: at },
       ];
-      expect(await orgTokenList(db.store, PLATFORM, async () => tokens)).toEqual({
+      const askedFor: unknown[] = [];
+      const list = async (who: unknown) => {
+        askedFor.push(who);
+        return tokens;
+      };
+      expect(await orgTokenList(db.store, PLATFORM, list)).toEqual({
         clawOrg: actor("x").org,
         orgs: [
           { org: ORG, version: 3, requestedBy: { id: "asker", name: "Name of asker", email: "asker@example.com" }, approvedBy: { id: "admin", name: "Name of admin", email: "admin@example.com" }, approvedAt: at, replacementWaiting: true },
@@ -1059,7 +1065,10 @@ describe("git org tokens", () => {
         ],
         setUpByHand: ["github.com/by-hand-org"],
       });
+      // read for the store's signed-in admin, whom the data plane checks against its own list of the org's admins
+      expect(askedFor).toEqual([actor("admin")]);
       await expect(orgTokenList(db.store, PLATFORM, async () => Promise.reject(new Error("connect ECONNREFUSED")))).rejects.toMatchObject({ status: 502 });
+      await expect(orgTokenList(db.store, PLATFORM, async () => Promise.reject(new DataPlaneError(403, "data plane refused: 403", "not-an-org-admin")))).rejects.toMatchObject({ status: 403, code: "not-an-org-admin" });
     });
   });
 });
@@ -1229,6 +1238,68 @@ describe("two Claw orgs on one queue, one vault and one cluster", () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings({ workspaceId: "ws_1" }), null, dp.plane);
     expect(request).toMatchObject({ status: "pending", workspaceId: "ws_1" });
     expect(db.requests.map((row) => [row.workspaceId, row.requestedByUserId])).toEqual([["ws_1", "asker"]]);
+  });
+
+  it("a request is approved only while the person who asked is a member of its workspace: once they left, nothing is signed or saved", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    db.state.outsiders.add("ws_1/asker");
+    const dp = recordingPlane();
+    const left = "The person who asked for this is not a member of its workspace now, so it can't be approved. Nothing was changed. You can still reject it.";
+    await expect(prepare(db.store, PLATFORM, "admin", request.id)).rejects.toMatchObject({ status: 400, message: left });
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane))).rejects.toMatchObject({ status: 400, message: left });
+    expect([dp.calls, db.environments, db.live, db.audits, db.requests.map((row) => row.status)]).toEqual([[], [], [], [], ["pending"]]);
+    // the approving admin's own membership is not what counts
+    db.state.outsiders = new Set(["ws_1/admin"]);
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane));
+    expect([dp.calls.map((call) => call.op), db.environments.map((entry) => [entry.key, entry.requestedByUserId]), db.requests]).toEqual([["approve"], [["acme-web", "asker"]], []]);
+  });
+
+  it("the approval screen lists a person who left the workspace in red, with every other reason it can't be approved; not once the vault has it", async () => {
+    const shown = "The person who asked for this is not a member of its workspace now. You can still reject it.";
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const detail = () => requestDetail(db.store, PLATFORM, request.id, "admin");
+    expect((await detail()).preview).toMatchObject({ ok: true });
+    db.state.outsiders.add("ws_1/asker");
+    expect((await detail()).preview).toEqual({ ok: false, problems: [shown] });
+    // a token missing too: both are listed
+    db.state.orgs = new Set([ORGS[0]!]);
+    expect((await detail()).preview).toEqual({ ok: false, problems: [`${ORGS[1]}: your organization has no git token for this org, and none came with this request. Reject it and ask again with one`, shown] });
+    // an approval cut short after the vault had it: approving only takes it off the queue, whoever is in the workspace now
+    db.state.orgs = new Set(ORGS);
+    db.state.outsiders.clear();
+    db.state.failCommit = true;
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow("transaction failed");
+    db.state.outsiders.add("ws_1/asker");
+    const cutShort = await detail();
+    expect([cutShort.alreadyApproved, JSON.stringify(cutShort.preview).includes(shown)]).toEqual([true, false]);
+    expect(await approve(db.store, PLATFORM, "other-admin", request.id, db.vault(PLANE))).toMatchObject({ id: request.id, status: "approved" });
+  });
+
+  it("the approval screen lists a request whose workspace is not one of the org's now in red; not once the vault has it", async () => {
+    const shown = "This request's workspace is not one of your organization's now, so it can't be approved. You can still reject it.";
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const detail = () => requestDetail(db.store, PLATFORM, request.id, "admin");
+    expect((await detail()).preview).toMatchObject({ ok: true });
+    // the row changed after it was sent: its workspace is another org's
+    const asSent = { fields: db.requests[0]!.fields, workspaceId: db.requests[0]!.workspaceId };
+    db.requests[0]!.fields = testSettings({ workspaceId: "ws_other_org" }) as unknown as RequestRow["fields"];
+    db.requests[0]!.workspaceId = "ws_other_org";
+    const preview = (await detail()).preview;
+    expect(preview).toMatchObject({ ok: false });
+    expect(preview!.ok ? [] : preview!.problems).toContain(shown);
+    // with a person who is no member of it, both are listed
+    db.state.outsiders.add("ws_other_org/asker");
+    const both = (await detail()).preview;
+    expect(both!.ok ? [] : both!.problems.slice(-2)).toEqual([shown, "The person who asked for this is not a member of its workspace now. You can still reject it."]);
+    db.state.outsiders.clear();
+    // an approval cut short after the vault had it: approving only takes it off the queue, whatever the workspace is now
+    Object.assign(db.requests[0]!, asSent);
+    db.state.failCommit = true;
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow("transaction failed");
+    db.requests[0]!.fields = testSettings({ workspaceId: "ws_other_org" }) as unknown as RequestRow["fields"];
+    db.requests[0]!.workspaceId = "ws_other_org";
+    const cutShort = await detail();
+    expect([cutShort.alreadyApproved, JSON.stringify(cutShort.preview).includes(shown)]).toEqual([true, false]);
   });
 
   it("one org's git token is never counted for another: the same repository needs the other org's own", async () => {

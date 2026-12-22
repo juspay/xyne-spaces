@@ -370,9 +370,9 @@ function SandboxPanel({
   const [tab, setTab] = useState('overview');
   const setEnabled = useSetSandboxProfileEnabled();
   const { user } = useAuth();
-  // asked before the passkey prompt: claw-auth takes "on" and "off" from an org admin only, and Spaces offers
-  // the switch (canEdit) to an org admin only
-  const { isOrgAdmin: mayTurnOn } = useClawAdminAccessQuery(user?.id);
+  // asked before the passkey prompt: claw-auth takes "on" and "off" from an org admin only, each with their
+  // passkey, and Spaces offers the switch (canEdit) to an org admin only
+  const { isOrgAdmin: maySwitch } = useClawAdminAccessQuery(user?.id);
   // Setup commands come back only for people who can edit the profile.
   const { config } = profile;
 
@@ -410,8 +410,10 @@ function SandboxPanel({
               side='bottom'
               content={
                 profile.enabled
-                  ? 'Enabled: agents can pick this profile.'
-                  : mayTurnOn
+                  ? maySwitch
+                    ? 'Enabled: agents can pick this profile. Turning it off asks for your passkey.'
+                    : 'Enabled: agents can pick this profile. Only an admin of your organization can turn it off.'
+                  : maySwitch
                     ? 'Disabled: hidden from agents. Turning it on asks for your passkey.'
                     : 'Disabled: hidden from agents. Only an admin of your organization can turn it on again.'
               }
@@ -420,7 +422,7 @@ function SandboxPanel({
               <span className='flex items-center'>
                 <Switch
                   checked={profile.enabled}
-                  disabled={setEnabled.isPending || (!profile.enabled && !mayTurnOn)}
+                  disabled={setEnabled.isPending || !maySwitch}
                   aria-label={profile.enabled ? 'Disable profile' : 'Enable profile'}
                   onCheckedChange={enabled =>
                     setEnabled.mutate(

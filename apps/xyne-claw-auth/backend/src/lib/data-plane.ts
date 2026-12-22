@@ -1098,21 +1098,20 @@ export async function editSandboxProfile(input: { actor: SandboxActor; passkey: 
 }
 
 /**
- * Turning a profile on lets runs use its repositories again, so it takes an org admin's passkey, for
- * `sandbox-profile-enable` on its key. Turning it off takes nothing away from anybody but runs, and needs none.
+ * Turning a profile on lets runs use its repositories again, and turning it off takes them from every run: each takes an
+ * org admin's passkey, for `sandbox-profile-enable` or `sandbox-profile-disable` on its key.
  */
-export type SandboxProfileSwitch = { actor: SandboxActor; key: string } & ({ enabled: true; passkey: AdminPasskeyProof } | { enabled: false });
+export type SandboxProfileSwitch = { actor: SandboxActor; passkey: AdminPasskeyProof; key: string; enabled: boolean };
 
 /**
  * A profile of the actor's org switched on or off (sandbox-profiles/enabled), a generated environment's and a built-in's
  * too: a built-in's switch counts for that org only. A built-in has no row while it is on: off writes one with an empty
- * config, on drops it. 404 for any other key with no row. The data plane checks the passkey of an "on" in this call, and
- * that its person is an admin of that org.
+ * config, on drops it. 404 for any other key with no row. The data plane checks the passkey of the switch, on or off, in
+ * this call, and that its person is an admin of that org.
  */
 export async function setSandboxProfileEnabled(input: SandboxProfileSwitch): Promise<{ key: string; enabled: boolean }> {
-  const { actor, key, enabled } = input;
-  const body = { actor, ...(input.enabled ? { passkey: input.passkey } : {}), key, enabled };
-  return call("/v1/sandbox-profiles/enabled", body, z.object({ key: z.literal(key), enabled: z.literal(enabled) }), sandboxActorHeaders(actor));
+  const { actor, passkey, key, enabled } = input;
+  return call("/v1/sandbox-profiles/enabled", { actor, passkey, key, enabled }, z.object({ key: z.literal(key), enabled: z.literal(enabled) }), sandboxActorHeaders(actor));
 }
 
 /**
@@ -1166,10 +1165,14 @@ export async function keepSandboxAsk(input: { actor: SandboxActor; environment: 
   await call("/v1/sandbox-env/ask", { actor, environment, requestId, hash, deviceSignature }, z.object({ ok: z.literal(true) }), sandboxActorHeaders(actor));
 }
 
-/** What the data plane keeps for a request dropped (sandbox-env/reject): its ask and its tokens. How many tokens there were. */
-export async function dropPendingRequest(input: { actor: SandboxActor; environment: string | null; requestId: string }): Promise<number> {
-  const { actor, environment, requestId } = input;
-  const reply = await call("/v1/sandbox-env/reject", { actor, ...(environment === null ? {} : { environment }), requestId }, z.object({ dropped: z.number().int().nonnegative() }), sandboxActorHeaders(actor));
+/**
+ * What the data plane keeps for a request dropped (sandbox-env/reject): its ask and its tokens. How many tokens there
+ * were. The data plane checks the org admin's passkey for `sandbox-env-reject` on `<requestId>` in this call, and drops
+ * nothing without it.
+ */
+export async function dropPendingRequest(input: { actor: SandboxActor; passkey: AdminPasskeyProof; environment: string | null; requestId: string }): Promise<number> {
+  const { actor, passkey, environment, requestId } = input;
+  const reply = await call("/v1/sandbox-env/reject", { actor, passkey, ...(environment === null ? {} : { environment }), requestId }, z.object({ dropped: z.number().int().nonnegative() }), sandboxActorHeaders(actor));
   return reply.dropped;
 }
 
@@ -1184,11 +1187,12 @@ export const SandboxOrgToken = z.object({
 export type SandboxOrgToken = z.infer<typeof SandboxOrgToken>;
 
 /**
- * The git orgs `clawOrg` has a token for in the vault (sandbox-org-tokens/list), asked by claw-auth itself, in that org.
- * Throws when the data plane can't be reached or answers anything else: a caller must never take that for "no org has one".
+ * The git orgs the actor's Claw org has a token for in the vault (sandbox-org-tokens/list), asked for the signed-in
+ * admin: the data plane answers an admin of that org only, by its own list (403 "not-an-org-admin"), and lists that
+ * org's only. Throws when the data plane can't be reached or answers anything else: a caller must never take that for
+ * "no org has one".
  */
-export async function listSandboxOrgTokens(clawOrg: string): Promise<SandboxOrgToken[]> {
-  const actor: SandboxActor = { ...CLAW_AUTH_ITSELF, org: clawOrg };
+export async function listSandboxOrgTokens(actor: SandboxActor): Promise<SandboxOrgToken[]> {
   const reply = await call("/v1/sandbox-org-tokens/list", { actor }, z.object({ orgs: z.array(SandboxOrgToken).max(10_000) }), sandboxActorHeaders(actor));
   return reply.orgs;
 }

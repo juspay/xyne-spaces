@@ -39,6 +39,8 @@ const { requestStoreOf } = await import("./sandbox-environment/requests.js");
 
 const at = new Date(0);
 const ORG = "org-1";
+/** The signed-in admin a request store is made for (made up). */
+const adminOf = (org: string) => ({ org, user: "test-only-admin" });
 const listed = { clawOrg: ORG, createdBy: null, updatedBy: null, createdAt: at, updatedAt: at };
 /** An approved environment's row, with `over` in it. */
 const row = (key: string, over: Record<string, unknown>, clawOrg = ORG) => ({ ...listed, clawOrg, key, generated: true, config: { template: `${key}-workspace-template` }, enabled: true, workspaceId: "ws_1", ...over });
@@ -115,7 +117,7 @@ describe("the one profile store: every read from the data plane, failing closed"
     for (const none of [null, "", "org-3"]) expect(await store.loadProfiles(none)).toEqual({ rows: [], environments: [], stored: new Map() });
     expect((await store.loadEveryOrgsProfiles()).rows.map((entry) => [entry.orgId, entry.key])).toEqual([[ORG, "acme-web"], ["org-2", "their-broken"], ["org-2", "their-web"], [ORG, builtInKey]]);
     // the request queue of each org, the same way
-    const [ours, theirs] = [requestStoreOf(ORG), requestStoreOf("org-2")];
+    const [ours, theirs] = [requestStoreOf(adminOf(ORG)), requestStoreOf(adminOf("org-2"))];
     expect([await ours.find("req-2"), await ours.approvedOf("req-2"), await ours.activeForKey("their-web"), (await ours.list()).map((entry) => entry.id)]).toEqual([null, null, null, ["req-1"]]);
     expect([await theirs.find("req-1"), (await theirs.list("approved")).map((entry) => entry.id), (await theirs.approvedInUse()).length]).toEqual([null, ["req-2"], 1]);
     // a name is taken for both
@@ -143,10 +145,10 @@ describe("the one profile store: every read from the data plane, failing closed"
         profileRows: () => store.profileRows(ORG),
         approvedEnvironments: () => store.approvedEnvironments(ORG),
         // the request queue's reservations: the name, every profile's template, the approved request
-        activeForKey: () => requestStoreOf(ORG).activeForKey("acme-web"),
-        profilesOfEveryOrg: () => requestStoreOf(ORG).profilesOfEveryOrg(),
-        approvedOf: () => requestStoreOf(ORG).approvedOf("req-1"),
-        find: () => requestStoreOf(ORG).find("req-1"),
+        activeForKey: () => requestStoreOf(adminOf(ORG)).activeForKey("acme-web"),
+        profilesOfEveryOrg: () => requestStoreOf(adminOf(ORG)).profilesOfEveryOrg(),
+        approvedOf: () => requestStoreOf(adminOf(ORG)).approvedOf("req-1"),
+        find: () => requestStoreOf(adminOf(ORG)).find("req-1"),
       };
       for (const [name, read] of Object.entries(readers)) {
         await expect(read(), name).rejects.toMatchObject({ status: 502, message: expect.stringContaining("refused") });
@@ -183,7 +185,7 @@ describe("the one profile store: every read from the data plane, failing closed"
       const [org, runtime] = [await loadEffectiveRepoConfigs(ORG, "ws_1"), await loadRuntimeRepoConfigs()];
       expect([Object.hasOwn(org, other["key"] as string), runtime], what).toEqual([false, DEFAULT_REPO_CONFIGS]);
       // and its name stays taken
-      expect((await requestStoreOf("org-2").profilesOfEveryOrg()).map((entry) => entry.key), what).toEqual([other["key"]]);
+      expect((await requestStoreOf(adminOf("org-2")).profilesOfEveryOrg()).map((entry) => entry.key), what).toEqual([other["key"]]);
     }
   });
 

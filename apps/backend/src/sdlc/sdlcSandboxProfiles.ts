@@ -7,10 +7,8 @@ import { AppError } from '@/middleware/errorHandler';
 import {
   isClawAdminUser,
   listClawSandboxProfiles,
-  turnOffClawSandboxProfile,
   type ClawSandboxProfile,
 } from '@/services/clawSandboxProfilesService';
-import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 import type { Db } from '@/database/db';
 
@@ -20,9 +18,9 @@ export interface SandboxProfileRoles {
 }
 
 /**
- * Only a Claw org admin edits a profile here: switches it off, and sees its setup commands. That is the same
- * person claw-auth's own route takes the switch from (orgAdminActor); an SDLC admin or a hub admin is not offered
- * it. A built-in, or this workspace's own profile (claw-auth lists no other).
+ * Only a Claw org admin is offered a profile's switch here, and sees its setup commands; the switch itself, on or off,
+ * goes to claw-auth with their passkey (the Environments page). An SDLC admin or a hub admin is not offered it. A
+ * built-in, or this workspace's own profile (claw-auth lists no other).
  */
 export function canEditProfile(
   roles: SandboxProfileRoles,
@@ -122,26 +120,21 @@ export async function updateSandboxProfile(
   throw new AppError(PROFILE_CHANGES_OFF, 403);
 }
 
-// Turning a profile on puts its repositories on signed lists again, and a reset changes what its runs use: both take the
-// passkey of an admin of the Claw org. Their browser gives it to claw-auth itself (the Environments page, claw-auth
-// admin-sandbox-repos.ts), so neither comes through here any more.
+// Turning a profile on puts its repositories on signed lists again, turning it off takes them from every run, and a
+// reset changes what its runs use: each takes the passkey of an admin of the Claw org. Their browser gives it to
+// claw-auth itself (the Environments page, claw-auth admin-sandbox-repos.ts), so none comes through here any more.
 const PASSKEY_NEEDED =
   'This needs your passkey, which the Environments page asks for. Reload the page, then try again';
 
-/** Off only: see the note above. */
+/** See the note above. */
 export async function setSandboxProfileEnabled(
   _db: Db,
   actor: SdlcActor,
   key: string,
-  enabled: boolean
+  _enabled: boolean
 ): Promise<void> {
   await editableProfile(actor, key);
-  if (enabled) throw new AppError(PASSKEY_NEEDED, 403);
-  await turnOffClawSandboxProfile(key, {
-    workspaceId: actor.workspaceId,
-    actorUserId: actor.userId,
-  });
-  notifySdlcResourceChanged('environments', { workspaceId: actor.workspaceId });
+  throw new AppError(PASSKEY_NEEDED, 403);
 }
 
 /** See the note above setSandboxProfileEnabled. */
