@@ -9,6 +9,7 @@ import { useRouteContext } from '../../../hooks/useRouteContext';
 import { CollaborativeCanvasEditor } from '../CollaborativeCanvasEditor/CollaborativeCanvasEditor';
 import { CanvasEditor } from '../CanvasEditor/CanvasEditor';
 import { CanvasList } from '../CanvasList';
+import { CanvasTitleNavigationGuard } from './CanvasTitleNavigationGuard';
 import { CanvasShareModal } from '../CanvasShareModal';
 import {
   CanvasVersionDiffPanel,
@@ -282,6 +283,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   const latestHtmlRef = useRef<string>('');
   const hasPendingCollaborativeTimestampRef = useRef(false);
   const titleRef = useRef(currentTitle);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const titleAutoFocusCanvasIdRef = useRef<string | null>(null);
   const titleAutoFocusConsumedCanvasIdRef = useRef<string | null>(null);
   const selectedCanvasRef = useRef(selectedCanvas);
@@ -319,6 +321,19 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
     setCurrentTitle(newTitle);
     titleRef.current = newTitle;
   }, []);
+
+  const validateCanvasTitle = useCallback((focus = true): boolean => {
+    if (!selectedCanvasRef.current?.id || !canEditRef.current || titleRef.current.trim()) {
+      return true;
+    }
+    toast.error('Please rename the canvas before leaving.', { id: 'canvas-title-required' });
+    if (focus) titleInputRef.current?.focus();
+    return false;
+  }, []);
+
+  const handleBlockedTitleNavigation = useCallback((): void => {
+    validateCanvasTitle();
+  }, [validateCanvasTitle]);
 
   const queueTitleAutoFocus = useCallback((targetCanvasId: string): void => {
     if (titleAutoFocusConsumedCanvasIdRef.current === targetCanvasId) return;
@@ -670,6 +685,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   ]);
 
   const handleCreateCanvas = (): void => {
+    if (!validateCanvasTitle()) return;
     setIsCreating(true);
     setSelectedCanvas(null);
     setCurrentTitle('Untitled Canvas');
@@ -683,6 +699,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   };
 
   const handleDone = (): void => {
+    if (!validateCanvasTitle()) return;
     if (latestContentRef.current) {
       performSave(latestContentRef.current, selectedCanvas, latestHtmlRef.current);
     }
@@ -691,6 +708,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   };
 
   const handleBack = useCallback((): void => {
+    if (!validateCanvasTitle()) return;
     if (onBack) {
       onBack();
       return;
@@ -710,6 +728,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
     isOnChatCanvasPage,
     navigate,
     onBack,
+    validateCanvasTitle,
   ]);
 
   const handleConfirmSend = (): void => {
@@ -856,7 +875,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
           z.mutate(
             mutators.canvas.update({
               id: canvas.id,
-              title: titleToSave,
+              ...(titleToSave.trim() ? { title: titleToSave } : {}),
               content: blocks as ReadonlyJSONValue,
               timestamp: Date.now(),
             }),
@@ -933,6 +952,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   );
 
   const handleTitleSave = useCallback((): void => {
+    if (!validateCanvasTitle(false)) return;
     if (!selectedCanvas?.id || !canEdit || currentTitle === selectedCanvas.title) return;
 
     logger.info(Event.CANVAS_TITLE_SAVED, { canvasId: selectedCanvas.id });
@@ -943,7 +963,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
         timestamp: Date.now(),
       }),
     );
-  }, [canEdit, currentTitle, selectedCanvas, z]);
+  }, [canEdit, currentTitle, selectedCanvas, validateCanvasTitle, z]);
 
   const persistCanvasExitContent = useCallback(
     (content: PartialBlock[], canvasToSave: Canvas): void => {
@@ -1310,6 +1330,9 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
 
   return (
     <div className='relative h-full bg-muted flex' data-component='CanvasScreen'>
+      {selectedCanvas?.id && canEdit && !currentTitle.trim() && (
+        <CanvasTitleNavigationGuard onBlocked={handleBlockedTitleNavigation} />
+      )}
       {/* Main Content Area */}
       <main className='flex-1 overflow-hidden flex flex-col'>
         {isCreating || selectedCanvas ? (
@@ -1345,6 +1368,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                       {canvasPanelContext?.leftHeaderSlot}
                       <FileText size={16} className='shrink-0 text-foreground' />
                       <Input
+                        ref={titleInputRef}
                         type='text'
                         aria-label='Canvas title'
                         value={currentTitle}
@@ -1354,6 +1378,12 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                           handleCanvasTitleChange(e.target.value);
                         }}
                         readOnly={!canEdit}
+                        aria-invalid={canEdit && !currentTitle.trim()}
+                        onKeyDown={event => {
+                          if (event.key !== 'Enter') return;
+                          event.preventDefault();
+                          if (validateCanvasTitle()) event.currentTarget.blur();
+                        }}
                         onBlur={() => {
                           handleTitleSave();
                         }}
@@ -1361,7 +1391,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                           'h-auto min-w-0 flex-1 truncate border-none bg-transparent px-0 py-0 text-base font-semibold text-foreground shadow-none focus:ring-0 focus-visible:border-none focus-visible:ring-0',
                           !canEdit && 'cursor-default',
                         )}
-                        placeholder='Untitled Canvas'
+                        placeholder='Enter a canvas title'
                       />
                     </div>
                   </div>
@@ -1655,7 +1685,9 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     {onClose && (
                       <button
                         type='button'
-                        onClick={onClose}
+                        onClick={() => {
+                          if (validateCanvasTitle()) onClose();
+                        }}
                         className={headerIconButtonClass}
                         title='Close canvas'
                         aria-label='Close canvas'
@@ -1880,7 +1912,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
 
                 // Only open in new tab on desktop when Cmd/Ctrl+Click is pressed
                 if (!isMobile && isCmdClick) {
-                  window.open(canvasRoute, '_blank');
+                  window.open(`${shareableOrigin}${canvasRoute}`, '_blank');
                 } else {
                   void navigate(canvasRoute);
                 }
