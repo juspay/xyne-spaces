@@ -24,7 +24,7 @@ import {
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
-import { indexDeleteSkipReason } from '@/services/indexing/indexDelete';
+import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
 import { createEtaBreachSystemMessage, commitStageEtaDecision, dispatchStageEtaNotifications } from '@/bypassAcl/ticketEtaServices';
@@ -80,7 +80,7 @@ import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-h
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
 import { deliverDelayedMessage } from '@/zero/utils/delayedMessageDelivery';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
-import { computeCanvasPermissions, fetchAndMapBySchema, fetchDataBySchema, mapBySchema, resolveOrgAndWorkspace } from '@/zero/vespa-injection/core/mapper';
+import { computeCanvasPermissions, fetchAndMapBySchema, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
 import type { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
 import { vespaPostIngestHooks } from '@/workers/vespaPostIngestHooks';
 
@@ -1503,6 +1503,9 @@ function currentMailboxHistoryId(source: { id: string; credentials: string }): P
  */
 async function initialMailboxHistoryId(source: { id: string; credentials: string }, jobHistoryId: string): Promise<string> {
   const current = await currentMailboxHistoryId(source);
+  if (!/^\d+$/.test(jobHistoryId) || !/^\d+$/.test(current)) {
+    return current;
+  }
   return BigInt(jobHistoryId) <= BigInt(current) ? jobHistoryId : current;
 }
 
@@ -3018,21 +3021,11 @@ function summarizeMappedDoc(data: Record<string, unknown>): Record<string, unkno
 }
 
 /**
- * The SAM transcript document a job carries, reduced to the transformer's fields. Its workspace and org are those of
- * the workspace the job runs in (none when the job names no workspace), never the document's own.
+ * The SAM transcript document a job carries, reduced to the transformer's fields. It gets no workspace or org: the
+ * transcript callback does not say which workspace it is for, and the job's own is not taken for it.
  */
-async function samTranscriptDocument(
-	docId: string,
-	data: Record<string, unknown>,
-	jobWorkspaceId?: string,
-): Promise<InsertDocument> {
-	const doc: Record<string, unknown> = { ...pickSamTranscriptFields(docId, data) };
-	if (jobWorkspaceId) {
-		const { workspaceId, orgId } = await resolveOrgAndWorkspace(jobWorkspaceId);
-		doc.workspaceId = workspaceId;
-		if (orgId) doc.orgId = orgId;
-	}
-	return doc as unknown as InsertDocument;
+function samTranscriptDocument(docId: string, data: Record<string, unknown>): InsertDocument {
+	return { ...pickSamTranscriptFields(docId, data) } as unknown as InsertDocument;
 }
 
 /**
@@ -3076,7 +3069,7 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 				throw new Error(`SAM transcript job ${job.id} is missing pre-transformed data. Expected job.data.data to be populated.`);
 			}
 			logger.info(`[VESPA_WORKER] Using pre-transformed data for SAM transcript ${docId}`);
-			mappedData = await samTranscriptDocument(docId, preTransformedData as Record<string, unknown>, job.data.workspaceId);
+			mappedData = samTranscriptDocument(docId, preTransformedData as Record<string, unknown>);
 			writeWorkspaceId = vespaWorkspaceOf(mappedData);
 		} else if (jobType === 'update' && job.data.fields?.length) {
 			// Field-scoped update: build the full document the same way a 'feed' would,

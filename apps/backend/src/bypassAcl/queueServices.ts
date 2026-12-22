@@ -227,6 +227,16 @@ export async function sweepUnassignedTicketsInDeskWorkspace(data: AutoAssignSwee
       `[AUTO-ASSIGN-SWEEP] Channel ${data.channelId} is in workspace ${workspaceId}; the job carried ${data.workspaceId}`,
     );
   }
+  // The sweep runs as the user who asked for it only when that user is in the desk's workspace.
+  const requesterWorkspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', {
+    id: data.requestedBy,
+  }).catch(() => null);
+  if (requesterWorkspaceId !== workspaceId) {
+    logger.warn(
+      `[AUTO-ASSIGN-SWEEP] User ${data.requestedBy} is not in workspace ${workspaceId} of channel ${data.channelId} — skipping`,
+    );
+    return { enqueued: 0, skippedNoEmail: 0, skippedNoGroup: 0, lastJobId: null };
+  }
   return inWorkspace(
     ['Ticket', 'EmailChannelPreference', 'Conversation', 'Message'],
     'auto-assign sweep: enqueue assignment for one desk\'s unassigned tickets',

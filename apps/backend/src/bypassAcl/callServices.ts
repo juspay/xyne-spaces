@@ -190,12 +190,37 @@ export async function appendCallMarkedItem(externalId: string, item: Prisma.Inpu
 }
 
 /**
+ * Whether `userId` could have asked for the transcript of call email `emailId`: the rule the transcribe endpoint
+ * applies to a request (a private desk needs membership), plus the ticket's reporter and assignee, whom the
+ * automatic transcription after a call acts as. Runs inside the email's workspace.
+ */
+async function mayRequestCallTranscript(emailId: string, userId: string): Promise<boolean> {
+  const email = await db.email.findUnique({ where: { id: emailId }, select: { conversationId: true, channelId: true } });
+  if (!email) return false;
+  const ticket = email.conversationId
+    ? await db.ticket.findFirst({
+        where: { conversationId: email.conversationId },
+        select: { channelId: true, createdBy: true, assignedTo: true },
+      })
+    : null;
+  if (ticket && (ticket.createdBy === userId || ticket.assignedTo === userId)) return true;
+  const channelId = ticket?.channelId ?? email.channelId;
+  if (!channelId) return false;
+  const channel = await db.channel.findUnique({ where: { id: channelId }, select: { visibility: true } });
+  if (!channel) return false;
+  if (channel.visibility !== 'PRIVATE') return true;
+  const participant = await db.channelParticipant.findFirst({ where: { channelId, userId }, select: { id: true } });
+  return participant !== null;
+}
+
+/**
  * Relocated from queues/callTranscriptionQueue.ts's processor. Background job → no request
  * context; acts as the user who asked for the transcript, in the call's workspace, so the
  * transcript attachment is stamped and written under the workspace storage key.
  *
  * The workspace is the call email row's. The job's user is accepted only when their own row is in
- * that workspace; a job whose email or user does not match is left alone.
+ * that workspace and they could have asked for this transcript; a job whose email or user does not
+ * match is left alone.
  */
 export async function runCallTranscriptionJob(
   job: CallTranscriptionJobData,
@@ -220,11 +245,17 @@ export async function runCallTranscriptionJob(
     );
   }
   return asService(
-    ['Email', 'MessageAttachment', 'Ticket', 'Channel'],
+    ['Email', 'MessageAttachment', 'Ticket', 'Channel', 'ChannelParticipant'],
     'call transcription job: background job has no request context, scope opened from the call email\'s workspace',
     job.userId,
     workspaceId,
     async () => {
+      if (!(await mayRequestCallTranscript(job.emailId, job.userId))) {
+        logger.warn(
+          `[CALL-TRANSCRIPTION] user ${job.userId} has no access to the ticket of email ${job.emailId} — skipping`,
+        );
+        return { status: 'failed', reason: 'Requesting user has no access to this call.' };
+      }
       // Lazy import keeps the producer (API) free of the service's dependencies.
       const { callTranscriptionService } = await import('@/services/ozonetel/callTranscriptionService');
       return callTranscriptionService.process({ ...job, workspaceId }, attempt, maxAttempts);

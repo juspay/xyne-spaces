@@ -108,13 +108,9 @@ class ScheduledCallNotificationService {
 
   /** One call's reminder job; runs in the call's workspace (see runScheduledCallReminderInCallWorkspace). */
   async processReminderJob(data: ScheduledCallReminderData): Promise<void> {
-    const { callExternalId, title, startsAt } = data;
+    const { callExternalId } = data;
 
-    logger.info(`📢 Processing call reminder for call ${callExternalId}`, {
-      title,
-      startsAt,
-      participantCount: data.participantIds?.length,
-    });
+    logger.info(`📢 Processing call reminder for call ${callExternalId}`);
 
     try {
       // Verify the call still exists and is scheduled

@@ -32,7 +32,7 @@ import { fetchUser } from './fetchUser';
 import { fetchApp, fetchCall, fetchEmail, fetchProject } from './plainSchemas';
 import { messageFollowUps, syncThread, THREAD_SCHEMA } from './syncThread';
 import { fetchFile } from './fetchFile';
-import { indexDeleteSkipReason } from './indexDelete';
+import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
 import { processIndexJobInWorkspace, setIndexJobStatusInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
 import vespaClient from '@/vespa/client';
