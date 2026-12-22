@@ -9,6 +9,7 @@ import {
   approveRequest,
   downloadFiles,
   listRequests,
+  offDiskWarning,
   orgChoices,
   orgTokenList,
   prepareApproval,
@@ -25,7 +26,7 @@ import {
   type RequestStore,
 } from "./requests.js";
 import { parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
-import { TEST_CLAW_ORG, TEST_PLATFORM_FILE, testOrgTokenBox, testSettings } from "./test-fixtures.js";
+import { TEST_CLAW_ORG, TEST_PLATFORM_FILE, TEST_VISIBILITY, testOrgTokenBox, testSettings } from "./test-fixtures.js";
 import { DataPlaneError, type SandboxOrgToken } from "../data-plane.js";
 import { HttpError } from "../http.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
@@ -119,7 +120,16 @@ function memoryStore() {
    * `orgs`: the git orgs ORG has a token for in the vault (another Claw org has none); null: its list can't be read. `unread`: the data plane can't be asked, so nothing the vault keeps can be read.
    * `outsiders`: "<workspace>/<person>" for each person who is no member of a workspace (everyone else is a member of each).
    */
-  const state = { failCommit: false, failCreate: false, orgs: new Set(ORGS) as Set<string> | null, unread: false, outsiders: new Set<string>() };
+  const state = {
+    failCommit: false,
+    failCreate: false,
+    orgs: new Set(ORGS) as Set<string> | null,
+    unread: false,
+    outsiders: new Set<string>(),
+    // what GitHub says, asked with no login: testSettings' github.com repository is public
+    visibility: new Map(TEST_VISIBILITY) as Map<string, "public" | "private" | "unknown">,
+    askedGitHub: [] as string[][],
+  };
   const at = new Date("2026-12-14T11:00:00Z");
   /** Before everything the real store reads through the data plane. */
   const askVault = (): void => {
@@ -234,6 +244,10 @@ function memoryStore() {
       diskRecord: async () => {
         askVault();
         return templateDiskRecordFromRows(orgId, live);
+      },
+      repoVisibility: async (repos) => {
+        state.askedGitHub.push([...repos]);
+        return new Map(repos.filter((repo) => repo.startsWith("github.com/")).map((repo) => [repo, state.visibility.get(repo) ?? "unknown"]));
       },
     };
   };
@@ -439,15 +453,55 @@ describe("sandbox environment requests", () => {
     expect(db.requests[0]!.status).toBe("pending");
   });
 
-  it("refuses a repository on a git host with no builder key, when it is sent and again at approval", async () => {
+  it("refuses a repository on a git host the gateway does not serve, when it is sent and again at approval", async () => {
     const repos = [{ url: "https://gitlab.example.org/acme/web.git", branch: "main", access: "r" as const }];
-    const refusal = "an environment can't be built from a repository on gitlab.example.org yet: your organization has no builder key for it, only for git.example.net and github.com";
+    const refusal = /the git gateway (doesn't|does not) serve gitlab\.example\.org/;
     await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ repos }))).rejects.toThrow(refusal);
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     db.state.orgs!.add("gitlab.example.org/acme");
     (db.requests[0]!.fields as Record<string, unknown>)["repos"] = repos;
     await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow(refusal);
     expect(db.live).toEqual([]);
+  });
+
+  it("takes a private and a Bitbucket repository: neither is on the builder's list or the disk, and the approver reads which", async () => {
+    db.state.visibility = new Map([["github.com/acme-org/shared-lib", "private"]]);
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const { preview } = await requestDetail(db.store, PLATFORM, request.id, "admin");
+    if (!preview?.ok) throw new Error(`TEST-ONLY: no files: ${JSON.stringify(preview)}`);
+    expect(preview.offDisk).toEqual([
+      { repo: "git.example.net/acme/web", folder: "web", reason: "bitbucket" },
+      { repo: "github.com/acme-org/shared-lib", folder: "shared", reason: "private" },
+    ]);
+    const job = preview.files.find((file) => file.path.endsWith("Job.acme-web-golden-builder.yaml"))!.content;
+    expect(job).not.toMatch(/acme-org|acme\/web/);
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    expect(db.requests).toEqual([]);
+  });
+
+  it("refuses, when it is sent, an install step and extra build commands for a repository the builder leaves off the disk", async () => {
+    // the main repository is on a Bitbucket server
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps: [{ type: "install", packages: ["."] }] }))).rejects.toMatchObject({
+      status: 400,
+      message: "steps.0: installs packages in web, which is not on the disk (it is on Bitbucket). Packages are installed only for a repository on the disk; remove this step",
+    });
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ extraBuildCommands: "npm run build" }))).rejects.toMatchObject({ status: 400, message: expect.stringContaining("extraBuildCommands: they run in the main repository, which is not on the disk") });
+    expect(db.requests).toEqual([]);
+    // GitHub is asked only for a request that has either
+    db.state.askedGitHub = [];
+    await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    expect(db.state.askedGitHub).toEqual([]);
+  });
+
+  it("makes no files while GitHub has not said whether a repository is public: the preview and the approval say to try again", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    db.state.visibility = new Map();
+    const { preview } = await requestDetail(db.store, PLATFORM, request.id, "admin");
+    expect(preview).toEqual({ ok: false, problems: [expect.stringContaining("GitHub did not say whether github.com/acme-org/shared-lib is public")] });
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toMatchObject({ status: 503, message: expect.stringContaining("try again in a few minutes") });
+    expect(db.live).toEqual([]);
+    db.state.visibility = new Map(TEST_VISIBILITY);
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
   });
 
   it("gives files only for an approved request, and hands the admin's passkey on to the call that gives them", async () => {
@@ -850,6 +904,7 @@ describe("git org tokens", () => {
     const platform = parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: { ...TEST_PLATFORM_FILE.cluster, gatewayOrgsSetUpByHand: [] } });
     expect(platform.clusterProblems).toEqual([]);
     db.state.orgs = new Set();
+    db.state.visibility.set("github.com/juspay/hyperswitch", "public");
     const settings = testSettings({ repos: [{ url: "https://github.com/juspay/hyperswitch.git", branch: "main", access: "r" }] });
     const choices = await orgChoices(db.store, platform, ["https://github.com/juspay/hyperswitch.git"]);
     expect(choices.orgs).toEqual([{ org: "github.com/juspay", state: "missing" }]);
@@ -983,17 +1038,30 @@ describe("git org tokens", () => {
     ]);
     expect(first.requestId).not.toBe((await orgChoices(db.store, PLATFORM, repos)).requestId);
     expect(first.refused).toEqual([]);
+    // a new environment's builder clones the public GitHub one; the form says what happens to each other one
+    expect(first.offDisk).toEqual([
+      { url: "git@github.com:acme-org/other.git", warning: offDiskWarning("unknown") },
+      { url: "ssh://git@ssh.git.example.net/acme/web.git", warning: offDiskWarning("bitbucket") },
+      { url: "https://git.example.net/scm/ACME/api.git", warning: offDiskWarning("bitbucket") },
+      { url: "https://git.example.net/scm/~someone/own.git", warning: offDiskWarning("bitbucket") },
+      { url: "https://github.com/by-hand-org/tool", warning: offDiskWarning("unknown") },
+    ]);
+    expect(offDiskWarning("bitbucket")).toBe("not put on the disk (it is on Bitbucket). Each sandbox clones it when it starts, through the git gateway; no packages are installed for it in advance.");
+    // repositories added to a profile are never on a disk: GitHub is not asked
+    db.state.askedGitHub = [];
+    expect((await orgChoices(db.store, PLATFORM, repos, true)).offDisk).toEqual([]);
+    expect(db.state.askedGitHub).toEqual([]);
     expect((await orgChoices(db.store, NO_CLUSTER, repos)).orgs.map((entry) => entry.state)).toEqual(["unknown", "unknown", "unknown"]);
     db.state.orgs = null;
     await expect(orgChoices(db.store, PLATFORM, repos)).rejects.toMatchObject({ status: 502 });
   });
 
-  it("tells the form which addresses no environment can be built from, and asks no token for their org; sending them is refused", async () => {
-    const { "git.example.net": _bitbucket, ...builderGitHosts } = TEST_PLATFORM_FILE.cluster.builderGitHosts;
-    const githubOnly = parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: { ...TEST_PLATFORM_FILE.cluster, builderGitHosts } });
+  it("tells the form which addresses are on a git host the gateway does not serve, and asks no token for their org; sending them is refused", async () => {
+    const githubOnly = parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: { ...TEST_PLATFORM_FILE.cluster, gatewayGitHosts: ["github.com"] } });
+    expect(githubOnly.clusterProblems).toEqual([]);
     db.state.orgs = new Set();
     const bitbucket = ["ssh://git@ssh.git.example.net/acme/web.git", "https://git.example.net/scm/acme/api.git"];
-    const problem = "an environment can't be built from a repository on git.example.net yet: your organization has no builder key for it, only for github.com";
+    const problem = "the git gateway doesn't serve git.example.net, so no sandbox could clone it";
     const choices = await orgChoices(db.store, githubOnly, [...bitbucket, "https://github.com/acme-org/shared-lib.git", "not an address"]);
     expect(choices).toMatchObject({ orgs: [{ org: "github.com/acme-org", state: "missing" }], refused: bitbucket.map((url) => ({ url, problem })) });
     await expect(submitRequest(db.store, githubOnly, "asker", testSettings())).rejects.toMatchObject({ status: 400, message: `repos.0.url: ${problem}` });
@@ -1142,45 +1210,20 @@ describe("two Claw orgs on one queue, one vault and one cluster", () => {
     PLANE = recordingPlane().plane;
   });
   const missing = { status: 404 };
-  /** The platform with a builder key of the other org too, in Secrets of its own. */
-  const BOTH = (() => {
-    const hosts = Object.entries(TEST_PLATFORM_FILE.cluster.builderGitHosts).map(([host, entry]) => [
-      host,
-      { ...entry, keys: { ...entry.keys, [OTHER]: { secretName: `their-key-${host.replaceAll(".", "-")}`, privateKeyItem: "their_item" } } },
-    ]);
-    return parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: { ...TEST_PLATFORM_FILE.cluster, builderGitHosts: Object.fromEntries(hosts) } });
-  })();
-
-  it("an org with no builder key gets no environment built with another org's: not offered, not sent, not shown, not approved", async () => {
-    const url = "https://github.com/acme-org/shared-lib.git";
-    const settings = testSettings({ name: "their-web", workspaceId: "ws_other_org", repos: [{ url, branch: "main", access: "r" }] });
-    const problem = "an environment can't be built from a repository on github.com yet: your organization has no builder key for it";
-    expect(await orgChoices(theirs, PLATFORM, [url])).toMatchObject({ orgs: [], refused: [{ url, problem }] });
-    await expect(submitRequest(theirs, PLATFORM, "their-asker", settings)).rejects.toMatchObject({ status: 400, message: `repos.0.url: ${problem}` });
-    expect(db.requests).toEqual([]);
-    // one that is in the queue already (sent before the cluster's values were filled in, or written there) goes no further
-    const waiting = await submitRequest(theirs, NO_CLUSTER, "their-asker", settings);
-    const dp = recordingPlane();
-    expect((await requestDetail(theirs, PLATFORM, waiting.id, "their-admin")).preview).toMatchObject({ ok: false });
-    expect(previewOf(PLATFORM, db.requests[0]!)).toEqual({ ok: false, problems: [`repos.0.url: ${problem}`] });
-    await expect(prepare(theirs, PLATFORM, "their-admin", waiting.id)).rejects.toThrow(problem);
-    await expect(approve(theirs, PLATFORM, "their-admin", waiting.id, db.vault(dp.plane))).rejects.toThrow(problem);
-    expect([dp.calls, db.environments]).toEqual([[], []]);
-  });
-
-  it("each org's builder clones with its own key, and the files say whose environment it is", async () => {
+  it("an org gets an environment built from a public repository as any other does: no builder key, and the files say whose it is", async () => {
     const repos = [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", access: "r" as const }];
     const text = async (store: RequestStore, user: string, settings: ReturnType<typeof testSettings>): Promise<string> => {
       const tokens = store === theirs ? { requestId: randomUUID(), tokens: [{ org: "github.com/acme-org", ...BOX }] } : null;
-      const { id } = await submitRequest(store, BOTH, user, settings, tokens, PLANE);
-      const { preview } = await requestDetail(store, BOTH, id, "admin");
+      const { id } = await submitRequest(store, PLATFORM, user, settings, tokens, PLANE);
+      const { preview } = await requestDetail(store, PLATFORM, id, "admin");
       if (!preview?.ok) throw new Error(`TEST-ONLY: no files: ${JSON.stringify(preview)}`);
       return preview.files.map((file) => file.content).join("\n");
     };
+    expect(await orgChoices(theirs, PLATFORM, [repos[0]!.url])).toMatchObject({ refused: [], offDisk: [] });
     const ours = await text(db.store, "asker", testSettings({ repos }));
     const other = await text(theirs, "their-asker", testSettings({ name: "their-web", workspaceId: "ws_other_org", repos }));
-    expect([ours.includes("secretName: github-key"), ours.includes("their-key"), ours.includes(OTHER)]).toEqual([true, false, false]);
-    expect([other.includes("secretName: their-key-github-com"), other.includes("github-key"), other.includes(`Claw org \`${ORG}\``)]).toEqual([true, false, false]);
+    for (const files of [ours, other]) expect(files).not.toMatch(/secretName|secret:/);
+    expect([ours.includes(OTHER), other.includes(`Claw org \`${ORG}\``)]).toEqual([false, false]);
     expect(ours).toContain(`Claw org \`${ORG}\``);
     expect(other).toContain(`Claw org \`${OTHER}\``);
   });
@@ -1307,20 +1350,20 @@ describe("two Claw orgs on one queue, one vault and one cluster", () => {
     // the first org has a token for github.com/acme-org
     expect((await submitRequest(db.store, PLATFORM, "asker", testSettings({ repos }))).orgTokens).toEqual({});
     const settings = testSettings({ name: "their-web", workspaceId: "ws_other_org", repos });
-    const refused = await submitRequest(theirs, BOTH, "their-asker", settings).then(() => "taken", (err: Error) => err.message);
+    const refused = await submitRequest(theirs, PLATFORM, "their-asker", settings).then(() => "taken", (err: Error) => err.message);
     expect(refused).toContain("github.com/acme-org: your organization has no git token for this org yet");
     // nothing tells the second org that somebody else has one
     expect(refused).not.toMatch(/other|another/);
     // nor does it have the logins that were set up by hand: they are the first org's
     const byHand = testSettings({ name: "their-web", workspaceId: "ws_other_org", repos: [{ url: "https://github.com/by-hand-org/tool.git", branch: "main", access: "r" }] });
-    await expect(submitRequest(theirs, BOTH, "their-asker", byHand)).rejects.toThrow("github.com/by-hand-org: your organization has no git token for this org yet");
+    await expect(submitRequest(theirs, PLATFORM, "their-asker", byHand)).rejects.toThrow("github.com/by-hand-org: your organization has no git token for this org yet");
     expect(db.requests).toHaveLength(1);
   });
 
   it("a name is taken once for every org, and who has it is not said", async () => {
     const first = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     const repos = [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", access: "r" as const }];
-    const same = (): Promise<string> => submitRequest(theirs, BOTH, "their-asker", testSettings({ workspaceId: "ws_other_org", repos })).then(() => "taken", (err: Error) => err.message);
+    const same = (): Promise<string> => submitRequest(theirs, PLATFORM, "their-asker", testSettings({ workspaceId: "ws_other_org", repos })).then(() => "taken", (err: Error) => err.message);
     expect(await same()).toBe('the name "acme-web" is already taken');
     await approve(db.store, PLATFORM, "admin", first.id, db.vault(PLANE));
     expect(await same()).toBe('the name "acme-web" is already taken');
@@ -1334,12 +1377,12 @@ describe("two Claw orgs on one queue, one vault and one cluster", () => {
     const sent = { org: "github.com/acme-org", box: testOrgTokenBox("theirs"), deviceSignature: "TEST-ONLY-signature" };
     const request = await submitRequest(
       theirs,
-      BOTH,
+      PLATFORM,
       "their-asker",
       testSettings({ name: "their-web", workspaceId: "ws_other_org", repos }),
       { requestId: "0b9f3a52-1111-4222-8333-444455556666", tokens: [sent] },
       PLANE,
     );
-    expect((await requestDetail(theirs, BOTH, request.id, "their-admin")).warnings!.isNew!.orgs).toEqual(["github.com/acme-org"]);
+    expect((await requestDetail(theirs, PLATFORM, request.id, "their-admin")).warnings!.isNew!.orgs).toEqual(["github.com/acme-org"]);
   });
 });

@@ -1,44 +1,60 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
+import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import { connect, type AddressInfo } from "node:net";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseGitGatewayRequest } from "xyne-claw-shared/git-scope";
 import { generateEnvironmentFiles, generatedObjects } from "./generate.js";
-import { parseEnvironmentSettings, resolveRepos } from "./settings.js";
-import { TEST_CLUSTER, TEST_LISTS, testSettings } from "./test-fixtures.js";
+import { parseEnvironmentSettings, resolveRepos, type EnvironmentSettings, type RepoVisibility } from "./settings.js";
+import { TEST_CLUSTER, TEST_LISTS, TEST_VISIBILITY, testSettings } from "./test-fixtures.js";
 
 /**
- * Runs the two scripts of a generated builder for real, with bash, git and ssh, on a folder that stands in for the
- * disk. The git hosts are two ssh servers on this machine, each with its own host key and its own accepted key; the
- * proxy is a small one that takes CONNECT, to port 443 of those two names, as the cluster's does. Every key is made when
- * a test runs: TEST ONLY. Needs git, openssl and sshd (openssh-server).
- *
- * What these cannot show is that the build step has no way to the key's folder: here both steps run on one machine. The
- * generated Job gives the key's volume to the clone step alone (generate.test.ts, checklist.test.ts C1).
+ * Runs the two scripts of a generated builder for real, with bash and git, on a folder that stands in for the disk.
+ * GitHub is a small HTTPS server on this machine, with a certificate for github.com from a CA made for the test, that
+ * hands each request to git's own http backend and writes down what it was asked and with which headers. The proxy is
+ * a small one that takes CONNECT to github.com:443 and nothing else, as the builders' port of the cluster's does. No
+ * key, no token and no login anywhere: the builder has none to give. Needs git and openssl.
  *
  * The last block does the same for a sandbox's git: the variables its template sets, and the addresses a profile has.
- * The gateway is a small HTTPS server with a certificate from a CA made for the test, that hands each request to git's
- * own http backend.
+ * The gateway is a small HTTPS server with a certificate from another CA made for the test, that serves every host's
+ * repositories under the gateway's own paths.
  */
 let root = "";
 let disk = "";
 let gateway: Server;
 /** What the stand-in gateway was asked for, path and query. */
 let asked: string[] = [];
+let github: Server;
+/** What the stand-in GitHub was asked for, and whether a login came with it. */
+let githubAsked: Array<{ url: string; login: boolean }> = [];
+/** Paths the stand-in GitHub answers otherwise than git would: a status and its headers. */
+let githubAnswers: Record<string, { status: number; headers: Record<string, string> }> = {};
 let proxy: HttpServer;
 /** What the stand-in proxy was asked to connect to, "host:port". */
 let connected: string[] = [];
 /** How many of the next connections the proxy closes at once, as a pod's network does in its first moment. */
 let closedFor = 0;
-/** The git hosts' ssh names, as TEST_CLUSTER has them, with the port of the server that stands in for each. */
-let hosts: Record<string, { port: number; server: ChildProcess }> = {};
-const BITBUCKET = "ssh.git.example.net";
-const GITHUB = "ssh.github.com";
-const SSHD = ["/usr/sbin/sshd", "/usr/bin/sshd", "/usr/local/sbin/sshd"].find((path) => existsSync(path));
+/** The test CA the stand-in GitHub's certificate is from: git trusts it here as it trusts GitHub's own CA in the image. */
+let githubCa = "";
+
+/**
+ * A request's settings whose main repository and one more are public on GitHub, and one is on a Bitbucket server: two
+ * on the disk, one off it.
+ */
+const PUBLIC: Partial<EnvironmentSettings> = {
+  repos: [
+    { url: "https://github.com/acme-org/shared-lib.git", branch: "release/1.x", folder: "shared", access: "r" },
+    { url: "git@github.com:acme-org/tools.git", branch: "main", access: "r" },
+    { url: "ssh://git@ssh.git.example.net/acme/web.git", branch: "main", access: "rw" },
+  ],
+};
+const PUBLIC_VISIBILITY: RepoVisibility = new Map([
+  ["github.com/acme-org/shared-lib", "public"],
+  ["github.com/acme-org/tools", "public"],
+]);
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], {
@@ -58,111 +74,80 @@ function repository(path: string, branch: string, files: Record<string, string>)
   git(root, "clone", "-q", "--bare", work, join(root, "remote", path));
 }
 
-/** A CA and a certificate it signed for 127.0.0.1, as the gateway has for its own address. */
-function certificate(name: string): { ca: string; key: string; cert: string } {
+/** A CA and a certificate it signed for one name (`san`, as openssl writes it), TEST ONLY: made now, gone with the test's folder. */
+function certificate(name: string, san: string): { ca: string; key: string; cert: string } {
   const at = (file: string): string => join(root, `${name}-${file}`);
   const openssl = (...args: string[]): void => void execFileSync("openssl", args, { cwd: root, stdio: "ignore" });
-  writeFileSync(at("ext"), "basicConstraints=critical,CA:FALSE\nsubjectAltName=IP:127.0.0.1\n");
+  writeFileSync(at("ext"), `basicConstraints=critical,CA:FALSE\nsubjectAltName=${san}\n`);
   openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", `/CN=${name}-ca`, "-keyout", at("ca.key"), "-out", at("ca.crt"));
-  openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=git-gateway", "-keyout", at("tls.key"), "-out", at("tls.csr"));
+  openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", `/CN=${name}`, "-keyout", at("tls.key"), "-out", at("tls.csr"));
   openssl("x509", "-req", "-days", "2", "-in", at("tls.csr"), "-CA", at("ca.crt"), "-CAkey", at("ca.key"), "-CAcreateserial", "-extfile", at("ext"), "-out", at("tls.crt"));
   return { ca: readFileSync(at("ca.crt"), "utf8"), key: readFileSync(at("tls.key"), "utf8"), cert: readFileSync(at("tls.crt"), "utf8") };
 }
 
-/** git's own server side, one process per request (the CGI way: headers, a blank line, the body). */
+/** git's own server side for the repositories under `projectRoot`, one process per request (the CGI way: headers, a blank line, the body). */
+function gitBackend(projectRoot: string, request: IncomingMessage, response: ServerResponse): void {
+  const [path = "", query = ""] = (request.url ?? "").split("?");
+  const backend = spawn("git", ["http-backend"], {
+    env: {
+      PATH: process.env["PATH"],
+      GIT_PROJECT_ROOT: projectRoot,
+      GIT_HTTP_EXPORT_ALL: "1",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HOME: root,
+      PATH_INFO: path,
+      QUERY_STRING: query,
+      REQUEST_METHOD: request.method ?? "GET",
+      CONTENT_TYPE: request.headers["content-type"] ?? "",
+      HTTP_CONTENT_ENCODING: String(request.headers["content-encoding"] ?? ""),
+      GIT_PROTOCOL: String(request.headers["git-protocol"] ?? ""),
+    },
+  });
+  request.pipe(backend.stdin);
+  const chunks: Buffer[] = [];
+  backend.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+  backend.on("close", () => {
+    const all = Buffer.concat(chunks);
+    const end = all.indexOf("\r\n\r\n");
+    const headers = all.subarray(0, end).toString("latin1").split("\r\n").map((line) => line.split(/: (.*)/s) as [string, string]);
+    response.statusCode = Number(headers.find(([name]) => name === "Status")?.[1]?.slice(0, 3) ?? 200);
+    for (const [name, value] of headers) if (name !== "Status") response.setHeader(name, value);
+    response.end(all.subarray(end + 4));
+  });
+}
+
+/** The git gateway, at its own address, with its own CA: every host's repositories, under host/path. */
 function startGateway(): Promise<Server> {
-  const { ca, key, cert } = certificate("gateway");
+  const { ca, key, cert } = certificate("git-gateway", "IP:127.0.0.1");
   mkdirSync(join(root, "ca"), { recursive: true });
   writeFileSync(join(root, "ca", "ca.crt"), ca);
   const server = createServer({ key, cert }, (request, response) => {
     asked.push(request.url ?? "");
-    const [path = "", query = ""] = (request.url ?? "").split("?");
-    const backend = spawn("git", ["http-backend"], {
-      env: {
-        PATH: process.env["PATH"],
-        GIT_PROJECT_ROOT: join(root, "remote"),
-        GIT_HTTP_EXPORT_ALL: "1",
-        GIT_CONFIG_NOSYSTEM: "1",
-        HOME: root,
-        PATH_INFO: path,
-        QUERY_STRING: query,
-        REQUEST_METHOD: request.method ?? "GET",
-        CONTENT_TYPE: request.headers["content-type"] ?? "",
-        HTTP_CONTENT_ENCODING: String(request.headers["content-encoding"] ?? ""),
-        GIT_PROTOCOL: String(request.headers["git-protocol"] ?? ""),
-      },
-    });
-    request.pipe(backend.stdin);
-    const chunks: Buffer[] = [];
-    backend.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-    backend.on("close", () => {
-      const all = Buffer.concat(chunks);
-      const end = all.indexOf("\r\n\r\n");
-      const headers = all.subarray(0, end).toString("latin1").split("\r\n").map((line) => line.split(/: (.*)/s) as [string, string]);
-      response.statusCode = Number(headers.find(([name]) => name === "Status")?.[1]?.slice(0, 3) ?? 200);
-      for (const [name, value] of headers) if (name !== "Status") response.setHeader(name, value);
-      response.end(all.subarray(end + 4));
-    });
+    gitBackend(join(root, "remote"), request, response);
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-/** A key pair, TEST ONLY: made now, gone with the test's folder. */
-function keyPair(name: string): { path: string; publicKey: string; fingerprint: string } {
-  const path = join(root, "made", name);
-  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "TEST ONLY", "-f", path], { stdio: "ignore" });
-  const publicKey = readFileSync(`${path}.pub`, "utf8").split(" ").slice(0, 2).join(" ");
-  return { path, publicKey, fingerprint: execFileSync("ssh-keygen", ["-l", "-f", `${path}.pub`], { encoding: "utf8" }).split(" ")[1]! };
-}
-
-/** An ssh server that stands in for one git host: one accepted key, and git's own server side for that host's repositories. */
-async function startGitHost(sshHost: string, folder: string): Promise<void> {
-  if (!SSHD) throw new Error("these tests need sshd (openssh-server)");
-  const at = (name: string): string => join(root, "made", `${sshHost}-${name}`);
-  const host = keyPair(`${sshHost}-host`);
-  const key = keyPair(`${sshHost}-key`);
-  writeFileSync(at("accepted"), `${key.publicKey}\n`);
-  // what the server runs for any command it is asked: git-upload-pack on one of its own repositories, and a line in its log
-  writeFileSync(
-    at("serve"),
-    `#!/bin/bash
-printf '%s\\n' "$SSH_ORIGINAL_COMMAND" >> '${at("ran")}'
-asked="^git-upload-pack '/([a-z0-9._/-]+)'$"
-[[ "$SSH_ORIGINAL_COMMAND" =~ $asked ]] || exit 1
-export HOME='${root}' GIT_CONFIG_NOSYSTEM=1
-exec git upload-pack '${join(root, "remote", folder)}'/"\${BASH_REMATCH[1]}"
-`,
-  );
-  chmodSync(at("serve"), 0o755);
-  writeFileSync(at("ran"), "");
-  const port = await new Promise<number>((resolve) => {
-    const probe = createHttpServer().listen(0, "127.0.0.1", () => {
-      const { port: free } = probe.address() as AddressInfo;
-      probe.close(() => resolve(free));
-    });
+/** GitHub, as anybody sees it with no login: its public repositories, over HTTPS, with a certificate for github.com. */
+function startGitHub(): Promise<Server> {
+  const { ca, key, cert } = certificate("github", "DNS:github.com");
+  githubCa = join(root, "github-ca.pem");
+  writeFileSync(githubCa, ca);
+  const server = createServer({ key, cert }, (request, response) => {
+    const url = request.url ?? "";
+    githubAsked.push({ url, login: request.headers.authorization !== undefined });
+    const answer = Object.entries(githubAnswers).find(([path]) => url.startsWith(path))?.[1];
+    if (answer) return void response.writeHead(answer.status, answer.headers).end();
+    gitBackend(join(root, "remote", "github.com"), request, response);
   });
-  writeFileSync(
-    at("config"),
-    [`Port ${port}`, "ListenAddress 127.0.0.1", `HostKey ${host.path}`, `AuthorizedKeysFile ${at("accepted")}`, "StrictModes no", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "UsePAM no", "PidFile none", "LogLevel VERBOSE", `ForceCommand ${at("serve")}`, ""].join("\n"),
-  );
-  const server = spawn(SSHD, ["-D", "-f", at("config"), "-E", at("log")], { stdio: "ignore" });
-  hosts[sshHost] = { port, server };
-  for (let tries = 0; !readIf(at("log")).includes("listening on"); tries += 1) {
-    if (tries > 100) throw new Error(`the test's ssh server did not start: ${readIf(at("log"))}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  mkdirSync(join(root, "git-keys", sshHost), { recursive: true });
-  writeFileSync(join(root, "git-keys", sshHost, "private_key"), readFileSync(key.path), { mode: 0o400 });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
 const readIf = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
-/** The commands a git host was asked to run, and its log. */
-const ranOn = (sshHost: string): string[] => readIf(join(root, "made", `${sshHost}-ran`)).split("\n").filter(Boolean);
-const logOf = (sshHost: string): string => readIf(join(root, "made", `${sshHost}-log`));
-const publicKeyOf = (name: string): string => readFileSync(join(root, "made", `${name}.pub`), "utf8").split(" ").slice(0, 2).join(" ");
-const fingerprintOf = (name: string): string => execFileSync("ssh-keygen", ["-l", "-f", join(root, "made", `${name}.pub`)], { encoding: "utf8" }).split(" ")[1]!;
+/** The repositories the stand-in GitHub was asked for. */
+const githubRepos = (): string[] => [...new Set(githubAsked.map(({ url }) => url.replace(/\/(?:info\/refs|git-upload-pack).*$/, "")))];
 
-/** CONNECT to port 443 of the two git hosts, and nothing else: what the builder's line in the proxy's config allows. */
+/** CONNECT to github.com:443, and nothing else: what the builders' port of the cluster's proxy lets a clone reach. */
 function startProxy(): Promise<HttpServer> {
   const server = createHttpServer((_request, response) => void response.writeHead(403).end());
   server.on("connection", (socket) => {
@@ -174,11 +159,9 @@ function startProxy(): Promise<HttpServer> {
   server.on("connect", (request, socket, head) => {
     connected.push(request.url ?? "");
     socket.on("error", () => undefined);
-    const host = Object.entries(hosts).find(([name]) => request.url === `${name}:443`)?.[1];
-    if (!host) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-    const upstream = connect(host.port, "127.0.0.1", () => {
-      // squid says HTTP/1.1; macOS's nc knows 1.0 only, and the image's (netcat-openbsd) knows both
-      socket.write("HTTP/1.0 200 Connection established\r\n\r\n");
+    if (request.url !== "github.com:443") return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    const upstream = connect((github.address() as AddressInfo).port, "127.0.0.1", () => {
+      socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
       upstream.write(head);
       upstream.pipe(socket);
       socket.pipe(upstream);
@@ -187,17 +170,6 @@ function startProxy(): Promise<HttpServer> {
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
-
-/** The platform with the host keys of this test's servers. They run as this user, so ssh signs in as this user. */
-const cluster = () => ({
-  ...TEST_CLUSTER,
-  builderGitHosts: Object.fromEntries(
-    Object.entries(TEST_CLUSTER.builderGitHosts).map(([name, host]) => [
-      name,
-      { ...host, sshUser: userInfo().username, knownHosts: [`[${host.sshHost}]:443 ${publicKeyOf(`${host.sshHost}-host`)}`] },
-    ]),
-  ),
-});
 
 type Run = { status: number | null; output: string };
 
@@ -210,13 +182,17 @@ function bash(script: string, env: Record<string, string>): Promise<Run> {
   });
 }
 
-function run(step: "clone" | "build", extraBuildCommands?: string, platform: typeof TEST_CLUSTER = cluster()): Promise<Run> {
-  const settings = testSettings(extraBuildCommands === undefined ? {} : { extraBuildCommands });
-  const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: platform, requestId: "req-1" });
+/**
+ * Runs one step of the builder generated for these settings. `trustGitHub`: git trusts the stand-in GitHub's CA, as the
+ * image's git trusts GitHub's own; nothing of it is in the generated files.
+ */
+function run(step: "clone" | "build", overrides: Partial<EnvironmentSettings> = PUBLIC, { visibility = PUBLIC_VISIBILITY, trustGitHub = true } = {}): Promise<Run> {
+  const settings = testSettings(overrides);
+  const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility, requestId: "req-1" });
   const job = generatedObjects(set).find((entry) => entry.object["kind"] === "Job")!.object as Record<string, any>;
   const pod = job["spec"].template.spec;
   const container = step === "clone" ? pod.initContainers[0] : pod.containers[0];
-  const env: Record<string, string> = {};
+  const env: Record<string, string> = trustGitHub && step === "clone" ? { GIT_SSL_CAINFO: githubCa } : {};
   for (const variable of container.env as Array<{ name: string; value: string }>) {
     if (/_proxy$/i.test(variable.name) && variable.name !== "BUILD_GIT_PROXY") continue;
     env[variable.name] = variable.value
@@ -228,11 +204,11 @@ function run(step: "clone" | "build", extraBuildCommands?: string, platform: typ
     .replaceAll("/home/nixuser/workspace", disk)
     .replaceAll("/home/nixuser", join(root, "home"))
     .replaceAll("/tmp/clone-home", join(root, "clone-home"))
-    .replaceAll("/tmp/git-keys", join(root, "git-keys"))
     // the pause between two tries
     .replace('sleep "$wait"', ":");
   return bash(script, env);
 }
+const build = (extraBuildCommands?: string): Promise<Run> => run("build", { ...PUBLIC, ...(extraBuildCommands === undefined ? {} : { extraBuildCommands }) });
 
 /** Every file under a folder, links not followed, as text. */
 function allText(folder: string): string {
@@ -246,20 +222,21 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "builder-scripts-"));
   disk = join(root, "disk");
   asked = [];
+  githubAsked = [];
+  githubAnswers = {};
   connected = [];
-  hosts = {};
   closedFor = 0;
-  for (const dir of ["disk", "home", "clone-home", "made"]) mkdirSync(join(root, dir), { recursive: true });
-  repository("git.example.net/acme/web.git", "main", { "README.md": "web", ".gitattributes": "* filter=planted\n" });
-  repository("github.com/acme-org/shared-lib.git", "release/1.x", { "README.md": "shared" });
-  repository("git.example.net/acme/other.git", "main", { "OTHER.md": "not on the list" });
+  for (const dir of ["disk", "home", "clone-home"]) mkdirSync(join(root, dir), { recursive: true });
+  repository("git.example.net/acme/web.git", "main", { "README.md": "web" });
+  repository("github.com/acme-org/shared-lib.git", "release/1.x", { "README.md": "shared", ".gitattributes": "* filter=planted\n" });
+  repository("github.com/acme-org/tools.git", "main", { "README.md": "tools" });
+  repository("github.com/acme-org/other.git", "main", { "OTHER.md": "not on the list" });
   gateway = await startGateway();
+  github = await startGitHub();
   proxy = await startProxy();
-  await Promise.all([startGitHost(BITBUCKET, "git.example.net"), startGitHost(GITHUB, "github.com")]);
 }, 30_000);
 afterEach(async () => {
-  for (const { server } of Object.values(hosts)) server.kill();
-  for (const server of [gateway, proxy]) {
+  for (const server of [gateway, github, proxy]) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
@@ -267,91 +244,98 @@ afterEach(async () => {
 });
 
 describe("the builder's scripts, run for real", { timeout: 30_000 }, () => {
-  it("clones the listed repositories over ssh, each with its own host's key, and builds", async () => {
+  it("clones the public GitHub repositories over HTTPS with no login, leaves the others to the sandboxes, and builds", async () => {
     expect(await run("clone")).toMatchObject({ status: 0 });
-    expect(readdirSync(disk).sort()).toEqual(["shared", "web"]);
+    expect(readdirSync(disk).sort()).toEqual(["shared", "tools"]);
     expect(git(join(disk, "shared"), "branch", "--show-current").trim()).toBe("release/1.x");
-    // through the proxy, to port 443; fetches only, and only the two repositories of the profile
-    expect([...new Set(connected)].sort()).toEqual([`${BITBUCKET}:443`, `${GITHUB}:443`]);
-    expect(ranOn(BITBUCKET)).toEqual(["git-upload-pack '/acme/web.git'"]);
-    expect(ranOn(GITHUB)).toEqual(["git-upload-pack '/acme-org/shared-lib.git'"]);
-    // neither host is ever shown the other one's key
-    expect(logOf(BITBUCKET)).toContain(fingerprintOf(`${BITBUCKET}-key`));
-    expect(logOf(BITBUCKET)).not.toContain(fingerprintOf(`${GITHUB}-key`));
-    expect(logOf(GITHUB)).toContain(fingerprintOf(`${GITHUB}-key`));
-    expect(logOf(GITHUB)).not.toContain(fingerprintOf(`${BITBUCKET}-key`));
+    // the address each repository was typed with is the one a sandbox fetches from, through the gateway
+    expect(git(join(disk, "tools"), "config", "remote.origin.url").trim()).toBe("git@github.com:acme-org/tools.git");
+    // through the proxy to github.com:443 only, the two public repositories only, and never a login
+    expect([...new Set(connected)]).toEqual(["github.com:443"]);
+    expect(githubRepos().sort()).toEqual(["/acme-org/shared-lib.git", "/acme-org/tools.git"]);
+    expect(githubAsked.filter(({ login }) => login)).toEqual([]);
+    expect(asked).toEqual([]);
     // the build needs no git host
     connected = [];
-    expect(await run("build", "echo \"it's $(basename \"$PWD\")\" > built.txt")).toMatchObject({ status: 0 });
-    expect(readFileSync(join(disk, "web", "built.txt"), "utf8")).toBe("it's web\n");
+    expect(await build("echo \"it's $(basename \"$PWD\")\" > built.txt")).toMatchObject({ status: 0 });
+    expect(readFileSync(join(disk, "shared", "built.txt"), "utf8")).toBe("it's shared\n");
     expect(connected).toEqual([]);
   });
 
-  it.each([
-    ["a clone that worked", true],
-    ["a clone that failed", false],
-  ])("leaves no key on the disk, in the memory folder or in the log after %s", async (_what, works) => {
-    if (!works) rmSync(join(root, "remote", "github.com"), { recursive: true });
-    const result = await run("clone");
-    expect(result.status).toBe(works ? 0 : 1);
-    expect(existsSync(join(disk, "web", ".git"))).toBe(true);
-    for (const host of [BITBUCKET, GITHUB]) {
-      // the key's own lines, without the two that every key has
-      const lines = readFileSync(join(root, "git-keys", host, "private_key"), "utf8").split("\n").filter((line) => line && !line.startsWith("-----"));
-      expect(lines.length).toBeGreaterThan(2);
-      const left = [allText(disk), allText(join(root, "clone-home")), allText(join(root, "home")), result.output].join("\n");
-      for (const line of lines) expect(left.includes(line)).toBe(false);
-      expect(left).not.toContain("PRIVATE KEY");
-    }
-    expect(existsSync(join(root, "clone-home", ".ssh"))).toBe(false);
-    expect(git(join(disk, "web"), "config", "--local", "--list")).not.toMatch(/ssh(?:command|_)|git-keys|clone-home/i);
+  it("clones nothing when no repository is public, and the build keeps an empty disk", async () => {
+    const result = await run("clone", PUBLIC, { visibility: new Map([["github.com/acme-org/shared-lib", "private"], ["github.com/acme-org/tools", "private"]]) });
+    expect(result).toMatchObject({ status: 0 });
+    expect(result.output).toContain("== clone finished ==");
+    expect([readdirSync(disk), connected]).toEqual([[], []]);
+    expect(await run("build", testSettings(), { visibility: new Map([["github.com/acme-org/shared-lib", "private"]]) })).toMatchObject({ status: 0 });
+    expect(readdirSync(disk)).toEqual([]);
   });
 
-  it("refuses a git host that shows another host key than the platform's, before anything is asked of it", async () => {
-    const platform = cluster();
-    const github = platform.builderGitHosts["github.com"]!;
-    const wrong = { ...platform, builderGitHosts: { ...platform.builderGitHosts, "github.com": { ...github, knownHosts: [`[${GITHUB}]:443 ${keyPair("another").publicKey}`] } } };
-    const result = await run("clone", undefined, wrong);
+  it("leaves no login on the disk, in the memory folder or in the log: there is none to leave", async () => {
+    const result = await run("clone");
+    expect(result.status).toBe(0);
+    const left = [allText(disk), allText(join(root, "clone-home")), allText(join(root, "home")), result.output].join("\n");
+    expect(left).not.toMatch(/PRIVATE KEY|authorization|password|x-access-token/i);
+    expect(readdirSync(join(root, "clone-home"))).toEqual([]);
+    expect(git(join(disk, "shared"), "config", "--local", "--list")).not.toMatch(/ssh|credential|proxy|extraheader|clone-home/i);
+  });
+
+  it("asks for no login and sends none when GitHub wants one: a repository that went private since is not cloned", async () => {
+    githubAnswers["/acme-org/tools.git/"] = { status: 401, headers: { "WWW-Authenticate": 'Basic realm="GitHub"' } };
+    const result = await run("clone");
     expect(result.status).toBe(1);
-    expect(result.output).toContain("Host key verification failed");
+    expect(result.output).toContain("FATAL: tools could not be cloned");
+    expect(githubAsked.filter(({ login }) => login)).toEqual([]);
+  });
+
+  it("follows no redirect: a repository that was renamed or moved is not taken for the one on the list", async () => {
+    githubAnswers["/acme-org/tools.git/"] = { status: 301, headers: { Location: "https://github.com/acme-org/other.git/info/refs?service=git-upload-pack" } };
+    const result = await run("clone");
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("FATAL: tools could not be cloned");
+    expect(githubRepos()).not.toContain("/acme-org/other.git");
+  });
+
+  it("checks GitHub's certificate: a server that can't show one GitHub's CA signed is refused before anything is asked of it", async () => {
+    const result = await run("clone", PUBLIC, { trustGitHub: false });
+    expect(result.status).toBe(1);
     expect(result.output).toContain("FATAL: shared could not be cloned");
-    expect(ranOn(GITHUB)).toEqual([]);
-    expect(logOf(GITHUB)).not.toContain(fingerprintOf(`${GITHUB}-key`));
+    expect(githubAsked).toEqual([]);
   });
 
   it("a retry on the same disk runs nothing an earlier build left there", async () => {
     expect(await run("clone")).toMatchObject({ status: 0 });
     // what code in a repository could leave during a build that then fails
     const ran = join(root, "planted-ran");
-    const web = join(disk, "web");
-    const program = join(disk, "web", "planted.sh");
+    const shared = join(disk, "shared");
+    const program = join(disk, "shared", "planted.sh");
     writeFileSync(program, `#!/bin/sh\necho "$0 $*" >> ${ran}\n[ "$1" != smudge ] || cat\n`);
     chmodSync(program, 0o755);
-    mkdirSync(join(web, ".git", "hooks"));
+    mkdirSync(join(shared, ".git", "hooks"));
     for (const hook of ["post-checkout", "reference-transaction", "pre-auto-gc"]) {
-      writeFileSync(join(web, ".git", "hooks", hook), `#!/bin/sh\necho ${hook} >> ${ran}\n`);
-      chmodSync(join(web, ".git", "hooks", hook), 0o755);
+      writeFileSync(join(shared, ".git", "hooks", hook), `#!/bin/sh\necho ${hook} >> ${ran}\n`);
+      chmodSync(join(shared, ".git", "hooks", hook), 0o755);
     }
     const plant = (folder: string): void => {
-      for (const [name, value] of [["core.sshCommand", program], ["core.fsmonitor", program], ["filter.planted.smudge", `${program} smudge`], ["core.askPass", program], ["credential.helper", program], ["uploadpack.packObjectsHook", program]]) git(folder, "config", name!, value!);
+      for (const [name, value] of [["core.sshCommand", program], ["core.fsmonitor", program], ["filter.planted.smudge", `${program} smudge`], ["core.askPass", program], ["credential.helper", program], ["uploadpack.packObjectsHook", program], ["http.proxy", "http://192.0.2.99:1"]]) git(folder, "config", name!, value!);
     };
-    plant(web);
+    plant(shared);
     // the whole disk as a repository of its own, with settings git would find from any folder below it
     git(disk, "init", "-q", ".");
     plant(disk);
-    writeFileSync(join(disk, ".gitconfig"), `[core]\n\tsshCommand = ${program}\n\thooksPath = ${join(web, ".git", "hooks")}\n[init]\n\ttemplateDir = ${join(web, ".git")}\n`);
+    writeFileSync(join(disk, ".gitconfig"), `[core]\n\tfsmonitor = ${program}\n\thooksPath = ${join(shared, ".git", "hooks")}\n[init]\n\ttemplateDir = ${join(shared, ".git")}\n`);
 
     // these settings do run when git is used inside that folder: the test would see it
-    await bash(`cd '${web}' && git fetch origin`, { HOME: join(root, "home"), GIT_CONFIG_NOSYSTEM: "1" });
+    await bash(`cd '${shared}' && git status`, { HOME: join(root, "home"), GIT_CONFIG_NOSYSTEM: "1" });
     expect(readIf(ran)).toContain("planted.sh");
     rmSync(ran);
 
     expect(await run("clone")).toMatchObject({ status: 0 });
     expect(readIf(ran)).toBe("");
-    expect(git(web, "config", "--local", "--list")).not.toContain("planted");
-    expect(readdirSync(web).sort()).toEqual([".git", ".gitattributes", "README.md"]);
+    expect(git(shared, "config", "--local", "--list")).not.toContain("planted");
+    expect(readdirSync(shared).sort()).toEqual([".git", ".gitattributes", "README.md"]);
     // and the build refuses the disk: a repository is on it that is not on the profile's list
-    expect((await run("build")).output).toContain(".git is a hidden repository on this disk");
+    expect((await build()).output).toContain(".git is a hidden repository on this disk");
   });
 
   it("a retry follows no link an earlier build put where a repository goes", async () => {
@@ -359,26 +343,27 @@ describe("the builder's scripts, run for real", { timeout: 30_000 }, () => {
     const elsewhere = join(root, "home", "elsewhere");
     mkdirSync(elsewhere);
     writeFileSync(join(elsewhere, "kept.txt"), "kept");
-    rmSync(join(disk, "web"), { recursive: true });
-    symlinkSync(elsewhere, join(disk, "web"));
-    // one to a file, and one that leads nowhere
     rmSync(join(disk, "shared"), { recursive: true });
-    symlinkSync(join(root, "home", "nowhere"), join(disk, "shared"));
+    symlinkSync(elsewhere, join(disk, "shared"));
+    // one that leads nowhere
+    rmSync(join(disk, "tools"), { recursive: true });
+    symlinkSync(join(root, "home", "nowhere"), join(disk, "tools"));
 
     expect(await run("clone")).toMatchObject({ status: 0 });
     expect(readdirSync(elsewhere)).toEqual(["kept.txt"]);
     expect(existsSync(join(root, "home", "nowhere"))).toBe(false);
-    expect(readdirSync(disk, { withFileTypes: true }).map((entry) => [entry.name, entry.isDirectory()]).sort()).toEqual([["shared", true], ["web", true]]);
+    expect(readdirSync(disk, { withFileTypes: true }).map((entry) => [entry.name, entry.isDirectory()]).sort()).toEqual([["shared", true], ["tools", true]]);
   });
 
   it("a retry cannot be pointed at a repository that is not on the list", async () => {
     expect(await run("clone")).toMatchObject({ status: 0 });
-    const base = `ssh://${userInfo().username}@${BITBUCKET}:443/acme`;
-    git(join(disk, "web"), "config", `url.${base}/other.git.insteadOf`, `${base}/web.git`);
-    writeFileSync(join(disk, ".gitconfig"), `[url "${base}/other.git"]\n\tinsteadOf = ${base}/web.git\n`);
+    const base = "https://github.com/acme-org";
+    git(join(disk, "shared"), "config", `url.${base}/other.git.insteadOf`, `${base}/shared-lib.git`);
+    writeFileSync(join(disk, ".gitconfig"), `[url "${base}/other.git"]\n\tinsteadOf = ${base}/shared-lib.git\n`);
+    githubAsked = [];
     expect(await run("clone")).toMatchObject({ status: 0 });
-    expect(readdirSync(join(disk, "web")).sort()).toEqual([".git", ".gitattributes", "README.md"]);
-    expect(ranOn(BITBUCKET).join()).not.toContain("other.git");
+    expect(readdirSync(join(disk, "shared")).sort()).toEqual([".git", ".gitattributes", "README.md"]);
+    expect(githubRepos().sort()).toEqual(["/acme-org/shared-lib.git", "/acme-org/tools.git"]);
   });
 
   it("waits for a network that opens a moment after the pod starts, and gives up when it stays closed", async () => {
@@ -386,15 +371,15 @@ describe("the builder's scripts, run for real", { timeout: 30_000 }, () => {
     const late = await run("clone");
     expect(late).toMatchObject({ status: 0 });
     expect(late.output.match(/next try in/g)).toHaveLength(2);
-    expect(readdirSync(disk).sort()).toEqual(["shared", "web"]);
+    expect(readdirSync(disk).sort()).toEqual(["shared", "tools"]);
 
     closedFor = Number.MAX_SAFE_INTEGER;
     connected = [];
     const never = await run("clone");
     expect(never.status).toBe(1);
     expect(never.output.match(/next try in \d+ seconds/g)).toEqual(["next try in 2 seconds", "next try in 4 seconds", "next try in 8 seconds", "next try in 16 seconds"]);
-    expect(never.output).toContain("FATAL: web could not be cloned");
-    expect(never.output).not.toContain("shared");
+    expect(never.output).toContain("FATAL: shared could not be cloned");
+    expect(never.output).not.toContain("tools");
     expect(connected).toEqual([]);
   });
 
@@ -404,9 +389,10 @@ describe("the builder's scripts, run for real", { timeout: 30_000 }, () => {
     ["a hidden repository next to them", "mkdir -p ../.more/.git"],
     ["a link next to them that leads nowhere", "ln -s /nowhere ../more"],
     ["a key file in a repository", "touch id_ed25519"],
+    ["the folder of a repository that is not on the disk", "mkdir ../web"],
   ])("the build fails on %s", async (_what, command) => {
     expect(await run("clone")).toMatchObject({ status: 0 });
-    expect((await run("build", command)).status).not.toBe(0);
+    expect((await build(command)).status).not.toBe(0);
   });
 
   /** Programs that only write down how they were called. The image's profile script puts them first on the PATH, as Nix does. */
@@ -428,13 +414,13 @@ describe("the builder's scripts, run for real", { timeout: 30_000 }, () => {
     expect(await run("clone")).toMatchObject({ status: 0 });
     const called = programs("bundle", "cargo", "pip", "pip3", "poetry", "uv", "pipenv", "npm");
     const locks = ["Gemfile.lock", "Cargo.lock", "requirements.txt", "poetry.lock", "uv.lock", "Pipfile.lock"];
-    for (const lock of [...locks, "package-lock.json"]) writeFileSync(join(disk, "web", lock), "");
-    const built = await run("build", "echo done > built.txt");
+    for (const lock of [...locks, "package-lock.json"]) writeFileSync(join(disk, "shared", lock), "");
+    const built = await build("echo done > built.txt");
     expect(built).toMatchObject({ status: 0 });
-    for (const lock of locks) expect(built.output).toContain(`SKIP web: ${lock} found; a builder cannot reach the sites of its packages, so they are not on this disk`);
+    for (const lock of locks) expect(built.output).toContain(`SKIP shared: ${lock} found; a builder cannot reach the sites of its packages, so they are not on this disk`);
     // the npm packages next to them are installed, and what the request adds still runs
     expect(called()).toBe("npm ci --no-audit --no-fund\n");
-    expect(readFileSync(join(disk, "web", "built.txt"), "utf8")).toBe("done\n");
+    expect(readFileSync(join(disk, "shared", "built.txt"), "utf8")).toBe("done\n");
   });
 
   it.each([
@@ -444,18 +430,18 @@ describe("the builder's scripts, run for real", { timeout: 30_000 }, () => {
   ])("a yarn.lock of %s", async (_what, lock, installs) => {
     expect(await run("clone")).toMatchObject({ status: 0 });
     const called = programs("yarn");
-    writeFileSync(join(disk, "web", "yarn.lock"), lock);
-    const built = await run("build");
+    writeFileSync(join(disk, "shared", "yarn.lock"), lock);
+    const built = await build();
     expect(built).toMatchObject({ status: 0 });
-    expect([called(), built.output.includes("SKIP web: the packages of yarn.lock come from registry.yarnpkg.com")]).toEqual(installs ? ["yarn install --frozen-lockfile\n", false] : ["", true]);
+    expect([called(), built.output.includes("SKIP shared: the packages of yarn.lock come from registry.yarnpkg.com")]).toEqual(installs ? ["yarn install --frozen-lockfile\n", false] : ["", true]);
   });
 
   it("an install that fails still fails the build", async () => {
     expect(await run("clone")).toMatchObject({ status: 0 });
     programs("npm");
     writeFileSync(join(root, "bin", "npm"), "#!/bin/sh\nexit 7\n");
-    writeFileSync(join(disk, "web", "package-lock.json"), "{}");
-    expect((await run("build")).status).not.toBe(0);
+    writeFileSync(join(disk, "shared", "package-lock.json"), "{}");
+    expect((await build()).status).not.toBe(0);
   });
 });
 
@@ -463,7 +449,7 @@ describe("git in a sandbox, with the settings its template sets", { timeout: 30_
   /** git as a sandbox runs it. Nothing can leave this machine: no ssh, and a dead proxy for the rest. */
   async function sandboxGit(cwd: string, ...args: string[]): Promise<Run> {
     const settings = testSettings();
-    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, requestId: "req-1" });
+    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility: TEST_VISIBILITY, requestId: "req-1" });
     const template = generatedObjects(set).find((entry) => entry.object["kind"] === "SandboxTemplate")!.object as Record<string, any>;
     const variables = template["spec"].podTemplate.spec.containers[0].env as Array<{ name: string; value: string }>;
     const env = Object.fromEntries(
@@ -488,12 +474,19 @@ describe("git in a sandbox, with the settings its template sets", { timeout: 30_
 
   it("fetches a disk's repositories through the gateway, from the address the builder left on it", async () => {
     expect(await run("clone")).toMatchObject({ status: 0 });
-    for (const [folder, origin, repo] of [["web", "ssh://git@ssh.git.example.net/acme/web.git", "git.example.net/acme/web"], ["shared", "https://github.com/acme-org/shared-lib.git", "github.com/acme-org/shared-lib"]] as const) {
+    for (const [folder, origin, repo] of [["shared", "https://github.com/acme-org/shared-lib.git", "github.com/acme-org/shared-lib"], ["tools", "git@github.com:acme-org/tools.git", "github.com/acme-org/tools"]] as const) {
       expect(git(join(disk, folder), "config", "remote.origin.url").trim()).toBe(origin);
       asked = [];
       expect(await sandboxGit(join(disk, folder), "fetch", "origin")).toMatchObject({ status: 0 });
       expect([...new Set(asked.map((url) => url.replace(/\/(?:info\/refs|git-upload-pack).*$/, "")))]).toEqual([`/${repo}.git`]);
     }
+  });
+
+  it("clones a repository that is not on the disk through the gateway, as a sandbox does when it starts", async () => {
+    const answer = await sandboxGit(root, "clone", "-q", "--depth=1", "ssh://git@ssh.git.example.net/acme/web.git", join(root, "web"));
+    expect(answer).toMatchObject({ status: 0 });
+    expect(readdirSync(join(root, "web")).sort()).toEqual([".git", "README.md"]);
+    expect(asked[0]).toBe("/git.example.net/acme/web.git/info/refs?service=git-upload-pack");
   });
 
   it.each([

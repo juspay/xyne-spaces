@@ -151,7 +151,7 @@ describe('what an approver reads before approving', () => {
   });
 
   it('hides no boot step, build command or line of a file below an edge, or in a closed row', () => {
-    const preview = { ok: true, fingerprint: 'ab'.repeat(32), files };
+    const preview = { ok: true, fingerprint: 'ab'.repeat(32), files, offDisk: [] };
     const page = drawn(environment({}, { preview }));
     expect(page.match(/step-\d+;/g)).toHaveLength(40);
     expect(page.match(/build-\d+;/g)).toHaveLength(40);
@@ -288,6 +288,25 @@ describe('what an approver reads before approving', () => {
     expect(page).toContain('A=x\n     | B=y');
   });
 
+  it('says which repositories are not on the disk, and why: each sandbox clones them when it starts', () => {
+    const offDisk = [
+      { repo: 'git.example.net/acme/web', folder: 'web', reason: 'bitbucket' },
+      { repo: 'github.com/acme/closed', folder: 'closed', reason: 'private' },
+    ];
+    const page = textOf(
+      drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: [], offDisk } })),
+    );
+    expect(page).toContain('Not on the disk: each sandbox clones these when it starts');
+    expect(page).toContain('git.example.net/acme/web → web · on Bitbucket');
+    expect(page).toContain('github.com/acme/closed → closed · private on GitHub');
+    expect(page).toContain('it clones only public GitHub repositories, with no login');
+    // nothing to say when every repository is on the disk
+    const none = textOf(
+      drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: [], offDisk: [] } })),
+    );
+    expect(none).not.toContain('Not on the disk');
+  });
+
   it('draws both files under one path, and all of a step whatever is in it', () => {
     const twice = ['first-text', 'second-text'].map(content => ({
       path: 'same.yaml',
@@ -295,7 +314,9 @@ describe('what an approver reads before approving', () => {
       sha256: '',
     }));
     const page = textOf(
-      drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: twice } })),
+      drawn(
+        environment({}, { preview: { ok: true, fingerprint: 'f', files: twice, offDisk: [] } }),
+      ),
     );
     expect(page).toContain('first-text');
     expect(page).toContain('second-text');

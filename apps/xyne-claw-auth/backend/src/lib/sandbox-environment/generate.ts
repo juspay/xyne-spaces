@@ -2,7 +2,19 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 import type { OrgCluster, SandboxEnvironmentLists } from "./platform.js";
-import { WORKSPACE_SERVER_PORT, environmentNames, gitAddressStarts, resolveRepos, type EnvironmentNetwork, type EnvironmentSettings } from "./settings.js";
+import {
+  OFF_DISK_WHY,
+  WORKSPACE_SERVER_PORT,
+  diskPlan,
+  environmentNames,
+  gitAddressStarts,
+  offDiskProblems,
+  resolveRepos,
+  type EnvironmentNetwork,
+  type EnvironmentSettings,
+  type OffDiskReason,
+  type RepoVisibility,
+} from "./settings.js";
 
 /**
  * Settings in, deploy files out. Nothing here talks to a cluster, a git host
@@ -31,11 +43,13 @@ import { WORKSPACE_SERVER_PORT, environmentNames, gitAddressStarts, resolveRepos
  *    value of a variable, never as part of the script.
  *  - Same settings, same bytes. The set carries one fingerprint of everything
  *    it was made from, written into every file.
- *  - No key, token or Secret object in any file. The builder Job names the
- *    Secret with the git key of each of its git hosts, and only its clone step
- *    mounts it. The build step, which runs the repositories' own code, has no
- *    key and no way to one. A sandbox has none either: its git goes through the
- *    git gateway.
+ *  - No key, token or Secret in any file, and none named. A builder clones over
+ *    HTTPS with no login, so it puts on the disk only what anybody may read: the
+ *    public GitHub repositories of the request (settings.ts diskPlan). Every
+ *    other one is cloned by each sandbox when it starts, through the git
+ *    gateway, which holds the organization's login: a disk holds fewer
+ *    repositories than the profile, never more. Its clone step is the only one
+ *    with git; the build step, which runs the repositories' own code, has none.
  */
 
 /**
@@ -43,8 +57,9 @@ import { WORKSPACE_SERVER_PORT, environmentNames, gitAddressStarts, resolveRepos
  * 4: the sandboxes' rule lets in only a router pod that is not a sandbox pod (SANDBOX_POD_LABEL absent).
  * 5: the builder clones over ssh, with a git key that only its clone step has; it no longer uses the git gateway.
  * 6: no network rule, port or site list of its own: the pods use the cluster's classes, as the hand-written files do.
+ * 7: the builder has no git key: it clones only the public GitHub repositories, over HTTPS with no login; the others are cloned by each sandbox at start.
  */
-export const GENERATOR_VERSION = 6;
+export const GENERATOR_VERSION = 7;
 /** On every generated object and pod. */
 export const ENVIRONMENT_LABEL = "xyne.ai/generated-environment";
 /** On a builder's pod, as on the hand-written builder's: the cluster's own rule that lets nothing in picks it by this. */
@@ -78,8 +93,6 @@ export const SNAPSHOT_NUMBER = 1;
 const WORKSPACE_DIR = "/home/nixuser/workspace";
 /** Where the gateway's CA certificate is mounted in a sandbox: the only certificate its git trusts. */
 export const GATEWAY_CA_DIR = "/etc/git-gateway-ca";
-/** Where the clone step finds the git keys: one folder per git host, under the name ssh connects to. */
-export const GIT_KEYS_DIR = "/tmp/git-keys";
 /** The npm registry itself: naming it beats any registry an image or a repository sets. */
 export const NPM_REGISTRY = "https://registry.npmjs.org/";
 
@@ -93,17 +106,29 @@ export interface GeneratedFile {
   sha256: string;
 }
 
+/** A repository of the request that its builder does not put on the disk, and why. */
+export interface OffDiskRepo {
+  /** Its place on the signed list (host/path). */
+  repo: string;
+  folder: string;
+  reason: OffDiskReason;
+}
+
 export interface GeneratedSet {
   fingerprint: string;
   generatorVersion: number;
   files: GeneratedFile[];
+  /** What the files leave off the disk: each sandbox clones these when it starts. Said to the approver, never a file. */
+  offDisk: OffDiskRepo[];
 }
 
 export interface GenerateInput {
   settings: EnvironmentSettings;
   lists: SandboxEnvironmentLists;
-  /** As the request's Claw org has them (clusterFor): with that org's builder keys and no other's. */
+  /** As the request's Claw org has them (clusterFor). */
   cluster: OrgCluster;
+  /** What GitHub says of each github.com repository of the request, asked with no login (repo-visibility.ts). */
+  visibility: RepoVisibility;
   requestId: string;
 }
 
@@ -132,11 +157,15 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
-/** One value for everything a set is made from: the settings, the platform values and the generator's own version. */
+/**
+ * One value for everything a set is made from: the settings, the platform values, which repositories are on the disk
+ * and the generator's own version.
+ */
 export function settingsFingerprint(input: Omit<GenerateInput, "requestId">): string {
+  const onDisk = diskPlan(resolveRepos(input.settings), input.visibility).onDisk.map((repo) => repo.scopeRepo);
   return sha256(
     JSON.stringify(
-      canonical({ v: GENERATOR_VERSION, settings: input.settings, lists: input.lists, cluster: input.cluster }),
+      canonical({ v: GENERATOR_VERSION, settings: input.settings, lists: input.lists, cluster: input.cluster, onDisk }),
     ),
   );
 }
@@ -146,53 +175,27 @@ export function settingsFingerprint(input: Omit<GenerateInput, "requestId">): st
 // folder names and the extra build commands arrive as variables.
 
 /**
- * Runs first, alone, and is the only place the git keys are mounted. They are
- * copied to a memory folder that no other step mounts, and removed when the
- * step ends, whatever its result: no key is ever written to the disk.
- *
- * ssh reads the settings written here and no other: the key of the host it
- * connects to, the host keys the platform gave (a host that shows another one
- * is refused), and the way out through the gatekeeper, on the builders' port.
+ * Runs first, alone: the only step with git. It clones the public GitHub
+ * repositories of the request over HTTPS, as anybody could: no key, no token,
+ * no login of any kind, and the way out through the gatekeeper, on the
+ * builders' port.
  *
  * git here takes no setting from anywhere else: no system or user file, no
- * login, no transport but ssh, no hook and no file-watch program. It never runs
- * inside a folder a previous build left on the disk: each listed folder is
- * removed and cloned again. The addresses arrive in BUILD_REPOS, one
- * "folder|branch|address|origin" line each; "origin" is the address the request
- * gave, which a sandbox's git sends to the git gateway.
+ * login, no transport but HTTPS, no redirect, no hook and no file-watch
+ * program. It never runs inside a folder a previous build left on the disk:
+ * each listed folder is removed and cloned again. The addresses arrive in
+ * BUILD_REPOS, one "folder|branch|address|origin" line each; "origin" is the
+ * address the request gave, which a sandbox's git sends to the git gateway.
  */
 const CLONE_SCRIPT = `set -euo pipefail
 export HOME=/tmp/clone-home
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
-export GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config"
 WORKSPACE=${WORKSPACE_DIR}
-git_ssh() {
-  git -c credential.helper= -c protocol.allow=never -c protocol.ssh.allow=always -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+git_https() {
+  git -c credential.helper= -c protocol.allow=never -c protocol.https.allow=always -c http.followRedirects=false -c "http.proxy=http://$BUILD_GIT_PROXY" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 }
-# The keys are in memory, and only until this step ends.
-trap 'rm -rf "$HOME/.ssh"' EXIT
-install -d -m 0700 "$HOME/.ssh"
-for dir in ${GIT_KEYS_DIR}/*; do
-  install -m 0600 "$dir/private_key" "$HOME/.ssh/key-\${dir##*/}"
-done
-printf '%s\\n' "$BUILD_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-cat > "$HOME/.ssh/config" <<SSH
-Host *
-  BatchMode yes
-  IdentityFile $HOME/.ssh/key-%h
-  IdentitiesOnly yes
-  IdentityAgent none
-  PreferredAuthentications publickey
-  StrictHostKeyChecking yes
-  UserKnownHostsFile $HOME/.ssh/known_hosts
-  GlobalKnownHostsFile /dev/null
-  UpdateHostKeys no
-  ConnectTimeout 30
-  ServerAliveInterval 15
-  ProxyCommand nc -X connect -x $BUILD_GIT_PROXY %h %p
-SSH
-# Git never runs inside a folder an earlier build wrote to: that folder's own hooks and settings would run here, where
-# the key is. Every listed folder is removed and cloned again, from a folder the disk cannot reach.
+# Git never runs inside a folder an earlier build wrote to: that folder's own hooks and settings would run here. Every
+# listed folder is removed and cloned again, from a folder the disk cannot reach.
 cd "$HOME"
 while IFS='|' read -r folder branch url origin; do
   if [ -z "$folder" ]; then continue; fi
@@ -201,14 +204,14 @@ while IFS='|' read -r folder branch url origin; do
   # A new pod's network opens a moment after the pod starts, so the first try may find it closed.
   for wait in 2 4 8 16 0; do
     rm -rf -- "$WORKSPACE/$folder"
-    if git_ssh clone --depth=1 --template= -b "$branch" -- "$url" "$WORKSPACE/$folder"; then break; fi
+    if git_https clone --depth=1 --template= -b "$branch" -- "$url" "$WORKSPACE/$folder"; then break; fi
     if [ "$wait" = 0 ]; then echo "FATAL: $folder could not be cloned"; exit 1; fi
     echo "   $folder: next try in $wait seconds"
     sleep "$wait"
   done
   # What a sandbox fetches from: the request's own address, which goes to the gateway there.
-  git_ssh --git-dir="$WORKSPACE/$folder/.git" remote set-url origin "$origin"
-  echo "   $folder is at $(git_ssh --git-dir="$WORKSPACE/$folder/.git" rev-parse --short HEAD)"
+  git_https --git-dir="$WORKSPACE/$folder/.git" remote set-url origin "$origin"
+  echo "   $folder is at $(git_https --git-dir="$WORKSPACE/$folder/.git" rev-parse --short HEAD)"
 done <<REPOS
 $BUILD_REPOS
 REPOS
@@ -216,9 +219,9 @@ echo "== clone finished =="
 `;
 
 /**
- * Runs after the clone, with no git key. A step that fails stops the build, so
+ * Runs after the clone, with no git. A step that fails stops the build, so
  * a broken disk is never snapshotted. Before and after its work it checks that
- * the disk holds the profile's folders and nothing else.
+ * the disk holds the folders of the repositories on it and nothing else.
  *
  * It downloads only what the builders' port of the gatekeeper lets through: npm
  * packages. Ruby, Rust and Python packages, and what a yarn.lock takes from
@@ -375,10 +378,11 @@ function yamlFile(head: string, doc: Record<string, unknown>): string {
 
 /** The whole set for one environment. Throws GenerationRefused when the platform cannot serve these settings. */
 export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
-  const { settings, lists, cluster, requestId } = input;
+  const { settings, lists, cluster, visibility, requestId } = input;
   const env = settings.name;
   const names = environmentNames(env);
   const repos = resolveRepos(settings);
+  const { onDisk, offDisk } = diskPlan(repos, visibility);
   const size = lists.resourceSizes[settings.resources];
   const image = cluster.images[settings.image];
   const gitHosts = [...new Set(repos.map((repo) => repo.host))].sort();
@@ -389,8 +393,10 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   if (!lists.diskSizes.includes(settings.diskSize)) problems.push("diskSize: not on the list of disk sizes");
   for (const host of gitHosts) {
     if (!cluster.gatewayGitHosts.includes(host)) problems.push(`repos: the git gateway does not serve ${host}, so a sandbox cannot fetch from it`);
-    if (!Object.hasOwn(cluster.builderGitHosts, host)) problems.push(`repos: your organization has no builder key for ${host}, so a disk cannot be cloned from it`);
   }
+  // a set is made only once GitHub has said of each repository whether it goes on the disk: the same answers give the same files
+  for (const repo of offDisk) if (repo.reason === "unknown") problems.push(`repos: GitHub did not say whether ${repo.scopeRepo} is public, so the files can't be made yet; try again in a few minutes`);
+  problems.push(...offDiskProblems(settings, visibility));
   if (problems.length > 0 || !size || !image) throw new GenerationRefused([...new Set(problems)]);
 
   const fingerprint = settingsFingerprint(input);
@@ -470,20 +476,9 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     },
   };
 
-  // the builder: clone (with the git key), then install and build (without it, and with no git at all)
-  const buildRepos = repos
-    .map((repo) => {
-      const git = cluster.builderGitHosts[repo.host]!;
-      return [repo.folder, repo.branch, `ssh://${git.sshUser}@${git.sshHost}:${git.sshPort}/${repo.path}.git`, repo.url].join("|");
-    })
-    .join("\n");
-  const gitKeys = gitHosts.map((host, index) => {
-    const { sshHost, secretName, privateKeyItem } = cluster.builderGitHosts[host]!;
-    return {
-      volume: { name: `git-key-${index}`, secret: { secretName, defaultMode: 0o400, items: [{ key: privateKeyItem, path: "private_key" }] } },
-      mount: { name: `git-key-${index}`, mountPath: `${GIT_KEYS_DIR}/${sshHost}`, readOnly: true },
-    };
-  });
+  // the builder: clone the public repositories over HTTPS with no login, then install and build (with no git at all).
+  // The address is GitHub's own for the repository on the list, never the text the request typed.
+  const buildRepos = onDisk.map((repo) => [repo.folder, repo.branch, `https://${repo.host}/${repo.path}.git`, repo.url].join("|")).join("\n");
   const workspaceMount = { name: "workspace", mountPath: WORKSPACE_DIR };
   // No time limit on keeping a finished Job: a deploy repo that finds it gone would make it, and run it, again.
   const builder = {
@@ -505,7 +500,6 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
           volumes: [
             { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
             { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
-            ...gitKeys.map((key) => key.volume),
           ],
           initContainers: [
             {
@@ -515,12 +509,11 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               command: ["bash", "-c", CLONE_SCRIPT],
               env: [
                 { name: "BUILD_REPOS", value: literalEnvValue(buildRepos) },
-                { name: "BUILD_KNOWN_HOSTS", value: gitHosts.flatMap((host) => cluster.builderGitHosts[host]!.knownHosts).join("\n") },
                 { name: "BUILD_GIT_PROXY", value: `${proxy.address}:${BUILDER_NETWORK.port}` },
               ],
               resources: CLONE_RESOURCES,
               securityContext: CONTAINER_SECURITY,
-              volumeMounts: [workspaceMount, { name: "clone-home", mountPath: "/tmp/clone-home" }, ...gitKeys.map((key) => key.mount)],
+              volumeMounts: [workspaceMount, { name: "clone-home", mountPath: "/tmp/clone-home" }],
             },
           ],
           containers: [
@@ -532,7 +525,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               env: [
                 ...userEnv,
                 ...platformEnv(BUILDER_NETWORK),
-                { name: "BUILD_FOLDERS", value: repos.map((repo) => repo.folder).join(" ") },
+                { name: "BUILD_FOLDERS", value: onDisk.map((repo) => repo.folder).join(" ") },
                 { name: "BUILD_MAIN_FOLDER", value: repos[0]!.folder },
                 ...(settings.extraBuildCommands?.trim() ? [{ name: "EXTRA_BUILD_COMMANDS", value: literalEnvValue(settings.extraBuildCommands) }] : []),
               ],
@@ -633,7 +626,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   ];
   const fileName = (doc: { kind: string; metadata: { name: string } }): string => `${doc.kind}.${doc.metadata.name}.yaml`;
   const listOf = (unit: string): string[] => units.find(([name]) => name === unit)![1].map((doc) => `   - \`${cluster.deployFolder}/${unit}/${cluster.namespace}/${fileName(doc)}\``);
-  const keyPlaces = gitHosts.map((host) => `Secret \`${cluster.builderGitHosts[host]!.secretName}\`, item \`${cluster.builderGitHosts[host]!.privateKeyItem}\`, for ${host}`);
+  const access = (repo: (typeof repos)[number]): string => (settings.repos[repos.indexOf(repo)]!.access === "rw" ? "read and write: its sandboxes can push to it" : "read only");
   const notes = [
     `# Sandbox environment "${env}"`,
     "",
@@ -641,17 +634,29 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     "## Whose it is",
     "",
-    `Claw org \`${cluster.clawOrg}\`. Its disk will hold the code of these repositories, and every sandbox of this environment can read it:`,
+    `Claw org \`${cluster.clawOrg}\`. Every sandbox of this environment can read the code of these repositories:`,
     "",
-    ...repos.map((repo, index) => `- ${repo.scopeRepo}, branch \`${repo.branch}\`, ${settings.repos[index]!.access === "rw" ? "read and write: its sandboxes can push to it" : "read only"}`),
+    ...repos.map((repo) => `- ${repo.scopeRepo}, branch \`${repo.branch}\`, ${access(repo)}`),
     "",
-    `The builder clones them with that organization's own key (below). Do not apply these files if a repository, or the key, belongs to another organization.`,
+    "Do not apply these files if a repository belongs to another organization.",
+    "",
+    "## What is on the disk",
+    "",
+    "The builder clones only public GitHub repositories, over HTTPS and with no login, as anybody could. It is given nothing to sign in with.",
+    "",
+    ...(onDisk.length > 0
+      ? ["On the disk, cloned by the builder, with their npm packages installed:", "", ...onDisk.map((repo) => `- ${repo.scopeRepo}, in \`${repo.folder}\``)]
+      : ["Nothing: no repository of this environment is public on GitHub, so the disk holds no code."]),
+    ...(offDisk.length > 0
+      ? [
+          "",
+          "Not on the disk. Each sandbox clones these when it starts, through the git gateway, which holds the organization's own login; no package is installed for them in advance:",
+          "",
+          ...offDisk.map((repo) => `- ${repo.scopeRepo}, in \`${repo.folder}\`: ${OFF_DISK_WHY[repo.reason]}`),
+        ]
+      : []),
     "",
     "Nothing applies these files for you. Read them, add them to the deploy repo, and apply each step before the next.",
-    "",
-    "## Once per cluster, before the first generated environment",
-    "",
-    `- The git key that this organization's builders clone with is in \`${cluster.namespace}\`, put there by hand and never in a file: ${keyPlaces.join(", ")}.`,
     "",
     "## Add and apply, in this order",
     "",
@@ -667,15 +672,15 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "Nothing here opens a port, adds a network rule or lists a site. The pods use classes the cluster already has:",
     "",
     `- The sandboxes: \`${cluster.egressLabel}: ${network.egressClass}\`, port ${network.port} of the gatekeeper${settings.network === "none" ? ", which lets nothing through. Git works, through the git gateway" : ". They reach the package sites on that class's list, and git through the git gateway"}.`,
-    `- The builder: \`${cluster.egressLabel}: ${BUILDER_NETWORK.egressClass}\`, port ${BUILDER_NETWORK.port}. It installs npm packages. Ruby, Rust and Python packages, and those yarn takes from its own registry, are not on that class's list, so they are not put on the disk.`,
+    `- The builder: \`${cluster.egressLabel}: ${BUILDER_NETWORK.egressClass}\`, port ${BUILDER_NETWORK.port}. It clones from GitHub and installs npm packages. Ruby, Rust and Python packages, and those yarn takes from its own registry, are not on that class's list, so they are not put on the disk.`,
     "",
-    "## The git key",
+    "## The builder's two steps",
     "",
-    `The builder Job has two steps. \`clone\` runs first and is the only one with the git key, read from the Secret above and kept in memory while it runs. It clones this environment's repositories and nothing else. \`build\` then runs the repositories' own code, and has no key. No file here holds a key, and no sandbox has one.`,
+    "`clone` runs first and is the only one with git. It clones the repositories on the disk, and nothing else. `build` then runs their own code, and has no git. No file here names anything to sign in with, and no sandbox has one: its git goes through the git gateway.",
     "",
     "## To build the disk again",
     "",
-    `Run the same Job again (delete it and apply its file, or have the deploy tool replace it). It clones every repository anew. Sandboxes keep starting from \`${snapshot}\` until a new snapshot is taken under a new name and the template points at it.`,
+    `Run the same Job again (delete it and apply its file, or have the deploy tool replace it). It clones every repository on the disk anew. Sandboxes keep starting from \`${snapshot}\` until a new snapshot is taken under a new name and the template points at it.`,
     "",
   ].join("\n");
 
@@ -687,6 +692,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     fingerprint,
     generatorVersion: GENERATOR_VERSION,
     files: texts.map(([file, content]) => ({ path: `${env}/${file}`, content, sha256: sha256(content) })),
+    offDisk: offDisk.map((repo) => ({ repo: repo.scopeRepo, folder: repo.folder, reason: repo.reason })),
   };
 }
 

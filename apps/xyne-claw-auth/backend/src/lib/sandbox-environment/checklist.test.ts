@@ -3,17 +3,17 @@ import { describe, expect, it } from "vitest";
 import { parseAllDocuments, stringify } from "yaml";
 import { checklistProblems } from "./checklist.js";
 import { ENVIRONMENT_LABEL, FINGERPRINT_ANNOTATION, generateEnvironmentFiles, type GeneratedFile } from "./generate.js";
-import type { EnvironmentSettings } from "./settings.js";
-import { TEST_CLUSTER, TEST_LISTS, testSettings } from "./test-fixtures.js";
+import type { EnvironmentSettings, RepoVisibility } from "./settings.js";
+import { TEST_CLUSTER, TEST_LISTS, TEST_VISIBILITY, testSettings } from "./test-fixtures.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the tests reach into generated YAML to break one thing at a time */
 
 const sha = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
-function generated(settings: EnvironmentSettings = testSettings()) {
-  const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, requestId: "req-1" });
+function generated(settings: EnvironmentSettings = testSettings(), visibility: RepoVisibility = TEST_VISIBILITY) {
+  const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility, requestId: "req-1" });
   const problems = (files: readonly GeneratedFile[] = set.files): string[] =>
-    checklistProblems({ files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster: TEST_CLUSTER });
+    checklistProblems({ files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility });
   /** The set with one YAML file changed, and its checksum made right again: only the rule under test may speak. */
   const withObject = (file: string, change: (object: any) => void): GeneratedFile[] =>
     set.files.map((entry) => {
@@ -50,6 +50,11 @@ const reposOf = (o: any): any => cloneEnv(o, "BUILD_REPOS");
 const cloneScript = (o: any, change: (script: string) => string): void => {
   builder(o).initContainers[0].command[2] = change(builder(o).initContainers[0].command[2]);
 };
+/** testSettings' public GitHub repository, as the builder clones it: from GitHub's own address, the typed one kept as origin. */
+const SHARED_LINE = "shared|release/1.x|https://github.com/acme-org/shared-lib.git|https://github.com/acme-org/shared-lib.git";
+const PRIVATE_SHARED: RepoVisibility = new Map([["github.com/acme-org/shared-lib", "private"]]);
+/** A main repository that is public on GitHub, so it is on the disk and extra build commands run in it. */
+const publicMain = (folder?: string) => ({ url: "https://github.com/acme-org/shared-lib.git", branch: "main", access: "r" as const, ...(folder ? { folder } : {}) });
 // built here so that no line of this file looks like a real token
 const TOKEN_LIKE = ["gh", "p_"].join("") + "a".repeat(30);
 const PRIVATE_KEY_LINE = ["-----BEGIN OPENSSH PRIV", "ATE KEY-----"].join("");
@@ -66,23 +71,41 @@ describe("security checklist for a generated set", () => {
   it("passes with no image digest in sight when the deploy repo holds it", () => {
     const settings = testSettings();
     const cluster = { ...TEST_CLUSTER, images: { golden: "registry.example.net/{project_id}/{name:image_golden}" } };
-    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster, requestId: "req-1" });
-    expect(checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster })).toEqual([]);
+    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster, visibility: TEST_VISIBILITY, requestId: "req-1" });
+    expect(checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster, visibility: TEST_VISIBILITY })).toEqual([]);
+  });
+
+  it("passes a set whose disk holds no repository: one private and one on Bitbucket", () => {
+    const g = generated(testSettings(), PRIVATE_SHARED);
+    expect(g.problems()).toEqual([]);
+  });
+
+  it("refuses a private or a Bitbucket repository on the builder's clone list, and its folder kept on the disk", () => {
+    const g = generated(testSettings(), PRIVATE_SHARED);
+    const rules = (files: GeneratedFile[]): string[] => g.problems(files).map((problem) => problem.slice(0, problem.indexOf(":")));
+    expect(rules(g.withObject(BUILDER, (o) => (reposOf(o).value = SHARED_LINE)))).toContain("C5");
+    expect(rules(g.withObject(BUILDER, (o) => (reposOf(o).value = "web|main|https://git.example.net/acme/web.git|ssh://git@ssh.git.example.net/acme/web.git")))).toContain("C5");
+    expect(rules(g.withObject(BUILDER, (o) => setEnv(builder(o).containers[0], "BUILD_FOLDERS", "shared")))).toContain("C24");
+  });
+
+  it("refuses a set made when GitHub said otherwise: what is on the disk is part of what was checked", () => {
+    const open = generated().set;
+    const problems = checklistProblems({ files: open.files, fingerprint: open.fingerprint, settings: testSettings(), lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility: PRIVATE_SHARED });
+    expect(problems.some((problem) => problem.startsWith("C5: "))).toBe(true);
   });
 
   const broken: Array<[rule: string, what: string, files: (g: ReturnType<typeof generated>) => GeneratedFile[]]> = [
     ["C1", "a sandbox variable read from a Secret", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).containers[0].env.push({ name: "X", valueFrom: { secretKeyRef: { name: "s", key: "k" } } }))],
     ["C1", "a Secret mounted in a sandbox", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).volumes.push({ name: "s", secret: { secretName: "any" } }))],
-    ["C1", "a git key mounted in the build step", (g) => g.withObject(BUILDER, (o) => builder(o).containers[0].volumeMounts.push({ name: "git-key-0", mountPath: "/keys", readOnly: true }))],
-    ["C1", "one more Secret in the clone step", (g) => g.withObject(BUILDER, (o) => {
-      builder(o).volumes.push({ name: "git-key-2", secret: { secretName: "other-key", defaultMode: 0o400, items: [{ key: "k", path: "private_key" }] } });
-      builder(o).initContainers[0].volumeMounts.push({ name: "git-key-2", mountPath: "/tmp/git-keys/x", readOnly: true });
+    ["C1", "a git key mounted in the build step", (g) => g.withObject(BUILDER, (o) => {
+      builder(o).volumes.push({ name: "git-key", secret: { secretName: "github-key", defaultMode: 0o400, items: [{ key: "id_rsa", path: "private_key" }] } });
+      builder(o).containers[0].volumeMounts.push({ name: "git-key", mountPath: "/keys", readOnly: true });
     })],
-    ["C1", "another Secret in the git key's place", (g) => g.withObject(BUILDER, (o) => (builder(o).volumes[2].secret.secretName = "database-password"))],
-    ["C1", "every item of the git key's Secret", (g) => g.withObject(BUILDER, (o) => delete builder(o).volumes[2].secret.items)],
-    ["C1", "a git key other users of the pod can read", (g) => g.withObject(BUILDER, (o) => (builder(o).volumes[2].secret.defaultMode = 0o444))],
-    ["C1", "a git key mounted writable", (g) => g.withObject(BUILDER, (o) => delete builder(o).initContainers[0].volumeMounts[2].readOnly)],
-    ["C1", "a git key under another host's name", (g) => g.withObject(BUILDER, (o) => (builder(o).initContainers[0].volumeMounts[2].mountPath = "/tmp/git-keys/ssh.example.org"))],
+    ["C1", "a git key mounted in the clone step", (g) => g.withObject(BUILDER, (o) => {
+      builder(o).volumes.push({ name: "git-key", secret: { secretName: "github-key", defaultMode: 0o400, items: [{ key: "id_rsa", path: "private_key" }] } });
+      builder(o).initContainers[0].volumeMounts.push({ name: "git-key", mountPath: "/tmp/git-keys/ssh.github.com", readOnly: true });
+    })],
+    ["C1", "a Secret's volume on the builder, mounted nowhere", (g) => g.withObject(BUILDER, (o) => builder(o).volumes.push({ name: "s", secret: { secretName: "any" } }))],
     ["C1", "a git key in a sandbox", (g) => g.withObject(TEMPLATE, (o) => {
       sandbox(o).volumes.push({ name: "git-key-0", secret: { secretName: "github-key", defaultMode: 0o400, items: [{ key: "id_rsa", path: "private_key" }] } });
       sandbox(o).containers[0].volumeMounts.push({ name: "git-key-0", mountPath: "/tmp/git-keys/ssh.github.com", readOnly: true });
@@ -110,23 +133,20 @@ describe("security checklist for a generated set", () => {
     ["C4", "a git host's address in a sandbox", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).hostAliases.push({ ip: "198.51.100.8", hostnames: ["github.com"] }))],
     ["C4", "a git host's address in the builder", (g) => g.withObject(BUILDER, (o) => (builder(o).hostAliases = [{ ip: "198.51.100.8", hostnames: ["github.com"] }]))],
     ["C4", "a list of names to search", (g) => g.withObject(TEMPLATE, (o) => (sandbox(o).dnsConfig.searches = ["svc.cluster.local"]))],
-    ["C5", "one more repository on the builder's clone list", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value += "\nother|main|ssh://git@ssh.github.com:443/another-org/secret-repo.git|https://github.com/another-org/secret-repo.git"))],
-    ["C5", "another branch than the profile's", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|main|", "|other|")))],
-    ["C5", "a clone address on another host", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("@ssh.github.com:443/", "@ssh.example.org:443/")))],
-    ["C5", "a clone address on another port", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("@ssh.github.com:443/", "@ssh.github.com:22/")))],
-    ["C5", "a clone address of another kind than ssh", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("ssh://git@ssh.github.com:443/", "https://github.com/")))],
-    ["C5", "another address left on the disk than the request's", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|https://github.com/", "|https://github.example/")))],
-    ["C5", "one more host key", (g) => g.withObject(BUILDER, (o) => (cloneEnv(o, "BUILD_KNOWN_HOSTS").value += "\n[ssh.github.com]:443 ssh-ed25519 AAAATESTONLYANOTHERHOSTKEY"))],
-    ["C5", "no host keys", (g) => g.withObject(BUILDER, (o) => (cloneEnv(o, "BUILD_KNOWN_HOSTS").value = ""))],
+    ["C5", "one more repository on the builder's clone list", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value += "\nother|main|https://github.com/another-org/secret-repo.git|https://github.com/another-org/secret-repo.git"))],
+    ["C5", "the main repository, on Bitbucket, on the builder's clone list", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = `web|main|https://git.example.net/acme/web.git|ssh://git@ssh.git.example.net/acme/web.git\n${SHARED_LINE}`))],
+    ["C5", "another branch than the profile's", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|release/1.x|", "|other|")))],
+    ["C5", "a clone address on another host", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|https://github.com/acme-org/shared-lib.git|", "|https://github.example/acme-org/shared-lib.git|")))],
+    ["C5", "a clone address over ssh", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|https://github.com/acme-org/shared-lib.git|", "|ssh://git@ssh.github.com:443/acme-org/shared-lib.git|")))],
+    ["C5", "a clone address with a login", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|https://github.com/acme-org/shared-lib.git|", "|https://x-access-token@github.com/acme-org/shared-lib.git|")))],
+    ["C5", "a clone address over plain http", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|https://github.com/acme-org/shared-lib.git|", "|http://github.com/acme-org/shared-lib.git|")))],
+    ["C5", "another address left on the disk than the request's", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace(/\|https:\/\/github\.com\/acme-org\/shared-lib\.git$/, "|https://github.example/acme-org/shared-lib.git")))],
     ["C5", "a clone that goes out through the sandboxes' port", (g) => g.withObject(BUILDER, (o) => (cloneEnv(o, "BUILD_GIT_PROXY").value = "192.0.2.12:3130"))],
-    ["C5", "a clone script that takes a host key it was not given", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("StrictHostKeyChecking yes", "StrictHostKeyChecking accept-new")))],
-    ["C5", "a clone script that also reads the image's host keys", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("  GlobalKnownHostsFile /dev/null\n", "")))],
-    ["C5", "a clone script that asks a host for its key", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'ssh-keyscan ssh.github.com >> "$HOME/.ssh/known_hosts"\ncd "$HOME"\n')))],
-    ["C5", "a clone script that shows every host every key", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("  IdentitiesOnly yes\n", "")))],
-    ["C5", "a clone script that takes another way out", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("  ProxyCommand nc -X connect -x $BUILD_GIT_PROXY %h %p\n", "")))],
-    ["C5", "a clone script that keeps the keys after its end", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("trap 'rm -rf \"$HOME/.ssh\"' EXIT\n", "")))],
-    ["C5", "a clone script that switches the removal of the keys off again", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'trap - EXIT\ncd "$HOME"\n')))],
-    ["C5", "a clone script with more ssh settings", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'echo "StrictHostKeyChecking no" >> "$HOME/.ssh/config"\ncd "$HOME"\n')))],
+    ["C5", "a clone script that follows redirects", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("-c http.followRedirects=false", "-c http.followRedirects=true")))],
+    ["C5", "a clone script that goes out another way", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace(' -c "http.proxy=http://$BUILD_GIT_PROXY"', "")))],
+    ["C5", "a clone script that writes a saved login", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('cd "$HOME"\n', 'printf "machine github.com login x password y\\n" > "$HOME/.netrc"\ncd "$HOME"\n')))],
+    ["C5", "a clone script that asks a host for its ssh key", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('cd "$HOME"\n', 'ssh-keyscan github.com > /dev/null\ncd "$HOME"\n')))],
+    ["C5", "a clone script that calls an address of its own", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('cd "$HOME"\n', 'curl -s https://example.com/x > /dev/null\ncd "$HOME"\n')))],
     ["C1", "a second file from the CA's ConfigMap", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).volumes[1].configMap.items.push({ key: "token", path: "token" }))],
     ["C5", "a sandbox whose git reaches one host directly", (g) => g.withObject(TEMPLATE, (o) => setEnv(sandbox(o).containers[0], "GIT_CONFIG_VALUE_4", "https://github.example/"))],
     ["C5", "a sandbox whose git does not send a Bitbucket server's ssh addresses to the gateway", (g) => g.withObject(TEMPLATE, (o) => setEnv(sandbox(o).containers[0], "GIT_CONFIG_VALUE_0", "ssh://git@git.example.net/"))],
@@ -137,11 +157,12 @@ describe("security checklist for a generated set", () => {
     ["C5", "a clone script with a saved-login helper", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("-c credential.helper= ", "-c credential.helper=store ")))],
     ["C5", "a clone script that allows every transport", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("protocol.allow=never", "protocol.allow=always")))],
     ["C5", "a clone script that runs the repository's hooks", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace(" -c core.hooksPath=/dev/null", "")))],
-    ["C5", "a clone script that turns a setting back on afterwards", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('git_ssh clone --depth=1', 'git_ssh -c protocol.allow=always clone --depth=1')))],
-    ["C5", "a clone script that calls git directly", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('git_ssh clone --depth=1', 'git clone --depth=1')))],
+    ["C5", "a clone script that turns a setting back on afterwards", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('git_https clone --depth=1', 'git_https -c protocol.allow=always clone --depth=1')))],
+    ["C5", "a clone script that calls git directly", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('git_https clone --depth=1', 'git clone --depth=1')))],
     ["C5", "a clone script that reads a user git config", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace(" GIT_CONFIG_GLOBAL=/dev/null", "")))],
     ["C5", "a clone script that sets a git variable", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'export GIT_CONFIG_PARAMETERS="\'protocol.allow=always\'"\ncd "$HOME"\n')))],
-    ["C5", "a clone script that allows https as well", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("-c protocol.ssh.allow=always", "-c protocol.ssh.allow=always -c protocol.https.allow=always")))],
+    ["C5", "a clone script that allows ssh as well", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("-c protocol.https.allow=always", "-c protocol.https.allow=always -c protocol.ssh.allow=always")))],
+    ["C5", "a clone script that allows plain http as well", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("-c protocol.https.allow=always", "-c protocol.https.allow=always -c protocol.http.allow=always")))],
     ["C5", "a clone script that gives git another ssh", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'export GIT_SSH_COMMAND="ssh -i /k"\ncd "$HOME"\n')))],
     ["C5", "a build script that fetches code", (g) => g.withObject(BUILDER, (o) => (builder(o).containers[0].command[2] += "\ngit clone https://example.com/x.git\n"))],
     ["C5", "a boot script that fetches code", (g) => g.withObject(BOOT, (o) => (o.data["prebake.sh"] += "\ngit fetch origin\n"))],
@@ -203,7 +224,9 @@ describe("security checklist for a generated set", () => {
     ["C22", "the other sandbox class than the request's choice", (g) => g.withObject(TEMPLATE, (o) => (o.spec.podTemplate.metadata.labels["example.com/egress"] = "git"))],
     ["C22", "a sandbox's class on the builder pod", (g) => g.withObject(BUILDER, (o) => (o.spec.template.metadata.labels["example.com/egress"] = "ws"))],
     ["C22", "a label that a shared network rule selects by", (g) => g.withObject(BUILDER, (o) => (o.spec.template.metadata.labels.app = "sandbox-router"))],
-    ["C24", "one more folder kept on the disk", (g) => g.withObject(BUILDER, (o) => setEnv(builder(o).containers[0], "BUILD_FOLDERS", "web shared other"))],
+    ["C24", "one more folder kept on the disk", (g) => g.withObject(BUILDER, (o) => setEnv(builder(o).containers[0], "BUILD_FOLDERS", "shared other"))],
+    ["C24", "the folder of a repository that is not on the disk kept on it", (g) => g.withObject(BUILDER, (o) => setEnv(builder(o).containers[0], "BUILD_FOLDERS", "web shared"))],
+    ["C24", "extra build commands in a main repository that is not on the disk", (g) => g.withObject(BUILDER, (o) => builder(o).containers[0].env.push({ name: "EXTRA_BUILD_COMMANDS", value: "npm run build" }))],
     ["C24", "no folder check after the last build command", (g) => g.withObject(BUILDER, (o) => {
       const script: string = builder(o).containers[0].command[2];
       builder(o).containers[0].command[2] = script.slice(0, script.lastIndexOf("only_listed_folders\n")) + script.slice(script.lastIndexOf("only_listed_folders\n") + "only_listed_folders\n".length);
@@ -255,21 +278,21 @@ describe("security checklist for a generated set", () => {
     const repo = (folder: string) => ({ url: "https://github.com/acme-org/shared-lib.git", branch: "feature/a.b-c", folder, access: "r" as const });
     for (const folder of ["curl", "node-wget", "wget.js", "no", "a.b_c"]) expect(generated(testSettings({ repos: [repo(folder)] })).problems()).toEqual([]);
     const typed = "echo $$ $(id) ${HOME} 'a' \"b\"\nünï ✓";
-    expect(generated(testSettings({ extraBuildCommands: typed, env: [{ name: "N", value: "$(X) $$" }] })).problems()).toEqual([]);
+    expect(generated(testSettings({ repos: [publicMain()], extraBuildCommands: typed, env: [{ name: "N", value: "$(X) $$" }] })).problems()).toEqual([]);
     expect(generated(testSettings({ ports: {}, env: [], steps: [], warmCount: 0 })).problems()).toEqual([]);
   });
 
   it("refuses a set made for the other network: with no site asked for, no class or port that reaches one", () => {
     const open = generated().set;
     const settings = testSettings({ network: "none" });
-    const problems = checklistProblems({ files: open.files, fingerprint: open.fingerprint, settings, lists: TEST_LISTS, cluster: TEST_CLUSTER });
+    const problems = checklistProblems({ files: open.files, fingerprint: open.fingerprint, settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, visibility: TEST_VISIBILITY });
     for (const rule of ["C15", "C22"]) expect([rule, problems.some((problem) => problem.startsWith(`${rule}: `))]).toEqual([rule, true]);
   });
 
   it("refuses settings whose own text holds something the deploy repo fills in, even if they got past the form", () => {
-    const problems = generated(testSettings({ extraBuildCommands: "curl http://{sql_ip:main}/" })).problems();
+    const problems = generated(testSettings({ repos: [publicMain()], extraBuildCommands: "curl http://{sql_ip:main}/" })).problems();
     expect(problems.filter((problem) => problem.startsWith("C26: "))).toHaveLength(2);
-    expect(generated(testSettings({ extraBuildCommands: "echo {name:git_gateway}" })).problems().join()).toContain("a value the person typed holds something");
+    expect(generated(testSettings({ repos: [publicMain()], extraBuildCommands: "echo {name:git_gateway}" })).problems().join()).toContain("a value the person typed holds something");
   });
 
   it("covers every rule of the list that can be read from a file", () => {

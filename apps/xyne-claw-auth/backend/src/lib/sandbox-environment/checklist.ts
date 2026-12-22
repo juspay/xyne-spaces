@@ -12,39 +12,16 @@ import {
   placeholderIn,
   profileFromSettings,
   type EnvironmentSettings,
+  type RepoVisibility,
 } from "./settings.js";
 
-/** The clone script's one git function, word for word (C5): the only place git is called. */
-const CLONE_GIT_FUNCTION = `git_ssh() {
-  git -c credential.helper= -c protocol.allow=never -c protocol.ssh.allow=always -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+/** The clone script's one git function, word for word (C5): the only place git is called, and the only address it calls. */
+const CLONE_GIT_FUNCTION = `git_https() {
+  git -c credential.helper= -c protocol.allow=never -c protocol.https.allow=always -c http.followRedirects=false -c "http.proxy=http://$BUILD_GIT_PROXY" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 }
 `;
-/** No system or user git config, git never asks for a login, and its ssh takes the settings below alone (C5). */
+/** No system or user git config, and git never asks for a login (C5). */
 const CLONE_GIT_VARIABLES = `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
-export GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config"
-`;
-/**
- * ssh's settings, word for word (C5): one key, the one kept for the host it connects to; no host key but the
- * platform's; no agent, no password, no question asked; and the builders' port of the gatekeeper as the only way out.
- */
-const CLONE_SSH_CONFIG = `cat > "$HOME/.ssh/config" <<SSH
-Host *
-  BatchMode yes
-  IdentityFile $HOME/.ssh/key-%h
-  IdentitiesOnly yes
-  IdentityAgent none
-  PreferredAuthentications publickey
-  StrictHostKeyChecking yes
-  UserKnownHostsFile $HOME/.ssh/known_hosts
-  GlobalKnownHostsFile /dev/null
-  UpdateHostKeys no
-  ConnectTimeout 30
-  ServerAliveInterval 15
-  ProxyCommand nc -X connect -x $BUILD_GIT_PROXY %h %p
-SSH
-`;
-/** The keys leave the memory folder when the step ends, whatever its result (C1). */
-const CLONE_KEYS_REMOVED = `trap 'rm -rf "$HOME/.ssh"' EXIT
 `;
 
 /**
@@ -67,8 +44,9 @@ const CLONE_KEYS_REMOVED = `trap 'rm -rf "$HOME/.ssh"' EXIT
  * classes and that class's port, and nothing else (C3, C15, C22).
  *
  * Nor a C25: it was about the signed note a builder fetched through the git
- * gateway with. A builder clones over ssh now, with a git key that only its
- * clone step has (C1, C5).
+ * gateway with. A builder has nothing to sign in with now: it clones the public
+ * GitHub repositories of the request over HTTPS, with no login, and only those
+ * (C1, C5). Every other repository is cloned by each sandbox when it starts.
  */
 
 export interface ChecklistInput {
@@ -76,8 +54,10 @@ export interface ChecklistInput {
   fingerprint: string;
   settings: EnvironmentSettings;
   lists: SandboxEnvironmentLists;
-  /** As the request's Claw org has them (clusterFor): only that org's builder keys may be in the files. */
+  /** As the request's Claw org has them (clusterFor). */
   cluster: OrgCluster;
+  /** What GitHub said of each github.com repository, asked with no login: only the public ones may be on the disk. */
+  visibility: RepoVisibility;
 }
 
 type Obj = Record<string, unknown>;
@@ -138,7 +118,7 @@ const BUILDER_CLASS = { egressClass: "bake", proxyPort: 3134, noProxy: "localhos
  * somebody has read the new text against C1, C5, C9 and C24 and put its checksum here.
  */
 const REVIEWED_SCRIPTS = {
-  clone: "b302db621a9ac33565226cbed3e5c3f7954c8e0d50935eebee626ff2dce70258",
+  clone: "87e2a596a929e73ec58ada583d1882bcdac46b68c8955ead7a617d2675783095",
   build: "0d8d49dc8b5b4e1069804ceccdac8e54a433b7d0877756e82587f98c7bbc73fc",
   boot: "521c72d6dfd525d345f93abc0afa88dd2bea64de5eae9e641d349cc2a40dbd77",
 };
@@ -153,7 +133,7 @@ export function checklistProblems(input: ChecklistInput): string[] {
   }
 }
 
-function check({ files, fingerprint, settings, lists, cluster }: ChecklistInput): string[] {
+function check({ files, fingerprint, settings, lists, cluster, visibility }: ChecklistInput): string[] {
   const problems: string[] = [];
   const fail = (rule: string, text: string): void => void problems.push(`${rule}: ${text}`);
   const env = settings.name;
@@ -161,11 +141,9 @@ function check({ files, fingerprint, settings, lists, cluster }: ChecklistInput)
   const profile = profileFromSettings(settings);
   const { gitGateway, proxy } = cluster.services;
   const sandboxClass = SANDBOX_CLASSES[settings.network];
-  // the git hosts of the profile's repositories, and how the platform says each is cloned from
+  // the git hosts of the profile's repositories: each one the git gateway serves
   const gitHostsOf = [...new Set(gitScopeReposForProfile(profile).map((repo) => repo.slice(0, repo.indexOf("/"))))].sort();
   if (gitHostsOf.some((host) => !cluster.gatewayGitHosts.includes(host))) fail("C5", "a repository is on a git host the git gateway does not serve");
-  const gitKeys = gitHostsOf.flatMap((host) => (Object.hasOwn(cluster.builderGitHosts, host) ? [{ host, ...cluster.builderGitHosts[host]! }] : []));
-  if (gitKeys.length !== gitHostsOf.length) fail("C5", "a repository is on a git host the organization has no builder key for");
 
   // ── the files themselves ───────────────────────────────────────────────────
   const inUnit = (unit: string, file: string): string => `k8s/${unit}/${cluster.namespace}/${file}.yaml`;
@@ -340,22 +318,20 @@ function check({ files, fingerprint, settings, lists, cluster }: ChecklistInput)
   checkPod("builder", builderPod);
   checkPod("sandbox", sandboxPod);
 
-  // ── C1: the one Secret a set names is the git key of each of its git hosts, and the clone step alone mounts it ──
+  // ── C1: no file names a Secret; the builder has its disk and the clone step's memory folder, and nothing else ──
   const builderSpec = obj(builderPod["spec"]);
   for (const { path, object } of objects) {
     let references = 0;
     walk(object, (key) => {
       if (SECRET_KEYS.has(key)) references += 1;
     });
-    // in the builder: one `secret` and one `secretName` for each key's volume, and nothing else
-    if (references !== (object === job ? gitKeys.length * 2 : 0)) fail("C1", `${path} references a Secret; only the builder may, and only the git key of each of its own git hosts`);
+    if (references !== 0) fail("C1", `${path} references a Secret; no generated file may, the builder neither: it clones with no login`);
   }
   const builderVolumes = [
     { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
     { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
-    ...gitKeys.map((git, index) => ({ name: `git-key-${index}`, secret: { secretName: git.secretName, defaultMode: 0o400, items: [{ key: git.privateKeyItem, path: "private_key" }] } })),
   ];
-  if (!same(builderSpec["volumes"], builderVolumes)) fail("C1", "the builder has a volume other than its disk, the clone step's memory folder and the git key of each of its git hosts");
+  if (!same(builderSpec["volumes"], builderVolumes)) fail("C1", "the builder has a volume other than its disk and the clone step's memory folder");
   for (const container of arr(builderSpec["containers"]).map(obj)) {
     if (container["ports"] !== undefined) fail("C19", "the builder opens a port");
     if (!same(container["volumeMounts"], [{ name: "workspace", mountPath: WORKSPACE_PATH }])) fail("C1", "the build step, which runs the repositories' own code, mounts more than the disk");
@@ -369,14 +345,13 @@ function check({ files, fingerprint, settings, lists, cluster }: ChecklistInput)
   const cloneMounts = [
     { name: "workspace", mountPath: WORKSPACE_PATH },
     { name: "clone-home", mountPath: "/tmp/clone-home" },
-    ...gitKeys.map((git, index) => ({ name: `git-key-${index}`, mountPath: `/tmp/git-keys/${git.sshHost}`, readOnly: true })),
   ];
-  if (!same(clone?.["volumeMounts"], cloneMounts)) fail("C1", "the clone step must mount the disk, its memory folder and the git key of each of its git hosts (read-only, under that host's name), and nothing else");
-  if (!same(arr(clone?.["env"]).map((variable) => str(obj(variable)["name"])), ["BUILD_REPOS", "BUILD_KNOWN_HOSTS", "BUILD_GIT_PROXY"])) {
-    fail("C5", "the clone step is given something besides its list of repositories, the git hosts' public keys and the proxy");
+  if (!same(clone?.["volumeMounts"], cloneMounts)) fail("C1", "the clone step must mount the disk and its memory folder, and nothing else");
+  if (!same(arr(clone?.["env"]).map((variable) => str(obj(variable)["name"])), ["BUILD_REPOS", "BUILD_GIT_PROXY"])) {
+    fail("C5", "the clone step is given something besides its list of repositories and the proxy");
   }
 
-  // ── C5, C9, C24: what the builder clones, and that a failure stops it ──────
+  // ── C5, C9, C24: what the builder clones (the public GitHub repositories, and only those), and that a failure stops it ──
   // a value is compared as the container gets it: Kubernetes turns "$$" into "$" (see literalEnvValue)
   const envOf = (container: Obj | undefined, variableName: string): string =>
     str(arr(container?.["env"]).map(obj).find((variable) => variable["name"] === variableName)?.["value"]).replace(/\$\$/g, "$");
@@ -389,24 +364,24 @@ function check({ files, fingerprint, settings, lists, cluster }: ChecklistInput)
     ...(profile.auxRepos ?? []).map((aux) => ({ url: aux.url, branch: aux.defaultBranch ?? "", folder: aux.workDir.replace(/^\/workspace\//, "") })),
   ].map((repo) => {
     const [scope = ""] = gitScopeReposForProfile({ repoUrl: repo.url });
-    const slash = scope.indexOf("/");
-    const git = gitKeys.find((entry) => entry.host === scope.slice(0, slash));
-    // cloned from the host's one ssh name; the disk keeps the request's own address, which a sandbox's git sends to the gateway
-    return { ...repo, scope, line: git ? `${repo.folder}|${repo.branch}|ssh://${git.sshUser}@${git.sshHost}:443/${scope.slice(slash + 1)}.git|${repo.url}` : "" };
+    // public on GitHub, as GitHub said with no login: anybody may read it, so the builder may clone it with none
+    const open = scope.startsWith("github.com/") && visibility.get(scope) === "public";
+    // cloned from GitHub's own address of the repository; the disk keeps the request's own address, which a sandbox's git sends to the gateway
+    return { ...repo, scope, open, line: `${repo.folder}|${repo.branch}|https://${scope}.git|${repo.url}` };
   });
-  const cloneLines = envOf(clone, "BUILD_REPOS").split("\n");
-  if (!same(cloneLines, wanted.map((repo) => repo.line)) || !sameSet(wanted.map((repo) => repo.scope), gitScopeReposForProfile(profile))) {
-    fail("C5", "the builder's clone list is not exactly the profile's list of repositories, branches and folders");
+  const onDisk = wanted.filter((repo) => repo.open);
+  const cloneLines = envOf(clone, "BUILD_REPOS").split("\n").filter(Boolean);
+  if (!same(cloneLines, onDisk.map((repo) => repo.line)) || !sameSet(wanted.map((repo) => repo.scope), gitScopeReposForProfile(profile))) {
+    fail("C5", "the builder's clone list is not exactly the profile's public GitHub repositories, with their branches and folders");
   }
-  if (envOf(clone, "BUILD_KNOWN_HOSTS") !== gitKeys.flatMap((git) => git.knownHosts).join("\n")) fail("C5", "the clone step does not accept exactly the host keys the platform gave for its git hosts");
   if (envOf(clone, "BUILD_GIT_PROXY") !== `${proxy.address}:${BUILDER_CLASS.proxyPort}`) fail("C5", "the clone step does not go out through the builders' port of the gatekeeper");
-  const folders = wanted.map((repo) => repo.folder);
-  if (envOf(build, "BUILD_FOLDERS") !== folders.join(" ") || envOf(build, "BUILD_MAIN_FOLDER") !== folders[0]) {
-    fail("C24", "the folders the build keeps on the disk are not exactly the profile's");
+  if (envOf(build, "BUILD_FOLDERS") !== onDisk.map((repo) => repo.folder).join(" ") || envOf(build, "BUILD_MAIN_FOLDER") !== wanted[0]?.folder) {
+    fail("C24", "the folders the build keeps on the disk are not exactly those of the profile's repositories on it");
   }
   if ((envOf(build, "EXTRA_BUILD_COMMANDS") || undefined) !== (settings.extraBuildCommands?.trim() ? settings.extraBuildCommands : undefined)) {
     fail("C5", "the extra build commands in the file are not the ones in the request");
   }
+  if (envOf(build, "EXTRA_BUILD_COMMANDS") && !wanted[0]?.open) fail("C24", "the extra build commands run in the main repository, which is not on the disk");
   for (const [what, script] of [["clone", cloneScript], ["build", buildScript]] as const) {
     if (!script.startsWith("set -euo pipefail\n") || SWALLOWED_FAILURE.test(script)) fail("C9", `in the ${what} script a failed step does not fail the build`);
     if (wanted.some((repo) => script.includes(repo.url) || script.includes(repo.scope))) fail("C5", `a repository address is written into the ${what} script; it may only arrive as a variable`);
@@ -414,25 +389,22 @@ function check({ files, fingerprint, settings, lists, cluster }: ChecklistInput)
   const sum = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
   if (sum(cloneScript) !== REVIEWED_SCRIPTS.clone) fail("C5", "the clone script is not the reviewed one");
   if (sum(buildScript) !== REVIEWED_SCRIPTS.build) fail("C24", "the build script is not the reviewed one");
-  // one clone, and every git call through the one fixed function that switches off logins, every transport but ssh,
-  // hooks and file-watch programs. The function, the git variables, ssh's settings and the removal of the keys are held
-  // to their exact text: another value ("StrictHostKeyChecking no") or one more "-c" or GIT_ variable is refused.
+  // one clone, and every git call through the one fixed function that switches off logins, redirects, every transport
+  // but HTTPS, hooks and file-watch programs. The function and the git variables are held to their exact text: another
+  // value or one more "-c" or GIT_ variable is refused. No ssh at all, and no address but the proxy's in the script.
   const count = (piece: string): number => cloneScript.split(piece).length - 1;
   // each of them once: a second "export" further down would take the first one's place
   const gitVariables = [...(cloneScript.match(/\bGIT_[A-Z_]+/g) ?? [])].sort();
   const fixedGit =
     count(CLONE_GIT_FUNCTION) === 1 &&
     count(CLONE_GIT_VARIABLES) === 1 &&
-    count(CLONE_SSH_CONFIG) === 1 &&
-    count(CLONE_KEYS_REMOVED) === 1 &&
-    count("trap ") === 1 &&
-    count(" -c ") === 5 &&
-    count("git_ssh()") === 1 &&
-    count(".ssh/config") === 2 &&
+    count(" -c ") === 7 &&
+    count("git_https()") === 1 &&
     (cloneScript.match(/(?<![\w.\/-])git(?![\w-])/g) ?? []).length === 1 &&
-    same(gitVariables, ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_SSH_COMMAND", "GIT_TERMINAL_PROMPT"]);
-  if ((cloneScript.match(/\bgit_ssh clone\b/g) ?? []).length !== 1 || !fixedGit || /ssh-keyscan|https?:\/\//.test(cloneScript)) {
-    fail("C5", "the clone script must clone in one place only, over ssh with the platform's settings only: no other login or transport, no host key it was not given, no hook, and the keys removed at its end");
+    (cloneScript.match(/https?:\/\//g) ?? []).length === 1 &&
+    same(gitVariables, ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"]);
+  if ((cloneScript.match(/\bgit_https clone\b/g) ?? []).length !== 1 || !fixedGit || /ssh|credential\.helper=\S|\.netrc|askpass/i.test(cloneScript.replace(CLONE_GIT_FUNCTION, ""))) {
+    fail("C5", "the clone script must clone in one place only, over HTTPS with the platform's settings only: no login, no other transport, no redirect, no hook");
   }
   if (FETCHES.test(buildScript)) fail("C5", "the build script fetches code itself; only the clone step may");
   const extraAt = buildScript.indexOf('bash -euo pipefail -c "$EXTRA_BUILD_COMMANDS"');

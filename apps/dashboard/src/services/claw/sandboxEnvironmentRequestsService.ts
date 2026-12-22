@@ -217,9 +217,24 @@ export interface SandboxEnvironmentFile {
   sha256: string;
 }
 
+/**
+ * A repository the builder leaves off the disk: each sandbox clones it when it starts, through the git gateway. A
+ * builder clones only public GitHub repositories, with no login. `repo`: its place on the signed list (host/path).
+ */
+export interface SandboxOffDiskRepo {
+  repo: string;
+  folder: string;
+  reason: 'bitbucket' | 'private' | 'unknown';
+}
+
 /** The files a waiting request would give. Generated to look at; nothing is saved until approval. */
 export type SandboxEnvironmentPreview =
-  | { ok: true; fingerprint: string; files: SandboxEnvironmentFile[] }
+  | {
+      ok: true;
+      fingerprint: string;
+      files: SandboxEnvironmentFile[];
+      offDisk: SandboxOffDiskRepo[];
+    }
   | { ok: false; problems: string[] };
 
 /**
@@ -314,11 +329,13 @@ export interface SandboxOrgChoices {
   orgs: SandboxOrgState[];
   /** The addresses on a git host that can't be used here, and why. */
   refused: Array<{ url: string; problem: string }>;
+  /** The addresses a new environment's builder leaves off the disk, and what that means. Only to read: never a refusal. */
+  offDisk: Array<{ url: string; warning: string }>;
 }
 
 /**
  * Which git orgs these addresses belong to and which of them the Claw org needs a token for. An address that isn't one is left out.
- * `forEdit`: they are added to a profile, so a sandbox clones them and no builder does.
+ * `forEdit`: they are added to a profile, where none is on the disk, so nothing is said about the disk.
  */
 export function getSandboxOrgs(
   userId: string,

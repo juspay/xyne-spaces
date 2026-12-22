@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // the test run turns JSX into React.createElement, and the pages have no React of their own in scope
 vi.stubGlobal('React', React);
 
-const { clicks, navigate, signedIn, offered, passThrough, nothing } = vi.hoisted(() => ({
+const { clicks, navigate, signedIn, offered, passThrough, nothing, offDisk } = vi.hoisted(() => ({
   /** Each button's click, by its words. */
   clicks: new Map<string, (() => void) | undefined>(),
   navigate: vi.fn(),
@@ -20,6 +20,8 @@ const { clicks, navigate, signedIn, offered, passThrough, nothing } = vi.hoisted
   },
   passThrough: ({ children }: { children?: ReactNode }): ReactNode => children ?? null,
   nothing: (): null => null,
+  /** What useSandboxOrgs says of every repository row: off the disk, and why. */
+  offDisk: { warning: undefined as string | undefined },
 }));
 const wordsOf = (children: ReactNode): string =>
   Children.toArray(children)
@@ -97,6 +99,7 @@ vi.mock('../SandboxOrgTokens', () => ({
   useSandboxOrgs: () => ({
     orgs: [],
     refusalOf: () => undefined,
+    warningOf: () => offDisk.warning,
     isPending: false,
     error: null,
     retry: nothing,
@@ -275,6 +278,21 @@ describe('the workspace of a request', () => {
     const page = requestForm('ws-1');
     expect(workspaceChoice(page)).toEqual({ chosen: '', options: ['ws-9=Billing'] });
     expect(textOf(page)).toContain('Choose a workspace');
+  });
+
+  it('says, under a repository, that the builder leaves it off the disk, as a note that sends the request all the same', () => {
+    offered.workspaces = [{ id: 'ws-1', name: 'Acme web team' }];
+    offDisk.warning =
+      'not put on the disk (it is on Bitbucket). Each sandbox clones it when it starts.';
+    try {
+      const page = requestForm('ws-1');
+      expect(page).toContain('role="status"');
+      expect(textOf(page)).toContain(`Repository 1: ${offDisk.warning}`);
+      expect(page).not.toContain('role="alert" class="text-sm text-destructive">Repository 1');
+      expect(page).not.toContain('<button disabled="">Send for review</button>');
+    } finally {
+      offDisk.warning = undefined;
+    }
   });
 
   it('says so, and sends nothing, when there is no workspace to ask for', () => {

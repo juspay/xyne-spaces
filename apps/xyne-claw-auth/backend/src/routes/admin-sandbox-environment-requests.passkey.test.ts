@@ -14,7 +14,19 @@ const plane = vi.hoisted(() => ({ dp: null as null | ReturnType<typeof import(".
 /** `members`: "<workspace>/<person>" for each person with an active identity in a Spaces workspace. */
 const queue = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown> & { id: string; orgId: string; key: string; status: string }>, audits: [] as Array<{ eventType: string; actorUserId: string; metadata?: Record<string, unknown> }>, members: new Set<string>() }));
 
+/** GitHub as anybody sees it with no login: what it was asked, and whether a login came with it. */
+const github = vi.hoisted(() => ({ public: new Set(["acme-org/shared-lib"]), asked: [] as Array<{ url: string; login: boolean }> }));
+
 vi.mock("../lib/safe-fetch.js", () => ({
+  // the one way out claw-auth has to GitHub here: whether a repository is public (repo-visibility.ts)
+  safeFetch: vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
+    const { hostname, pathname } = new URL(url);
+    github.asked.push({ url, login: Object.keys(init?.headers ?? {}).some((name) => name.toLowerCase() === "authorization") });
+    if (hostname !== "api.github.com") throw new Error(`TEST-ONLY: no way out to ${hostname}`);
+    const path = pathname.replace(/^\/repos\//, "");
+    if (!github.public.has(path)) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    return new Response(JSON.stringify({ full_name: path, private: false }), { status: 200, headers: { "content-type": "application/json" } });
+  }),
   internalFetch: vi.fn(async (url: string, init: { body?: string; headers?: Record<string, string> }) => {
     const path = new URL(url).pathname;
     plane.calls.push(path);
@@ -318,10 +330,14 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     await tries();
     expect((await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {})).status).toBe(200);
     await tries();
-    // the form: neither the first org's builder key nor its tokens count for the second
+    // the form: the first org's tokens don't count for the second; the repository is private, so it is off the disk
     const repos = ["https://github.com/acme-org/web.git"];
     const create = await call("POST", "/orgs", "their-admin", theirs, { repos });
-    expect(create.json().data).toMatchObject({ orgs: [], refused: [{ url: repos[0], problem: expect.stringContaining("your organization has no builder key for it") }] });
+    expect(create.json().data).toMatchObject({
+      orgs: [{ org: "github.com/acme-org", state: "missing" }],
+      refused: [],
+      offDisk: [{ url: repos[0], warning: expect.stringContaining("not put on the disk (GitHub does not show it to somebody who is not signed in: it is private)") }],
+    });
     const added = await call("POST", "/orgs", "their-admin", theirs, { repos, forEdit: true });
     expect(added.json().data["orgs"]).toEqual([{ org: "github.com/acme-org", state: "missing" }]);
     // an admin whose session names no org gets nothing at all (no org admin: the guard answers 404)
@@ -339,7 +355,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
     const { approval } = await prepare();
     await call("POST", "/req-1/approve", "admin", header(plane.dp!.passkey("admin", APPROVE, targetOf(approval))), {});
     // a part of the builder file: no file's text is in any of these answers
-    const part = "ssh://git@ssh.github.com:443/";
+    const part = "|https://github.com/acme-org/shared-lib.git|";
     expect(Object.values(approval.files).some((text) => text.includes(part))).toBe(true);
     for (const path of ["/req-1/files", "/req-1/files.tar"]) {
       const proofs: Record<string, [Record<string, string>, string]> = {
@@ -427,6 +443,8 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
   });
 
   it("keeps a request's new org token only with its approval: the passkey covers the org and the token's box, and a rejection drops the token", async () => {
+    const form0 = () => fixtures.testSettings();
+    github.asked = [];
     const org = ORGS[1]!;
     plane.dp!.orgTokens.delete(`org-1:${org}`);
     queue.rows = [];
@@ -440,7 +458,11 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
         { org, state: "missing" },
       ],
       refused: [],
+      // the main repository is on a Bitbucket server; the other one is public, so its builder clones it
+      offDisk: [{ url: form0().repos[0]!.url, warning: expect.stringContaining("not put on the disk (it is on Bitbucket)") }],
     });
+    // GitHub was asked with no login, about the github.com repository only
+    expect(github.asked).toEqual([{ url: "https://api.github.com/repos/acme-org/shared-lib", login: false }]);
     const form = fixtures.testSettings();
     const submit = async () => call("POST", "/", "asker", {}, { fields: form, requestId: ID, ask: await ask(ID, { ...form, orgTokens: { [org]: hashOf("first") } }), orgTokens: [{ org, ...token("first") }] });
     const noToken = await call("POST", "/", "asker", {}, { fields: form, requestId: ID, ask: await ask(ID, form) });

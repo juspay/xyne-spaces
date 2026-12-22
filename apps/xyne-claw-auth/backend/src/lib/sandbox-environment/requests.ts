@@ -25,9 +25,21 @@ import { approvedEnvironmentFiles, approvedEnvironments, loadEveryOrgsProfiles, 
 import { parseRepoSetupConfig, templateDiskRecord } from "../sandbox-repo-configs.js";
 import { splitApprovedConfig, type ApprovedFileSummary } from "./approved-record.js";
 import { checklistProblems } from "./checklist.js";
-import { GenerationRefused, generateEnvironmentFiles, type GeneratedFile, type GeneratedSet } from "./generate.js";
+import { GenerationRefused, generateEnvironmentFiles, type GeneratedFile, type GeneratedSet, type OffDiskRepo } from "./generate.js";
 import { clusterFor, orgsSetUpByHand, type OrgCluster, type SandboxEnvironmentPlatform } from "./platform.js";
-import { builderHostProblem, environmentNames, parseEnvironmentSettings, profileFromSettings, resolveRepos, type EnvironmentSettings } from "./settings.js";
+import { githubVisibility } from "./repo-visibility.js";
+import {
+  OFF_DISK_WHY,
+  diskPlan,
+  environmentNames,
+  gatewayHostProblem,
+  offDiskProblems,
+  parseEnvironmentSettings,
+  profileFromSettings,
+  resolveRepos,
+  type EnvironmentSettings,
+  type RepoVisibility,
+} from "./settings.js";
 import type { Approval } from "./signed-settings.js";
 import { approvalWarnings, type ApprovalWarnings, type WarningSources } from "./approval-warnings.js";
 import {
@@ -103,11 +115,12 @@ const log = createLogger("sandbox-environment-requests");
  * A set of files is shown (preview) or saved (approval) only if it passes the
  * security checklist (checklist.ts).
  *
- * The files hold no key. A builder clones with its own Claw org's git key, which stays in the
- * cluster: its file names the Secret, by the platform's values
- * (cluster.builderGitHosts, clusterFor). An org with no key for a git host gets no environment built from it.
- * The same request gives the same files every time, so what an approver reads in the preview is what is
- * approved, byte for byte.
+ * The files hold no key and name none. A builder clones with no login, so it puts on the disk only the public GitHub
+ * repositories of the request, as GitHub answers when it is asked with no login (repo-visibility.ts). Every other one
+ * (a private one, any Bitbucket one) is cloned by each sandbox when it starts, through the git gateway: the form and the
+ * approval screen say so, and a request that would install packages for one, or run extra build commands in one, is
+ * refused. The same request, with the same answers from GitHub, gives the same files every time, so what an approver
+ * reads in the preview is what is approved, byte for byte.
  *
  * A request for a name that is taken (by any org; the refusal never says whose) is refused. A change that needs new
  * machine files is a new environment under a new name.
@@ -168,6 +181,8 @@ export interface RequestStore extends WarningSources {
   diskRecord(): Promise<RepoConfigMap>;
   /** The org's profiles as the vault has them now, to change one. Throws when they can't be read. */
   vaultProfiles(): Promise<OrgProfiles>;
+  /** What GitHub says of these repositories (places on the signed list), asked with no login. Never throws. */
+  repoVisibility(repos: readonly string[]): Promise<RepoVisibility>;
 }
 
 /** An approved environment as a request row: status "approved", the reviewer the approving admin. */
@@ -225,6 +240,7 @@ export function requestStoreOf(admin: SandboxActor): RequestStore {
       }),
     diskRecord: () => templateDiskRecord(clawOrg),
     vaultProfiles: () => loadProfiles(clawOrg),
+    repoVisibility: (repos) => githubVisibility(repos),
     approvedInUse: async () =>
       (await approvedEnvironments(clawOrg)).map(({ repos, fields, requestedByUserId }) => ({ repos, image: typeof fields?.["image"] === "string" ? fields["image"] : null, requestedByUserId })),
     otherPending: (userId, exceptId) => queue.otherPending(clawOrg, userId, exceptId),
@@ -343,7 +359,8 @@ export interface RequestView {
   files: ApprovedFileSummary[] | null;
 }
 
-export type Preview = { ok: true; fingerprint: string; files: GeneratedFile[] } | { ok: false; problems: string[] };
+/** `offDisk`: the repositories the files leave off the disk, for the approver to read. */
+export type Preview = { ok: true; fingerprint: string; files: GeneratedFile[]; offDisk: OffDiskRepo[] } | { ok: false; problems: string[] };
 
 /** An approved request's files: name, size and checksum. */
 const savedFiles = (row: RequestRow): ApprovedFileSummary[] | null => (row.status === "approved" && Array.isArray(row.files) ? (row.files as unknown as ApprovedFileSummary[]) : null);
@@ -438,6 +455,26 @@ function settingsOrRefuse(input: unknown, platform: SandboxEnvironmentPlatform, 
   return parsed.settings;
 }
 
+/** The places on the signed list of a request's repositories; none when they don't read (the settings check says why). */
+function listedRepos(settings: unknown): string[] {
+  try {
+    return resolveRepos(settings as EnvironmentSettings).map((repo) => repo.scopeRepo);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Refuses settings that would install packages for, or run the extra build commands in, a repository the builder leaves
+ * off the disk (settings.ts offDiskProblems). GitHub is asked only when the settings have either.
+ */
+async function offDiskOrRefuse(store: RequestStore, settings: EnvironmentSettings): Promise<void> {
+  const installs = settings.steps.some((step) => step.type === "install" && step.packages.length > 0);
+  if (!installs && !settings.extraBuildCommands?.trim()) return;
+  const problems = offDiskProblems(settings, await store.repoVisibility(listedRepos(settings)));
+  if (problems.length > 0) throw badRequest(problems.join("\n"));
+}
+
 /**
  * The git orgs this Claw org has a token for: those set up by hand for it (the platform's list) and the vault's. Throws
  * when they can't be read: an org without a token is never taken for one that has it, nor the other way round.
@@ -491,8 +528,11 @@ export async function switchedByMemberOrRefuse(
   await memberOrRefuse(store, profile.workspaceId, userId, NOT_A_MEMBER.switch);
 }
 
-/** The files a request would give, generated from the saved row. Nothing is saved. */
-export function previewOf(platform: SandboxEnvironmentPlatform, row: RequestRow): Preview {
+/**
+ * The files a request would give, generated from the saved row. Nothing is saved. `visibility`: what GitHub says of its
+ * repositories now (RequestStore.repoVisibility).
+ */
+export function previewOf(platform: SandboxEnvironmentPlatform, row: RequestRow, visibility: RepoVisibility): Preview {
   if (!platform.lists) return { ok: false, problems: platform.listProblems };
   const parsed = parseEnvironmentSettings(savedRequest(row.fields).settings, platform.lists, ownCluster(platform, row.orgId));
   if (!parsed.ok) return { ok: false, problems: parsed.problems };
@@ -500,8 +540,8 @@ export function previewOf(platform: SandboxEnvironmentPlatform, row: RequestRow)
     return { ok: false, problems: ["The deploy files cannot be generated until the platform's cluster values are filled in:", ...platform.clusterProblems] };
   }
   try {
-    const set = generate(platform, row, parsed.settings);
-    return { ok: true, fingerprint: set.fingerprint, files: set.files };
+    const set = generate(platform, row, parsed.settings, visibility);
+    return { ok: true, fingerprint: set.fingerprint, files: set.files, offDisk: set.offDisk };
   } catch (err) {
     if (err instanceof GenerationRefused) return { ok: false, problems: err.problems };
     if (err instanceof GitScopeError) return { ok: false, problems: [err.message] };
@@ -511,14 +551,13 @@ export function previewOf(platform: SandboxEnvironmentPlatform, row: RequestRow)
 
 type Cluster = NonNullable<SandboxEnvironmentPlatform["cluster"]>;
 
-function generate(platform: SandboxEnvironmentPlatform, row: RequestRow, settings: EnvironmentSettings): GeneratedSet {
+function generate(platform: SandboxEnvironmentPlatform, row: RequestRow, settings: EnvironmentSettings, visibility: RepoVisibility): GeneratedSet {
   const { lists } = platform;
-  // with the builder keys of the request's own org, and no other's
   const cluster = ownCluster(platform, row.orgId);
   if (!lists || !cluster) throw new GenerationRefused(["the platform's values are not filled in"]);
-  const set = generateEnvironmentFiles({ settings, lists, cluster, requestId: row.id });
+  const set = generateEnvironmentFiles({ settings, lists, cluster, visibility, requestId: row.id });
   // every set, for a preview or an approval: one that fails a rule is not shown as approvable and is never saved
-  const failed = checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists, cluster });
+  const failed = checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists, cluster, visibility });
   if (failed.length > 0) throw new GenerationRefused(["The generated files do not pass the security checklist, so they are not offered:", ...failed]);
   return set;
 }
@@ -606,6 +645,7 @@ export async function submitRequest(
   plane: ApprovalPlane = defaultApprovalPlane,
 ): Promise<RequestView> {
   const settings = settingsOrRefuse(input, platform, store.clawOrg);
+  await offDiskOrRefuse(store, settings);
   await ownWorkspaceOrRefuse(store, settings.workspaceId);
   await memberOrRefuse(store, settings.workspaceId, userId, NOT_A_MEMBER.request);
   const taken = await nameProblem(store, settings.name, platform.cluster ? { reservedNames: platform.cluster.reservedNames } : {});
@@ -737,22 +777,27 @@ export interface OrgChoices {
   orgs: Array<OrgTokenState>;
   /** The addresses this can't take, by their git host, and why: the form says it before the request is sent. */
   refused: Array<{ url: string; problem: string }>;
+  /** The addresses a new environment's builder would leave off the disk, and what that means: to read, never a refusal. */
+  offDisk: Array<{ url: string; warning: string }>;
 }
+
+/** What the form says under a repository the builder leaves off the disk. */
+export const offDiskWarning = (reason: keyof typeof OFF_DISK_WHY): string =>
+  `not put on the disk (${OFF_DISK_WHY[reason]}). Each sandbox clones it when it starts, through the git gateway; no packages are installed for it in advance.`;
 
 /**
  * Which git orgs these repositories belong to, and whether this Claw org has a token for each: what the form asks a token
  * for ("missing"), also when another Claw org has one. An address that isn't one is left out; sending the request says what is wrong with it.
- * `forEdit`: the repositories are added to a profile, so only the gateway must serve their host; no builder clones them.
+ * An address on a git host the gateway doesn't serve is refused. `forEdit`: the repositories are added to a profile,
+ * where none is ever on the disk, so nothing is said about the disk and GitHub is not asked.
  */
 export async function orgChoices(store: RequestStore, platform: SandboxEnvironmentPlatform, repos: readonly string[], forEdit = false): Promise<OrgChoices> {
-  const hostProblem = (host: string, cluster: Cluster): string | null =>
-    forEdit ? (cluster.gatewayGitHosts.includes(host) ? null : `the git gateway doesn't serve ${host}, so no sandbox could clone it`) : builderHostProblem(host, clusterFor(cluster, store.clawOrg).builderGitHosts);
   const refused: OrgChoices["refused"] = [];
   const readable = repos.flatMap((url) => {
     try {
       return resolveRepos({ repos: [{ url, branch: "main" }] }).flatMap((repo) => {
-        const problem = platform.cluster && hostProblem(repo.host, platform.cluster);
-        if (!problem) return [repo.url];
+        const problem = platform.cluster && gatewayHostProblem(repo.host, platform.cluster.gatewayGitHosts);
+        if (!problem) return [{ ...repo, url }];
         // its request is refused, so no token is asked for it
         refused.push({ url, problem });
         return [];
@@ -762,9 +807,11 @@ export async function orgChoices(store: RequestStore, platform: SandboxEnvironme
       throw err;
     }
   });
-  const orgs = orgsOf({ repos: readable.map((url) => ({ url, branch: "main" })) });
+  const orgs = orgsOf({ repos: readable.map(({ url }) => ({ url, branch: "main" })) });
   const withToken = platform.cluster && orgs.length > 0 ? await orgsWithToken(store, platform.cluster) : null;
-  return { requestId: randomUUID(), clawOrg: store.clawOrg, orgs: orgStates(orgs, [], withToken), refused };
+  const visibility = forEdit || readable.length === 0 ? new Map() : await store.repoVisibility(readable.map((repo) => repo.scopeRepo));
+  const offDisk = forEdit ? [] : diskPlan(readable, visibility).offDisk.map(({ url, reason }) => ({ url, warning: offDiskWarning(reason) }));
+  return { requestId: randomUUID(), clawOrg: store.clawOrg, orgs: orgStates(orgs, [], withToken), refused, offDisk };
 }
 
 export async function listRequests(store: RequestStore, viewerId: string, status?: string): Promise<RequestView[]> {
@@ -839,7 +886,7 @@ export async function requestDetail(store: RequestStore, platform: SandboxEnviro
   const orgs = await orgsOfRow(store, platform, row);
   const problems = orgTokenProblems(orgs);
   // a token missing, or one another request added first: the approval refuses it, so it is not shown as approvable
-  const generated: Preview = problems.length > 0 ? { ok: false, problems } : previewOf(platform, row);
+  const generated: Preview = problems.length > 0 ? { ok: false, problems } : previewOf(platform, row, await store.repoVisibility(listedRepos(savedRequest(row.fields).settings)));
   // so is one whose workspace is not one of the org's now, or whose person left it (approvalFor), unless the vault has it already
   const notOurs = !alreadyApproved && !(await store.ownsWorkspace(workspaceId));
   const left = !alreadyApproved && !(await store.isWorkspaceMember(workspaceId, requestedByUserId));
@@ -928,10 +975,16 @@ async function approvalFor(
 
   const profile = parseRepoSetupConfig(profileFromSettings(settings));
   if (!profile.ok) throw badRequest(`The profile of this request is not valid — ${profile.error}`);
+  const visibility = await store.repoVisibility(listedRepos(settings));
+  // GitHub did not answer: nothing is wrong with the request, so it is no refusal; the files are made once it answers
+  const unanswered = diskPlan(resolveRepos(settings), visibility).offDisk.filter((repo) => repo.reason === "unknown");
+  if (unanswered.length > 0) {
+    throw new HttpError(503, `GitHub did not say whether ${unanswered.map((repo) => repo.scopeRepo).join(", ")} is public, so the files can't be made yet; try again in a few minutes`);
+  }
   try {
-    const set = generate(platform, row, settings);
+    const set = generate(platform, row, settings, visibility);
     // The template rule, with this environment's own record added as the approval will add it: the
-    // profile lists every repository its disk will hold, and nothing else is on record for its template.
+    // profile lists every repository, so every one its disk can hold, and nothing else is on record for its template.
     const record = { ...(await store.diskRecord()), [`${settings.name} (approved request)`]: profile.config };
     const ruleProblem = templateRuleProblem(record, profile.config, settings.name);
     if (ruleProblem) throw badRequest(ruleProblem);

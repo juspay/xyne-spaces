@@ -43,7 +43,7 @@ const NAME_PATTERN = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const MINUTE_MS = 60_000;
 /** What a builder can download: claw-auth's build step skips the rest (sandbox-environment/generate.ts). */
 const DISK_PACKAGES_TEXT =
-  'While the disk is built, only npm packages can be downloaded. Ruby, Rust and Python packages, and those a yarn.lock takes from yarn’s own registry, are not put on the disk.';
+  'While the disk is built, only npm packages can be downloaded, and only for the repositories on the disk. Ruby, Rust and Python packages, and those a yarn.lock takes from yarn’s own registry, are not put on the disk.';
 
 interface RepoRow {
   url: string;
@@ -717,7 +717,7 @@ function RequestForm({
 
           <Section
             title='Repositories'
-            hint='Only these are cloned onto the disk, and only these are on the list a run is given. The first one is where a run starts. All private or all public: the git gateway refuses a mix. Each one is read only: its sandboxes can fetch it, never push. Choose Read and write for one they should push their branches to.'
+            hint='Only these are on the list a run is given. The first one is where a run starts. Public GitHub repositories are cloned onto the disk by the builder, with no login. Private ones and Bitbucket ones are not: each sandbox clones them when it starts, through the git gateway. All private or all public: the git gateway refuses a mix. Each one is read only: its sandboxes can fetch it, never push. Choose Read and write for one they should push their branches to.'
           >
             {state.repos.map((repo, index) => (
               <div
@@ -790,11 +790,22 @@ function RequestForm({
             ))}
             {state.repos.map((repo, index) => {
               const refusal = gitOrgs.refusalOf(repo.url);
+              const warning = refusal ? undefined : gitOrgs.warningOf(repo.url);
               return refusal ? (
                 // the same key as its row above: rows have no id of their own
                 // eslint-disable-next-line react/no-array-index-key
                 <p key={index} role='alert' className='text-sm text-destructive'>
                   Repository {index + 1}: {refusal}
+                </p>
+              ) : warning ? (
+                // only to read: it never stops the request
+                // eslint-disable-next-line react/no-array-index-key
+                <p
+                  key={index}
+                  role='status'
+                  className='rounded-lg border border-warning/50 bg-warning/5 p-2 text-sm text-foreground'
+                >
+                  Repository {index + 1}: {warning}
                 </p>
               ) : null;
             })}
@@ -813,7 +824,7 @@ function RequestForm({
 
           <Section
             title='Build'
-            hint='A builder clones the repositories, runs the standard install for each lock file it finds (npm, pnpm, yarn, bundler, cargo), and the result is saved as the disk every sandbox starts from.'
+            hint='A builder clones the public GitHub repositories, with no login, runs the standard install for each lock file it finds (npm, pnpm, yarn, bundler, cargo), and the result is saved as the disk every sandbox starts from. It has no git key and no token, so it clones no private or Bitbucket repository.'
           >
             <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
               <Row label='Base image'>
@@ -862,7 +873,7 @@ function RequestForm({
               <Row
                 wide
                 label='Extra build commands'
-                hint='Optional. Runs once in the builder after the standard install, in the main repository. Only npm packages can be downloaded there: a command that fails stops the build. The reviewer reads this before approving.'
+                hint='Optional. Runs once in the builder after the standard install, in the main repository, so only when that one is on the disk (a public GitHub repository). Only npm packages can be downloaded there: a command that fails stops the build. The reviewer reads this before approving.'
               >
                 <Textarea
                   value={state.extraBuildCommands}

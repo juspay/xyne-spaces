@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { z } from "zod";
 import { GitScopeError, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
 import {
@@ -132,7 +133,7 @@ export const settingsShape = z.strictObject({
   ports: z.record(z.string().regex(PORT_NAME_PATTERN, "port names are letters and digits"), z.number().int().min(1024).max(65535)),
   sessionTimeoutMs: positiveMs.optional(),
   idleTimeoutMs: positiveMs.optional(),
-  /** Free text, run once in the builder after the standard install. The one thing in a request a reviewer has to read. */
+  /** Free text, run once in the builder after the standard install, in the main repository: only when that one is on the disk (offDiskProblems). The one thing in a request a reviewer has to read. */
   extraBuildCommands: z.string().max(8000).regex(/^[^\0]*$/, "must not hold a NUL character").optional(),
   image: z.string().min(1),
   diskSize: z.string().min(1),
@@ -180,17 +181,67 @@ export function placeholderIn(text: string, words: readonly string[]): string | 
   return null;
 }
 
-/** The git hosts as one Claw org has them: those the gateway serves, and how that org's builders clone from each. */
-export type PlatformGitHosts = Pick<OrgCluster, "gatewayGitHosts" | "builderGitHosts">;
+/** The git hosts the gateway serves. */
+export type PlatformGitHosts = Pick<OrgCluster, "gatewayGitHosts">;
 
 /**
- * Why a Claw org can have no environment built from a repository on this git host, or null. The disk is cloned with the
- * org's own builder key for the host, never with another org's; with none, it could never be built.
+ * What GitHub says of a github.com repository (its place on the signed list, host/path) when it is asked with no login
+ * (repo-visibility.ts): "public", anybody may read it; "private", it shows it to nobody without a login (a private
+ * repository, or none of that name); "unknown", it did not answer.
  */
-export function builderHostProblem(host: string, builderGitHosts: PlatformGitHosts["builderGitHosts"]): string | null {
-  if (Object.hasOwn(builderGitHosts, host)) return null;
-  const ready = Object.keys(builderGitHosts).sort();
-  return `an environment can't be built from a repository on ${host} yet: your organization has no builder key for it${ready.length > 0 ? `, only for ${ready.join(" and ")}` : ""}`;
+export type RepoVisibility = ReadonlyMap<string, "public" | "private" | "unknown">;
+
+/** Why a repository is not on an environment's disk: on Bitbucket, private on GitHub, or GitHub did not say. */
+export type OffDiskReason = "bitbucket" | "private" | "unknown";
+
+/**
+ * Which repositories a builder puts on the disk, and why the others are not there. A builder has no git key and no
+ * token: it clones over HTTPS with no login, so only what anybody may read, a public repository on GitHub. Each other
+ * one is cloned by each sandbox when it starts, through the git gateway, which holds the organization's own login.
+ * The disk holds fewer repositories than the profile, never more.
+ */
+export function diskPlan(repos: readonly ResolvedRepo[], visibility: RepoVisibility): { onDisk: ResolvedRepo[]; offDisk: Array<ResolvedRepo & { reason: OffDiskReason }> } {
+  const onDisk: ResolvedRepo[] = [];
+  const offDisk: Array<ResolvedRepo & { reason: OffDiskReason }> = [];
+  for (const repo of repos) {
+    const seen = repo.host === GITHUB_HOST ? (visibility.get(repo.scopeRepo) ?? "unknown") : "bitbucket";
+    if (seen === "public") onDisk.push(repo);
+    else offDisk.push({ ...repo, reason: seen });
+  }
+  return { onDisk, offDisk };
+}
+
+/** Why a repository is not on the disk, in words. */
+export const OFF_DISK_WHY: Readonly<Record<OffDiskReason, string>> = {
+  bitbucket: "it is on Bitbucket",
+  private: "GitHub does not show it to somebody who is not signed in: it is private",
+  unknown: "GitHub did not say whether it is public; try again in a few minutes",
+};
+
+/**
+ * What a request may not ask of a repository that is not on the disk: no package is installed for it in advance, and
+ * the extra build commands run in the main repository on the disk. Returns a problem for each install step whose
+ * packages are in such a repository, and for extra build commands when the main repository is one.
+ */
+export function offDiskProblems(settings: EnvironmentSettings, visibility: RepoVisibility): string[] {
+  const repos = resolveRepos(settings);
+  const off = new Map(diskPlan(repos, visibility).offDisk.map((repo) => [repo.folder, repo]));
+  const main = repos[0]!;
+  const problems: string[] = [];
+  const mainOff = off.get(main.folder);
+  if (settings.extraBuildCommands?.trim() && mainOff) {
+    problems.push(`extraBuildCommands: they run in the main repository, which is not on the disk (${OFF_DISK_WHY[mainOff.reason]}). Remove them, or run the command in a boot step`);
+  }
+  settings.steps.forEach((step, index) => {
+    if (step.type !== "install" || step.packages.length === 0) return;
+    // a step runs its own command in the main repository, or `npm ci` in each package's folder under it
+    const folders = step.cmd ? [main.folder] : step.packages.map((pkg) => posix.normalize(`${main.folder}/${pkg}`).split("/")[0]!);
+    const repo = folders.map((folder) => off.get(folder)).find((found) => found !== undefined);
+    if (repo) {
+      problems.push(`steps.${index}: installs packages in ${repo.folder}, which is not on the disk (${OFF_DISK_WHY[repo.reason]}). Packages are installed only for a repository on the disk; remove this step`);
+    }
+  });
+  return problems;
 }
 
 /** Whether a text is the name of a git branch, as far as a request takes one. */
@@ -198,8 +249,18 @@ export function isBranchName(branch: string): boolean {
   return BRANCH_PATTERN.test(branch) && !branch.includes("..") && !branch.includes("//") && !branch.endsWith("/") && !branch.endsWith(".lock");
 }
 
-/** Why the git gateway can't serve this repository to a sandbox, when its host is one the gateway serves. */
+/** Why no sandbox could clone from this git host, or null: the git gateway does not serve it. */
+export const gatewayHostProblem = (host: string, gatewayGitHosts: readonly string[]): string | null =>
+  gatewayGitHosts.includes(host) ? null : `the git gateway doesn't serve ${host}, so no sandbox could clone it`;
+
+/**
+ * Why the git gateway can't serve this repository to a sandbox: its host is not one the gateway serves, or the gateway
+ * could have no token for it, or a sandbox's git would not send its address to the gateway. `gatewayGitHosts`: null
+ * while the platform's cluster values are missing; then only what needs none of them is checked.
+ */
 export function gatewayRepoProblems(repo: ResolvedRepo, gatewayGitHosts: readonly string[] | null): string[] {
+  const unserved = gatewayGitHosts && gatewayHostProblem(repo.host, gatewayGitHosts);
+  if (unserved) return [unserved];
   const problems: string[] = [];
   // the git gateway fetches with one token per GitHub owner or Bitbucket project
   if (!gatewayOrgOfRepo(repo.scopeRepo)) {
@@ -253,8 +314,6 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
         if (folders.has(repo.folder)) problems.push(`repos.${index}.folder: two repositories cannot share a folder`);
         if (listed.has(repo.scopeRepo)) problems.push(`repos.${index}.url: this repository is listed twice`);
         problems.push(...gatewayRepoProblems(repo, gatewayGitHosts).map((problem) => `repos.${index}.url: ${problem}`));
-        const unbuildable = gitHosts && builderHostProblem(repo.host, gitHosts.builderGitHosts);
-        if (unbuildable) problems.push(`repos.${index}.url: ${unbuildable}`);
         folders.add(repo.folder);
         listed.add(repo.scopeRepo);
       });

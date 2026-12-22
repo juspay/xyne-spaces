@@ -158,8 +158,7 @@ function repoProblems(before: Config, added: readonly AddedRepo[], platform: San
       if (!(err instanceof GitScopeError)) throw err;
     }
     if (!resolved) return at("url", "is not a repository address");
-    if (!gatewayGitHosts.includes(resolved.host)) at("url", `the git gateway doesn't serve ${resolved.host}, so no sandbox could clone it`);
-    else for (const problem of gatewayRepoProblems(resolved, gatewayGitHosts)) at("url", problem);
+    for (const problem of gatewayRepoProblems(resolved, gatewayGitHosts)) at("url", problem);
     if (repos.has(resolved.scopeRepo)) at("url", "this repository is already on the profile");
     if (!FOLDER_PATTERN.test(repo.folder)) at("folder", "give this repository a folder name (letters, digits, '.', '_' or '-')");
     else if (repo.folder === "lost+found" || names.has(repo.folder) || folders.has(`/workspace/${repo.folder}`)) at("folder", "another repository of this profile has this name or folder");
