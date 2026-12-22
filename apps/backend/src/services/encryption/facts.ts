@@ -56,7 +56,7 @@ export async function deriveFactsFor(
   if (items.length === 0) return facts;
 
   let results: FieldFacts[];
-  const source: FactsSource = config.enc.apiClientEncryptionEnabled ? 'encryption-service' : 'local';
+  const source: FactsSource = config.enc.enableDbEncryption ? 'encryption-service' : 'local';
   const metricSource = source === 'local' ? 'local' : 'enc-rust';
   try {
     if (source === 'encryption-service') {

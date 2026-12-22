@@ -8,7 +8,7 @@ const mockConfig = {
   env: 'test',
   cors: { origin: '*' },
   internal: { transitProxyIngressEnabled: false },
-  enc: { apiClientEncryptionEnabled: false, enableDbEncryption: false },
+  enc: { enableDbEncryption: false },
   frontendUrl: 'https://app.example.com',
   slackFrontendUrl: '',
   allowedRedirectOrigins: '',

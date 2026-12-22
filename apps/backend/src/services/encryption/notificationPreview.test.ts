@@ -1,6 +1,6 @@
 import { UnreadableString, openForClient } from '@xyne/spec';
 
-const mockConfig = { enc: { apiClientEncryptionEnabled: true } };
+const mockConfig = { enc: { enableDbEncryption: true } };
 const provider = { compose: jest.fn(), matchKeywords: jest.fn(), notificationPreviewForLogin: jest.fn() };
 const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 
@@ -29,7 +29,7 @@ const message = (content: string) => ({ content: UnreadableString.make(content),
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockConfig.enc.apiClientEncryptionEnabled = true;
+  mockConfig.enc.enableDbEncryption = true;
 });
 
 describe('composeNotificationPreview', () => {
@@ -45,7 +45,7 @@ describe('composeNotificationPreview', () => {
   });
 
   it('builds the preview here when client encryption is off', async () => {
-    mockConfig.enc.apiClientEncryptionEnabled = false;
+    mockConfig.enc.enableDbEncryption = false;
     const preview = await composeNotificationPreview(message('<p>hello <b>team</b></p>'), 'ws-1');
     expect(openForClient(preview as UnreadableString)).toBe('hello team');
     expect(provider.compose).not.toHaveBeenCalled();
@@ -72,7 +72,7 @@ describe('previewForLogin', () => {
   });
 
   it('hands the preview back as it is when client encryption is off', async () => {
-    mockConfig.enc.apiClientEncryptionEnabled = false;
+    mockConfig.enc.enableDbEncryption = false;
     const preview = UnreadableString.make('hello team');
     await expect(previewForLogin(preview, 'wa-1')).resolves.toBe(preview);
     expect(provider.notificationPreviewForLogin).not.toHaveBeenCalled();
@@ -120,7 +120,7 @@ describe('matchKeywordsSafe', () => {
   });
 
   it('matches here when client encryption is off', async () => {
-    mockConfig.enc.apiClientEncryptionEnabled = false;
+    mockConfig.enc.enableDbEncryption = false;
     const matches = await matchKeywordsSafe(UnreadableString.make('<p>please deploy now</p>'), keywords, { workspaceId: 'ws-1' });
     expect([...matches]).toEqual([['u1', ['deploy']]]);
     expect(provider.matchKeywords).not.toHaveBeenCalled();
