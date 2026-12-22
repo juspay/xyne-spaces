@@ -106,8 +106,12 @@ sandboxProfilesInternalRouter.get(
   }),
 );
 
-// Spaces asks this before letting someone re-enable a profile or edit one: an org admin of the
-// user's org. A change is made for that org only, a built-in's included.
+// Spaces asks this in the SDLC hub (sdlcSandboxProfiles.ts): whether to show someone a profile's
+// setup commands, and whether they may switch it off, before it asks POST /:key/enabled to. Yes
+// only for an org admin of the Claw org they act in for the workspace, the person that route
+// takes the switch from. The switch is for that org only, a built-in's included. Turning a
+// profile on takes an admin's passkey, and a change of one is a request another admin approves
+// with theirs: both on claw-auth's own routes, not through Spaces.
 sandboxProfilesInternalRouter.get(
   "/claw-admin",
   guard({ who: ["service:xyne-spaces"] }),

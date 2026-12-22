@@ -55,6 +55,7 @@ COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/s
 # dashboard/src (they use the canonical JSON above and the sandboxes' own rules for repository addresses).
 COPY packages/xyne-claw-shared/src/sandbox-env packages/xyne-claw-shared/src/sandbox-env
 COPY packages/xyne-claw-shared/src/git-scope/repos.ts packages/xyne-claw-shared/src/git-scope/repos.ts
+COPY packages/xyne-claw-shared/src/git-scope/push-branches.ts packages/xyne-claw-shared/src/git-scope/push-branches.ts
 COPY packages/xyne-claw-shared/src/tools/sandbox/repo-url.ts packages/xyne-claw-shared/src/tools/sandbox/repo-url.ts
 
 # Copy remaining source LAST to maximise layer caching

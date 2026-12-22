@@ -251,7 +251,10 @@ describe('what an approver reads before approving', () => {
     ] as const) {
       const page = textOf(drawn(environment({}, change)));
       expect(page).toContain(text);
-      expect(page).toContain('This request cannot be approved as it stands');
+      // in red below the box on top, whose last line names it too
+      expect(page.slice(page.indexOf('Asked by'))).toContain(
+        'This request cannot be approved as it stands',
+      );
     }
   });
 
@@ -415,6 +418,179 @@ describe('what an approver reads before approving', () => {
     const waiting = textOf(drawn(change, null));
     expect(waiting).toContain('Checking the stored profile');
     expect(waiting).not.toContain('After approval');
+  });
+
+  describe('the yellow box on top', () => {
+    const BOX_END =
+      'This box only lists warnings. What stops an approval is listed below in red, under "This request cannot be approved as it stands", or in the message you get when you approve.';
+    /** The text of the box, which must come before anything else the request draws. */
+    function boxOf(page: string): string {
+      const end = page.indexOf(BOX_END);
+      expect(end).toBeGreaterThan(-1);
+      expect(end).toBeLessThan(page.indexOf('Asked by'));
+      return page.slice(0, end);
+    }
+    const all = {
+      isNew: { orgs: [ORG], image: true },
+      requester: { place: { member: false, role: null }, otherPending: 2, approvedBefore: 0 },
+      workspace: null,
+    };
+    const quiet = {
+      isNew: { orgs: [], image: false },
+      requester: { place: { member: true, role: 'ADMIN' }, otherPending: 0, approvedBefore: 3 },
+      workspace: { name: 'Web' },
+    };
+    const readOnly = [{ url: 'https://github.com/acme/web.git', branch: 'main', access: 'r' }];
+
+    it('lists every warning of a new environment in one place, before the details, and the marks below stay', () => {
+      const page = textOf(
+        drawn(
+          environment(
+            {
+              repos: [
+                { url: 'https://github.com/acme/web.git', branch: 'main', access: 'rw' },
+                { url: 'https://github.com/else/lib.git', branch: 'main', access: 'r' },
+              ],
+              steps: [],
+              extraBuildCommands: 'eval one\neval two',
+            },
+            {
+              warnings: all,
+              requestedBy: { id: 'asker-id', name: 'Asha\u200bExample', email: null },
+            },
+          ),
+        ),
+      );
+      const box = boxOf(page);
+      for (const text of [
+        '10 warnings, before you approve',
+        'The person who asked is not in this workspace.',
+        'The person who asked is not in its organization.',
+        'The person who asked has 2 other requests waiting.',
+        'Unknown workspace: ws_1',
+        `New for your organization: ${ORG}`,
+        'New image for your organization: golden',
+        'The repositories are in 2 git orgs: github.com/acme, github.com/else',
+        'Read and write, so its sandboxes can push to it: https://github.com/acme/web.git',
+        '2 lines of its commands to check',
+        'holds a character nobody would see',
+      ]) {
+        expect(box).toContain(text);
+      }
+      // it informs only: the marks below are all still there
+      const below = page.slice(page.indexOf(BOX_END));
+      for (const text of [
+        'not in this workspace, not in its organization',
+        'Unknown workspace',
+        `New for your organization: ${ORG}`,
+        'The repositories are in 2 git orgs',
+        'Read and write: its sandboxes can push to it',
+        'Check these 2 lines',
+        'Asha[U+200B]Example',
+      ]) {
+        expect(below).toContain(text);
+      }
+      // the lines themselves are only drawn below
+      expect(box).not.toContain('eval one');
+    });
+
+    it('says when nothing can be compared or counted, and when the role is not known', () => {
+      const unsure = {
+        ...quiet,
+        isNew: null,
+        requester: { place: null, otherPending: null, approvedBefore: null },
+      };
+      const box = boxOf(textOf(drawn(environment({ repos: readOnly }, { warnings: unsure }))));
+      for (const text of [
+        'The role of the person who asked is not known.',
+        'Could not count the other requests of the person who asked.',
+        'Could not compare this request with the approved environments',
+      ]) {
+        expect(box).toContain(text);
+      }
+      const missing = boxOf(textOf(drawn(environment({ repos: readOnly }, { warnings: null }))));
+      expect(missing).toContain('One warning, before you approve');
+      expect(missing).toContain('Some hints are missing');
+    });
+
+    it('a hidden character in a field is listed in the box and stops the approval in red below; one in a name only is listed', () => {
+      const HIDDEN = 'holds a character nobody would see';
+      const RED = 'This request cannot be approved as it stands';
+      const inField = textOf(
+        drawn(environment({ description: 'a\u200bb', repos: readOnly }, { warnings: quiet })),
+      );
+      expect(boxOf(inField)).toContain(HIDDEN);
+      expect(inField.slice(inField.indexOf('Asked by'))).toContain(RED);
+      expect(inField).toContain('description: holds a hidden character');
+      const inName = textOf(
+        drawn(
+          environment(
+            { repos: readOnly },
+            {
+              warnings: quiet,
+              requestedBy: { id: 'asker-id', name: 'Asha\u200bExample', email: null },
+            },
+          ),
+        ),
+      );
+      expect(boxOf(inName)).toContain(HIDDEN);
+      expect(inName.slice(inName.indexOf('Asked by'))).not.toContain(RED);
+    });
+
+    it('says in one plain line that there is nothing to warn about, with no yellow box', () => {
+      const page = drawn(environment({ repos: readOnly }, { warnings: quiet }));
+      expect(textOf(page)).toContain('No warnings for this request.');
+      expect(page).not.toContain(BOX_END);
+      expect(page).not.toContain('border-warning');
+    });
+
+    it('lists a change\'s warnings too: what it adds, its steps, and a "Now" that is not the stored profile', () => {
+      const added = (org: string, access: string): Record<string, unknown> => ({
+        name: org,
+        url: `https://github.com/${org}/${org}.git`,
+        defaultBranch: 'main',
+        workDir: `/workspace/${org}`,
+        access,
+      });
+      const change = edited(
+        {
+          ...before,
+          auxRepos: [added('acme', 'rw'), added('else', 'r')],
+          steps: [{ type: 'run', label: 'a', cmd: 'eval x' }],
+        },
+        { before: { ...before, auxRepos: [] } },
+        { warnings: { ...all, isNew: null } },
+      );
+      const box = boxOf(textOf(drawn(change, false)));
+      for (const text of [
+        'Unknown workspace: ws_1',
+        'Could not compare this request with the approved environments',
+        'The repositories are in 2 git orgs: github.com/acme, github.com/else',
+        'Read and write, so its sandboxes can push to it: https://github.com/acme/acme.git',
+        'One line of its commands to check',
+        'The values under "Now" are not exactly the stored profile',
+      ]) {
+        expect(box).toContain(text);
+      }
+      // the stored profile is still being checked: nothing is listed yet
+      expect(textOf(drawn(change, null))).not.toContain(BOX_END);
+      // a change that adds no repository has nothing new to compare
+      const plain = textOf(
+        drawn(edited({ ...before, name: 'x' }, {}, { warnings: { ...quiet, isNew: null } })),
+      );
+      expect(plain).toContain('No warnings for this request.');
+    });
+
+    it("leaves out the person's place for a git org's new token, which belongs to no workspace", () => {
+      const token = {
+        kind: 'org-token',
+        name: ORG,
+        orgTokens: { [ORG]: HASH },
+        fields: { replaceOrgToken: ORG, boxHash: HASH },
+        warnings: { ...quiet, requester: { ...quiet.requester, place: null }, workspace: null },
+      };
+      expect(textOf(drawn(token))).toContain('No warnings for this request.');
+    });
   });
 
   it("draws an org's new token with its box, and says so when it is more than that", () => {
