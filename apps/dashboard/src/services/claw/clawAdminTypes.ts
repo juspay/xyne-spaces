@@ -165,7 +165,7 @@ export interface McpPublishRequest {
   connectorMeta?: Record<string, unknown> | null;
   credentialForm?: unknown;
   launchConfigTemplate?: unknown;
-  httpConfigTemplate?: unknown;
+  httpConfigTemplate?: { url?: string; headers?: Record<string, string> } | null;
   healthcheckSpec?: unknown;
   writeToolPolicy?: unknown;
   /** The definition's version, sent back when approving it. */

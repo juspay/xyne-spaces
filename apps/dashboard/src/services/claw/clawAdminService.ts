@@ -1,6 +1,7 @@
 import { connectorCredentialsBody } from './clawMcpService';
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
 import { clawAdminPasskeyHeaders } from './clawDevice';
+import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -147,15 +148,25 @@ export async function listMcpPublishRequests(userId: string): Promise<McpPublish
   return clawApiRequest<McpPublishRequest[]>('/servers/publish-requests', { userId });
 }
 
-/** Approves the version reviewed: `definitionUpdatedAt` from that row (a later edit is a conflict). */
+/**
+ * Approves the version reviewed (a later edit is a conflict) and the address it goes to, with the
+ * admin's passkey (from the click).
+ */
 export async function approveServerPublish(
   userId: string,
-  serverId: string,
-  definitionUpdatedAt: string | undefined,
+  server: McpPublishRequest,
 ): Promise<void> {
+  const target = connectorApprovalTarget(server.type, server.httpConfigTemplate?.url ?? '');
+  if (!target) throw new Error("The connector's URL must start with a fixed https host");
+  const headers = await clawAdminPasskeyHeaders('mcp-connector-approve', target);
   await clawApiRequest<unknown>(
-    `/servers/publish-requests/${encodeURIComponent(serverId)}/approve`,
-    { userId, method: 'POST', body: JSON.stringify({ definitionUpdatedAt }) },
+    `/servers/publish-requests/${encodeURIComponent(server.id)}/approve`,
+    {
+      userId,
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ definitionUpdatedAt: server.definitionUpdatedAt }),
+    },
   );
 }
 

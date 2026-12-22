@@ -8,7 +8,7 @@ import {
   registerAgentInSpaces, listSpacesRegistrations, uploadAgentPicture, getAgentDetail,
   listAgentUsageStats,
   listAdminScheduledJobs, deleteScheduledJob,
-  listMcpPublishRequests, approveServerPublish, rejectServerPublish,
+  listMcpPublishRequests, rejectServerPublish,
   listWorkflowGlobalRequests, approveWorkflowGlobalRequest, rejectWorkflowGlobalRequest,
   type WorkflowGlobalRequest,
   listAdminMcpServers, getAdminMcpGlobalCreds, setAdminMcpGlobalCreds,
@@ -147,15 +147,7 @@ export function AdminPage({ userId }: Props) {
     if (tab === "connectors") loadMcpRequests();
   }, [tab, loadMcpRequests]);
 
-  const handleApproveMcp = async (id: string) => {
-    try {
-      await approveServerPublish(id, userId, mcpRequests.find((s) => s.id === id)?.definitionUpdatedAt);
-      loadMcpRequests();
-    } catch (err) {
-      console.error("[admin] approve mcp publish error:", err);
-      alert(err instanceof Error ? err.message : "Failed to approve");
-    }
-  };
+  const handleApproveMcp = () => alert("Approve connectors in Spaces, on the AI admin page: it needs your passkey.");
 
   const handleRejectMcp = async (id: string) => {
     try {
@@ -708,7 +700,7 @@ export function AdminPage({ userId }: Props) {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <button
-                        onClick={() => handleApproveMcp(s.id)}
+                        onClick={handleApproveMcp}
                         className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-500"
                       >
                         Approve

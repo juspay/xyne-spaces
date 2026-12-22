@@ -316,7 +316,11 @@ export async function setClawConnectionDelegation(
 }
 
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
-export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
+export type ClawAdminAction =
+  | 'mcp-connector-on'
+  | 'mcp-connector-off'
+  | 'mcp-connector-revoke'
+  | 'mcp-connector-approve';
 
 /**
  * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
@@ -338,6 +342,7 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
   'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
+  'connector-address-not-approved': "An org admin needs to approve this connector's address first.",
   'passkey-cancelled': 'Passkey prompt cancelled.',
   'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
   'no-passkey': 'Add a passkey in Settings → Devices first.',

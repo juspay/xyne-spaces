@@ -391,8 +391,7 @@ export function RequestsTab({
   });
 
   const approveMcp = useMutation({
-    mutationFn: (server: McpPublishRequest) =>
-      approveServerPublish(userId, server.id, server.definitionUpdatedAt),
+    mutationFn: (server: McpPublishRequest) => approveServerPublish(userId, server),
     onSuccess: () => {
       toast.success('Connector published');
       refreshMcp();
