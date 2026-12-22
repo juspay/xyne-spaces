@@ -107,8 +107,14 @@ async function deskOwnerUserId(channelId: string): Promise<string | null | undef
   return (await db.emailChannelPreference.findUnique({ where: { channelId }, select: { ownerUserId: true } }))?.ownerUserId;
 }
 
+function reportDay(date: string | undefined): { createdAt?: { gte: Date; lt: Date } } {
+  if (!date) return {};
+  const start = new Date(`${date}T00:00:00+05:30`);
+  return { createdAt: { gte: start, lt: new Date(start.getTime() + 24 * 60 * 60 * 1000) } };
+}
+
 /** GET /desk-report/:channelId/latest: the latest report's state, and whether the caller may generate one. */
-export const deskReportLatest = controller(api.deskReport.latest, { checks: { desk: deskMemberCheck } }, async ({ access }) => {
+export const deskReportLatest = controller(api.deskReport.latest, { checks: { desk: deskMemberCheck } }, async ({ access, query }) => {
   const { channelId, userId } = access.desk;
   try {
     // Computed server-side and returned as `canGenerate` so the panel's
@@ -123,9 +129,9 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
 
     // Query the latest completed report and the newest row directly via
     // uploadStatus — no fixed-window scan to push a completed report out of view.
-    const [newest, completed] = await Promise.all([
+    const [newest, completed, completedRows] = await Promise.all([
       db.messageAttachment.findFirst({
-        where: { entityType: AttachmentEntityType.DESK_REPORT, entityId: channelId, isDeleted: false },
+        where: { entityType: AttachmentEntityType.DESK_REPORT, entityId: channelId, isDeleted: false, ...reportDay(query.date) },
         orderBy: { createdAt: 'desc' },
       }),
       db.messageAttachment.findFirst({
@@ -134,12 +140,25 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
           entityId: channelId,
           isDeleted: false,
           uploadStatus: AttachmentUploadStatus.COMPLETED,
+          ...reportDay(query.date),
         },
         orderBy: { createdAt: 'desc' },
       }),
+      db.messageAttachment.findMany({
+        where: {
+          entityType: AttachmentEntityType.DESK_REPORT,
+          entityId: channelId,
+          isDeleted: false,
+          uploadStatus: AttachmentUploadStatus.COMPLETED,
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+        take: 366,
+      }),
     ]);
+    const dates = [...new Set(completedRows.map((row) => row.createdAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })))];
 
-    if (!newest) return { success: true as const, data: null, canGenerate };
+    if (!newest) return { success: true as const, data: null, canGenerate, dates };
 
     // A 'pending' row older than this is a crashed/dropped run, not still
     // generating — don't show "Generating…" forever.
@@ -163,6 +182,7 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
           generating,
         },
         canGenerate,
+        dates,
       };
     }
 
@@ -179,7 +199,7 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
         status: 'completed' as const,
         // `latest.url` is a raw storage path, not a fetchable web URL —
         // point the client at our own streaming route instead.
-        url: `/desk-report/${encodeURIComponent(channelId)}/view`,
+        url: `/desk-report/${encodeURIComponent(channelId)}/view${query.date ? `?date=${query.date}` : ''}`,
         generatedAt: (metadata['generatedAt'] as string | undefined) ?? completed.createdAt.toISOString(),
         rangeDays: (metadata['rangeDays'] as number | undefined) ?? 1,
         agentSlug: (metadata['agentSlug'] as string | undefined) ?? null,
@@ -191,6 +211,7 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
         generating,
       },
       canGenerate,
+      dates,
     };
   } catch (err) {
     if (err instanceof ContractError) throw err;
@@ -202,7 +223,7 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
 type DeskReportView = { html: string; filename: string };
 
 /** The latest completed report's HTML, avatars inlined. Same gate as `latest`. */
-async function loadDeskReportView({ channelId, userId }: DeskMember): Promise<DeskReportView> {
+async function loadDeskReportView({ channelId, userId }: DeskMember, date?: string): Promise<DeskReportView> {
   if (!(await canViewDeskInsights(channelId, userId, await deskOwnerUserId(channelId)))) {
     throw new ContractError(403, { error: 'Only the desk owner or a channel admin can view reports for this desk' });
   }
@@ -216,6 +237,7 @@ async function loadDeskReportView({ channelId, userId }: DeskMember): Promise<De
       entityId: channelId,
       isDeleted: false,
       uploadStatus: AttachmentUploadStatus.COMPLETED,
+      ...reportDay(date),
     },
     orderBy: { createdAt: 'desc' },
   });
@@ -274,7 +296,7 @@ const refusalText = (err: ContractError): string => {
 // The report opens in an iframe, so its refusals are plain text, not JSON.
 export const deskReportView = controller(api.deskReport.view, async ({ params, user, query }) => {
   try {
-    const report = await loadDeskReportView(await deskMember(user, params.channelId));
+    const report = await loadDeskReportView(await deskMember(user, params.channelId), query.date);
     return stream(async (res) => sendDeskReportView(res, report, query.download === '1'));
   } catch (err) {
     if (err instanceof ContractError) return stream(async (res) => void res.status(err.status).send(refusalText(err)));
@@ -306,7 +328,7 @@ export const generateDeskReport = controller(api.deskReport.generate, { checks: 
       throw new ContractError(400, { success: false, error: 'Desk report is not enabled for this desk' });
     }
 
-    const result = await deskReportGenerationService.generateReportForChannel(pref);
+    const result = await deskReportGenerationService.generateReportForChannel(pref, userId);
     return { success: result.success, ...(result.error !== undefined && { error: result.error }) };
   } catch (err) {
     if (err instanceof ContractError) throw err;

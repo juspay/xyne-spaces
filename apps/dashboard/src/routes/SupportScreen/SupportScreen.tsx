@@ -4717,6 +4717,7 @@ const SupportScreen = (): ReactElement => {
                   )}
                   {activeInsightsSection === 'report' && (
                     <DeskReportPanel
+                      key={selectedChannelId}
                       open
                       embedded
                       onClose={closeInsights}

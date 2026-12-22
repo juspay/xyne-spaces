@@ -7,6 +7,8 @@ import { z } from 'zod';
 
 const channelId = z.object({ channelId: z.string().min(1, 'channelId is required') });
 
+const reportDate = z.iso.date().optional();
+
 const latestReport = z.object({
   status: z.enum(['pending', 'completed', 'failed']),
   /** The `view` route of this API when completed, else null. */
@@ -25,7 +27,8 @@ export const deskReport = route('/desk-report', {
     method: 'GET',
     path: '/:channelId/latest',
     params: channelId,
-    response: z.object({ success: z.literal(true), data: latestReport.nullable(), canGenerate: z.boolean() }),
+    query: z.object({ date: reportDate }),
+    response: z.object({ success: z.literal(true), data: latestReport.nullable(), canGenerate: z.boolean(), dates: z.array(z.string()) }),
   },
   /**
    * The latest completed report's HTML, written by the controller (`stream`) because it replaces
@@ -36,7 +39,7 @@ export const deskReport = route('/desk-report', {
     method: 'GET',
     path: '/:channelId/view',
     params: channelId,
-    query: z.object({ download: z.string().optional() }),
+    query: z.object({ download: z.string().optional(), date: reportDate }),
     response: z.never(),
     stream: true,
   },

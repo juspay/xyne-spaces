@@ -40,6 +40,7 @@ interface LatestDeskReportResponse {
   data: LatestDeskReport | null;
   // Computed server-side (canManageDeskReport) — not re-derived here.
   canGenerate: boolean;
+  dates: string[];
 }
 
 /**
@@ -54,6 +55,8 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
 }) => {
   const [report, setReport] = useState<LatestDeskReport | null>(null);
   const [canGenerate, setCanGenerate] = useState(false);
+  const [date, setDate] = useState('');
+  const [dates, setDates] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -67,16 +70,18 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
       try {
         const res = await apiInstance.get<LatestDeskReportResponse>(
           `/desk-report/${encodeURIComponent(channelId)}/latest`,
+          { params: date ? { date } : undefined },
         );
         setReport(res.data.data);
         setCanGenerate(res.data.canGenerate);
+        setDates(res.data.dates ?? []);
       } catch {
         if (!opts?.silent) setLoadError('Failed to load the desk report.');
       } finally {
         if (!opts?.silent) setLoading(false);
       }
     },
-    [channelId],
+    [channelId, date],
   );
 
   // Fetched as it opens, and again once the collapse back from full-page search is over, as
@@ -136,7 +141,8 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         toast.info(res.data.error ?? 'Could not start desk report generation');
       }
       // Silent: keep the previous report visible, no loading state.
-      await fetchLatest({ silent: true });
+      if (date) setDate('');
+      else await fetchLatest({ silent: true });
     } catch (err) {
       globalClickTracker.trackManualEvent('DeskReport', 'DESK_REPORT_GENERATE_FAILED', undefined, {
         ...reportDims,
@@ -147,13 +153,16 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
     } finally {
       setSubmitting(false);
     }
-  }, [channelId, fetchLatest, report?.rangeDays, report?.agentSlug]);
+  }, [channelId, date, fetchLatest, report?.rangeDays, report?.agentSlug]);
 
   const handleDownload = useCallback(async () => {
     if (!report?.url) return;
     setDownloading(true);
     try {
-      const res = await apiInstance.get(`${report.url}?download=1`, { responseType: 'blob' });
+      const res = await apiInstance.get(report.url, {
+        params: { download: 1 },
+        responseType: 'blob',
+      });
       const filename = `${channelName ?? 'desk'}-report.html`;
       const blobUrl = URL.createObjectURL(res.data as Blob);
       const a = document.createElement('a');
@@ -221,6 +230,23 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
               )}
             </div>
             <div className='flex shrink-0 items-center gap-2 pr-12'>
+              {dates.length > 0 && (
+                <select
+                  value={date}
+                  onChange={e => setDate(e.target.value)}
+                  aria-label='Report date'
+                  className='rounded-[8px] border border-border bg-background px-2 py-1.5 text-sm text-foreground'
+                  data-track-category='DeskReport'
+                  data-track-name='ReportDate'
+                >
+                  <option value=''>Latest</option>
+                  {dates.map(d => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              )}
               {report?.status === 'completed' && report.url && (
                 <button
                   type='button'
