@@ -1,5 +1,6 @@
 import log from 'electron-log/main';
 import { exec, execFile } from 'child_process';
+import { X509Certificate } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -137,12 +138,20 @@ class MacKeychainService implements IKeychain {
 
             const trustArgs = validApps.flatMap(appPath => ['-T', appPath]);
             const { stdout: loginKeychain } = await execAsync(`${SECURITY} login-keychain | xargs`);
-            const importArgs = ['import', '/dev/stdin', '-k', loginKeychain.trim()];
+            const keychainPath = loginKeychain.trim();
+            const importArgs = ['import', '/dev/stdin', '-k', keychainPath];
 
             // The key is imported on its own: `security import` ignores -x (non-extractable) for a
             // key inside a PKCS#12 bundle.
             await execWithStdin(SECURITY, [...importArgs, '-t', 'cert', '-f', 'pemseq'], certPem);
-            await execWithStdin(SECURITY, [...importArgs, '-t', 'priv', '-f', 'openssl', '-x', ...trustArgs], this.privateKeyPem);
+            try {
+                await execWithStdin(SECURITY, [...importArgs, '-t', 'priv', '-f', 'openssl', '-x', ...trustArgs], this.privateKeyPem);
+            } catch (keyError) {
+                // Leave no certificate without its key behind.
+                const sha1 = new X509Certificate(certPem).fingerprint.replace(/:/g, '');
+                await execFileAsync(SECURITY, ['delete-certificate', '-Z', sha1, keychainPath]).catch(() => undefined);
+                throw keyError;
+            }
 
             safeRecordMetric(() => {
                 devicePasswordPopup.add(1, { 

@@ -146,33 +146,18 @@ export class UserActivationService {
           requestGroupDrain(userGroupId, workspaceId, 'members removed');
         }
 
-        // The status change is committed by now: a failed mTLS call is reported, not rolled back.
-        const mtlsErrors = new Map<string, string>();
+        // The status change is committed by now, so a failed mTLS call is only logged. The mTLS service also polls for
+        // deactivated users.
+        await Promise.all(existingUsers.map(async u => {
+          // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
+          if (status === UserStatus.INACTIVE && !(await emailHasOnlyRemovedUserRows(u.email))) return;
+          const synced = status === UserStatus.ACTIVE
+            ? await mtlsCertificateService.reactivateUser(u.email)
+            : await mtlsCertificateService.deactivateUser(u.email);
+          if (!synced) logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`);
+        }));
 
-        // Lets the user enroll mTLS devices again; mTLS deactivation blocked it.
-        if (status === UserStatus.ACTIVE) {
-          await Promise.all(existingUsers.map(async u => {
-            if (!(await mtlsCertificateService.reactivateUser(u.email))) {
-              mtlsErrors.set(u.id, 'User is active, but device enrollment is still blocked. Deactivate and activate again to retry.');
-            }
-          }));
-        }
-
-        // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
-        if (status === UserStatus.INACTIVE) {
-          await Promise.all(existingUsers.map(async u => {
-            if (!(await emailHasOnlyRemovedUserRows(u.email))) return;
-            if (!(await mtlsCertificateService.deactivateUser(u.email))) {
-              mtlsErrors.set(u.id, 'User is inactive, but some device certificates are not revoked. Activate and deactivate again to retry.');
-            }
-          }));
-        }
-
-        for (const userId of batch) {
-          const error = mtlsErrors.get(userId);
-          if (error) result.failed.push({ userId, error });
-          else result.successful.push(userId);
-        }
+        result.successful.push(...batch);
 
         logger.info(`[bulkUpdateUserStatus] Batch ${batchNumber} completed successfully: ${batch.length} users updated${membershipsToHandOff.length ? `; queued reassignment for ${membershipsToHandOff.length} membership(s)` : ''}`);
 

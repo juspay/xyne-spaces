@@ -69,7 +69,7 @@ export const emailLogin = controller(internalApi.auth.emailLogin, async ({ body 
   }
 
   try {
-    const attempt = await startEmailLoginAttempt(normalizedEmail);
+    const attempt = await startEmailLoginAttempt(normalizedEmail, { perEmailOnly: true });
     if (attempt.lockout) {
       return reject(`rate_limited, scope=${attempt.lockout.scope}`);
     }

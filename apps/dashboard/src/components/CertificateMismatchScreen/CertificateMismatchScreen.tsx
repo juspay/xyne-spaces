@@ -10,7 +10,10 @@ import {
 } from '../../stores/certificateMismatchStore';
 import { endServerSession, enrollmentUrl } from './CertificateMismatchScreen.utils';
 
-/** Shown on the backend's CERTIFICATE_USER_MISMATCH 403: sign in as the device's account, or re-enroll it. */
+/**
+ * Shown on the backend's CERTIFICATE_USER_MISMATCH 403: sign in as the device's account, or re-enroll it. On
+ * CERTIFICATE_MISSING it only offers a reload: re-enrolling would delete a certificate that may be fine.
+ */
 export function CertificateMismatchScreen(): ReactElement | null {
   const mismatch = useSyncExternalStore(
     subscribeCertificateMismatch,
@@ -21,7 +24,7 @@ export function CertificateMismatchScreen(): ReactElement | null {
 
   if (!mismatch) return null;
 
-  const enrolled = mismatch.certificateEmail;
+  const { missing, certificateEmail: enrolled } = mismatch;
   const current = mismatch.userEmail ?? 'this account';
   const webEnrollUrl = isElectron ? null : enrollmentUrl();
   // Older Electron builds don't have the re-enroll call.
@@ -60,10 +63,14 @@ export function CertificateMismatchScreen(): ReactElement | null {
 
           <div className='flex flex-col gap-2'>
             <h1 id='certificate-mismatch-title' className='text-lg font-semibold text-foreground'>
-              This device is enrolled to another account
+              {missing
+                ? "We couldn't check this device's certificate"
+                : 'This device is enrolled to another account'}
             </h1>
             <p className='text-sm text-muted-foreground'>
-              {enrolled ? (
+              {missing ? (
+                'Reload to try again. If this keeps happening, contact your admin.'
+              ) : enrolled ? (
                 <>
                   This device&apos;s certificate belongs to{' '}
                   <strong className='text-foreground'>{enrolled}</strong>, but you are signed in as{' '}
@@ -79,12 +86,21 @@ export function CertificateMismatchScreen(): ReactElement | null {
           </div>
 
           <div className='flex w-full flex-col gap-3'>
-            <Button trackAction={handleSignIn} trackId='certificate_mismatch_sign_in'>
-              {enrolled
-                ? `Sign in as ${enrolled}`
-                : 'Sign in with the account that enrolled this device'}
-            </Button>
-            {canReEnroll && (
+            {missing ? (
+              <Button
+                trackAction={() => window.location.reload()}
+                trackId='certificate_missing_reload'
+              >
+                Reload
+              </Button>
+            ) : (
+              <Button trackAction={handleSignIn} trackId='certificate_mismatch_sign_in'>
+                {enrolled
+                  ? `Sign in as ${enrolled}`
+                  : 'Sign in with the account that enrolled this device'}
+              </Button>
+            )}
+            {!missing && canReEnroll && (
               <Button
                 variant='outline'
                 trackAction={handleReEnroll}
@@ -95,7 +111,7 @@ export function CertificateMismatchScreen(): ReactElement | null {
             )}
           </div>
 
-          {!isElectron && webEnrollUrl && (
+          {!missing && !isElectron && webEnrollUrl && (
             <ol className='w-full list-decimal space-y-1 pl-5 text-left text-sm text-muted-foreground'>
               <li>
                 Remove the certificate

@@ -37,15 +37,16 @@ const loginLimits = (normalizedEmail: string): LoginLimit[] => [
 /**
  * Counts one email+password attempt, shared by every login that checks the org member's password.
  * With `lockout` set, refuse without checking the password. Otherwise call `fail` or `succeed`.
+ * `perEmailOnly` skips the global limit: failures there lock out only that email.
  */
-export async function startEmailLoginAttempt(normalizedEmail: string): Promise<{
+export async function startEmailLoginAttempt(normalizedEmail: string, { perEmailOnly = false } = {}): Promise<{
   lockout: LoginLockout | null;
   fail: () => Promise<LoginLockout | null>;
   succeed: () => Promise<void>;
 }> {
   const redis = redisService.getClient();
-  const limits = loginLimits(normalizedEmail);
-  const [emailLimit, globalLimit] = limits;
+  const [emailLimit, globalLimit] = loginLimits(normalizedEmail);
+  const limits = perEmailOnly ? [emailLimit] : [emailLimit, globalLimit];
   let attempts: number[] = [];
 
   // Locks every limit that has reached its max; returns null when none has.
@@ -64,7 +65,7 @@ export async function startEmailLoginAttempt(normalizedEmail: string): Promise<{
     await Promise.all([
       redisService.del(emailLimit.attemptKey),
       redisService.del(emailLimit.lockKey),
-      redis.decr(globalLimit.attemptKey),
+      perEmailOnly ? undefined : redis.decr(globalLimit.attemptKey),
     ]);
   };
 

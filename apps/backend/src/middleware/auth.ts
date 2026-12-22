@@ -34,6 +34,7 @@ const logger = baseLogger.child({ module: 'AuthMiddleware' });
  * - USER_REMOVED — the user left or was deactivated in the workspace or organisation.
  * - EMAIL_DOMAIN_NOT_ALLOWED — the user's email domain is blocked by policy.
  * - CERTIFICATE_USER_MISMATCH (403) — the request's device certificate belongs to another user.
+ * - CERTIFICATE_MISSING (403) — no readable device certificate came with the request.
  */
 export type AuthFailureCode =
   | 'TOKEN_MISSING'
@@ -42,7 +43,8 @@ export type AuthFailureCode =
   | 'SESSION_REVOKED'
   | 'USER_REMOVED'
   | 'EMAIL_DOMAIN_NOT_ALLOWED'
-  | 'CERTIFICATE_USER_MISMATCH';
+  | 'CERTIFICATE_USER_MISMATCH'
+  | 'CERTIFICATE_MISSING';
 
 /** Codes the client may answer with a `/auth/refresh-session` call; every other code is final. */
 export const REFRESHABLE_AUTH_FAILURE_CODES: ReadonlySet<AuthFailureCode> = new Set<AuthFailureCode>([
@@ -182,6 +184,15 @@ export class AuthMiddleware {
 
       // Logout stays open: it is how the user leaves a session their device's certificate doesn't belong to.
       const mismatch = LOGOUT_PATH.test(req.originalUrl) ? null : deviceCertificateMismatch(req, user.email);
+      if (mismatch?.missing) {
+        logger.error(`${logPrefix} Request rejected (reason=certificate_missing)`, { userId: user.id });
+        res.status(403).json({
+          error: 'Certificate missing',
+          code: 'CERTIFICATE_MISSING',
+          message: 'No readable device certificate came with this request',
+        });
+        return;
+      }
       if (mismatch) {
         logger.warn(`${logPrefix} Request rejected (reason=certificate_user_mismatch)`, {
           userId: user.id,
