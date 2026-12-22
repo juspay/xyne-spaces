@@ -21,6 +21,8 @@
     "shopify-mcp": "1.0.8"
   },
   "overrides": {
-    "cross-spawn": "7.1.0"
+    "cross-spawn": "7.1.2",
+    "minimatch@9": "9.0.7",
+    "@opentelemetry/propagator-jaeger": "2.9.0"
   }
 }

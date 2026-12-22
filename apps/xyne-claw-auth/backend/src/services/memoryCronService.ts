@@ -94,7 +94,8 @@ export interface SessionTranscript {
 
 async function createBatchReviews(
   dateStr: string,
-  opts: { agentFilter?: string } = {},
+  /** One agent of one org (a backfill); every agent of every org when unset (the nightly cron). */
+  opts: { agent?: { orgId: string; slug: string } } = {},
 ): Promise<{
   batchesCreated: number;
   sessionsIncluded: number;
@@ -110,7 +111,7 @@ async function createBatchReviews(
     where: {
       status: "completed",
       startedAt: { gte: dayStart, lt: dayEnd },
-      ...(opts.agentFilter ? { agentSlug: opts.agentFilter } : {}),
+      ...(opts.agent ? { orgId: opts.agent.orgId, agentSlug: opts.agent.slug } : {}),
     },
     select: {
       sessionId: true,
@@ -133,7 +134,7 @@ async function createBatchReviews(
   if (runs.length === 0) {
     logger.info("[memory-cron] No completed agent runs for date — nothing to batch", {
       dateStr,
-      ...(opts.agentFilter ? { agentFilter: opts.agentFilter } : {}),
+      ...(opts.agent ? { agent: opts.agent } : {}),
     });
     return { batchesCreated: 0, sessionsIncluded: 0, sessionsSkipped: 0, transcriptsFound: false };
   }
@@ -141,7 +142,7 @@ async function createBatchReviews(
   logger.info("[memory-cron] Building batches from agent_runs", {
     count: runs.length,
     dateStr,
-    ...(opts.agentFilter ? { agentFilter: opts.agentFilter } : {}),
+    ...(opts.agent ? { agent: opts.agent } : {}),
   });
 
   // Group by (orgId, agentSlug) so same-slug agents in different orgs never
@@ -380,11 +381,12 @@ async function runBatchCuration(
 // ── Backfill API (used by admin "trigger memory creation for past N days") ─
 
 /**
- * Run batch creation across an explicit date range for one agent.
+ * Run batch creation across an explicit date range for one agent of one org.
  * `from` and `to` are inclusive ISO dates (YYYY-MM-DD); `to` defaults to today.
  * Idempotent — existing non-pending batches are preserved.
  */
 export async function backfillBatches(
+  orgId: string,
   agentSlug: string,
   range: { from: string; to: string },
 ): Promise<{
@@ -414,7 +416,7 @@ export async function backfillBatches(
     daysProcessed++;
     const dateStr = d.toISOString().slice(0, 10);
     try {
-      const r = await createBatchReviews(dateStr, { agentFilter: agentSlug });
+      const r = await createBatchReviews(dateStr, { agent: { orgId, slug: agentSlug } });
       if (!r.transcriptsFound) {
         skippedDays.push(dateStr);
         continue;

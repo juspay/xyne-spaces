@@ -38,9 +38,11 @@ export interface RunFor {
   continuesRun?: StartRunInput["continuesRun"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
   taskCommand?: string | undefined;
+  /** The desk canvas the run generates (StartRunInput.canvasConversationId). */
+  canvasConversationId?: string | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -53,6 +55,7 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(goalTurn ? { goalTurn } : {}),
     ...(continuesRun ? { continuesRun } : {}),
     ...(taskCommand ? { taskCommand } : {}),
+    ...(canvasConversationId ? { canvasConversationId } : {}),
   };
 }
 

@@ -6,7 +6,9 @@
  */
 import { Router, type Request, type Response } from "express";
 import { searchEvalRepository, type SearchEvalQueryInput } from "../../repositories/index.js";
-import { getRequesterId, getOrgId } from "../../middleware/agent-acl.js";
+import { guard } from "../../acl/guard.js";
+import { isPersonInOrg, principalOf } from "../../acl/principal.js";
+import * as searchEval from "../../acl/policies/search-eval.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("search-evals/sheets");
@@ -46,12 +48,13 @@ function normalizeQueries(raw: unknown): { queries: SearchEvalQueryInput[] } | {
 }
 
 // POST /search-evals/sheets — upload a parsed sheet
-router.post("/sheets", async (req: Request, res: Response) => {
-  const orgId = getOrgId(req);
-  if (!orgId) {
+router.post("/sheets", guard({ who: ["user"], check: searchEval.access }), async (req: Request, res: Response) => {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Could not resolve org for this request" });
     return;
   }
+  const orgId = p.orgId;
   const { name, description, queries: rawQueries, permissionMode, asOfTimestamp } = req.body as {
     name?: unknown;
     description?: unknown;
@@ -89,7 +92,7 @@ router.post("/sheets", async (req: Request, res: Response) => {
       orgId,
       permissionMode: permissionMode as "with" | "without",
       asOfTimestamp: asOf,
-      createdBy: getRequesterId(req) ?? null,
+      createdBy: p.userId,
       queries: normalized.queries,
     });
     res.json({ success: true, sheet });
@@ -100,14 +103,14 @@ router.post("/sheets", async (req: Request, res: Response) => {
 });
 
 // GET /search-evals/sheets — list sheets for the caller's org
-router.get("/sheets", async (req: Request, res: Response) => {
-  const orgId = getOrgId(req);
-  if (!orgId) {
+router.get("/sheets", guard({ who: ["user"], check: searchEval.access }), async (req: Request, res: Response) => {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Could not resolve org for this request" });
     return;
   }
   try {
-    const sheets = await searchEvalRepository.listSheets(orgId);
+    const sheets = await searchEvalRepository.listSheets(p.orgId);
     res.json({ success: true, sheets });
   } catch (err) {
     log.error("[search-evals] listSheets error:", err);
@@ -116,9 +119,14 @@ router.get("/sheets", async (req: Request, res: Response) => {
 });
 
 // GET /search-evals/sheets/:id — sheet detail incl. its query rows
-router.get("/sheets/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/sheets/:id", guard({ who: ["user"], params: { id: searchEval.sheet } }), async (req: Request<{ id: string }>, res: Response) => {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) {
+    res.status(404).json({ success: false, error: "Sheet not found" });
+    return;
+  }
   try {
-    const sheet = await searchEvalRepository.getSheet(req.params.id);
+    const sheet = await searchEvalRepository.getSheet(req.params.id, p.orgId);
     if (!sheet) {
       res.status(404).json({ success: false, error: "Sheet not found" });
       return;

@@ -193,7 +193,7 @@ async function resolveClawAgentAppUser(
   agentSlug: string,
   workspaceId: string
 ): Promise<{ userId: string; name: string } | null> {
-  const registeredAgent = (await listS2SClawAgents()).find((agent) => agent.slug === agentSlug);
+  const registeredAgent = (await listS2SClawAgents(workspaceId)).find((agent) => agent.slug === agentSlug);
   if (registeredAgent?.spacesAppUserId) {
     const installation = await db.installedApps.findFirst({
       where: { workspaceId, userId: registeredAgent.spacesAppUserId },

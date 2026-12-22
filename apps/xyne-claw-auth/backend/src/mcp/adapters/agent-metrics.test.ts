@@ -80,7 +80,7 @@ const sessionRow = (i: number, over: Partial<SessionRow> = {}): SessionRow => {
     id: `run_${i}`, sessionId: `sess_${i}`, conversationId: null, channelId: null, agentSlug: "xyne", userId: ME, userName: "Me Person",
     userEmail: "me@example.com", triggerSource: "chat", status: "completed", task: "summarise the release notes",
     startedAt: new Date(Date.parse(completedAt) - 20_000).toISOString(), completedAt, durationMs: 20_000, totalMs: 19_000, tokensIn: 100, tokensOut: 50,
-    rating: null, restricted: false, tool: { c: 3, e: 2, rec: 1, unrec: 1, d: 0, dup: 0, z: 0, ci: 0, nf: 0, ms: 900 }, sample: "HTTP 429 from upstream",
+    rating: null, restricted: false, opensInChat: false, tool: { c: 3, e: 2, rec: 1, unrec: 1, d: 0, dup: 0, z: 0, ci: 0, nf: 0, ms: 900 }, sample: "HTTP 429 from upstream",
     ...over,
   };
 };

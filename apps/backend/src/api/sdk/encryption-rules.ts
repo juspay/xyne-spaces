@@ -47,7 +47,7 @@ export {};
 //   resolve: (op: string) => V1Target | undefined,
 // ): EncryptionRulesResponse {
 //   const ops: Record<string, EncryptionRuleOp> = {};
-//   for (const op of config.enc.apiClientEncryptionEnabled ? operationIds() : []) {
+//   for (const op of config.enc.enableDbEncryption ? operationIds() : []) {
 //     const target = resolve(op);
 //     if (target?.kind !== 'mutator' || !isMutatorName(target.name)) continue;
 //     if (mutatorContracts[target.name].unreadableFields.length === 0) continue;

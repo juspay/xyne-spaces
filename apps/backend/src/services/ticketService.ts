@@ -14,7 +14,7 @@ import { assertFlowStepSkippable } from '@/services/flowCascadeService';
 import { updateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import { bulkUpdateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import type { UnreadableString } from '@xyne/spec';
-import { descriptionActivityValue } from '@/utils/descriptionActivity';
+import { textActivityValue } from '@/utils/descriptionActivity';
 
 export const prisma = DatabaseClient.getInstance();
 
@@ -318,15 +318,14 @@ export class TicketService {
             value: { field: 'userGroupId', oldValue: prevSnapshot.userGroupId, newValue: params.groupId },
           });
         }
-        if (params.title && prevSnapshot.title !== params.title) {
-          activities.push({
-            activityType: ActivityType.TITLE,
-            value: { field: 'title', oldValue: prevSnapshot.title, newValue: params.title },
-          });
+        if (params.title) {
+          // An UnreadableString: decided on digests; the activity carries no text.
+          const titleActivity = await textActivityValue('title', prevSnapshot.title, params.title, updatedTicket.workspaceId);
+          if (titleActivity) activities.push({ activityType: ActivityType.TITLE, value: titleActivity });
         }
         if (params.description) {
           // An UnreadableString: decided on digests; the activity carries no text.
-          const descriptionActivity = await descriptionActivityValue(prevSnapshot.description, params.description, updatedTicket.workspaceId);
+          const descriptionActivity = await textActivityValue('description', prevSnapshot.description, params.description, updatedTicket.workspaceId);
           if (descriptionActivity) activities.push({ activityType: ActivityType.DESCRIPTION, value: descriptionActivity });
         }
         if (params.priority && prevSnapshot.priority !== params.priority) {

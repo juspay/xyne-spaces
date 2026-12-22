@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { CallStatus, CallType } from '@xyne/shared';
 import { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
+import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
 import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
@@ -188,8 +189,14 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
-      // Xyne Colleague's dispatches get the call key on its own pinned key (role voice-agent).
-      const isVoiceAgent = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent';
+      // The role this backend recorded at dispatch decides, never the caller. xyne-transcriber's
+      // (media) get no key of their own, whatever the call; Xyne Colleague's (voice-agent) get the
+      // call key on its own pinned key.
+      const role = await redisService.agentDispatchRole(dispatchId);
+      if (role === 'media') {
+        return await this.mediaSessionAnswer(call, dispatchId);
+      }
+      const isVoiceAgent = role === 'voice-agent';
 
       // Sealed transcripts: the call's transcript key, as a grant only the agent's pinned key
       // opens. Without it the agent would store plaintext, so a session that should carry one
@@ -253,6 +260,28 @@ class TranscriptionAgentController {
     }
   };
 
+  /** The session of a call the split pipeline transcribes: relayed, and opened by neither side of it. */
+  private async mediaSessionAnswer(call: DbCall, dispatchId: string): Promise<AgentAnswer> {
+    const callId = call.externalId;
+    const supported = config.internal.transcriptSealingEnabled && (await callEncryptionService.isServiceKeyedForJoin(call, pinCallEncryptionKeyVersion));
+    if (!supported) {
+      logger.error(`[${callId}] agent_call_session_refused | reason=not_service_keyed_and_sealed, dispatch_id=${dispatchId}`);
+      return { status: 409, body: { success: false, error: 'This call cannot be transcribed by the split pipeline', reason: 'not_service_keyed' } };
+    }
+    try {
+      const session = await getEncryptionProvider().openTranscriptionSession({
+        workspaceId: call.workspaceId,
+        callId,
+        proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      });
+      logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
+      return { status: 200, body: { success: true, encrypted: true, ...session } };
+    } catch (error) {
+      logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
+      return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };
+    }
+  }
+
   /**
    * GET /internal/transcription-agent/:callId/my-tickets
    * Get tickets assigned to a specific user (by userId)
@@ -306,8 +335,6 @@ class TranscriptionAgentController {
         select: {
           id: true,
           xyneId: true,
-          title: true,
-          description: true,
           status: true,
           priority: true,
           stageName: true,

@@ -62,6 +62,14 @@ RUN pnpm --filter @xyne/transform run build
 RUN pnpm --filter @xyne/shared run build
 RUN pnpm --filter @xyne/icons run build
 RUN npx tsc --noEmit
+# The ACL lint (eslint-rules/acl.mjs): CI doesn't run claw-auth's lint, so the image build does.
+COPY apps/xyne-claw-auth/backend/eslint.config.mjs apps/xyne-claw-auth/backend/eslint-suppressions.json ./
+COPY apps/xyne-claw-auth/backend/eslint-rules ./eslint-rules
+RUN npx eslint .
+# Every mounted route has its guard() (src/acl/route-guards.ts); needs no database.
+RUN npx tsx scripts/check-route-guards.ts
+# The ACL rules can't be switched off in place: no eslint-disable naming acl/, no suppressed acl/ rule.
+RUN ! grep -rnE "eslint-disable.*acl/" src && ! grep -q '"acl/' eslint-suppressions.json
 
 # Production image
 FROM base AS runner

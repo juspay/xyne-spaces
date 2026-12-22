@@ -71,7 +71,7 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
     const header = req.headers[CLAW_USER_DOOR_HEADER];
     const door = typeof header === 'string' && header.length > 0 ? header : undefined;
     if (!door) return refuse(res, 'no door', req);
-    if (!config.enc.apiClientEncryptionEnabled || !config.enc.enableDbEncryption) return refuse(res, 'encryption off', req);
+    if (!config.enc.enableDbEncryption) return refuse(res, 'encryption off', req);
     if (hasBody(req) && !req.is('application/json')) return refuse(res, 'body not JSON', req);
     transform(req, res, next, door).catch(next);
   };

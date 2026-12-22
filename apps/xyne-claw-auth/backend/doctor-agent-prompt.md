@@ -155,7 +155,7 @@ Invoke with:
   @code-reviewer
 
   Ticket: <bug title>
-  Branch: fix/<branch-name>
+  Branch: claw/<branch-name>
 
   Files changed:
   - <path/to/file1.ts>

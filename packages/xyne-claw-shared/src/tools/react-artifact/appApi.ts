@@ -16,6 +16,7 @@
 
 import type { ToolExecutionContext } from "../types.js";
 import type { ReactArtifactPayload } from "./tools.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const APP_API_TIMEOUT_MS = 15_000;
 
@@ -77,7 +78,7 @@ async function call(
     // Each request gets its own assertion: they are single use.
     const signed = context?.serviceAuth?.(init.method ?? "GET", url) ?? {};
     const headers = { ...(init.headers as Record<string, string> | undefined), ...signed };
-    const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(APP_API_TIMEOUT_MS) });
+    const res = await serviceFetch(baseUrl(context), url, { ...init, headers, signal: AbortSignal.timeout(APP_API_TIMEOUT_MS) });
     return { ok: true, res };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

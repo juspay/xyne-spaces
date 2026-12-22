@@ -36,13 +36,6 @@ export interface ClawStreamMeta {
   agentSlug?: string | null;
 }
 
-export interface ClawSandboxPreviewPayload extends ClawStreamMeta {
-  sandboxId: string;
-  sandboxPreviewUrl: string;
-  sandboxCodePreviewUrl: string;
-  sandboxTermUrl?: string;
-}
-
 export interface ClawProgressLabelPayload extends ClawStreamMeta {
   toolLabel: string;
 }
@@ -73,7 +66,6 @@ export type ClawStreamEvent =
   | { event: "delta";           seq: number; sessionId: string; textDelta: string; partId?: string | undefined }
   /** From an MCP tool, sealed until claw-auth opens it. */
   | { event: "attachment";      seq: number; sessionId: string; attachment: ClawAttachmentPayload | SealedJson }
-  | { event: "sandbox-preview"; seq: number; sessionId: string; payload: ClawSandboxPreviewPayload }
   /** @deprecated Rolling-deploy compatibility for claw pods predating ui-widget. */
   | { event: "plan";            seq: number; sessionId: string; todos: Todo[] }
   | { event: "pr";              seq: number; sessionId: string; pr: Record<string, unknown> }

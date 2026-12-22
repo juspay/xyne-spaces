@@ -91,7 +91,6 @@ export function createApplicationSubTicketsLockedTx(projectId: string, prLinksBy
         activityType: ActivityType.SUBTICKET_CREATED,
         value: {
           subTicketId: subTicket.id,
-          subTicketTitle: subTicket.title,
           applicationName: application.name,
           applicationId: application.id,
           ticketId: ticket.id,

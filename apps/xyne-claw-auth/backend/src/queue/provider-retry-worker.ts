@@ -18,11 +18,12 @@ import { Queue, Worker, type Job } from "bullmq";
 import { errMsg } from "../lib/errors.js";
 import { redisService } from "../redis.js";
 import { CONFIG } from "../config.js";
-import { agentRepository } from "../repositories/index.js";
+import { agentRepository, agentRunRepository } from "../repositories/index.js";
 import { buildCapacityRetryFlow } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, spacesBotUrl } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
+import { retrySession } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 
@@ -74,6 +75,11 @@ export interface RetryRedispatch {
   runApproval?: string;
   /** The Spaces message the run answers, which the signature names (a thread or DM run). */
   message?: string;
+  /** An agent's own run (lib/agent-owned-run.ts): the retry runs in its new session's conversation,
+   *  not `conversationId` (the Spaces thread the card is posted in). */
+  agentOwned?: boolean;
+  /** The run being retried: its row's binding (job, desk canvas, workspace) is copied to the retry's. */
+  fromSessionId?: string;
 }
 
 export interface ProviderRetryJob {
@@ -209,28 +215,42 @@ async function redispatch(job: ProviderRetryJob): Promise<boolean> {
  * card), else the original run's (the data plane allows 3 starts per signature in its 5 minutes).
  * It names `r.message` when the run answers a Spaces message.
  */
-export function rerun(r: RetryRedispatch, deviceSignature = r.runApproval): ReturnType<typeof runFor> {
-  return runFor(
-    {
-      userId: r.userId,
-      task: r.task,
-      agentSlug: r.agentSlug,
-      orgId: r.orgId,
-      conversationId: r.conversationId,
-      channelId: r.channelId,
-      callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-      progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-      ...(r.eventType ? { eventType: r.eventType } : {}),
-      ...(r.provider ? { provider: r.provider } : {}),
-      ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
-      ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
-      ...(r.experiment ? { experiment: r.experiment } : {}),
-    },
-    {
-      userId: r.userId || undefined,
-      ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message } } : {}) } } : {}),
-    },
-  );
+export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval): ReturnType<typeof runFor> {
+  const retry = retrySession(r.agentOwned, r.conversationId);
+  // Its row, before it is dispatched: a callback that depends on the binding finds it.
+  const row = r.fromSessionId ? await agentRunRepository.startRetry(r.fromSessionId, retry.sessionId, retry.conversationId) : null;
+  // A start that is refused leaves no retry row running.
+  const failRow = (error: string) => (row ? agentRunRepository.failIfRunning(retry.sessionId, error).catch(() => 0) : 0);
+  let started: Awaited<ReturnType<typeof runFor>>;
+  try {
+    started = await runFor(
+      {
+        sessionId: retry.sessionId,
+        userId: r.userId,
+        task: r.task,
+        agentSlug: r.agentSlug,
+        orgId: r.orgId,
+        conversationId: retry.conversationId,
+        channelId: r.channelId,
+        callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
+        progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
+        ...(r.eventType ? { eventType: r.eventType } : {}),
+        ...(r.provider ? { provider: r.provider } : {}),
+        ...(typeof r.fastMode === "boolean" ? { fastMode: r.fastMode } : {}),
+        ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
+        ...(r.experiment ? { experiment: r.experiment } : {}),
+      },
+      {
+        userId: r.userId || undefined,
+        ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message } } : {}) } } : {}),
+      },
+    );
+  } catch (err) {
+    await failRow(errMsg(err));
+    throw err;
+  }
+  if (!started.ok) await failRow(started.error);
+  return started;
 }
 
 /** Update the interactive card in place. No-op for automation / no card. */

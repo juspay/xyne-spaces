@@ -316,13 +316,11 @@ const envSchema = Joi.object({
   // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
   CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
     .default(false)
-    .when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
-    .when('ZERO_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) })
     .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
     .when('ENC_WORKSPACE_PROVISION', { is: false, then: Joi.valid(false) })
     .messages({
       'any.only':
-        'CANVAS_CONTENT_ENCRYPTION_ENABLED needs API_CLIENT_ENCRYPTION_ENABLED, ZERO_CLIENT_ENCRYPTION_ENABLED, ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION all true',
+        'CANVAS_CONTENT_ENCRYPTION_ENABLED needs ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION both true',
     }),
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
@@ -521,10 +519,9 @@ const envSchema = Joi.object({
   // custom-field filters match on. Changing it means recomputing every stored textHash. Not needed by the
   // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
-  ZERO_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
-  API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
+  // Stored text encrypted at rest, clients through their transit keys both ways (needs the
+  // encryption service with transit keys; the backend stops at boot without it). One-way in production.
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
-  ENABLE_DB_DECRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
@@ -539,7 +536,6 @@ const envSchema = Joi.object({
   REQUEST_RULES_CACHE_TTL_MS: Joi.number().integer().min(1000).default(5 * 60 * 1000),
   ENC_ORG_PROVISION: Joi.boolean().default(false),
   ENC_WORKSPACE_PROVISION: Joi.boolean().default(false),
-  SECRETS_VAULT_CACHE_TTL_MS: Joi.number().integer().min(0).default(5 * 60 * 1000),
   JIRA_MIGRATION_USER_MAP_CSV_LOCATION: Joi.string()
     .allow('')
     .default(''),
@@ -677,8 +673,8 @@ const envSchema = Joi.object({
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
-  // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
-  DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
+  // ENABLE_DB_ENCRYPTION to open its answers).
+  DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) }),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
   // mints for an agent run (empty: none is minted); the backend verifies it with the same secret in
   // clawUserTokenClaims once the encryption service opens a call's envelope. Its expiry,
@@ -867,6 +863,7 @@ const envSchema = Joi.object({
   ENABLE_VESPA_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_VESPA_FILE_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_PROACTIVE_NUDGE_WORKER: Joi.boolean().empty('').default(false),
+  ENABLE_USER_ACTIVITY_EVENTS: Joi.boolean().empty('').default(false),
   ENABLE_CALL_VALIDATION_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_NOTIFICATION_PRODUCER: Joi.boolean().empty('').default(false),
   GMAIL_WATCH_RENEWAL_CRON: Joi.string().empty('').default('0 3 * * *'),
@@ -1521,10 +1518,7 @@ export const config = {
     importActorUserId: envVars.CONFLUENCE_IMPORT_ACTOR_USER_ID as string,
   },
   enc: {
-    clientEncryptionEnabled: envVars.ZERO_CLIENT_ENCRYPTION_ENABLED as boolean,
-    apiClientEncryptionEnabled: envVars.API_CLIENT_ENCRYPTION_ENABLED as boolean,
     enableDbEncryption: envVars.ENABLE_DB_ENCRYPTION as boolean,
-    enableDbDecryption: envVars.ENABLE_DB_DECRYPTION as boolean,
     enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
     enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
@@ -1535,9 +1529,6 @@ export const config = {
   },
   encryptionKey: envVars.ENCRYPTION_KEY as string,
   formFieldTextHashKey: envVars.FORM_FIELD_TEXT_HASH_KEY as string,
-  secretsVault: {
-    cacheTtlMs: envVars.SECRETS_VAULT_CACHE_TTL_MS as number,
-  },
   enableFileIndexing: envVars.ENABLE_FILE_INDEXING as boolean,
   enableDriveImportWorker: envVars.ENABLE_DRIVE_IMPORT_WORKER as boolean,
   driveImport: {
@@ -1785,6 +1776,7 @@ export const config = {
   vespaWorkerEnabled: envVars.ENABLE_VESPA_WORKER as boolean,
   vespaFileWorkerEnabled: envVars.ENABLE_VESPA_FILE_WORKER as boolean,
   proactiveNudgeWorkerEnabled: envVars.ENABLE_PROACTIVE_NUDGE_WORKER as boolean,
+  userActivityEventsEnabled: envVars.ENABLE_USER_ACTIVITY_EVENTS as boolean,
   callValidationWorkerEnabled: envVars.ENABLE_CALL_VALIDATION_WORKER as boolean,
   notificationProducerEnabled: envVars.ENABLE_NOTIFICATION_PRODUCER as boolean,
   cron: {

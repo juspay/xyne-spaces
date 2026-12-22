@@ -1,0 +1,364 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Request, Response } from "express";
+
+/**
+ * Scheduled jobs against an in-memory prisma running the real ACL backstop and the real
+ * scheduled-job and spaces-target policies. Org 1: A owns agent "helper" (private) and job
+ * "job-a" on it; D has an EDITOR share on "helper"; B is another member; M is an agent admin.
+ * C is in org 2. A is a member of Spaces channel "chan-a"; nobody in org 1 is in "chan-x".
+ */
+
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, Array<Record<string, any>>>,
+  agentAdmins: new Set<string>(),
+  members: new Map<string, string[]>(),
+  enqueued: [] as unknown[],
+}));
+
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+vi.mock("../middleware/agent-acl.js", () => ({
+  isAgentAdmin: vi.fn(async (userId: string, orgId: string) => state.agentAdmins.has(`${orgId}|${userId}`)),
+  isOrgAdmin: vi.fn(async () => false),
+  getRequesterId: (req: Request) => req.headers["x-user-id"] as string | undefined,
+  getOrgId: (req: Request) => req.headers["x-org-id"] as string | undefined,
+}));
+vi.mock("../middleware/require-auth.js", () => ({
+  requireAgentRun: vi.fn(async (_req: unknown, res: Response) => { res.status(401).json({ success: false }); }),
+  requireResultToken: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  resultRun: vi.fn(),
+}));
+vi.mock("../lib/service-assertion.js", () => ({ requireRuntime: (_req: unknown, _res: unknown, next: () => void) => next() }));
+vi.mock("../lib/users-jit.js", () => ({
+  findUserByAnyId: vi.fn(async (id: string) => (state.tables["User"] ?? []).find((u) => u["id"] === id) ?? null),
+  userIdAliasesFor: vi.fn(async (id: string) => [id]),
+  resolveCanonicalUserIdOrSelf: vi.fn(async (id: string) => id),
+  spacesUserIdForClawUser: vi.fn(async (id: string) => id),
+}));
+vi.mock("../lib/spaces-db.js", () => ({
+  getWorkspaceIdForUser: vi.fn(async () => null),
+  requestWorkspaceHint: (req: Request) => req.headers["x-spaces-workspace-id"] as string | undefined,
+}));
+vi.mock("../lib/conversation-access.js", () => ({
+  baseConversationId: (id: string) => id.split("__branch__")[0],
+  checkConversationAccess: vi.fn(async () => "unknown"),
+}));
+vi.mock("xyne-claw-shared/mcp/spaces-api/channels", () => ({
+  // An app-login route: only an agent's bot token gets an answer.
+  listChannels: vi.fn(async (params: { ids: string[]; memberUserId: string }, auth?: { agentToken?: string }) => {
+    if (!auth?.agentToken) throw new Error("Spaces API 401");
+    return { channels: params.ids.filter((id) => (state.members.get(id) ?? []).includes(params.memberUserId)).map((id) => ({ id })), hasMore: false };
+  }),
+}));
+vi.mock("../queue/scheduled-jobs-queue.js", () => ({
+  enqueueDelayedJob: vi.fn(async (data: unknown) => { state.enqueued.push(data); return "bull-1"; }),
+  enqueueCronJob: vi.fn(async () => undefined),
+  cancelJob: vi.fn(async () => undefined),
+  cancelCronJob: vi.fn(async () => undefined),
+}));
+vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: vi.fn() }));
+vi.mock("../repositories/index.js", () => ({ agentRunRepository: {}, chatMessageRepository: {} }));
+vi.mock("../repositories/agentRunRepository.js", () => ({ clawMetricsFields: () => ({}) }));
+vi.mock("../lib/spaces-api.js", () => ({ spacesAppFetch: vi.fn(), spacesAppFetchMultipart: vi.fn() }));
+// The channel check asks Spaces as the delivering agent's bot (acl/policies/spaces-target.ts).
+vi.mock("../surfaces/spaces/user-auth.js", () => ({
+  resolveAgentSpacesAuth: vi.fn(),
+  clawAgentIdForSlug: async (slug: string | undefined, orgId: string | undefined) =>
+    (state.tables["Agent"] ?? []).find((a: Record<string, unknown>) => a["slug"] === slug && a["orgId"] === orgId)?.["id"] ?? null,
+  resolveSpacesAccess: async (_userId: string, _ws: unknown, access: { clawAgentId?: string | null }) =>
+    access.clawAgentId ? { agentToken: `bot-of-${access.clawAgentId}` } : null,
+}));
+vi.mock("../lib/mention-lookups.js", () => ({ buildSpacesMentionLookups: vi.fn() }));
+vi.mock("../services/dashboardShareRefreshService.js", () => ({ isDashboardTask: () => false, refreshScheduledDashboardShare: vi.fn() }));
+vi.mock("./design-shares.js", () => ({ designShareUrl: vi.fn() }));
+vi.mock("../lib/scheduled-job-card.js", () => ({ deliverToJobThread: vi.fn() }));
+vi.mock("../surfaces/messaging/agent-tools.js", () => ({ notifyUser: vi.fn() }));
+vi.mock("../surfaces/messaging/ids.js", () => ({ channelOfConversationId: () => null }));
+vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => null) }));
+vi.mock("../mcp/adapters/fleet-stats.js", () => ({ normalizeError: (e: string) => e }));
+vi.mock("../lib/reveal-answer.js", () => ({ revealAnswerBody: (_req: unknown, _res: unknown, next: () => void) => next() }));
+// Agent visibility is acl/policies/agent.ts's (its relation filters are beyond the testkit).
+vi.mock("../acl/policies/agent.js", () => {
+  const find = (p: { orgId?: string }, slug: string) => (state.tables["Agent"] ?? []).find((a) => a["orgId"] === p.orgId && a["slug"] === slug);
+  const editor = (a: Record<string, any>, ids: string[]) => (state.tables["AgentShare"] ?? []).some((s) => s["agentId"] === a["id"] && ids.includes(s["userId"]));
+  return {
+    invoke: async (p: { ids: string[]; orgId?: string }, slug: string) => {
+      const a = find(p, slug);
+      return !!a && (a["scope"] === "global" || p.ids.includes(a["ownerUserId"]) || editor(a, p.ids));
+    },
+    edit: async (p: { userId: string; ids: string[]; orgId?: string }, slug: string) => {
+      const a = find(p, slug);
+      return !!a && (p.ids.includes(a["ownerUserId"]) || editor(a, p.ids) || state.agentAdmins.has(`${p.orgId}|${p.userId}`));
+    },
+    ownRun: (p: { kind: string; agentSlug?: string }, slug: string) => p.kind === "run" && p.agentSlug === slug,
+    // The real one filters on the shares relation; the in-memory store matches by the share rows.
+    editableWhere: (p: { ids: string[]; orgId: string }) => {
+      const shared = (state.tables["AgentShare"] ?? []).filter((s) => p.ids.includes(s["userId"] as string)).map((s) => s["agentId"]);
+      return { orgId: p.orgId, OR: [{ ownerUserId: { in: p.ids } }, { id: { in: shared } }] };
+    },
+  };
+});
+vi.mock("../db.js", async () => {
+  const { memoryDb } = await import("../acl/memory-db.testkit.js");
+  const db = memoryDb(new Proxy({}, {
+    get: (_t, model: string) => state.tables[model],
+    set: (_t, model: string, rows) => { state.tables[model] = rows; return true; },
+  }) as never);
+  return { prisma: db.client };
+});
+
+const { runAs } = await import("../acl/principal.js");
+type Principal = import("../acl/principal.js").Principal;
+const { handleScheduledJobResult, scheduledJobsRouter } = await import("./scheduled-jobs.js");
+
+const ORG1 = "org-1";
+const ORG2 = "org-2";
+const user = (userId: string, orgId = ORG1): Principal => ({ kind: "user", userId, ids: [userId], orgId });
+const A = user("user-a");
+const B = user("user-b");
+const D = user("user-d");
+const M = user("user-m");
+const C = user("user-c", ORG2);
+
+async function call(
+  p: Principal,
+  method: string,
+  url: string,
+  body: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: Record<string, any> }> {
+  const send = () => new Promise<{ status: number; body: Record<string, any> }>((resolve, reject) => {
+    let statusCode = 200;
+    const req = {
+      method,
+      url,
+      originalUrl: url,
+      path: new URL(url, "http://test").pathname,
+      headers: { "x-user-id": p.kind === "service" ? undefined : p.userId, "x-org-id": p.kind === "service" ? undefined : p.orgId, ...headers },
+      body,
+      query: Object.fromEntries(new URL(url, "http://test").searchParams),
+    } as unknown as Request;
+    const res = {
+      headersSent: false,
+      status(code: number) { statusCode = code; return this; },
+      setHeader() { return this; },
+      json(payload: Record<string, any>) { resolve({ status: statusCode, body: payload }); return this; },
+    } as unknown as Response;
+    (scheduledJobsRouter as unknown as { handle: (req: Request, res: Response, next: (err?: unknown) => void) => void })
+      .handle(req, res, (err?: unknown) => {
+        if (err && typeof err === "object" && "status" in err) resolve({ status: (err as { status: number }).status, body: {} });
+        else if (err) reject(err);
+        else resolve({ status: 404, body: {} });
+      });
+  });
+  return runAs(p, send);
+}
+
+const session = (spacesUserId: string) => ({ cookie: "spaces=1", "x-spaces-user-id": spacesUserId });
+const create = (over: Record<string, unknown> = {}) => ({ agentSlug: "helper", task: "digest", type: "once", delayMs: 60_000, ...over });
+
+beforeEach(() => {
+  state.agentAdmins = new Set([`${ORG1}|user-m`]);
+  state.members = new Map([["chan-a", ["spaces-a", "spaces-b"]]]);
+  state.enqueued = [];
+  state.tables = {
+    User: [{ id: "user-a", orgId: ORG1 }, { id: "user-b", orgId: ORG1 }, { id: "user-c", orgId: ORG2 }],
+    Agent: [
+      { id: "ag-1", slug: "helper", orgId: ORG1, scope: "personal", ownerUserId: "user-a" },
+      { id: "ag-2", slug: "global-bot", orgId: ORG1, scope: "global", ownerUserId: "user-m" },
+    ],
+    AgentShare: [{ id: "sh-1", agentId: "ag-1", userId: "user-d", role: "EDITOR" }],
+    ScheduledJob: [{
+      id: "job-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", task: "A's prompt", context: null, type: "cron",
+      status: "active", cronExpression: "0 9 * * *", delayMs: null, targetChannelId: null, channelId: null, conversationId: null,
+    }],
+    Conversation: [{ id: "chat-of-a", ownerUserId: "user-a", orgId: ORG1, kind: "direct" }],
+    UserSurfaceIdentity: [
+      { id: "usi-a", surfaceId: "spaces", surfaceWorkspaceId: "ws-1", surfaceUserId: "spaces-a", userId: "user-a", orgId: ORG1, status: "ACTIVE" },
+    ],
+  };
+});
+
+const jobs = () => state.tables["ScheduledJob"]!;
+
+describe("POST /scheduled-jobs (scheduled-jobs.ts:395)", () => {
+  it("schedules the owner's own agent into their own channel, conversation and workspace", async () => {
+    const res = await call(A, "POST", "/", create({ channelId: "chan-a", conversationId: "chat-of-a", workspaceId: "ws-1" }), session("spaces-a"));
+    expect(res.status).toBe(200);
+    expect(jobs()).toHaveLength(2);
+    expect(jobs()[1]).toMatchObject({ userId: "user-a", orgId: ORG1, channelId: "chan-a", conversationId: "chat-of-a", workspaceId: "ws-1" });
+  });
+
+  it("refuses another member's private agent, and another org's caller, creating nothing", async () => {
+    expect((await call(B, "POST", "/", create(), session("spaces-b"))).status).toBe(404);
+    expect((await call(C, "POST", "/", create())).status).toBe(404);
+    expect(jobs()).toHaveLength(1);
+    expect(state.enqueued).toEqual([]);
+  });
+
+  it("refuses a channel the person is not in, or any channel without their own Spaces session", async () => {
+    expect((await call(B, "POST", "/", create({ agentSlug: "global-bot", channelId: "chan-x" }), session("spaces-b"))).status).toBe(404);
+    expect((await call(B, "POST", "/", create({ agentSlug: "global-bot", channelId: "chan-a" }))).status).toBe(404);
+    expect(jobs()).toHaveLength(1);
+    expect((await call(B, "POST", "/", create({ agentSlug: "global-bot", channelId: "chan-a" }), session("spaces-b"))).status).toBe(200);
+  });
+
+  it("refuses another person's conversation and a workspace the person is not in", async () => {
+    expect((await call(B, "POST", "/", create({ agentSlug: "global-bot", conversationId: "chat-of-a" }))).status).toBe(404);
+    expect((await call(B, "POST", "/", create({ agentSlug: "global-bot", workspaceId: "ws-1" }))).status).toBe(404);
+    expect(jobs()).toHaveLength(1);
+  });
+
+  it("ignores an unverified workspace cookie for a workspace the person is not in", async () => {
+    const res = await call(B, "POST", "/", create({ agentSlug: "global-bot" }), { cookie: "xyne_last_workspace=ws-1" });
+    expect(res.status).toBe(200);
+    expect(jobs()[1]!["workspaceId"]).toBeNull();
+  });
+});
+
+describe("POST /scheduled-jobs from a run", () => {
+  const runOf = (sessionId: string, workspaceId?: string): Principal =>
+    ({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId, agentSlug: "helper", ...(workspaceId ? { workspaceId } : {}) });
+
+  beforeEach(() => {
+    state.tables["AgentRun"] = [
+      // A WhatsApp run: its channel is the phone chat, and it has no workspace.
+      { id: "ar-wa", sessionId: "sess-wa", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "wa-chat", conversationId: "wa-conv" },
+      { id: "ar-ask", sessionId: "sess-ask", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-ask", conversationId: "chat-ask" },
+      // Another person's run in a channel A's runs are not in.
+      { id: "ar-b", sessionId: "sess-b", userId: "user-b", orgId: ORG1, agentSlug: "helper", channelId: "chan-b", conversationId: "chat-b" },
+    ];
+  });
+
+  it("schedules into its own run's channel and conversation without a workspace", async () => {
+    const res = await call(runOf("sess-wa"), "POST", "/", create({ channelId: "wa-chat", conversationId: "wa-conv" }));
+    expect(res.status).toBe(200);
+    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "wa-chat", conversationId: "wa-conv" });
+  });
+
+  it("needs its recorded workspace and the Spaces check for any other channel", async () => {
+    expect((await call(runOf("sess-ask"), "POST", "/", create({ channelId: "chan-a" }))).status).toBe(404);
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-x" }))).status).toBe(404);
+    expect(jobs()).toHaveLength(1);
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-a" }))).status).toBe(200);
+  });
+
+  it("can't name another run's channel", async () => {
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/", create({ channelId: "chan-b" }))).status).toBe(404);
+    expect((await call(runOf("sess-b"), "POST", "/", create({ channelId: "chan-b" }))).status).toBe(404);
+    expect(jobs()).toHaveLength(1);
+  });
+});
+
+describe("PATCH /scheduled-jobs/:id (scheduled-jobs.ts:731)", () => {
+  it("lets the owner point results at a channel they are in, not at one they aren't", async () => {
+    expect((await call(A, "PATCH", "/job-a", { targetChannelId: "chan-x" }, session("spaces-a"))).status).toBe(404);
+    expect(jobs()[0]!["targetChannelId"]).toBeNull();
+    expect((await call(A, "PATCH", "/job-a", { targetChannelId: "chan-a" }, session("spaces-a"))).status).toBe(200);
+    expect(jobs()[0]!["targetChannelId"]).toBe("chan-a");
+  });
+
+  it("is the owner's only: no member, editor, admin or other org edits it", async () => {
+    for (const p of [B, D, M, C]) {
+      expect((await call(p, "PATCH", "/job-a", { task: "hijacked" })).status).toBe(404);
+    }
+    expect(jobs()[0]!["task"]).toBe("A's prompt");
+  });
+});
+
+describe("reading and controlling a job", () => {
+  it("GET /:id: the owner sees the text, an editor or admin sees it without, others not at all", async () => {
+    expect((await call(A, "GET", "/job-a")).body["data"]["task"]).toBe("A's prompt");
+    for (const p of [D, M]) {
+      const res = await call(p, "GET", "/job-a");
+      expect(res.status).toBe(200);
+      expect(res.body["data"]["task"]).toBeNull();
+    }
+    for (const p of [B, C]) expect((await call(p, "GET", "/job-a")).status).toBe(404);
+  });
+
+  it("GET /: lists a person's own jobs only, and another person's for an agent admin of their org", async () => {
+    expect((await call(B, "GET", "/")).body["data"]).toEqual([]);
+    expect((await call(B, "GET", "/?userId=user-a")).body["data"]).toEqual([]);
+    expect((await call(M, "GET", "/?userId=user-a")).body["data"].map((j: { id: string }) => j.id)).toEqual(["job-a"]);
+    expect((await call(C, "GET", "/?agentSlug=helper")).body["data"]).toEqual([]);
+  });
+
+  it("DELETE /:id: the owner or an agent admin of the org; a member or another org is refused", async () => {
+    for (const p of [B, D, C]) expect((await call(p, "DELETE", "/job-a")).status).toBe(404);
+    expect(jobs()[0]!["status"]).toBe("active");
+    expect((await call(M, "DELETE", "/job-a")).status).toBe(200);
+    expect(jobs()[0]!["status"]).toBe("cancelled");
+  });
+});
+
+describe("a run listing jobs (GET / and /runs)", () => {
+  const agentJob = (id: string, orgId: string, agentSlug: string) => ({
+    id, userId: "agent", orgId, agentSlug, task: "t", context: null, type: "cron", status: "active",
+    cronExpression: "0 9 * * *", delayMs: null, targetChannelId: null, channelId: null, conversationId: null,
+  });
+  const run = (userId: string, orgId: string | undefined, agentSlug: string): Principal =>
+    ({ kind: "run", userId, ids: [userId], orgId, sessionId: `s-${userId}`, agentSlug });
+  const noOrgHeader = { "x-org-id": "" };
+  const ids = (res: { body: Record<string, any> }) => (res.body["data"] as Array<{ id: string }>).map((j) => j.id).sort();
+
+  beforeEach(() => {
+    state.tables["ScheduledJob"]!.push(agentJob("job-g1", ORG1, "helper"), agentJob("job-g2", ORG1, "global-bot"), agentJob("job-g3", ORG2, "helper"));
+    state.tables["ScheduledJobRun"] = [
+      { id: "r-1", scheduledJobId: "job-g1", createdAt: new Date(), scheduledJob: {} },
+      { id: "r-3", scheduledJobId: "job-g3", createdAt: new Date(), scheduledJob: {} },
+    ];
+  });
+
+  it("an agent's own run sees its own agent's jobs in its org, never another org's or agent's", async () => {
+    const r = run("agent", ORG1, "helper");
+    expect(ids(await call(r, "GET", "/", {}, noOrgHeader))).toEqual(["job-g1"]);
+    expect(ids(await call(r, "GET", "/?agentSlug=global-bot", {}, noOrgHeader))).toEqual([]);
+    expect(ids(await call(r, "GET", "/runs?agentSlug=helper", {}, noOrgHeader))).toEqual(["r-1"]);
+    expect(ids(await call(r, "GET", "/runs?agentSlug=global-bot", {}, noOrgHeader))).toEqual([]);
+  });
+
+  it("a run with no org lists nothing", async () => {
+    const r = run("agent", undefined, "helper");
+    expect(ids(await call(r, "GET", "/", {}, noOrgHeader))).toEqual([]);
+    expect(ids(await call(r, "GET", "/runs?agentSlug=helper", {}, noOrgHeader))).toEqual([]);
+  });
+
+  it("a person's run sees its person's jobs in its org", async () => {
+    expect(ids(await call(run("user-a", ORG1, "helper"), "GET", "/", {}, noOrgHeader))).toEqual(["job-a"]);
+  });
+});
+
+describe("a job's result (handleScheduledJobResult)", () => {
+  beforeEach(() => {
+    state.tables["AgentRun"] = [
+      { id: "ar-1", sessionId: "sess-job-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", scheduledJobId: "job-a", rootSessionId: "sess-job-a" },
+      { id: "ar-2", sessionId: "sess-chat-a", userId: "user-a", orgId: ORG1, agentSlug: "helper", scheduledJobId: null, rootSessionId: "sess-chat-a" },
+      // A recovery retry's row, written before its dispatch with its root's binding copied.
+      { id: "ar-3", sessionId: "sess-retry", userId: "user-a", orgId: ORG1, agentSlug: "helper", scheduledJobId: "job-a", rootSessionId: "sess-job-a" },
+    ];
+  });
+
+  it("takes the run the scheduler started for this job, or a recovery retry of it", async () => {
+    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).status).toBe(200);
+    expect((await handleScheduledJobResult({ sid: "sess-retry", uid: "user-a" }, "job-a", {})).status).toBe(200);
+  });
+
+  it("delivers once per run: a repeat for a session already delivered is acked and does nothing", async () => {
+    state.tables["ScheduledJobRun"] = [{ id: "jr-1", scheduledJobId: "job-a", sessionId: "sess-job-a", status: "completed", completedAt: new Date() }];
+    const repeat = await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", { sessionId: "sess-job-a", status: "completed" });
+    expect(repeat.status).toBe(200);
+    expect(repeat.after).toBeUndefined();
+    // A run still waiting for its result is delivered.
+    state.tables["ScheduledJobRun"] = [{ id: "jr-1", scheduledJobId: "job-a", sessionId: "sess-job-a", status: "started", completedAt: null }];
+    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", {})).after).toBeTypeOf("function");
+  });
+
+  it("refuses a session with no row: nothing ties it to the job", async () => {
+    expect((await handleScheduledJobResult({ sid: "sess-unbound", uid: "user-a" }, "job-a", {})).status).toBe(403);
+  });
+
+  it("refuses another run of the job's owner, and this job's run under another user", async () => {
+    expect((await handleScheduledJobResult({ sid: "sess-chat-a", uid: "user-a" }, "job-a", {})).status).toBe(403);
+    expect((await handleScheduledJobResult({ sid: "sess-job-a", uid: "user-b" }, "job-a", {})).status).toBe(403);
+  });
+});

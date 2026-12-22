@@ -331,7 +331,7 @@ type ContainerReader = { as: 'transitContainer'; caller: TransitCaller } | { as:
 function containerReader(path: string): ContainerReader {
   const caller = clientFileCaller();
   if (caller) return { as: 'transitContainer', caller };
-  if (!config.enc.apiClientEncryptionEnabled) return { as: 'plaintext' };
+  if (!config.enc.enableDbEncryption) return { as: 'plaintext' };
   throw new Error(`Encrypted file can only be read by a client that decrypts it: ${path}`);
 }
 

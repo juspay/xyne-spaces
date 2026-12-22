@@ -5,10 +5,9 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
-import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
+import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
-import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import {
@@ -108,6 +107,10 @@ import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-d
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { guard } from "../acl/guard.js";
+import { enterAs } from "../acl/principal.js";
+import { appEventSender, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
+import * as session from "../acl/policies/session.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
 import {
@@ -216,7 +219,7 @@ function modelRefusalNotice(rawErr: string): string | null {
 
 async function scheduleCapacityRetryIfNeeded(
   ctx: SessionContext,
-  payload: { status?: string; error?: unknown; emptyReason?: string; provider?: string; model?: string },
+  payload: { sessionId?: string; status?: string; error?: unknown; emptyReason?: string; provider?: string; model?: string },
   interactive: boolean,
 ): Promise<boolean> {
   // Experiments run their own recovery loop (experiment supervisor); don't
@@ -247,6 +250,8 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.resultForwardUrl ? { eventType: "automation" } : {}),
     ...(provider ? { provider } : {}),
     ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
+    ...(isAgentRunUser(ctx.senderId) ? { agentOwned: true } : {}),
+    ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
   };
 
   let card: { messageId: string; spacesAppId?: string } | undefined;
@@ -288,51 +293,6 @@ async function scheduleCapacityRetryIfNeeded(
   return true;
 }
 
-
-/**
- * True when the agent opted out of the "Live preview" thread message via
- * `agent.config.hideLivePreview`. Called once per run (the announce is one-shot).
- * Fail-open: a lookup error keeps the default behaviour of posting it, but is
- * logged so an opted-out agent that starts posting again can be explained.
- */
-async function isLivePreviewMessageHidden(
-  ctx: { agentId?: string | undefined; agentOrgId?: string | null | undefined; agentSlug?: string | undefined },
-  log: { warn: (msg: string, meta?: Record<string, unknown>) => void },
-): Promise<boolean> {
-  const { agentId, agentOrgId, agentSlug } = ctx;
-  // A context resolved from an older run-recovery record can lack agentId;
-  // fall back to the org-scoped slug (unique per org) before assuming opt-in.
-  if (!agentId && !(agentOrgId && agentSlug)) return false;
-  try {
-    const agent = agentId
-      ? await prisma.agent.findUnique({ where: { id: agentId }, select: { config: true } })
-      : await prisma.agent.findUnique({
-          where: { orgId_slug: { orgId: agentOrgId!, slug: agentSlug! } },
-          select: { config: true },
-        });
-    const config = agent?.config as { hideLivePreview?: unknown } | null | undefined;
-    return config?.hideLivePreview === true;
-  } catch (err) {
-    log.warn("hideLivePreview lookup failed; posting live preview message", { agentId, agentOrgId, agentSlug, error: errMsg(err) });
-    return false;
-  }
-}
-
-// Per-process dedup for the one-shot sandbox preview announce. Claw also
-// guards against re-emit on its side; this Set is the second layer in case
-// run-recovery re-delivers the same payload. Bounded (FIFO) so it can't grow
-// unbounded over the process lifetime — every announced sessionId used to be
-// retained forever.
-const announcedSandboxPreviews = new Set<string>();
-const ANNOUNCED_PREVIEWS_MAX = 5000;
-function rememberAnnouncedPreview(sessionId: string): void {
-  announcedSandboxPreviews.add(sessionId);
-  if (announcedSandboxPreviews.size > ANNOUNCED_PREVIEWS_MAX) {
-    // Drop the oldest insertion (Set preserves insertion order).
-    const oldest = announcedSandboxPreviews.values().next().value;
-    if (oldest !== undefined) announcedSandboxPreviews.delete(oldest);
-  }
-}
 
 const router = Router();
 
@@ -619,7 +579,9 @@ import {
   type OutgoingAttachment,
   prepareAgentResultForPosting,
 } from "../surfaces/spaces/attachments.js";
-import { internalServiceHeaders, runCallbackHeaders } from "../lib/internal-service-auth.js";
+import { internalServiceHeaders, isOwnUrl } from "../lib/internal-service-auth.js";
+import { postOwnCallback } from "../lib/run-callbacks.js";
+import { deskCanvasOf } from "../lib/callback-binding.js";
 import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
@@ -946,7 +908,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   const event = req.body as WebhookEvent;
   const { eventType, payload } = event;
 
-  if (!["USER_MENTIONED", "APP_MENTIONED", "DIRECT_MESSAGE"].includes(eventType)) {
+  if (!RUN_EVENT_TYPES.includes(eventType)) {
     res.json({ success: true });
     return;
   }
@@ -2774,9 +2736,12 @@ export async function handleAutomationWebhook(
           ? { conversationId: agentRunConversationId(sessionId!) }
           : payload.conversationId ? { conversationId: payload.conversationId } : {}),
         ...(payload.channelId ? { channelId: payload.channelId } : {}),
+        ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       },
-      { userId },
+      // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), since an
+      // agent's own run is moved to a conversation of its own above.
+      { userId, ...(deskCanvasOf(payload.conversationId) ? { canvasConversationId: payload.conversationId! } : {}) },
     );
   } catch (err) {
     clog.error(
@@ -2831,7 +2796,10 @@ export async function handleAutomationWebhook(
     const recoveryPayload = {
       userId: clawUserId,
       task: task!,
-      conversationId: payload.conversationId ?? "",
+      // A retry of an agent's own run gets its new session's conversation; a desk canvas's, a
+      // binding of its new session (run-recovery-worker.ts dispatchRetry).
+      conversationId: agentOwned ? agentRunConversationId(runSessionId) : payload.conversationId ?? "",
+      ...(agentOwned ? { agentOwned: true } : {}),
       agentSlug,
       orgId: agent.orgId,
       eventType: "automation",
@@ -2905,7 +2873,7 @@ export async function handleAutomationWebhook(
  * callback / any automation forward). Best-effort, service-signed; matches the
  * autodraft-callback payload shape the Spaces side expects.
  */
-async function forwardResult(
+export async function forwardResult(
   url: string,
   payload: {
     sessionId?: string;
@@ -2915,8 +2883,6 @@ async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
-  /** The run's user: an internal target (a claw run-result callback) takes the run's token. */
-  runUserId?: string,
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
   // run-agent.step.ts) reads the forwarded `result` field, runs JSON.parse on it
@@ -2960,6 +2926,34 @@ async function forwardResult(
     forwardFailure("refused_origin", "target origin is neither internal nor an allowed external callback — result DROPPED");
     return;
   }
+  const forwardBody = {
+    sessionId: payload.sessionId,
+    status: payload.status,
+    result: resultField,
+    ...(payload.error ? { error: payload.error } : {}),
+    ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+    // What the run looked things up with, for an internal caller judging the result
+    // (agent proactivity's check before posting).
+    ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
+  };
+  // A claw-auth target (a desk canvas's callback): the function its route calls, as the run (its
+  // row's user and agent, the ones its token names).
+  if (isOwnUrl(url)) {
+    const run = payload.sessionId
+      ? await prisma.agentRun.findUnique({ where: { sessionId: payload.sessionId }, select: { userId: true, agentSlug: true } }).catch(() => null)
+      : null;
+    if (!payload.sessionId || !run) {
+      forwardFailure("no_run", "a claw-auth target takes the run, and this result names none — result DROPPED");
+      return;
+    }
+    try {
+      const res = await postOwnCallback({ sessionId: payload.sessionId, userId: run.userId, agentSlug: run.agentSlug }, url, forwardBody, { timeoutMs: 60_000 });
+      if (!res.ok) forwardFailure(`http_${res.status}`, "delivery rejected by claw-auth's own callback");
+    } catch (err) {
+      forwardFailure("in_process_error", errMsg(err));
+    }
+    return;
+  }
   let deliveryUrl = url;
   if (forwardToInternal && CONFIG.spacesInternalUrl) {
     const publicSelfOrigins = [CONFIG.spacesBackendUrl, CONFIG.selfUrl]
@@ -2969,8 +2963,8 @@ async function forwardResult(
     if (publicSelfOrigins.includes(targetOrigin)) {
       try {
         const target = new URL(url);
-        // a shared public host serves claw-auth under /claw: those paths stay on claw-auth, not the backend.
-        const internal = new URL(target.pathname.startsWith("/claw/") ? CONFIG.internalUrl : CONFIG.spacesInternalUrl);
+        // A shared public host's /claw paths are claw-auth's, called as functions above.
+        const internal = new URL(CONFIG.spacesInternalUrl);
         target.protocol = internal.protocol;
         target.host = internal.host;
         deliveryUrl = target.toString();
@@ -2986,20 +2980,9 @@ async function forwardResult(
       headers: {
         "Content-Type": "application/json",
         // Our own services get a service assertion; external callback targets never do.
-        ...(forwardToInternal
-          ? payload.sessionId && runUserId ? runCallbackHeaders({ sessionId: payload.sessionId, userId: runUserId }, deliveryUrl) : internalServiceHeaders("POST", deliveryUrl)
-          : {}),
+        ...(forwardToInternal ? internalServiceHeaders("POST", deliveryUrl) : {}),
       },
-      body: JSON.stringify({
-        sessionId: payload.sessionId,
-        status: payload.status,
-        result: resultField,
-        ...(payload.error ? { error: payload.error } : {}),
-        ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
-        // What the run looked things up with, for an internal caller judging the result
-        // (agent proactivity's check before posting).
-        ...(forwardToInternal && payload.toolsUsed?.length ? { toolsUsed: payload.toolsUsed } : {}),
-      }),
+      body: JSON.stringify(forwardBody),
     }, { timeoutMs: 60_000 });
     if (!res.ok) {
       // 401/403 on an internal-classified target is the L-18 misconfiguration
@@ -3082,108 +3065,113 @@ async function publishThreadArtifactShare(
   }
 }
 
-router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), revealAnswerBody, async (req: Request, res: Response) => {
-  const payload = req.body as {
-    sessionId?: string;
-    userId?: string;
-    status?: string;
-    result?: string;
-    reasoning?: string;
-    error?: string;
-    toolsUsed?: string[];
-    toolInvocations?: unknown;
-    tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-    latency?: {
-      totalMs?: number;
-      llmTotalMs?: number;
-      llmDecodeMs?: number;
-      llmWaitMs?: number;
-      llmTurns?: number;
-      llmRetries?: number;
-      firstTurnTtftMs?: number;
-      tokensPerSec?: number;
-      toolMs?: number;
-      lastRetryReason?: string;
-    };
-    /** Run-level outcome of the citation-reflection pass. */
-    citationReflection?: {
-      outcome?: string;
-      initialCited?: boolean;
-      sourcesWereCiteable?: boolean;
-      finalCited?: boolean;
-      rounds?: number;
-    };
-    /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
-    llmCalls?: unknown;
-    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
-    pendingResponses?: Array<{ responseId: string; message: string }>;
-    // Set when the worker called the suggest-goal tool. claw-auth renders a
-    // one-click button below the agent's reply so the user can promote the
-    // remaining work to a /goal autonomous loop. See start-goal handling in
-    // flow-action.ts. Only present when the agent's config has
-    // suggestGoal=true AND the tool was actually called this turn.
-    pendingGoalSuggestion?: { condition: string; rationale: string };
-    provider?: string;
-    model?: string;
-    localHarness?: {
-      provider: string;
-      harnessName: string;
-      label: string;
-      ownerName: string;
-      deviceName?: string;
-    };
-    localHarnessUnreachable?: boolean;
-    localHarnessProvider?: string;
-    fastMode?: boolean;
-    // Conversation identity claw ships on every callback (see
-    // xyne-claw/src/routes/run.ts:1040-1046). Used by the conv-keyed
-    // fallback below — needed because /goal refires (and other code paths
-    // that re-dispatch /run) mint a fresh sessionId that claw-auth never
-    // registered, so the per-sessionId lookup misses.
-    conversationId?: string | null;
-    agentSlug?: string | null;
-    // Set by claw when a run delivered nothing user-visible AFTER a provider
-    // fallback (429 / quota / empty completion). Lets the empty-result notice
-    // below tell the user it was a provider capacity issue — with the safe
-    // underlying detail (e.g. "HTTP 429 quota_exceeded") — instead of the
-    // generic "I wasn't able to produce a response". See xyne-claw run.ts.
-    // "no_output" is the other shape: the run reached the success path having
-    // produced nothing at all — usually a turn that ended mid-thought without
-    // writing. Reported so a blank answer is diagnosable instead of a mystery.
-    emptyReason?: "provider_capacity" | "no_output";
-    emptyReasonDetail?: string;
-    // Digital Twin mention flow: the structured delivery produced by the
-    // mandatory twin_deliver tool (react and/or reply, and where). Absent when
-    // the model never delivered — claw-auth then stays silent (fail-closed).
-    twinDelivery?: TwinDelivery;
-    // Plan mode: set by claw's propose-plan terminal tool when a plan-mode
-    // Turn 1 finishes. Renders the plan card in the thread (proposed → Approve
-    // gate, or trivial → auto-execute Turn 2). Wire contract, never for twin.
-    pendingPlan?: { title: string; desc?: string; document?: string; todos: Array<{ id: string; title: string }>; trivial: boolean };
-    // Agent authoring: set by claw's propose-agent terminal tool. Renders the
-    // `agent` artifact card (variant "draft", phase "pending") and awaits the
-    // user's approval — nothing is created until they approve. A union because
-    // the same card serves other agent surfaces (a read-only profile next).
-    pendingAgentCard?:
-      | { variant: "draft"; agent: DraftAgentSpec }
-      | { variant: "profile"; slug?: string }
-      // "which agents can do X?" — a stack of read-only cards, capped server-side.
-      | { variant: "profile-list"; slugs: string[] }
-      // "list all my agents" — counts only, with a link into the library.
-      | { variant: "summary" };
-    // Connector cards to post alongside the reply, so the user can connect
-    // without leaving the conversation.
-    pendingConnectorSuggestions?: PendingConnectorSuggestions;
-    // AI provider cards the agent's suggest-providers call queued.
-    pendingProviderSuggestions?: PendingProviderSuggestions;
-    blockedConnectors?: string[];
-  };
-
-  const sessionId = payload.sessionId ?? "";
-
+router.post("/result", requireRuntime, requireResultToken((req) => (req.body as { sessionId?: string })?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request, res: Response) => {
   // Acknowledge immediately (per-run token already verified by
   // requireResultToken middleware).
   res.json({ success: true });
+  await handleRunResult(req.body as RunResultPayload);
+});
+
+/** A run's result, as /result takes it (its token checked against its session). */
+export interface RunResultPayload {
+  sessionId?: string;
+  userId?: string;
+  status?: string;
+  result?: string;
+  reasoning?: string;
+  error?: string;
+  toolsUsed?: string[];
+  toolInvocations?: unknown;
+  tokenUsage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  latency?: {
+    totalMs?: number;
+    llmTotalMs?: number;
+    llmDecodeMs?: number;
+    llmWaitMs?: number;
+    llmTurns?: number;
+    llmRetries?: number;
+    firstTurnTtftMs?: number;
+    tokensPerSec?: number;
+    toolMs?: number;
+    lastRetryReason?: string;
+  };
+  /** Run-level outcome of the citation-reflection pass. */
+  citationReflection?: {
+    outcome?: string;
+    initialCited?: boolean;
+    sourcesWereCiteable?: boolean;
+    finalCited?: boolean;
+    rounds?: number;
+  };
+  /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
+  llmCalls?: unknown;
+  attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+  pendingResponses?: Array<{ responseId: string; message: string }>;
+  // Set when the worker called the suggest-goal tool. claw-auth renders a
+  // one-click button below the agent's reply so the user can promote the
+  // remaining work to a /goal autonomous loop. See start-goal handling in
+  // flow-action.ts. Only present when the agent's config has
+  // suggestGoal=true AND the tool was actually called this turn.
+  pendingGoalSuggestion?: { condition: string; rationale: string };
+  provider?: string;
+  model?: string;
+  localHarness?: {
+    provider: string;
+    harnessName: string;
+    label: string;
+    ownerName: string;
+    deviceName?: string;
+  };
+  localHarnessUnreachable?: boolean;
+  localHarnessProvider?: string;
+  fastMode?: boolean;
+  // Conversation identity claw ships on every callback (see
+  // xyne-claw/src/routes/run.ts:1040-1046). Used by the conv-keyed
+  // fallback below — needed because /goal refires (and other code paths
+  // that re-dispatch /run) mint a fresh sessionId that claw-auth never
+  // registered, so the per-sessionId lookup misses.
+  conversationId?: string | null;
+  agentSlug?: string | null;
+  // Set by claw when a run delivered nothing user-visible AFTER a provider
+  // fallback (429 / quota / empty completion). Lets the empty-result notice
+  // below tell the user it was a provider capacity issue — with the safe
+  // underlying detail (e.g. "HTTP 429 quota_exceeded") — instead of the
+  // generic "I wasn't able to produce a response". See xyne-claw run.ts.
+  // "no_output" is the other shape: the run reached the success path having
+  // produced nothing at all — usually a turn that ended mid-thought without
+  // writing. Reported so a blank answer is diagnosable instead of a mystery.
+  emptyReason?: "provider_capacity" | "no_output";
+  emptyReasonDetail?: string;
+  // Digital Twin mention flow: the structured delivery produced by the
+  // mandatory twin_deliver tool (react and/or reply, and where). Absent when
+  // the model never delivered — claw-auth then stays silent (fail-closed).
+  twinDelivery?: TwinDelivery;
+  // Plan mode: set by claw's propose-plan terminal tool when a plan-mode
+  // Turn 1 finishes. Renders the plan card in the thread (proposed → Approve
+  // gate, or trivial → auto-execute Turn 2). Wire contract, never for twin.
+  pendingPlan?: { title: string; desc?: string; document?: string; todos: Array<{ id: string; title: string }>; trivial: boolean };
+  // Agent authoring: set by claw's propose-agent terminal tool. Renders the
+  // `agent` artifact card (variant "draft", phase "pending") and awaits the
+  // user's approval — nothing is created until they approve. A union because
+  // the same card serves other agent surfaces (a read-only profile next).
+  pendingAgentCard?:
+    | { variant: "draft"; agent: DraftAgentSpec }
+    | { variant: "profile"; slug?: string }
+    // "which agents can do X?" — a stack of read-only cards, capped server-side.
+    | { variant: "profile-list"; slugs: string[] }
+    // "list all my agents" — counts only, with a link into the library.
+    | { variant: "summary" };
+  // Connector cards to post alongside the reply, so the user can connect
+  // without leaving the conversation.
+  pendingConnectorSuggestions?: PendingConnectorSuggestions;
+  // AI provider cards the agent's suggest-providers call queued.
+  pendingProviderSuggestions?: PendingProviderSuggestions;
+  blockedConnectors?: string[];
+}
+
+/** A run's result (/result, after its ack): finalize, deliver, drain the conversation's queue. */
+export async function handleRunResult(payload: RunResultPayload): Promise<void> {
+  const sessionId = payload.sessionId ?? "";
 
   // Free the twin concurrency slot on ANY terminal callback (completed /
   // failed). Cheap no-op ZREM for non-twin sessions; the limiter's
@@ -3226,14 +3214,12 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       }
     }
 
-    let ctx = await resolveSessionContext(
-      sessionId,
-      payload.conversationId,
-      payload.agentSlug,
-      // Twin runs are per-user: disambiguate the conv-index fallback by the
-      // mentioned user claw echoes back, else two twins in one thread collide.
-      payload.userId,
-    );
+    let ctx = await resolveResultContext(sessionId);
+    if (!ctx) {
+      // Nothing of this run's to settle: never drain or release a queue the body named.
+      resultConversationId = "";
+      resultAgentSlug = "";
+    }
     ctx = await ensureSessionContextOrg(ctx, sessionId);
     resultConversationId = ctx?.conversationId ?? resultConversationId;
     resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
@@ -3784,7 +3770,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // the user finding it undone hours later. The retry is a fresh dispatch
       // carrying the same resultForwardUrl, so its eventual success forwards on.
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
-      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "", ctx.senderId);
+      await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "");
       return;
     }
 
@@ -4056,7 +4042,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
-    await forwardResult(ctx.resultForwardUrl, payload, forwardText, ctx.senderId);
+    await forwardResult(ctx.resultForwardUrl, payload, forwardText);
     return;
   }
 
@@ -5537,7 +5523,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     }
     scheduleAgentRunQueueDrain();
   }
-});
+}
 
 // ── Plan card render (todo-write → ui-widget progress event) ────────────────
 // Post the live todo checklist once, then updateMessage it IN PLACE on every
@@ -6081,7 +6067,7 @@ const prEventQueue = new Map<string, Promise<unknown>>();
  * one with an active principal there.
  *   { agentSlug, workspaceId, sessionId, task, context?, callbackUrl, conversationId?, channelId? }
  */
-router.post("/automation", requireSpacesService, async (req: Request, res: Response) => {
+router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const agentSlug = typeof body["agentSlug"] === "string" ? body["agentSlug"].trim() : "";
   const workspaceId = typeof body["workspaceId"] === "string" ? body["workspaceId"] : "";
@@ -6109,11 +6095,11 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
 });
 
 // The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
-router.post("/agent-conversation", requireSpacesService, handleAgentConversationTurn);
-router.post("/agent-conversation/cancel", requireSpacesService, handleAgentConversationCancel);
-router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), handleAgentConversationProgress);
+router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationTurn);
+router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), handleAgentConversationCancel);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: session.own } }), handleAgentConversationProgress);
 
-router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
+router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
 
@@ -6446,7 +6432,7 @@ async function renderUiWidget(
 // xyne-claw POSTs here on every tool_execution_start (throttled to 10s).
 // We look up the session, then call updateMessage on the progress placeholder.
 
-router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), revealProgressBody, async (req: Request, res: Response) => {
+router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.sessionId), guard({ who: ["run"], body: { sessionId: session.own } }), revealProgressBody, async (req: Request, res: Response) => {
   // Acknowledge immediately — we never block xyne-claw
   res.json({ success: true });
   await handleRunProgress({ ...req.body, sessionId: resultRun(res).sid });
@@ -6457,18 +6443,14 @@ router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.s
  * Also called in-process by run-stream.ts for the same events, never by a request back to
  * claw-auth: the mesh doesn't let claw-auth call itself.
  */
-export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl, sandboxId } = body as {
+export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation } = body as {
     sessionId?: string;
     toolLabel?: string;
     toolInvocation?: unknown;
-    sandboxPreviewUrl?: string;
-    sandboxCodePreviewUrl?: string;
-    sandboxTermUrl?: string;
-    sandboxId?: string;
   };
   // The run's own conversation and agent (its session, a refired run's recovery context, else
   // its row), never ones the body names: a run's progress can't attach it to another
-  // conversation. For progress that needs ctx (sandbox-preview announce, label updates).
+  // conversation. For progress that needs ctx (label updates).
   const own = sessionId
     ? (await getSession(sessionId).catch(() => null))
       ?? (await getRecoveryContextForSession(sessionId).catch(() => null))
@@ -6633,98 +6615,6 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     return;
   }
 
-  // One-shot sandbox preview announce — claw fires this the first time a kata
-  // session is acquired, so the user gets a clickable noVNC link in the channel
-  // while the agent is still working. claw-side guards against re-emit, but we
-  // also check the in-memory Set here in case run-recovery re-delivers.
-  if (sandboxPreviewUrl && sandboxId) {
-    if (announcedSandboxPreviews.has(sessionId)) return;
-    // Resolve the run context BEFORE marking this run as announced. Claw emits
-    // the preview once per run; if we marked it first and the lookup missed
-    // (sandbox started before the session was registered, Redis blip), a
-    // run-recovery re-delivery would be dropped by the dedup and the preview
-    // lost with no trace (XYNE-66341).
-    const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug).catch((err) => {
-      clog.warn(`[webhook/progress] sandbox preview: session context lookup threw for ${sessionId}: ${errMsg(err)}`);
-      return null;
-    });
-    if (!ctx) {
-      clog.warn(
-        `[webhook/progress] sandbox preview dropped: no session context (sessionId=${sessionId} sandboxId=${sandboxId} conversationId=${conversationId ?? "-"} agentSlug=${agentSlug ?? "-"}); a re-delivery can still announce it`,
-      );
-      return;
-    }
-    // Re-check after the await: a concurrent re-delivery may have won the race.
-    if (announcedSandboxPreviews.has(sessionId)) return;
-    rememberAnnouncedPreview(sessionId);
-    const log = createLogger("webhook/progress", ctx.traceId ?? sessionId.slice(0, 8));
-    const ingest = await ingestSandboxPreviewSignals(
-      { conversationId: ctx.conversationId, userId: ctx.senderId, orgId: ctx.agentOrgId ?? null, runId: sessionId },
-      {
-        sandboxId,
-        sandboxPreviewUrl,
-        ...(sandboxCodePreviewUrl ? { sandboxCodePreviewUrl } : {}),
-      },
-    );
-    if (!ingest.recorded) {
-      // Without the ownership row the sandbox access check returns 403
-      // unknown-sandbox, so posting the link would hand the user a dead URL.
-      log.error("Sandbox preview ownership row not recorded; not posting preview link", {
-        sessionId,
-        sandboxId,
-        conversationId: ctx.conversationId,
-        reason: ingest.reason ?? "unknown",
-      });
-    }
-    if (ctx.responseMode !== "conversation") return;
-    // Per-agent opt-out (agent.config.hideLivePreview). Only the thread message is
-    // suppressed — the ownership row above is still written, because the sandbox
-    // router's access check (and the Workspace pane) depend on it.
-    if (await isLivePreviewMessageHidden(ctx, log)) {
-      log.info(`Sandbox preview message suppressed by agent config (sandboxId=${sandboxId} agentId=${ctx.agentId ?? "-"} agentSlug=${ctx.agentSlug ?? "-"})`);
-      return;
-    }
-    if (!ingest.recorded) {
-      try {
-        await postAgentMessage(
-          { spacesAppUserId: ctx.spacesAppUserId, bot: ctx.bot },
-          {
-            channelId: ctx.channelId,
-            conversationId: ctx.conversationId,
-            markdownText: systemNote("Live preview couldn't be attached to this conversation, so it isn't available for this run."),
-            metadata: { contentFormat: "markdown" },
-          },
-        );
-      } catch (err) {
-        log.warn("Failed to post sandbox preview failure note", { error: errMsg(err) });
-      }
-      return;
-    }
-    try {
-      await postAgentMessage(
-        { spacesAppUserId: ctx.spacesAppUserId, bot: ctx.bot },
-        {
-          channelId: ctx.channelId,
-          conversationId: ctx.conversationId,
-          markdownText: [
-            systemNote("**Live preview**"),
-            "",
-            systemNote("This agent is working in a browser you can watch — and take over — from this channel."),
-            "",
-            systemNote(`Browser: ${sandboxPreviewUrl}`),
-            ...(sandboxCodePreviewUrl ? [systemNote(`Code changes: ${sandboxCodePreviewUrl}/`)] : []),
-            ...(sandboxTermUrl ? [systemNote(`Terminal: ${sandboxTermUrl}`)] : []),
-          ].join("\n"),
-          metadata: { contentFormat: "markdown" },
-        }
-      );
-      log.info(`Sandbox preview announced: ${sandboxPreviewUrl} (sandboxId=${sandboxId} agentId=${ctx.agentId ?? "-"} agentSlug=${ctx.agentSlug ?? "-"})`);
-    } catch (err) {
-      log.warn("Failed to announce sandbox preview", { error: errMsg(err) });
-    }
-    return;
-  }
-
   if (!toolLabel) return;
 
   // Record progress for the Agent Control Center (fire-and-forget)
@@ -6795,7 +6685,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
 // token (x-spaces-event) it signed: names the sender (sub), the agent's app
 // (app), and binds the exact body (bh). No app secret, and the user comes from
 // the token, never from the body alone.
-router.post("/app/:appId", async (req: Request, res: Response): Promise<void> => {
+async function verifyAppEvent(req: Request, res: Response, next: () => void): Promise<void> {
   const appId = req.params["appId"];
   if (typeof appId !== "string" || !appId) {
     res.status(400).json({ success: false, error: "appId is required" });
@@ -6841,7 +6731,17 @@ router.post("/app/:appId", async (req: Request, res: Response): Promise<void> =>
 
   res.locals["clawAgentRow"] = agentRow;
   res.locals["spacesEvent"] = ev;
-  return handleWebhook(req, res, clawUserToken);
-});
+  res.locals["clawUserToken"] = clawUserToken;
+  // The rest of the event acts as its sender, the person the token names. A sender with no
+  // Claw account yet only gets the setup notice (handleWebhook), which reads no one's rows.
+  const sender = await appEventSender(ev, agentRow);
+  if (!sender) return handleWebhook(req, res, clawUserToken);
+  enterAs(req, sender, next);
+}
+
+// The event's conversation is the one Spaces delivered it in (the token binds the body); its sender
+// writes to it like any other writer (webhook-acl.ts senderWritesConversation).
+router.post("/app/:appId", verifyAppEvent, guard({ who: ["user"] }), senderWritesConversation, async (req: Request, res: Response): Promise<void> =>
+  handleWebhook(req, res, res.locals["clawUserToken"] as string | undefined));
 
 export { router as webhookRouter };

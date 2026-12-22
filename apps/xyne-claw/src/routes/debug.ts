@@ -71,6 +71,7 @@ import {
 import { createLogger } from "../logger.js";
 import { currentOwnerPod, podAddress, podName } from "../run-ownership.js";
 import { serviceAuthHeaders } from "../service-assertion.js";
+import { safeFetch } from "../safe-fetch.js";
 const log = createLogger("debug");
 
 const DEBUG_FORWARDED_HEADER = "x-debug-forwarded-from";
@@ -104,12 +105,12 @@ async function forwardToOwnerPod(req: Request, res: Response, sessionId: string)
   }
   try {
     const forwardUrl = `${base}${req.originalUrl}`;
-    const upstream = await fetch(forwardUrl, {
+    // A sibling pod's address, checked above (isTrustedPodAddress): private by design.
+    const upstream = await safeFetch(forwardUrl, {
       // Signed as the runtime, for the runtime: the owner pod accepts it on this route only.
       headers: { ...serviceAuthHeaders("GET", forwardUrl, { aud: "xyne-claw" }), [DEBUG_FORWARDED_HEADER]: podName() },
-      redirect: "error",
       signal: AbortSignal.timeout(DEBUG_FORWARD_TIMEOUT_MS),
-    });
+    }, { allowPrivate: true, maxRedirects: 0, stream: true });
     if (!upstream.ok) {
       log.warn(`[debug] owner pod ${owner} answered ${upstream.status} for session ${sessionId}; serving locally`);
       return false;

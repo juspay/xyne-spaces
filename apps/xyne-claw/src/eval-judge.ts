@@ -17,6 +17,7 @@ import { xor, xorEnabled, type XorQuestion } from "./xor.js";
 
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { internalFetch, providerFetch } from "./safe-fetch.js";
 const log = createLogger("eval-judge");
 
 // Per-ATTEMPT timeout — a judge call is a short structured request; if a model
@@ -49,6 +50,8 @@ export function copilotHeaders(token: string): Record<string, string> {
 }
 
 export const COPILOT_COMPLETIONS_URL = "https://api.githubcopilot.com/chat/completions";
+/** The hosts a Copilot call may go to (it carries the user's Copilot token). */
+export const COPILOT_HOSTS = ["api.githubcopilot.com"] as const;
 
 export interface EvalJudgeResult {
   /** 0-100 semantic match, or null when the judge could not run. */
@@ -215,8 +218,9 @@ export async function judgeSemanticMatch(input: EvalJudgeInput): Promise<EvalJud
       // All shared-key LLM calls go through one concurrency gate — the proxy
       // key's parallel cap is tiny and shared with live agents (llm-gate.ts).
       // Copilot calls run on the user's own quota, so they skip the gate.
+      const send = (init: RequestInit) => (viaCopilot ? providerFetch(url, COPILOT_HOSTS, init) : internalFetch(url, init));
       const doFetch = () =>
-        fetch(url, {
+        send({
           method: "POST",
           headers,
           body: JSON.stringify({
@@ -282,7 +286,7 @@ export async function listJudgeModels(): Promise<string[]> {
   if (!LITELLM.apiKey) return [];
   const headers = { Authorization: `Bearer ${LITELLM.apiKey}` };
   try {
-    const res = await fetch(litellmEndpoint("/model/info"), { headers, signal: AbortSignal.timeout(15_000) });
+    const res = await internalFetch(litellmEndpoint("/model/info"), { headers, signal: AbortSignal.timeout(15_000) });
     if (res.ok) {
       const data = (await res.json()) as {
         data?: Array<{ model_name?: unknown; litellm_params?: { custom_llm_provider?: unknown } }>;
@@ -316,7 +320,7 @@ export async function listJudgeModels(): Promise<string[]> {
     .map((m) => m.trim())
     .filter(Boolean);
   try {
-    const res = await fetch(litellmEndpoint("/v1/models"), { headers, signal: AbortSignal.timeout(15_000) });
+    const res = await internalFetch(litellmEndpoint("/v1/models"), { headers, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return allowlist.sort();
     const data = (await res.json()) as { data?: Array<{ id?: unknown }> };
     const visible = new Set(

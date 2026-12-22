@@ -80,16 +80,6 @@ export interface InternalRunPayload {
   recordingRefs?: Array<{ attachmentId: string; fileName: string; mimeType: string; fileSize: number }>;
   /** What the user attached, as saved-result names at the data plane (claw-auth saved them). */
   savedFiles?: string[];
-  /** Set by claw-auth's awakening dispatcher for an unattended run. */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-    windowStartMs?: number;
-    windowEndMs?: number;
-    entryPath?: string;
-  };
   additionalInstructions?: string;
   researchContext?: {
     type: string;
@@ -240,7 +230,6 @@ export async function executeRunFromPayload(
     mode,
     experiment: rawExperiment,
     planContinuation,
-    awakening,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
   } = payload;
@@ -329,7 +318,6 @@ export async function executeRunFromPayload(
       planContinuation,
       shouldGenerateFollowUpSuggestions,
       typeof callbackUrl === "string" ? callbackUrl : undefined,
-      awakening,
       agentHandoff,
       state,
     ));

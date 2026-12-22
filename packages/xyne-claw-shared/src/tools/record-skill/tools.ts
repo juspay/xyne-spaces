@@ -20,6 +20,7 @@ import {
   getSandboxSession,
   probeSession,
 } from "../sandbox/index.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const MAX_RECORDING_BYTES = 1024 * 1024 * 1024;
 const CONTACT_SHEET_FRAMES = 12;
@@ -187,7 +188,8 @@ export const analyzeSkillRecording: ToolDefinition = {
         downloadTimeout.unref();
         const authBase = (process.env["XYNE_CLAW_AUTH_URL"] ?? AUTH_URL_DEFAULT).replace(/\/+$/, "");
         const recordingUrl = `${authBase}/claw/api/v1/internal/run/${encodeURIComponent(context.sessionId)}/recordings/${encodeURIComponent(selected.attachmentId)}`;
-        const response = await fetch(
+        const response = await serviceFetch(
+          authBase,
           recordingUrl,
           {
             headers: {

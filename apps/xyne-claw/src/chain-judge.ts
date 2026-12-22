@@ -8,6 +8,7 @@ import { xor, xorEnabled, xorThreshold } from "./xor.js";
 
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("chain-judge");
 
 const JEV_CONTINUE_THRESHOLD_ENV = "JEV_CHAIN_CONTINUE_THRESHOLD";
@@ -119,7 +120,7 @@ export async function judgeChainContinuation(
     if (jevDecision) return jevDecision;
 
     const startedAt = Date.now();
-    const res = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const res = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

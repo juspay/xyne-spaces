@@ -246,14 +246,19 @@ export async function revealProgress<T>(sessionId: string | undefined, payload: 
 
 /** For a progress route: fill the tool card and open the file in the body; progress is never held up by it. */
 export async function revealProgressBody(req: Request, _res: Response, next: NextFunction): Promise<void> {
-  const post = RuntimePost.safeParse(req.body).data;
+  await revealProgressPost(req.body);
+  next();
+}
+
+/** A progress post's tool card and file, filled and opened in place (revealProgressBody). */
+export async function revealProgressPost(body: unknown): Promise<void> {
+  const post = RuntimePost.safeParse(body).data;
   if (post?.toolInvocation !== undefined) {
-    (req.body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
+    (body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
   }
   if (post?.attachment !== undefined) {
-    (req.body as { attachment: unknown }).attachment = await revealProgress(post.sessionId, post.attachment);
+    (body as { attachment: unknown }).attachment = await revealProgress(post.sessionId, post.attachment);
   }
-  next();
 }
 
 /** For a route that stores what the runtime reports and reads no answer (a delegated run's finish): open its sealed metadata. */

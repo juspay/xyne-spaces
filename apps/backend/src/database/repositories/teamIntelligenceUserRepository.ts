@@ -5,6 +5,7 @@ import {
   type TeamIntelligenceUserSummary,
 } from '@/team-intelligence/user-summary.schema';
 import { logger } from '@/utils/logger';
+import type { UnreadableString } from '@xyne/spec';
 
 export interface UserDetailsDateRangeFilters {
   from: Date;
@@ -112,7 +113,7 @@ export interface UserOverviewDateRangeResult {
   tickets: Array<{
     id: string;
     xyneId: string;
-    title: string;
+    title: UnreadableString;
     statusV2: string;
     priority: string;
     createdBy: string;
@@ -428,7 +429,7 @@ class TeamIntelligenceUserRepository {
     let tickets: Array<{
       id: string;
       xyneId: string;
-      title: string;
+      title: UnreadableString;
       statusV2: string;
       priority: string;
       createdBy: string;

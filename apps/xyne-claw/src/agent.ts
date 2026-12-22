@@ -27,16 +27,15 @@ import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits, getSandboxSession } from "xyne-claw-shared";
+import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
-  ClawSandboxPreviewPayload,
   ClawStreamMeta,
   Todo,
   UiWidget,
 } from "xyne-claw-shared";
 import { getModels, getProviders } from "@earendil-works/pi-ai";
-import { AGENT, LITELLM, PATHS, SANDBOX_PREVIEW } from "./config.js";
+import { AGENT, LITELLM, PATHS } from "./config.js";
 import {
   hasSession,
   ensureSessionDir,
@@ -93,10 +92,10 @@ import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
 import { installFastMode, isAdaptiveThinkingClaudeModel } from "./model-speed.js";
 import { installToolBudget } from "./tool-budget.js";
-import { installAwakeningInbox } from "./awakening-inbox.js";
 import { TurnParts, type TurnPart } from "./turn-parts.js";
 import type { FastToolRuntimeController } from "./tool-catalog.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { callbackFetch } from "./safe-fetch.js";
 
 const log = createLogger("agent");
 
@@ -1068,7 +1067,6 @@ const PROGRESS_KEEPALIVE_MS = Number(process.env["PROGRESS_KEEPALIVE_MS"] ?? 60_
 export interface ProgressEmitter {
   invocation(sessionId: string, invocation: unknown): void;
   attachment(sessionId: string, attachment: ClawAttachmentPayload | import("xyne-claw-shared").SealedJson): void;
-  sandboxPreview(sessionId: string, payload: ClawSandboxPreviewPayload, meta?: ClawStreamMeta): void;
   /** @deprecated Kept for rolling compatibility; new producers use uiWidget. */
   plan(sessionId: string, todos: Todo[]): void;
   /** A create/merge pull-request tool completed — carries the canonical PR fact
@@ -1350,7 +1348,7 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
       `[pr-card] emitting kind:pr → ${progressUrl} sessionId=${sessionId} ` +
         `provider=${provider} status=${status} number=${number ?? "?"} repo=${repo ?? "?"} url=${url ?? "?"}`,
     );
-    void fetch(progressUrl, {
+    void callbackFetch(progressUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1388,7 +1386,7 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
   // Capture identifying fields up-front so the failure log below can name
   // which tool's push dropped, not just "something".
   const inv = invocation as { toolCallId?: string; toolName?: string };
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1419,7 +1417,7 @@ export function endedInToolCalls(stopReason: string | undefined): boolean {
 
 export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string, text: string): void {
   if (!progressUrl || typeof progressUrl !== "string") return;
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1447,7 +1445,7 @@ export function pushAttachment(
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1457,43 +1455,6 @@ export function pushAttachment(
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
     log.warn(`[agent] Attachment push failed: ${err instanceof Error ? err.message : String(err)}`);
-  });
-}
-
-// One-shot announce of the noVNC preview URL the first time a sandbox session
-// is acquired in this run. claw-auth posts it as a clickable link into the
-// originating Spaces channel so the user can watch chromium-B live.
-export function pushSandboxPreview(
-  progressUrl: ProgressDest,
-  sessionId: string,
-  payload: { sandboxId: string; sandboxPreviewUrl: string; sandboxCodePreviewUrl: string; sandboxTermUrl?: string },
-  progressMeta?: { conversationId?: string | null; agentSlug?: string | null },
-): void {
-  if (!progressUrl) return;
-  if (isEmitter(progressUrl)) {
-    const meta: ClawStreamMeta = {};
-    if (progressMeta?.conversationId !== undefined) meta.conversationId = progressMeta.conversationId;
-    if (progressMeta?.agentSlug !== undefined) meta.agentSlug = progressMeta.agentSlug;
-    try { progressUrl.sandboxPreview(sessionId, { ...payload, ...meta }, meta); } catch (err) {
-      log.warn(`[agent] Sandbox preview emit failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return;
-  }
-  fetch(progressUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...clawAuthHeaders("POST", progressUrl),
-    },
-    body: JSON.stringify({
-      sessionId,
-      ...payload,
-      ...(progressMeta?.conversationId ? { conversationId: progressMeta.conversationId } : {}),
-      ...(progressMeta?.agentSlug ? { agentSlug: progressMeta.agentSlug } : {}),
-    }),
-    signal: AbortSignal.timeout(5_000),
-  }).catch((err) => {
-    log.warn(`[agent] Sandbox preview push failed: ${err instanceof Error ? err.message : String(err)}`);
   });
 }
 
@@ -1509,7 +1470,7 @@ export function pushDebugProgress(
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1561,7 +1522,7 @@ function createProgressReporter(
       return;
     }
     log.info(`[agent] Progress send: "${toolLabel}" → ${dest}`);
-    fetch(dest, {
+    callbackFetch(dest, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1814,14 +1775,6 @@ export interface RunTaskOptions {
     isRequested: () => boolean;
     registerSummaryRequest: (requestSummary: () => Promise<boolean>) => void;
   } | undefined;
-  /** Awakened run (heartbeat / reflex). Presence enables live event injection
-   *  and tells the run it was not triggered by a human. */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-  } | undefined;
 }
 
 const FAST_MODE_ACTIVE_TOOLS_CUSTOM_TYPE = "xyne.fastMode.activeToolSet";
@@ -1943,7 +1896,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     resumedFromHandoff,
     handoff,
     gracefulInterrupt,
-    awakening,
   } = opts;
   let lastHandoffTurn = 0;
   const recordHandoffBoundary = (turn: number): void => {
@@ -2384,13 +2336,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     sessionId: sessionId ?? conversationId ?? "unknown",
   });
 
-  // Awakened runs pull new events in at turn boundaries so the agent can adapt
-  // mid-task. Installed after the tool budget so both hooks chain (each wraps
-  // the previous beforeToolCall rather than replacing it).
-  if (awakening?.injectEnabled && sessionId) {
-    installAwakeningInbox(session.agent, { sessionId });
-  }
-
   // verifyResponses: wire the submit-response tool's evidence accessor to the
   // live transcript. Set BEFORE any prompt so the tool — which verifies inside
   // its execute, mid-loop — sees the tool results gathered so far. Lazy: reads
@@ -2418,7 +2363,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   setCompactionSubmitTool(
     structuredOutputRef ? "submit-result" : verifyResponsesRef ? "submit-response" : requiredTool?.name,
   );
-  let sandboxPreviewEmitted = false;
   const toolInvocations: ToolInvocation[] = [];
   const tokenUsage: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let streamedText = "";
@@ -3066,35 +3010,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           ...((event as { parentToolCallId?: string }).parentToolCallId ? { parentToolCallId: (event as { parentToolCallId?: string }).parentToolCallId } : {}),
         });
         queueDebugPartialFlush();
-
-        // First time a sandbox-* tool succeeds, the kata session is live.
-        // Emit the noVNC preview URL once so claw-auth can drop a clickable
-        // "Open sandbox" link into the channel.
-        if (!sandboxPreviewEmitted && !event.isError && /sandbox/i.test(event.toolName) && SANDBOX_PREVIEW.baseUrl) {
-          // routes/run.ts passes the caller-scoped sandbox store key as the
-          // `conversationId` argument, so for our hook here `conversationId` IS
-          // the sandbox storeKey. Falling back to the run's
-          // sessionId (a UUID per-run) would never match anything in
-          // SESSION_STORE — that was the bug that left the preview URL
-          // unposted in prod sessions where the agent reused a kata session
-          // from a prior run.
-          const storeKey = conversationId ?? sessionId ?? "unknown";
-          const sbx = getSandboxSession(storeKey);
-          if (sbx?.id) {
-            const previewBase = SANDBOX_PREVIEW.baseUrl.replace(/\/+$/, "");
-            const sandboxPreviewUrl = `${previewBase}/claw-preview/${sbx.id}/`;
-            const sandboxCodePreviewUrl = `${previewBase}/claw-code/${sbx.id}`;
-            const sandboxTermUrl = `${previewBase}/claw-term/${sbx.id}/`;
-            sandboxPreviewEmitted = true;
-            log.info(`[agent] Sandbox preview ready: ${sandboxPreviewUrl} | code: ${sandboxCodePreviewUrl} | term: ${sandboxTermUrl} (storeKey=${storeKey})`);
-            // pushSandboxPreview goes to /webhook/progress which is keyed by
-            // the run sessionId (the UUID), NOT the storeKey — claw-auth
-            // looks the run session up. Use sessionId here.
-            pushSandboxPreview(progressUrl, sessionId ?? conversationId ?? "unknown", { sandboxId: sbx.id, sandboxPreviewUrl, sandboxCodePreviewUrl, sandboxTermUrl }, progressMeta);
-          } else {
-            log.info(`[agent] Sandbox preview skipped: no SESSION_STORE entry for storeKey=${storeKey} (tool=${event.toolName})`);
-          }
-        }
       }
       inflightCalls.delete(event.toolCallId);
       if (inflightCalls.size === 0) {

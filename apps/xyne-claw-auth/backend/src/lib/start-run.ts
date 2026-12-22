@@ -15,6 +15,7 @@ import {
   userProviderCredentialsRepository,
   userAgentInstructionRepository,
 } from "../repositories/index.js";
+import type { StartRunInput as RunRowInput } from "../repositories/agentRunRepository.js";
 import { resolveBriefAgentSlug } from "../services/dailyBrief.js";
 import { buildAgentCatalog } from "../services/agentCatalogService.js";
 import {
@@ -50,7 +51,6 @@ import {
   type ProviderConfig,
 } from "./agent-provider-config.js";
 import { resolveFastMode } from "./fast-mode.js";
-import { withAwakeningSendTool } from "../awakening/send-tool.js";
 import { redisService } from "../redis.js";
 import { getDmChannelForUserAndAgent, getWorkspaceIdForUser } from "./spaces-db.js";
 import {
@@ -227,7 +227,7 @@ function isExperimentContext(value: unknown): boolean {
     typeof obj["deadlineAt"] === "string" && obj["deadlineAt"].trim() !== "";
 }
 
-export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "heartbeat" | "reflex" | "proactivity" | MessagingChannelKey;
+export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | MessagingChannelKey;
 
 function triggerSourceForEventType(eventType: unknown, requested: unknown): AgentRunTriggerSource {
   if (requested === "slack") return "slack";
@@ -432,6 +432,9 @@ export interface StartRunInput {
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
+  /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
+   *  written before the run is dispatched. */
+  canvasConversationId?: string | undefined;
 }
 
 export type StartRunResult =
@@ -461,29 +464,46 @@ export interface PreparedRun {
   projectName: string | undefined;
   externalResultCallback: ExternalResultCallbackConfig | undefined;
   sdlcAgentRunContext: ReturnType<typeof parseSdlcAgentRunContext>;
+  /** The workspace the run is in (its token's `ws`). */
+  workspaceId: string | undefined;
+  canvasConversationId: string | undefined;
 }
 
 export type PrepareRunResult =
   | { ok: true; prepared: PreparedRun }
   | { ok: false; status: number; code?: string; error: string };
 
+/** The run's AgentRun row; a detached run's metadata also keeps its SDLC context. */
+function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
+  const sdlcContext = prepared.detached ? prepared.sdlcAgentRunContext : undefined;
+  return {
+    sessionId,
+    userId: prepared.userId,
+    agentSlug: prepared.agentSlug || "assistant",
+    orgId: prepared.orgId,
+    triggerSource: prepared.defaultTriggerSource,
+    task: prepared.task,
+    ...(prepared.conversationId ? { conversationId: prepared.conversationId } : {}),
+    ...(prepared.effectiveChannelId ? { channelId: prepared.effectiveChannelId } : {}),
+    ...(prepared.projectId ? { projectId: prepared.projectId } : {}),
+    ...(prepared.projectName ? { projectName: prepared.projectName } : {}),
+    ...(prepared.externalResultCallback || sdlcContext
+      ? {
+          metadata: {
+            ...(prepared.externalResultCallback ? { externalResultCallback: prepared.externalResultCallback } : {}),
+            ...(sdlcContext ? { sdlcContext } : {}),
+          },
+        }
+      : {}),
+    fastMode: prepared.effectiveFastMode,
+    ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
+    ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
+  };
+}
+
 export async function persistRunStart(prepared: PreparedRun, rowSessionId?: string): Promise<void> {
   const sessionId = rowSessionId ?? prepared.sessionId;
-  const {
-    body,
-    conversationId,
-    agentSlug,
-    userId,
-    orgId,
-    task,
-    defaultTriggerSource,
-    effectiveChannelId,
-    projectId,
-    projectName,
-    externalResultCallback,
-    effectiveFastMode,
-    eventType,
-  } = prepared;
+  const { body, conversationId, agentSlug, userId, orgId, task, defaultTriggerSource, eventType } = prepared;
   const persistedByCaller = (body as { __persistedByCaller?: boolean }).__persistedByCaller;
   const skipUserMessagePersist =
     (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
@@ -506,20 +526,7 @@ export async function persistRunStart(prepared: PreparedRun, rowSessionId?: stri
     !persistedByCaller
   ) {
     agentRunRepository
-      .start({
-        sessionId,
-        userId,
-        agentSlug: agentSlug || "assistant",
-        orgId,
-        triggerSource: defaultTriggerSource,
-        task,
-        ...(conversationId ? { conversationId } : {}),
-        ...(effectiveChannelId ? { channelId: effectiveChannelId } : {}),
-        ...(projectId ? { projectId } : {}),
-        ...(projectName ? { projectName } : {}),
-        ...(externalResultCallback ? { metadata: { externalResultCallback } } : {}),
-        fastMode: effectiveFastMode,
-      })
+      .start(runRow(prepared, sessionId))
       .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
     redisService
       .getConnection()
@@ -536,29 +543,7 @@ async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
     .__persistedByCaller;
   if (detachedPersistedByCaller) return;
   await agentRunRepository
-    .start({
-      sessionId: prepared.sessionId,
-      userId: prepared.userId,
-      agentSlug: prepared.agentSlug || "assistant",
-      orgId: prepared.orgId,
-      triggerSource: prepared.defaultTriggerSource,
-      task: prepared.task,
-      ...(prepared.conversationId ? { conversationId: prepared.conversationId } : {}),
-      ...(prepared.effectiveChannelId ? { channelId: prepared.effectiveChannelId } : {}),
-      ...(prepared.projectId ? { projectId: prepared.projectId } : {}),
-      ...(prepared.projectName ? { projectName: prepared.projectName } : {}),
-      ...(prepared.externalResultCallback || prepared.sdlcAgentRunContext
-        ? {
-            metadata: {
-              ...(prepared.externalResultCallback
-                ? { externalResultCallback: prepared.externalResultCallback }
-                : {}),
-              ...(prepared.sdlcAgentRunContext ? { sdlcContext: prepared.sdlcAgentRunContext } : {}),
-            },
-          }
-        : {}),
-      fastMode: prepared.effectiveFastMode,
-    })
+    .start(runRow(prepared, prepared.sessionId))
     .catch((e) => log.warn("[run] AgentRun.start failed (detached):", e instanceof Error ? e.message : e));
   redisService
     .getConnection()
@@ -1075,11 +1060,19 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         ? requestedIdempotencyKey.trim()
         : undefined;
     const idempotencyKey = isInternalRun ? (bodyIdempotencyKey ?? sessionId) : randomUUID();
+    // The workspace the run is in, recorded once here: its token carries it (workspace-scoped access,
+    // acl/policies) and its sandbox tools see that workspace's profiles. The dispatch's workspace
+    // when it names one (an automation's, a queued run's); an agent's own run has only that.
+    const dispatchedWorkspaceId = typeof body["workspaceId"] === "string" && body["workspaceId"].trim() ? body["workspaceId"].trim() : undefined;
+    const runWorkspaceId = isAgentRunUser(resolved.userId)
+      ? (dispatchedWorkspaceId ?? null)
+      : await getWorkspaceIdForUser(resolved.userId, "start-run", dispatchedWorkspaceId).catch(() => null);
     const sessionToken = mintSessionToken({
       sessionId,
       userId: resolved.userId,
       ...(agentSlug ? { agentSlug } : {}),
       ...(agent.spacesAppId ? { spacesAppId: agent.spacesAppId } : {}),
+      ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
       ttlSeconds: 6 * 60 * 60,
     });
     if (normalizedRecordingRefs.length > 0) {
@@ -1318,77 +1311,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ? injectedCallbackUrl
       : (callbackUrl ?? injectedCallbackUrl);
 
-    // Only claw-auth's own callers start runs, so the awakening dispatcher may
-    // declare a run unattended (the block governs its write policy and live injection).
-    const awakeningBlock =
-      (body as { awakening?: unknown }).awakening &&
-      typeof (body as { awakening?: unknown }).awakening === "object"
-        ? ((body as { awakening?: Record<string, unknown> }).awakening as Record<string, unknown>)
-        : undefined;
-
-    // An AWAKENED run (heartbeat / reflex) must have its SessionContext in place
-    // BEFORE claw is dispatched: claw lists its MCP tools within milliseconds of
-    // the POST returning, and that listing reads the context to decide app-mode
-    // vs user-mode and to grant the bot-identity send tool. Writing the context
-    // after the dispatch resolves is a race the run usually loses — the agent
-    // then comes up with no way to speak at all.
-    //
-    // `awakening` is only honoured from an S2S caller (see awakeningBlock), so
-    // this cannot be used to self-declare an unattended run from a browser.
-    if (awakeningBlock) {
-      try {
-        const bot = runBotRef(agent.id, body);
-        const botUserId = (await getAgentBotAuth(bot.clawAgentId, bot.workspaceId))?.botUserId ?? "";
-        const kind = String((awakeningBlock as Record<string, unknown>)["kind"] ?? "");
-        const { setSession } = await import("../routes/webhook.js");
-        await setSession(sessionId, {
-          mentionedUserId: botUserId,
-          senderId: botUserId,
-          senderName: agentSlug || "assistant",
-          channelId: "",
-          channelName: "",
-          conversationId: conversationId ?? "",
-          task: task.trim(),
-          agentId: agent.id,
-          agentOrgId: agent.orgId,
-          agentSlug: agentSlug || "assistant",
-          responseMode: "conversation",
-          // Read by routes/mcp.ts: app-mode Spaces tools + the send tool.
-          triggerSource: kind === "reflex" ? "reflex" : "heartbeat",
-          isAutomation: true,
-          // The agent posts through tools, choosing thread and wording itself;
-          // its final answer is an operator log line, not a channel message.
-          suppressThreadReply: true,
-          bot,
-          spacesAppId: agent.spacesAppId ?? "",
-          spacesAppUserId: botUserId,
-          ...(traceId ? { traceId } : {}),
-        });
-      } catch (sessionErr) {
-        log.warn(
-          `[run] failed to store awakening session context sessionId=${sessionId}:`,
-          sessionErr instanceof Error ? sessionErr.message : sessionErr,
-        );
-      }
-    }
-
-    // Grant the bot-identity send tool for THIS run only. claw re-applies the
-    // agent's tools allowlist against the config forwarded here
-    // (applyAgentToolFilter in xyne-claw/src/routes/run.ts), so listing the
-    // tool at the claw-auth MCP boundary is not enough on its own — claw would
-    // strip it right back out of the palette. `apps-send-message` is never in
-    // the picker, so a strict allowlist always excludes it, and an awakened run
-    // has no thread its final answer is posted into: without this the agent
-    // decides to reply, finds no tool, and says nothing.
-    //
-    // Mirrors withSurfaceDefaultToolsConfig in routes/mcp.ts; both are per-run
-    // and leave the stored agent config untouched. The write POLICY
-    // (observe / reply / act, plus shadow) still governs whether a call is
-    // permitted — see awakening/write-policy.ts, enforced at /mcp/call.
-    if (awakeningBlock) {
-      mergedAgentConfig = withAwakeningSendTool(mergedAgentConfig);
-    }
-
     // Same two-gate rule for the WhatsApp notify tool (routes/mcp.ts lists and
     // gates it; claw would strip it from a stored selection that lacks it —
     // and a virtual server's tool survives claw's gate only as a direct pick).
@@ -1491,7 +1413,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // Caller-supplied skills, merged with the agent's attached ones.
     //
     // A skill's content becomes agent instructions, so only claw-auth's own callers
-    // add them (the awakening dispatcher inlines its operating contract rather than
+    // add them (the proactivity dispatcher inlines its operating contract rather than
     // depending on a per-org seeded row); a chat route must never copy one from the browser.
     const callerSkills =
       Array.isArray(bodySkills)
@@ -1523,7 +1445,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     mergedAgentConfig = toolUsageRank.length > 0 ? { ...agentConfigWithoutRank, toolUsageRank } : agentConfigWithoutRank;
     // Sandbox tools see built-in profiles plus this workspace's own. Set last so a caller can't pick another.
     const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
-    const runWorkspaceId = await getWorkspaceIdForUser(resolved.userId, "start-run").catch(() => null);
     const runSpacesUserId = runWorkspaceId
       ? await spacesUserIdForClawUser(resolved.userId, runWorkspaceId).catch(() => null)
       : null;
@@ -1568,7 +1489,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...(dataPlaneRun.providerConfigs ? { providerConfigs: dataPlaneRun.providerConfigs } : {}),
       ...(cwd ? { cwd } : {}),
       ...(mergedSkills.length > 0 ? { skills: mergedSkills } : {}),
-      ...(awakeningBlock ? { awakening: awakeningBlock } : {}),
       ...(progressUrl ? { progressUrl } : {}),
       ...(claimAttachments?.length ? { attachments: claimAttachments } : {}),
       ...(normalizedRecordingRefs.length ? { recordingRefs: normalizedRecordingRefs } : {}),
@@ -1645,6 +1565,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         projectName,
         externalResultCallback,
         sdlcAgentRunContext,
+        workspaceId: runWorkspaceId ?? undefined,
+        canvasConversationId: input.canvasConversationId,
       },
     };
   }
@@ -1701,6 +1623,17 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     const preparation = await prepareRun(input);
     if (!preparation.ok) return preparation;
     const prepared = preparation.prepared;
+
+    // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
+    // written before the run can call back. No row, no run.
+    if (prepared.canvasConversationId) {
+      try {
+        await agentRunRepository.start(runRow(prepared, prepared.sessionId));
+      } catch (err) {
+        log.error(`[run] could not record desk canvas run session=${prepared.sessionId}: ${errMsg(err)}`);
+        return { ok: false, status: 503, error: "try again" };
+      }
+    }
 
     const dispatched = await dispatchRun(prepared.forwardBody, {
       onEnqueued: async () => {

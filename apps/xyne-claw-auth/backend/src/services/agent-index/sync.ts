@@ -201,9 +201,8 @@ export async function rebuildOrgIndex(orgId: string): Promise<{ synced: number; 
 }
 
 /**
- * Fire-and-forget wrapper for request paths. Mirrors `syncAwakeningState` beside
- * the agent write: a memory-backend outage must never fail an agent save, and
- * the next write or a manual rebuild reconciles.
+ * Fire-and-forget wrapper for request paths: a memory-backend outage must never
+ * fail an agent save, and the next write or a manual rebuild reconciles.
  */
 export function syncAgentToIndexBestEffort(agentId: string, orgId: string, slug: string): void {
   void syncAgentToIndex(agentId, orgId).catch((e) =>

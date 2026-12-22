@@ -3,7 +3,9 @@ import { asyncHandler, ok, badRequest } from "../lib/http.js";
 import { prisma } from "../db.js";
 import { isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
-import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
+import { isPerson, isPersonInOrg, principalOf } from "../acl/principal.js";
+import * as org from "../acl/policies/org.js";
 
 import { createLogger } from "../logger.js";
 import { isVisibleInOrg } from "../lib/connector-visibility.js";
@@ -159,6 +161,21 @@ function gatewayDisplayLabel(serviceName: string, backendId: string): string {
   return `${humanise(serviceName)} (${backendId})`;
 }
 
+/**
+ * The catalog rows an org may see. The tool table is shared (keyed by source, no org): an MCP
+ * tool of a server the org can't see (another org's custom connector) is left out.
+ */
+async function toolsVisibleInOrg(orgId: string) {
+  const hidden = await hiddenToolSources(orgId);
+  return (await prisma.tool.findMany({ orderBy: [{ source: "asc" }, { name: "asc" }] })).filter((t) => !hidden.has(t.source));
+}
+
+/** Tool sources (`mcp:<type>`) of the servers `orgId` can't see. */
+export async function hiddenToolSources(orgId: string): Promise<Set<string>> {
+  const servers = await prisma.mcpServer.findMany({ select: { type: true, enabled: true, custom: { select: { orgId: true, status: true } } } });
+  return new Set(servers.filter((server) => !isVisibleInOrg(server, orgId)).map((server) => `mcp:${server.type}`));
+}
+
 export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefined, orgId: string): Promise<AvailableToolsCatalog> {
   const gatewayTenant = tenantUniqueId ?? DEFAULT_GATEWAY_TENANT;
   const { SUBAGENT_DEFINITIONS } = await import("xyne-claw-shared");
@@ -188,7 +205,7 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
     ]);
 
     // Get all tools grouped by source
-    const tools = (await prisma.tool.findMany({ orderBy: [{ source: "asc" }, { name: "asc" }] }))
+    const tools = (await toolsVisibleInOrg(orgId))
       .filter((t) => !(t.source === "builtin" && RUNTIME_NOOP_BUILTINS.has(t.name)))
       // Only the Brain agent may call these (mcp.ts refuses them to any other), and its tools come from the code.
       .filter((t) => !isBrainBuildTool(t.name));
@@ -488,27 +505,20 @@ export async function buildAvailableToolsCatalog(tenantUniqueId: string | undefi
 // Reads the catalog (`tool` table) only: claw-auth can't list a stored connection
 // itself. The catalog is kept fresh from what the data plane lists — each run's
 // tool listing and the connect screen's signed list (tool-sync.ts).
-router.get("/available", asyncHandler(async (req: Request, res: Response) => {
-  const userId = getRequesterId(req);
-  const orgId = getOrgId(req)
-    ?? (userId
-      ? (await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } }))?.orgId
-      : undefined);
-  if (!orgId) {
-    log.error(`[tools/available] orgId is required; refusing global tools catalog userId=${userId ?? "none"}`);
-    throw badRequest("orgId is required");
-  }
+router.get("/available", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
+  const p = principalOf(req);
+  const orgId = isPerson(p) ? p.orgId : undefined;
+  if (!orgId) throw badRequest("orgId is required");
 
   const tenantUniqueId = (req as Request & { user?: { workspaceId?: string } }).user?.workspaceId;
   const catalog = await buildAvailableToolsCatalog(tenantUniqueId, orgId);
   ok(res, catalog);
 }));
 
-router.get("/", asyncHandler(async (_req: Request, res: Response) => {
-  const tools = await prisma.tool.findMany({
-    orderBy: [{ source: "asc" }, { name: "asc" }],
-  });
-  ok(res, tools);
+router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) throw badRequest("orgId is required");
+  ok(res, await toolsVisibleInOrg(p.orgId));
 }));
 
 export { router as toolsRouter };

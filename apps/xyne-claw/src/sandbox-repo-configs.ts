@@ -2,6 +2,7 @@ import { getRepoConfigs, setRepoConfigLoader, type RepoConfigMap } from "xyne-cl
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("sandbox-repo-configs");
 
@@ -9,7 +10,7 @@ const FETCH_TIMEOUT_MS = 5_000;
 
 async function fetchRepoConfigs(): Promise<RepoConfigMap> {
   const url = `${SERVER.authServiceUrl}/claw/api/v1/internal/sandbox-repos`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     headers: clawAuthHeaders("GET", url),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });

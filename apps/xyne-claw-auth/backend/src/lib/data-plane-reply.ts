@@ -8,7 +8,7 @@ import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { internalFetch } from "./safe-fetch.js";
-import { runCallbackHeaders } from "./internal-service-auth.js";
+import { postRunCallback } from "./internal-service-auth.js";
 import { dataPlaneRunFor, fromJson, type ProgressTarget } from "./data-plane.js";
 
 const log = createLogger("data-plane");
@@ -71,25 +71,22 @@ const PROGRESS_TIMEOUT_MS = 15_000;
  * send (`textDelta` / `reasoningDelta` with `partId`). Returns false when a POST failed.
  */
 export async function forwardReplyDeltas(target: ProgressTarget & { userId?: string }, sessionId: string, deltas: ReplyDelta[]): Promise<boolean> {
-  // The progress routes take the run's own token (requireResultToken), so a run with no user
+  // The progress callbacks act as the run (claw-auth's own are function calls), so a run with no user
   // stored can't be relayed.
   if (!target.userId) {
     log.warn(`[data-plane] reply deltas not relayed: no user stored for session=${sessionId}`);
     return false;
   }
-  const headers = runCallbackHeaders({ sessionId, userId: target.userId, agentSlug: target.agentSlug ?? null }, target.url);
+  const run = { sessionId, userId: target.userId, agentSlug: target.agentSlug ?? null };
   let ok = true;
   for (const d of deltas) {
     try {
       // Only to a configured internal origin: the target comes from the run's request.
-      const res = await internalFetch(
+      const res = await postRunCallback(
+        run,
         target.url,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ sessionId, [d.kind === "text" ? "textDelta" : "reasoningDelta"]: d.text, partId: d.partId }),
-        },
-        { timeoutMs: PROGRESS_TIMEOUT_MS },
+        { sessionId, [d.kind === "text" ? "textDelta" : "reasoningDelta"]: d.text, partId: d.partId },
+        { timeoutMs: PROGRESS_TIMEOUT_MS, fetcher: internalFetch },
       );
       if (!res.ok) ok = false;
     } catch (err) {

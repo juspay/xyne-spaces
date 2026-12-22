@@ -158,6 +158,27 @@ export type SealCallStorageKeyInput = {
 };
 
 /**
+ * What the split transcription pipeline gets for a call. The call agent (apps/call-agent-backend)
+ * carries all three and can open none.
+ */
+export type TranscriptionSession = {
+  /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
+  mediaKey: string;
+  /** `STT_TARGET`, sealed for the egress proxy and this call. */
+  sttTarget: string;
+  /** The call's keys, which the encryption service takes back with each caption and transcript. */
+  grant: string;
+};
+
+export type OpenTranscriptionSessionInput = {
+  workspaceId: string;
+  /** The call's room name (externalId), as for the `CALL` key. */
+  callId: string;
+  /** The egress proxy, which has the speech transcribed. */
+  proxyClient: { role: 'egress'; version: number };
+};
+
+/**
  * A call recording's storage key for one of its two pinned clients: the recorder (egress),
  * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
  * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
@@ -200,6 +221,8 @@ export type SealEventTarget =
       method?: string;
       headers?: Record<string, string>;
       timeoutSecs?: number;
+      /** The answer comes back as one encrypted string, even when it is JSON. */
+      replyAsText?: boolean;
       /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
       rawBody?: boolean;
     }
@@ -628,12 +651,6 @@ export interface EncryptionProvider {
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
   // decryptBatch(values: string[]): Promise<string[]>;
-  /**
-   * Transit-encrypt the configured plaintext fields of `body` for the client of `caller`.
-   * Without a key the body comes back as is when it has nothing to encrypt,
-   * else the service answers 400 `TRANSIT_KEY_REQUIRED`.
-   */
-  encryptResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
   /** Decrypt the transit ciphertext in `body`, which the client of `caller` encrypted. */
   decryptRequest<T>(body: T, caller: TransitCaller): Promise<T>;
   initializeOrg(orgId: string): Promise<void>;
@@ -655,6 +672,8 @@ export interface EncryptionProvider {
    * neither the key nor the transcript.
    */
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
+  /** Opens a call for the split transcription pipeline. */
+  openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend
@@ -728,9 +747,10 @@ export interface EncryptionProvider {
    */
   notificationPreviewForLogin(workspaceAccessId: string, preview: string): Promise<string>;
   /**
-   * DEK-to-transit counterpart of encryptResponse: storage ciphertext (ENC:v1|<dekId>|…) in
-   * `body` comes back as transit ciphertext (ENC:v1|tk-…|…) for the client of `caller`;
-   * plaintext configured fields are transit-encrypted as encryptResponse does;
+   * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
+   * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are
+   * transit-encrypted; without a key the body comes back as is when it has nothing to encrypt,
+   * else the service answers 400 `TRANSIT_KEY_REQUIRED`;
    * the backend never sees the plaintext.
    */
   /** Re-encrypts `body`'s stored ciphertext to `caller`'s key; only `workspaceId`'s keys (the workspace the answer is for). */

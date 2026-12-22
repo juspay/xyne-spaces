@@ -299,12 +299,22 @@ describe('sending the bot', () => {
     (findXyneAutomaticUserId as jest.Mock).mockResolvedValue('bot-user');
     (createMeetBotCarrier as jest.Mock).mockImplementation(async (data) => ({ ...data, status: 'PENDING' }));
     (findMeetBotCarrierByExternalId as jest.Mock).mockImplementation(async () => carrier('PENDING'));
-    fetchMock.mockResolvedValue(new Response('{}', { status: 503 }));
+    fetchMock.mockResolvedValue(new Response('{"error":"Bot is at capacity"}', { status: 503 }));
 
     await expect(meetBotService.sendFor('u1', calendarCall(), NOW)).rejects.toMatchObject({ code: 'bot_busy', status: 503 });
     const calls = (updateMeetBotCarrier as jest.Mock).mock.calls;
     expect(calls[0][1].metadata.meetBot).toMatchObject({ status: 'failed', reason: 'bot_busy' });
     expect(calls[1][1]).toMatchObject({ status: 'CANCELLED' });
+  });
+
+  it("doesn't call it busy when the 503 is the mesh's, with no bot running", async () => {
+    (findMeetBotCarrier as jest.Mock).mockResolvedValue(null);
+    (findXyneAutomaticUserId as jest.Mock).mockResolvedValue('bot-user');
+    (createMeetBotCarrier as jest.Mock).mockImplementation(async (data) => ({ ...data, status: 'PENDING' }));
+    (findMeetBotCarrierByExternalId as jest.Mock).mockImplementation(async () => carrier('PENDING'));
+    fetchMock.mockResolvedValue(new Response('no healthy upstream', { status: 503 }));
+
+    await expect(meetBotService.sendFor('u1', calendarCall(), NOW)).rejects.toMatchObject({ code: 'bot_unreachable', status: 503 });
   });
 
   it('auto-joins once per occurrence, only for people who opted in', async () => {

@@ -20,6 +20,7 @@ import { SERVER } from "./config.js";
 
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("memory-file-tools");
 
 const MAX_WRITE_CHARS = 20_000;
@@ -64,7 +65,7 @@ export function buildMemoryFileTools(
       try {
         const qs = new URLSearchParams({ agentSlug, userId, ...(name ? { name } : {}) });
         const url = `${baseUrl()}/claw/api/v1/internal/memory/agent-file?${qs.toString()}`;
-        const res = await fetch(url, {
+        const res = await internalFetch(url, {
           headers: clawHeaders(userId, "GET", url),
           signal: AbortSignal.timeout(8_000),
         });
@@ -136,7 +137,7 @@ export function buildMemoryFileTools(
       }
       try {
         const url = `${baseUrl()}/claw/api/v1/internal/memory/agent-file`;
-        const res = await fetch(url, {
+        const res = await internalFetch(url, {
           method: "POST",
           headers: clawHeaders(userId, "POST", url),
           body: JSON.stringify({ agentSlug, userId, name, content: content.slice(0, MAX_WRITE_CHARS), mode }),

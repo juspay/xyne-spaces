@@ -1,7 +1,7 @@
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from "express-rate-limit";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
-import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type ServiceName } from "../lib/service-assertion.js";
+import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "../lib/service-assertion.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("rate-limiters");
@@ -59,21 +59,23 @@ function requesterKey(req: Request): string {
 
 /**
  * True when the request carries a valid service assertion from one of `allow`
- * (signature, audience, lifetime, method + path). The limiter runs before auth
+ * (signature, audience, lifetime, method + path, and the query when it is signed). The limiter runs before auth
  * and must stay synchronous, so the single-use jti is NOT claimed here — the
  * route's own requireService / requireAuth does that and rejects a replay. A
  * replayed assertion can at most skip this counter, never reach a handler.
  */
-function hasValidServiceAssertion(req: Request, allow: readonly ServiceName[]): boolean {
+function hasValidServiceAssertion(req: Request, allow: readonly CallerService[]): boolean {
   const raw = req.headers?.[SERVICE_ASSERTION_HEADER];
   if (!raw) return false;
-  const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
-  return typeof verifyServiceAssertion(raw, { allow, method: req.method, path }) !== "string";
+  const url = req.originalUrl || req.url || "";
+  const at = url.indexOf("?");
+  const [path, query] = at === -1 ? [url, ""] : [url.slice(0, at), url.slice(at + 1)];
+  return typeof verifyServiceAssertion(raw, { allow, method: req.method, path, query }) !== "string";
 }
 
-/** The runtime and claw-auth itself are never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
+/** The runtime is never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
 function isInternalCaller(req: Request, _res: Response): boolean {
-  return hasValidServiceAssertion(req, ["xyne-claw", "xyne-claw-auth"]);
+  return hasValidServiceAssertion(req, ["xyne-claw"]);
 }
 
 /**

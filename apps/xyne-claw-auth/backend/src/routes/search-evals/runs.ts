@@ -3,7 +3,9 @@
  */
 import { Router, type Request, type Response } from "express";
 import { searchEvalRepository, computeSearchEvalSummary, toMetricsSummary, type SearchEvalRunSummary } from "../../repositories/index.js";
-import { getRequesterId, getOrgId } from "../../middleware/agent-acl.js";
+import { guard } from "../../acl/guard.js";
+import { isPersonInOrg, principalOf } from "../../acl/principal.js";
+import * as searchEval from "../../acl/policies/search-eval.js";
 import { enqueueSearchEvalRun, getSearchEvalRunStatus } from "../../queue/search-eval-run-queue.js";
 import { requestWorkspaceHint } from "../../lib/spaces-db.js";
 
@@ -46,11 +48,16 @@ function parseRankProfileInputs(raw: unknown): Record<string, number> | null {
 }
 
 // GET /search-evals/sheets/:id/runs — run history for a sheet (newest first)
-router.get("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/sheets/:id/runs", guard({ who: ["user"], params: { id: searchEval.sheet } }), async (req: Request<{ id: string }>, res: Response) => {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) {
+    res.status(404).json({ success: false, error: "Sheet not found" });
+    return;
+  }
   try {
     const [sheet, runs] = await Promise.all([
-      searchEvalRepository.getSheet(req.params.id),
-      searchEvalRepository.listRunsForSheet(req.params.id),
+      searchEvalRepository.getSheet(req.params.id, p.orgId),
+      searchEvalRepository.listRunsForSheet(req.params.id, p.orgId),
     ]);
     const queriesTotal = sheet?.queries.length ?? 0;
     res.json({
@@ -69,13 +76,13 @@ router.get("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Respons
 });
 
 // POST /search-evals/sheets/:id/runs — kick off a background run
-router.post("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Response) => {
-  const orgId = getOrgId(req);
-  const userId = getRequesterId(req);
-  if (!orgId || !userId) {
+router.post("/sheets/:id/runs", guard({ who: ["user"], params: { id: searchEval.sheet } }), async (req: Request<{ id: string }>, res: Response) => {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) {
     res.status(400).json({ success: false, error: "Could not resolve requester/org for this request" });
     return;
   }
+  const { orgId, userId } = p;
   const { queryType, rankProfile, rankProfileInputs } = req.body as {
     queryType?: unknown;
     rankProfile?: unknown;
@@ -86,7 +93,7 @@ router.post("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Respon
   const rankProfileInputsValue = parseRankProfileInputs(rankProfileInputs);
 
   try {
-    const sheet = await searchEvalRepository.getSheet(req.params.id);
+    const sheet = await searchEvalRepository.getSheet(req.params.id, orgId);
     if (!sheet) {
       res.status(404).json({ success: false, error: "Sheet not found" });
       return;
@@ -113,6 +120,7 @@ router.post("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Respon
       rankProfileInputs: rankProfileInputsValue,
       asOfTimestamp: asOf ? asOf.toISOString() : null,
       userId,
+      orgId,
       ...(requestWorkspaceHint(req) ? { workspaceId: requestWorkspaceHint(req) } : {}),
     });
     res.json({ success: true, runId: run.id, jobId });
@@ -123,9 +131,14 @@ router.post("/sheets/:id/runs", async (req: Request<{ id: string }>, res: Respon
 });
 
 // GET /search-evals/runs/:id — status + progress, and results once available
-router.get("/runs/:id", async (req: Request<{ id: string }>, res: Response) => {
+router.get("/runs/:id", guard({ who: ["user"], params: { id: searchEval.run } }), async (req: Request<{ id: string }>, res: Response) => {
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) {
+    res.status(404).json({ success: false, error: "Run not found" });
+    return;
+  }
   try {
-    const run = await searchEvalRepository.getRunWithResults(req.params.id);
+    const run = await searchEvalRepository.getRunWithResults(req.params.id, p.orgId);
     if (!run) {
       res.status(404).json({ success: false, error: "Run not found" });
       return;

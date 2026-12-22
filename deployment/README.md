@@ -88,7 +88,7 @@ exact roles per cloud are on each cloud page.
 | [install/README.md](docs/install/README.md) | you install; the shared steps for every cloud |
 | [install/gcp.md](docs/install/gcp.md), [install/aws.md](docs/install/aws.md), [install/azure.md](docs/install/azure.md) | the parts of the install specific to one cloud |
 | [install/dns.md](docs/install/dns.md) | registering the domain, creating its zone, installs on subdomains |
-| [features/claw-and-sandbox.md](docs/features/claw-and-sandbox.md) | agents, Kata sandboxes, the live preview |
+| [features/claw-and-sandbox.md](docs/features/claw-and-sandbox.md) | agents, Kata sandboxes |
 | [features/search.md](docs/features/search.md) | Vespa search, the embedder, the ingestion worker |
 | [features/calls.md](docs/features/calls.md) | LiveKit calls and transcription |
 | [features/ocr.md](docs/features/ocr.md) | document OCR and the GPU pool |

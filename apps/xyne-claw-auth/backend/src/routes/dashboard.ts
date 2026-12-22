@@ -3,6 +3,8 @@ import { asyncHandler, ok, unauthorized } from "../lib/http.js";
 import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
 import { windowFromDays } from "../lib/time-window.js";
+import { guard } from "../acl/guard.js";
+import { member } from "../acl/policies/org.js";
 
 const router = Router();
 
@@ -10,9 +12,10 @@ const router = Router();
  * GET /api/v1/dashboard?days=30
  * Auth-only (no admin check). Returns a self-scoped analytics payload.
  */
-router.get("/", asyncHandler(async (req: Request, res: Response) => {
+router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
-  if (!userId) {
+  const orgId = getOrgId(req);
+  if (!userId || !orgId) {
     throw unauthorized();
   }
 
@@ -30,7 +33,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
     ]);
 
   // The org's agent metadata (to include its global agents regardless of run history)
-  const allAgentMeta = await agentRepository.listForDashboard(getOrgId(req) ?? "-");
+  const allAgentMeta = await agentRepository.listForDashboard(orgId);
   const metaBySlug = new Map(allAgentMeta.map((a) => [a.slug, a]));
 
   const runSlugs = new Set(runStats.map((r) => r.agentSlug));

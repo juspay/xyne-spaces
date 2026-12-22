@@ -6,7 +6,7 @@ vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({
 }));
 const ENC = "ENC:v1|tk-1|c2VhbGVkIHRleHQ=";
 vi.mock("xyne-claw-shared/mcp/spaces-api/tickets", () => ({
-  getSpacesTicket: async () => ({ id: "t1", xyneId: "PLAT-9", title: "Fix login", description: ENC, conversationId: "c3" }),
+  getSpacesTicket: async () => ({ id: "t1", xyneId: "PLAT-9", title: ENC, description: ENC, conversationId: "c3" }),
 }));
 vi.mock("xyne-claw-shared/mcp/spaces-api/canvases-calls", () => ({
   getClawCanvasesByIds: async () => [{ id: "cv1", title: ENC, viewAccessId: "va1" }],

@@ -18,6 +18,7 @@ import {
   decideGitScope,
   gitScopeSigningKey,
   parseGitScopeRequest,
+  resolveGitScopeBranchKey,
   resolveGitScopeRunScope,
 } from "../lib/git-scope-signing.js";
 import { effectiveRepoConfigsFromRows, templateDiskRecordFromRows } from "../lib/sandbox-repo-configs.js";
@@ -25,6 +26,7 @@ import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import { requireRuntime } from "../lib/service-assertion.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
 import { createLogger } from "../logger.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("git-scope");
 const router = Router();
@@ -39,7 +41,7 @@ router.use("/:sessionId/git-scope", requireRuntime, requireSessionToken);
  * 400 bad input · 404 unknown, disabled, or another workspace's or org's profile · 503 not configured.
  * One log line per decision; never the token.
  */
-router.post("/:sessionId/git-scope", async (req: Request, res: Response) => {
+router.post("/:sessionId/git-scope", guard({ who: ["run"] }), async (req: Request, res: Response) => {
   const session = req.session!;
   // every refusal is logged with its reason; the token is never logged
   const refuse = (status: number, error: string, profile?: string) => {
@@ -67,7 +69,8 @@ router.post("/:sessionId/git-scope", async (req: Request, res: Response) => {
     // one read of the org's stored rows for both: the run's profiles, and what each template's disk holds
     const rows = run.orgId ? await sandboxRepoConfigRepository.list(run.orgId) : [];
     const configs = effectiveRepoConfigsFromRows(run.orgId, rows, run.workspaceId);
-    const decision = decideGitScope({ request, run, configs, key, now, diskRecord: templateDiskRecordFromRows(run.orgId, rows) });
+    const branchKey = await resolveGitScopeBranchKey(session);
+    const decision = decideGitScope({ request, run, configs, key, now, diskRecord: templateDiskRecordFromRows(run.orgId, rows), branchKey });
     if (!decision.ok) {
       refuse(decision.status, decision.error, request.profile);
       return;

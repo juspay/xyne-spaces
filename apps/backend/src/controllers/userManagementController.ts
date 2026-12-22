@@ -538,6 +538,10 @@ export class UserManagementController {
       return file(stream as Readable);
     } catch (error) {
       if (error instanceof ContractError) throw error;
+      // A picture copied from another workspace can't be opened here: the avatar falls back to initials.
+      if ((error as { body?: { code?: unknown } }).body?.code === 'ENC_KEY_NOT_IN_WORKSPACE') {
+        throw new ContractError(404, { error: 'Profile picture not found' });
+      }
       logger.error('Error streaming profile picture:', error);
       throw new ContractError(500, { error: 'Failed to stream profile picture' });
     }

@@ -4,9 +4,10 @@ import type { LocalHarnessRun } from "@prisma/client";
 vi.mock("./service-assertion.js", () => ({
   serviceAuthHeaders: (aud: string, method: string) => ({ "x-service-assertion": `test:${aud}:${method}` }),
 }));
-vi.mock("./internal-service-auth.js", () => ({
-  internalServiceHeaders: (method: string) => ({ "x-service-assertion": `test:internal:${method}` }),
-}));
+vi.mock("./internal-service-auth.js", () => ({ postRunCallback: vi.fn() }));
+// The run's tool listing is claw-auth's own function, called as the run (lib/run-callbacks.ts).
+const own = vi.hoisted(() => ({ sessionMcpTools: vi.fn() }));
+vi.mock("./run-callbacks.js", () => own);
 vi.mock("./run-control.js", () => ({ runFor: vi.fn() }));
 vi.mock("../config.js", () => ({
   CONFIG: {
@@ -67,10 +68,17 @@ const CONTAINER_TOOLS = [
 describe("listToolsForRun container tools", () => {
   beforeEach(() => {
     vi.resetModules();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ success: true, data: { servers: [] } }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    })));
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no request: the listing is a function call"); }));
+    own.sessionMcpTools.mockReset();
+    own.sessionMcpTools.mockResolvedValue({ status: 200, body: { success: true, data: [] } });
+  });
+
+  it("lists through claw-auth's own tool listing, as the run, with no request", async () => {
+    const { listToolsForRun } = await import("./local-harness.js");
+    const run = makeRun(undefined);
+    await listToolsForRun(run);
+    expect(own.sessionMcpTools).toHaveBeenCalledWith(run);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("lists the container tools for a container run", async () => {

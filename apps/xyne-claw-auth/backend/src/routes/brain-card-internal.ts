@@ -9,6 +9,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import { guard } from "../acl/guard.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { BrainCardBusyError, brainCardEnabled, upsertBrainCard } from "../lib/brain-card.js";
@@ -47,7 +48,7 @@ const BrainCardBody = z.object({
 
 export const brainCardInternalRouter = Router();
 
-brainCardInternalRouter.post("/", async (req: Request, res: Response) => {
+brainCardInternalRouter.post("/", guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   if (!brainCardEnabled()) {
     res.status(404).json({ success: false, error: "Not found" });
     return;

@@ -202,7 +202,7 @@ export interface StartRunInput {
   userId: string;
   agentSlug: string;
   orgId: string;
-  triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "heartbeat" | "reflex" | "proactivity" | "app" | "delegation" | MessagingChannelKey;
+  triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | "app" | "delegation" | MessagingChannelKey;
   task: string;
   conversationId?: string | null;
   scheduledJobId?: string | null;
@@ -215,6 +215,11 @@ export interface StartRunInput {
   parentSessionId?: string | null;
   parentAgentSlug?: string | null;
   parentToolCallId?: string | null;
+  /** The run's binding (AgentRun.rootSessionId, canvasConversationId, workspaceId). The root
+   *  defaults to the run's own session. */
+  rootSessionId?: string | null;
+  canvasConversationId?: string | null;
+  workspaceId?: string | null;
 }
 
 export interface FinalizeRunInput {
@@ -529,6 +534,9 @@ export const agentRunRepository = {
           ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
           ...(input.parentAgentSlug ? { parentAgentSlug: input.parentAgentSlug } : {}),
           ...(input.parentToolCallId ? { parentToolCallId: input.parentToolCallId } : {}),
+          rootSessionId: input.rootSessionId ?? input.sessionId,
+          ...(input.canvasConversationId ? { canvasConversationId: input.canvasConversationId } : {}),
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         },
       });
       log.info(
@@ -568,6 +576,33 @@ export const agentRunRepository = {
       }
       throw err;
     }
+  },
+
+  /**
+   * A retry's row, written before it is dispatched: run `fromSessionId`'s binding (its root, job,
+   * desk canvas and workspace) and attribution copied, under the retry's own session and
+   * conversation. Null when that run has no row: the retry is bound to nothing.
+   */
+  startRetry: async (fromSessionId: string, sessionId: string, conversationId: string) => {
+    const from = await prisma.agentRun.findUnique({ where: { sessionId: fromSessionId } });
+    if (!from) return null;
+    return agentRunRepository.start({
+      sessionId,
+      userId: from.userId,
+      agentSlug: from.agentSlug,
+      orgId: from.orgId,
+      triggerSource: from.triggerSource as StartRunInput["triggerSource"],
+      task: from.task,
+      conversationId,
+      scheduledJobId: from.scheduledJobId,
+      channelId: from.channelId,
+      projectId: from.projectId,
+      projectName: from.projectName,
+      ...(from.metadata !== null ? { metadata: from.metadata } : {}),
+      rootSessionId: from.rootSessionId ?? from.sessionId,
+      canvasConversationId: from.canvasConversationId,
+      workspaceId: from.workspaceId,
+    });
   },
 
   /** Close a run that never reached a terminal callback. Guarded on status
@@ -1124,8 +1159,8 @@ export const agentRunRepository = {
   listSessionAclForConversation: (conversationId: string) =>
     prisma.agentRun.findMany({
       where: { conversationId },
-      // triggerSource: an awakened run (heartbeat / reflex) has no human owner,
-      // so the cross-user tool-result redaction must not apply to it.
+      // triggerSource: an agent-owned run (lib/agent-owned-runs.ts) has no human
+      // owner, so the cross-user tool-result redaction must not apply to it.
       select: { sessionId: true, userId: true, usedUserToken: true, triggerSource: true },
     }),
 
@@ -1439,45 +1474,6 @@ export const agentRunRepository = {
     return [...map.values()]
       .map((e) => ({ ...e, negativeRate: e.ratedCount > 0 ? e.downCount / e.ratedCount : 0 }))
       .sort((a, b) => b.downCount - a.downCount || b.ratedCount - a.ratedCount);
-  },
-
-  /** Most recent thumbs-down runs with user email joined. */
-  recentDownRuns: async (cutoff: Date | null, limit: number, orgId?: string) => {
-    const rows = await prisma.agentRun.findMany({
-      where: {
-        rating: "down",
-        ...(orgId ? { orgId } : {}),
-        ...(cutoff ? { ratedAt: { gte: cutoff } } : {}),
-      },
-      orderBy: { ratedAt: "desc" },
-      take: limit,
-      select: {
-        sessionId: true,
-        agentSlug: true,
-        orgId: true,
-        userId: true,
-        task: true,
-        ratingComment: true,
-        ratedAt: true,
-        conversationId: true,
-      },
-    });
-    const userIds = [...new Set(rows.map((r) => r.userId))];
-    const users = userIds.length > 0
-      ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, email: true } })
-      : [];
-    const emailById = new Map(users.map((u) => [u.id, u.email] as const));
-    return rows.map((r) => ({
-      sessionId: r.sessionId,
-      agentSlug: r.agentSlug,
-      orgId: r.orgId,
-      userId: r.userId,
-      userEmail: emailById.get(r.userId) ?? null,
-      task: r.task.length > 200 ? r.task.slice(0, 200) + "…" : r.task,
-      ratingComment: r.ratingComment,
-      ratedAt: r.ratedAt,
-      conversationId: r.conversationId,
-    }));
   },
 
   /**

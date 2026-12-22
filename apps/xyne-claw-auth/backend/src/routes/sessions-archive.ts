@@ -17,6 +17,7 @@ import { errMsg } from "../lib/errors.js";
 import type { Request, Response } from "express";
 import { gcsService } from "../services/storageService.js";
 import { redisService } from "../redis.js";
+import { guard } from "../acl/guard.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("sessions-archive");
@@ -64,6 +65,8 @@ interface ArchiveRequestBody {
 function isSafeRelativePath(p: string): boolean {
   if (!p || p.length > 500) return false;
   if (p.includes("..") || p.startsWith("/") || p.startsWith("\\")) return false;
+  // One spelling per file: no "." or empty segments, so `./x.jsonl` can't pass as nested.
+  if (p.split("/").some((seg) => seg === "." || seg === "")) return false;
   if (/[\x00]/.test(p)) return false;
   if (/^[a-zA-Z]:/.test(p)) return false; // windows drive letter
   return true;
@@ -79,7 +82,19 @@ export function isSafeConversationId(id: string): boolean {
   return /^[A-Za-z0-9_-]{8,128}$/.test(id);
 }
 
+/**
+ * A plaintext transcript: a session's top-level `*.jsonl`. Every transcript is sealed
+ * (`.jsonl.enc`, the runtime's sealed-session.ts) and none was written before sealing, so one is
+ * neither archived nor restored: in a conversation with no sealed transcript yet it would be read
+ * as that user's history.
+ */
+const isPlaintextTranscript = (relPath: string) => !relPath.includes("/") && relPath.endsWith(".jsonl");
+
 export const sessionsArchiveRouter = Router();
+
+// The runtime's own session files and locks (GCS and Redis), keyed by the id it runs under; no
+// person's rows are read or written here, so the runtime service is the only caller.
+const RUNTIME = ["service:xyne-claw"] as const;
 
 /**
  * POST /archive
@@ -90,7 +105,7 @@ export const sessionsArchiveRouter = Router();
  * dir; we just persist them verbatim. If any single upload fails, the whole
  * request returns 500 — caller MUST treat that as "do not delete locally".
  */
-sessionsArchiveRouter.post("/archive", async (req: Request, res: Response) => {
+sessionsArchiveRouter.post("/archive", guard({ who: RUNTIME }), async (req: Request, res: Response) => {
   const body = req.body as ArchiveRequestBody;
   const conversationId = body.conversationId;
   const files = body.files;
@@ -114,6 +129,11 @@ sessionsArchiveRouter.post("/archive", async (req: Request, res: Response) => {
       if (!f.path || !isSafeRelativePath(f.path)) {
         res.status(400).json({ success: false, error: `invalid file path: ${f.path}` });
         return;
+      }
+      // Skipped, not refused: a stray one must not keep the session from ever being archived.
+      if (isPlaintextTranscript(f.path)) {
+        log.warn(`[sessions-archive] skipped plaintext transcript conversationId=${conversationId} path=${JSON.stringify(f.path)}`);
+        continue;
       }
       if (typeof f.contentBase64 !== "string") {
         res.status(400).json({ success: false, error: `missing contentBase64 for ${f.path}` });
@@ -153,7 +173,7 @@ function isNotFound(err: unknown): boolean {
   return /not found|does not exist|no such bucket/i.test(errMsg(err));
 }
 
-sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: Response) => {
+sessionsArchiveRouter.get("/restore/:conversationId", guard({ who: RUNTIME }), async (req: Request, res: Response) => {
   const rawParam = req.params["conversationId"];
   const conversationId = typeof rawParam === "string" ? rawParam : undefined;
 
@@ -173,7 +193,7 @@ sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: 
     const files: ArchiveFileInput[] = [];
     for (const name of objectNames) {
       const relPath = name.slice(prefix.length);
-      if (!relPath) continue; // the prefix itself, skip
+      if (!relPath || isPlaintextTranscript(relPath)) continue; // the prefix itself, or a planted plaintext transcript
       const buf = await gcsService.getFileBuffer(name);
       files.push({ path: relPath, contentBase64: buf.toString("base64") });
     }
@@ -199,7 +219,7 @@ sessionsArchiveRouter.get("/restore/:conversationId", async (req: Request, res: 
  * GET /lock/:conversationId
  * Non-mutating status check for migration/backfill tooling.
  */
-sessionsArchiveRouter.get("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.get("/lock/:conversationId", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   if (!isSafeConversationId(conversationId)) {
     res.status(400).json({ success: false, error: "conversationId required" });
@@ -220,7 +240,7 @@ sessionsArchiveRouter.get("/lock/:conversationId", async (req: Request<{ convers
  * Acquire the conversation lock. Returns { success, acquired }. `acquired` is
  * false when another holder already owns it. SET NX PX = atomic acquire+expire.
  */
-sessionsArchiveRouter.post("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.post("/lock/:conversationId", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
   if (!isSafeConversationId(conversationId) || !holder) {
@@ -245,7 +265,7 @@ sessionsArchiveRouter.post("/lock/:conversationId", async (req: Request<{ conver
  * POST /lock/:conversationId/refresh  body { holder, ttlMs }
  * Extend the TTL, but only if the caller still owns the lock.
  */
-sessionsArchiveRouter.post("/lock/:conversationId/refresh", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.post("/lock/:conversationId/refresh", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder, ttlMs } = (req.body ?? {}) as { holder?: string; ttlMs?: number };
   if (!isSafeConversationId(conversationId) || !holder) {
@@ -275,7 +295,7 @@ sessionsArchiveRouter.post("/lock/:conversationId/refresh", async (req: Request<
  * DELETE /lock/:conversationId  body { holder }
  * Release the lock, but only if the caller owns it (compare-and-delete).
  */
-sessionsArchiveRouter.delete("/lock/:conversationId", async (req: Request<{ conversationId: string }>, res: Response) => {
+sessionsArchiveRouter.delete("/lock/:conversationId", guard({ who: RUNTIME }), async (req: Request<{ conversationId: string }>, res: Response) => {
   const { conversationId } = req.params;
   const { holder } = (req.body ?? {}) as { holder?: string };
   if (!isSafeConversationId(conversationId) || !holder) {

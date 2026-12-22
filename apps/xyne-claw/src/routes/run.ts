@@ -42,7 +42,6 @@ import { parseReplyFormat,
   KEEPALIVE_FRAME,
   type ClawStreamEvent,
   type ClawAttachmentPayload,
-  type ClawSandboxPreviewPayload,
   type ClawStreamMeta,
   type ClawDoneStatus,
   type Todo,
@@ -190,6 +189,8 @@ import {
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
   cleanRepoAddress,
+  pushBranchesNote,
+  branchPrefix,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
@@ -240,6 +241,7 @@ import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
+import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 
 const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -625,7 +627,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     mode,
     experiment: rawExperiment,
     planContinuation,
-    awakening,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
   } = req.body as ValidatedRunPayload;
@@ -818,7 +819,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       planContinuation,
       shouldGenerateFollowUpSuggestions,
       typeof callbackUrl === "string" ? callbackUrl : undefined,
-      awakening,
       agentHandoff,
     ).catch((err) => {
       clog.error(`[run] detached run failed to start (sessionId=${sessionId}): ${err instanceof Error ? err.message : String(err)}`);
@@ -949,7 +949,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         planContinuation,
         shouldGenerateFollowUpSuggestions,
         typeof callbackUrl === "string" ? callbackUrl : undefined,
-        awakening,
         agentHandoff,
       );
     } catch (err) {
@@ -1127,7 +1126,6 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
     },
     invocation: (sid, invocation) => write({ event: "invocation", seq: next(), sessionId: sid, toolInvocation: invocation }),
     attachment: (sid, attachment: ClawAttachmentPayload | SealedJson) => write({ event: "attachment", seq: next(), sessionId: sid, attachment }),
-    sandboxPreview: (sid, payload: ClawSandboxPreviewPayload) => write({ event: "sandbox-preview", seq: next(), sessionId: sid, payload }),
     plan: (sid, todos: Todo[]) => write({ event: "plan", seq: next(), sessionId: sid, todos }),
     pr: (sid, pr: Record<string, unknown>) => write({ event: "pr", seq: next(), sessionId: sid, pr }),
     uiWidget: (sid, widget: UiWidget) => write({ event: "ui-widget", seq: next(), sessionId: sid, widget }),
@@ -1327,8 +1325,8 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
   return true;
 });
 
-// POST /clone-session — branch a persistent session to a new conversationId
-// using PI's native createBranchedSession. Used by claw-auth to set up a
+// POST /clone-session — branch a persistent session's sealed transcript to a new
+// conversationId (session-store.ts branchSession). Used by claw-auth to set up a
 // branched session BEFORE /run dispatches so the regenerate / edit-user turn
 // runs on a sibling subtree rather than appending to the original history.
 //
@@ -1525,16 +1523,6 @@ async function processBoundTask(
   planContinuation?: boolean,
   shouldGenerateFollowUpSuggestions?: boolean,
   lateFollowUpCallbackUrl?: string,
-  /** Present when claw-auth woke this agent on its own (heartbeat / reflex). */
-  awakening?: {
-    kind: string;
-    writePolicy: string;
-    shadow: boolean;
-    injectEnabled?: boolean;
-    windowStartMs?: number;
-    windowEndMs?: number;
-    entryPath?: string;
-  },
   agentHandoff?: AgentHandoffNote,
   execution?: RunExecutionState,
 ): Promise<void> {
@@ -2314,7 +2302,7 @@ async function processBoundTask(
         }
         return;
       }
-      fetch(progressUrl, {
+      callbackFetch(progressUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2682,7 +2670,7 @@ async function processBoundTask(
         caller,
         callee: calleeSlug,
       });
-      const res = await fetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
+      const res = await internalFetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
         method: "GET",
         headers: {
           ...clawAuthHeaders("GET", `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, sessionToken),
@@ -3662,7 +3650,7 @@ async function processBoundTask(
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
         "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
       ];
       // Surface an active session for this conversation so the agent reuses
@@ -3727,7 +3715,7 @@ async function processBoundTask(
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`.` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pushBranchesNote(pinnedRepo, branchPrefix(conversationId || sessionId))}` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +
@@ -4125,16 +4113,6 @@ async function processBoundTask(
             if (active) active.requestGracefulInterruptSummary = requestSummary;
           },
         },
-        ...(awakening
-          ? {
-              awakening: {
-                kind: awakening.kind,
-                writePolicy: awakening.writePolicy,
-                shadow: awakening.shadow,
-                ...(awakening.injectEnabled !== undefined ? { injectEnabled: awakening.injectEnabled } : {}),
-              },
-            }
-          : {}),
       });
 
     // Capture provider-fallback context so an empty FINAL result can tell the
@@ -5297,7 +5275,7 @@ export async function sendCallback(
   let lastErr: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetch(url, {
+      const res = await callbackFetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -5331,6 +5309,8 @@ export async function sendCallback(
       clog.error(
         `[run] Callback to ${url} threw (session=${sid}, attempt=${attempt}, bytes=${body.length}): ${describeFetchError(err)}`,
       );
+      // A target the runtime may not call stays refused; sending the result again won't change it.
+      if (err instanceof SafeFetchError) return false;
       if (attempt === maxAttempts) return false;
     }
     const wait = backoffsMs[attempt - 1] ?? 3000;
@@ -5409,7 +5389,7 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -5811,7 +5791,7 @@ router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(s
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

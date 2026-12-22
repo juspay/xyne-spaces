@@ -1673,8 +1673,7 @@ export class XyneAIControllerV2 {
     try {
       return await listClawAgentModels(
         { headers: input.headers, userId },
-        input.params.slug,
-        input.user?.workspaceId
+        input.params.slug
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';

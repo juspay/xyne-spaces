@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn() } }));
+vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn(), getConnection: () => ({ publish: async () => 1 }) } }));
 const partialParts = vi.fn();
+const started: Array<Record<string, unknown>> = [];
 vi.mock("../repositories/index.js", () => ({
-  agentRunRepository: {},
+  agentRunRepository: { start: async (input: Record<string, unknown>) => { started.push(input); return input; } },
   chatMessageRepository: { partialParts: (id: string) => partialParts(id) },
 }));
 
 const {
   alignPartsWithAnswer,
+  beginChatRun,
   applyPartDelta,
   applyToolPart,
   finalTurnFields,
@@ -105,5 +107,12 @@ describe("finalTurnFields", () => {
     partialParts.mockResolvedValueOnce(parts);
     expect(await finalTurnFields({ status: "cancelled", modelAnswer: "", storedAnswer: "", callbackParts: null, callbackReasoning: null, assistantMessageId: "m1" })).toEqual({ parts: null, reasoning: "Think." });
     expect(partialParts).toHaveBeenCalledWith("m1");
+  });
+});
+
+describe("beginChatRun", () => {
+  it("records the turn's channel and workspace on its run's row", async () => {
+    await beginChatRun({ sessionId: "s-1", userId: "u-1", agentSlug: "assistant", orgId: "org-1", task: "hi", conversationId: "c-1", channelId: "chan-1", workspaceId: "ws-1" });
+    expect(started.at(-1)).toMatchObject({ sessionId: "s-1", channelId: "chan-1", workspaceId: "ws-1" });
   });
 });

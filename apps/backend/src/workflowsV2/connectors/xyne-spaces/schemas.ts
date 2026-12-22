@@ -9,7 +9,6 @@ const TicketSchema = z.object({
   id: z.string(),
   url: z.string().url().nullable(),
   xyneId: z.string().nullable(),
-  title: z.string().nullable(),
   description: z.string().nullable(),
   statusV2: z.nativeEnum(TicketStatusV2).nullable(),
   priority: z.nativeEnum(TicketPriority).nullable(),

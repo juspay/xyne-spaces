@@ -5,12 +5,14 @@
  * htm (method), htu (path and query), bh (SHA-256 of the exact body, hex); claw-auth takes it once
  * (jti). It never leaves the backend's call.
  *
- * Claims: iss "xyne-spaces", sub <Spaces user id>, ws <workspace id>, iat, exp (iat + 5 min), jti,
- * htm, htu, bh (and prp when given).
+ * Claims: iss "xyne-spaces", sub <Spaces user id>, ws <workspace id>, sorg, wss and sorgn (the
+ * workspace's Spaces org id, status and org name, from Spaces' own database: claw-auth registers or
+ * confirms the workspace's Claw org from them), iat, exp (iat + 5 min), jti, htm, htu, bh (and prp when given).
  */
 
 import { createHash, randomUUID } from 'crypto';
 import { CLAW_AUTH_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from '@/claw/jwt';
+import type { WorkspaceFacts } from '@/claw/workspaceFacts';
 
 export const CLAW_DELEGATION_HEADER = 'x-spaces-delegation';
 export const CLAW_DELEGATION_TYP = 'xyne-spaces-delegation+jwt';
@@ -60,14 +62,23 @@ function requestBinding(request: ClawRequest): Record<string, string> {
 export function clawDelegationHeaders(
   spacesUserId: string | undefined,
   request: ClawRequest,
-  workspaceId?: string,
-  purpose?: string
+  opts: {
+    workspaceId?: string | undefined;
+    purpose?: string | undefined;
+    /** The workspace's org and status (workspaceFacts), signed in with `ws`. */
+    workspace?: WorkspaceFacts | undefined;
+  } = {}
 ): Record<string, string> {
+  const { workspaceId, purpose, workspace } = opts;
   if (!spacesUserId) return {};
   const token = mint(CLAW_DELEGATION_TYP, CLAW_AUTH_AUDIENCE, {
     spacesUserId,
     ...(workspaceId ? { workspaceId } : {}),
-    claims: { ...requestBinding(request), ...(purpose ? { prp: purpose } : {}) },
+    claims: {
+      ...requestBinding(request),
+      ...(purpose ? { prp: purpose } : {}),
+      ...(workspaceId && workspace ? { sorg: workspace.spacesOrgId, wss: workspace.status, sorgn: workspace.spacesOrgName } : {}),
+    },
   });
   return token ? { [CLAW_DELEGATION_HEADER]: token } : {};
 }

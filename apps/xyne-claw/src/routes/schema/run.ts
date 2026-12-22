@@ -78,16 +78,6 @@ const contextFile = z.looseObject({
   content: z.string(),
 });
 
-const awakening = z.looseObject({
-  kind: z.string(),
-  writePolicy: z.string(),
-  shadow: z.boolean(),
-  injectEnabled: z.boolean().optional(),
-  windowStartMs: z.number().optional(),
-  windowEndMs: z.number().optional(),
-  entryPath: z.string().optional(),
-});
-
 const researchContext = z.looseObject({
   type: z.string(),
   id: z.string().optional(),
@@ -150,7 +140,6 @@ export const internalRunPayloadSchema = z.looseObject({
   attachments: z.array(attachment).optional(),
   recordingRefs: z.array(recordingRef).optional(),
   contextFiles: z.array(contextFile).optional(),
-  awakening: awakening.optional(),
   additionalInstructions: z.string().optional(),
   researchContext: researchContext.optional(),
   customSubagents: z.array(customSubagent).optional(),
@@ -272,8 +261,7 @@ export type ChainJudgeBody = z.infer<typeof chainJudgeSchema>;
  * credential config does not fail safe — resolveTarget then probes the
  * PLATFORM credentials, or returns `permanent` and stops the retry poller.
  *
- * Does not address `baseUrl` reaching fetch() with the apiKey and no host
- * allowlist: that needs an SSRF guard, not a type. Tracked separately.
+ * Where `baseUrl` may point is checked when the probe is sent (provider-probe.ts).
  */
 const probeProviderConfig = z
   .looseObject({

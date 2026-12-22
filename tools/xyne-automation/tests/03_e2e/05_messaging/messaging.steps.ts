@@ -337,11 +337,12 @@ export default class MessagingSteps {
     assertValidDmAlias(dmAlias);
 
     const messageText = getStoredDmMessageText(userAlias, dmAlias, messageAlias);
-    const clipboardText = await readClipboardText();
-    assert.ok(
-      clipboardText.includes(messageText),
-      `Expected clipboard text to include "${messageText}" but got "${clipboardText}".`
-    );
+    await expect
+      .poll(readClipboardText, {
+        timeout: 10000,
+        message: `Expected clipboard text to include "${messageText}".`,
+      })
+      .toContain(messageText);
   }
 
   @Step('verifying clipboard contains copied dm message link for user <userAlias> dm <dmAlias>')
@@ -415,16 +416,12 @@ export default class MessagingSteps {
     assertValidChannelAlias(channelAlias);
 
     const messageText = getStoredChannelMessageText(userAlias, channelAlias, messageAlias);
-    const clipboardText = await testContext.activePage.evaluate(() => {
-      const clipboardNavigator = navigator as Navigator & {
-        clipboard: { readText: () => Promise<string> };
-      };
-      return clipboardNavigator.clipboard.readText();
-    });
-    assert.ok(
-      clipboardText.includes(messageText),
-      `Expected clipboard text to include "${messageText}" but got "${clipboardText}".`
-    );
+    await expect
+      .poll(readClipboardText, {
+        timeout: 10000,
+        message: `Expected clipboard text to include "${messageText}".`,
+      })
+      .toContain(messageText);
   }
 
   @Step(

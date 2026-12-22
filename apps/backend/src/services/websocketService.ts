@@ -1663,7 +1663,6 @@ class WebSocketService {
   private requiresRecipientTransform(data: unknown): boolean {
     return (
       config.enc.enableDbEncryption &&
-      config.enc.apiClientEncryptionEnabled &&
       containsServerCiphertext(data)
     );
   }

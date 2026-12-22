@@ -1,7 +1,7 @@
 /** Reference markers (`⟦ref:r_…⟧`, data-plane.ts) in text claw handles. Pure. */
 
 const REF_ID = "r_[0-9a-f]{24}";
-export const MARKER_RE = new RegExp(`⟦ref:(${REF_ID})⟧`, "g");
+const MARKER_RE = new RegExp(`⟦ref:(${REF_ID})⟧`, "g");
 const ONE_MARKER_RE = new RegExp(`⟦ref:${REF_ID}⟧`);
 const WHOLE_MARKER_RE = new RegExp(`^⟦ref:(${REF_ID})⟧$`);
 const REF_ID_RE = new RegExp(`^${REF_ID}$`);

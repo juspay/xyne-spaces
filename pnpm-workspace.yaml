@@ -23,7 +23,6 @@ packages:
   - packages/spec
   - packages/transform
   - packages/storage
-  - packages/secrets-vault
   - packages/icons
   - packages/framework
   - packages/kata-sdk

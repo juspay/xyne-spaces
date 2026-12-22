@@ -54,7 +54,6 @@ export type SpacesAuthCaller =
   | "write-action"
   | "clone-owner-dm"
   | "skill-update-owner-dm"
-  | "awakening"
   | "proactivity"
   | "artifact-apps"
   | "artifact-app-agents"
@@ -123,8 +122,12 @@ export interface SpacesUserProfile {
   /// JIT to map the user to a claw org via ConnectedSurface. May be null.
   workspaceId: string | null;
   /// The upstream Spaces org for workspaceId (public.workspaces.orgId). Used
-  /// to validate connected_surfaces.surfaceOrgId before assigning a claw org.
+  /// to register or confirm the workspace's claw org (lib/spaces-mapping.ts).
   spacesOrgId: string | null;
+  /// The status of workspaceId in Spaces (public.workspaces.status): non-ACTIVE maps it INACTIVE.
+  workspaceStatus: string | null;
+  /// The Spaces org's name: a Spaces org claw-auth hasn't seen gets its claw org from it.
+  spacesOrgName?: string | null;
 }
 
 /**
@@ -149,7 +152,7 @@ export async function getSpacesUserById(
   const u = r?.user;
   log.info(`[spaces-directory] user-lookup userId=${userId} caller=${caller} result=${u ? "hit" : "miss"} ms=${Date.now() - started}`);
   return u
-    ? { id: u.id, email: u.email, name: u.name, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, spacesOrgId: u.spacesOrgId ?? null }
+    ? { id: u.id, email: u.email, name: u.name, spacesOrgMemberId: u.spacesOrgMemberId ?? null, workspaceId: u.workspaceId ?? null, spacesOrgId: u.spacesOrgId ?? null, workspaceStatus: u.workspaceStatus ?? null, spacesOrgName: u.spacesOrgName ?? null }
     : null;
 }
 

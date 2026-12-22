@@ -22,7 +22,7 @@
     "postinstall": "[ \"$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD\" = \"1\" ] || pnpm exec playwright install chromium",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint src/mcp"
+    "lint": "eslint src"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.0",

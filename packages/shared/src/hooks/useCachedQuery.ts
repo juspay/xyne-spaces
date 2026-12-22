@@ -16,6 +16,7 @@ import { useSelector } from '@xstate/react';
 import { useQuery } from './useQuery.js';
 import { useZero, useInstrumentation } from './useZero.js';
 import { Event } from '../logger/events.js';
+import { schema } from '../zero/schema.js';
 import {
   PAGE_BREAK_MARKER,
   getId,
@@ -168,7 +169,7 @@ export function useCachedQuery<
   const { logger } = useInstrumentation();
 
   // Compute hash and extract all orderBy fields from query AST
-  const { hash, orderBy } = useMemo(() => {
+  const { hash, orderBy, keyField } = useMemo(() => {
     // Default: hash the full query as-is (no cursor stripping)
     // @ts-expect-error - accessing internal query structure
     const fullQueryImpl = query.query.fn({ ctx: zero.context, args: query.args });
@@ -180,6 +181,14 @@ export function useCachedQuery<
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
     const rawOrderBy = ast?.orderBy as readonly [string, 'asc' | 'desc'][] | undefined;
     const extractedOrderBy = rawOrderBy?.map(([field, direction]) => ({ field, direction }));
+    // Cursor pages are merged by row key. Not every table is keyed on `id`
+    // (channel_stats is keyed on channelId), and a row with no key is
+    // dropped by the merge, so take the key column from the table itself.
+    // Zero lists primary keys as an array; every table here has one column.
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    const table = ast?.table as string | undefined;
+    const tables = schema.tables as Record<string, { primaryKey: readonly string[] } | undefined>;
+    const extractedKeyField = table ? tables[table]?.primaryKey[0] : undefined;
 
     if (cursorEnabled) {
       // For cursor-paginated queries, strip `start` and `direction` from args so that
@@ -194,14 +203,15 @@ export function useCachedQuery<
         // @ts-expect-error - accessing internal query structure
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call
         const computedHash = queryImpl.hash() as string;
-        return { hash: computedHash, orderBy: extractedOrderBy };
+        return { hash: computedHash, orderBy: extractedOrderBy, keyField: extractedKeyField };
       } catch {
         // Fall through to default hash below
       }
     }
     // @ts-expect-error - accessing internal query structure
     // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-    return { hash: fullQueryImpl.hash() as string, orderBy: extractedOrderBy };
+    const fullHash = fullQueryImpl.hash() as string;
+    return { hash: fullHash, orderBy: extractedOrderBy, keyField: extractedKeyField };
   }, [query, zero.context, cursorEnabled]);
 
   const cacheEntry = useSelector(queryCacheActor, state => {
@@ -353,6 +363,7 @@ export function useCachedQuery<
                 limit,
                 direction,
                 orderBy,
+                keyField,
               )
             : freshData;
         queryCacheActor.send({
@@ -399,6 +410,7 @@ export function useCachedQuery<
     limit,
     direction,
     orderBy,
+    keyField,
     shouldEnableDelta,
   ]);
 

@@ -45,7 +45,7 @@ class RoomLifecycle:
             self.tracker.add(participant)
             participant_name = participant.name or participant.identity
             self.call_context.add_participant(participant_name, participant.identity)
-            logger.info(f"participant_joined | participant_id={participant.identity}, participant_name={participant_name}, total_participants={len(self.tracker.get_all())}")
+            logger.info(f"participant_joined | participant_id={participant.identity}, total_participants={len(self.tracker.get_all())}")
             
             # Send current AI controller state to the new joiner
             if self.ai_manager:
@@ -57,15 +57,14 @@ class RoomLifecycle:
         @self.ctx.room.on("participant_disconnected")
         def on_participant_disconnected(participant: rtc.RemoteParticipant):  # pyright: ignore[reportUnusedFunction]
             self.tracker.remove(participant)
-            participant_name = participant.name or participant.identity
             remaining = len(self.tracker.active_participants)
-            logger.info(f"participant_left | participant_id={participant.identity}, participant_name={participant_name}, remaining_participants={remaining}")
+            logger.info(f"participant_left | participant_id={participant.identity}, remaining_participants={remaining}")
             
             # Check if this participant was the AI controller and release control
             if self.ai_manager:
                 controller_info = self.ai_manager.get_controller_info()
                 if controller_info.get("controller_id") == participant.identity:
-                    logger.info(f"ai_controller_left | participant_id={participant.identity}, participant_name={participant_name}, releasing_control=true")
+                    logger.info(f"ai_controller_left | participant_id={participant.identity}, releasing_control=true")
                     asyncio.create_task(self.ai_manager.release_control())
 
             if self.tracker.is_empty():

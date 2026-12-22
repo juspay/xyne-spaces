@@ -9,21 +9,31 @@
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
  * Claims { iss <service>, aud <service>, htm method, htu path (no query),
- *          iat, exp (≤ 60 s), jti (single use) }.
+ *          iat, exp (≤ 60 s), jti (single use), qh (optional: SHA-256 hex of the query string,
+ *          which binds it; only a bound query's facts are taken, signedQuery) }.
  */
 
-import { createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
+import { enterAs } from "../acl/principal.js";
+import { servicePrincipal } from "../acl/identity.js";
 
 const log = createLogger("service-assertion");
 
-export type ServiceName = "xyne-spaces" | "xyne-claw-auth" | "xyne-claw" | "xyne-claw-data-plane" | "xyne-claw-mcp";
+/**
+ * The other services claw-auth talks to. Never claw-auth itself: it calls its own callbacks as
+ * functions (lib/run-callbacks.ts), so it neither signs for nor accepts itself.
+ */
+export type ServiceName = "xyne-spaces" | "xyne-claw" | "xyne-claw-data-plane" | "xyne-claw-mcp";
+/** The services that may call claw-auth. The MCP service only receives from it. */
+export type CallerService = Exclude<ServiceName, "xyne-claw-mcp">;
 /** Services claw-auth may sign for. The vault only receives from it. */
 export type Audience = ServiceName | "xyne-claw-encryption";
-export const SELF: ServiceName = "xyne-claw-auth";
+/** claw-auth's own name: the issuer of what it signs, the audience of what it accepts. */
+export const SELF = "xyne-claw-auth";
 export const SERVICE_ASSERTION_HEADER = "x-service-assertion";
 export const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
 
@@ -126,25 +136,17 @@ function toPublicKey(pem: string): KeyObject | null {
   return key;
 }
 
-/** Public keys allowed to sign as `iss`, by kid. Each issuer has its own set. */
-function issuerKey(iss: ServiceName, kid: string): KeyObject | null {
-  if (iss === "xyne-spaces") {
-    const pem = CONFIG.spacesDelegationPublicKeys[kid];
-    return pem ? toPublicKey(pem) : null;
-  }
-  if (iss === "xyne-claw") {
-    const pem = CONFIG.clawRuntimePublicKeys[kid];
-    return pem ? toPublicKey(pem) : null;
-  }
-  if (iss === "xyne-claw-data-plane") {
-    const pem = CONFIG.clawDataPlanePublicKeys[kid];
-    return pem ? toPublicKey(pem) : null;
-  }
-  // The MCP service only receives from claw-auth.
-  if (iss === "xyne-claw-mcp") return null;
-  // claw-auth calling itself (callbacks it hands to the runtime come back elsewhere).
-  const own = signingKey();
-  return own && kid === CONFIG.clawServiceKeyId ? createPublicKey(own) : null;
+/** Public keys allowed to sign as each caller, by kid. Each caller has its own set. */
+const CALLER_KEYS: Record<CallerService, () => Record<string, string>> = {
+  "xyne-spaces": () => CONFIG.spacesDelegationPublicKeys,
+  "xyne-claw": () => CONFIG.clawRuntimePublicKeys,
+  "xyne-claw-data-plane": () => CONFIG.clawDataPlanePublicKeys,
+};
+
+/** Any other issuer (claw-auth itself, the MCP service) has no keys: its assertions verify nothing. */
+function issuerKey(iss: string, kid: string): KeyObject | null {
+  const pem = (CALLER_KEYS as Partial<Record<string, () => Record<string, string>>>)[iss]?.()[kid];
+  return pem ? toPublicKey(pem) : null;
 }
 
 function decodePart(part: string | undefined): Record<string, unknown> | null {
@@ -158,8 +160,15 @@ function decodePart(part: string | undefined): Record<string, unknown> | null {
 }
 
 export interface VerifiedService {
-  iss: ServiceName;
+  iss: CallerService;
   jti: string;
+  /** The assertion binds the request's query string (its `qh`). */
+  queryBound: boolean;
+}
+
+/** `qh`: the SHA-256 hex of a query string (without its `?`). */
+export function queryHash(query: string): string {
+  return createHash("sha256").update(query).digest("hex");
 }
 
 export type ServiceAssertionError =
@@ -177,7 +186,7 @@ export type ServiceAssertionError =
 /** Verify signature, type, issuer, audience, lifetime and request binding. Replay is checked separately. */
 export function verifyServiceAssertion(
   raw: unknown,
-  opts: { allow: readonly ServiceName[]; method: string; path: string; now?: number },
+  opts: { allow: readonly CallerService[]; method: string; path: string; query?: string; now?: number },
 ): VerifiedService | ServiceAssertionError {
   if (typeof raw !== "string" || !raw.trim()) return "missing";
   const parts = raw.trim().split(".");
@@ -189,7 +198,7 @@ export function verifyServiceAssertion(
   const iss = payload["iss"];
   if (typeof iss !== "string" || !(opts.allow as readonly string[]).includes(iss)) return "issuer-not-allowed";
   const kid = typeof header["kid"] === "string" ? header["kid"] : "";
-  const key = kid ? issuerKey(iss as ServiceName, kid) : null;
+  const key = kid ? issuerKey(iss, kid) : null;
   if (!key) return "unknown-key";
   const ok = verify("sha256", Buffer.from(`${parts[0]}.${parts[1]}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(parts[2], "base64url"));
   if (!ok) return "bad-signature";
@@ -201,9 +210,11 @@ export function verifyServiceAssertion(
   if (exp - iat > MAX_LIFETIME_SECONDS) return "lifetime-too-long";
   if (exp < now - CLOCK_SKEW_SECONDS || iat > now + CLOCK_SKEW_SECONDS) return "expired";
   if (payload["htm"] !== opts.method.toUpperCase() || payload["htu"] !== opts.path.split("?")[0]) return "not-bound-to-request";
+  const qh = payload["qh"];
+  if (qh !== undefined && qh !== queryHash(opts.query ?? "")) return "not-bound-to-request";
   const jti = payload["jti"];
   if (typeof jti !== "string" || !jti) return "malformed";
-  return { iss: iss as ServiceName, jti };
+  return { iss: iss as CallerService, jti, queryBound: qh !== undefined };
 }
 
 /** Accept each assertion once (shared across replicas). Fails closed when Redis is down. */
@@ -221,9 +232,23 @@ function requestPath(req: Request): string {
   return (req.originalUrl || req.url || "").split("?")[0] ?? "";
 }
 
+/** The request's query string as received, without its `?`. */
+function requestQuery(req: Request): string {
+  const url = req.originalUrl || req.url || "";
+  const at = url.indexOf("?");
+  return at === -1 ? "" : url.slice(at + 1);
+}
+
 /** The service that signed this request, when a route was reached through requireService. */
-export function callerService(req: Request): ServiceName | undefined {
-  return (req as Request & { callerService?: ServiceName }).callerService;
+export function callerService(req: Request): CallerService | undefined {
+  return (req as Request & { callerService?: CallerService }).callerService;
+}
+
+const boundQueries = new WeakSet<Request>();
+
+/** Whether the request's service assertion signed its query string (qh). */
+export function signedQuery(req: Request): boolean {
+  return boundQueries.has(req);
 }
 
 /**
@@ -233,13 +258,13 @@ export function callerService(req: Request): ServiceName | undefined {
  */
 export async function authenticateCaller(
   req: Request,
-  allow: readonly ServiceName[],
-): Promise<ServiceName | "missing" | "rejected" | "unavailable"> {
+  allow: readonly CallerService[],
+): Promise<CallerService | "missing" | "rejected" | "unavailable"> {
   const known = callerService(req);
   if (known) return allow.includes(known) ? known : "rejected";
   const raw = req.headers[SERVICE_ASSERTION_HEADER];
   if (raw === undefined || raw === "") return "missing";
-  const result = verifyServiceAssertion(raw, { allow, method: req.method, path: requestPath(req) });
+  const result = verifyServiceAssertion(raw, { allow, method: req.method, path: requestPath(req), query: requestQuery(req) });
   if (typeof result === "string") {
     log.warn(`[service-assertion] rejected (${result}) ${req.method} ${requestPath(req)}`);
     return "rejected";
@@ -250,7 +275,8 @@ export async function authenticateCaller(
     log.warn(`[service-assertion] replayed (${result.iss}) ${req.method} ${requestPath(req)}`);
     return "rejected";
   }
-  (req as Request & { callerService?: ServiceName }).callerService = result.iss;
+  (req as Request & { callerService?: CallerService }).callerService = result.iss;
+  if (result.queryBound) boundQueries.add(req);
   return result.iss;
 }
 
@@ -258,7 +284,7 @@ export async function authenticateCaller(
  * Only the listed services may call this route. Sets req.callerService.
  * 401 for a missing/invalid assertion, 503 when the replay check can't run.
  */
-export function requireService(...allow: ServiceName[]) {
+export function requireService(...allow: CallerService[]) {
   return async function requireServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
     const caller = await authenticateCaller(req, allow);
     if (caller === "unavailable") {
@@ -269,13 +295,13 @@ export function requireService(...allow: ServiceName[]) {
       res.status(401).json({ success: false, error: "Unauthorized" });
       return;
     }
-    next();
+    enterAs(req, servicePrincipal(caller), next);
   };
 }
 
-/** Routes the xyne-claw runtime calls (and claw-auth itself, for callbacks it hands out). */
-export const requireRuntime = requireService("xyne-claw", "xyne-claw-auth");
+/** Routes the xyne-claw runtime calls. */
+export const requireRuntime = requireService("xyne-claw");
 /** Routes the Spaces backend calls. */
 export const requireSpacesService = requireService("xyne-spaces");
 /** Routes more than one service calls (e.g. /internal/run/:id/cancel from Spaces, the runtime's /internal routes). */
-export const requireAnyService = requireService("xyne-spaces", "xyne-claw", "xyne-claw-auth");
+export const requireAnyService = requireService("xyne-spaces", "xyne-claw");

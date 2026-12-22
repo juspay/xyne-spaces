@@ -55,7 +55,7 @@ test('decryptPokeMessage decrypts put and update rows, leaves the rest as they a
   assert.deepEqual(out[1].rowsPatch[3], message[1].rowsPatch[3]);
 });
 
-const NUDGES = { nudges: { fields: ['actions[].label', 'actions[].deep[]', 'tags[]'], enforceClientEncryption: true, workspaceIds: 'all' } };
+const NUDGES = { nudges: { fields: ['actions[].label', 'actions[].deep[]', 'tags[]'], workspaceIds: 'all' } };
 
 test('decryptPokeMessage opens the text at the configured paths inside a json column, nothing else in it', async () => {
   const ring = await keyring();

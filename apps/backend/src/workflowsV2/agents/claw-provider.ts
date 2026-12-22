@@ -58,8 +58,8 @@ export class ClawAgentProvider
   readonly configSchema = ClawAgentConfigSchema;
 
   /** Backs the agent picker on `agentSlug` (served through the step's `getOptions`). */
-  override async listAgents(_ctx: XyneCtx): Promise<AgentDescriptor[]> {
-    const agents = await listDispatchableClawAgents();
+  override async listAgents(ctx: XyneCtx): Promise<AgentDescriptor[]> {
+    const agents = await listDispatchableClawAgents(ctx.workspaceId);
     return agents.map((agent) => ({
       id: agent.slug,
       name: agent.name,
