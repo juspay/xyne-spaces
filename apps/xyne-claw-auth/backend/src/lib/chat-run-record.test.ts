@@ -5,7 +5,7 @@ const partialParts = vi.fn();
 const started: Array<Record<string, unknown>> = [];
 const setTask = vi.fn(async (_sessionId: string, _task: string) => 1);
 const updateMessage = vi.fn(async (_id: string, _data: Record<string, unknown>) => ({}));
-const setUnsentText = vi.fn(async (_id: string, _content: string) => ({ count: 1 }));
+const setUnsentText = vi.fn(async (_id: string, _userId: string, _content: string) => ({ count: 1 }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
     start: async (input: Record<string, unknown>) => { started.push(input); return input; },
@@ -14,7 +14,7 @@ vi.mock("../repositories/index.js", () => ({
   chatMessageRepository: {
     partialParts: (id: string) => partialParts(id),
     update: (id: string, data: Record<string, unknown>) => updateMessage(id, data),
-    setUnsentText: (id: string, content: string) => setUnsentText(id, content),
+    setUnsentText: (id: string, userId: string, content: string) => setUnsentText(id, userId, content),
   },
 }));
 
@@ -34,22 +34,22 @@ describe("recordSealedTask", () => {
   const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
 
   it("gives the turn's own message and run the marker", async () => {
-    await recordSealedTask({ sessionId: "s1", userMessageId: "m1" }, marker);
+    await recordSealedTask({ sessionId: "s1", userId: "u1", userMessageId: "m1" }, marker);
     expect(updateMessage).toHaveBeenCalledWith("m1", { content: marker, status: "completed" });
     expect(setTask).toHaveBeenCalledWith("s1", marker);
     expect(setUnsentText).not.toHaveBeenCalled();
   });
 
-  it("on a regenerate, gives it to the question that was never sent", async () => {
+  it("on a regenerate, gives it to the person's own question that was never sent", async () => {
     updateMessage.mockClear();
-    await recordSealedTask({ sessionId: "s2", regeneratedMessageId: "m0" }, marker);
-    expect(setUnsentText).toHaveBeenCalledWith("m0", marker);
+    await recordSealedTask({ sessionId: "s2", userId: "u1", regeneratedMessageId: "m0" }, marker);
+    expect(setUnsentText).toHaveBeenCalledWith("m0", "u1", marker);
     expect(updateMessage).not.toHaveBeenCalled();
   });
 
   it("throws when the run has no row", async () => {
     setTask.mockResolvedValueOnce(0);
-    await expect(recordSealedTask({ sessionId: "gone" }, marker)).rejects.toThrow("no run row");
+    await expect(recordSealedTask({ sessionId: "gone", userId: "u1" }, marker)).rejects.toThrow("no run row");
   });
 });
 

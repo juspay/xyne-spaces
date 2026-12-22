@@ -1627,7 +1627,7 @@ publicRouter.post(
     // A sealed turn's rows get the marker.
     const sealedRun = sealedTask
       ? {
-          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
+          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
         }
       : {};
     const runRequestBody: Record<string, unknown> = {

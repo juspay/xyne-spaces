@@ -125,17 +125,11 @@ import { resendFailedTurn } from './utils/resendFailedTurn';
 import {
   buildXyneAIStreamThreadId,
   getChannelIdFromStreamThreadId,
+  newStreamSlotKey,
 } from '../../../utils/xyneAIStreamThreadId';
 
 /** A request Buddy passed on waits this long at most for what answers it to show. */
 const BUDDY_HANDOFF_MAX_MS = 15_000;
-
-function newStreamSlotKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
-}
 
 const DEBUGGER_WIDTH_STORAGE_KEY = 'ask-ai-debug-width';
 

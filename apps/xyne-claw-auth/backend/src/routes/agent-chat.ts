@@ -1944,7 +1944,7 @@ router.post(
     // A sealed turn's rows get the marker.
     const sealedRun = sealedTask
       ? {
-          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userMessageId: createdUserMessageId, regeneratedMessageId: parentUserMessageId }, marker),
+          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: parentUserMessageId }, marker),
         }
       : {};
     const forwardBody: Record<string, unknown> = {
@@ -3066,7 +3066,7 @@ const IntakeQuery = z.object({ conversation: z.string().max(200).optional().catc
 // this agent: sealed with the data plane's intake key, bound to the org, user and agent a run's
 // scope token names (runScopeOwner), or `plainOnly` when it runs on the user's own device, which
 // needs the text.
-router.get("/:slug/task-intake", guard({ who: ["user"], params: { slug: agentAcl.invoke }, query: { conversation: conversation.write } }), async (req: Request<{ slug: string }>, res: Response) => {
+router.get("/:slug/task-intake", guard({ who: ["user"], params: { slug: agentAcl.invoke }, query: { conversation: conversation.mayWrite } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
     if (!userId) {

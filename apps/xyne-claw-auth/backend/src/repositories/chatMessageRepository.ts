@@ -171,11 +171,11 @@ export const chatMessageRepository = {
       data: { ...data, ...(data.parts ? { parts: data.parts as unknown as Prisma.InputJsonValue } : {}) },
     }),
 
-  /** Give a sealed question that was never sent (lib/chat-run-record.ts recordSealedTask) its
-   *  marker. No-op on any other message. */
-  setUnsentText: (id: string, content: string) =>
+  /** Give a sealed question of `userId`'s that was never sent (lib/chat-run-record.ts
+   *  recordSealedTask) its marker. No-op on any other message, another person's included. */
+  setUnsentText: (id: string, userId: string, content: string) =>
     prisma.chatMessage.updateMany({
-      where: { id, role: "user", status: "failed", content: "" },
+      where: { id, userId, role: "user", status: "failed", content: "" },
       data: { content, status: "completed" },
     }),
 

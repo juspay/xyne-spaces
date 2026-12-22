@@ -32,7 +32,7 @@ vi.mock("../../db.js", async () => {
 
 const { runAs } = await import("../principal.js");
 type Principal = import("../principal.js").Principal;
-const { claimAtCreation, read, write } = await import("./conversation.js");
+const { claimAtCreation, mayWrite, read, write } = await import("./conversation.js");
 const { settle } = await import("../guard.js");
 
 const A: Principal = { kind: "user", userId: "a", ids: ["a", "a-spaces"], orgId: "org-1" };
@@ -200,6 +200,18 @@ describe("claimAtCreation", () => {
     state.tables["Conversation"]!.push({ id: "scheduled_job-2_1", ownerUserId: "b", orgId: "org-1", kind: "scheduled" });
     expect(await claimJob("a", "org-1", "scheduled_job-2_1")).toBe(false);
     expect(await claimJob("b", "org-1", "scheduled_job-2_1")).toBe(true);
+  });
+});
+
+describe("conversation.mayWrite", () => {
+  const may = (p: Principal, id: string) => as(p, async () => settle(await mayWrite(p, id)));
+  it("passes a new chat without making anyone its owner; the write that follows claims it", async () => {
+    const id = "chat-3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    expect(await may(A, id)).toBe(true);
+    expect(rows()).toEqual(["cthreada00000000000000000:a"]);
+    expect(await writes(A, id)).toBe(true);
+    expect(await may(A, id)).toBe(true);
+    expect(await may(B, id)).toBe(false);
   });
 });
 
