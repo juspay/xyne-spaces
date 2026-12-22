@@ -29,8 +29,10 @@
 //!   matches for a value are one ordered-map range scan, with the strict
 //!   operators dropped at a tying threshold.
 //!
-//! `NaN` matches only what equality semantics say it does (`= NaN`, and
-//! every inequality). Each condition sits in one family under keys a
+//! `NaN` sits in the numeric range class above every finite and infinite
+//! number (matching PostgreSQL's `float8` and `numeric` order, and
+//! [`Value::compare`]), and equals every other `NaN`. Each condition sits
+//! in one family under keys a
 //! single value hits at most once, so a probe yields every condition at
 //! most once and the disjunct counting stays exact. Conditions are held as
 //! [`CondRef`]s, shared pointers hashed by identity, so filing an `IN`
@@ -434,12 +436,11 @@ fn negation_is_satisfiable(value: &Value) -> bool {
 }
 
 /// The comparison class a value takes part in range comparisons under;
-/// `None` for values no range condition can match (`NULL`, `NaN`, lists,
-/// maps).
+/// `None` for values no range condition can match (`NULL`, lists, maps).
 fn class_of(value: &Value) -> Option<u8> {
     match value {
         Value::Int(_) => Some(1),
-        Value::Float(f) if !f.is_nan() => Some(1),
+        Value::Float(_) => Some(1),
         Value::Numeric(_) => Some(1),
         Value::String(_) => Some(2),
         Value::Bool(_) => Some(3),
@@ -551,5 +552,80 @@ mod tests {
         out.clear();
         index.candidates(&day(5), &mut out);
         assert!(!out.contains(&before), "a tying day does not under LT");
+    }
+
+    /// `Float(NaN)` sits in the numeric range class above every finite and
+    /// infinite value and ties `Float(-NaN)` and `Numeric::NaN`, whether as
+    /// the written value or as the condition's threshold, and unfiles cleanly.
+    #[test]
+    fn float_nan_participates_in_numeric_ranges() {
+        use ComparisonOperator::*;
+        use crate::model::Numeric;
+        let cond = |operator, value| {
+            CondRef(Rc::new(Condition {
+                column: "score".into(),
+                comparison_operator: operator,
+                value,
+            }))
+        };
+        let mut index = ColumnIndex::default();
+        let gt_five = cond(GT, Value::Int(5));
+        let gte_five = cond(GTE, Value::Int(5));
+        let lt_five = cond(LT, Value::Int(5));
+        let lte_five = cond(LTE, Value::Int(5));
+        let gt_inf = cond(GT, Value::Float(f64::INFINITY));
+        let gt_nan = cond(GT, Value::Float(f64::NAN));
+        let gte_nan = cond(GTE, Value::Float(f64::NAN));
+        let lt_nan = cond(LT, Value::Float(f64::NAN));
+        let lte_nan = cond(LTE, Value::Float(f64::NAN));
+        let gt_num_nan = cond(GT, Value::Numeric(Numeric::NaN));
+        let gte_num_nan = cond(GTE, Value::Numeric(Numeric::NaN));
+        let all = [
+            &gt_five,
+            &gte_five,
+            &lt_five,
+            &lte_five,
+            &gt_inf,
+            &gt_nan,
+            &gte_nan,
+            &lt_nan,
+            &lte_nan,
+            &gt_num_nan,
+            &gte_num_nan,
+        ];
+        for handle in all {
+            index.file(handle);
+        }
+        let mut out = Vec::new();
+        for probe in [
+            Value::Float(f64::NAN),
+            Value::Float(-f64::NAN),
+            Value::Numeric(Numeric::NaN),
+        ] {
+            out.clear();
+            index.candidates(&probe, &mut out);
+            for expected in [&gt_five, &gte_five, &gt_inf, &gte_nan, &lte_nan, &gte_num_nan] {
+                assert!(out.contains(expected), "{probe:?} should match {expected:?}");
+            }
+            for rejected in [&lt_five, &lte_five, &gt_nan, &lt_nan, &gt_num_nan] {
+                assert!(!out.contains(rejected), "{probe:?} should not match {rejected:?}");
+            }
+        }
+        for probe in [
+            Value::Int(5),
+            Value::Float(f64::INFINITY),
+            Value::Numeric(Numeric::Infinity),
+        ] {
+            out.clear();
+            index.candidates(&probe, &mut out);
+            assert!(out.contains(&lt_nan), "{probe:?} should match < NaN");
+            assert!(out.contains(&lte_nan), "{probe:?} should match <= NaN");
+            assert!(!out.contains(&gt_nan), "{probe:?} should not match > NaN");
+            assert!(!out.contains(&gte_nan), "{probe:?} should not match >= NaN");
+        }
+        for handle in all {
+            index.unfile(handle);
+        }
+        assert!(index.is_empty());
     }
 }
