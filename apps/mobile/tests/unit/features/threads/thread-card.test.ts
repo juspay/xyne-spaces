@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { containsMention } from '@/src/components/activity/activity-item/activity-item.utils';
 import {
   buildThreadCard,
-  mentionsUser,
   messageTimeLabel,
   newRepliesLabel,
   peopleLabel,
@@ -180,12 +180,12 @@ describe('buildThreadCard', () => {
   });
 });
 
-describe('mentionsUser', () => {
+describe('containsMention', () => {
   it('finds a mention by id, with either quote', () => {
-    assert.equal(mentionsUser('<span data-user-id="me">@me</span>', ME), true);
-    assert.equal(mentionsUser("<span data-user-id='me'>@me</span>", ME), true);
-    assert.equal(mentionsUser('<span data-user-id="meg">@meg</span>', ME), false);
-    assert.equal(mentionsUser('<span data-mention-type="here">@here</span>', ME), false);
+    assert.equal(containsMention('<span data-user-id="me">@me</span>', ME), true);
+    assert.equal(containsMention("<span data-user-id='me'>@me</span>", ME), true);
+    assert.equal(containsMention('<span data-user-id="meg">@meg</span>', ME), false);
+    assert.equal(containsMention('<span data-mention-type="here">@here</span>', ME), false);
   });
 });
 

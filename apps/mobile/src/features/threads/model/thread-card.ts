@@ -1,3 +1,4 @@
+import { containsMention } from '@/src/components/activity/activity-item/activity-item.utils';
 import {
   clockLabel,
   dayMonthYearOf,
@@ -36,14 +37,6 @@ export type ThreadCardModel<M extends ThreadMessage = ThreadMessage> = {
 const CONTEXT_REPLIES = 2;
 /** New replies shown in full; past this, the middle folds. */
 const MAX_FRESH_SHOWN = 3;
-
-/** True when the message mentions this user by name (not a group or @here). */
-export function mentionsUser(content: string, userId: string): boolean {
-  if (!userId) return false;
-  return (
-    content.includes(`data-user-id="${userId}"`) || content.includes(`data-user-id='${userId}'`)
-  );
-}
 
 /**
  * What a thread card shows: the first message, then the newest replies, with
@@ -101,7 +94,7 @@ function foldFresh<M extends ThreadMessage>(fresh: readonly M[], selfId: string)
   // A mention among the two kept at the end is already shown.
   let mention = -1;
   for (let i = last - CONTEXT_REPLIES; i >= 0; i -= 1) {
-    if (mentionsUser(fresh[i]!.content, selfId)) {
+    if (containsMention(fresh[i]!.content, selfId)) {
       mention = i;
       break;
     }
