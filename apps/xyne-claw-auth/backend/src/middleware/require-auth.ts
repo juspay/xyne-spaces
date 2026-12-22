@@ -11,7 +11,7 @@ import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegat
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
-import { runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { activeOrgOfUser, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 
 import { createLogger } from "../logger.js";
@@ -103,7 +103,7 @@ async function continueAsVerifiedUser(req: Request, res: Response, next: NextFun
 
 /**
  * Attach phase-1 org context to the request as headers, right after `x-user-id`
- * is set. Read-only: looks up the user's `orgId` and their `OrgMember.role` and
+ * is set. Read-only: looks up the user's org, while it is ACTIVE, and their `OrgMember.role` and
  * stamps `x-org-id` / `x-user-role` for downstream handlers (getTenantContext).
  *
  * Non-breaking and best-effort: if the user has no org yet (should not happen
@@ -116,20 +116,17 @@ async function continueAsVerifiedUser(req: Request, res: Response, next: NextFun
  */
 async function attachOrgContext(req: Request, userId: string): Promise<string | undefined> {
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { orgId: true },
-    });
-    if (!user?.orgId) return undefined;
+    const orgId = await activeOrgOfUser(userId);
+    if (!orgId) return undefined;
 
-    req.headers["x-org-id"] = user.orgId;
+    req.headers["x-org-id"] = orgId;
 
     const member = await prisma.orgMember.findUnique({
-      where: { userId_orgId: { userId, orgId: user.orgId } },
+      where: { userId_orgId: { userId, orgId } },
       select: { role: true },
     });
     if (member?.role) req.headers["x-user-role"] = member.role;
-    return user.orgId;
+    return orgId;
   } catch (err) {
     log.warn(`[require-auth] attachOrgContext(${userId}) failed:`, err instanceof Error ? err.message : err);
     return undefined;

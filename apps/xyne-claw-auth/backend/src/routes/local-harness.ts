@@ -280,8 +280,8 @@ async function requireDevice(req: Request, res: Response, next: NextFunction): P
     void localHarnessRepository.touchDevice(device.id).catch(() => {});
   }
   req.localHarnessDevice = device;
-  // The device acts for the person who registered it, in the org it was registered in.
-  enterAs(req, await userPrincipal(device.userId, device.orgId), next);
+  // The device acts for the person who registered it, in their org.
+  enterAs(req, await userPrincipal(device.userId, undefined), next);
 }
 
 bridgeRouter.use(bridgeLimiter);

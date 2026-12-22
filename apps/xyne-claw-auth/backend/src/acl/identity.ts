@@ -14,20 +14,31 @@ async function idsOf(userId: string, extra: readonly (string | undefined)[] = []
   return [...new Set([...ids, ...extra.filter((v): v is string => !!v)])];
 }
 
-async function orgOfUser(userId: string): Promise<string | undefined> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
+/**
+ * The org a person acts in: theirs, while it is ACTIVE. An archived or deleted org gives none, so
+ * every policy refuses what it owns. A Claw user is one person in one org (another org's member is
+ * another Claw user), so a run's person never moves to a different org under it.
+ */
+export async function activeOrgOfUser(userId: string): Promise<string | undefined> {
+  const user = await prisma.user.findUnique({ where: { id: userId, org: { status: "ACTIVE" } }, select: { orgId: true } });
   return user?.orgId ?? undefined;
 }
 
-/** A signed-in person. `orgId` is the org their session acts in (attachOrgContext). */
+/** `orgId` while it is ACTIVE. */
+async function activeOrg(orgId: string): Promise<string | undefined> {
+  const org = await prisma.organization.findUnique({ where: { id: orgId, status: "ACTIVE" }, select: { id: true } });
+  return org?.id;
+}
+
+/** A signed-in person. `orgId` is the org their session acts in, already checked ACTIVE (activeOrgOfUser); without it, theirs is looked up. */
 export async function userPrincipal(userId: string, orgId: string | undefined, extraIds: readonly (string | undefined)[] = []): Promise<Principal> {
-  const [ids, org] = await Promise.all([idsOf(userId, extraIds), orgId ?? orgOfUser(userId)]);
+  const [ids, org] = await Promise.all([idsOf(userId, extraIds), orgId ?? activeOrgOfUser(userId)]);
   return { kind: "user", userId, ids, orgId: org };
 }
 
 /** A person's run: acts as that person in their org, with the workspace it started in. */
 async function personRun(run: { userId: string; sessionId: string; agentSlug: string | undefined; workspaceId: string | null | undefined }): Promise<Principal> {
-  const [ids, orgId] = await Promise.all([idsOf(run.userId), orgOfUser(run.userId)]);
+  const [ids, orgId] = await Promise.all([idsOf(run.userId), activeOrgOfUser(run.userId)]);
   return { kind: "run", userId: run.userId, sessionId: run.sessionId, agentSlug: run.agentSlug, ids, orgId, ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}) };
 }
 
@@ -39,7 +50,7 @@ async function personRun(run: { userId: string; sessionId: string; agentSlug: st
  */
 export async function runPrincipal(run: SessionTokenPayload): Promise<Principal> {
   if (run.uid !== AGENT_RUN_USER) return personRun({ userId: run.uid, sessionId: run.sid, agentSlug: run.aslug, workspaceId: run.ws });
-  const agent = run.appid ? await prisma.agent.findUnique({ where: { spacesAppId: run.appid }, select: { orgId: true, slug: true } }) : null;
+  const agent = run.appid ? await prisma.agent.findUnique({ where: { spacesAppId: run.appid, org: { status: "ACTIVE" } }, select: { orgId: true, slug: true } }) : null;
   return {
     kind: "run",
     userId: run.uid,
@@ -63,13 +74,15 @@ export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `ag
  * A run by its session's AgentRun row, for code holding the run's ids but not its token (ids
  * claw-auth minted, or signed into a token of its own): a person's run as runPrincipal builds it,
  * an agent's own run as agentPrincipal in the row's org, each with the workspace its row recorded.
- * Undefined without a row, or when the ids held (`held`) aren't the row's.
+ * Undefined without a row, when the ids held (`held`) aren't the row's, or for an agent's own run
+ * whose org isn't ACTIVE.
  */
 export async function storedRunPrincipal(sessionId: string, held: { userId?: string | undefined; agentSlug?: string | undefined } = {}): Promise<Principal | undefined> {
   const row = await prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true } });
   if (!row || (held.userId && held.userId !== row.userId) || (held.agentSlug && held.agentSlug !== row.agentSlug)) return undefined;
   if (row.userId !== AGENT_RUN_USER) return personRun({ userId: row.userId, sessionId, agentSlug: row.agentSlug, workspaceId: row.workspaceId });
-  return agentPrincipal(row.orgId, row.agentSlug, sessionId, row.workspaceId);
+  const orgId = await activeOrg(row.orgId);
+  return orgId ? agentPrincipal(orgId, row.agentSlug, sessionId, row.workspaceId) : undefined;
 }
 
 export function servicePrincipal(name: ServicePrincipalName): Principal {

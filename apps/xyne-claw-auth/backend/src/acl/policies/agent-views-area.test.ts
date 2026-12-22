@@ -90,6 +90,7 @@ const loop = await import("./loop-command.js");
 const list = await import("./agent-list.js");
 
 const ORG1 = "org-1";
+const ACTIVE = { status: "ACTIVE" };
 const ORG2 = "org-2";
 const user = (userId: string, orgId = ORG1): Principal => ({ kind: "user", userId, ids: [userId], orgId });
 const A = user("user-a");
@@ -114,7 +115,8 @@ beforeEach(() => {
   state.agentAdmins = new Set([`${ORG1}|user-m`]);
   state.members = new Map([["chan-a", ["spaces-a"]]]);
   state.tables = {
-    User: [{ id: "user-a", orgId: ORG1 }, { id: "user-b", orgId: ORG1 }, { id: "user-c", orgId: ORG2 }],
+    User: [{ id: "user-a", orgId: ORG1, org: ACTIVE }, { id: "user-b", orgId: ORG1, org: ACTIVE }, { id: "user-c", orgId: ORG2, org: ACTIVE }],
+    Organization: [{ id: ORG1, status: "ACTIVE" }, { id: ORG2, status: "ACTIVE" }],
     Agent: [
       { id: "ag-1", slug: "helper", orgId: ORG1, scope: "personal", ownerUserId: "user-a" },
       { id: "ag-2", slug: "global-bot", orgId: ORG1, scope: "global", ownerUserId: "user-m" },
@@ -198,7 +200,7 @@ describe("agent-run policy", () => {
   });
 
   it("runPrincipal: an agent-owned run's token must name its agent by both app and slug", async () => {
-    state.tables["Agent"]![0]!["spacesAppId"] = "app-helper";
+    Object.assign(state.tables["Agent"]![0]!, { spacesAppId: "app-helper", org: ACTIVE });
     const token = (aslug: string | undefined) => ({ v: 1, sid: "s", uid: "agent", ...(aslug ? { aslug } : {}), appid: "app-helper", iat: 0, exp: 0 });
     expect(await runPrincipal(token("helper"))).toMatchObject({ ids: ["agent"], orgId: ORG1, agentSlug: "helper" });
     expect(await runPrincipal(token("global-bot"))).toMatchObject({ orgId: undefined });

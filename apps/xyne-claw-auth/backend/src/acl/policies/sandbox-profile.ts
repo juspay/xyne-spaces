@@ -36,6 +36,6 @@ export async function orgAdminActor(_p: Principal, actorUserId: string, req: Req
   const workspaceId = (req.body as Record<string, unknown> | undefined)?.["workspaceId"];
   const who = await spacesUserOrg(actorUserId, typeof workspaceId === "string" ? workspaceId.trim() : "");
   if (!who) return false;
-  const actor = await userPrincipal(who.userId, who.orgId, [actorUserId]);
+  const actor = await userPrincipal(who.userId, undefined, [actorUserId]);
   return (await admin(actor)) ? { ok: true, value: actor } : false;
 }

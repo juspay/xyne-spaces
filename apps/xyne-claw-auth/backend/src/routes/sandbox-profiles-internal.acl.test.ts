@@ -19,7 +19,13 @@ const m = vi.hoisted(() => ({
 vi.mock("../db.js", () => ({
   prisma: {
     userSurfaceIdentity: { findFirst: vi.fn(async ({ where }: { where: { surfaceUserId: string } }) => m.people[where.surfaceUserId] ?? null) },
-    user: { findUnique: vi.fn(async () => null) },
+    // By the Claw id: the org of the identity that names it.
+    user: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const person = Object.values(m.people).find((p) => p.userId === where.id);
+        return person ? { id: person.userId, orgId: person.orgId } : null;
+      }),
+    },
   },
 }));
 vi.mock("../middleware/agent-acl.js", () => ({
