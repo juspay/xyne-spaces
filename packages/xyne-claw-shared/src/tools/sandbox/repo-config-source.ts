@@ -14,10 +14,22 @@ export interface RepoConfigOverride {
 const TTL_MS = Math.max(5_000, Number(process.env["SANDBOX_REPO_CONFIG_TTL_MS"] ?? 60_000));
 const ERROR_RETRY_MS = 10_000;
 
+/** Which run's profiles the caller is asking for; undefined = no run, built-ins only. */
+export type RepoConfigScope = () => string | undefined;
+
+interface Entry {
+  cached: RepoConfigMap | null;
+  nextFetchAt: number;
+  inflight: Promise<RepoConfigMap> | null;
+}
+
+/** Runs whose profiles are kept at once; the oldest is dropped past it. */
+const MAX_SCOPES = 1_000;
+
 let loader: RepoConfigLoader | null = null;
-let cached: RepoConfigMap | null = null;
-let nextFetchAt = 0;
-let inflight: Promise<RepoConfigMap> | null = null;
+const UNSCOPED: RepoConfigScope = () => "";
+let scopeOf = UNSCOPED;
+let entries = new Map<string, Entry>();
 
 /**
  * Built-ins overlaid by stored rows. A row with NO workspace owner that carries a built-in's key
@@ -52,47 +64,65 @@ export function repoConfigsForWorkspace(configs: RepoConfigMap, workspaceId: str
   );
 }
 
-export function setRepoConfigLoader(next: RepoConfigLoader | null): void {
+/**
+ * `next` loads the profiles of the run `scope` names (the runtime: that run's, from claw-auth, by
+ * its token). Each run's are kept apart; with no `scope`, one set for everyone (tests).
+ */
+export function setRepoConfigLoader(next: RepoConfigLoader | null, scope?: RepoConfigScope): void {
   loader = next;
-  cached = null;
-  nextFetchAt = 0;
-  inflight = null;
+  scopeOf = scope ?? UNSCOPED;
+  entries = new Map();
 }
 
+function entryFor(key: string): Entry {
+  let entry = entries.get(key);
+  if (!entry) {
+    entry = { cached: null, nextFetchAt: 0, inflight: null };
+    entries.set(key, entry);
+    if (entries.size > MAX_SCOPES) entries.delete(entries.keys().next().value!);
+  }
+  return entry;
+}
+
+/** The current run's profiles as last loaded; built-ins when none are yet. */
 export function getCachedRepoConfigs(): RepoConfigMap {
-  return cached ?? REPO_CONFIGS;
+  const key = scopeOf();
+  return (key === undefined ? undefined : entries.get(key)?.cached) ?? REPO_CONFIGS;
 }
 
-function refresh(): Promise<RepoConfigMap> {
-  if (!inflight && loader) {
-    const current = loader;
-    inflight = current()
+function refresh(entry: Entry): Promise<RepoConfigMap> {
+  if (!entry.inflight && loader) {
+    const owned = entries;
+    entry.inflight = loader()
       .then((map) => {
-        if (loader === current) {
-          cached = map;
-          nextFetchAt = Date.now() + TTL_MS;
+        if (entries === owned) {
+          entry.cached = map;
+          entry.nextFetchAt = Date.now() + TTL_MS;
         }
         return map;
       })
       .catch(() => {
-        if (loader === current) nextFetchAt = Date.now() + ERROR_RETRY_MS;
-        return cached ?? REPO_CONFIGS;
+        if (entries === owned) entry.nextFetchAt = Date.now() + ERROR_RETRY_MS;
+        return entry.cached ?? REPO_CONFIGS;
       })
       .finally(() => {
-        inflight = null;
+        entry.inflight = null;
       });
   }
-  return inflight ?? Promise.resolve(cached ?? REPO_CONFIGS);
+  return entry.inflight ?? Promise.resolve(entry.cached ?? REPO_CONFIGS);
 }
 
+/** The current run's profiles. */
 export async function getRepoConfigs(): Promise<RepoConfigMap> {
-  if (!loader) return REPO_CONFIGS;
-  if (Date.now() < nextFetchAt) return cached ?? REPO_CONFIGS;
-  if (cached) {
-    void refresh();
-    return cached;
+  const key = scopeOf();
+  if (!loader || key === undefined) return REPO_CONFIGS;
+  const entry = entryFor(key);
+  if (Date.now() < entry.nextFetchAt) return entry.cached ?? REPO_CONFIGS;
+  if (entry.cached) {
+    void refresh(entry);
+    return entry.cached;
   }
-  return refresh();
+  return refresh(entry);
 }
 
 export async function getRepoConfigsFor(workspaceId: string | undefined): Promise<RepoConfigMap> {

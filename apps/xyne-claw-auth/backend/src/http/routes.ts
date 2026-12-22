@@ -251,7 +251,7 @@ function mountCoreApi(app: Express): void {
   // Off: Spaces thread mentions only (2026-11-12).
   // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
   app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
-  app.use(`${BASE}/internal/sandbox-repos`, requireRuntime, sandboxReposInternalRouter);
+  app.use(`${BASE}/internal/sandbox-repos`, requireAgentRun, sandboxReposInternalRouter); // the sandbox profiles of a run's org and workspace (the run's token)
   app.use(`${BASE}/internal/sandbox-profiles`, requireSpacesService, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
   app.use(`${BASE}/internal/connectors`, requireAgentRun, connectorsInternalRouter); // connector availability for a run's user and agent (the run's token)
   app.use(`${BASE}/internal/providers`, requireAgentRun, providersInternalRouter); // AI provider availability for a run's user (the run's token)

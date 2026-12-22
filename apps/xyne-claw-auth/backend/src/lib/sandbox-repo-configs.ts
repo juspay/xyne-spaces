@@ -223,7 +223,7 @@ export function parseRepoSetupConfigForSave(
  * parseRepoSetupConfig for a STORED row, with every repo address cleaned
  * (cleanRepoAddress): a login saved before the save check existed is dropped,
  * and a web page link is cut down to the repository it shows. Every reader of
- * stored rows goes through here (the runtime's cache, the signer, the profile
+ * stored rows goes through here (the runtime's profiles, the signer, the profile
  * lists shown to people and to agents), so none of them can forget to clean,
  * and an owner who opens such a profile gets an address the save check accepts.
  */
@@ -286,9 +286,9 @@ export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId
 }
 
 /**
- * The claw runtime's cache: the code's built-ins plus every org's workspace profiles, each stamped
- * with its workspace (the runtime keeps a run's own). An org's edit of a built-in is not in it: one
- * map cannot hold a different version per org, so those apply where claw-auth decides per org.
+ * The code's built-ins plus every org's workspace profiles, each stamped with its workspace: the
+ * templates Spaces lists when it names no workspace (/internal/sandbox-profiles/templates). An org's
+ * edit of a built-in is not in it. The runtime gets only its run's (loadEffectiveRepoConfigs).
  */
 export async function loadRuntimeRepoConfigs(): Promise<RepoConfigMap> {
   const rows = (await sandboxRepoConfigRepository.listAllOrgs()).filter((row) => row.workspaceId);

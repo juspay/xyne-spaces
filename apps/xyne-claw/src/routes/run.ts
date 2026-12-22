@@ -177,6 +177,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
   resolveAgentToolsConfig,
+  getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
   probeSession,
@@ -3896,6 +3897,8 @@ async function processBoundTask(
       : experiment
       ? loopGuides(experiment)[resolveLoop(experiment).key]
       : "";
+    // the prompt's profile list reads this run's profiles synchronously: load them first
+    if (trustedSdlcContext) await getRepoConfigs();
     const authoritativeSdlcContext = trustedSdlcContext
       ? buildSdlcRunContextSection(trustedSdlcContext)
       : typeof agentConfig?.["sdlcContextError"] === "string"
