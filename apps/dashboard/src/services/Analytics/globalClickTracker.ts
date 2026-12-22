@@ -84,6 +84,10 @@ class GlobalClickTracker {
     const tag = target.tagName?.toLowerCase();
     if (['input', 'textarea', 'select'].includes(tag)) return;
 
+    // A component that reports its own events (the Switch wrapper) marks itself. The click on it
+    // is not also credited to a tracked ancestor, such as a menu row.
+    if (target.closest?.('[data-track-managed]')) return;
+
     const trackedElement = this.findTrackedElement(target);
     if (!trackedElement) return;
 
@@ -102,6 +106,9 @@ class GlobalClickTracker {
       if (!['checkbox', 'radio'].includes(inputType)) {
         return;
       }
+      // The hidden checkbox inside a Switch that reports its own events: its change is the same
+      // toggle, so it must not log a second SELECTION_CHANGE.
+      if (target.hasAttribute('data-track-managed')) return;
     } else if (target instanceof HTMLTextAreaElement) {
       return;
     } else if (!(target instanceof HTMLSelectElement)) {
