@@ -50,12 +50,18 @@ export type ApprovedWriteOutcome =
   | { ok: true; message: string; resultText: string }
   | { ok: false; message: string; reason: "signature" | "unsupported" | "no-connection" | "failed" };
 
+/** The bot's own send, under either name: it posts with the agent's bot token, not as the person. */
+export function isBotSend(serverType: string, tool: string): boolean {
+  if (serverType === "xyne-spaces") return tool === "spaces-send-message";
+  return serverType === "xyne-spaces-app-tools" && (tool === "apps-send-message" || tool === "spaces-send-message");
+}
+
 /** True when flow-action would take a branch this module does not implement. */
 export function needsSpacesApproval(serverType: string, tool: string): boolean {
   if (serverType === "skill") return true;
   if (serverType === "agent-tools" && (AGENT_TOOL_SLUGS.has(tool) || tool === "create-skill" || tool === FORK_TO_CONVERSATION_TOOL)) return true;
   // Posting through Spaces needs the agent's bot, resolved from the card's own agent binding.
-  if (serverType === "xyne-spaces" && tool === "spaces-send-message") return true;
+  if (isBotSend(serverType, tool)) return true;
   return false;
 }
 

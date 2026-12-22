@@ -84,6 +84,8 @@ import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isBotSend } from "../lib/approved-write.js";
+import { expandSpacesMentions } from "xyne-claw-shared/mcp/mention-transform";
 const log = createLogger("flow-action");
 
 function sanitizeForLog(value: unknown): string {
@@ -977,7 +979,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
 
       // Execute the tool
-      if (serverType === "xyne-spaces" && tool === "spaces-send-message") {
+      if (isBotSend(serverType, tool)) {
         const agent = await findAgentForFlow(agentSlug, spacesAppId, writeUser.orgId);
         const sendBot = agent ? flowBot(agent.id) : null;
         if (!agent || !sendBot || !(await getAgentBotAuth(sendBot.clawAgentId, sendBot.workspaceId))) {
@@ -986,8 +988,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           return;
         }
 
-        const content = params["content"] as string;
-        const targetChannelId = params["targetChannelId"] as string | undefined;
+        const content = expandSpacesMentions(params["content"] as string);
+        // As the tool itself does (shared spaces-tools/app-tools.ts): a person's DM with the bot wins.
+        const targetUserId = params["targetUserId"] as string | undefined;
+        const targetChannelId = targetUserId ? undefined : (params["targetChannelId"] as string | undefined);
         const msgConversationId = params["conversationId"] as string | undefined;
         const channelId = params["channelId"] as string | undefined;
         const sourceConversationId = (params["sourceConversationId"] as string | undefined) ?? msgConversationId;
@@ -1004,6 +1008,16 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           return r.json();
         };
 
+        /** Where a send without targetChannelId goes: the DM, the thread or the channel. */
+        const directMessage = async (): Promise<Record<string, unknown>> => {
+          if (targetUserId) {
+            const dm = (await spacesPost("/channel/openDm", { targetUserId, workspaceId: sendBot.workspaceId })) as { channelId?: string };
+            if (!dm.channelId) throw new Error("Spaces returned no channelId for the bot's DM");
+            return { channelId: dm.channelId, text: content };
+          }
+          return msgConversationId ? { conversationId: msgConversationId, text: content } : { channelId, text: content };
+        };
+
         // Xyne AI cards live on a chat-message row, not a Spaces message, so
         // replaceFlowCardWithText can't swap them — route them through the
         // shared write-result path (card swap, pending-action resolve, chat
@@ -1012,8 +1026,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           let sent: string;
           try {
             if (!targetChannelId) {
-              const b = msgConversationId ? { conversationId: msgConversationId, text: content } : { channelId, text: content };
-              await spacesPost("/chat/postMessage", b);
+              await spacesPost("/chat/postMessage", await directMessage());
               sent = "Message sent.";
             } else {
               let channelName = targetChannelId;
@@ -1052,8 +1065,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         }
 
         if (!targetChannelId) {
-          const b = msgConversationId ? { conversationId: msgConversationId, text: content } : { channelId, text: content };
-          await spacesPost("/chat/postMessage", b);
+          await spacesPost("/chat/postMessage", await directMessage());
           resp = { type: "close_screen", finalMessage: "Message sent." };
         } else {
           let channelName = targetChannelId;
