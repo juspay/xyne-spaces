@@ -160,6 +160,7 @@ export interface SessionDiskFile {
   /** Absolute path on local disk to stream from. */
   absPath: string;
   sizeBytes: number;
+  mtimeMs: number;
 }
 
 export interface GcsUploadSessionOptions {
@@ -680,14 +681,31 @@ export async function gcsDeleteSession(conversationId: string): Promise<"deleted
 }
 
 /**
+ * Move a finished download to `destDir`, over what is there; with `keepExisting`, only where nothing
+ * is: a rename onto a directory with files in it fails, so there is no gap between check and move.
+ */
+export async function putInPlace(tmpDir: string, destDir: string, keepExisting = false): Promise<void> {
+  if (!keepExisting) await rm(destDir, { recursive: true, force: true }).catch(() => {});
+  try {
+    await rename(tmpDir, destDir);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (!keepExisting || (code !== "ENOTEMPTY" && code !== "EEXIST")) throw err;
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
  * List + stream every session file directly from storage into `destDir`. Returns:
  *   - "restored" when at least one file was downloaded and size-verified
  *   - "missing" when storage is reachable and no archive exists
  *   - null on error/disabled — the caller fails the restore
+ * With `keepExisting`, a `destDir` that appeared while this was downloading stays as it is.
  */
 export async function gcsRestoreSessionToDisk(
   conversationId: string,
   destDir: string,
+  options: { keepExisting?: boolean } = {},
 ): Promise<"restored" | "missing" | null> {
   const client = getStorage();
   if (!client) return null;
@@ -718,8 +736,7 @@ export async function gcsRestoreSessionToDisk(
         }
       };
       await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, sessionFiles.length) }, worker));
-      await rm(destDir, { recursive: true, force: true }).catch(() => {});
-      await rename(tmpDir, destDir);
+      await putInPlace(tmpDir, destDir, options.keepExisting);
       return "restored";
     } catch (err) {
       await rm(tmpDir, { recursive: true, force: true }).catch(() => {});

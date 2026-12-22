@@ -16,10 +16,10 @@
 
 import { cp, mkdir, readdir, rename, stat, statfs, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PATHS } from "./config.js";
-import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, gcsDirectConfigured, type SessionDiskFile } from "./storage.js";
+import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, gcsDirectConfigured, gcsListSessionObjects, putInPlace, type SessionDiskFile } from "./storage.js";
 import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, runFileNameFor, toV1Snapshot, type RunHeader } from "./debug/index.js";
 import { metric } from "./metrics.js";
 
@@ -291,7 +291,7 @@ async function listSessionFiles(dir: string): Promise<SessionDiskFile[]> {
         await walk(abs, rel);
       } else if (e.isFile()) {
         const s = await stat(abs);
-        out.push({ path: rel, absPath: abs, sizeBytes: s.size });
+        out.push({ path: rel, absPath: abs, sizeBytes: s.size, mtimeMs: s.mtimeMs });
       }
     }
   }
@@ -328,6 +328,16 @@ function isActiveSessionOrBareSpillDir(name: string): boolean {
  */
 interface ArchiveSessionOptions {
   createOnly?: boolean;
+  /** Leave out files the archive holds a newer copy of: another pod has run the session since. */
+  onlyNewer?: boolean;
+}
+
+/** `files` without those the archive has a newer copy of, or null when it can't be listed. */
+async function newerThanArchive(conversationId: string, files: SessionDiskFile[]): Promise<SessionDiskFile[] | null> {
+  const archived = await gcsListSessionObjects(conversationId);
+  if (!archived) return null;
+  const savedAt = new Map(archived.map((o) => [o.path, o.updatedMs]));
+  return files.filter((f) => (savedAt.get(f.path) ?? 0) <= f.mtimeMs + FRESHNESS_SKEW_MS);
 }
 
 async function archiveSessionDirToGcs(
@@ -346,7 +356,15 @@ async function archiveSessionDirToGcs(
     log.warn(`[session-store] Failed to list session ${conversationId} for archive:`, err);
     return false;
   }
-  if (diskFiles.length === 0) return true; // empty session dir, nothing to archive
+  if (options.onlyNewer) {
+    const newer = await newerThanArchive(conversationId, diskFiles);
+    if (!newer) {
+      metric.count("session_archive", { result: "fail", path: "gcs", reason: "list_error" });
+      return false;
+    }
+    diskFiles = newer;
+  }
+  if (diskFiles.length === 0) return true; // nothing to archive
 
   // The transcript goes first, alone, and the rest only once it is saved. ensureFreshSession takes an
   // archive newer than the local copy for another pod's: small files saved without the transcript
@@ -460,7 +478,7 @@ async function restoreBareSpillFromPvcFallback(storeKey: string): Promise<void> 
   }
 }
 
-async function restoreFromPvcFallback(conversationId: string): Promise<boolean> {
+async function restoreFromPvcFallback(conversationId: string, keepExisting: boolean): Promise<boolean> {
   if (!SESSIONS_PVC_FALLBACK) return false;
   const source = path.join(SESSIONS_PVC_FALLBACK_DIR, conversationId);
   if (!existsSync(source)) return false;
@@ -469,9 +487,8 @@ async function restoreFromPvcFallback(conversationId: string): Promise<boolean> 
   try {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
     await cp(source, tmp, { recursive: true, force: false, errorOnExist: false });
-    await salvageDebugRuns(local);
-    await rm(local, { recursive: true, force: true }).catch(() => {});
-    await rename(tmp, local);
+    if (!keepExisting) await salvageDebugRuns(local);
+    await putInPlace(tmp, local, keepExisting);
     metric.count("session_pvc_fallback_hit", { conversationId });
     log.error(`session_pvc_fallback_hit conversationId=${conversationId} source=${source}`);
     await restoreBareSpillFromPvcFallback(conversationId);
@@ -492,7 +509,7 @@ async function restoreBareSpillFromArchive(storeKey: string): Promise<void> {
   if (!bareConversationId) return;
   if (existsSync(sessionDir(bareConversationId))) return;
 
-  const restored = await gcsRestoreSessionToDisk(bareConversationId, sessionDir(bareConversationId));
+  const restored = await gcsRestoreSessionToDisk(bareConversationId, sessionDir(bareConversationId), { keepExisting: true });
   if (restored === "restored") {
     metric.count("session_spill_restore", { result: "ok", path: "gcs", storeKey });
     log.info(`[session-store] Restored bare spill ${bareConversationId} for ${storeKey} (direct GCS stream)`);
@@ -509,9 +526,9 @@ async function restoreBareSpillFromArchive(storeKey: string): Promise<void> {
  * gcsRestoreSessionToDisk, tried again on a failure: there is no other copy to fall back to, and
  * a failed restore fails the run. "missing" is an answer, not a failure. Stops once storage is off.
  */
-async function restoreFromGcsWithRetries(conversationId: string): Promise<"restored" | "missing" | null> {
+async function restoreFromGcsWithRetries(conversationId: string, keepExisting: boolean): Promise<"restored" | "missing" | null> {
   for (let attempt = 1; ; attempt++) {
-    const outcome = await gcsRestoreSessionToDisk(conversationId, sessionDir(conversationId));
+    const outcome = await gcsRestoreSessionToDisk(conversationId, sessionDir(conversationId), { keepExisting });
     if (outcome !== null || attempt >= RESTORE_ATTEMPTS || !gcsDirectConfigured()) return outcome;
     log.warn(`[session-store] restore of ${conversationId} failed (attempt ${attempt}/${RESTORE_ATTEMPTS}), retrying`);
     await sleep(RESTORE_BACKOFF_MS * attempt);
@@ -520,16 +537,19 @@ async function restoreFromGcsWithRetries(conversationId: string): Promise<"resto
 
 /**
  * Lazy-restore a session from GCS, or from the read-only PVC canary mount (if enabled) when GCS
- * has none.
+ * has none. `keepExisting` is for callers without the session's lock: see restoreSessionFromArchive.
  */
-export async function restoreSessionFromArchiveDetailed(conversationId: string): Promise<SessionRestoreOutcome> {
+export async function restoreSessionFromArchiveDetailed(
+  conversationId: string,
+  { keepExisting = false }: { keepExisting?: boolean } = {},
+): Promise<SessionRestoreOutcome> {
   if (existsSync(sessionDir(conversationId))) {
     await restoreBareSpillFromArchive(conversationId);
     return "restored"; // already local, nothing to do
   }
 
   const started = Date.now();
-  const direct = await restoreFromGcsWithRetries(conversationId);
+  const direct = await restoreFromGcsWithRetries(conversationId, keepExisting);
   if (direct === "restored") {
     await restoreBareSpillFromArchive(conversationId);
     metric.count("session_restore", { result: "ok", path: "gcs" });
@@ -538,7 +558,7 @@ export async function restoreSessionFromArchiveDetailed(conversationId: string):
     return "restored";
   }
   if (direct === "missing") {
-    if (await restoreFromPvcFallback(conversationId)) {
+    if (await restoreFromPvcFallback(conversationId, keepExisting)) {
       await restoreBareSpillFromArchive(conversationId);
       metric.count("session_restore", { result: "ok", path: "pvc_fallback" });
       metric.observe("session_restore_duration_ms", Date.now() - started, { result: "ok", path: "pvc_fallback" });
@@ -553,8 +573,12 @@ export async function restoreSessionFromArchiveDetailed(conversationId: string):
   return "failed";
 }
 
+/**
+ * Restore a session to read or copy it, without its lock. A run may restore it and start writing
+ * meanwhile, so what is there by the time the download is done is kept.
+ */
 export async function restoreSessionFromArchive(conversationId: string): Promise<boolean> {
-  return (await restoreSessionFromArchiveDetailed(conversationId)) === "restored";
+  return (await restoreSessionFromArchiveDetailed(conversationId, { keepExisting: true })) === "restored";
 }
 
 // ── Freshness-aware resume (multi-pod / PVC-less HA) ────────────────────────
@@ -1009,7 +1033,8 @@ type DisposeOutcome = "skipped-active" | "removed-stale" | "archived" | "archive
  * The single disposal action both sweeps share. Selection policy (TTL vs
  * LRU-under-pressure) stays with the callers; the invariants live here:
  * never touch a dir backing an active run, never archive `.stale-` rollback
- * debris (delete it), and never delete anything that failed to archive.
+ * debris (delete it), never delete anything that failed to archive, and never
+ * archive over a newer copy (another pod's: this one ran the session earlier).
  */
 async function disposeSessionDir(name: string): Promise<DisposeOutcome> {
   if (isActiveSessionOrBareSpillDir(name)) return "skipped-active";
@@ -1021,12 +1046,22 @@ async function disposeSessionDir(name: string): Promise<DisposeOutcome> {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
     return "removed-stale";
   }
-  if (await archiveSessionToGcsWithRetries(name)) {
+  if (await archiveSessionToGcsWithRetries(name, ARCHIVE_RETRY_ATTEMPTS, { onlyNewer: true })) {
+    // A run may have started on it during the upload. Checked and moved aside in one step, with no
+    // await between: a run marks itself active before it looks for the dir, so it either stops this
+    // or finds nothing here and restores the archive.
+    if (isActiveSessionOrBareSpillDir(name)) return "skipped-active";
+    const doomed = `${dir}.stale-${Date.now()}`;
+    try {
+      renameSync(dir, doomed);
+    } catch {
+      return existsSync(dir) ? "archive-failed" : "archived";
+    }
     // The archive deliberately does NOT carry `debug/runs/**` (see
     // ARCHIVE_EXCLUDED_DIR), so a successful archive is not a second chance for
     // a run whose finish-time upload failed — lift those out before the delete.
-    await salvageDebugRuns(dir);
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await salvageDebugRuns(doomed);
+    await rm(doomed, { recursive: true, force: true }).catch(() => {});
     return "archived";
   }
   return "archive-failed";

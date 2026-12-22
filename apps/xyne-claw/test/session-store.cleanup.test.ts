@@ -7,6 +7,7 @@ import path from "node:path";
 vi.mock("../src/storage.js", async (original) => ({
   ...(await original<typeof import("../src/storage.js")>()),
   gcsUploadSessionFromDisk: vi.fn(async () => false),
+  gcsListSessionObjects: vi.fn(async () => []),
 }));
 
 let root: string;
