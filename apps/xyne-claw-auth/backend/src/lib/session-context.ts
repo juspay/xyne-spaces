@@ -28,6 +28,8 @@ export interface SessionContext {
   runApproval?: string;
   /** The Spaces message `runApproval` names (a thread or DM run is bound to it), sent with it again. */
   runMessage?: string;
+  /** Spaces' signed word for which agent that message went to (lib/transit.ts RunSigned), sent with it again. */
+  spacesAgent?: string;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run

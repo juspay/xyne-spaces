@@ -10,6 +10,10 @@ import {
   type StatusToolInvocation,
 } from "./status-panel.js";
 import type { WebhookCommandCtx } from "./context.js";
+import { sharedRuns } from "../../acl/policies/agent-run.js";
+import { currentPrincipal } from "../../acl/principal.js";
+
+const PRIVATE_RUN = "**Status** — this thread's current run is private to whoever started it, so its details aren't posted here.";
 
 function parseInvocations(raw: unknown): StatusToolInvocation[] {
   if (!Array.isArray(raw)) return [];
@@ -30,7 +34,8 @@ function parseInvocations(raw: unknown): StatusToolInvocation[] {
   return out;
 }
 
-async function loadRun(ctx: WebhookCommandCtx): Promise<StatusRunSnapshot | null> {
+/** The thread's current run; "private" when it used someone's own credential, the caller's too: the whole thread reads the reply. */
+async function loadRun(ctx: WebhookCommandCtx): Promise<StatusRunSnapshot | "private" | null> {
   const conversationId = ctx.payload.conversationId;
   if (!conversationId) return null;
   try {
@@ -42,10 +47,13 @@ async function loadRun(ctx: WebhookCommandCtx): Promise<StatusRunSnapshot | null
       sessionId = undefined;
     }
 
-    const row =
-      (sessionId ? await agentRunRepository.findBySessionId(sessionId) : null) ??
-      (await agentRunRepository.findLatestByConversation(conversationId, ctx.agent.slug));
+    const p = currentPrincipal();
+    if (p) await sharedRuns(p, conversationId, ctx.agent.slug);
+    const active = sessionId ? await agentRunRepository.findBySessionId(sessionId) : null;
+    if (sessionId && !active) return "private";
+    const row = active ?? (await agentRunRepository.findLatestByConversation(conversationId, ctx.agent.slug));
     if (!row) return null;
+    if (row.usedUserToken) return "private";
 
     return {
       sessionId: row.sessionId,
@@ -97,6 +105,10 @@ export async function handleStatus(ctx: WebhookCommandCtx): Promise<void> {
   let markdown: string;
   try {
     const run = await loadRun(ctx);
+    if (run === "private") {
+      await ctx.reply(PRIVATE_RUN, "Failed to post /status reply");
+      return;
+    }
     const ownership = run ? await loadOwnership(run.sessionId) : null;
     const queue = run ? await loadQueueState(run.sessionId) : null;
     markdown = formatStatusPanel({

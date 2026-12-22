@@ -106,7 +106,7 @@ import { createLogger } from "../logger.js";
 import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import type { Agent } from "@prisma/client";
 import { checked, guard, type GuardSpec } from "../acl/guard.js";
-import { isPerson, isSelf, personInOrg, principalOf } from "../acl/principal.js";
+import { addGrant, isPerson, isSelf, personInOrg, principalOf } from "../acl/principal.js";
 import * as agentAcl from "../acl/policies/agent.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as attachment from "../acl/policies/attachment.js";
@@ -649,6 +649,7 @@ async function persistAssistantResult(args: {
           data: {
             chatMessageId: finalAssistantMsg.id,
             uploaderUserId: args.userId,
+            orgId: args.orgId,
             url: destPath,
             originalFilename: att.fileName,
             mimeType: att.mimeType,
@@ -845,8 +846,8 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own).
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     res.setHeader("Content-Type", att.mimeType);
@@ -885,8 +886,8 @@ router.get("/attachments/:id/slide-json", guard({ who: ["user"], params: { id: a
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own).
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     const metadata = (att as unknown as { metadata?: Record<string, unknown> | null }).metadata;
@@ -908,8 +909,8 @@ router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: at
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own).
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     if (!att.thumbnailUrl) { res.status(404).json({ success: false, error: "No thumbnail" }); return; }
@@ -931,8 +932,8 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id header is required" }); return; }
 
-    // Only the uploader's own (attachment.own).
-    const att = await chatAttachmentRepository.findById(req.params.id);
+    // Only the uploader's own (attachment.own, and the ChatAttachment rule).
+    const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
     const total = att.size;
@@ -1423,7 +1424,7 @@ router.post(
     //     endpoint can pair runs ↔ assistant messages once branching produces
     //     multiple siblings under the same user parent).
     const existingMessageRows = existingConvId
-      ? await chatMessageRepository.findByConversation(conversationId)
+      ? await chatMessageRepository.forConversation(conversationId)
       : [];
     const existingMessages = existingMessageRows.map((m) => ({
       id: m.id,
@@ -2970,7 +2971,7 @@ router.post("/:slug/chat/:convId/notes", guard({ who: ["user"], params: { slug: 
       return;
     }
 
-    const existing = await chatMessageRepository.findByConversation(convId);
+    const existing = await chatMessageRepository.forConversation(convId);
     const aliases = new Set(getRequesterAliases(req));
     if (existing.length > 0 && !existing.some((m) => aliases.has(m.userId))) {
       res.status(404).json({ success: false, error: "Conversation not found" });
@@ -3210,7 +3211,7 @@ router.get("/:slug/chat/:convId/messages", guard(READ_CHAT), async (req: Request
     // Spaces thread id — that is where the twin rows above live.
     const conversationScope = req.query["scope"] === "conversation" && isDirectChatConversation(req.params.convId);
     const allMessages = conversationScope
-      ? await chatMessageRepository.findByConversation(req.params.convId)
+      ? await chatMessageRepository.forConversation(req.params.convId)
       : await chatMessageRepository.findByConversationAndAgent(req.params.convId, req.params.slug);
 
     // Per-user ACL. Sessions are now keyed by conversation+agent and SHARED
@@ -3472,7 +3473,7 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
   // 1) Snapshot from Postgres so a mid-run joiner sees tool calls already made.
   try {
     const messages = conversationScope
-      ? await chatMessageRepository.findByConversation(convId)
+      ? await chatMessageRepository.forConversation(convId)
       : await chatMessageRepository.findByConversationAndAgent(convId, slug);
     const visible = messages.filter((m) => liveUserAliases.includes(m.userId));
     const agentRuns = await agentRunRepository.listByUser(liveUserAliases, { conversationId: convId });
@@ -3641,8 +3642,15 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
     // Someone else's chat opened via edit access on ONE agent stays scoped to
     // that agent: that access does not extend to the other agents' turns.
     // No admin path: an admin sees other users' turns here only as an editor.
+    // An editor of this agent reads the conversation's turns and runs with it (not other agents'):
+    // grants for this request, since the ChatMessage and AgentRun scopes are otherwise the requester's own.
+    const debugPrincipal = principalOf(req);
+    if (isPerson(debugPrincipal) && (await agentAcl.edit(debugPrincipal, req.params.slug))) {
+      addGrant("ChatMessage", { conversationId: req.params.convId, agentSlug: req.params.slug, orgId: debugPrincipal.orgId }, { read: true });
+      addGrant("AgentRun", { conversationId: req.params.convId, agentSlug: req.params.slug, orgId: debugPrincipal.orgId }, { read: true });
+    }
     const directChatRows = isDirectChatConversation(req.params.convId)
-      ? await chatMessageRepository.findByConversation(req.params.convId)
+      ? await chatMessageRepository.forConversation(req.params.convId)
       : [];
     const spanAgents = directChatRows.length > 0 && directChatRows.some((m) => m.userId === requesterId);
     const convMessages = spanAgents
@@ -3845,10 +3853,14 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       // usedUserToken + ownership live in OUR DB (xyne-claw snapshots don't
       // carry usedUserToken), so resolve sessionId → {owner, hidden} here.
       const aclRuns = await agentRunRepository.listSessionAclForConversation(req.params.convId);
-      const hiddenSessionIds = new Set(
-        aclRuns.filter((r) => r.usedUserToken && !requesterAliasSet.has(r.userId)).map((r) => r.sessionId),
-      );
       const ownerBySession = new Map(aclRuns.map((r) => [r.sessionId, r.userId]));
+      // Only what these rows allow is shown: a thread's bundle can hold another agent's runs, whose rows
+      // this editor may not read, so a session with no row here is hidden too.
+      const shownSessionIds = new Set(
+        aclRuns.filter((r) => !r.usedUserToken || requesterAliasSet.has(r.userId)).map((r) => r.sessionId),
+      );
+      const hidden = (sid: string | undefined, ownerUserId?: string | null): boolean =>
+        !(ownerUserId && requesterAliasSet.has(ownerUserId)) && !(sid && shownSessionIds.has(sid));
       // Agent-owned runs have no human owner, so "readable" for them means the
       // contributor can read them — that IS the audit trail for an agent acting
       // unattended. See lib/agent-owned-runs.ts.
@@ -3862,10 +3874,10 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
         !!sid && (agentOwnedSessions.has(sid) || requesterAliasSet.has(ownerBySession.get(sid) ?? ""));
 
       const d = body.data;
-      const hideDebugSession = d.debugSession?.sessionId ? hiddenSessionIds.has(d.debugSession.sessionId) : false;
+      const hideDebugSession = !!d.debugSession && hidden(d.debugSession.sessionId, d.debugSession.userId);
       const debugSessionOwned = readable(d.debugSession?.sessionId, d.debugSession?.userId);
       const visibleRuns = (d.runs ?? [])
-        .filter((r) => !hiddenSessionIds.has(r.data?.sessionId ?? ""))
+        .filter((r) => !hidden(r.data?.sessionId, r.data?.userId))
         .map((r) =>
           readable(r.data?.sessionId, r.data?.userId)
             ? r
@@ -3885,7 +3897,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
             : (metadataOnlyDeep(d.debugEvents ?? []) as unknown[]),
         runs: visibleRuns,
         subagents: (d.subagents ?? [])
-          .filter((s) => !hiddenSessionIds.has(s.data?.parentSessionId ?? ""))
+          .filter((s) => !hidden(s.data?.parentSessionId))
           .map((s) =>
             ownsSession(s.data?.parentSessionId) ? s : { ...s, data: metadataOnlyDeep(s.data) as typeof s.data },
           ),
@@ -4077,7 +4089,7 @@ router.patch("/:slug/chat/:convId", guard({ who: ["user"], params: { slug: agent
     // agent's meta row so every agent's list shows the same name.
     const directChat = isDirectChatConversation(req.params.convId);
     const messages = directChat
-      ? await chatMessageRepository.findByConversation(req.params.convId)
+      ? await chatMessageRepository.forConversation(req.params.convId)
       : await chatMessageRepository.findByConversationAndAgent(req.params.convId, req.params.slug);
     // Chat rows may be keyed under EITHER the canonical id or the raw Spaces id
     // (pre/post canonicalization), so match against the caller's alias set and

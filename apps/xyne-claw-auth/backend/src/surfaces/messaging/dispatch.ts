@@ -277,6 +277,8 @@ export async function postChannelRun(run: ChannelRun): Promise<string> {
   const started = await runFor(run.body, {
     userId: run.body.userId ? String(run.body.userId) : undefined,
     ...(run.goalTurn ? { goalTurn: run.goalTurn } : {}),
+    // Reached from the channel's socket listener (account-manager.ts), outside any request.
+    background: true,
   });
   if (!started.ok) {
     const channel = run.sessionContext.channelDelivery?.channel ?? "channel";

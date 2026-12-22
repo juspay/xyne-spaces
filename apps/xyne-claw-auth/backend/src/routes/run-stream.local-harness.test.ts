@@ -106,7 +106,7 @@ vi.mock("../repositories/index.js", () => ({
       state.messageUpdates.push(data);
       return { id: "assistant-1" };
     }),
-    findByConversation: vi.fn(async () => []),
+    forConversation: vi.fn(async () => []),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
     partialParts: vi.fn(async () => null),

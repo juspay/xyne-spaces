@@ -2,6 +2,8 @@ import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { detectDrift, hourBucket, type DriftAlert } from "../lib/fast-subagent-ops.js";
+import { runAs } from "../acl/principal.js";
+import { servicePrincipal } from "../acl/identity.js";
 
 const log = createLogger("fast-drift-sweeper");
 const SWEEP_MS = Math.max(60_000, Number(process.env["FAST_DRIFT_SWEEP_MS"]) || 1_800_000);
@@ -46,7 +48,8 @@ async function sweep(): Promise<void> {
   if (sweeping) return;
   sweeping = true;
   try {
-    await runDriftCheck();
+    // Every org's subagents, each org's alerts: the scheduler's FastSubagentAlert rule (acl/models/catalog.ts).
+    await runAs(servicePrincipal("scheduler"), () => runDriftCheck());
   } catch (err) {
     log.warn(`[fast-drift] sweep failed: ${errMsg(err)}`);
   } finally {

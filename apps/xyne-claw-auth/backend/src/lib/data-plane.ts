@@ -267,7 +267,10 @@ export async function isTransitRun(sessionId: string): Promise<boolean> {
  */
 export async function transitCitationTokens(sessionId: string): Promise<string[] | undefined> {
   if (!(await isTransitRun(sessionId))) return undefined;
-  const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { metadata: true } }).catch(() => null);
+  const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { metadata: true } }).catch((err: unknown) => {
+    log.warn(`[data-plane] citation tokens not read session=${sessionId}: ${errMsg(err)}`);
+    return null;
+  });
   return citationTokensOf(run?.metadata);
 }
 

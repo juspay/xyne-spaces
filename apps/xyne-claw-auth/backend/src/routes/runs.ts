@@ -18,7 +18,7 @@ import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.j
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { guard } from "../acl/guard.js";
-import { principalOf, type Principal } from "../acl/principal.js";
+import { addGrant, principalOf, type Principal } from "../acl/principal.js";
 import { edit, exportOf, see } from "../acl/policies/agent.js";
 import { agentView, orgView, own } from "../acl/policies/agent-run.js";
 import { read } from "../acl/policies/conversation.js";
@@ -307,6 +307,7 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
     // Query with the AGENT's org, not the header's — an agent resolved in one
     // org listed against another org's runs is a cross-tenant leak.
     orgId = access.agent.orgId;
+    await agentView(principalOf(req)!, agentSlug);
   } else if (scope === "all") {
     // R3 — cross-agent, all-user listing: agent admin of the session org only (and
     // only that org's runs, below). There is no agent to derive contributor
@@ -398,6 +399,9 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, guard({ who: ["run"], par
       return;
     }
 
+    // Any agent the run's person may see: its runs in the org are openly inspectable (metadata;
+    // only the person's own runs keep their text, below).
+    addGrant("AgentRun", { orgId, agentSlug: slug }, { read: true });
     const runs = await agentRunRepository.listByAgentSlug(slug, orgId, {
       since,
       limit,

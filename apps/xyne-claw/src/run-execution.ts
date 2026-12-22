@@ -16,11 +16,14 @@ import { withUsageScope } from "./llm-usage.js";
 import { pinRunSessionToken } from "./run-credentials.js";
 import { holdRunScopeToken } from "./run-encryption-scope.js";
 import { isSafeId } from "./safe-id.js";
+import { runMemoryBankId } from "./memory-search.js";
 
 const clog = createLogger("run-execution");
 
 export interface InternalRunPayload {
   userId?: string;
+  /** The org the run acts in: names the agent's memory bank (bankIdForAgentOrg). */
+  orgId?: string;
   userName?: string;
   userEmail?: string;
   task?: string;
@@ -224,7 +227,8 @@ export async function executeRunFromPayload(
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryBankId: payloadMemoryBankId,
+    orgId,
     senderName,
     channelName,
     mode,
@@ -252,6 +256,8 @@ export async function executeRunFromPayload(
     clog.error(`[run-execution] refusing run: encryptionScopeToken does not match its session/user (sessionId=${sessionId})`);
     return "failed";
   }
+  // The agent's bank in the run's org, as /run derives it (memory-search.ts).
+  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
   const effectiveMode = resolveTaskCommandMode(payload.dataPlane?.task?.command, mode);
   const experiment = normalizeExperimentContext(rawExperiment);
   const activeRun = ensureActiveRun(sessionId, payload);

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
-import { runAs, type Principal } from "../acl/principal.js";
+import { currentPrincipal, isPerson, runAs, type Principal } from "../acl/principal.js";
 
 /**
  * The ACL and the validation boundary on the brand-extraction attachment
@@ -18,9 +18,11 @@ const state = vi.hoisted(() => ({
   users: [] as Array<Record<string, any>>,
 }));
 
-/** The attachment policy's lookup (acl/policies/attachment.ts): the row of that id uploaded by one of the ids. */
-function uploadedBy(where: { id: string; uploaderUserId: { in: string[] } }): Record<string, any> | null {
-  return state.attachments.find((a) => a["id"] === where.id && where.uploaderUserId.in.includes(a["uploaderUserId"])) ?? null;
+/** The ChatAttachment scope the backstop applies (acl/models): the acting person's own, in their org. */
+function ownAttachment(id: string): Record<string, any> | null {
+  const p = currentPrincipal();
+  if (!isPerson(p)) throw new Error("no principal");
+  return state.attachments.find((a) => a["id"] === id && p.ids.includes(a["uploaderUserId"]) && a["orgId"] === p.orgId) ?? null;
 }
 
 vi.mock("../db.js", () => ({
@@ -31,7 +33,8 @@ vi.mock("../db.js", () => ({
       ),
     },
     chatAttachment: {
-      findFirst: vi.fn(async (args: any) => uploadedBy(args.where)),
+      findFirst: vi.fn(async (args: any) => ownAttachment(args.where.id)),
+      findUnique: vi.fn(async (args: any) => ownAttachment(args.where.id)),
       update: vi.fn(async (args: any) => {
         state.updates.push({ id: args.where.id, metadata: args.data.metadata });
         const row = state.attachments.find((a) => a["id"] === args.where.id);
@@ -44,7 +47,7 @@ vi.mock("../db.js", () => ({
 
 vi.mock("../repositories/index.js", () => ({
   chatAttachmentRepository: {
-    findById: vi.fn(async (id: string) => state.attachments.find((a) => a["id"] === id) ?? null),
+    findOwned: vi.fn(async (id: string) => ownAttachment(id)),
   },
   designSystemRepository: {
     findById: vi.fn(async (id: string, orgId: string) =>
@@ -163,6 +166,10 @@ describe("GET /attachments/:id/brand-summary", () => {
 
   it("404s an admin of another org", async () => {
     expect((await call("GET", "/attachments/att-valid/brand-summary", { userId: OTHER_ORG_ADMIN, orgId: "org-2" })).status).toBe(404);
+  });
+
+  it("404s the uploader's own id acting in another org", async () => {
+    expect((await call("GET", "/attachments/att-valid/brand-summary", { orgId: "org-2" })).status).toBe(404);
   });
 
   it("422s a payload that is not a brand summary", async () => {

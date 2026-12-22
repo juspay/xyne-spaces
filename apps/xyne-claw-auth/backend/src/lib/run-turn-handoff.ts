@@ -1,4 +1,6 @@
 import { createLogger } from "../logger.js";
+import { threadRuns } from "../acl/policies/agent-run.js";
+import { currentPrincipal } from "../acl/principal.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { localHarnessRepository } from "../repositories/localHarnessRepository.js";
 import { relayResult, requestLocalHarnessInterrupt, TURN_HANDOFF_SUMMARY_FALLBACK } from "./local-harness.js";
@@ -34,7 +36,7 @@ export interface AwaitTurnHandoffArgs {
    * The session id of the turn being started. REQUIRED, and deliberately not
    * optional: callers write their own AgentRun row at status "running" before
    * they get here, so without it the remote lookup below selects the caller's
-   * own run. See findRunningByConversation in agentRunRepository.ts.
+   * own run: every turn then waited out the 30s timeout (prod 2026-09-28).
    */
   currentSessionId: string;
   onLabel?: (label: string) => void;
@@ -92,14 +94,15 @@ async function waitForRemoteRun(sessionId: string): Promise<boolean> {
   const deadline = Date.now() + HANDOFF_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await sleep(HANDOFF_POLL_MS);
-    const row = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
-    if (!row || row.status !== "running") return true;
+    // A failed read says nothing about the run: keep waiting.
+    const row = await agentRunRepository.findBySessionId(sessionId).catch(() => undefined);
+    if (row === null || (row && row.status !== "running")) return true;
   }
   return false;
 }
 
 export async function awaitTurnHandoff(args: AwaitTurnHandoffArgs): Promise<TurnHandoffResult> {
-  const { conversationId, userId, currentSessionId, onLabel } = args;
+  const { conversationId, agentSlug, userId, currentSessionId, onLabel } = args;
   if (!conversationId) return { handedOff: false, reason: "no_conversation" };
   if (!currentSessionId) {
     // Types make this unreachable from TypeScript. Kept as a loud runtime guard
@@ -132,28 +135,33 @@ export async function awaitTurnHandoff(args: AwaitTurnHandoffArgs): Promise<Turn
       return { handedOff: true, reason: "local_harness_timeout" };
     }
 
-    const remoteRun = await agentRunRepository
-      .findRunningByConversation(conversationId, currentSessionId)
-      .catch(() => null);
-    if (!remoteRun?.sessionId) return { handedOff: false, reason: "no_active_run" };
+    // The runtime session is the thread's, not the sender's: another member's running turn holds it too,
+    // so whoever may write here sees that turn while it runs (and loses sight of it once it ends).
+    const p = currentPrincipal();
+    const opened = p ? await threadRuns(p, conversationId, agentSlug).catch(() => false) : false;
+    if (!opened) log.info(`[turn-handoff] only the caller's own running turns are visible conv=${conversationId}`);
+    // Newest first, this agent's only: another agent's turn has its own session. The caller's own row,
+    // written before this, is left out.
+    const running = (await agentRunRepository.listRunningByConversation(conversationId).catch(() => []))
+      .filter((r) => r.agentSlug === agentSlug && r.sessionId !== currentSessionId);
+    if (running.length === 0) return { handedOff: false, reason: "no_active_run" };
 
-    const outcome = await runAction(
-      remoteRun.sessionId,
-      "interrupt-with-reply",
-      remoteRun.userId ?? userId,
-    );
     // xyne-claw is authoritative on whether a session is live; the row is not.
     // A run whose pod died stays at status "running" forever — finalizeOrphanedRun
     // has no sweeper, it only fires from the /stop handler — and polling such a
-    // row burns the whole HANDOFF_TIMEOUT_MS to learn nothing. Excluding our own
-    // session (above) stopped us from self-shadowing; this stops a stale row from
-    // reintroducing the same stall.
-    if (outcome.status === "not_running") {
-      log.info(
-        `[turn-handoff] session=${remoteRun.sessionId} is not running on xyne-claw (stale run row) conv=${conversationId} — dispatching immediately`,
-      );
-      return { handedOff: false, reason: "stale_run_row" };
+    // row burns the whole HANDOFF_TIMEOUT_MS to learn nothing. A message sent at the
+    // same moment also has a row its session hasn't started yet. So take the newest
+    // row whose session really runs.
+    let remoteRun: (typeof running)[number] | undefined;
+    for (const run of running) {
+      const outcome = await runAction(run.sessionId, "interrupt-with-reply", run.userId ?? userId);
+      if (outcome.status !== "not_running") {
+        remoteRun = run;
+        break;
+      }
+      log.info(`[turn-handoff] session=${run.sessionId} is not running on xyne-claw conv=${conversationId}`);
     }
+    if (!remoteRun) return { handedOff: false, reason: "stale_run_row" };
 
     onLabel?.(TURN_HANDOFF_LABEL);
     log.info(`[turn-handoff] interrupt-with-reply sent session=${remoteRun.sessionId} conv=${conversationId}`);
