@@ -126,7 +126,6 @@ export class TicketUpdatedTrigger extends BaseTrigger<typeof TicketUpdatedConfig
       userGroupId: { fieldKey: 'userGroupId', schema: { type: 'string' } },
       stageName: { fieldKey: 'stageName', schema: { type: 'string' } },
       eta: { fieldKey: 'eta', schema: { type: 'number' } },
-      title: { fieldKey: 'title', schema: { type: 'string' } },
       description: { fieldKey: 'description', schema: { type: 'string' } },
     };
     const discriminator = {
@@ -175,6 +174,8 @@ export class TicketUpdatedTrigger extends BaseTrigger<typeof TicketUpdatedConfig
     const matchesTransition = (rule: z.infer<typeof FieldTransitionSchema>): boolean => {
       const change = p.changes[rule.field];
       if (!change) return false;
+      // The title is sealed: its change carries no values, so it matches on presence.
+      if (rule.field === 'title') return true;
       if (
         rule.previousValue !== undefined &&
         String(change.previousValue ?? '') !== String(rule.previousValue ?? '')

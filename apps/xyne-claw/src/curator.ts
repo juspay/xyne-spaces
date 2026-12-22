@@ -20,7 +20,7 @@
  * Failures (LLM timeout, bad JSON, missing env) absorbed → return [].
  */
 
-import { bankIdForAgent, getMemoryProvider } from "xyne-claw-shared";
+import { getMemoryProvider } from "xyne-claw-shared";
 import type { SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
 import { chunkTranscript } from "./claude-session-parse.js";
@@ -67,11 +67,10 @@ interface KnownSubsystem {
   content: string;
 }
 
-async function getKnownSubsystems(agentSlug: string, bankId?: string): Promise<KnownSubsystem[]> {
+async function getKnownSubsystems(agentSlug: string, bankId: string): Promise<KnownSubsystem[]> {
   try {
     const provider = getMemoryProvider();
-    const resolvedBankId = bankId?.trim() || bankIdForAgent(agentSlug);
-    const page = await provider.listMemories(resolvedBankId, { limit: 200 });
+    const page = await provider.listMemories(bankId, { limit: 200 });
     const out: KnownSubsystem[] = [];
     const seen = new Set<string>();
     for (const m of page.memories) {
@@ -585,7 +584,13 @@ async function proposeSubsystemUpdate(
  * Called by claw's /internal/curator/distill endpoint.
  */
 export async function distillSession(t: SessionTranscriptForCurator, bankId?: string): Promise<SubsystemUpdate[]> {
-  const known = await getKnownSubsystems(t.agentSlug, bankId);
+  // The agent's bank in its org (claw-auth sends it). With none there is no bank to curate against.
+  const bank = bankId?.trim();
+  if (!bank) {
+    log.warn(`[curator] No bank id — not curating sessionId=${t.sessionId} agentSlug=${t.agentSlug}`);
+    return [];
+  }
+  const known = await getKnownSubsystems(t.agentSlug, bank);
 
   const classification = await classifyTouchedSubsystems(t, known);
   if (classification.existing.length === 0 && classification.newProposals.length === 0) {
@@ -735,6 +740,10 @@ export async function distillLargeTranscript(
   t: SessionTranscriptForCurator,
   bankId?: string,
 ): Promise<SubsystemUpdate[]> {
+  if (!bankId?.trim()) {
+    log.warn(`[curator] No bank id — not curating sessionId=${t.sessionId} agentSlug=${t.agentSlug}`);
+    return [];
+  }
   const full = t.transcript ?? `Task: ${t.task}\n\nFinal response:\n${t.result}`;
   const chunks = chunkTranscript(full, CHUNK_CHARS);
 

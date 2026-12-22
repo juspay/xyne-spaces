@@ -399,13 +399,14 @@ async function searchRepositories(q: string, limit: number, auth?: SpacesAuthCon
   });
 }
 
+// Ticket.title is sealed: the picker names a ticket by its xyneId.
 async function searchTickets(q: string, limit: number, auth?: SpacesAuthContext): Promise<ContextItem[]> {
   const { tickets: rows } = await listSpacesTickets({ search: q || undefined, limit }, auth);
 
   return rows.map((row) => ({
     id: row.id,
     type: "ticket",
-    title: row.xyneId ? `${row.xyneId} — ${row.title}` : row.title,
+    title: row.xyneId || row.id,
     subtitle: [row.priority, row.statusV2, row.stageName].filter((v): v is string => Boolean(v)).join(" · "),
     ...(row.conversationId ? { meta: { conversationId: row.conversationId } } : {}),
   }));
@@ -664,11 +665,11 @@ async function resolveTicketSection(item: AttachedContextRef, auth?: SpacesAuthC
   }
 
   const ticketLines = [
-    `Ticket: ${ticket.xyneId ? `${ticket.xyneId} — ` : ""}${ticket.title}`,
+    `Ticket: ${ticket.xyneId || item.id}`,
     `Priority: ${ticket.priority ?? "UNKNOWN"} · Status: ${ticket.statusV2 ?? "UNKNOWN"}${ticket.stageName ? ` · Stage: ${ticket.stageName}` : ""}`,
     ticket.updatedAt ? `Updated: ${formatDate(ticket.updatedAt)}` : undefined,
     ticket.conversationId ? `Thread conversationId: ${ticket.conversationId}` : undefined,
-    `Fetch: its description with \`spaces-tickets\` (ticketId=${item.id})${ticket.conversationId ? `; its recent activity with \`spaces-messages\` (conversationId=${ticket.conversationId})` : ""}.`,
+    `Fetch: its title and description with \`spaces-tickets\` (ticketId=${item.id})${ticket.conversationId ? `; its recent activity with \`spaces-messages\` (conversationId=${ticket.conversationId})` : ""}.`,
   ].filter((v): v is string => typeof v === "string");
 
   return { header, inlineText: ticketLines.join("\n") };

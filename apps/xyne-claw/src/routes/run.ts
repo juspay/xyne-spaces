@@ -3,7 +3,6 @@ import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +51,7 @@ import { parseReplyFormat,
   openPaletteModeFromTools,
 } from "xyne-claw-shared";
 import { SessionLockedError } from "../session-lock.js";
+import { runDelegation } from "../subagent-followup.js";
 import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
@@ -196,7 +196,8 @@ import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../confi
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
-import { buildMemorySearchTool } from "../memory-search.js";
+import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
+import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
 import { buildTwinDeliverTool, type TwinDeliverRef } from "../twin-deliver.js";
@@ -240,6 +241,7 @@ import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
+import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 
 const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -619,7 +621,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryBankId: payloadMemoryBankId,
     senderName,
     channelName,
     mode,
@@ -627,7 +629,10 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     planContinuation,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
+    orgId,
   } = req.body as ValidatedRunPayload;
+  // Agent memory banks are per org; the queued path (run-execution.ts) derives it the same way.
+  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();
@@ -2296,7 +2301,7 @@ async function processBoundTask(
         }
         return;
       }
-      fetch(progressUrl, {
+      callbackFetch(progressUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2480,10 +2485,6 @@ async function processBoundTask(
         // it would point at a thread holding none of its messages. `a2a_` marks
         // it machine-initiated the way `app_` marks artifact-app threads: real
         // and openable, but kept out of the chat sidebar.
-        const calleeFollowUpId = followUpId ?? randomUUID();
-        const calleeChatConversationId = `a2a_${calleeFollowUpId}`;
-        const calleeConversationId =
-          buildSandboxStoreKey(userId, calleeChatConversationId, spec.slug) ?? calleeChatConversationId;
 
         // File the callee's trace inside the CALLER's run, so reading the
         // parent's trace already contains the delegated session.
@@ -2522,18 +2523,19 @@ async function processBoundTask(
         );
 
         const calleeStartedAt = Date.now();
-        await reportDelegatedRunStart({
-          sessionId: calleeSessionId,
-          userId,
-          agentSlug: spec.slug,
-          task: question,
-          conversationId: calleeChatConversationId,
-          parentSessionId: sessionId,
-          ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
-          parentToolCallId: toolCallId,
-        });
-        try {
-          const result = await runTask({
+        const runCallee = async (handle: string) => {
+          const chatConversationId = `a2a_${handle}`;
+          await reportDelegatedRunStart({
+            sessionId: calleeSessionId,
+            userId,
+            agentSlug: spec.slug,
+            task: question,
+            conversationId: chatConversationId,
+            parentSessionId: sessionId,
+            ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
+            parentToolCallId: toolCallId,
+          });
+          return runTask({
             userId,
             task: question,
             userName,
@@ -2544,7 +2546,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: calleeConversationId,
+            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,
@@ -2555,6 +2557,9 @@ async function processBoundTask(
               agentSlug: spec.slug,
             },
           });
+        };
+        try {
+          const { result, handle: calleeFollowUpId } = await runDelegation(followUpId, runCallee);
           if (calleeInnerTools.length > 0) {
             subagentInnerTools.push(...calleeInnerTools.map((toolName) => `${spec.slug}.${toolName}`));
           }
@@ -2664,7 +2669,7 @@ async function processBoundTask(
         caller,
         callee: calleeSlug,
       });
-      const res = await fetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
+      const res = await internalFetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
         method: "GET",
         headers: {
           ...clawAuthHeaders("GET", `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, sessionToken),
@@ -2975,7 +2980,8 @@ async function processBoundTask(
     const effectiveModel = parentProviderConfig?.model ?? LITELLM.model;
     log(`provider=${provider ?? "spaces"} model=${effectiveModel}`);
 
-    if (agentSlug && memoryEnabled) {
+    // Disabled: shared agent memory is off, so only the Digital Twin (per-user memory) gets the tool.
+    if (agentSlug && memoryEnabled && isTwinAgent) {
       allTools.push(buildMemorySearchTool(agentSlug, userId, sessionId, memoryBankId));
       log("Memory enabled — injected memory-search tool");
       // Deterministic file-memory tools (read/write named files) — twin only,
@@ -4349,23 +4355,7 @@ async function processBoundTask(
       ...getPendingActions(),
       ...getCustomPendingActions(),
     ];
-    const dedupedPendingActions = (() => {
-      const seen = new Set<string>();
-      const out: Array<Record<string, unknown>> = [];
-      for (const action of pendingActions) {
-        if (!action || typeof action !== "object") {
-          out.push(action);
-          continue;
-        }
-        const record = action as Record<string, unknown>;
-        const signature = typeof record.signature === "string" ? record.signature : "";
-        const key = signature.length > 0 ? `sig:${signature}` : `raw:${JSON.stringify(record)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(action);
-      }
-      return out;
-    })();
+    const dedupedPendingActions = dedupePendingActions(pendingActions);
     const pendingResponses = getPendingResponses();
     const completedProvider =
       completedAttempt?.provider ?? runtimeProvider ?? "spaces";
@@ -4847,16 +4837,7 @@ async function processBoundTask(
       ...(mcpGetPendingActions?.() ?? []),
       ...(customToolsResult?.getPendingActions() ?? []),
     ];
-    const dedupedPendingActionsAtError = pendingActionsAtError.filter(
-      (action, index, actions) =>
-        index ===
-        actions.findIndex(
-          (candidate) =>
-            candidate.kind === action.kind &&
-            candidate.title === action.title &&
-            candidate.payloadUrl === action.payloadUrl,
-        ),
-    );
+    const dedupedPendingActionsAtError = dedupePendingActions(pendingActionsAtError);
     // An explicit user stop wins over a just-generated answer. Without this, a
     // fast run (e.g. "count to 100") that calls respond-to-user a beat before
     // the cancel lands would post status="completed" and overwrite the user's
@@ -5265,7 +5246,7 @@ export async function sendCallback(
   let lastErr: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetch(url, {
+      const res = await callbackFetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -5299,6 +5280,8 @@ export async function sendCallback(
       clog.error(
         `[run] Callback to ${url} threw (session=${sid}, attempt=${attempt}, bytes=${body.length}): ${describeFetchError(err)}`,
       );
+      // A target the runtime may not call stays refused; sending the result again won't change it.
+      if (err instanceof SafeFetchError) return false;
       if (attempt === maxAttempts) return false;
     }
     const wait = backoffsMs[attempt - 1] ?? 3000;
@@ -5377,7 +5360,7 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -5779,7 +5762,7 @@ router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(s
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

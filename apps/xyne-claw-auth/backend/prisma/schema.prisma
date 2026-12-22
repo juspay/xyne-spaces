@@ -1294,6 +1294,15 @@ model AgentRun {
   /// The `call-agent` tool call that spawned this run, lining a child row up
   /// with its row in the caller's trace.
   parentToolCallId String?
+  // What the run is bound to, recorded when its row is written (before dispatch where a callback
+  // depends on it). A recovery or capacity retry copies its root's.
+  /// The first run of its retry chain: its own sessionId, or a retry's root's.
+  rootSessionId    String?
+  /// The desk canvas the run generates (`desk-canvas-<id>`), when it does: its canvas callback is
+  /// this run's (acl/policies/runtime.ts canvasRun). An agent's own run's conversation is its own.
+  canvasConversationId String?
+  /// The Spaces workspace the run started in (its token's `ws`).
+  workspaceId      String?
   judgeBackend     String?
   judgeCalls       Int?
   judgeFailed      Int?
@@ -1470,6 +1479,8 @@ model ChatAttachment {
   id               String   @id @default(cuid())
   chatMessageId    String?
   uploaderUserId   String
+  /// The uploader's org (acl/models/conversation.ts). A row without one is readable by no one.
+  orgId            String?
   storageProvider  String   @default("gcs")
   url              String // GCS object path (bucket-relative)
   thumbnailUrl     String?
@@ -1486,6 +1497,7 @@ model ChatAttachment {
 
   @@index([chatMessageId])
   @@index([uploaderUserId, createdAt])
+  @@index([orgId])
   @@map("chat_attachments")
 }
 
@@ -1514,6 +1526,25 @@ model ChatConversationMeta {
   @@index([userId, agentSlug])
   @@index([orgId])
   @@map("chat_conversation_meta")
+}
+
+/// Who a conversation belongs to (acl/policies/conversation.ts). The first person to write to an
+/// id owns it. A chat's later writes must come from that owner. For a Spaces thread, Spaces is
+/// asked each time whether the person may access it; this row decides only when it can't answer.
+model Conversation {
+  id          String   @id
+  orgId       String
+  ownerUserId String
+  /// Stored when the row is written: the id's form (lib/conversation-kind.ts conversationKind):
+  /// direct (chat-), app (app_), a2a (a2a_), scheduled (scheduled_), automation (automation-),
+  /// agent (agent-), thread (a Spaces thread id), other.
+  kind        String
+  /// The agent whose own runs hold it, when the owner is "agent" (an agent-owned run's); null for a person's.
+  agentSlug   String?
+  createdAt   DateTime @default(now())
+
+  @@index([orgId, ownerUserId])
+  @@map("conversations")
 }
 
 /// A chat artifact the user chose to keep: a generated React project promoted out
@@ -2384,7 +2415,7 @@ model PendingBatchReview {
   updatedAt          DateTime @updatedAt
   orgId              String
 
-  @@unique([agentSlug, reviewDate])
+  @@unique([orgId, agentSlug, reviewDate])
   @@index([status])
   @@index([agentSlug, status])
   @@index([orgId])

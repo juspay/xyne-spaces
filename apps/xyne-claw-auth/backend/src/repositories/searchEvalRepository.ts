@@ -145,9 +145,9 @@ export const searchEvalRepository = {
       },
     }),
 
-  getSheet: (id: string) =>
-    prisma.searchEvalSheet.findUnique({
-      where: { id },
+  getSheet: (id: string, orgId: string) =>
+    prisma.searchEvalSheet.findFirst({
+      where: { id, orgId },
       include: { queries: true },
     }),
 
@@ -178,9 +178,9 @@ export const searchEvalRepository = {
   /** `summary`, when given, is written alongside `completedAt` — the
    *  persisted Top1/Top3/Top10/MRR snapshot for the run (see
    *  computeSearchEvalSummary/toMetricsSummary). */
-  updateRunStatus: (runId: string, status: "running" | "completed" | "failed", summary?: SearchEvalRunSummary) =>
+  updateRunStatus: (runId: string, orgId: string, status: "running" | "completed" | "failed", summary?: SearchEvalRunSummary) =>
     prisma.searchEvalRun.update({
-      where: { id: runId },
+      where: { id: runId, orgId },
       data: {
         status,
         ...(status !== "running" ? { completedAt: new Date() } : {}),
@@ -199,20 +199,20 @@ export const searchEvalRepository = {
       },
     }),
 
-  getRun: (runId: string) => prisma.searchEvalRun.findUnique({ where: { id: runId } }),
+  getRun: (runId: string, orgId: string) => prisma.searchEvalRun.findFirst({ where: { id: runId, orgId } }),
 
   /** Full run history for a sheet, newest first — the "chat list" of past runs. */
-  listRunsForSheet: (sheetId: string) =>
+  listRunsForSheet: (sheetId: string, orgId: string) =>
     prisma.searchEvalRun.findMany({
-      where: { sheetId },
+      where: { sheetId, orgId },
       orderBy: { startedAt: "desc" },
       include: { _count: { select: { results: true } } },
     }),
 
   /** Run + its sheet's queries + any results written so far, for the polling/detail view. */
-  getRunWithResults: (runId: string) =>
-    prisma.searchEvalRun.findUnique({
-      where: { id: runId },
+  getRunWithResults: (runId: string, orgId: string) =>
+    prisma.searchEvalRun.findFirst({
+      where: { id: runId, orgId },
       include: {
         sheet: { include: { queries: true } },
         results: true,

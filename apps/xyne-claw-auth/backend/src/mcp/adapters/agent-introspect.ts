@@ -9,14 +9,24 @@
  * tool/subagent catalog so it can recommend what tools/subagents to add. Strictly
  * advisory — these tools never mutate config. Secrets (signing secrets, app/OAuth
  * tokens, encrypted creds) are never returned.
+ *
+ * Which agents a run sees is acl/policies/agent.ts `see` for the run's principal (routes/mcp.ts
+ * enters it): its person's view, or for an agent-owned run the org's global agents and itself.
+ * An agent it may not see is answered like a missing one.
  */
 
 import { prisma } from "../../db.js";
+import { rawScope } from "../../acl/raw-scope.js";
+import { currentPrincipal, isPerson, type PersonPrincipal } from "../../acl/principal.js";
+import { see } from "../../acl/policies/agent.js";
+import { agentView } from "../../acl/policies/agent-run.js";
+import { visibleSlugs, visibleWhere } from "../../acl/policies/agent-list.js";
 import type { McpToolInfo } from "../types.js";
 import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
 import { WEBFETCH_SERVER_NAME } from "xyne-claw-shared/mcp/webfetch-tools";
 
 import { createLogger } from "../../logger.js";
+import { AGENT_RUN_USER } from "../../lib/agent-owned-run.js";
 import { findAgents, INDEX_KINDS, type IndexKind } from "../../services/agent-index/index.js";
 import { listTools, searchTools } from "../../services/tool-index/index.js";
 import { handleGetFleetStats } from "./fleet-stats.js";
@@ -58,14 +68,29 @@ function toolsSummary(config: unknown): Record<string, unknown> {
   };
 }
 
+/** The acting run's principal, when it acts in `orgId`; null otherwise (no agent is visible). */
+function actingIn(orgId: string): PersonPrincipal | null {
+  const p = currentPrincipal();
+  return isPerson(p) && p.orgId === orgId ? p : null;
+}
+
+/** Whether the acting run may see agent `slug` of `orgId`. */
+async function maySee(orgId: string, slug: string): Promise<boolean> {
+  const p = actingIn(orgId);
+  return !!p && see(p, slug);
+}
+
 export async function handleListAgents(params: Record<string, unknown>, contextOrgId?: string): Promise<string> {
   const enabledOnly = params["enabledOnly"] === true;
   if (!contextOrgId) {
     log.warn("[agent-introspect] refusing list_agents without contextOrgId");
     return JSON.stringify({ count: 0, agents: [] });
   }
+  const p = actingIn(contextOrgId);
+  const visible = p ? await visibleWhere(p) : null;
+  if (!visible) return JSON.stringify({ count: 0, agents: [] });
   const rows = await prisma.agent.findMany({
-    where: enabledOnly ? { orgId: contextOrgId, enabled: true } : { orgId: contextOrgId },
+    where: enabledOnly ? { AND: [visible, { enabled: true }] } : visible,
     select: {
       slug: true,
       name: true,
@@ -115,10 +140,9 @@ export async function handleGetAgentConfig(params: Record<string, unknown>, cont
     skills: { select: { skill: { select: { slug: true, name: true, description: true } } } },
     collections: { select: { collectionId: true, fileId: true } },
   } as const;
-  const row = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: contextOrgId, slug } },
-    select,
-  });
+  const row = (await maySee(contextOrgId, slug))
+    ? await prisma.agent.findUnique({ where: { orgId_slug: { orgId: contextOrgId, slug } }, select })
+    : null;
   if (!row) {
     log.warn(`[agent-introspect/get-agent-config] agent org-scoped miss slug=${slug} orgId=${contextOrgId ?? "none"}`);
     return JSON.stringify({ error: `No agent with slug "${slug}"` });
@@ -276,14 +300,17 @@ export async function handleGetAgentRuns(
     return JSON.stringify({ error: "requestingUserId is required" });
   }
 
-  const agent = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: contextOrgId, slug: agentSlug } },
-    select: { slug: true, name: true },
-  });
+  const agent = (await maySee(contextOrgId, agentSlug))
+    ? await prisma.agent.findUnique({ where: { orgId_slug: { orgId: contextOrgId, slug: agentSlug } }, select: { slug: true, name: true } })
+    : null;
   if (!agent) {
     log.warn(`[agent-introspect/get-agent-runs] agent org-scoped miss slug=${agentSlug} orgId=${contextOrgId}`);
     return JSON.stringify({ error: `No agent with slug "${agentSlug}"` });
   }
+
+  // Whoever may edit the agent gets all its runs; anyone else the figures of their own, and is told so.
+  const viewer = actingIn(contextOrgId);
+  const allRuns = !!viewer && (await agentView(viewer, agentSlug));
 
   const windowDays = Math.min(Math.max(Math.trunc(Number(params["days"]) || 30), 1), 90);
   const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
@@ -316,6 +343,7 @@ export async function handleGetAgentRuns(
     FROM "agent_runs"
     WHERE "agentSlug" = ${agentSlug}
       AND "orgId" = ${contextOrgId}
+      AND ${rawScope("AgentRun")}
       AND "startedAt" >= ${since}
       AND (error IS NULL OR error <> 'interrupted (orphaned run)')
   `;
@@ -330,6 +358,7 @@ export async function handleGetAgentRuns(
     FROM "agent_runs"
     WHERE "agentSlug" = ${agentSlug}
       AND "orgId" = ${contextOrgId}
+      AND ${rawScope("AgentRun")}
       AND "startedAt" >= ${since}
       AND (error IS NULL OR error <> 'interrupted (orphaned run)')
     GROUP BY "triggerSource"
@@ -391,10 +420,11 @@ export async function handleGetAgentRuns(
     FROM "agent_runs"
     WHERE "agentSlug" = ${agentSlug}
       AND "orgId" = ${contextOrgId}
+      AND ${rawScope("AgentRun")}
       AND COALESCE("usedUserToken", false) = false
       AND (
         "userId" = ${requestingUserId}
-        OR "triggerSource" IN ('scheduled', 'automation')
+        OR "userId" = ${AGENT_RUN_USER}
       )
     ORDER BY "startedAt" DESC
     LIMIT ${limit}
@@ -404,6 +434,7 @@ export async function handleGetAgentRuns(
     agentSlug: agent.slug,
     agentName: agent.name,
     windowDays,
+    scope: allRuns ? "all runs of this agent" : "only your own runs of this agent",
     aggregates: {
       totalRuns,
       completedPct: pct(completedRuns, totalRuns),
@@ -450,12 +481,16 @@ export async function handleFindAgents(params: Record<string, unknown>, contextO
   );
   const requiredToolSlugs = stringList(params["requiredToolSlugs"]);
 
+  const p = actingIn(contextOrgId);
+  const visible = p ? await visibleSlugs(p) : new Set<string>();
   try {
-    const matches = await findAgents(contextOrgId, taskDescription, {
+    const found = await findAgents(contextOrgId, taskDescription, {
       limit,
+      visible,
       ...(kinds.length ? { kinds } : {}),
       ...(requiredToolSlugs.length ? { requiresCapability: requiredToolSlugs } : {}),
     });
+    const matches = found;
     return JSON.stringify({
       count: matches.length,
       ...(requiredToolSlugs.length ? { requiredToolSlugs } : {}),

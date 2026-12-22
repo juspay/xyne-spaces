@@ -132,7 +132,7 @@ export function VisibilityTab({
                 ? `“Use percentage assignment” is on for this board: each ticket goes to whoever is furthest below their % share of ${shareTicketsLabel} assigned here in the current window, which resets every ${shareWindowDays} day${shareWindowDays === 1 ? '' : 's'}. Open tickets only break ties, so no score is shown.`
                 : usePercentage
                   ? '“Use percentage assignment” is on, but the share window or tickets counted is not set, so the standard score is used. Lowest score is assigned next.'
-                  : 'Score = (weightedActiveTasks + coldStartOffset) − expertiseBonus. Lowest score is assigned next.'
+                  : `Score = ${hasAnyStartOffset ? '(weightedActiveTasks + coldStartOffset)' : 'weightedActiveTasks'} − expertiseBonus. Lowest score is assigned next.`
               : 'Pick a board to see the exact score. With “All boards”, only total open tickets and weighted load are shown.'}
           </p>
         </div>
@@ -238,10 +238,10 @@ export function VisibilityTab({
         <p className='text-[13px] leading-normal text-muted-foreground'>
           Lower score is assigned first. Numbers reflect the last synced workload the engine scores
           on. Scores shown here are shifted so the lowest reads as 0 — this is display-only and
-          doesn&apos;t change the actual assignment math or ordering. A Cold-Start Offset appears
-          once for brand-new members so they start at parity with the group instead of being flooded
-          with tickets — it&apos;s fixed the moment it&apos;s set and never decays. Eligibility
-          (on-call / active / expertise) is configured in the Availability tab.
+          doesn&apos;t change the actual assignment math or ordering.
+          {hasAnyStartOffset &&
+            ' Cold-Start Offset is the extra load added to new members while “Ease in new members” is on. It doesn’t wear off.'}{' '}
+          Eligibility (on-call / active / expertise) is configured in the Availability tab.
         </p>
       </div>
     </>

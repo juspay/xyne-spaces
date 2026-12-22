@@ -4,18 +4,19 @@ process.env["LITELLM_URL"] = "http://litellm.local";
 process.env["LITELLM_API_KEY"] = "sk-interactive";
 process.env["LITELLM_AUTOMATION_API_KEY"] = "sk-automation";
 
+// What a bring-your-own host resolves to; the probe checks the address before it connects.
+const dns = vi.hoisted(() => ({ address: "93.184.216.34" }));
+vi.mock("node:dns/promises", () => ({ lookup: async () => [{ address: dns.address, family: 4 }] }));
+
 const { probeProvider, _clearProbeCache } = await import("../src/provider-probe.js");
 
 function res(status: number, body = ""): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => body,
-  } as Response;
+  return new Response(body, { status });
 }
 
 beforeEach(() => {
   _clearProbeCache();
+  dns.address = "93.184.216.34";
   global.fetch = vi.fn();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -69,10 +70,57 @@ describe("probeProvider penny drop", () => {
     expect((call[1] as { headers: Record<string, string> }).headers.Authorization).toBe("Bearer sk-byo");
   });
 
+  it("does not call a BYO base URL at a private address, and stops polling", async () => {
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "https://10.0.0.5/v1" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not call a BYO base URL whose name resolves to a private address", async () => {
+    dns.address = "169.254.169.254";
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "https://byo.local/v1" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not call another internal service named as a BYO base URL", async () => {
+    // claw-auth's own origin (XYNE_CLAW_AUTH_URL's default): configured, but not a probe target.
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "http://localhost:3003/claw/api/v1/internal" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not call a BYO base URL over plain http", async () => {
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "http://byo.local/v1" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it("cannot probe a BYO provider with no config (claw-auth must supply it)", async () => {
     const out = await probeProvider({ provider: "claude", model: "x" });
     expect(out.state).toBe("permanent");
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse a cached result for another base URL", async () => {
+    vi.mocked(global.fetch).mockResolvedValueOnce(res(200));
+    const config = { apiKey: "sk-byo", model: "m" };
+    const ok = await probeProvider({ provider: "claude", providerConfig: { ...config, baseUrl: "https://byo.local/v1" } });
+    const refused = await probeProvider({ provider: "claude", providerConfig: { ...config, baseUrl: "https://10.0.0.5/v1" } });
+    expect(ok.state).toBe("available");
+    expect(refused.state).toBe("permanent");
   });
 
   it("shares one request across concurrent probes of the same target (cache)", async () => {

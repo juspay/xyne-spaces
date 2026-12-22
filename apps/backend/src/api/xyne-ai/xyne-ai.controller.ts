@@ -11,10 +11,11 @@ export const listChannelAgents = controller(api.xyneAi.channelAgents, async (inp
       throw new ContractError(400, { error: 'channelId is required' });
     }
     const requesterUserId = input.user?.id;
-    if (!requesterUserId) {
+    const workspaceId = input.user?.workspaceId;
+    if (!requesterUserId || !workspaceId) {
       throw new ContractError(401, { error: 'Authentication required' });
     }
-    const agents = await listClawAgentsInChannel(channelId, requesterUserId);
+    const agents = await listClawAgentsInChannel(channelId, requesterUserId, workspaceId);
     return { agents };
   } catch (error) {
     if (error instanceof ContractError) throw error;

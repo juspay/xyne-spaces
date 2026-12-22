@@ -7,6 +7,7 @@ import { keychain } from '../keychain';
 import { config } from '../app/config';
 import { getBundledUIUrl } from '../services/custom-protocol';
 import { getMainWindow } from '../window/manager';
+import { handleCertificateError } from '../services/certificate-error-handler';
 import { Logger } from '../services/logger/Logger';
 import { EnrollmentEvent } from '../services/logger/enrollment-events';
 import { safeRecordMetric } from '../services/telemetry';
@@ -158,6 +159,12 @@ export function setupMTLSIpcHandlers(): void {
             Logger.logError(EnrollmentEvent.CERTIFICATE_STORAGE_FAILED, error);
             throw error;
         }
+    });
+
+    // The dashboard's "re-enroll this device" (certificate belongs to another account): the revoked-certificate flow.
+    ipcMain.handle('re-enroll-device', async (event) => {
+        assertMainWindowSender(event);
+        await handleCertificateError({ errorDescription: 'certificate_user_mismatch' });
     });
 
     ipcMain.handle('delete-keys', async (event) => {

@@ -2,6 +2,8 @@ import { agentRunRepository } from "../../repositories/agentRunRepository.js";
 import { gcsService } from "../../services/storageService.js";
 import { CONFIG } from "../../config.js";
 import { getSlotOwner } from "../message-queue.js";
+import { sharedRuns } from "../../acl/policies/agent-run.js";
+import { currentPrincipal } from "../../acl/principal.js";
 import {
   renderDebugTraceHtml,
   renderDebugTraceBundleHtml,
@@ -45,6 +47,8 @@ async function resolveRun(ctx: WebhookCommandCtx): Promise<ResolvedRun | null> {
   } catch {
     sessionId = undefined;
   }
+  const p = currentPrincipal();
+  if (p) await sharedRuns(p, conversationId, ctx.agent.slug);
   const row =
     (sessionId ? await agentRunRepository.findBySessionId(sessionId) : null) ??
     (await agentRunRepository.findLatestByConversation(conversationId, ctx.agent.slug));
@@ -117,6 +121,17 @@ function listSessions(names: string[]): SessionSnapshot[] {
   return [...newestBySession.values()].sort((a, b) => b.checkpointMs - a.checkpointMs);
 }
 
+/**
+ * This session's run when its trace may be posted here: the caller's, or one the thread shares (sharedRuns,
+ * opened by resolveRun), and never one that used someone's own credential: the whole thread reads the post.
+ * Traces are found by thread, so each is checked by its own run.
+ */
+async function postableRun(sessionId: unknown): Promise<{ status: string } | null> {
+  if (typeof sessionId !== "string" || !sessionId) return null;
+  const row = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
+  return row && !row.usedUserToken ? row : null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -170,10 +185,12 @@ async function fetchFromClaw(ctx: WebhookCommandCtx, run: ResolvedRun): Promise<
   }
   const body = (await res.json()) as { data?: { runs?: unknown } };
   const rows = Array.isArray(body?.data?.runs) ? body.data.runs : [];
-  const candidates = rows.flatMap((row) => {
-    if (!isRecord(row) || typeof row["fileName"] !== "string" || !isRecord(row["data"])) return [];
-    return [{ name: row["fileName"], snapshot: row["data"] as DebugTraceRun }];
-  });
+  const candidates: Array<{ name: string; snapshot: DebugTraceRun }> = [];
+  for (const row of rows) {
+    if (!isRecord(row) || typeof row["fileName"] !== "string" || !isRecord(row["data"])) continue;
+    const snapshot = row["data"] as DebugTraceRun;
+    if (await postableRun(snapshot.sessionId)) candidates.push({ name: row["fileName"], snapshot });
+  }
   return pickSnapshot(candidates, run.sessionId);
 }
 
@@ -227,7 +244,7 @@ async function fetchFromIndex(ctx: WebhookCommandCtx, run: ResolvedRun): Promise
     const name = `debug-run-${entry.runId}.json`;
     try {
       const snapshot = await downloadSnapshot(entry.storeKey, name);
-      if (snapshot) return { name, snapshot, matchedSession: entry.runId.endsWith(token) };
+      if (snapshot && (await postableRun(snapshot.sessionId))) return { name, snapshot, matchedSession: entry.runId.endsWith(token) };
     } catch (err) {
       ctx.log.warn("/debug indexed snapshot download failed", {
         error: errMsg(err),
@@ -288,6 +305,7 @@ export async function handleDebug(
   for (const lookup of [fetchFromClaw, fetchFromIndex, fetchLegacyStoreKey]) {
     try {
       picked = await lookup(ctx, resolved);
+      if (picked && !(await postableRun(picked.snapshot.sessionId))) picked = null;
     } catch (err) {
       ctx.log.warn("/debug snapshot lookup failed", { error: errMsg(err), via: lookup.name });
       picked = null;
@@ -353,19 +371,14 @@ async function postSessionBundle(ctx: WebhookCommandCtx, run: ResolvedRun, store
     return;
   }
 
-  const total = sessions.length;
-  const wanted = sessions.slice(0, MAX_BUNDLE_SESSIONS);
-
   const entries: DebugTraceBundleEntry[] = [];
-  for (const session of wanted) {
+  for (const session of sessions) {
+    if (entries.length >= MAX_BUNDLE_SESSIONS) break;
+    // The AgentRun row says whether this trace may be posted here and how the run ended.
+    const status = (await postableRun(session.sessionId))?.status;
+    if (!status) continue;
     try {
       const buffer = await gcsService.getFileBuffer(`${prefix}${session.name}`);
-      // Status is best-effort per session: the snapshot records the trace, the
-      // AgentRun row records how the run ended.
-      const status = await agentRunRepository
-        .findBySessionId(session.sessionId)
-        .then((row) => row?.status)
-        .catch(() => undefined);
       entries.push({
         run: JSON.parse(buffer.toString("utf8")) as DebugTraceRun,
         sessionId: session.sessionId,
@@ -382,11 +395,10 @@ async function postSessionBundle(ctx: WebhookCommandCtx, run: ResolvedRun, store
     return;
   }
 
-  const omitted = total - entries.length;
   const summary =
     `**Debug traces** — ${ctx.agent.slug} · ${entries.length} session${entries.length === 1 ? "" : "s"}, newest first\n` +
     `Open the file and click a session to expand its timeline.` +
-    (omitted > 0 ? ` _(${omitted} older session${omitted === 1 ? "" : "s"} not included.)_` : "");
+    (entries.length >= MAX_BUNDLE_SESSIONS ? ` _(Only the newest ${MAX_BUNDLE_SESSIONS} are included.)_` : "");
 
   await attach(ctx, `debug-${run.agentSlug}-sessions.html`, renderDebugTraceBundleHtml(entries), summary);
 }

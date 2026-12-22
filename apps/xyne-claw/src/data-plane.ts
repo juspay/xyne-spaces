@@ -36,6 +36,7 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { forEachMarker, hasMarker, refOf } from "./markers.js";
 import { checkReplyFormat, type ReplyFormatCheck, type ResultSectionLimits } from "xyne-claw-shared";
+import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
 const log = createLogger("data-plane");
 
@@ -242,7 +243,7 @@ function dataPlaneHeaders(path: string, body: string, run: DataPlaneRun | undefi
 
 /** POST to the data plane as the runtime (the shim streams the reply itself). */
 function post(path: string, body: string, run: DataPlaneRun | undefined, signal: AbortSignal): Promise<Response> {
-  return fetch(`${SERVER.dataPlaneUrl}${path}`, { method: "POST", headers: dataPlaneHeaders(path, body, run), body, signal });
+  return internalFetch(`${SERVER.dataPlaneUrl}${path}`, { method: "POST", headers: dataPlaneHeaders(path, body, run), body, signal });
 }
 
 /**
@@ -258,7 +259,7 @@ async function postJson<T>(
   signal: AbortSignal,
   refused?: (status: number, err: ErrorReply) => Error | undefined,
 ): Promise<T> {
-  const res = await fetch(url, { method: "POST", headers, body, signal });
+  const res = await internalFetch(url, { method: "POST", headers, body, signal });
   const reply: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = ErrorReply.parse(reply);
@@ -444,7 +445,9 @@ function startShim(): Promise<number> {
       server.off("error", failed);
       server.on("error", (err) => log.error(`[data-plane] shim server: ${errorText(err)}`));
       server.unref();
-      resolve((server.address() as AddressInfo).port);
+      const port = (server.address() as AddressInfo).port;
+      registerInternalOrigin(`http://127.0.0.1:${port}`);
+      resolve(port);
     });
   });
   return shim;

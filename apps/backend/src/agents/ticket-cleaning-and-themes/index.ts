@@ -4,8 +4,8 @@
  * - Cleans ticket descriptions for embeddings and clustering.
  * - Generates cluster themes for Product Insights.
  *
- * A ticket description is sealed: the input JSON holding it is built by a compose (HTML
- * stripped there) and sent as one sealed part.
+ * A ticket title and description are sealed: the input JSON holding them is built by a compose
+ * (HTML stripped there) and sent as one sealed part.
  */
 
 import { z } from 'zod';
@@ -22,7 +22,8 @@ import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.j
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 
 export interface TicketDescriptionCleanerInput {
-  title: string;
+  /** Plain text, or the sealed title. */
+  title: string | UnreadableString;
   /** Plain text, or the sealed description (shaped: HTML stripped inside the compose). */
   description: string | UnreadableString | ShapedUnreadable;
   description_images?: string[];

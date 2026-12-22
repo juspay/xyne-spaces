@@ -1492,7 +1492,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -1522,7 +1521,7 @@ class NotificationService {
 
       await this.createNotification(assignedTo, {
         title: 'Ticket Assigned',
-        message: `You have been assigned to ticket "${ticket.title}"`,
+        message: `You have been assigned to ticket ${ticket.xyneId}`,
         type: NotificationType.TICKET_ASSIGNMENT,
         relatedEntityType: 'ticket',
         relatedEntityId: ticketId,
@@ -1561,7 +1560,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -1595,7 +1593,7 @@ class NotificationService {
       }
 
       const stageLabel = stageName ? ` for stage "${stageName}"` : '';
-      const ticketLabel = ticket.title ? `"${ticket.title}"` : `#${ticket.xyneId}`;
+      const ticketLabel = `#${ticket.xyneId}`;
 
       const title =
         kind === 'REQUESTED'
@@ -1653,7 +1651,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -1952,7 +1949,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2029,7 +2025,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2104,7 +2099,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2211,7 +2205,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2281,7 +2274,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2339,7 +2331,6 @@ class NotificationService {
   async sendTicketTitleChangeNotification(
     ticketId: string,
     recipients: string[],
-    newTitle: string,
     actorId: string,
   ): Promise<void> {
     if (recipients.length === 0) return;
@@ -2350,7 +2341,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2366,7 +2356,7 @@ class NotificationService {
 
       const ticketDisplayId = ticket.xyneId || ticket.id;
       const title = 'Title Changed';
-      const message = `Ticket '${ticketDisplayId}' renamed to ${newTitle}`;
+      const message = `Ticket '${ticketDisplayId}' was renamed`;
 
       await Promise.allSettled(
         recipients.map(async (userId) => {
@@ -2395,7 +2385,6 @@ class NotificationService {
               actorId,
               channelId: ticket.channelId,
               conversationId: ticket.conversationId,
-              newTitle,
             },
           }, { sendDesktop: receiveDesktop, sendMobile: receiveMobile });
         }),
@@ -2418,7 +2407,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2485,7 +2473,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2552,7 +2539,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2620,7 +2606,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2678,7 +2663,7 @@ class NotificationService {
   async sendTicketRelatedTicketAddedNotification(
     ticketId: string,
     recipients: string[],
-    relatedTicketTitle: string,
+    relatedTicketXyneId: string,
     relationType: string,
     actorId: string,
   ): Promise<void> {
@@ -2690,7 +2675,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2706,7 +2690,7 @@ class NotificationService {
 
       const ticketDisplayId = ticket.xyneId || ticket.id;
       const title = 'Related Ticket Added';
-      const message = `Related ticket "${relatedTicketTitle}" (${relationType}) was linked to ticket '${ticketDisplayId}'`;
+      const message = `Related ticket ${relatedTicketXyneId} (${relationType}) was linked to ticket '${ticketDisplayId}'`;
 
       await Promise.allSettled(
         recipients.map(async (userId) => {
@@ -2735,7 +2719,7 @@ class NotificationService {
               actorId,
               channelId: ticket.channelId,
               conversationId: ticket.conversationId,
-              relatedTicketTitle,
+              relatedTicketXyneId,
               relationType,
             },
           }, { sendDesktop: receiveDesktop, sendMobile: receiveMobile });
@@ -2749,7 +2733,7 @@ class NotificationService {
   async sendTicketRelatedTicketRemovedNotification(
     ticketId: string,
     recipients: string[],
-    relatedTicketTitle: string,
+    relatedTicketXyneId: string,
     relationType: string,
     actorId: string,
   ): Promise<void> {
@@ -2761,7 +2745,6 @@ class NotificationService {
         select: {
           id: true,
           xyneId: true,
-          title: true,
           channelId: true,
           conversationId: true,
           workspaceId: true,
@@ -2777,7 +2760,7 @@ class NotificationService {
 
       const ticketDisplayId = ticket.xyneId || ticket.id;
       const title = 'Related Ticket Removed';
-      const message = `Related ticket "${relatedTicketTitle}" (${relationType}) was unlinked from ticket '${ticketDisplayId}'`;
+      const message = `Related ticket ${relatedTicketXyneId} (${relationType}) was unlinked from ticket '${ticketDisplayId}'`;
 
       await Promise.allSettled(
         recipients.map(async (userId) => {
@@ -2806,7 +2789,7 @@ class NotificationService {
               actorId,
               channelId: ticket.channelId,
               conversationId: ticket.conversationId,
-              relatedTicketTitle,
+              relatedTicketXyneId,
               relationType,
             },
           }, { sendDesktop: receiveDesktop, sendMobile: receiveMobile });

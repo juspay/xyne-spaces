@@ -19,7 +19,7 @@ interface LiveKitRpc {
  * LiveKit stays direct.
  */
 function usesGateway(livekitUrl: string): boolean {
-  return isEgressGatewayOn() && config.enc.apiClientEncryptionEnabled && /^(wss|https):/i.test(livekitUrl);
+  return isEgressGatewayOn() && config.enc.enableDbEncryption && /^(wss|https):/i.test(livekitUrl);
 }
 
 class GatewayRpc implements LiveKitRpc {

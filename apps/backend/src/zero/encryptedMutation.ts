@@ -33,7 +33,7 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
  * contract/mutators.ts): the args schema, `unreadableString()` marking the sensitive
  * args, and `sourceToDerived` naming the facts the mutator decides on instead of their text.
  *
- * - Client encryption on (API_CLIENT_ENCRYPTION_ENABLED, the client gets the manifest): the client
+ * - Client encryption on (ENABLE_DB_ENCRYPTION, the client gets the manifest): the client
  *   sent the args its rule does not list as transit ciphertext. The encryption service turns them
  *   into workspace-DEK ciphertext and extracts the facts, after checking the args against the
  *   rule (no rule is refused). The answer is then checked against the contract
@@ -240,10 +240,6 @@ async function transformMutationArgs(
   workspaceId: string,
 ): Promise<{ body: Record<string, unknown>; derived?: DerivedFacts }> {
   const labels = { kind: 'mutator', name } as const;
-  if (!config.enc.enableDbEncryption) {
-    recordEncTransformRefused({ ...labels, stage: 'before', code: 'ENC_NOT_CONFIGURED' });
-    throw new MutationEncryptionError('ENC_NOT_CONFIGURED', 'Client-encrypted mutations need DB encryption enabled');
-  }
   // The encryption service finds the client's key from the access token's session; no fallback key.
   if (!enc?.authToken) {
     recordEncTransformRefused({ ...labels, stage: 'before', code: 'TRANSIT_KEY_REQUIRED' });
@@ -334,7 +330,7 @@ export async function prepareEncryptedMutations(
       delete plain[PREPARED_ARG];
       const key = randomUUID();
 
-      if (isMutatorName(name) && config.enc.apiClientEncryptionEnabled) {
+      if (isMutatorName(name) && config.enc.enableDbEncryption) {
         try {
           const { body: transformed, derived } = await transformMutationArgs(name, plain, enc, workspaceId);
           logDerivedFacts(name, 'encryption-service', derived);
@@ -365,7 +361,7 @@ export async function prepareEncryptedMutations(
         set(plain);
         return;
       }
-      recordEncTransformSkipped({ kind: 'mutator', name, reason: 'client_encryption_off' });
+      recordEncTransformSkipped({ kind: 'mutator', name, reason: 'encryption_off' });
       let derived: DerivedFacts | undefined;
       try {
         derived = deriveFactsFromPlaintext(plain, derivedNames(mutatorContracts[name]));

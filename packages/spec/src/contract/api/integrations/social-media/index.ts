@@ -257,7 +257,7 @@ export const integrationsSocialMedia = route('/social-media', {
       /** The customer's Instagram id (null when the conversation has none). */
       igsid: z.string().nullable(),
       tickets: z.array(
-        z.object({ id: z.string(), conversationId: z.string(), title: z.string(), xyneId: z.string(), stageName: z.string(), createdAt: dateish }),
+        z.object({ id: z.string(), conversationId: z.string(), title: unreadableString(), xyneId: z.string(), stageName: z.string(), createdAt: dateish }),
       ),
     }),
   },

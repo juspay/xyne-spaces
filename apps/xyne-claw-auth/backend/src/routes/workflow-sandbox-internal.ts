@@ -17,6 +17,7 @@ import { streamDispatcher } from "../lib/consume-claw-stream.js";
 import { createLogger } from "../logger.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("workflow-sandbox");
 
@@ -41,7 +42,7 @@ function exactPathOnly(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-workflowSandboxInternalRouter.post("/run", exactPathOnly, async (req: Request, res: Response) => {
+workflowSandboxInternalRouter.post("/run", exactPathOnly, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
   // Reject a bad request here rather than spending a hop on it; claw checks it again.
   let timeoutMs: number;
   try {

@@ -5,7 +5,7 @@ import { agentCredentialScope } from "../lib/provider-credential-vault.js";
 import { copyToShared } from "../lib/model-credential-flows.js";
 import { errMsg } from "../lib/errors.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound, conflict } from "../lib/http.js";
-import { requireOrgAdmin, requireAgentAdmin, getRequesterId, getOrgId, isOrgAdmin, isRequestOrgAdmin, isRequestAgentAdmin, hasSearchEvalAccess, requireRequester, orgAdmins } from "../middleware/agent-acl.js";
+import { requireAgentAdmin, getRequesterId, getOrgId, isOrgAdmin, isRequestOrgAdmin, isRequestAgentAdmin, hasSearchEvalAccess, requireRequester, orgAdmins } from "../middleware/agent-acl.js";
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
@@ -19,6 +19,15 @@ import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-
 import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { orgCredentialsFallBack } from "../lib/connector-availability.js";
 
+import { guard, type GuardSpec } from "../acl/guard.js";
+import { addGrant, isPersonInOrg, principalOf } from "../acl/principal.js";
+// The run views below are an agent admin's: orgView checks that and opens the org's runs.
+import { orgView } from "../acl/policies/agent-run.js";
+import * as org from "../acl/policies/org.js";
+import * as userAcl from "../acl/policies/user.js";
+import * as connector from "../acl/policies/connector.js";
+import * as credential from "../acl/policies/provider-credential.js";
+import { orgAgent } from "../acl/policies/agent.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("admin");
 
@@ -39,7 +48,7 @@ function parseRole(raw: unknown): GrantableRole | null {
 /** Admins are the data plane's per-org list, changed on the Organization page with a passkey. */
 const ADMINS_ELSEWHERE = "Admins are managed on the Organization page, with your passkey.";
 
-router.get("/roles", requireOrgAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/roles", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   // ?role=CLAW_ADMIN (the frontend's name for it) lists the org's admins: the data plane's list for
   // the requester's org, in the shape role rows used to have.
   if (req.query["role"] === "CLAW_ADMIN") {
@@ -53,7 +62,7 @@ router.get("/roles", requireOrgAdmin, asyncHandler(async (req: Request, res: Res
   if (!role) throw badRequest(`role must be one of: ${GRANTABLE_ROLES.join(", ")}`);
   // Only the requester's own org's grants.
   const orgId = getOrgId(req);
-  const roles = (await userRoleRepository.listByRole(role)).filter((r) => !!orgId && r.user.orgId === orgId);
+  const roles = orgId ? await userRoleRepository.listByRole(role, orgId) : [];
   const orgNames = await getOrgNameMap(roles.map((r) => r.user.orgId));
   ok(res, roles.map((r) => ({
     ...r,
@@ -61,7 +70,7 @@ router.get("/roles", requireOrgAdmin, asyncHandler(async (req: Request, res: Res
   })));
 }));
 
-router.post("/roles", requireOrgAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/roles", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   // Accept the field as `userId` (legacy) or `userIdOrEmail` (frontend
   // started passing emails too). Either is looked up first by ID then by
@@ -95,7 +104,7 @@ router.post("/roles", requireOrgAdmin, asyncHandler(async (req: Request, res: Re
   res.status(201).json({ success: true, data: grantedRole });
 }));
 
-router.delete("/roles/:userId", requireOrgAdmin, async (req: Request<{ userId: string }>, res: Response) => {
+router.delete("/roles/:userId", guard({ who: ["user"], params: { userId: userAcl.sameOrg }, check: org.admin }), async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const { userId } = req.params;
@@ -130,7 +139,7 @@ router.delete("/roles/:userId", requireOrgAdmin, async (req: Request<{ userId: s
 // IGNORED — the admin lookup is always run against the authenticated
 // caller resolved by requireAuth. This prevents a non-admin from probing
 // arbitrary userIds to discover who in the org is an admin. Answers for the requester's own org.
-router.get("/roles/check/:userId", asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
+router.get("/roles/check/:userId", guard({ who: ["user"] }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const requesterId = requireRequester(req, "Unauthenticated");
   const [admin, agentAdmin, searchEvalAccess] = await Promise.all([
     isRequestOrgAdmin(req),
@@ -142,7 +151,7 @@ router.get("/roles/check/:userId", asyncHandler(async (req: Request<{ userId: st
   ok(res, { isAgentAdmin: agentAdmin, isOrgAdmin: admin, hasSearchEvalAccess: searchEvalAccess });
 }));
 
-router.get("/audit-logs", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/audit-logs");
   const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
   const offset = Number(req.query["offset"] ?? 0);
@@ -194,19 +203,19 @@ async function requireOrgAdminOrg(req: Request): Promise<{ userId: string; orgId
 
 // The custom origins the org's saved credentials point at, not approved yet. Approving and removing
 // is the admin's passkey at the data plane (routes/devices.ts llm-endpoints-change).
-router.get("/llm-endpoints", asyncHandler(async (req: Request, res: Response) => {
+router.get("/llm-endpoints", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = await requireOrgAdminOrg(req);
   ok(res, { pending: await pendingLlmEndpoints(orgId) });
 }));
 
 // The org's policy: the deployment's ceiling (CLAW_CUSTOM_LLM_ENDPOINTS, CLAW_ALLOWED_LLM_PROVIDERS)
 // and the org's own switch, which can only tighten it.
-router.get("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Response) => {
+router.get("/llm-endpoints/policy", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = await requireOrgAdminOrg(req);
   ok(res, await orgLlmEndpointPolicy(orgId));
 }));
 
-router.put("/llm-endpoints/policy", asyncHandler(async (req: Request, res: Response) => {
+router.put("/llm-endpoints/policy", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const { userId, orgId } = await requireOrgAdminOrg(req);
   const { customEndpoints } = (req.body ?? {}) as { customEndpoints?: unknown };
   if (typeof customEndpoints !== "boolean") throw badRequest("customEndpoints must be a boolean");
@@ -240,7 +249,7 @@ function cutoffFromDays(daysParam: unknown): Date | null {
   return d;
 }
 
-router.get("/ratings/stats", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/ratings/stats", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/ratings/stats");
   const cutoff = cutoffFromDays(req.query["days"] ?? "30");
   const stats = await agentRunRepository.ratingStatsByAgent(cutoff, scope.orgId);
@@ -249,7 +258,7 @@ router.get("/ratings/stats", requireAgentAdmin, asyncHandler(async (req: Request
 
 // ── Usage aggregation (per-agent token + run counts) ─────────────────
 
-router.get("/usage/stats", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/usage/stats", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/usage/stats");
   const cutoff = cutoffFromDays(req.query["days"] ?? "30");
   const rows = await prisma.agentRun.groupBy({
@@ -283,7 +292,7 @@ router.get("/usage/stats", requireAgentAdmin, asyncHandler(async (req: Request, 
 
 // ── Scheduled jobs (admin-wide view) ─────────────────────────────────
 
-router.get("/scheduled-jobs", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/scheduled-jobs", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/admin/scheduled-jobs");
   const { status, agentSlug, userId } = req.query as {
     status?: string;
@@ -293,8 +302,12 @@ router.get("/scheduled-jobs", requireAgentAdmin, asyncHandler(async (req: Reques
   const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
   const offset = Math.max(Number(req.query["offset"] ?? 0), 0);
 
-  const where: Record<string, unknown> = {};
-  if (scope.orgId) where["orgId"] = scope.orgId;
+  // The admin's org-wide view (the guard checked they're an agent admin): their own org's jobs.
+  const p = principalOf(req);
+  if (!isPersonInOrg(p)) throw notFound("Not found");
+  addGrant("ScheduledJob", { orgId: p.orgId }, { read: true });
+
+  const where: Record<string, unknown> = { orgId: p.orgId };
   if (status) where["status"] = status;
   if (agentSlug) where["agentSlug"] = agentSlug;
   if (userId) where["userId"] = userId;
@@ -347,7 +360,7 @@ async function orgCredentialServer(type: string, orgId: string): Promise<{ id: s
 }
 
 // Disabled: not org-scoped (restarts MCP processes on every pod, shared by every org). Re-enable per org or for platform operators.
-// router.post("/mcp-servers/restart", requireOrgAdmin, asyncHandler(async (req: Request, res: Response) => {
+// router.post("/mcp-servers/restart", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
 //   const raw = (req.body as { serverType?: unknown } | undefined)?.serverType;
 //   if (raw !== undefined && (typeof raw !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(raw))) {
 //     throw badRequest("serverType must be a server type such as xyne-spaces");
@@ -358,7 +371,7 @@ async function orgCredentialServer(type: string, orgId: string): Promise<{ id: s
 //   ok(res, { serverType: serverType ?? null, podsNotified });
 // }));
 
-router.get("/mcp-servers", requireOrgAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/mcp-servers", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   // The connector registry, with the session org's credential row only (admins are per org).
   const orgId = sessionOrg(req);
   const servers = await prisma.mcpServer.findMany({
@@ -384,7 +397,7 @@ router.get("/mcp-servers", requireOrgAdmin, asyncHandler(async (req: Request, re
 }));
 
 // Disabled: not org-scoped (one McpServer.allowGlobalFallback switch, shared by every org). Re-enable per org or for platform operators.
-// router.put("/mcp-servers/:type/global-fallback", requireOrgAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+// router.put("/mcp-servers/:type/global-fallback", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
 //   const requesterId = getRequesterId(req)!;
 //   const { allow } = req.body as { allow?: boolean };
 //   if (typeof allow !== "boolean") throw badRequest("allow (boolean) is required");
@@ -405,7 +418,7 @@ router.get("/mcp-servers", requireOrgAdmin, asyncHandler(async (req: Request, re
 // (lib/credentials-loader.ts). Switching off also restarts its live MCP processes. Either way
 // needs the admin's passkey for this connector (lib/admin-passkey.ts).
 // Disabled: not org-scoped (one McpServer.enabled kill switch, shared by every org). Re-enable per org or for platform operators.
-// router.put("/mcp-servers/:type/enabled", requireOrgAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+// router.put("/mcp-servers/:type/enabled", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
 //   const requesterId = getRequesterId(req)!;
 //   const { enabled } = req.body as { enabled?: boolean };
 //   if (typeof enabled !== "boolean") throw badRequest("enabled (boolean) is required");
@@ -427,7 +440,7 @@ router.get("/mcp-servers", requireOrgAdmin, asyncHandler(async (req: Request, re
 // Deletes the session org's stored credentials for a connector (its people's, agents',
 // subagents' and global rows), so they all need to reconnect. Needs the admin's passkey for
 // this connector.
-router.post("/mcp-servers/:type/revoke-credentials", requireOrgAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.post("/mcp-servers/:type/revoke-credentials", guard({ who: ["user"], params: { type: connector.visible }, check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const orgId = sessionOrg(req);
   const server = await prisma.mcpServer.findUnique({ where: { type: req.params.type } });
@@ -456,7 +469,7 @@ router.post("/mcp-servers/:type/revoke-credentials", requireOrgAdmin, asyncHandl
 }));
 
 
-router.put("/mcp-servers/:type/global-credentials", requireOrgAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.put("/mcp-servers/:type/global-credentials", guard({ who: ["user"], params: { type: connector.visible }, check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { credentials } = req.body as { credentials?: Record<string, unknown> };
   if (!credentials || typeof credentials !== "object" || Array.isArray(credentials)) throw badRequest("credentials object is required");
@@ -503,7 +516,7 @@ router.put("/mcp-servers/:type/global-credentials", requireOrgAdmin, asyncHandle
   });
 }));
 
-router.delete("/mcp-servers/:type/global-credentials", requireOrgAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.delete("/mcp-servers/:type/global-credentials", guard({ who: ["user"], params: { type: connector.visible }, check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   // The admin's own org's row only.
   const orgIdParam = sessionOrg(req);
@@ -522,7 +535,7 @@ router.delete("/mcp-servers/:type/global-credentials", requireOrgAdmin, asyncHan
   ok(res);
 }));
 
-router.get("/mcp-servers/:type/global-credentials", requireOrgAdmin, asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
+router.get("/mcp-servers/:type/global-credentials", guard({ who: ["user"], params: { type: connector.visible }, check: org.admin }), asyncHandler(async (req: Request<{ type: string }>, res: Response) => {
   // The admin's own org's row only.
   const orgIdParam = sessionOrg(req);
   const server = await orgCredentialServer(req.params.type, orgIdParam);
@@ -553,7 +566,7 @@ router.get("/mcp-servers/:type/global-credentials", requireOrgAdmin, asyncHandle
 
 const SHAREABLE_PROVIDERS = new Set(["codex", "claude", "copilot", "openrouter", "litellm"]);
 
-router.get("/provider-credentials", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/provider-credentials", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const rows = await sharedProviderCredentialRepository.listByOrg(sessionOrg(req));
   ok(res, rows.map((r) => ({
     id: r.id,
@@ -573,10 +586,18 @@ router.get("/provider-credentials", requireAgentAdmin, asyncHandler(async (req: 
   })));
 }));
 
+/** A shared credential of the admin's org and an agent of it (bind, unbind, adopt). */
+const CREDENTIAL_AGENT = {
+  who: ["user"],
+  params: { id: credential.shared },
+  body: { agentId: orgAgent },
+  check: org.agentAdmin,
+} as const satisfies GuardSpec;
+
 /** Promote an agent's existing DEDICATED credential into a shared org
  *  credential and re-bind that agent to it. The natural creation flow: connect
  *  the provider on one agent via the existing UI, then promote + bind others. */
-router.post("/provider-credentials/promote", requireAgentAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.post("/provider-credentials/promote", guard({ who: ["user"], body: { agentId: orgAgent }, check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, provider, name, platform, sharedId, deviceSignature } = req.body as { agentId?: string; provider?: string; name?: string; platform?: boolean; sharedId?: string; deviceSignature?: string };
   if (!agentId || !provider || !name?.trim()) throw badRequest("agentId, provider and name are required");
@@ -627,7 +648,7 @@ router.post("/provider-credentials/promote", requireAgentAdmin, asyncHandler(asy
   ok(res, { id: shared.id, provider, name: shared.name });
 }));
 
-router.post("/provider-credentials/:id/bind", requireAgentAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/bind", guard(CREDENTIAL_AGENT), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, model, reasoningEffort } = req.body as { agentId?: string; model?: string; reasoningEffort?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -649,7 +670,7 @@ router.post("/provider-credentials/:id/bind", requireAgentAdmin, asyncHandler(as
   ok(res, { agentId, provider: shared.provider, sharedCredentialId: shared.id });
 }));
 
-router.post("/provider-credentials/:id/unbind", requireAgentAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.post("/provider-credentials/:id/unbind", guard(CREDENTIAL_AGENT), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId } = req.body as { agentId?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -672,7 +693,8 @@ router.post("/provider-credentials/:id/unbind", requireAgentAdmin, asyncHandler(
  *  flow writes a fresh dedicated bundle to that agent), adopt that bundle into
  *  the shared row and re-bind the agent. Every bound agent picks up the new
  *  session on its next run — no per-agent reconnects. */
-router.post("/provider-credentials/:id/adopt", requireAgentAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+// The credential and the agent are both checked to be the admin's org before anything is read.
+router.post("/provider-credentials/:id/adopt", guard(CREDENTIAL_AGENT), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const { agentId, deviceSignature } = req.body as { agentId?: string; deviceSignature?: string };
   if (!agentId) throw badRequest("agentId is required");
@@ -713,7 +735,7 @@ router.post("/provider-credentials/:id/adopt", requireAgentAdmin, asyncHandler(a
   ok(res);
 }));
 
-router.delete("/provider-credentials/:id", requireAgentAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+router.delete("/provider-credentials/:id", guard({ who: ["user"], params: { id: credential.shared }, check: org.agentAdmin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const shared = await sharedProviderCredentialRepository.findById(req.params.id);
   if (!shared || shared.orgId !== sessionOrg(req)) throw notFound("Shared credential not found");
@@ -736,7 +758,7 @@ router.delete("/provider-credentials/:id", requireAgentAdmin, asyncHandler(async
 // authenticated caller). The non-admin surfaces (/v3/home, /v3/dashboard) call
 // this too but degrade gracefully — the cards render "—" on the 403 (see
 // AgentsDashboardPageV3). Do NOT re-open this to non-admins.
-router.get("/dashboard", asyncHandler(async (req: Request, res: Response) => {
+router.get("/dashboard", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   // The session org's agents and runs only (admins are per org).
   const orgId = sessionOrg(req);
   const window = windowFromDays(req.query["days"] ?? "30");
@@ -861,7 +883,7 @@ router.get("/dashboard", asyncHandler(async (req: Request, res: Response) => {
 
 /** GET /api/v1/admin/dashboard/projects?days=all
  *  Returns distinct projects seen in agent_runs (for the dropdown). */
-router.get("/dashboard/projects", asyncHandler(async (req: Request, res: Response) => {
+router.get("/dashboard/projects", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   const orgId = sessionOrg(req);
   const window = windowFromDays(req.query["days"] ?? "all");
   const cutoff = window?.start ?? null;
@@ -871,7 +893,7 @@ router.get("/dashboard/projects", asyncHandler(async (req: Request, res: Respons
 
 /** GET /api/v1/admin/dashboard/project-insights?projectId=...&days=30
  *  Returns agent usage, top users, and skill usage scoped to one project. */
-router.get("/dashboard/project-insights", asyncHandler(async (req: Request, res: Response) => {
+router.get("/dashboard/project-insights", guard({ who: ["user"], check: orgView }), asyncHandler(async (req: Request, res: Response) => {
   const projectId = req.query["projectId"] as string | undefined;
   if (!projectId) throw badRequest("projectId is required");
   // The session org's runs in the project only (admins are per org).

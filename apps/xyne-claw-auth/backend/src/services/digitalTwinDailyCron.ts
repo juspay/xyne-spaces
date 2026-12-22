@@ -20,6 +20,8 @@ import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { acquireCronLeaderLock } from "../lib/cron-leader-lock.js";
+import { runAs } from "../acl/principal.js";
+import { servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { BACKFILL_SOURCES } from "./digitalTwinBackfillState.js";
 import { fetchSourceRecords } from "./twinSourceRecords.js";
 import { curateRecordsInBatches } from "./userMemoryCuratorClient.js";
@@ -114,15 +116,18 @@ async function runDigitalTwinDailySync(): Promise<void> {
   let totalErrors = 0;
   for (const u of users) {
     try {
-      const { candidates } = await processUser(u.id, window);
-      totalCandidates += candidates;
-      // Recompile the persona files (soul.md, …) from the user's approved facts
-      // so the always-loaded twin persona stays fresh. Best-effort — a synth
-      // failure never fails the daily run.
-      await synthesizeSoulFilesForUser(u.id, "daily").catch((err) => {
-        logger.warn("[daily] soul synthesis failed", {
-          userId: u.id,
-          err: errMsg(err),
+      // Each user's pass runs as them: it reads and writes only their twin rows.
+      await runAs(await userPrincipal(u.id, undefined), async () => {
+        const { candidates } = await processUser(u.id, window);
+        totalCandidates += candidates;
+        // Recompile the persona files (soul.md, …) from the user's approved facts
+        // so the always-loaded twin persona stays fresh. Best-effort — a synth
+        // failure never fails the daily run.
+        await synthesizeSoulFilesForUser(u.id, "daily").catch((err) => {
+          logger.warn("[daily] soul synthesis failed", {
+            userId: u.id,
+            err: errMsg(err),
+          });
         });
       });
     } catch (err) {
@@ -133,7 +138,8 @@ async function runDigitalTwinDailySync(): Promise<void> {
       });
     }
   }
-  const prunedEvents = await prunePipelineEvents(30);
+  // The prune sweeps every user's old events (the scheduler's rule on DigitalTwinPipelineEvent).
+  const prunedEvents = await runAs(servicePrincipal("scheduler"), () => prunePipelineEvents(30));
   logger.info("[daily] complete", {
     date: window.dateStr,
     users: users.length,

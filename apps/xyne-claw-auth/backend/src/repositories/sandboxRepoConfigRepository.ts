@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
+import { peek } from "../acl/principal.js";
 
 // Every method is scoped to one org. Rows with no org (from before profiles were per org) are never read.
 export const sandboxRepoConfigRepository = {
@@ -10,9 +11,14 @@ export const sandboxRepoConfigRepository = {
 
   find: (orgId: string, key: string) => prisma.sandboxRepoConfig.findUnique({ where: { orgId_key: { orgId, key } } }),
 
-  /** Whether any org has a row under `key`: a workspace's own profile key stays unique across orgs for the runtime's cache. */
-  keyTakenInAnyOrg: async (key: string) =>
-    (await prisma.sandboxRepoConfig.count({ where: { key, orgId: { not: null } } })) > 0,
+  /**
+   * Whether any org has a row under `key`: a workspace's own profile key stays unique across orgs
+   * for the runtime's cache. A peek across every org, which answers only taken or free.
+   */
+  keyTakenInAnyOrg: async (key: string) => {
+    const where = { key, orgId: { not: null } };
+    return !!(await peek("SandboxRepoConfig", where, () => prisma.sandboxRepoConfig.findFirst({ where, select: { id: true } })));
+  },
 
   // Plain insert: a key taken meanwhile fails with P2002 instead of being overwritten.
   create: (orgId: string, key: string, config: Prisma.InputJsonValue, workspaceId: string, userId: string) =>

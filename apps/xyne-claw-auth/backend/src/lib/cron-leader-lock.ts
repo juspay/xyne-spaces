@@ -9,7 +9,7 @@
  * no renewal/leader machinery needed for a once-a-day job.
  *
  * Fail-open by design (same philosophy as the conversation lock in
- * sessions-archive.ts): if Redis is unreachable every pod proceeds, which is
+ * session-locks.ts): if Redis is unreachable every pod proceeds, which is
  * just today's pre-lock behavior. A missed night would be worse than a
  * duplicated one — memory-cron is idempotent at the DB layer and the twin
  * daily tolerates re-runs.

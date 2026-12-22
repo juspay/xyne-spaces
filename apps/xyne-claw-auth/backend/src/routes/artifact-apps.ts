@@ -25,7 +25,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { gcsService } from "../services/storageService.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
+import { addGrant, isPerson, principalOf } from "../acl/principal.js";
+import { orgView } from "../acl/policies/agent-run.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
+import { guard } from "../acl/guard.js";
+import * as artifactApp from "../acl/policies/artifact-app.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { buildReactArtifact } from "xyne-claw-shared/tools/react-artifact";
 import { ICON_META } from "@xyne/icons/meta";
@@ -226,7 +230,7 @@ const blankCreateBody = z.object({
  * route here already allows for: the list shows it with no manifest, and its
  * payload is a 404 until something is pushed. Private, like every new app.
  */
-artifactAppsRouter.post("/blank", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.post("/blank", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -264,7 +268,7 @@ artifactAppsRouter.post("/blank", async (req: Request, res: Response): Promise<v
  * attachment path does. The caller becomes the owner; the app starts PRIVATE
  * and is made workspace-visible only by an explicit publish.
  */
-artifactAppsRouter.post("/upload", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.post("/upload", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -336,7 +340,7 @@ artifactAppsRouter.post("/upload", async (req: Request, res: Response): Promise<
  * is a no-op that returns the existing version with `deduped: true`, which makes
  * a CLI `push` safe to run repeatedly.
  */
-artifactAppsRouter.post("/:id/versions/upload", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/versions/upload", guard({ who: ["user"], params: { id: artifactApp.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -422,7 +426,7 @@ artifactAppsRouter.post("/:id/versions/upload", async (req: Request<{ id: string
 });
 
 /** POST / — save an artifact as a new app (version 1). */
-artifactAppsRouter.post("/", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.post("/", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -487,7 +491,7 @@ artifactAppsRouter.post("/", async (req: Request, res: Response): Promise<void> 
 });
 
 /** POST /:id/versions — append a new build to an app the caller owns. */
-artifactAppsRouter.post("/:id/versions", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/versions", guard({ who: ["user"], params: { id: artifactApp.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -608,7 +612,7 @@ const publishApp = async (req: Request<{ id: string }>, res: Response): Promise<
 
   res.json({ success: true, app: updated });
 };
-artifactAppsRouter.post("/:id/publish", publishApp);
+artifactAppsRouter.post("/:id/publish", guard({ who: ["user"], params: { id: artifactApp.own } }), publishApp);
 
 /** POST /:id/unpublish — back to private; the pin is cleared. */
 /**
@@ -630,7 +634,7 @@ artifactAppsRouter.post("/:id/publish", publishApp);
  * only thing that can later explain why a thread whose newest generation is v5
  * is showing v2.
  */
-artifactAppsRouter.post("/:id/restore", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/restore", guard({ who: ["user"], params: { id: artifactApp.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -699,7 +703,7 @@ artifactAppsRouter.post("/:id/restore", async (req: Request<{ id: string }>, res
   res.json({ success: true, app: updated, versionId: version.id, versionNumber: version.versionNumber });
 });
 
-artifactAppsRouter.post("/:id/unpublish", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/unpublish", guard({ who: ["user"], params: { id: artifactApp.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -732,7 +736,7 @@ artifactAppsRouter.post("/:id/unpublish", async (req: Request<{ id: string }>, r
  * storage records and the publish pin are kept as they are, which is what makes
  * unarchive a true undo: a published app comes back published. Idempotent.
  */
-artifactAppsRouter.post("/:id/archive", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/archive", guard({ who: ["user"], params: { id: artifactApp.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -764,7 +768,7 @@ artifactAppsRouter.post("/:id/archive", async (req: Request<{ id: string }>, res
 });
 
 /** POST /:id/unarchive — bring an archived app back exactly as it was. Idempotent. */
-artifactAppsRouter.post("/:id/unarchive", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.post("/:id/unarchive", guard({ who: ["user"], params: { id: artifactApp.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -796,7 +800,7 @@ artifactAppsRouter.post("/:id/unarchive", async (req: Request<{ id: string }>, r
  * bytes. `archived` is the owner's own archived apps, so they can be found and
  * unarchived; nothing else ever lists them.
  */
-artifactAppsRouter.get("/", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.get("/", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -934,6 +938,8 @@ const istMidnight = (day: string): Date => new Date(Date.parse(`${day}T00:00:00Z
  *    workspace. No titles, owners or content. Counts can still hint at activity
  *    (in a small workspace, a day's numbers may show a colleague worked on a
  *    private app), so nothing finer than a day per workspace is returned.
+ *    Agent-run counts cover the caller's own runs and every run of the apps they
+ *    own (their app's usage is theirs to see); an agent admin's cover the org's.
  *  - `topApps`: only apps the caller can open (their own, or published), and
  *    only ones with activity in the range.
  *  - `recentErrors`: only agent runs the caller started themselves, on apps they
@@ -947,7 +953,7 @@ const istMidnight = (day: string): Date => new Date(Date.parse(`${day}T00:00:00Z
  * Days are IST calendar days. Built with the query builder only (no raw SQL, per
  * scripts/validate-no-raw-sql.sh): bounded reads of the window, bucketed per day here.
  */
-artifactAppsRouter.get("/analytics", async (req: Request, res: Response): Promise<void> => {
+artifactAppsRouter.get("/analytics", guard({ who: ["user"] }), async (req: Request, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -961,6 +967,23 @@ artifactAppsRouter.get("/analytics", async (req: Request, res: Response): Promis
   if (!workspaceId) {
     res.status(409).json({ success: false, error: "No Spaces workspace for this user" });
     return;
+  }
+
+  // App agent runs are each person's own (ArtifactAppAgentRun's and AgentRun's scope); an app's
+  // owner also sees its runs, whoever started them; an agent admin sees the org's (orgView opens
+  // the org's AgentRun rows too).
+  const p = principalOf(req);
+  if (!isPerson(p) || !p.orgId) {
+    res.status(404).json({ success: false, error: "Not found" });
+    return;
+  }
+  const orgId = p.orgId;
+  const admin = await orgView(p);
+  if (admin) {
+    addGrant("ArtifactAppAgentRun", { orgId }, { read: true });
+  } else {
+    const owned = await prisma.artifactApp.findMany({ where: { workspaceId, ownerUserId: { in: [...p.ids] } }, select: { id: true } });
+    if (owned.length > 0) addGrant("ArtifactAppAgentRun", { orgId, appId: { in: owned.map((a) => a.id) } }, { read: true });
   }
 
   const cacheKey = `${requesterId}:${workspaceId}:${days}`;
@@ -1012,10 +1035,12 @@ artifactAppsRouter.get("/analytics", async (req: Request, res: Response): Promis
   ]);
   const truncated = [apps, periodVersions, appRuns].some((rows) => rows.length >= ANALYTICS_ROW_CAP);
 
-  // A run's live state is on claw's AgentRun; the app row only knows dispatch.
+  // A run's live state is on claw's AgentRun; the app row only knows dispatch. The app rows above
+  // are the ones this caller may count, so their runs open for their status.
   const sessionIds = appRuns.map((r) => r.sessionId).filter((s): s is string => Boolean(s));
   const agentRuns: { sessionId: string; status: string; error: string | null }[] = [];
   for (let i = 0; i < sessionIds.length; i += IN_CHUNK) {
+    if (!admin) addGrant("AgentRun", { orgId, sessionId: { in: sessionIds.slice(i, i + IN_CHUNK) } }, { read: true });
     agentRuns.push(
       ...(await prisma.agentRun.findMany({
         where: { sessionId: { in: sessionIds.slice(i, i + IN_CHUNK) } },
@@ -1186,7 +1211,7 @@ artifactAppsRouter.get("/analytics", async (req: Request, res: Response): Promis
  * is durable — the session path never overwrites a non-null icon — so this is
  * the one write that can change it after the first build.
  */
-artifactAppsRouter.patch("/:id", async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+artifactAppsRouter.patch("/:id", guard({ who: ["user"], params: { id: artifactApp.own } }), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
     res.status(401).json({ success: false, error: "Unauthorized" });
@@ -1275,7 +1300,7 @@ const getApp = async (req: Request<{ id: string }>, res: Response): Promise<void
 
   res.json({ success: true, app: { ...app, isOwner, ownerName }, versions, restores });
 };
-artifactAppsRouter.get("/:id", getApp);
+artifactAppsRouter.get("/:id", guard({ who: ["user"], params: { id: artifactApp.view } }), getApp);
 
 /**
  * GET /:id/payload — the project files, and the route that makes a published app
@@ -1338,8 +1363,8 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
   });
   stream.pipe(res);
 };
-artifactAppsRouter.get("/:id/payload", getAppPayload);
+artifactAppsRouter.get("/:id/payload", guard({ who: ["user"], params: { id: artifactApp.view } }), getAppPayload);
 
-artifactAppsInternalRouter.post("/:id/publish", requireAgentRun, publishApp);
-artifactAppsInternalRouter.get("/:id", requireAgentRun, getApp);
-artifactAppsInternalRouter.get("/:id/payload", requireAgentRun, getAppPayload);
+artifactAppsInternalRouter.post("/:id/publish", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.own } }), publishApp);
+artifactAppsInternalRouter.get("/:id", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getApp);
+artifactAppsInternalRouter.get("/:id/payload", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getAppPayload);

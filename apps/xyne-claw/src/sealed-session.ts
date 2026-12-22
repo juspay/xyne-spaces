@@ -242,6 +242,11 @@ export async function openSealedSession(
   return { sessionManager, transcript };
 }
 
+/** The transcript a resume of `dir` opens, if there is one. */
+export function currentTranscript(dir: string): Promise<string | undefined> {
+  return newest(dir, SEALED_SESSION_EXT);
+}
+
 /** True when `dir` holds a sealed transcript. */
 export async function hasSealedSession(dir: string): Promise<boolean> {
   return (await newest(dir, SEALED_SESSION_EXT)) !== undefined;

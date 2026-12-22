@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { ToolDefinition, UserQuestion, UserQuestionType } from "../types.js";
 import { userQuestionOptionLabel, type UserQuestionOption } from "../../types/ui-widget.js";
 import { publishUiWidget } from "../ui-widget.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const SKIP_QUESTION_OPTION = "Skip this question";
 
@@ -95,7 +96,7 @@ export const askUserQuestion: ToolDefinition = {
     // Store question in xyne-claw-auth Redis
     try {
       const questionsUrl = `${authUrl}/claw/api/v1/pending-questions`;
-      const res = await fetch(questionsUrl, {
+      const res = await serviceFetch(authUrl, questionsUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

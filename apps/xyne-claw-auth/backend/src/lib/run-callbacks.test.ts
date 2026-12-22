@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ calls: [] as Array<{ fn: string; args: unknown[] }> }));
+const m = vi.hoisted(() => ({ calls: [] as Array<{ fn: string; args: unknown[] }>, seenAs: [] as unknown[] }));
 
 vi.hoisted(async () => {
   const { randomBytes: bytes } = await import("node:crypto");
@@ -22,6 +22,46 @@ vi.mock("../services/canvasContent.js", () => ({
   reportDeskCanvasStatus: vi.fn(async () => undefined),
 }));
 
+// The desk canvas runs: sess-a generates canvas cv-a in its own conversation; sess-g is the desk
+// agent's own run (webhook.ts /automation), moved to a conversation of its own, its row bound to
+// canvas cv-g before dispatch; sess-h's row binds none. Each lookup records who it ran as.
+const RUNS: Record<string, { sessionId: string; userId: string; orgId: string; agentSlug: string; conversationId: string; canvasConversationId: string | null }> = {
+  "sess-a": { sessionId: "sess-a", userId: "user-a", orgId: "org-1", agentSlug: "desk", conversationId: "desk-canvas-cv-a", canvasConversationId: "desk-canvas-cv-a" },
+  "sess-g": { sessionId: "sess-g", userId: "agent", orgId: "org-2", agentSlug: "desk", conversationId: "automation-0f3c", canvasConversationId: "desk-canvas-cv-g" },
+  "sess-h": { sessionId: "sess-h", userId: "agent", orgId: "org-2", agentSlug: "desk", conversationId: "automation-9a1d", canvasConversationId: null },
+};
+vi.mock("../db.js", async () => {
+  const { currentPrincipal } = await import("../acl/principal.js");
+  return {
+    prisma: {
+      agentRun: {
+        findUnique: vi.fn(async ({ where }: { where: { sessionId: string } }) => {
+          m.seenAs.push(currentPrincipal());
+          return RUNS[where.sessionId] ?? null;
+        }),
+      },
+    },
+  };
+});
+const redis = vi.hoisted(() => new Map<string, string>());
+vi.mock("../redis.js", () => ({
+  redisService: {
+    getConnection: () => ({
+      get: async (k: string) => redis.get(k) ?? null,
+      set: async (k: string, v: string) => { redis.set(k, v); return "OK"; },
+    }),
+  },
+}));
+// A run's principal, as its route's gate builds it; an agent's own run's, from its row.
+vi.mock("../acl/identity.js", () => ({
+  runPrincipal: async (run: { sid: string; uid: string; aslug?: string }) =>
+    ({ kind: "run", userId: run.uid, ids: [run.uid], orgId: run.uid === "agent" ? undefined : "org-1", sessionId: run.sid, agentSlug: run.aslug }),
+  storedRunPrincipal: async (sid: string, held: { userId?: string; agentSlug?: string }) => {
+    const row = RUNS[sid];
+    if (!row || (held.userId && held.userId !== row.userId) || (held.agentSlug && held.agentSlug !== row.agentSlug)) return undefined;
+    return { kind: "run", userId: row.userId, ids: [row.userId], orgId: row.orgId, sessionId: sid, agentSlug: row.agentSlug };
+  },
+}));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: (aud: string, method: string) => ({ "x-service-assertion": `test:${aud}:${method}` }) }));
 
 /** A route module's function, recording what it was called with. */
@@ -34,7 +74,11 @@ const spies = vi.hoisted(() => (fns: Record<string, Out | undefined>) => {
   }]));
 });
 const none = async () => undefined;
-vi.mock("../routes/webhook.js", () => spies({ handleRunResult: none, handleRunProgress: none }));
+// handleRunResult records who it ran as.
+vi.mock("../routes/webhook.js", () => spies({
+  handleRunResult: async () => { m.seenAs.push((await import("../acl/principal.js")).currentPrincipal()); },
+  handleRunProgress: none,
+}));
 vi.mock("../routes/scheduled-jobs.js", () => spies({ handleScheduledJobResult: undefined }));
 vi.mock("../routes/agent-chat.js", () => spies({ handleAgentChatProgress: undefined, handleAgentChatCallback: undefined }));
 vi.mock("../routes/run-stream.js", () => spies({ handleRunStreamProgress: undefined, handleRunStreamCallback: undefined }));
@@ -159,11 +203,64 @@ describe("the route's checks, for the run", () => {
   });
 });
 
+describe("an agent's own run, by the ids claw-auth holds (no token)", () => {
+  it("acts as that agent in its run's org, as the route's gate would", async () => {
+    expect((await runResult({ sessionId: "sess-g", userId: "agent", agentSlug: "desk" }, { sessionId: "sess-g" })).status).toBe(200);
+    await vi.waitFor(() => expect(m.seenAs.at(-1)).toMatchObject({ kind: "run", userId: "agent", orgId: "org-2", sessionId: "sess-g", agentSlug: "desk" }));
+  });
+
+  it("never broader: ids naming another agent than the run's have no org", async () => {
+    expect((await runResult({ sessionId: "sess-g", userId: "agent", agentSlug: "other" }, { sessionId: "sess-g" })).status).toBe(200);
+    await vi.waitFor(() => expect(m.seenAs.at(-1)).toMatchObject({ kind: "run", userId: "agent", orgId: undefined, sessionId: "sess-g" }));
+  });
+});
+
+describe("a run's principal", () => {
+  it("is built again after a minute: a moved run acts in its new org", async () => {
+    const run = { sessionId: "sess-g", userId: "agent", agentSlug: "desk" };
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 10 * 60_000);
+    try {
+      await runResult(run, { sessionId: "sess-g" });
+      await vi.waitFor(() => expect(m.seenAs.at(-1)).toMatchObject({ orgId: "org-2" }));
+      RUNS["sess-g"]!.orgId = "org-3";
+      clock.mockReturnValue(now + 10 * 60_000 + 30_000);
+      await runResult(run, { sessionId: "sess-g" });
+      await vi.waitFor(() => expect(m.seenAs.at(-1)).toMatchObject({ orgId: "org-2" }));
+      clock.mockReturnValue(now + 10 * 60_000 + 61_000);
+      await runResult(run, { sessionId: "sess-g" });
+      await vi.waitFor(() => expect(m.seenAs.at(-1)).toMatchObject({ orgId: "org-3" }));
+    } finally {
+      RUNS["sess-g"]!.orgId = "org-2";
+      clock.mockRestore();
+    }
+  });
+});
+
 describe("a desk canvas result (webhook.ts forwardResult)", () => {
   it("fills the canvas with no request", async () => {
     const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-a"), { sessionId: "sess-a", status: "completed", result: "# done" });
     expect(res.status).toBe(200);
     expect(fillDeskCanvas).toHaveBeenCalledWith("cv-a", "# done");
     expect(fetchMock).not.toHaveBeenCalled();
+    // As the run, as the route's gate enters it.
+    expect(m.seenAs.at(-1)).toMatchObject({ kind: "run", userId: "user-a", sessionId: "sess-a" });
+  });
+
+  it("fills the canvas of an agent's own run, whose conversation was moved off the canvas's", async () => {
+    // Its row binds no canvas: its conversation (automation-…) names none.
+    const runH = { sessionId: "sess-h", userId: "agent", agentSlug: "desk" };
+    expect((await postRunCallback(runH, own("/internal/desk-canvas/callback/cv-h"), { sessionId: "sess-h", result: "# h" })).status).toBe(404);
+    const runG = { sessionId: "sess-g", userId: "agent", agentSlug: "desk" };
+    expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-g"), { sessionId: "sess-g", status: "completed", result: "# g" })).status).toBe(200);
+    expect(fillDeskCanvas).toHaveBeenCalledWith("cv-g", "# g");
+    // The binding is that run's only: another canvas stays refused.
+    expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-a"), { sessionId: "sess-g", result: "x" })).status).toBe(404);
+  });
+
+  it("refuses a run that isn't generating that canvas, as its route does", async () => {
+    const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-b"), { sessionId: "sess-a", status: "completed", result: "# done" });
+    expect(res.status).toBe(404);
+    expect(fillDeskCanvas).not.toHaveBeenCalled();
   });
 });

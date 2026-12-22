@@ -63,7 +63,7 @@ import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // import { artifactAppStorageRouter, storageBearerAuthBridge } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
-import { sessionsArchiveRouter } from "../routes/sessions-archive.js";
+import { sessionLocksRouter } from "../routes/session-locks.js";
 import { surfaceInternalRouter } from "../routes/surface-internal.js";
 import { pagePanelRouter } from "../routes/page-panel.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
@@ -101,7 +101,7 @@ import { runsInternalRouter, runsRouter } from "../routes/runs.js";
 import { metricsRouter } from "../routes/metrics.js";
 import { metricsToolsRouter } from "../routes/metrics-tools.js";
 import { usageRouter, usageInternalRouter } from "../routes/usage.js";
-import { memoryInternalRouter, memoryRouter } from "../routes/memory.js";
+import { memoryInternalRouter, memoryRouter, twinMemoryOnly } from "../routes/memory.js";
 import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
 import { digitalTwinRouter } from "../routes/digital-twin.js";
@@ -116,6 +116,7 @@ import { requireAgentRun, requireAuth, requireUserAuth } from "../middleware/req
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
+import { guard } from "../acl/guard.js";
 
 const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
 
@@ -137,22 +138,25 @@ function mountRequestContext(app: Express): void {
     next();
   });
 
-  app.get("/claw/health", (_req: Request, res: Response) => {
+  app.get("/claw/health", guard({ who: ["public"] }), (_req: Request, res: Response) => {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
-  app.use(BASE, (req: Request, res: Response, next: NextFunction) => {
-    if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
-      next();
-      return;
-    }
-    sampleClientIp(req);
-    if (isUnlimitedSpacesCall(req)) {
-      next();
-      return;
-    }
-    apiLimiter(req, res, next);
-  });
+  app.use(BASE, limitApi);
+}
+
+/** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
+function limitApi(req: Request, res: Response, next: NextFunction): void {
+  if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
+    next();
+    return;
+  }
+  sampleClientIp(req);
+  if (isUnlimitedSpacesCall(req)) {
+    next();
+    return;
+  }
+  apiLimiter(req, res, next);
 }
 
 function mountCoreApi(app: Express): void {
@@ -239,7 +243,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/surface`, requireAgentRun, surfaceInternalRouter);      // app-control calls from a run → its user's desktop window (the run's token)
-  app.use(`${BASE}/internal/sessions`, requireRuntime, sessionsArchiveRouter);     // archive/restore session JSONLs to GCS — runtime only (transcripts)
+  app.use(`${BASE}/internal/sessions`, requireRuntime, sessionLocksRouter);     // a run's lock on its own session (the run's token)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
   // authenticates with a Spaces service assertion and drives the
   // org/workspace/user upserts — see services/clawSpacesSyncClient.ts in Spaces.
@@ -272,7 +276,7 @@ function mountOAuthProviders(app: Express): void {
   // Every provider's callback ends here, for the signed-in person who started it.
   app.use(BASE, oauthFinishRouter);
   // The desktop app finishing a sign-in its system browser handed back.
-  app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, asyncHandler(finishFromApp));
+  app.post(`${BASE}/oauth/finish/:id`, oauthLimiter, requireAuth, guard({ who: ["user"] }), asyncHandler(finishFromApp));
   app.use(`${BASE}/users`, requireAuth, googleOAuthRouter);
   app.use(BASE, googleCallbackRouter);
   app.use(`${BASE}/users`, requireAuth, microsoftOAuthRouter);
@@ -364,7 +368,8 @@ function mountWorkspace(app: Express): void {
   // future route that forgets it must still fail closed at the mount. The
   // runtime's memory calls are under /internal/memory (requireAgentRun).
   // The per-request memoization in require-auth.ts makes the second layer free.
-  app.use(`${BASE}/memory`, requireAuth, memoryRouter);
+  // Disabled: shared agent memory is off (twinMemoryOnly).
+  app.use(`${BASE}/memory`, requireAuth, twinMemoryOnly, memoryRouter);
   app.use(`${BASE}/agent-index`, requireAuth, agentIndexRouter);
   app.use(`${BASE}/tool-index`, requireAuth, toolIndexRouter);
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);

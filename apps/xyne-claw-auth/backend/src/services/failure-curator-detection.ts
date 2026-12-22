@@ -13,17 +13,14 @@
  *   user_frustrated          — follow-up message from same user in same
  *                             conversation matches frustration regex
  *
- * The user-frustrated detector needs chat_messages (or a follow-up in
- * agent_runs as a proxy). We use BOTH so a frustration follow-up via
- * another agent's webhook is still picked up.
+ * The user-frustrated detector reads the follow-up from agent_runs (the next
+ * run's task is the user's next message), never chat_messages: the curator
+ * runs as the scheduler, whose rules cover runs only.
  */
 
 import { Prisma } from "@prisma/client";
-import { errMsg } from "../lib/errors.js";
+import { rawScope } from "../acl/raw-scope.js";
 import { prisma } from "../db.js";
-
-import { createLogger } from "../logger.js";
-const log = createLogger("failure-curator-detection");
 
 // Apologetic / deferral pattern used both by sentiment Layer A and by the
 // "agent_unable_to_do_work" bucket. Single source of truth so both stay in
@@ -115,6 +112,7 @@ export async function selectNegativeSessions(opts: {
       FROM "agent_runs" r
      WHERE r."agentSlug" = ${opts.agentSlug}
        AND r."orgId" = ${opts.orgId}
+       AND ${rawScope("AgentRun", "r")}
        AND r."completedAt" >= ${opts.since}
        AND r."completedAt" <  ${opts.now}
        AND r.status = 'completed'
@@ -159,6 +157,7 @@ export async function selectNegativeSessions(opts: {
       FROM "agent_runs" r
      WHERE r."agentSlug" = ${opts.agentSlug}
        AND r."orgId" = ${opts.orgId}
+       AND ${rawScope("AgentRun", "r")}
        AND r."completedAt" >= ${opts.since}
        AND r."completedAt" <  ${opts.now}
        AND (
@@ -171,11 +170,12 @@ export async function selectNegativeSessions(opts: {
   `);
 
   // ── (3) user_frustrated ──────────────────────────────────────────────
-  // Two follow-up sources:
-  //   (a) chat_messages (role='user') in the same conversation
-  //   (b) a subsequent agent_run on the same conversation whose `task`
-  //       (the user's next message) trips the frustration regex
-  // Either way, we tag the run that PRECEDED the frustration.
+  // The follow-up is the next agent_run on the same conversation by the same
+  // person within 10 minutes: its `task` is what they typed next (each chat
+  // turn starts a run). We tag the run that PRECEDED the frustration.
+  // Only agent_runs are read: the curator runs as the scheduler, which may read
+  // runs (acl/models/agent-views.ts) but not chat messages, so chat_messages
+  // is not joined here.
   const frustratedRows = await prisma.$queryRaw<Array<{
     sessionId: string;
     completedAt: Date;
@@ -194,67 +194,30 @@ export async function selectNegativeSessions(opts: {
     followup_text: string;
     followup_sent_at: Date;
   }>>(Prisma.sql`
-    WITH followups AS (
-      -- (a) chat_messages: user-role follow-up within 10 min after the
-      -- agent completed. Catches frustration typed via Spaces chat.
-      SELECT r."sessionId", r."completedAt", r."conversationId", r."userId",
-             r."task", r."result", r."error", r.status,
-             r."totalMs", r."llmTotalMs", r."toolMs", r."llmRetries",
-             r."lastRetryReason", r."toolInvocations",
-             cm.content::text AS followup_text,
-             cm."createdAt"   AS followup_sent_at
-        FROM "agent_runs" r
-        JOIN "chat_messages" cm
-          ON cm."conversationId" = r."conversationId"
-         AND cm.role = 'user'
-         AND cm."userId" = r."userId"
-         AND cm."createdAt" >  r."completedAt"
-         AND cm."createdAt" <= r."completedAt" + INTERVAL '10 minutes'
-       WHERE r."agentSlug" = ${opts.agentSlug}
-         AND r."orgId" = ${opts.orgId}
-         AND r."completedAt" >= ${opts.since}
-         AND r."completedAt" <  ${opts.now}
-         AND cm.content ~* ${FRUSTRATION_REGEX}
-
-      UNION ALL
-
-      -- (b) next-turn agent_run task text -- works regardless of whether
-      -- ChatMessage is populated. The next run task IS the user next
-      -- typed message.
-      SELECT r."sessionId", r."completedAt", r."conversationId", r."userId",
-             r."task", r."result", r."error", r.status,
-             r."totalMs", r."llmTotalMs", r."toolMs", r."llmRetries",
-             r."lastRetryReason", r."toolInvocations",
-             r2.task        AS followup_text,
-             r2."startedAt" AS followup_sent_at
-        FROM "agent_runs" r
-        JOIN "agent_runs" r2
-          ON r2."conversationId" = r."conversationId"
-         AND r2."userId" = r."userId"
-         AND r2."startedAt" >  r."completedAt"
-         AND r2."startedAt" <= r."completedAt" + INTERVAL '10 minutes'
-       WHERE r."agentSlug" = ${opts.agentSlug}
-         AND r."orgId" = ${opts.orgId}
-         AND r."completedAt" >= ${opts.since}
-         AND r."completedAt" <  ${opts.now}
-         AND r2.task ~* ${FRUSTRATION_REGEX}
-    )
-    SELECT DISTINCT ON ("sessionId") *
-      FROM followups
-     ORDER BY "sessionId", followup_sent_at ASC
+    SELECT DISTINCT ON (r."sessionId")
+           r."sessionId", r."completedAt", r."conversationId", r."userId",
+           r."task", r."result", r."error", r.status,
+           r."totalMs", r."llmTotalMs", r."toolMs", r."llmRetries",
+           r."lastRetryReason", r."toolInvocations",
+           r2.task        AS followup_text,
+           r2."startedAt" AS followup_sent_at
+      FROM "agent_runs" r
+      JOIN "agent_runs" r2
+        ON r2."conversationId" = r."conversationId"
+       AND r2."userId" = r."userId"
+       AND r2."orgId" = r."orgId"
+       AND r2."startedAt" >  r."completedAt"
+       AND r2."startedAt" <= r."completedAt" + INTERVAL '10 minutes'
+     WHERE r."agentSlug" = ${opts.agentSlug}
+       AND r."orgId" = ${opts.orgId}
+       AND ${rawScope("AgentRun", "r")}
+       AND ${rawScope("AgentRun", "r2")}
+       AND r."completedAt" >= ${opts.since}
+       AND r."completedAt" <  ${opts.now}
+       AND r2.task ~* ${FRUSTRATION_REGEX}
+     ORDER BY r."sessionId", r2."startedAt" ASC
      LIMIT ${cap}
-  `).catch((err) => {
-    // ChatMessage table might not exist in some environments; the agent_runs
-    // branch alone is still useful. Log and degrade.
-    log.warn("[failure-curator] frustrated query failed, returning empty:", errMsg(err));
-    return [] as Array<{
-      sessionId: string; completedAt: Date; conversationId: string | null;
-      userId: string; task: string; result: string | null; error: string | null;
-      status: string; totalMs: number | null; llmTotalMs: number | null;
-      toolMs: number | null; llmRetries: number | null; lastRetryReason: string | null;
-      toolInvocations: unknown; followup_text: string; followup_sent_at: Date;
-    }>;
-  });
+  `);
 
   const all: NegativeSession[] = [];
   for (const r of unableRows)    all.push({ ...r, bucket: "agent_unable_to_do_work" });

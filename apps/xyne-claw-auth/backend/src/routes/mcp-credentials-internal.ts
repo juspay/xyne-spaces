@@ -19,6 +19,7 @@ import { requireService } from "../lib/service-assertion.js";
 import { mcpScopeOf, type McpRowRef } from "../lib/mcp-credential-vault.js";
 import { credentialClaim } from "../lib/provider-credential-scope.js";
 import { evictSession } from "../mcp/runner.js";
+import { guard } from "../acl/guard.js";
 
 const log = createLogger("mcp-credentials-internal");
 
@@ -76,7 +77,7 @@ async function rowFor(scope: Scope): Promise<{ ref: McpRowRef; write: (data: { e
 
 const router: Router = Router();
 
-router.post("/store", requireService("xyne-claw-data-plane"), async (req: Request, res: Response) => {
+router.post("/store", requireService("xyne-claw-data-plane"), guard({ who: ["service:xyne-claw-data-plane"] }), async (req: Request, res: Response) => {
   const body = Body.safeParse(req.body ?? {});
   if (!body.success) {
     res.status(400).json({ success: false, error: "invalid-body" });

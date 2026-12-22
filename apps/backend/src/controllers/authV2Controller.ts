@@ -1494,7 +1494,8 @@ export class AuthV2Controller {
           email: identity.email,
           name: identity.name || '',
           providerUserId: identity.providerUserId,
-          picture: identity.picture || undefined,
+          // An uploaded picture is encrypted under its own workspace's key: carry only SSO URLs.
+          picture: identity.picture?.startsWith('http') ? identity.picture : undefined,
         };
         provider = identity.authProvider || 'GOOGLE';
       }
@@ -2014,7 +2015,7 @@ export class AuthV2Controller {
       }
 
       const { organization, workspace, workspaceUser } = await this.userService.createWorkspaceInOrg(
-        { userId: fullUser.id, providerUserId: fullUser.providerUserId, email: fullUser.email, name: fullUser.name, picture: fullUser.picture, authProvider: fullUser.authProvider as AuthProvider },
+        { userId: fullUser.id, providerUserId: fullUser.providerUserId, email: fullUser.email, name: fullUser.name, picture: fullUser.picture?.startsWith('http') ? fullUser.picture : null, authProvider: fullUser.authProvider as AuthProvider },
         workspaceName,
       );
 

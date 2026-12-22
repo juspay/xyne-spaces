@@ -15,19 +15,21 @@
  *   - On reject: mark status=rejected; Hindsight is never touched.
  */
 
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
-import { bankIdForAgent, buildRetainMission, DIGITAL_TWIN_BANK_ID, DIGITAL_TWIN_SLUG, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { agentRepository } from "../repositories/index.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { requireAgentRun, requireUserAuth } from "../middleware/require-auth.js";
-import { callerService } from "../lib/service-assertion.js";
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
-import { isAgentAdmin, requireAgentAdmin, getAgentEditAccess, getOrgId, getRequesterId } from "../middleware/agent-acl.js";
-import { matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
+import { getRequesterId } from "../middleware/agent-acl.js";
+import { guard } from "../acl/guard.js";
+import { isSelf, personInOrg, type PersonInOrg, principalOf } from "../acl/principal.js";
+import * as memoryBank from "../acl/policies/memory-bank.js";
+import * as org from "../acl/policies/org.js";
 import { curateApprovedTranscript, persistSubsystemReviews, readSessionTranscript, type SessionTranscript } from "../services/memoryCronService.js";
 import { classifySessionSubsystemForBank, distillSessionFile, parseSessionFile } from "../services/sessionCurator.js";
 import { enqueueAgentBackfill, getAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
@@ -44,22 +46,11 @@ import {
 import { ensureTwinBank, twinObservationScopes, VERBATIM_IMPORT_STRATEGY } from "../services/twinMemoryBank.js";
 
 /**
- * Memory-maintenance ACL: the agent's owner, a share holder with EDITOR or
- * CONTRIBUTOR, or an agent admin.
- *
- * The dashboard renders the Memory tab whenever `canEdit` is true — owner OR
- * editor OR contributor (frontend/src/v3/lib/agentPermissions.ts) — while these
- * routes used to compare `ownerUserId` alone. The result was a tab that 403'd
- * for exactly the people it was rendered for. This helper is the same rule the
- * UI uses, via the canonical ACL helper.
- *
- * DESTRUCTIVE memory routes (clear-all, subsystem delete) deliberately do NOT
- * use this: wiping a shared bank stays owner/admin-only.
+ * Who may do what to a bank is the guard's (acl/policies/memory-bank.ts): reading needs the agent
+ * visible, maintenance (import, upload, backfill, enable) needs edit — owner, EDITOR or CONTRIBUTOR,
+ * or an agent admin, the rule the dashboard's Memory tab is shown by — and wiping the bank
+ * (clear-all, subsystem delete) needs the owner or an agent admin.
  */
-async function canMaintainAgentMemory(req: Request, agentSlug: string, userId: string): Promise<boolean> {
-  const access = await getAgentEditAccess(userId, agentSlug, getOrgId(req));
-  return Boolean(access?.canEdit);
-}
 
 const logger = createLogger("memory-review", createTraceId());
 
@@ -85,29 +76,47 @@ async function canonicalTwinTag(tag: string | undefined, requesterId: string | u
 }
 
 
-/** The session org as a filter value. Never undefined: Prisma drops an undefined filter. */
-function sessionOrgId(req: Request): string {
-  return getOrgId(req) ?? "";
+/** The acting person (the guard admitted only people). */
+function caller(req: Request): PersonInOrg {
+  const p = personInOrg(req);
+  if (!p) throw new Error("memory: route reached without a person in an org");
+  return p;
 }
 
-async function assertMemoryUserAccess(
-  req: Request,
-  res: Response,
-  targetUserId: string,
-): Promise<boolean> {
-  const requesterId = getRequesterId(req);
-  // The runtime with no user on the request (no run token) reads a user's
-  // memory to build a run; with a run token it is held to that user.
-  if (!requesterId && callerService(req) === "xyne-claw") return true;
-  // targetUserId arrives as the raw Spaces id from the browser; match it against
-  // the caller's alias set (canonical x-user-id OR raw x-spaces-user-id).
-  // No admin reads another person's memory files.
-  if (matchesAuthenticatedUserId(req, targetUserId)) return true;
-  res.status(403).json({ success: false, error: "You can only access your own memory files." });
-  return false;
+/** The caller's org as a filter value. */
+function sessionOrgId(req: Request): string {
+  return caller(req).orgId;
+}
+
+/** The bank a route's agent names: the twin's single bank, else the agent's bank in the caller's org. */
+function bankFor(req: Request, agentSlug: string): string {
+  return isDigitalTwinAgent(agentSlug) ? DIGITAL_TWIN_BANK_ID : bankIdForAgentOrg(agentSlug, sessionOrgId(req));
+}
+
+/** The person a `user:<id>` tag names; undefined for any other tag. */
+function taggedUser(tag: string): string | undefined {
+  return tag.startsWith("user:") ? tag.slice("user:".length) : undefined;
+}
+
+/** A memory tagged for a person other than the caller (`user:<id>`), which a shared bank may hold. */
+function someoneElses(req: Request, tags: readonly string[] | undefined): boolean {
+  const p = caller(req);
+  return (tags ?? []).some((t) => taggedUser(t) !== undefined && !isSelf(p, taggedUser(t)));
+}
+
+/** The agent a run's memory-file call is for: its own, whatever the query names (checked by the guard). */
+function runAgent(req: Request): string {
+  const p = principalOf(req);
+  if (p?.kind !== "run" || !p.agentSlug) throw new Error("memory: internal route reached without a run of an agent");
+  return p.agentSlug;
 }
 
 export const memoryRouter = Router();
+/** Shared agent memory is off: of memoryRouter, only the Digital Twin's per-user bank is served. */
+export const twinMemoryOnly: RequestHandler = (req, res, next) => {
+  if (req.path.startsWith("/banks/digital-twin/")) return next();
+  res.status(404).json({ success: false, error: "Agent memory is off" });
+};
 /** Routes a running agent calls for its user (runtime assertion + run token); mounted under /internal/memory. */
 export const memoryInternalRouter = Router();
 
@@ -119,18 +128,14 @@ export const memoryInternalRouter = Router();
  * injects into the agent's system prompt at run start. Degrades to an empty list on any error so a
  * missing/slow file store never breaks a run.
  */
-memoryInternalRouter.get("/agent-prompt-files", requireAgentRun, async (req, res) => {
+memoryInternalRouter.get("/agent-prompt-files", requireAgentRun, guard({ who: ["run"], query: { userId: isSelf, agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const userId = typeof req.query["userId"] === "string" ? req.query["userId"].trim() : "";
-    const agentSlug =
-      typeof req.query["agentSlug"] === "string" && req.query["agentSlug"].trim()
-        ? (req.query["agentSlug"] as string).trim()
-        : DIGITAL_TWIN_SLUG;
+    const agentSlug = runAgent(req);
     if (!userId) {
       res.json({ success: true, data: { files: [] } });
       return;
     }
-    if (!(await assertMemoryUserAccess(req, res, userId))) return;
     // candidates=1: every non-empty file with its loadInPrompt flag, so claw can
     // pick per task (jev_memory_file_pick). Default: today's toggled set.
     if (req.query["candidates"] === "1") {
@@ -165,19 +170,15 @@ memoryInternalRouter.get("/agent-prompt-files", requireAgentRun, async (req, res
  * Internal (running agent): deterministic file read for the mid-chat read-memory-file
  * tool. With `name` → that file's content; without → the list of file names.
  */
-memoryInternalRouter.get("/agent-file", requireAgentRun, async (req, res) => {
+memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], query: { userId: isSelf, agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const userId = typeof req.query["userId"] === "string" ? req.query["userId"].trim() : "";
-    const agentSlug =
-      typeof req.query["agentSlug"] === "string" && req.query["agentSlug"].trim()
-        ? (req.query["agentSlug"] as string).trim()
-        : DIGITAL_TWIN_SLUG;
+    const agentSlug = runAgent(req);
     const name = typeof req.query["name"] === "string" ? req.query["name"].trim() : "";
     if (!userId) {
       res.json({ success: true, data: { file: null, files: [] } });
       return;
     }
-    if (!(await assertMemoryUserAccess(req, res, userId))) return;
     if (name) {
       const f = await getAgentFile(agentSlug, userId, name);
       res.json({
@@ -202,7 +203,7 @@ memoryInternalRouter.get("/agent-file", requireAgentRun, async (req, res) => {
  * Internal (running agent): mid-chat write-memory-file tool. mode "append" (default)
  * concatenates to the existing file; "replace" overwrites. Provenance "agent".
  */
-memoryInternalRouter.post("/agent-file", requireAgentRun, async (req, res) => {
+memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], body: { userId: isSelf, agentSlug: memoryBank.write }, required: ["userId"] }), async (req, res) => {
   try {
     const body = (req.body ?? {}) as {
       agentSlug?: unknown;
@@ -212,8 +213,7 @@ memoryInternalRouter.post("/agent-file", requireAgentRun, async (req, res) => {
       mode?: unknown;
     };
     const userId = typeof body.userId === "string" ? body.userId.trim() : "";
-    const agentSlug =
-      typeof body.agentSlug === "string" && body.agentSlug.trim() ? body.agentSlug.trim() : DIGITAL_TWIN_SLUG;
+    const agentSlug = runAgent(req);
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const content = typeof body.content === "string" ? body.content : "";
     const mode = body.mode === "replace" ? "replace" : "append";
@@ -221,7 +221,6 @@ memoryInternalRouter.post("/agent-file", requireAgentRun, async (req, res) => {
       res.status(400).json({ success: false, error: "userId, valid name, and content are required" });
       return;
     }
-    if (!(await assertMemoryUserAccess(req, res, userId))) return;
     let finalContent = content;
     if (mode === "append") {
       const current = await getAgentFile(agentSlug, userId, name);
@@ -296,12 +295,8 @@ async function checkTwinAccess(
 ): Promise<boolean> {
   if (!isDigitalTwinAgent(agentSlug)) return true;
 
-  const requesterId = (req.headers["x-user-id"] as string | undefined)?.trim();
-  if (!requesterId) {
-    res.status(401).json({ success: false, error: "Authentication required for digital-twin bank" });
-    return false;
-  }
-  const expectedTag = `user:${requesterId}`;
+  const person = caller(req);
+  const expectedTag = `user:${person.userId}`;
 
   if (mode === "bank-op") {
     res.status(403).json({
@@ -339,7 +334,7 @@ async function checkTwinAccess(
       res.status(404).json({ success: false, error: "Memory not found" });
       return false;
     }
-    if (!(memo.tags ?? []).includes(expectedTag)) {
+    if (!(memo.tags ?? []).some((t) => isSelf(person, taggedUser(t)))) {
       res.status(403).json({
         success: false,
         error: "Cannot delete another user's Digital Twin memory",
@@ -356,7 +351,7 @@ async function checkTwinAccess(
  * GET /memory/reviews
  * List pending memory reviews. Admins only.
  */
-memoryRouter.get("/reviews", requireUserAuth, requireAgentAdmin, async (req, res) => {
+memoryRouter.get("/reviews", requireUserAuth, guard({ who: ["user"], query: { agentSlug: memoryBank.write }, check: org.agentAdmin }), async (req, res) => {
   try {
     const { agentSlug, status = "pending", limit = "20", offset = "0" } = req.query as Record<string, string>;
 
@@ -395,9 +390,9 @@ memoryRouter.get("/reviews", requireUserAuth, requireAgentAdmin, async (req, res
  * not emit Spaces per-memory buttons; batch-level approval lives on a
  * different endpoint (POST /memory/batches/:id/approve).
  */
-memoryRouter.patch("/review/:id", requireUserAuth, requireAgentAdmin, async (req, res) => {
+memoryRouter.patch("/review/:id", requireUserAuth, guard({ who: ["user"], params: { id: memoryBank.review }, check: org.agentAdmin }), async (req, res) => {
   const { action } = req.body as { action?: string };
-  await handleReviewAction((req.params["id"] as string) ?? "", action ?? "", getOrgId(req), res);
+  await handleReviewAction((req.params["id"] as string) ?? "", action ?? "", sessionOrgId(req), res);
 });
 
 /**
@@ -410,7 +405,7 @@ memoryRouter.patch("/review/:id", requireUserAuth, requireAgentAdmin, async (req
  * backlog can't hold the request open forever — the response says how many
  * remain.
  */
-memoryRouter.post("/reviews/approve-all", requireUserAuth, requireAgentAdmin, async (req, res) => {
+memoryRouter.post("/reviews/approve-all", requireUserAuth, guard({ who: ["user"], body: { agentSlug: memoryBank.write }, check: org.agentAdmin }), async (req, res) => {
   try {
     const { agentSlug } = (req.body ?? {}) as { agentSlug?: string };
     const orgId = sessionOrgId(req);
@@ -461,7 +456,7 @@ memoryRouter.post("/reviews/approve-all", requireUserAuth, requireAgentAdmin, as
  * status flip — nothing was retained for pending rows, so nothing touches
  * the bank. The one-click cleanup for stale blob-era candidate backlogs.
  */
-memoryRouter.post("/reviews/reject-all", requireUserAuth, requireAgentAdmin, async (req, res) => {
+memoryRouter.post("/reviews/reject-all", requireUserAuth, guard({ who: ["user"], body: { agentSlug: memoryBank.write }, check: org.agentAdmin }), async (req, res) => {
   try {
     const { agentSlug } = (req.body ?? {}) as { agentSlug?: string };
     const result = await prisma.pendingMemoryReview.updateMany({
@@ -497,7 +492,7 @@ async function retainReviewRow(review: {
   curatorConfidence: number | null;
   action: string | null;
 }): Promise<string | null> {
-  const bankId = bankIdForAgent(review.agentSlug);
+  const bankId = bankIdForAgentOrg(review.agentSlug, review.orgId);
   // Tuned bank: retain_mission steers Hindsight's fact extraction toward
   // the agent's domain (verified 2026-07-17: unsteered defaults produce
   // thin generic facts). Best-effort agent lookup for the description.
@@ -535,7 +530,7 @@ async function retainReviewRow(review: {
 async function handleReviewAction(
   reviewId: string,
   action: string,
-  orgId: string | undefined,
+  orgId: string,
   res: import("express").Response,
 ): Promise<void> {
   if (!reviewId || (action !== "approve" && action !== "reject")) {
@@ -610,13 +605,9 @@ async function handleReviewAction(
 const RANGE_DAYS: Record<string, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
 /** POST /memory/banks/:agentSlug/retention-sweep — admin-only, dry-run by default. */
-memoryRouter.post("/banks/:agentSlug/retention-sweep", requireAgentAdmin, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/retention-sweep", guard({ who: ["user"], params: { agentSlug: memoryBank.write }, check: org.agentAdmin }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    if (!(await agentRepository.findBySlug(agentSlug, getOrgId(req)))) {
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
     const body = (req.body ?? {}) as { dryRun?: unknown; maxInvalidations?: unknown };
     if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
       res.status(400).json({ success: false, error: "dryRun must be a boolean" });
@@ -627,7 +618,7 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", requireAgentAdmin, async 
       res.status(400).json({ success: false, error: "maxInvalidations must be a positive integer" });
       return;
     }
-    const summary = await runRetentionSweep(agentSlug, {
+    const summary = await runRetentionSweep(sessionOrgId(req), agentSlug, {
       dryRun: body.dryRun !== false,
       ...(body.maxInvalidations !== undefined ? { maxInvalidations: body.maxInvalidations as number } : {}),
     });
@@ -654,7 +645,7 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", requireAgentAdmin, async 
  * last-7d recall-hit counts from MemoryRecallHit. Scope is inferred from
  * the memory's tags (`shared` or `user:{uid}`).
  */
-memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const { scope, search, subsystem, limit = "50", offset = "0" } = req.query as Record<string, string>;
@@ -670,7 +661,7 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
     // here so it also matches the canonical-keyed stored tags). Other agent
     // banks (assistant, doctor, etc.) are shared/agent-scoped so they don't
     // need this gate.
-    const requesterId = (req.headers["x-user-id"] as string | undefined)?.trim();
+    const requesterId = caller(req).userId;
     if (isDigitalTwinAgent(agentSlug)) {
       const canonicalTag = await canonicalTwinTag(userTag, requesterId);
       if (!canonicalTag) {
@@ -683,7 +674,7 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
       userTag = canonicalTag;
     }
 
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // For digital-twin we DO NOT trust Hindsight's tag-filter as a privacy
     // boundary — incident 2026-05-25 confirmed the provider over-matches
@@ -814,7 +805,8 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
 
     const page = await memory.listMemories(bankId, listFilter);
 
-    let items = page.memories;
+    // Another person's user-scoped records in a shared bank are never listed.
+    let items = page.memories.filter((m) => !someoneElses(req, m.tags));
     if (scope === "user") {
       // Everyone only ever sees their own user-scoped records here (the
       // userTag guard above pins them).
@@ -878,19 +870,19 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
  * total recalls in range, and the top-N hottest memories (ranked by
  * recall hit count) for the Hot Memories panel.
  */
-memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const range = (req.query["range"] as string) || "7d";
     let userTag = (req.query["userTag"] as string | undefined)?.trim();
     const days = RANGE_DAYS[range] ?? 7;
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // Per-user privacy gate for the digital-twin bank — see /memories route.
     // Alias-tolerant (raw Spaces id or canonical Claw id), canonicalized so the
     // tag matchers below hit the canonical-keyed stored tags.
-    const requesterId = (req.headers["x-user-id"] as string | undefined)?.trim();
+    const requesterId = caller(req).userId;
     if (isDigitalTwinAgent(agentSlug)) {
       const canonicalTag = await canonicalTwinTag(userTag, requesterId);
       if (!canonicalTag) {
@@ -1000,12 +992,7 @@ memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, async (req, res) =>
     }
 
     // ── Non-digital-twin: legacy agent-memory path ───────────────────
-    const orgId = getOrgId(req);
-    if (!orgId) {
-      logger.error(`[memory/stats] orgId is required; refusing global memory stats agentSlug=${agentSlug}`);
-      res.status(400).json({ success: false, error: "orgId is required" });
-      return;
-    }
+    const orgId = sessionOrgId(req);
     const listFilter: { limit: number; offset: number; tags?: string[] } = { limit: 500, offset: 0 };
     if (userTag) listFilter.tags = [userTag];
 
@@ -1040,7 +1027,7 @@ memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, async (req, res) =>
       ids.forEach((id, i) => hotMemoriesById.set(id, fetched[i] ?? null));
     }
 
-    const hot = topHits.map((h) => {
+    const hot = topHits.filter((h) => !someoneElses(req, hotMemoriesById.get(h.hindsightMemoryId)?.tags)).map((h) => {
       const m = hotMemoriesById.get(h.hindsightMemoryId);
       const tags = m?.tags ?? [];
       const isShared = tags.includes("shared");
@@ -1093,15 +1080,15 @@ memoryRouter.get("/banks/:agentSlug/stats", requireUserAuth, async (req, res) =>
  * SAME agent_runs sessions" — i.e., investigating one area touched the
  * other.
  */
-memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     let userTag = (req.query["userTag"] as string | undefined)?.trim();
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // Per-user privacy gate for the digital-twin bank — see /memories route.
     // Alias-tolerant + canonicalized (see /memories).
-    const requesterId = (req.headers["x-user-id"] as string | undefined)?.trim();
+    const requesterId = caller(req).userId;
     if (isDigitalTwinAgent(agentSlug)) {
       const canonicalTag = await canonicalTwinTag(userTag, requesterId);
       if (!canonicalTag) {
@@ -1118,7 +1105,7 @@ memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, async (re
     // Defense-in-depth: drop anything not tagged for the requester.
     const page = (isDigitalTwinAgent(agentSlug) && userTag)
       ? { memories: pageRaw.memories.filter((m) => (m.tags ?? []).includes(userTag)) }
-      : pageRaw;
+      : { memories: pageRaw.memories.filter((m) => !someoneElses(req, m.tags)) };
 
     // Group memories by subsystem tag. Each subsystem accumulates: count,
     // contributing session ids, and a sample content snippet for tooltips.
@@ -1209,17 +1196,17 @@ memoryRouter.get("/banks/:agentSlug/subsystem-graph", requireUserAuth, async (re
  * Returns { nodes: [], edges: [] } when the provider doesn't support
  * entity graphs OR the bank is empty.
  */
-memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const rawUserTag = (req.query["userTag"] as string | undefined)?.trim();
     // Canonicalize up front: the gate compares against the (canonical)
     // requester, and the per-user filters below match canonical-keyed tags.
     const userTag = isDigitalTwinAgent(agentSlug)
-      ? (await canonicalTwinTag(rawUserTag, (req.headers["x-user-id"] as string | undefined)?.trim())) ?? undefined
+      ? (await canonicalTwinTag(rawUserTag, caller(req).userId)) ?? undefined
       : rawUserTag;
     if (!(await checkTwinAccess(req, res, agentSlug, "read", { ...(userTag && { userTag }) }))) return;
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
     const getGraph = memory.getEntityGraph?.bind(memory);
     if (!getGraph || !memory.capabilities.entityGraph) {
       res.json({ success: true, data: { nodes: [], edges: [] }, provider: memory.name });
@@ -1243,7 +1230,7 @@ memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, async (req, res) =>
     //
     // Entities the user never mentions are dropped entirely.
     if (isDigitalTwinAgent(agentSlug) && userTag) {
-      const requesterId = userTag.startsWith("user:") ? userTag.slice("user:".length) : "";
+      const requesterId = taggedUser(userTag) ?? "";
 
       const [bankGraph, userMemoriesPage] = await Promise.all([
         getGraph(bankId).catch(() => ({ nodes: [], edges: [] })),
@@ -1344,7 +1331,7 @@ memoryRouter.get("/banks/:agentSlug/graph", requireUserAuth, async (req, res) =>
  * Does NOT log to MemoryRecallHit (manual test queries shouldn't inflate
  * the hot-memory rankings).
  */
-memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   const agentSlug = req.params["agentSlug"] as string;
   try {
     const { query, scope, userId, budget = "low" } = req.body as {
@@ -1355,7 +1342,7 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) 
     };
     logger.info("[memory] recall request", {
       agentSlug,
-      bankId: bankIdForAgent(agentSlug),
+      bankId: bankFor(req, agentSlug),
       queryLen: query?.length ?? 0,
       budget,
       ...(scope ? { scope } : {}),
@@ -1369,13 +1356,9 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) 
     // requesting user — otherwise an admin could probe another user's
     // memories via the recall tester. Force user-scope with the requester's
     // ID, regardless of what the request body asks for.
-    const requesterId = (req.headers["x-user-id"] as string | undefined)?.trim();
+    const requesterId = caller(req).userId;
     const tags: string[] = [];
     if (isDigitalTwinAgent(agentSlug)) {
-      if (!requesterId) {
-        res.status(401).json({ success: false, error: "x-user-id header required for Digital Twin recall" });
-        return;
-      }
       tags.push(`user:${requesterId}`);
     } else if (scope === "shared") {
       tags.push("shared");
@@ -1387,23 +1370,24 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) 
       // Pin to the requester's own user-scope, admins included — otherwise
       // they could probe another user's personal memories stored in a shared
       // bank by passing userId=<victim>.
-      if (userId !== requesterId) {
+      if (!isSelf(caller(req), userId)) {
         res.status(403).json({ success: false, error: "userId must match the requesting user" });
         return;
       }
-      tags.push(`user:${userId}`);
+      tags.push(`user:${requesterId}`);
     }
 
-    const rawResults = await memory.recall(bankIdForAgent(agentSlug), query, {
+    const rawResults = await memory.recall(bankFor(req, agentSlug), query, {
       budget,
       ...(tags.length > 0 ? { tags } : {}),
     });
     // AUTHORITATIVE filter for digital-twin: Hindsight's tag-filter on
     // the recall path is not trusted (same incident as /memories — see
     // route comment). Drop anything the requester's user-tag isn't on.
-    const results = (isDigitalTwinAgent(agentSlug) && requesterId)
+    // Shared banks: an unscoped recall still never returns another person's user-scoped records.
+    const results = isDigitalTwinAgent(agentSlug)
       ? rawResults.filter((m) => (m.tags ?? []).includes(`user:${requesterId}`))
-      : rawResults;
+      : rawResults.filter((m) => !someoneElses(req, m.tags));
     logger.info("[memory] recall result", {
       agentSlug,
       queryPreview: query.slice(0, 60),
@@ -1451,6 +1435,7 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) 
 memoryRouter.get(
   "/banks/:agentSlug/memories/:hindsightMemoryId/history",
   requireUserAuth,
+  guard({ who: ["user"], params: { agentSlug: memoryBank.read } }),
   async (req, res) => {
     try {
       const agentSlug = req.params["agentSlug"] as string;
@@ -1466,7 +1451,7 @@ memoryRouter.get(
         return;
       }
 
-      const history = await getHistory(bankIdForAgent(agentSlug), hindsightMemoryId);
+      const history = await getHistory(bankFor(req, agentSlug), hindsightMemoryId);
       res.json({ success: true, data: history });
     } catch (err) {
       logger.error("[memory] GET /banks/:agentSlug/memories/:id/history failed", {
@@ -1477,7 +1462,7 @@ memoryRouter.get(
   },
 );
 
-memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUserAuth, async (req, res) => {
+memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const hindsightMemoryId = req.params["hindsightMemoryId"] as string;
@@ -1487,10 +1472,10 @@ memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUser
     // logged-in user could delete arbitrary Twin memories by ID.
     if (!(await checkTwinAccess(req, res, agentSlug, "delete", { hindsightMemoryId }))) return;
 
-    await memory.deleteMemory(bankIdForAgent(agentSlug), hindsightMemoryId);
+    await memory.deleteMemory(bankFor(req, agentSlug), hindsightMemoryId);
 
     await prisma.pendingMemoryReview.updateMany({
-      where: { agentSlug, hindsightMemoryId, status: { in: ["pending", "approved"] } },
+      where: { orgId: sessionOrgId(req), agentSlug, hindsightMemoryId, status: { in: ["pending", "approved"] } },
       data: { status: "rejected", updatedAt: new Date() },
     });
 
@@ -1556,29 +1541,11 @@ memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUser
  * Async: 202 means QUEUED, not done. `deduplicated: true` means an equivalent
  * job was already pending and this call joined it.
  */
-memoryRouter.post("/banks/:agentSlug/consolidate", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/consolidate", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-
+    const requesterId = caller(req).userId;
     const isTwin = isDigitalTwinAgent(agentSlug);
-    if (!isTwin) {
-      // Non-twin banks are shared per-agent, so restrict to owner/admin.
-      const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
-      if (!agent) {
-        res.status(404).json({ success: false, error: "Agent not found" });
-        return;
-      }
-      const admin = await isAgentAdmin(requesterId, agent.orgId);
-      if (!admin && !(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-        res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can trigger consolidation." });
-        return;
-      }
-    }
 
     const consolidate = memory.consolidate?.bind(memory);
     if (!consolidate) {
@@ -1590,7 +1557,7 @@ memoryRouter.post("/banks/:agentSlug/consolidate", requireUserAuth, async (req, 
     }
 
     // Twin: always the requester's own facts, never the whole shared bank.
-    const result = await consolidate(bankIdForAgent(agentSlug), {
+    const result = await consolidate(bankFor(req, agentSlug), {
       ...(isTwin ? { observationScopes: [[`user:${requesterId}`]] } : {}),
     });
 
@@ -1664,30 +1631,13 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  * sending. The response counts records SUBMITTED, not memories created —
  * extraction is async and one record may yield several facts or merge into one.
  */
-memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-
+    const requesterId = caller(req).userId;
     // Twin bank is per-user: writes are always scoped to the caller. Any other
-    // bank is shared, so restrict restores to the owner/admin.
+    // bank is shared, so restores need edit (the guard).
     const isTwin = isDigitalTwinAgent(agentSlug);
-    if (!isTwin) {
-      const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
-      if (!agent) {
-        res.status(404).json({ success: false, error: "Agent not found" });
-        return;
-      }
-      const admin = await isAgentAdmin(requesterId, agent.orgId);
-      if (!admin && !(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-        res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can import memories." });
-        return;
-      }
-    }
 
     const body = (req.body ?? {}) as { records?: unknown; mode?: unknown };
     // "verbatim" (default): the records ARE extracted facts — a Xyne archive —
@@ -1761,7 +1711,7 @@ memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, async (r
     }
 
     if (isTwin) await ensureTwinBank();
-    const bankId = bankIdForAgent(agentSlug);
+    const bankId = bankFor(req, agentSlug);
 
     // Chunk-level isolation: one bad chunk must not lose the rest of the
     // archive. Failures are counted and reported, never silently dropped.
@@ -1819,25 +1769,13 @@ memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, async (r
  * NOT retained to the live bank until an admin approves them in the review
  * queue. Nothing about the agent's live memory changes on upload.
  */
-memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const userId = getRequesterId(req);
-    if (!userId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-
-    // Owner/admin gate.
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
+    const userId = caller(req).userId;
+    const agent = await agentRepository.findBySlug(agentSlug, sessionOrgId(req));
     if (!agent) {
-      logger.warn(`[memory/upload-md] agent org-scoped miss slug=${agentSlug} orgId=${getOrgId(req) ?? "none"} userId=${userId}`);
       res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    const admin = await isAgentAdmin(userId, agent.orgId);
-    if (!admin && !(await canMaintainAgentMemory(req, agentSlug, userId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can upload memory documents." });
       return;
     }
 
@@ -1901,7 +1839,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, async (req, re
  *
  * List batch reviews. Default sort: most recent first.
  */
-memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
+memoryRouter.get("/batches", requireUserAuth, guard({ who: ["user"], query: { agentSlug: memoryBank.write }, required: ["agentSlug"] }), async (req, res) => {
   try {
     const { agentSlug, status, limit = "20", offset = "0" } = req.query as Record<string, string>;
 
@@ -1913,11 +1851,7 @@ memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
     // shape compatible with the Batches tab UI (id / status / counts)
     // so the same client renderer works for both flavours.
     if (isDigitalTwinAgent(agentSlug)) {
-      const requesterId = (req.headers["x-user-id"] as string | undefined)?.trim();
-      if (!requesterId) {
-        res.status(401).json({ success: false, error: "Authentication required for digital-twin batches" });
-        return;
-      }
+      const requesterId = caller(req).userId;
       const grouped = await prisma.userMemoryCandidate.groupBy({
         by: ["subsystem", "status"],
         where: { userId: requesterId },
@@ -1954,14 +1888,8 @@ memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
     }
 
     // ── Non-twin agents: legacy pendingBatchReview path ──────────────
-    const orgId = getOrgId(req);
-    if (!orgId) {
-      logger.error(`[memory/batches] orgId is required; refusing global batch list agentSlug=${agentSlug ?? "none"} status=${status ?? "none"}`);
-      res.status(400).json({ success: false, error: "orgId is required" });
-      return;
-    }
-    const where: Record<string, unknown> = { orgId };
-    if (agentSlug) where["agentSlug"] = agentSlug;
+    // One agent's batches: they name other users' sessions, so only its editors list them.
+    const where: Record<string, unknown> = { orgId: sessionOrgId(req), agentSlug };
     if (status) where["status"] = status;
 
     const [batches, total] = await Promise.all([
@@ -1989,17 +1917,17 @@ memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
 // batch ID approve/reject memory batches without auth — and, being a
 // state-mutating GET, link-preview bots prefetching the URL could fire it.
 // Batch actions now go exclusively through POST /batches/:id/approve|reject
-// below (requireUserAuth + requireAgentAdmin).
+// below (requireUserAuth + an agent admin, the guard).
 
 /**
  * GET /memory/batches/:id
  * Returns the batch + per-session previews (task, toolsUsed, tokens). UI only.
  */
-memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
+memoryRouter.get("/batches/:id", requireUserAuth, guard({ who: ["user"], params: { id: memoryBank.batch } }), async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const batch = await prisma.pendingBatchReview.findUnique({ where: { id: batchId } });
-    if (!batch || batch.orgId !== getOrgId(req)) {
+    if (!batch || batch.orgId !== sessionOrgId(req)) {
       res.status(404).json({ success: false, error: "Batch not found" });
       return;
     }
@@ -2015,7 +1943,7 @@ memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
 
     for (const sid of batch.sessionIds) {
       const t = await readSessionTranscript(sid);
-      if (!t) {
+      if (!t || t.orgId !== batch.orgId || t.agentSlug !== batch.agentSlug) {
         previews.push({ sessionId: sid, task: "(transcript missing)", toolsUsed: [], tokensIn: 0, tokensOut: 0, missing: true });
         continue;
       }
@@ -2046,13 +1974,13 @@ memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
  * the provider's returned memory IDs in retainedMemoryIds. Updates batch
  * status to "approved" (all approved) or "partial" (subset approved).
  */
-memoryRouter.post("/batches/:id/approve", requireUserAuth, requireAgentAdmin, async (req, res) => {
+memoryRouter.post("/batches/:id/approve", requireUserAuth, guard({ who: ["user"], params: { id: memoryBank.batch }, check: org.agentAdmin }), async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const body = (req.body ?? {}) as { sessionIds?: string[] };
 
     const batch = await prisma.pendingBatchReview.findUnique({ where: { id: batchId } });
-    if (!batch || batch.orgId !== getOrgId(req)) {
+    if (!batch || batch.orgId !== sessionOrgId(req)) {
       res.status(404).json({ success: false, error: "Batch not found" });
       return;
     }
@@ -2096,19 +2024,17 @@ memoryRouter.post("/batches/:id/approve", requireUserAuth, requireAgentAdmin, as
  * a network retry can't double-count.
  *
  * Only a running agent: claw sends its service assertion and the run token
- * (requireAgentRun).
+ * (requireAgentRun). The user, agent, session and org of every row are the
+ * run token's; the body's are ignored, so a run can't record hits for anyone else.
  */
 interface RecallHitInput {
-  agentSlug: string;
   hindsightMemoryId: string;
-  userId: string;
-  sessionId: string;
   scope: string;
   rank?: number | null;
   recalledAt: string;
 }
 
-memoryInternalRouter.post("/recall-hits", requireAgentRun, async (req, res) => {
+memoryInternalRouter.post("/recall-hits", requireAgentRun, guard({ who: ["run"] }), async (req, res) => {
   try {
     const body = (req.body ?? {}) as { hits?: RecallHitInput[] };
     const hits = Array.isArray(body.hits) ? body.hits : [];
@@ -2117,36 +2043,32 @@ memoryInternalRouter.post("/recall-hits", requireAgentRun, async (req, res) => {
       return;
     }
 
-    // Org resolution (fixed 2026-07-17): this is an S2S callback from claw,
-    // which carries NO org context on the request — the getOrgId(req) guard
-    // added in the phase-2 org migration 400'd every batch, silently killing
-    // recall-hit tracking from 2026-07-05 onward. Derive orgId PER HIT from
-    // the run's user (User rows are org-scoped), which is also correct for
-    // same-slug agents in different orgs.
-    const userIds = [...new Set(hits.map((h) => h?.userId).filter((x): x is string => typeof x === "string" && !!x))];
-    const users = await prisma.user.findMany({
-      where: { id: { in: userIds } },
-      select: { id: true, orgId: true },
-    });
-    const orgByUser = new Map(users.map((u) => [u.id, u.orgId]));
+    const run = principalOf(req);
+    if (run?.kind !== "run" || !run.orgId || !run.agentSlug) {
+      res.status(404).json({ success: false, error: "Not found" });
+      return;
+    }
+    const { userId, sessionId } = run;
+    const orgId = run.orgId;
+    const agentSlug = run.agentSlug;
 
     const rows = hits
-      .filter((h) => h && h.agentSlug && h.hindsightMemoryId && h.userId && h.sessionId && h.scope && h.recalledAt && orgByUser.has(h.userId))
+      .filter((h) => h && h.hindsightMemoryId && h.scope && h.recalledAt)
       .map((h) => ({
-        agentSlug: h.agentSlug,
-        orgId: orgByUser.get(h.userId) as string,
+        agentSlug,
+        orgId,
         hindsightMemoryId: h.hindsightMemoryId,
-        userId: h.userId,
-        sessionId: h.sessionId,
+        userId,
+        sessionId,
         scope: h.scope,
         rank: typeof h.rank === "number" ? h.rank : null,
         recalledAt: new Date(h.recalledAt),
       }))
       .filter((r) => !Number.isNaN(r.recalledAt.getTime()));
 
-    const droppedUnknownUser = hits.length - rows.length;
-    if (droppedUnknownUser > 0) {
-      logger.warn(`[memory/recall-hits] dropped ${droppedUnknownUser}/${hits.length} hit(s) (unknown user or malformed)`);
+    const dropped = hits.length - rows.length;
+    if (dropped > 0) {
+      logger.warn(`[memory/recall-hits] dropped ${dropped}/${hits.length} malformed hit(s)`);
     }
 
     if (rows.length === 0) {
@@ -2166,10 +2088,10 @@ memoryInternalRouter.post("/recall-hits", requireAgentRun, async (req, res) => {
  * POST /memory/batches/:id/reject
  * Mark the batch rejected. No transcripts are retained.
  */
-memoryRouter.post("/batches/:id/reject", requireUserAuth, requireAgentAdmin, async (req, res) => {
+memoryRouter.post("/batches/:id/reject", requireUserAuth, guard({ who: ["user"], params: { id: memoryBank.batch }, check: org.agentAdmin }), async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
-    const ok = await rejectBatch(batchId, getOrgId(req));
+    const ok = await rejectBatch(batchId, sessionOrgId(req));
     if (!ok) {
       res.status(404).json({ success: false, error: "Batch not found" });
       return;
@@ -2212,7 +2134,8 @@ async function approveBatch(batchId: string, sessionIds?: string[]): Promise<App
 
   for (const sid of targetSessionIds) {
     const transcript = await readSessionTranscript(sid);
-    if (!transcript) {
+    // Only this batch's own org and agent: a session id is not an authority on its own.
+    if (!transcript || transcript.orgId !== batch.orgId || transcript.agentSlug !== batch.agentSlug) {
       logger.warn("[memory] Approved session has no transcript on disk — skipping retain", { batchId, sessionId: sid });
       failedSessions.push(sid);
       continue;
@@ -2265,7 +2188,7 @@ async function approveBatch(batchId: string, sessionIds?: string[]): Promise<App
   };
 }
 
-async function rejectBatch(batchId: string, orgId: string | undefined): Promise<boolean> {
+async function rejectBatch(batchId: string, orgId: string): Promise<boolean> {
   const batch = await prisma.pendingBatchReview.findUnique({ where: { id: batchId } });
   if (!batch || batch.orgId !== orgId) return false;
   if (batch.status !== "pending") return true;
@@ -2285,7 +2208,7 @@ async function rejectBatch(batchId: string, orgId: string | undefined): Promise<
  *
  * Range is inclusive on both ends. Max span is 30 days.
  */
-memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     // For digital-twin, backfill is per-user and triggered via
@@ -2296,21 +2219,6 @@ memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res
         success: false,
         error: "Use /digital-twin/enable or /digital-twin/backfill for per-user Twin backfills",
       });
-      return;
-    }
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
-    if (!agent) {
-      logger.warn(`[memory/backfill] agent org-scoped miss slug=${agentSlug} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    if (!(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can backfill this agent's memory." });
       return;
     }
     const body = (req.body ?? {}) as { from?: string; to?: string; days?: number };
@@ -2360,13 +2268,8 @@ memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res
     // multi-day range blows past the ~60s nginx gateway timeout → 504. The
     // worker (agent-backfill-worker) runs it async; the UI polls the Pending
     // Review counts. Idempotent per (agent, range) at the queue level.
-    const requestedBy = getRequesterId(req);
-    const jobId = await enqueueAgentBackfill({
-      agentSlug,
-      from,
-      to,
-      ...(requestedBy ? { requestedBy } : {}),
-    });
+    const requestedBy = caller(req).userId;
+    const jobId = await enqueueAgentBackfill({ orgId: sessionOrgId(req), agentSlug, from, to, requestedBy });
     logger.info("[memory] Backfill enqueued", { agentSlug, from, to, jobId, by: requestedBy });
     res.status(202).json({ success: true, data: { jobId, status: "queued", from, to } });
   } catch (err) {
@@ -2384,29 +2287,34 @@ memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res
  * pretending a 202 means done. Returns the BullMQ state plus the worker's
  * summary (returnvalue) once completed, or the failure reason.
  */
-memoryRouter.get("/banks/:agentSlug/backfill/:jobId", requireUserAuth, async (req, res) => {
-  try {
-    const jobId = req.params["jobId"] as string;
-    const job = await getAgentBackfillQueue().getJob(jobId);
-    if (!job) {
-      res.status(404).json({ success: false, error: "Backfill job not found (it may have completed and been cleaned up)" });
-      return;
+memoryRouter.get(
+  "/banks/:agentSlug/backfill/:jobId",
+  requireUserAuth,
+  guard({ who: ["user"], params: { agentSlug: memoryBank.write, jobId: memoryBank.backfillJob } }),
+  async (req, res) => {
+    try {
+      const jobId = req.params["jobId"] as string;
+      const job = await getAgentBackfillQueue().getJob(jobId);
+      if (!job) {
+        res.status(404).json({ success: false, error: "Backfill job not found (it may have completed and been cleaned up)" });
+        return;
+      }
+      const state = await job.getState().catch(() => "unknown");
+      res.json({
+        success: true,
+        data: {
+          jobId,
+          state,
+          ...(state === "completed" ? { summary: job.returnvalue ?? null } : {}),
+          ...(state === "failed" ? { failedReason: job.failedReason ?? null } : {}),
+        },
+      });
+    } catch (err) {
+      logger.error("[memory] GET backfill status failed", { err: errMsg(err) });
+      res.status(500).json({ success: false, error: "Internal error" });
     }
-    const state = await job.getState().catch(() => "unknown");
-    res.json({
-      success: true,
-      data: {
-        jobId,
-        state,
-        ...(state === "completed" ? { summary: job.returnvalue ?? null } : {}),
-        ...(state === "failed" ? { failedReason: job.failedReason ?? null } : {}),
-      },
-    });
-  } catch (err) {
-    logger.error("[memory] GET backfill status failed", { err: errMsg(err) });
-    res.status(500).json({ success: false, error: "Internal error" });
-  }
-});
+  },
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Memory enrolment toggle
@@ -2434,7 +2342,7 @@ function readMemoryStatus(config: Record<string, unknown> | null | undefined): M
 }
 
 /** GET /memory/banks/:agentSlug/status — current memory flags for the UI toggle. */
-memoryRouter.get("/banks/:agentSlug/status", requireUserAuth, async (req, res) => {
+memoryRouter.get("/banks/:agentSlug/status", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     // For digital-twin, the bank-level status (memoryEnabled flag) is a
@@ -2448,9 +2356,8 @@ memoryRouter.get("/banks/:agentSlug/status", requireUserAuth, async (req, res) =
       });
       return;
     }
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
+    const agent = await agentRepository.findBySlug(agentSlug, sessionOrgId(req));
     if (!agent) {
-      logger.warn(`[memory/status] agent org-scoped miss slug=${agentSlug} orgId=${getOrgId(req) ?? "none"}`);
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
@@ -2469,25 +2376,15 @@ memoryRouter.get("/banks/:agentSlug/status", requireUserAuth, async (req, res) =
  * prefetch runs at start, transcript dumps at end, nightly cron picks it up.
  * Idempotent.
  */
-memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     if (!(await checkTwinAccess(req, res, agentSlug, "bank-op"))) return;
     const body = (req.body ?? {}) as { sharedAllowed?: boolean; approvalStrategy?: string };
 
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
+    const agent = await agentRepository.findBySlug(agentSlug, sessionOrgId(req));
     if (!agent) {
-      logger.warn(`[memory/enable] agent org-scoped miss slug=${agentSlug} orgId=${getOrgId(req) ?? "none"}`);
       res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-    if (!(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can manage this agent's memory." });
       return;
     }
 
@@ -2521,23 +2418,13 @@ memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, async (req, res) 
  * (admin can purge separately). From the next session onwards, no prefetch or
  * transcript-dump fires for this agent.
  */
-memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     if (!(await checkTwinAccess(req, res, agentSlug, "bank-op"))) return;
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
+    const agent = await agentRepository.findBySlug(agentSlug, sessionOrgId(req));
     if (!agent) {
-      logger.warn(`[memory/disable] agent org-scoped miss slug=${agentSlug} orgId=${getOrgId(req) ?? "none"}`);
       res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-    if (!(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can manage this agent's memory." });
       return;
     }
 
@@ -2564,38 +2451,21 @@ memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, async (req, res)
  * Permanently removes every memory in an agent's bank while preserving the
  * bank and its configuration. Owner/admin only because the bank is shared.
  */
-memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, async (req, res) => {
+// Owner or agent admin only (memoryBank.wipe): clearing the bank is irreversible and
+// destroys work belonging to every user of the agent, so an editor must not do it.
+memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.wipe } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const userId = getRequesterId(req);
-    if (!userId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
-    if (!agent) {
-      logger.warn(`[memory/clear-all] agent org-scoped miss slug=${agentSlug} orgId=${getOrgId(req) ?? "none"} userId=${userId}`);
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    // Deliberately owner/admin-only (NOT canMaintainAgentMemory): clearing the
-    // bank is irreversible and destroys work belonging to every user of the
-    // agent, so an editor must not be able to do it.
-    const admin = await isAgentAdmin(userId, agent.orgId);
-    if (!admin && agent.ownerUserId !== userId) {
-      res.status(403).json({ success: false, error: "Only the agent owner or an agent admin can clear all memories." });
-      return;
-    }
+    const userId = caller(req).userId;
 
     if (!memory.clearAll) {
       res.status(501).json({ success: false, error: "The configured memory provider does not support clearing all memories." });
       return;
     }
 
-    const deleted = await memory.clearAll(bankIdForAgent(agentSlug));
+    const deleted = await memory.clearAll(bankFor(req, agentSlug));
     const reviews = await prisma.pendingMemoryReview.updateMany({
-      where: { agentSlug, status: { in: ["pending", "approved"] } },
+      where: { orgId: sessionOrgId(req), agentSlug, status: { in: ["pending", "approved"] } },
       data: { status: "rejected", updatedAt: new Date() },
     });
 
@@ -2621,34 +2491,15 @@ memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, async (req, re
  * slice of the bank, not any one user's data. Twin bank refused: its
  * subsystems (style/expertise/...) span EVERY user's personal facts.
  */
-memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, async (req, res) => {
+// Owner or agent admin only, as clear-all (memoryBank.wipe refuses the twin, whose subsystems
+// span every user's personal facts). The subsystem is a tag name, checked below.
+memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.wipe } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const subsystem = (req.params["subsystem"] as string).trim().toLowerCase();
-    const userId = getRequesterId(req);
-    if (!userId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
+    const userId = caller(req).userId;
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(subsystem)) {
       res.status(400).json({ success: false, error: "Invalid subsystem name" });
-      return;
-    }
-    if (isDigitalTwinAgent(agentSlug)) {
-      res.status(400).json({ success: false, error: "Subsystem deletion is not available for the Digital Twin." });
-      return;
-    }
-
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
-    if (!agent) {
-      res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    // Deliberately owner/admin-only (NOT canMaintainAgentMemory) — same
-    // rationale as clear-all: irreversible, and shared across the agent's users.
-    const admin = await isAgentAdmin(userId, agent.orgId);
-    if (!admin && agent.ownerUserId !== userId) {
-      res.status(403).json({ success: false, error: "Only the agent owner or an agent admin can delete a subsystem." });
       return;
     }
 
@@ -2657,9 +2508,9 @@ memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, 
       return;
     }
 
-    const deleted = await memory.deleteByTag(bankIdForAgent(agentSlug), `subsystem:${subsystem}`);
+    const deleted = await memory.deleteByTag(bankFor(req, agentSlug), `subsystem:${subsystem}`);
     const reviews = await prisma.pendingMemoryReview.updateMany({
-      where: { agentSlug, subsystem, status: { in: ["pending", "approved"] } },
+      where: { orgId: sessionOrgId(req), agentSlug, subsystem, status: { in: ["pending", "approved"] } },
       data: { status: "rejected", updatedAt: new Date() },
     });
 
@@ -2692,25 +2543,13 @@ memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, 
  * batch approve). Uploaded candidates carry a `<source>-<ts>-<file>` sessionId so
  * admins can spot upload-sourced proposals in the review queue.
  */
-memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const userId = getRequesterId(req);
-    if (!userId) {
-      res.status(401).json({ success: false, error: "Unauthenticated" });
-      return;
-    }
-
-    // Owner/admin gate — identical to /upload-md.
-    const agent = await agentRepository.findBySlug(agentSlug, getOrgId(req));
+    const userId = caller(req).userId;
+    const agent = await agentRepository.findBySlug(agentSlug, sessionOrgId(req));
     if (!agent) {
-      logger.warn(`[memory/upload-session] agent org-scoped miss slug=${agentSlug} orgId=${getOrgId(req) ?? "none"} userId=${userId}`);
       res.status(404).json({ success: false, error: "Agent not found" });
-      return;
-    }
-    const admin = await isAgentAdmin(userId, agent.orgId);
-    if (!admin && !(await canMaintainAgentMemory(req, agentSlug, userId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can upload sessions." });
       return;
     }
     // The twin bank holds per-user private memories; a "shared" upload into it
@@ -2738,6 +2577,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (re
     const now = new Date();
     const reviewDate = now.toISOString().slice(0, 10); // YYYY-MM-DD
     const sessionId = `${source}-${now.getTime()}-${filename}`.slice(0, 200);
+    const bankId = bankIdForAgentOrg(agentSlug, agent.orgId);
 
     // Respond immediately — the parse + map-reduce distill is slow and must not
     // block the request. Candidates appear in the review queue when done.
@@ -2752,12 +2592,11 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (re
         // facts. The legacy map-reduce distill (MEMORY_SESSION_INGEST=0)
         // queues per-subsystem review rows instead.
         if (process.env["MEMORY_SESSION_INGEST"] !== "0") {
-          const parsed = await parseSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content });
+          const parsed = await parseSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
           if (!parsed) {
             logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, filename, by: userId });
             return;
           }
-          const bankId = bankIdForAgent(agentSlug);
           await memory.ensureBank(bankId, {
             mission: `Shared memory for xyne-claw agent "${agentSlug}".`,
             retainMission: buildRetainMission({ name: agent.name, description: agent.description }),
@@ -2810,7 +2649,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (re
           return;
         }
 
-        const candidates = await distillSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content });
+        const candidates = await distillSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
         if (candidates.length === 0) {
           logger.info("[memory] /upload-session produced no candidates", { agentSlug, filename, by: userId });
           return;

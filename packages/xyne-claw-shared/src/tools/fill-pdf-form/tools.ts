@@ -25,11 +25,10 @@
 
 import { readFile } from "node:fs/promises";
 import { resolve, isAbsolute, dirname, sep } from "node:path";
-import https from "node:https";
-import http from "node:http";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 
 import { createLogger } from "../../logger.js";
+import { runCallbackFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
 // pdf-lib is a runtime-only dependency of xyne-claw, not xyne-claw-shared.
@@ -118,33 +117,18 @@ function pushAttachmentViaProgress(
   serviceAuth: ToolExecutionContext["serviceAuth"],
   attachment: { fileName: string; mimeType: string; data: string; metadata?: Record<string, unknown> },
 ): void {
-  try {
-    const u = new URL(progressUrl);
-    const body = JSON.stringify({ sessionId, attachment });
-    const isHttps = u.protocol === "https:";
-    const lib = isHttps ? https : http;
-    const req = lib.request(
-      {
-        hostname: u.hostname,
-        port: u.port || (isHttps ? 443 : 80),
-        path: u.pathname + u.search,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(body),
-          ...(serviceAuth?.("POST", progressUrl) ?? {}),
-        },
-      },
-      (res) => { res.resume(); }, // drain
-    );
-    req.on("error", (err) => {
+  runCallbackFetch(progressUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(serviceAuth?.("POST", progressUrl) ?? {}),
+    },
+    body: JSON.stringify({ sessionId, attachment }),
+  })
+    .then((res) => res.body?.cancel())
+    .catch((err) => {
       log.warn(`[fill-pdf-form] pushAttachment failed: ${err instanceof Error ? err.message : String(err)}`);
     });
-    req.write(body);
-    req.end();
-  } catch (err) {
-    log.warn(`[fill-pdf-form] pushAttachment threw: ${err instanceof Error ? err.message : String(err)}`);
-  }
 }
 
 // ─── inspect-pdf-form ────────────────────────────────────────────────────────

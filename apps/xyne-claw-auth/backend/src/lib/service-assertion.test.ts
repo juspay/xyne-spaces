@@ -30,7 +30,7 @@ vi.mock("../redis.js", () => ({
 }));
 
 import { CONFIG } from "../config.js";
-import { authenticateCaller, requireService, serviceAuthHeaders, signServiceAssertion, verifyServiceAssertion } from "./service-assertion.js";
+import { authenticateCaller, queryHash, requireService, serviceAuthHeaders, signServiceAssertion, signedQuery, verifyServiceAssertion } from "./service-assertion.js";
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function forge(key: ReturnType<typeof generateKeyPairSync>["privateKey"], claims: Record<string, unknown>, header: Record<string, unknown> = {}) {
@@ -107,6 +107,21 @@ describe("service assertions", () => {
     expect(await authenticateCaller(r, ["xyne-claw"])).toBe("xyne-claw");
     expect(await authenticateCaller(r, ["xyne-claw", "xyne-spaces"])).toBe("xyne-claw");
     expect(await authenticateCaller(r, ["xyne-spaces"])).toBe("rejected");
+  });
+
+  it("binds a signed query (qh): a changed query is refused, an unsigned one is not marked signed", async () => {
+    const path = "/claw/api/v1/internal/agents/installed";
+    const query = "workspaceId=ws-1&spacesOrgId=sorg-1&workspaceStatus=ACTIVE&spacesOrgName=Acme";
+    const spacesToken = (claims: Record<string, unknown>) => forge(spaces.privateKey, { iss: "xyne-spaces", htm: "GET", htu: path, ...claims }, { kid: "spaces-1" });
+    const req = (token: string, q: string) => ({ method: "GET", originalUrl: `${path}?${q}`, headers: { "x-service-assertion": token } }) as never;
+    const signed = req(spacesToken({ qh: queryHash(query) }), query);
+    expect(await authenticateCaller(signed, ["xyne-spaces"])).toBe("xyne-spaces");
+    expect(signedQuery(signed)).toBe(true);
+    const tampered = req(spacesToken({ qh: queryHash(query) }), query.replace("sorg-1", "sorg-2"));
+    expect(await authenticateCaller(tampered, ["xyne-spaces"])).toBe("rejected");
+    const unsigned = req(spacesToken({}), query);
+    expect(await authenticateCaller(unsigned, ["xyne-spaces"])).toBe("xyne-spaces");
+    expect(signedQuery(unsigned)).toBe(false);
   });
 
   it("requireService: 401 without an assertion (an old shared key is just ignored)", async () => {

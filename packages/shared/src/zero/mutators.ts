@@ -2015,6 +2015,7 @@ export const mutators = defineMutators({
         await tx.mutate.channels.update({
           id: channelId,
           isArchived: true,
+          updatedAt: Date.now(),
         });
       },
     ),
@@ -2031,6 +2032,7 @@ export const mutators = defineMutators({
         await tx.mutate.channels.update({
           id: channelId,
           isArchived: false,
+          updatedAt: Date.now(),
         });
       },
     ),
@@ -4954,6 +4956,7 @@ export const mutators = defineMutators({
         reassignOnUnavailable: z.boolean().optional(),
         maxWorkload: z.number().int().positive().nullable().optional(),
         capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
+        easeInNewMembers: z.boolean().optional(),
         userResponsibilityUpdates: z
           .record(z.string(), z.nativeEnum(UserResponsibility))
           .optional(),
@@ -4971,12 +4974,13 @@ export const mutators = defineMutators({
           reassignOnUnavailable,
           maxWorkload,
           capOverflowPriority,
+          easeInNewMembers,
           userResponsibilityUpdates,
           userRoleUpdates,
           timestamp,
         },
       }) => {
-        const current = capOverflowPriority !== undefined
+        const current = capOverflowPriority !== undefined || easeInNewMembers !== undefined
           ? await tx.run(zql.user_groups.where('id', userGroupId).one())
           : undefined;
         await tx.mutate.user_groups.update({
@@ -4986,8 +4990,12 @@ export const mutators = defineMutators({
           ...(description !== undefined && { description }),
           ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
           ...(maxWorkload !== undefined && { maxWorkload }),
-          ...(capOverflowPriority !== undefined && {
-            metadata: { ...((current?.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+          ...((capOverflowPriority !== undefined || easeInNewMembers !== undefined) && {
+            metadata: {
+              ...((current?.metadata as Record<string, unknown> | undefined) ?? {}),
+              ...(capOverflowPriority !== undefined && { capOverflowPriority }),
+              ...(easeInNewMembers !== undefined && { easeInNewMembers }),
+            },
           }),
           updatedAt: timestamp,
         });
@@ -6193,12 +6201,7 @@ export const mutators = defineMutators({
         content: z.any().optional(),
         timestamp: z.number(),
         participantId: z.string(),
-        // Slack Connect (Phase 1): caller-generated so the optimistic client run and the
-        // authoritative server run write the SAME value (a uuid minted inside the mutator
-        // would diverge across the two runs). Optional for rolling-deploy safety — when
-        // absent we skip the connect_group row (canvas.connectId stays null and the
-        // workspaceId fallback covers it). This is the host/private row, one per connectId,
-        // so it doubles as the row's primary key (id = connectId).
+        // Accepted for old clients only; the server ignores it and generates its own.
         connectId: z.string().optional(),
         // Legacy fields (pre-XYNE-17290). Accepted so old clients don't get
         // Zod validation errors during a rolling deploy; intentionally

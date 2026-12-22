@@ -23,12 +23,23 @@ export type ServicePrincipalName =
   | "xyne-spaces" | "xyne-claw" | "xyne-claw-data-plane"
   /** Workers that sweep rows across people (schedulers, recovery, retention). */
   | "scheduler"
+  /** Finds whose run a session is, before there is a principal to act as (identity.ts storedRunPrincipal). */
+  | "run-lookup"
   /** Slack events and commands, once their Slack signature is checked; they act as the linked person. */
   | "slack-ingress";
 
 export type Principal =
   | { kind: "user"; userId: string; ids: readonly string[]; orgId: string | undefined }
-  | { kind: "run"; userId: string; ids: readonly string[]; orgId: string | undefined; sessionId: string; agentSlug: string | undefined }
+  | {
+      kind: "run";
+      userId: string;
+      ids: readonly string[];
+      orgId: string | undefined;
+      sessionId: string;
+      agentSlug: string | undefined;
+      /** The workspace recorded when the run started (its token's `ws`); none: org-only access. */
+      workspaceId?: string | undefined;
+    }
   | { kind: "service"; name: ServicePrincipalName };
 
 /** A person's (or a run's person's) principal: the ones that own rows. */
@@ -44,6 +55,8 @@ interface Context {
   principal: Principal;
   /** Rows a policy decision opened for this request beyond the principal's own (acl/grants). */
   grants: Map<string, Grant[]>;
+  /** Answers worked out once per request or job (an org role), by key. */
+  memo: Map<string, Promise<unknown>>;
 }
 
 const store = new AsyncLocalStorage<Context>();
@@ -55,7 +68,7 @@ const byRequest = new WeakMap<Request, Principal>();
  * `runAs(p, () => prisma.x.findUnique(…))` would otherwise run as no one.
  */
 export function runAs<T>(principal: Principal, fn: () => T): T {
-  return store.run({ principal, grants: new Map() }, () => {
+  return store.run({ principal, grants: new Map(), memo: new Map() }, () => {
     const out = fn();
     return (isThenable(out) ? Promise.resolve(out) : out) as T;
   });
@@ -70,12 +83,16 @@ export function currentPrincipal(): Principal | undefined {
   return store.getStore()?.principal;
 }
 
-/** The request's principal (set by its auth gate), for code that has the request at hand. */
+/** The request's principal (set by its auth gate, enterAs), for code that has the request at hand; undefined when no gate ran. */
 export function principalOf(req: Request): Principal | undefined {
   return byRequest.get(req) ?? currentPrincipal();
 }
 
-/** Set by an auth gate once it has verified who is calling; the rest of the request runs as it. */
+/**
+ * Set by an auth gate once it has verified who is calling; the rest of the request runs as it. Every
+ * gate ends here (requireAuth, requireAgentRun, requireService, a signed Spaces event, ...), so a
+ * search for `enterAs(` finds every place a request's principal comes from.
+ */
 export function enterAs(req: Request, principal: Principal, next: () => void): void {
   byRequest.set(req, principal);
   runAs(principal, next);
@@ -83,6 +100,34 @@ export function enterAs(req: Request, principal: Principal, next: () => void): v
 
 export function isPerson(p: Principal | undefined): p is PersonPrincipal {
   return p?.kind === "user" || p?.kind === "run";
+}
+
+/** A person's principal acting in an org: the only ones that reach org-owned rows. */
+export type PersonInOrg = PersonPrincipal & { orgId: string };
+
+export function isPersonInOrg(p: Principal | undefined): p is PersonInOrg {
+  return isPerson(p) && !!p.orgId;
+}
+
+/** The request's principal when it is a person in an org. */
+export function personInOrg(req: Request): PersonInOrg | undefined {
+  const p = principalOf(req);
+  return isPersonInOrg(p) ? p : undefined;
+}
+
+/**
+ * `fn()` once per request or job for `key` (an org role): later calls in the same context get the
+ * first answer. Outside any context, `fn()` each time.
+ */
+export function memoized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const memo = store.getStore()?.memo;
+  if (!memo) return fn();
+  let hit = memo.get(key) as Promise<T> | undefined;
+  if (!hit) {
+    hit = fn();
+    memo.set(key, hit);
+  }
+  return hit;
 }
 
 /** Whether `userId` is one of the person's ids (canonical, Spaces, workspace aliases). */
@@ -109,6 +154,20 @@ export function addGrant(model: string, where: object, opts: { read?: boolean } 
   const list = ctx.grants.get(model) ?? [];
   list.push({ where, read: !!opts.read });
   ctx.grants.set(model, list);
+}
+
+/**
+ * Run one lookup that may also read `where` rows of `model`, still as the acting principal. The rows
+ * are open to `fn` only, not to the rest of the request: a policy uses it to learn what it needs
+ * before it decides (which conversation an artifact is in). Select only that.
+ */
+export function peek<T>(model: string, where: object, fn: () => T): T {
+  const principal = currentPrincipal();
+  if (!principal) throw new Error("acl: a peek needs a principal");
+  return runAs(principal, () => {
+    addGrant(model, where, { read: true });
+    return fn();
+  });
 }
 
 /** The grants on `model` for a read, or (`write`) only those that also open writes. */
