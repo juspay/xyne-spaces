@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import type { Prisma } from '@prisma/client';
 import { transaction, type TxCapableClient } from '../base';
 import { db } from '@/database/client';
@@ -13,7 +14,8 @@ import type { Db, DbTx } from '@/database/db';
  * this is a bypass operation (see /ACL_BYPASS_AUDIT.md).
  */
 export function createCanvasWithConnectGroupTx(
-  data: Prisma.CanvasUncheckedCreateInput,
+  // The title is sealed (Canvas.title): it may be an UnreadableString (e.g. a ticket's sealed title).
+  data: Omit<Prisma.CanvasUncheckedCreateInput, 'title'> & { title: Prisma.CanvasUncheckedCreateInput['title'] | UnreadableString },
   hostWorkspaceId: string,
   connectId: string,
   client: TxCapableClient = db,

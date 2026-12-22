@@ -1290,7 +1290,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
 
     const previewData: Omit<MessagePreviewData, 'content' | 'attachments' | 'ticket'> & {
       attachments?: typeof attachments;
-      ticket?: Omit<TicketPreviewSnapshot, 'description'>;
+      ticket?: Omit<TicketPreviewSnapshot, 'title' | 'description'>;
     } = {
       url: rawUrl,
       messageId: targetMessage.messageId,
@@ -1306,9 +1306,9 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
       hasAttachment: attachments.length > 0,
       attachments: attachments.length > 0 ? attachments : undefined,
       nestedLinkPreview: legacyNestedLinkPreview ?? undefined,
+      // The title and description are sealed: compose places them (ticketTitle, ticketDescription).
       ticket: ticket ? {
         id: ticket.id,
-        title: ticket.title,
         statusV2: ticket.statusV2,
         priority: ticket.priority,
         xyneId: ticket.xyneId,
@@ -1334,6 +1334,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           content: targetMessage.content,
           ...(contentMaxLength ? { contentMaxLength } : {}),
           attachmentNames: messageAttachments.map((att) => att.originalFilename),
+          ticketTitle: ticket?.title ?? null,
           ticketDescription: ticket?.description ?? null,
           nestedLinkPreviewMd: targetMessage.link_preview_md ?? null,
         },

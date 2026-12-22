@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { teamIntelligenceContentStorageService } from '@/team-intelligence/services/team-intelligence-content-storage.service';
 import {
@@ -112,7 +113,8 @@ export interface UserOverviewDateRangeResult {
   tickets: Array<{
     id: string;
     xyneId: string;
-    title: string;
+    /** Sealed (Ticket.title). */
+    title: UnreadableString;
     statusV2: string;
     priority: string;
     createdBy: string;
@@ -428,7 +430,7 @@ class TeamIntelligenceUserRepository {
     let tickets: Array<{
       id: string;
       xyneId: string;
-      title: string;
+      title: UnreadableString;
       statusV2: string;
       priority: string;
       createdBy: string;

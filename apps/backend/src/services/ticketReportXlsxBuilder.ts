@@ -17,11 +17,13 @@ export interface TicketExportTicket extends DbTicket {
 
 export interface TicketExportLink {
   sourceTicketKey: string;
-  sourceTitle: string;
+  /** Sealed (Ticket.title): a sealed cell, filled in by the dashboard. */
+  sourceTitle: UnreadableString;
   sourceBoardName: string;
   relationshipType: string;
   targetTicketKey: string;
-  targetTitle: string;
+  /** Sealed (Ticket.title): a sealed cell. */
+  targetTitle: UnreadableString;
   targetBoardName: string;
   targetProjectName: string;
   targetStatus: string;
@@ -30,7 +32,8 @@ export interface TicketExportLink {
 
 export interface TicketExportActivity {
   ticketKey: string;
-  ticketTitle: string;
+  /** Sealed (Ticket.title): a sealed cell. */
+  ticketTitle: UnreadableString;
   projectName: string;
   boardName: string;
   timestamp: Date;

@@ -1,5 +1,6 @@
 import { BaseSideEffectHandler } from '../base-handler';
 import { ActivityClassification, TicketStatusV2 } from '@xyne/shared';
+import { UNREADABLE_ZERO_COLUMNS } from '@xyne/spec';
 import type { SideEffectJobConfig, TicketPreviousValue } from '../types';
 import { db } from '@/database/client';
 import { findSubscribedConversationParticipants } from '@/bypassAcl/workspace/zero';
@@ -29,6 +30,9 @@ import { logger } from '@/utils/logger';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
 
 const TICKET_UPDATED_FIELDS: ReadonlyArray<TicketUpdatedField> = TicketUpdatedFieldSchema.options;
+
+/** The ticket's sealed columns (UNREADABLE_ZERO_COLUMNS.tickets): their values are never compared or copied here. */
+const SEALED_FIELDS: ReadonlySet<string> = new Set(UNREADABLE_ZERO_COLUMNS.tickets);
 
 interface TicketActivity {
   activityType: string;
@@ -80,7 +84,13 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     for (const [field, activityType] of Object.entries(fieldMap)) {
       const newValue = args[field];
       const prevValue = (prev as unknown as Record<string, any>)[field];
-      if (newValue !== undefined && newValue !== prevValue) {
+      if (SEALED_FIELDS.has(field)) {
+        // Sealed: sent means changed (ticket.update), and the activity carries no text.
+        if (newValue !== undefined) {
+          activities.push({ activityType, value: { oldValue: null, newValue: null } });
+          changedFields.push(field);
+        }
+      } else if (newValue !== undefined && newValue !== prevValue) {
         activities.push({
           activityType,
           value: {
@@ -109,7 +119,10 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     for (const field of TICKET_UPDATED_FIELDS) {
       const next = args[field];
       const previous = (prev as unknown as Record<string, unknown>)[field];
-      if (next !== undefined && next !== previous) {
+      if (SEALED_FIELDS.has(field)) {
+        // Sealed: sent means changed, and the automation change carries no text (as ticketRepository's).
+        if (next !== undefined) changes[field] = {};
+      } else if (next !== undefined && next !== previous) {
         changes[field] = {
           previousValue: (previous as string | number | null | undefined) ?? null,
           newValue: (next as string | number | null | undefined) ?? null,
@@ -182,8 +195,9 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     const priorityChanged = args.priority !== undefined && args.priority !== prev.priority;
     const etaChanged = args.eta !== undefined && args.eta !== prev.eta;
     const userGroupChanged = args.userGroupId !== undefined && args.userGroupId !== prev.userGroupId;
-    const titleChanged = args.title !== undefined && args.title !== prev.title;
-    const descriptionChanged = args.description !== undefined && args.description !== prev.description;
+    // Sealed: clients send them only when they changed (ticket.update), so sent means changed.
+    const titleChanged = args.title !== undefined;
+    const descriptionChanged = args.description !== undefined;
 
     const hasNotifiableChange = assignedToChanged || stageNameChanged || priorityChanged || etaChanged || userGroupChanged || titleChanged || descriptionChanged;
 
@@ -423,7 +437,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
           await notificationService.sendTicketTitleChangeNotification(
             ticketId,
             notificationRecipients,
-            args.title as string,
             actorId,
           );
           logger.info(`[TicketsSideEffectHandler] Sent title change notification for ticket ${ticketId} to users: ${notificationRecipients.join(', ')}`);
@@ -538,8 +551,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     targetTicketId: string;
     sourceXyneId: string;
     targetXyneId: string;
-    sourceTitle: string;
-    targetTitle: string;
     actorId: string;
     channelId: string | null;
   }): Promise<void> {
@@ -548,8 +559,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       targetTicketId,
       sourceXyneId,
       targetXyneId,
-      sourceTitle,
-      targetTitle,
       actorId,
       channelId,
     } = params;
@@ -580,7 +589,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       ]);
 
       logger.info(
-        `[TicketsSideEffectHandler] Created merge activities: ${sourceXyneId} (${sourceTitle}) → ${targetXyneId} (${targetTitle})`
+        `[TicketsSideEffectHandler] Created merge activities: ${sourceXyneId} → ${targetXyneId}`
       );
     } catch (error) {
       logger.error(`[TicketsSideEffectHandler] Failed to create merge activities:`, error);
@@ -598,8 +607,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     targetTicketId: string;
     sourceXyneId: string;
     targetXyneId: string;
-    sourceTitle: string;
-    targetTitle: string;
     actorId: string;
     channelId: string | null;
   }): Promise<void> {
@@ -608,8 +615,6 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       targetTicketId,
       sourceXyneId,
       targetXyneId,
-      sourceTitle,
-      targetTitle,
       actorId,
       channelId,
     } = params;
@@ -640,7 +645,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
       ]);
 
       logger.info(
-        `[TicketsSideEffectHandler] Created unmerge activities: ${sourceXyneId} (${sourceTitle}) restored from ${targetXyneId} (${targetTitle})`
+        `[TicketsSideEffectHandler] Created unmerge activities: ${sourceXyneId} restored from ${targetXyneId}`
       );
     } catch (error) {
       logger.error(`[TicketsSideEffectHandler] Failed to create unmerge activities:`, error);

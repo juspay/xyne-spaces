@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { DatabaseClient, readReplicaDb } from '@/database/client';
+import type { DbTicket } from '@/database/db';
 import {
   DeskMetricKey,
   DeskMetricsAgentRow,
@@ -851,7 +852,8 @@ const DESK_TICKET_SELECT = {
   aiCategory: true,
   aiSubCategory: true,
 } satisfies Prisma.TicketSelect;
-type DeskTicket = Prisma.TicketGetPayload<{ select: typeof DESK_TICKET_SELECT }>;
+/** As `db` reads it: the title sealed (DbTicket). */
+type DeskTicket = DbTicket<{ select: typeof DESK_TICKET_SELECT }>;
 
 type TicketTag = { tagCategory: string; tag: string };
 

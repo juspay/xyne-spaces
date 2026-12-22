@@ -24,6 +24,7 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { messageSchema } from '@/vespa/src/types';
 import { buildClassifierPrompt } from './prompt';
 import { getThreadTypeVocabulary } from './vocabulary';
+import type { UnreadableString } from '@xyne/spec';
 
 const TAG = '[MessageClassification]';
 
@@ -529,7 +530,8 @@ interface ClassifierInput {
    */
   preceding_messages?: Omit<ClassifierMessage, 'id'>[];
   /** Present when the thread was turned into a ticket. */
-  ticket?: { title: string; description: ShapedUnreadable };
+  /** The title is sealed (Ticket.title): a leaf unreadableJson seals into the input. */
+  ticket?: { title: UnreadableString; description: ShapedUnreadable };
 }
 
 /** One thread type the model returned, with the messages it says justify it. */

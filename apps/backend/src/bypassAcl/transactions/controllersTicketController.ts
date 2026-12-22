@@ -595,6 +595,8 @@ export function createTicketTx(projectId: string, self: TicketController, reques
     return { ticket, conversationId };
   });
 }
+// The MERGED / UNMERGED activity values carry no titles: a ticket's title is sealed and a JSON
+// value cannot hold it (the timeline shows the xyneId).
 export function mergeTicketTx(ticketId: string, targetTicketId: any, userId: string, source: any, target: any) {
   return transaction(['Ticket', 'TicketActivity', 'TicketReferenceMapping'], 'mergeTicket: merge mapping, source archive and both timeline entries must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
     const created = await tx.ticketReferenceMapping.create({
@@ -603,10 +605,10 @@ export function mergeTicketTx(ticketId: string, targetTicketId: any, userId: str
     await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: true, updatedBy: userId } });
 
     await tx.ticketActivity.create({
-      data: { ticketId, updatedBy: userId, workspaceId: source.workspaceId, activityType: ActivityType.MERGED, value: { targetTicketId: target.id, targetTicketXyneId: target.xyneId, targetTicketTitle: target.title } },
+      data: { ticketId, updatedBy: userId, workspaceId: source.workspaceId, activityType: ActivityType.MERGED, value: { targetTicketId: target.id, targetTicketXyneId: target.xyneId } },
     });
     await tx.ticketActivity.create({
-      data: { ticketId: targetTicketId, updatedBy: userId, workspaceId: target.workspaceId, activityType: ActivityType.MERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: source.xyneId, sourceTicketTitle: source.title } },
+      data: { ticketId: targetTicketId, updatedBy: userId, workspaceId: target.workspaceId, activityType: ActivityType.MERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: source.xyneId } },
     });
 
     return created;
@@ -618,10 +620,10 @@ export function unmergeTicketTx(mapping: any, ticketId: string, userId: string, 
     await tx.ticket.update({ where: { id: ticketId }, data: { isArchived: false, updatedBy: userId } });
 
     await tx.ticketActivity.create({
-      data: { ticketId, updatedBy: userId, workspaceId: ticket.workspaceId, activityType: ActivityType.UNMERGED, value: { targetTicketId: mapping.targetTicketId, targetTicketXyneId: mapping.targetTicket.xyneId, targetTicketTitle: mapping.targetTicket.title } },
+      data: { ticketId, updatedBy: userId, workspaceId: ticket.workspaceId, activityType: ActivityType.UNMERGED, value: { targetTicketId: mapping.targetTicketId, targetTicketXyneId: mapping.targetTicket.xyneId } },
     });
     await tx.ticketActivity.create({
-      data: { ticketId: mapping.targetTicketId, updatedBy: userId, workspaceId: mapping.targetTicket.workspaceId, activityType: ActivityType.UNMERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: ticket.xyneId, sourceTicketTitle: ticket.title } },
+      data: { ticketId: mapping.targetTicketId, updatedBy: userId, workspaceId: mapping.targetTicket.workspaceId, activityType: ActivityType.UNMERGED, value: { sourceTicketId: ticketId, sourceTicketXyneId: ticket.xyneId } },
     });
   });
 }

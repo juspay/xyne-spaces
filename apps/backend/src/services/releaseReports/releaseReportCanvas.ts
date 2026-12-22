@@ -44,7 +44,7 @@ const heading = (value: string, level: 1 | 2 | 3): BlockNoteBlock => ({
 });
 
 function buildDevTicketTable(report: ReleaseReport): BlockNoteBlock {
-  const headers = ['Ticket Id', 'Title', 'Dev Owner', 'Type', 'Status', 'Changes', 'QA Owner', 'PR URL'];
+  const headers = ['Ticket Id', 'Dev Owner', 'Type', 'Status', 'Changes', 'QA Owner', 'PR URL'];
   const rows = [
     {
       cells: headers.map((value) => ({
@@ -55,7 +55,6 @@ function buildDevTicketTable(report: ReleaseReport): BlockNoteBlock {
     ...report.devTickets.map((ticket) => ({
       cells: [
         ticket.ticketId,
-        ticket.title,
         ticket.devOwner,
         ticket.type,
         ticket.status,
@@ -124,7 +123,7 @@ export function buildReleaseReportBlocks(report: ReleaseReport): BlockNoteBlock[
   const releaseUrl = `${config.frontendUrl.replace(/\/+$/, '')}/${release.workspaceId}/listProjects/${release.projectId}/releases/${release.ticketId}`;
   const blocks: BlockNoteBlock[] = [
     heading(`Release Report: ${release.xyneId}`, 1),
-    paragraph(text(release.title)),
+    // No release or ticket titles: they are sealed (Ticket.title) and these blocks are plain.
     paragraph(text('Status: ', true), text(release.status)),
     paragraph(text('Project: ', true), text(release.projectName)),
     paragraph(text('Created: ', true), text(new Date(release.createdAt).toLocaleString('en-US'))),

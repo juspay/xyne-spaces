@@ -47,7 +47,8 @@ export interface DeskMetricsTicketRow<Text = string> {
   ticketId: string;
   xyneId: string | null;
   channelId: string;
-  title: string | null;
+  /** Sealed on the server (Ticket.title): `Text` there, the opened text on the client. */
+  title: Text | null;
   createdAt: number; // epoch ms
   priority: string;
   stageName: string | null;

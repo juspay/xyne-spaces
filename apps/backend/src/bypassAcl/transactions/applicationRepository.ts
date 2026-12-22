@@ -4,6 +4,7 @@ import { TicketPriority, ActivityType } from '@xyne/shared';
 import { dualWriteTicketTag } from '@/services/ticketTagDualWriteService';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
+import { ticketTitleHash } from '@/utils/ticketTitle';
 
 
 export function createApplicationSubTicketsTx(opts: CreateApplicationSubTicketsOpts, self: ApplicationRepository) {
@@ -36,9 +37,11 @@ export function createApplicationSubTicketsLockedTx(projectId: string, prLinksBy
       select: { name: true, defaultTicketStatusV2: true },
     });
 
+    const ticketTitle = `${parentTitle} - ${application.name}`;
     const ticket = await tx.ticket.create({
       data: {
-        title: `${parentTitle} - ${application.name}`,
+        title: ticketTitle,
+        titleHash: await ticketTitleHash(ticketTitle, ticketWorkspaceId),
         description: `Release ticket for ${application.name} application.${prLinksSection}`,
         createdBy,
         updatedBy: createdBy,

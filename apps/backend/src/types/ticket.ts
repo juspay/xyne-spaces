@@ -42,7 +42,8 @@ export interface CreateTicketRequest {
 
 export interface GetTicketDetailsResponse {
   id: string;
-  title: string;
+  /** Sealed (Ticket.title). */
+  title: UnreadableString;
   /** The description the create request sent (the stored Ticket.description is sealed). */
   description: string;
   status: TicketStatusV2;

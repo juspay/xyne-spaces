@@ -701,7 +701,8 @@ export const mapTicket = async (args: InsertValue<TicketsSchema>): Promise<Vespa
     assignedTo: args.assignedTo || "",
     createdBy: args.createdBy,
     closedBy: args.closedBy || "",
-    title: args.title,
+    // Sealed (tickets.title): opened only here, for the search document (textForIndex).
+    title: textForIndex(args.title) ?? '',
     workflowType: "",// later we should populate workflow type
     description,
     chunks: chunkPlainText(extractPlainTextFromHtml(description || '')),
@@ -1258,8 +1259,9 @@ export const mapRCAParts = async (args: RCAWithRelations, workspaceId?: string, 
   const doc: VespaFileDocument = {
     docType: VespaDocType.FILE,
     docId: args.id,
-    fileName: `RCA-${args.ticketTitle || args.ticketId}`,
-    description: textForIndex(args.summary) || `Root Cause Analysis for ticket ${args.ticketTitle || args.ticketId}`,
+    // Named by the ticket's xyneId: its title is sealed.
+    fileName: `RCA-${args.ticketXyneId || args.ticketId}`,
+    description: textForIndex(args.summary) || `Root Cause Analysis for ticket ${args.ticketXyneId || args.ticketId}`,
     chunks: [],
     chunks_pos: [],
     image_chunks: [],

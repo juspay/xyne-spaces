@@ -13,6 +13,7 @@ import { copyChannelFieldsToTicket } from '@/services/channelFieldService';
 import { generateTicketId } from './transactions/ticketIdService';
 import { asService, transaction } from './base';
 import type { DbTicket } from '@/database/db';
+import { ticketTitleHash } from '@/utils/ticketTitle';
 
 const CHANNELS_DESK_TABLES = [
   'Conversation',
@@ -106,6 +107,7 @@ export async function insertChannelsDeskTicket(args: {
       const ticket = await tx.ticket.create({
         data: {
           title: args.title,
+          titleHash: await ticketTitleHash(args.title, args.workspaceId),
           description: args.description,
           createdBy: args.createdBy,
           updatedBy: args.createdBy,

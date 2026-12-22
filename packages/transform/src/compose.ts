@@ -205,7 +205,15 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       ...preview,
       content: inputs.contentMaxLength ? content.slice(0, inputs.contentMaxLength) : content,
       ...(preview.attachments ? { attachments: preview.attachments.map((a, i) => ({ ...a, originalFilename: names[i] ?? '' })) } : {}),
-      ...(preview.ticket ? { ticket: { ...preview.ticket, description: (inputs.ticketDescription as unknown as string | null) ?? '' } } : {}),
+      ...(preview.ticket
+        ? {
+            ticket: {
+              ...preview.ticket,
+              title: (inputs.ticketTitle as unknown as string | null | undefined) ?? preview.ticket.title ?? '',
+              description: (inputs.ticketDescription as unknown as string | null) ?? '',
+            },
+          }
+        : {}),
       ...(nested ? { nestedLinkPreview: nested as unknown as Record<string, unknown> } : {}),
     });
     if (md === null) throw new Error('messagePreviewMd: no messageId or url');

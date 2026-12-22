@@ -443,10 +443,11 @@ export type AppCustomFormData = Omit<TicketCustomFormData, 'fields'> & {
   fields: (Omit<TicketCustomFormFieldValue, 'value'> & { value: UnreadableString | null })[];
 };
 
-export interface MerchantTicketListItem {
+export type MerchantTicketListItem = {
   ticketId: string;
   xyneId: string;
-  title: string;
+  /** Sealed (Ticket.title). */
+  title: UnreadableString;
   statusV2: string;
   stageName: string;
   priority: string;
@@ -464,7 +465,7 @@ export interface MerchantTicketListItem {
   assignedToUser?: TicketUserInfo | null;
   createdBy?: string;
   createdByUser?: TicketUserInfo | null;
-}
+};
 
 /**
  * Identity details of a user attached to a ticket (assignee / creator / updater).

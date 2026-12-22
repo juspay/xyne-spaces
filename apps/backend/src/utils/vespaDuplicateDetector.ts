@@ -9,11 +9,12 @@ import { type VespaTicketDocument, type VespaSearchResponse } from '@/vespa/src/
 import { logger } from '@/utils/logger';
 import { escapeYqlString } from '@/utils/yqlEscape';
 import { repositories } from '@/database/repositories';
+import { db } from '@/database/client';
+import { ticketTitleHash } from '@/utils/ticketTitle';
 
 export interface DuplicateMatch {
   conversationId: string;
   ticketId: string;
-  subject: string;
   createdAt: Date;
 }
 
@@ -83,15 +84,17 @@ async function checkTicketMatch(
   ticket: VespaTicketDocument,
   channelId: string,
   emailFrom: string,
-  normalizedSubject: string,
+  subjectHashIn: (workspaceId: string) => Promise<string | null>,
   incomingEmailDomain: string
 ): Promise<boolean> {
   // Skip terminal tickets — both COMPLETED (resolved) and CANCELLED (invalid/rejected)
   // should not accept new emails via auto-merge.
   if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') return false;
 
-  // Check subject match
-  if (normalizeEmailSubject(ticket.title) !== normalizedSubject) return false;
+  // Check subject match. The ticket's title is sealed: it matches by its keyed hash
+  // (Ticket.titleHash, fact `subjectHash`: reply / forward prefixes aside), never by its text.
+  const stored = await db.ticket.findUnique({ where: { id: ticket.docId }, select: { titleHash: true, workspaceId: true } });
+  if (!stored?.titleHash || stored.titleHash !== (await subjectHashIn(stored.workspaceId))) return false;
 
   // Check channel match
   const ticketData = ticket as any;
@@ -152,7 +155,18 @@ export async function findDuplicateEmailConversation(
   const excludeCondition = excludeTicketId ? ` and docId != "${escapeYqlString(excludeTicketId)}"` : '';
   const yql = `select * from sources ticket where docType contains "ticket" and title contains "${escapeYqlString(normalizedSubject)}" and channelId contains "${escapeYqlString(channelId)}"${excludeCondition}`;
 
-  logger.info('[VESPA_DUPLICATE_SEARCH]', { channelId, emailFrom, normalizedSubject, excludeTicketId });
+  logger.info('[VESPA_DUPLICATE_SEARCH]', { channelId, excludeTicketId });
+
+  // The incoming subject's keyed hash, once per workspace (the key is the workspace's).
+  const subjectHashes = new Map<string, Promise<string | null>>();
+  const subjectHashIn = (workspaceId: string): Promise<string | null> => {
+    let hash = subjectHashes.get(workspaceId);
+    if (!hash) {
+      hash = ticketTitleHash(emailSubject, workspaceId);
+      subjectHashes.set(workspaceId, hash);
+    }
+    return hash;
+  };
 
   try {
     const response = await vespaClient.search<VespaSearchResponse>({
@@ -176,7 +190,7 @@ export async function findDuplicateEmailConversation(
         ticket,
         channelId,
         extractedEmailFrom,
-        normalizedSubject,
+        subjectHashIn,
         incomingEmailDomain
       );
 
@@ -187,7 +201,6 @@ export async function findDuplicateEmailConversation(
         logger.info('[VESPA_DUPLICATE_MATCH] Found match', {
           ticketId: ticket.docId,
           conversationId: ticket.convId,
-          subject: ticket.title,
           domain: firstEmailDomain,
         });
 
@@ -196,7 +209,6 @@ export async function findDuplicateEmailConversation(
           match: {
             conversationId: ticket.convId,
             ticketId: ticket.docId,
-            subject: ticket.title,
             createdAt: new Date(ticket.createdAt),
           },
         };
@@ -209,7 +221,6 @@ export async function findDuplicateEmailConversation(
     logger.error('Vespa duplicate search failed', {
       error: error instanceof Error ? error.message : 'Unknown error',
       channelId,
-      emailSubject,
     });
     return { isDuplicate: false, reason: 'Vespa search failed, allowing creation' };
   }

@@ -200,7 +200,9 @@ export class ReleaseReportService {
       const reportedOwner = resolveUser(devTicket?.createdBy);
       reportDevTickets.push({
         ticketId: ticketXyneId,
-        title: devTicket?.title ?? artRow.ticketId,
+        // Ticket titles are sealed and the report canvas is built here as plain blocks: no title
+        // (the ticket goes by its xyneId; the release page shows titles client-side).
+        title: '',
         devOwner: assignedOwner ?? reportedOwner ?? 'Unknown',
         type: devTicket?.ticketType ?? '',
         status: devTicket?.stageName ?? 'Unknown',
@@ -218,7 +220,8 @@ export class ReleaseReportService {
       release: {
         ticketId: ticket.id,
         xyneId: ticket.xyneId,
-        title: ticket.title,
+        // Sealed (see the dev tickets above).
+        title: '',
         status: ticket.stageName,
         projectId: ticket.project.id,
         projectName: ticket.project.name,
@@ -334,7 +337,7 @@ export class ReleaseReportService {
     try {
       const messageContent = `## Release Report ${canvas.action === 'created' ? 'Published' : 'Updated'}
 
-A full release report for **${report.release.xyneId} - ${report.release.title}** is available.
+A full release report for **${report.release.xyneId}** is available.
 
 [View Release Report](${canvasUrl})`;
       const existingMessage = await this.messageRepository.findExistingReleaseReportMessage(

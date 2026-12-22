@@ -255,13 +255,13 @@ export const joinTextTemplate = declareComposeTemplate({
 
 /**
  * `conversations.ticket_md`: the ticket card snapshot (serializeTicketMd), sealed because it
- * carries the ticket's description. Everything else in it is plain ticket data.
+ * carries the ticket's title and description. Everything else in it is plain ticket data.
  */
 export const ticketMdTemplate = declareComposeTemplate({
   name: 'ticketMd',
   inputs: z.object({
     id: z.string().min(1),
-    title: z.string().nullable().optional(),
+    title: unreadableString().nullable().optional(),
     description: unreadableString().nullable().optional(),
     statusV2: z.string().nullable().optional(),
     priority: z.string().nullable().optional(),
@@ -355,6 +355,8 @@ export const messagePreviewMdTemplate = declareComposeTemplate({
     content: unreadableString(),
     contentMaxLength: z.number().int().positive().optional(),
     attachmentNames: z.array(unreadableString()).optional(),
+    /** The linked ticket's title and description (both sealed), placed into `preview.ticket`. */
+    ticketTitle: unreadableString().nullable().optional(),
     ticketDescription: unreadableString().nullable().optional(),
     nestedLinkPreviewMd: unreadableString().nullable().optional(),
   }),

@@ -1663,8 +1663,8 @@ export const queries = defineQueries({
       if (searchQuery && searchQuery.trim()) {
         const q = searchQuery.trim();
         query = query.where(helpers =>
+          // Not the ticket's title: it is sealed (tickets.title) and cannot be matched in Postgres.
           helpers.or(
-            helpers.exists('ticket', ticket => ticket.where('title', 'ILIKE', `%${q}%`)),
             helpers.exists('ticket', ticket => ticket.where('xyneId', 'ILIKE', `%${q}%`)),
             helpers.cmp('workflowName', 'ILIKE', `%${q}%`),
           ),
@@ -5615,8 +5615,8 @@ export const queries = defineQueries({
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
-      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
-      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      // Ids of tickets whose title matched in Vespa. Titles are sealed (tickets.title) and cannot
+      // be matched in Postgres: without these the search matches the xyneId only.
       titleMatchIds: z.array(z.string()).optional(),
     }),
     ({ args: { search, limit, titleMatchIds } }) => {
@@ -5626,11 +5626,7 @@ export const queries = defineQueries({
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
         query = query.where(helpers => {
-          const titleMatch = titleMatchIds
-            ? titleMatchIds.length > 0
-              ? [helpers.cmp('id', 'IN', titleMatchIds)]
-              : []
-            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          const titleMatch = titleMatchIds && titleMatchIds.length > 0 ? [helpers.cmp('id', 'IN', titleMatchIds)] : [];
           return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
         });
       }
@@ -5642,8 +5638,8 @@ export const queries = defineQueries({
     z.object({
       search: z.string().optional(),
       limit: z.number().optional(),
-      // Ids of tickets whose title matched in Vespa; when given they replace title ILIKE
-      // (titles are encrypted in Postgres). Callers that omit it keep the ILIKE.
+      // Ids of tickets whose title matched in Vespa. Titles are sealed (tickets.title) and cannot
+      // be matched in Postgres: without these the search matches the xyneId only.
       titleMatchIds: z.array(z.string()).optional(),
     }),
     ({ args: { search, limit, titleMatchIds } }) => {
@@ -5658,11 +5654,7 @@ export const queries = defineQueries({
       if (search && search.trim()) {
         const searchValue = `%${search.trim()}%`;
         query = query.where(helpers => {
-          const titleMatch = titleMatchIds
-            ? titleMatchIds.length > 0
-              ? [helpers.cmp('id', 'IN', titleMatchIds)]
-              : []
-            : [helpers.cmp('title', 'ILIKE', searchValue)];
+          const titleMatch = titleMatchIds && titleMatchIds.length > 0 ? [helpers.cmp('id', 'IN', titleMatchIds)] : [];
           return helpers.or(helpers.cmp('xyneId', 'ILIKE', searchValue), ...titleMatch);
         });
       }

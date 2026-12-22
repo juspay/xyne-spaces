@@ -1020,7 +1020,7 @@ export class TicketReportService {
             }),
             prisma.ticket.findMany({
               where: { id: { in: ids }, workspaceId: ctx.exportRecord.workspaceId },
-              select: { id: true, xyneId: true, title: true },
+              select: { id: true, xyneId: true },
             }),
             prisma.formFields.findMany({
               where: {
@@ -1038,9 +1038,8 @@ export class TicketReportService {
     for (const entities of [boards, projects, channels, groups, ticketTags, projectTags, stages]) {
       entities.forEach(entity => humanNameById.set(entity.id, entity.name));
     }
-    referencedTickets.forEach(ticket =>
-      humanNameById.set(ticket.id, `${ticket.xyneId} — ${ticket.title}`),
-    );
+    // A referenced ticket by its xyneId: its title is sealed and these values are joined as text.
+    referencedTickets.forEach(ticket => humanNameById.set(ticket.id, ticket.xyneId));
     fields.forEach(field => {
       const label = field.globalField?.fieldName ?? field.fieldName;
       if (label) humanNameById.set(field.id, label);

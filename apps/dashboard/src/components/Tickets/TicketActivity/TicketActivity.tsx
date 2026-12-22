@@ -126,14 +126,19 @@ export const getActivityDescription = (
 
   switch (activity.activityType) {
     case ActivityType.TITLE:
+      // The title is sealed: newer TITLE activities carry no text ({ field: 'title' }), like
+      // DESCRIPTION. Older ones still show their old / new title.
       return {
         description: 'updated title',
-        details: (
-          <>
-            from <span className='font-semibold'>{value?.oldValue || ''}</span> to{' '}
-            <span className='font-semibold'>{value?.newValue || ''}</span>
-          </>
-        ),
+        details:
+          value?.oldValue || value?.newValue ? (
+            <>
+              from <span className='font-semibold'>{value?.oldValue || ''}</span> to{' '}
+              <span className='font-semibold'>{value?.newValue || ''}</span>
+            </>
+          ) : (
+            ''
+          ),
       };
 
     case ActivityType.DESCRIPTION:

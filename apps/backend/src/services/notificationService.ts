@@ -1522,7 +1522,8 @@ class NotificationService {
 
       await this.createNotification(assignedTo, {
         title: 'Ticket Assigned',
-        message: `You have been assigned to ticket "${ticket.title}"`,
+        // The title is sealed and a notification is plain text: the ticket goes by its xyneId.
+        message: `You have been assigned to ticket #${ticket.xyneId}`,
         type: NotificationType.TICKET_ASSIGNMENT,
         relatedEntityType: 'ticket',
         relatedEntityId: ticketId,
@@ -1595,7 +1596,8 @@ class NotificationService {
       }
 
       const stageLabel = stageName ? ` for stage "${stageName}"` : '';
-      const ticketLabel = ticket.title ? `"${ticket.title}"` : `#${ticket.xyneId}`;
+      // The title is sealed and a notification is plain text: the ticket goes by its xyneId.
+      const ticketLabel = `#${ticket.xyneId}`;
 
       const title =
         kind === 'REQUESTED'
@@ -2336,10 +2338,10 @@ class NotificationService {
     }
   }
 
+  /** The title is sealed: the notification says it changed, without the text. */
   async sendTicketTitleChangeNotification(
     ticketId: string,
     recipients: string[],
-    newTitle: string,
     actorId: string,
   ): Promise<void> {
     if (recipients.length === 0) return;
@@ -2366,7 +2368,7 @@ class NotificationService {
 
       const ticketDisplayId = ticket.xyneId || ticket.id;
       const title = 'Title Changed';
-      const message = `Ticket '${ticketDisplayId}' renamed to ${newTitle}`;
+      const message = `Ticket '${ticketDisplayId}' was renamed`;
 
       await Promise.allSettled(
         recipients.map(async (userId) => {
@@ -2395,7 +2397,6 @@ class NotificationService {
               actorId,
               channelId: ticket.channelId,
               conversationId: ticket.conversationId,
-              newTitle,
             },
           }, { sendDesktop: receiveDesktop, sendMobile: receiveMobile });
         }),

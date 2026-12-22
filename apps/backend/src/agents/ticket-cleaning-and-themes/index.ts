@@ -22,7 +22,8 @@ import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.j
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 
 export interface TicketDescriptionCleanerInput {
-  title: string;
+  /** Plain text, or the ticket's sealed title (a leaf of the sealed prompt input). */
+  title: string | UnreadableString;
   /** Plain text, or the sealed description (shaped: HTML stripped inside the compose). */
   description: string | UnreadableString | ShapedUnreadable;
   description_images?: string[];

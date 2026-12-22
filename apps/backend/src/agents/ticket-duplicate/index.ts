@@ -61,7 +61,8 @@ export interface TicketDuplicateMatch {
 }
 
 export interface TicketDuplicateInput {
-  readonly title: string;
+  /** Plain when typed into a form; a saved ticket's title is sealed. */
+  readonly title: string | UnreadableString;
   /** Plain when typed into a form; a saved ticket's description is sealed. */
   readonly description: string | UnreadableString;
   readonly candidates: readonly TicketDuplicateCandidateInput[];
@@ -146,7 +147,7 @@ const formatCandidateList = async (
 };
 
 const buildPrompt = async (input: TicketDuplicateInput, workspaceId: string | undefined): Promise<UnreadableText> => {
-  const formattedTitle = normalizePromptText(input.title, MAX_TITLE_LENGTH);
+  const formattedTitle = await promptText(input.title, MAX_TITLE_LENGTH, workspaceId);
   const formattedDescription = await promptText(input.description, MAX_DESCRIPTION_LENGTH, workspaceId);
   const candidateList = await formatCandidateList(input.candidates, workspaceId);
 
@@ -289,8 +290,8 @@ async function scoreWithJev(
   const candidates = input.candidates.slice(0, JEV_MAX_CANDIDATES);
   const state = {
     new_ticket: {
-      title: normalizePromptText(input.title, MAX_TITLE_LENGTH),
-      // A sealed description is one whole value of the state: the egress gateway opens it.
+      // A sealed title or description is one whole value of the state: the egress gateway opens it.
+      title: await promptText(input.title, MAX_TITLE_LENGTH, workspaceId),
       description: await promptText(input.description, JEV_NEW_TICKET_DESCRIPTION_LENGTH, workspaceId),
     },
   };

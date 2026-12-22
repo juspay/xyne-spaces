@@ -36,6 +36,7 @@ const buildTicketFromSummary = (summary: TicketCardSummary, workspaceId: string)
   return {
     id: summary.id,
     title: summary.title ?? '',
+    titleHash: null,
     description: summary.description ?? '',
     status: TicketStatus.NEW,
     statusV2: summary.statusV2 ?? TicketStatusV2.TODO,

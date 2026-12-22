@@ -300,7 +300,8 @@ export const ticket = route('/ticket', {
       }),
     ),
     response: z.object({
-      items: z.array(z.record(z.string(), z.unknown())),
+      // The title is sealed (Ticket.title).
+      items: z.array(z.looseObject({ title: unreadableString() })),
       nextCursor: z.string().nullable().optional(),
       hasMore: z.boolean(),
     }),
@@ -382,7 +383,8 @@ export const ticket = route('/ticket', {
     path: '/list/search',
     body: ticketSearchBody,
     response: z.object({
-      items: z.array(z.looseObject({ customFormData: customFormData.nullish() })),
+      // The title is sealed (Ticket.title).
+      items: z.array(z.looseObject({ title: unreadableString(), customFormData: customFormData.nullish() })),
       nextCursor: z.string().optional(),
       hasMore: z.boolean(),
     }),
@@ -428,7 +430,7 @@ export const ticket = route('/ticket', {
   /**
    * GET /apps/ticket/:xyneId (a xyneId or an id): the ticket row with its users, custom form data and
    * history. Last: its one-segment `:xyneId` would capture `/boards`, `/listBySender` and the other literal paths. The
-   * description is sealed; a DESCRIPTION history row's change is sealed too (its `{ field,
+   * title and description are sealed; a DESCRIPTION history row's change is sealed too (its `{ field,
    * oldValue, newValue }` as JSON text), so it comes as `valueText`, with `value` null.
    */
   info: {
@@ -437,6 +439,7 @@ export const ticket = route('/ticket', {
     params: z.object({ xyneId: z.string() }),
     query: z.object({ historyLimit: z.string().optional() }),
     response: z.looseObject({
+      title: unreadableString(),
       description: unreadableString().nullable(),
       customFormData: customFormData.nullish(),
       history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })),

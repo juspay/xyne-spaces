@@ -746,7 +746,8 @@ export async function claimLockedTicket(
       stageName: ticket.stageName,
       statusV2: ticket.statusV2,
       priority: ticket.priority,
-      title: ticket.title,
+      // Sealed: never compared or copied (the side effect treats a sent title / description as changed).
+      title: null,
       description: null,
       eta: ticket.eta?.getTime() ?? null,
       boardId: ticket.boardId,

@@ -166,6 +166,7 @@ export const ticketTable = table('tickets')
   .columns({
     id: string(),
     title: string(),
+    titleHash: string().optional(), // Keyed hash of the sealed title (fact `subjectHash`); the server sets it
     description: string(),
     status: enumeration<TicketStatus>(),  // Deprecated - use statusV2
     statusV2: enumeration<TicketStatusV2>(),

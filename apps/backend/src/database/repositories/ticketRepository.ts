@@ -45,6 +45,7 @@ import { createTicketTx, createTicketWithClient } from '@/bypassAcl/transactions
 import { updateTicketStageTx, updateTicketStageFlowGuardedTx } from '@/bypassAcl/transactions/ticketRepository';
 import type { Db, DbTx } from '@/database/db';
 import { descriptionActivityValue } from '@/utils/descriptionActivity';
+import { ticketTitleHash, titleActivityValue } from '@/utils/ticketTitle';
 
 //import { queueTicketIngestion } from '@/queues/vespaQueue';
 
@@ -828,13 +829,14 @@ export class TicketRepository {
 
     let prevSnapshot: {
       statusV2: TicketStatusV2 | null;
-      title: string | null;
+      title: UnreadableString | null;
       description: UnreadableString | null;
       priority: TicketPriority | null;
       eta: Date | null;
       ticketType?: string | null;
       isArchived?: boolean | null;
     } | null = null;
+    let prevWorkspaceId: string | null = null;
     if (needsPrevRead) {
       const prev = await prisma.ticket.findUnique({
         where: { id: ticketId },
@@ -846,8 +848,10 @@ export class TicketRepository {
           eta: true,
           ticketType: true,
           isArchived: true,
+          workspaceId: true,
         },
       });
+      prevWorkspaceId = prev?.workspaceId ?? null;
       prevSnapshot = prev
         ? {
             statusV2: prev.statusV2 as TicketStatusV2,
@@ -865,6 +869,8 @@ export class TicketRepository {
       data.statusUpdatedAt = data.updatedAt;
     }
 
+    // The title's keyed hash goes with every title write (utils/ticketTitle).
+    if (fields.title !== undefined && prevWorkspaceId) data.titleHash = await ticketTitleHash(fields.title, prevWorkspaceId);
     const updatedTicket = await prisma.ticket.update({ where: { id: ticketId }, data });
     if (fields.description !== undefined) {
       await upsertTicketDescription(
@@ -908,12 +914,14 @@ export class TicketRepository {
         changes.statusV2 = { previousValue: previousStatus, newValue: fields.statusV2 };
       }
 
-      if (fields.title !== undefined && prevSnapshot.title !== fields.title) {
-        activities.push({
-          activityType: ActivityType.TITLE,
-          value: { field: 'title', oldValue: prevSnapshot.title, newValue: fields.title },
-        });
-        changes.title = { previousValue: prevSnapshot.title, newValue: fields.title };
+      if (fields.title !== undefined) {
+        // An UnreadableString, like the description: changed-or-not is decided on digests, and the
+        // activity and the automation change carry no text (utils/ticketTitle).
+        const titleActivity = await titleActivityValue(prevSnapshot.title, fields.title, updatedTicket.workspaceId);
+        if (titleActivity) {
+          activities.push({ activityType: ActivityType.TITLE, value: titleActivity });
+          changes.title = {};
+        }
       }
 
       if (fields.description !== undefined) {

@@ -5,6 +5,8 @@ import { useAllVisibleChannels } from '../../../hooks/useChannels';
 import { usePlatform } from '../../../hooks/usePlatform';
 
 import { parseTicketMd, parseSubTicketsMd } from '@xyne/shared';
+import { useCachedQuery } from '../../../hooks/useCachedQuery';
+import { queries } from '../../../zero/queries';
 import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.types';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 import { standaloneNavigate } from '../../../utils/electronApp';
@@ -146,7 +148,16 @@ const SubTicketsTree: React.FC<{
     () => new Set(visibleChannels.map(channel => channel.id)),
     [visibleChannels],
   );
-  const { total, items } = useMemo(() => parseSubTicketsMd(subTicketsMd), [subTicketsMd]);
+  const { total, items: mdItems } = useMemo(() => parseSubTicketsMd(subTicketsMd), [subTicketsMd]);
+  // sub_tickets_md carries no title (it is sealed): each child's comes from its synced tickets row.
+  const childIds = useMemo(() => mdItems.map(child => child.id), [mdItems]);
+  const [childTickets] = useCachedQuery(queries.ticketsByIds({ ticketIds: childIds }), {
+    enabled: childIds.length > 0,
+  });
+  const items = useMemo(() => {
+    const titles = new Map(childTickets.map(ticket => [ticket.id, ticket.title]));
+    return mdItems.map(child => ({ ...child, title: child.title || titles.get(child.id) || '' }));
+  }, [mdItems, childTickets]);
 
   if (items.length === 0) return null;
 

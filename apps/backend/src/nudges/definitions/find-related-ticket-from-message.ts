@@ -329,8 +329,7 @@ export const findRelatedTicketFromMessage: NudgeDefinition<
       where: { id: agentResult.ticketId },
       select: {
         id: true,
-        title: true,
-        description: true,
+        xyneId: true,
         status: true,
         statusV2: true,
         channelId: true,
@@ -364,7 +363,8 @@ export const findRelatedTicketFromMessage: NudgeDefinition<
 
     return [
       {
-        title: `Related ticket: ${agentResult.title || ticket.title || 'Existing ticket found'}`,
+        // The ticket's own title is sealed: the fallback is its xyneId.
+        title: `Related ticket: ${agentResult.title || ticket.xyneId || 'Existing ticket found'}`,
         description: agentResult.reason || 'A related ticket was found for this message.',
         ...(shouldRestrictVisibility ? { visibleTo: context.message.senderId } : {}),
         actions,

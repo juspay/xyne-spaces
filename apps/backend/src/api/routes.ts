@@ -818,6 +818,8 @@ import {
   leaveCall,
   callRoutingBackfillRun,
   callRoutingBackfillStatus,
+  ticketTitleBackfillRun,
+  ticketTitleBackfillStatus,
   chatWithBot,
   ingestWebhook,
   ingestWebhookCheck,
@@ -1850,6 +1852,10 @@ export const routes = implement(api, {
     callRoutingBackfill: {
       status: callRoutingBackfillStatus,
       run: callRoutingBackfillRun,
+    },
+    ticketTitleBackfill: {
+      status: ticketTitleBackfillStatus,
+      run: ticketTitleBackfillRun,
     },
     canvasMigration: {
       m1Run: canvasMigrationM1Run,

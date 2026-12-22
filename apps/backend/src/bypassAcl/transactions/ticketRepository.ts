@@ -11,6 +11,7 @@ import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService
 import { TicketStatusV2, TicketPriority, PRStatusEvent, parseTicketEtaManagement, mergeTicketEtaManagement, parseBoardEtaManagement, PRActivityValue, ActivityType } from '@xyne/shared';
 import { Prisma } from '@prisma/client';
 import type { Db, DbTx } from '@/database/db';
+import { ticketTitleHash } from '@/utils/ticketTitle';
 
 /**
  * Ticket creation + initial stage visit + the ETA domain-service evaluation, run on whichever
@@ -32,6 +33,8 @@ export async function createTicketWithClient(client: PrismaTransaction | Db, dat
     data: {
       ...(data.id && { id: data.id }),
       title: data.title,
+      // The title's keyed hash goes with every title write (utils/ticketTitle).
+      titleHash: await ticketTitleHash(data.title, data.workspaceId),
       description: data.description,
       createdBy: data.createdBy,
       updatedBy: data.updatedBy,

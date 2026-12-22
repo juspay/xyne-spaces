@@ -13,7 +13,8 @@ export const formsRepository = new FormsRepository();
 export type RCAWithRelations = DbRCA & {
 	impacts: DbImpact[];
 	coes: DbCOE[];
-	ticketTitle?: string;
+	/** The RCA's ticket's xyneId (its title is sealed): what the RCA's search document is named by. */
+	ticketXyneId?: string;
 };
 
 type FetchRCAOptions = {
@@ -238,14 +239,14 @@ export class ReleaseRepository {
 
 		const ticket = await prisma.ticket.findUnique({
 			where: { id: rca.ticketId },
-			select: { title: true },
+			select: { xyneId: true },
 		});
 
 		if (!includeImpacts && !includeCOEs) {
-			return { ...rca, ticketTitle: ticket?.title };
+			return { ...rca, ticketXyneId: ticket?.xyneId };
 		}
 
-		const result: RCAWithRelations = { ...rca, impacts: [], coes: [], ticketTitle: ticket?.title };
+		const result: RCAWithRelations = { ...rca, impacts: [], coes: [], ticketXyneId: ticket?.xyneId };
 
 		if (includeImpacts) {
 			result.impacts = await prisma.impact.findMany({

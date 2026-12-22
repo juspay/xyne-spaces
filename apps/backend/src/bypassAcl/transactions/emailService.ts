@@ -13,8 +13,10 @@ import { transaction, inWorkspace } from '../base';
 import type { ExternalSourceLink } from '@/services/emailService';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
 import type { DbConversation, DbTx } from '@/database/db';
+import { ticketTitleHash } from '@/utils/ticketTitle';
 
-export function updateExternalInteractionTx(self: EmailService, emailChanged: boolean, params: UpdateExternalInteractionParams, currentEmail: any, currentTicket: any, ticketChanged: boolean) {
+/** `titleHash`: the new subject's keyed hash (utils/ticketTitle), set with the title when the subject changed. */
+export function updateExternalInteractionTx(self: EmailService, emailChanged: boolean, params: UpdateExternalInteractionParams, currentEmail: any, currentTicket: any, ticketChanged: boolean, titleHash?: string | null) {
   return transaction(['Conversation', 'Email', 'Ticket'], 'updateExternalInteraction: email update plus ticket update and conversation md sync must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     const email = emailChanged
       ? await tx.email.update({
@@ -40,6 +42,7 @@ export function updateExternalInteractionTx(self: EmailService, emailChanged: bo
       where: { id: currentTicket.id },
       data: {
         ...(params.subject !== undefined && { title: params.subject }),
+        ...(titleHash !== undefined && { titleHash }),
         description: params.body,
         ...(params.updatedBy && { updatedBy: params.updatedBy }),
       },
@@ -99,6 +102,7 @@ export function createConversationWithEmailTx(self: EmailService, channelId: str
     const createdTicket = await tx.ticket.create({
       data: {
         title: ticketTitle,
+        titleHash: await ticketTitleHash(ticketTitle, channel.workspaceId),
         description: emailBody,
         createdBy: userId,
         updatedBy: userId,
@@ -145,14 +149,15 @@ export function addEmailToConversationTx(self: EmailService, emailData: { create
     return created;
   }, { maxWait: 5_000, timeout: 15_000 });
 }
-export function createConversationFromEmailTx(self: EmailService, projectId: string, ticketTitle: string, emailBody: UnreadableString, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
+export function createConversationFromEmailTx(self: EmailService, projectId: string, ticketTitle: { title: UnreadableString; titleHash: string | null }, emailBody: UnreadableString, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
   return transaction(['Project', 'Ticket'], 'createConversationFromEmail: ticket id sequence plus ticket insert must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     // Generate xyneId using project-scoped format
     const xyneId = await generateTicketId(tx, projectId);
 
     return await tx.ticket.create({
       data: {
-        title: ticketTitle,
+        title: ticketTitle.title,
+        titleHash: ticketTitle.titleHash,
         description: emailBody,
         createdBy: userId,
         updatedBy: userId,
@@ -210,6 +215,7 @@ export async function ingestEmailThreadTx(boardId: string | undefined, channelId
       const createdTicket = await tx.ticket.create({
         data: {
           title: firstEmail.subject,
+          titleHash: await ticketTitleHash(firstEmail.subject, channel.workspaceId),
           description: firstEmail.body,
           createdBy: userId,
           updatedBy: userId,

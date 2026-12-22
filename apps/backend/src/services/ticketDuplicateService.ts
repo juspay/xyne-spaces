@@ -225,10 +225,11 @@ const QUERY_DESCRIPTION_MAX_LENGTH = 1500;
 
 // Desk tickets carry raw HTML email bodies, so strip markup before it reaches the
 // lexical term and the embedding.
-// A saved ticket's description is sealed: there is no sealed-capable search query yet, so
-// the query is its title alone then (the LLM / Jev analysis still gets the description).
-const buildDuplicateSearchQuery = (title: string, description: string | UnreadableString): string => {
-  const plainTitle = extractPlainTextFromHtml(title).trim() || title.trim();
+// A saved ticket's title and description are sealed: there is no sealed-capable search query
+// yet, so a sealed part is left out of the query (the LLM / Jev analysis still gets both). A
+// saved ticket (both sealed) has no query, so its recheck finds no candidates.
+const buildDuplicateSearchQuery = (title: string | UnreadableString, description: string | UnreadableString): string => {
+  const plainTitle = typeof title === 'string' ? extractPlainTextFromHtml(title).trim() || title.trim() : '';
   const plainDescription = typeof description === 'string' ? extractPlainTextFromHtml(description).trim() : '';
   return `${plainTitle}\n\n${plainDescription.slice(0, QUERY_DESCRIPTION_MAX_LENGTH)}`.trim();
 };
@@ -551,12 +552,17 @@ class TicketDuplicateService {
     // candidate — a silently growing chain plus an LLM call per open. Parents and
     // dismissals stay in: a dismissal means "look again". lookbackDays is already
     // covered by the scopeConfig string.
-    // The description is sealed: the fingerprint takes its digest, which changes when the text does.
-    const descriptionFacts = await readRowFacts('Ticket', ticket, { description: { textDigest: derive.textDigest } }, ticket.workspaceId);
+    // The title and description are sealed: the fingerprint takes their digests, which change when the text does.
+    const textFacts = await readRowFacts(
+      'Ticket',
+      ticket,
+      { title: { textDigest: derive.textDigest }, description: { textDigest: derive.textDigest } },
+      ticket.workspaceId,
+    );
     const fingerprint = createHash('sha256')
       .update(JSON.stringify({
-        title: ticket.title,
-        descriptionDigest: descriptionFacts.description?.textDigest ?? null,
+        titleDigest: textFacts.title?.textDigest ?? null,
+        descriptionDigest: textFacts.description?.textDigest ?? null,
         projectId: ticket.projectId,
         channelId: ticket.channelId,
         scopeConfig: preference?.duplicateScopeConfig ?? null,
@@ -624,7 +630,7 @@ class TicketDuplicateService {
   }
 
   async checkDuplicates(params: {
-    title: string;
+    title: string | UnreadableString;
     description: string | UnreadableString;
     projectId: string;
     userId: string;
@@ -773,7 +779,7 @@ class TicketDuplicateService {
   }
 
   async analyzeDuplicate(
-    ticket: { title: string; description: string | UnreadableString },
+    ticket: { title: string | UnreadableString; description: string | UnreadableString },
     candidates: TicketDuplicateCandidate[],
     context: TicketDuplicateContext,
     options: { jevOnly?: boolean } = {},
@@ -831,7 +837,7 @@ class TicketDuplicateService {
   }
 
   private async getDuplicateCandidates(params: {
-    title: string;
+    title: string | UnreadableString;
     description: string | UnreadableString;
     projectId: string;
     userId: string;
@@ -927,7 +933,7 @@ class TicketDuplicateService {
   async persistDuplicateReferences(params: {
     ticketId: string;
     ticketCreatedBy: string;
-    title: string;
+    title: string | UnreadableString;
     description: string | UnreadableString;
     projectId: string;
     userId: string;

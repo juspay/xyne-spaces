@@ -5,8 +5,8 @@ import { claw } from '../claw/index.js';
 
 // ── The dashboard's ticket actions (/tickets/..., dashboard login) ──
 // Boards, tags, Flow groups, duplicates, AI suggestions, attachments and merges. Where Claw has a
-// twin (/tickets/claw/...), the same params, bodies and answers. Ticket titles, tag names, board
-// names and form-field values are plaintext by policy (only tickets.description is sealed); the
+// twin (/tickets/claw/...), the same params, bodies and answers. Tag names, board names and
+// form-field values are plaintext by policy (tickets.title and tickets.description are sealed); the
 // duplicate check's candidates are search hits, whose text fields can hold a sealed column.
 
 const ticketId = z.object({ ticketId: z.string().min(1) });
@@ -87,7 +87,7 @@ export const ticketFieldSuggestionsBody = z.strictObject({
   ),
 });
 
-/** A search hit's text: plain (a ticket title) or a sealed column as the search read it. */
+/** A search hit's text: a sealed column (a ticket's title or description) as the search read it. */
 const hitText = unreadableString();
 
 const duplicateAnalysis = z.object({

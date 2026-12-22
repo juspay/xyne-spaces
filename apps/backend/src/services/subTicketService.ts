@@ -8,7 +8,8 @@ import { createFlowSubTicketMappingsTx } from '@/bypassAcl/transactions/subTicke
 
 export interface CreateSubTicketInput {
   parentTicketId: string;
-  title: string;
+  /** SubTicket.title is sealed: a box read from another row (a ticket's sealed title) is stored as it is. */
+  title: string | UnreadableString;
   /** SubTicket.description is sealed: a box read from another row is stored as it is. */
   description?: string | UnreadableString | null;
   createdBy: string;

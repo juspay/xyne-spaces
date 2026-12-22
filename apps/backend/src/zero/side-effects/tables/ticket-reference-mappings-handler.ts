@@ -38,7 +38,7 @@ interface ReferenceMappingContext {
   targetTicketId: string;
   relationType: TicketReferenceRelation;
   ticket: { id: string; createdBy: string | null; assignedTo: string | null; channelId: string | null; conversationId: string | null };
-  targetTicket: { title: string | null; xyneId: string | null } | null;
+  targetTicket: { xyneId: string | null } | null;
   actorId: string;
   activityRecipients: string[];
   allActorIds: string[];
@@ -57,7 +57,8 @@ async function resolveReferenceMappingContext(
     }),
     db.ticket.findUnique({
       where: { id: targetTicketId },
-      select: { title: true, xyneId: true },
+      // Not the title: it is sealed and the notification is plain text (the ticket goes by its xyneId).
+      select: { xyneId: true },
     }),
   ]);
 
@@ -129,7 +130,7 @@ export class TicketReferenceMappingsSideEffectHandler extends BaseSideEffectHand
 
     // Send notifications to all actors
     const relationLabel = formatTicketReferenceRelationLabel(relationType);
-    const relatedTicketTitle = targetTicket?.title || targetTicket?.xyneId || targetTicketId;
+    const relatedTicketTitle = targetTicket?.xyneId || targetTicketId;
 
     if (allActorIds.length > 0) {
       try {
@@ -197,7 +198,7 @@ export class TicketReferenceMappingsSideEffectHandler extends BaseSideEffectHand
 
     // Send notifications to all actors
     const relationLabel = formatTicketReferenceRelationLabel(rt);
-    const relatedTicketTitle = targetTicket?.title || targetTicket?.xyneId || tid;
+    const relatedTicketTitle = targetTicket?.xyneId || tid;
 
     if (allActorIds.length > 0) {
       try {

@@ -109,6 +109,7 @@ import { createConversationWithEmailTx } from '@/bypassAcl/transactions/emailSer
 import { addEmailToConversationTx } from '@/bypassAcl/transactions/emailService';
 import { createConversationFromEmailTx } from '@/bypassAcl/transactions/emailService';
 import { plainTextDigest, textDigestsOf } from '@/utils/textDigest';
+import { ticketTitleHash } from '@/utils/ticketTitle';
 
 export function stripCitationBlock(text: string): string {
   if (!text) return text;
@@ -221,11 +222,8 @@ export interface UpdateExternalInteractionParams {
 export interface CreateConversationFromEmailParams {
   channelId: string;
   userId: string;
-  /**
-   * The new ticket's title. The email's subject is sealed (read from the database), and
-   * tickets.title is plain: the caller passes a title it holds as text (demerge: the source ticket's).
-   */
-  ticketTitle: string;
+  /** The new ticket's title (sealed, as tickets.title is; demerge: the source ticket's). */
+  ticketTitle: UnreadableString;
   /** The demerged email's stored subject and body (sealed). */
   emailSubject: UnreadableString;
   emailBody: UnreadableString;
@@ -524,12 +522,18 @@ export class EmailService {
       : undefined;
     const descriptionChanged =
       !!currentTicket && currentDescriptionDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
-    const ticketChanged =
-      !!currentTicket && ((params.subject !== undefined && currentTicket.title !== params.subject) || descriptionChanged);
+    // The title is sealed too: whether the new subject differs is decided on digests.
+    const [currentTitleDigest] = currentTicket && params.subject !== undefined
+      ? await textDigestsOf('Ticket', [currentTicket.title], currentTicket.workspaceId)
+      : [undefined];
+    const titleChanged = !!currentTicket && params.subject !== undefined && currentTitleDigest !== plainTextDigest(params.subject);
+    const ticketChanged = !!currentTicket && (titleChanged || descriptionChanged);
 
     if (!emailChanged && !ticketChanged) return currentEmail;
 
-    const result = await updateExternalInteractionTx(this, emailChanged, params, currentEmail, currentTicket, ticketChanged);
+    // The title's keyed hash goes with every title write (utils/ticketTitle).
+    const titleHash = titleChanged && params.subject !== undefined ? await ticketTitleHash(params.subject, currentTicket.workspaceId) : undefined;
+    const result = await updateExternalInteractionTx(this, emailChanged, params, currentEmail, currentTicket, ticketChanged, titleHash);
 
     if (emailChanged) {
       this.pushVespaJobForMail(
@@ -566,13 +570,8 @@ export class EmailService {
       void emitTicketUpdated({
         ticket: result.ticket as TicketLike,
         changes: {
-          ...(currentTicket.title !== result.ticket.title && {
-            title: {
-              previousValue: currentTicket.title,
-              newValue: result.ticket.title,
-            },
-          }),
-          // Sealed: the change is reported without the text (the automation re-reads the ticket).
+          // Sealed: the changes are reported without the text (the automation re-reads the ticket).
+          ...(titleChanged && { title: {} }),
           ...(descriptionChanged && { description: {} }),
         },
         performedById: params.updatedBy ?? null,
@@ -947,7 +946,8 @@ export class EmailService {
     ticketId: string;
     conversationId: string;
     channelId: string;
-    title: string;
+    /** The ticket's title as stored (sealed). */
+    title: UnreadableString;
     description: string;
   }): Promise<void> {
     // Cheapest gate first: almost every ticket in the workspace is created on
@@ -1367,7 +1367,8 @@ export class EmailService {
       ticketDuplicateService.persistDuplicateReferences({
         ticketId: ticket.id,
         ticketCreatedBy: ticket.createdBy,
-        title: ticket.title,
+        // The incoming subject as text (the stored title is sealed and cannot be searched on).
+        title: emailSubject ?? ticket.title,
         description: ticket.description,
         projectId: ticket.projectId,
         userId,
@@ -1769,10 +1770,17 @@ export class EmailService {
     // Step 2: Create ticket in a transaction.
     // Derive priority + SLA deadline outside the transaction so a slow policy
     // lookup never holds an open DB transaction.
-    // From the title, which the caller holds as text (the subject is sealed).
-    const ticketPriority = derivePriorityFromSubject(ticketTitle);
+    // From the title's facts (it is sealed): its priority keywords (derivePriorityFromSubject's rule) and its keyed hash.
+    const titleFacts = await readRowFacts(
+      'Ticket',
+      { title: ticketTitle },
+      { title: { subjectPriority: derive.subjectPriority, subjectHash: derive.subjectHash } },
+      channel.workspaceId,
+    );
+    const ticketPriority = (titleFacts.title?.subjectPriority ?? TicketPriority.LOW) as TicketPriority;
+    const titleHash = titleFacts.title?.subjectHash ?? null;
     const slaResolutionDue = await this.getSlaResolutionDue(boardId, ticketPriority, new Date());
-    const ticket = await createConversationFromEmailTx(this, projectId, ticketTitle, emailBody, userId, conversation, channelId, channel, boardId, stageName, ticketPriority, slaResolutionDue, userGroupId, ticketMetadata);
+    const ticket = await createConversationFromEmailTx(this, projectId, { title: ticketTitle, titleHash }, emailBody, userId, conversation, channelId, channel, boardId, stageName, ticketPriority, slaResolutionDue, userGroupId, ticketMetadata);
 
     websocketService.broadcastLabelUnreadCountsUpdate(channelId);
 

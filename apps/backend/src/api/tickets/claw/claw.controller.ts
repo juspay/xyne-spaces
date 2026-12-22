@@ -383,9 +383,8 @@ export const clawListTickets = controller(api.tickets.claw.list, { encryptAnswer
     if (ids.length === 0) return { tickets: [], unresolved };
     and.push(filter(ids));
   }
-  if (query.search) {
-    and.push({ OR: [{ title: { contains: query.search, mode: 'insensitive' } }, { xyneId: { contains: query.search, mode: 'insensitive' } }] });
-  }
+  // The title is sealed (Ticket.title) and cannot be filtered on in Postgres: the search matches the xyneId only.
+  if (query.search) and.push({ xyneId: { contains: query.search, mode: 'insensitive' } });
   if (query.statuses.length) and.push({ statusV2: { in: query.statuses } });
   if (query.priorities.length) and.push({ priority: { in: query.priorities } });
   if (query.boardIds.length) and.push({ boardId: { in: query.boardIds } });

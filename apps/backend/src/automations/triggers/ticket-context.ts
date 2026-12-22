@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { UnreadableString } from '@xyne/spec';
 import { ChannelType, EmailType, TicketPriority, TicketStatusV2 } from '@xyne/shared';
 import { db } from '@/database/client';
 import { config } from '@/config/env';
@@ -60,6 +61,8 @@ const TicketSchema = z.object({
   id: z.string(),
   url: z.string().url().nullable(),
   xyneId: z.string().nullable(),
+  // Always null: the title is sealed (Ticket.title), like the trigger email's subject. Conditions on
+  // `trigger.ticket.title` are answered by the encryption service (answerUnreadableTextConditions).
   title: z.string().nullable(),
   // No description: it is sealed, and automation contexts carry ids, not sealed text (a step
   // that needs it re-reads the ticket by id).
@@ -145,6 +148,7 @@ export async function getChannelMembership(
 const LinkedTicketSchema = z.object({
   id: z.string(),
   xyneId: z.string().nullable(),
+  /** Always null: the title is sealed (Ticket.title). */
   title: z.string().nullable(),
   conversationId: z.string().nullable(),
   channelId: z.string(),
@@ -178,7 +182,8 @@ type GroupRow = z.infer<typeof UserGroupSchema>;
 export interface TicketLike {
   id: string;
   xyneId?: string | null;
-  title?: string | null;
+  /** Sealed (Ticket.title): carried, never read, and not copied into the context. */
+  title?: UnreadableString | null;
   statusV2?: TicketStatusV2 | null;
   priority?: TicketPriority | null;
   ticketType?: string | null;
@@ -210,7 +215,6 @@ export interface TicketLike {
 const LINKED_TICKET_SELECT = {
   id: true,
   xyneId: true,
-  title: true,
   conversationId: true,
   channelId: true,
 } as const;
@@ -237,7 +241,9 @@ export async function loadTicketLinks(
   const children = childIds.length
     ? await db.ticket.findMany({ where: { id: { in: childIds } }, select: LINKED_TICKET_SELECT })
     : [];
-  return { parentTicket: parentMapping?.ticket ?? null, subTickets: children };
+  // The title is sealed: the context carries none (LinkedTicketSchema).
+  const linked = (ticket: Omit<LinkedTicket, 'title'>): LinkedTicket => ({ ...ticket, title: null });
+  return { parentTicket: parentMapping ? linked(parentMapping.ticket) : null, subTickets: children.map(linked) };
 }
 
 export async function buildTicketContext(ticket: TicketLike): Promise<TicketContext> {
@@ -300,7 +306,7 @@ export async function buildTicketContext(ticket: TicketLike): Promise<TicketCont
     id: ticket.id,
     url: ticketUrl,
     xyneId: ticket.xyneId ?? null,
-    title: ticket.title ?? null,
+    title: null,
     statusV2: ticket.statusV2 ?? null,
     priority: ticket.priority ?? null,
     ticketType: ticket.ticketType ?? null,

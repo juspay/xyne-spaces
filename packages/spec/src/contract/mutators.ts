@@ -2437,14 +2437,15 @@ export const mutatorContracts = {
   }),
 
   /**
-   * Clients send `description` only when it changed (they compare the plaintext), so the server
-   * treats "sent" as "changed".
+   * Clients send `title` and `description` only when they changed (they compare the plaintext), so
+   * the server treats "sent" as "changed". Both are sealed; the title's `subjectHash` fact is stored
+   * as Ticket.titleHash.
    */
   'ticket.update': defineRequestContract({
-    sourceToDerived: { description: {} },
+    sourceToDerived: { description: {}, title: { subjectHash: derive.subjectHash } },
     schema: z.object({
       id: z.string(),
-      title: z.string().optional(),
+      title: unreadableString().optional(),
       description: unreadableString().optional(),
       statusV2: z.string().optional(),
       priority: z.string().optional(),

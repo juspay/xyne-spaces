@@ -114,7 +114,8 @@ model AgentToolsMapping {
 // Tracker models
 model Ticket {
   id               String            @id @default(cuid())
-  title            String
+  title            String            // Sealed (UNREADABLE_PRISMA_COLUMNS): read as an UnreadableString
+  titleHash        String?           // Keyed hash of the title without Re:/Fwd: prefixes (fact `subjectHash`); set on every title write (ticketTitleHash)
   description      String
   status           String            @default("NEW")  // Deprecated - use statusV2
   statusV2         String            @default("TODO")
@@ -180,6 +181,7 @@ model Ticket {
   ticketDescription TicketDescription?
 
   @@index([status])
+  @@index([workspaceId, titleHash])
   @@index([assignedTo, status])
   @@index([createdAt])
   @@index([updatedAt])

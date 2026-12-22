@@ -27,6 +27,8 @@ import { type TelephonyTranscriptionState } from './callTranscript';
 import { derive, telephonyCallBodyTemplate, UnreadableString, type TelephonyCallState } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { plainTextDigest, textDigestsOf } from '@/utils/textDigest';
+import { ticketTitleHash } from '@/utils/ticketTitle';
 import type {
   TelephonyDirection,
   TelephonyEvent,
@@ -718,11 +720,15 @@ export class TelephonyEmailService {
         !!nextMeta.agentUserId && ticket.assignedTo !== nextMeta.agentUserId;
       const shouldUpdateCreator =
         !!nextMeta.agentUserId && ticket.createdBy !== nextMeta.agentUserId;
-      if (ticket.title !== subject || shouldUpdateAssignee || shouldUpdateCreator) {
+      // The title is sealed: whether it differs from the subject is decided on digests.
+      const [titleDigest] = await textDigestsOf('Ticket', [ticket.title], ticket.workspaceId);
+      const titleChanged = titleDigest !== plainTextDigest(subject);
+      if (titleChanged || shouldUpdateAssignee || shouldUpdateCreator) {
         const updatedTicket = await db.ticket.update({
           where: { id: ticket.id },
           data: {
-            ...(ticket.title !== subject && { title: subject }),
+            // The title's keyed hash goes with every title write (utils/ticketTitle).
+            ...(titleChanged && { title: subject, titleHash: await ticketTitleHash(subject, ticket.workspaceId) }),
             ...(shouldUpdateAssignee && { assignedTo: nextMeta.agentUserId }),
             ...(shouldUpdateCreator && { createdBy: nextMeta.agentUserId }),
           },

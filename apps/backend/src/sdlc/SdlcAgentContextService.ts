@@ -127,10 +127,11 @@ export class SdlcAgentContextService {
     if (!owner) {
       const ticket = await this.prisma.ticket.findFirst({
         where: { conversationId, channelId },
-        select: { id: true, title: true },
+        select: { id: true, xyneId: true },
       });
+      // The title is sealed: the ticket is named by its xyneId (the agent reads the rest with the SDLC tools).
       return ticket
-        ? { section: 'TICKET', id: ticket.id, name: ticket.title, relation: 'CONVERSATION' }
+        ? { section: 'TICKET', id: ticket.id, name: ticket.xyneId, relation: 'CONVERSATION' }
         : null;
     }
     return {

@@ -70,7 +70,8 @@ export async function descCleaner(
  */
 export async function descCleanerSealed(
   description: UnreadableString,
-  title: string,
+  /** The ticket's title as stored (sealed). */
+  title: UnreadableString,
   projectId: string | null,
   workspaceId: string,
 ): Promise<TicketDescriptionCleanerResult> {

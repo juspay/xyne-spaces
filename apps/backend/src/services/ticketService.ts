@@ -15,6 +15,7 @@ import { updateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import { bulkUpdateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import type { UnreadableString } from '@xyne/spec';
 import { descriptionActivityValue } from '@/utils/descriptionActivity';
+import { ticketTitleHash, titleActivityValue } from '@/utils/ticketTitle';
 
 export const prisma = DatabaseClient.getInstance();
 
@@ -252,7 +253,12 @@ export class TicketService {
       data['stageName'] = params.stage; updates.push('stage');
     }
     if (params.groupId) { data['userGroupId'] = params.groupId; updates.push('group'); }
-    if (params.title) { data['title'] = params.title; updates.push('title'); }
+    if (params.title) {
+      data['title'] = params.title;
+      // The title's keyed hash goes with every title write (utils/ticketTitle).
+      data['titleHash'] = await ticketTitleHash(params.title, existingTicket.workspaceId);
+      updates.push('title');
+    }
     if (params.description) { data['description'] = params.description; updates.push('description'); }
     if (params.priority) { data['priority'] = params.priority; updates.push('priority'); }
     if (params.status && !flowStageChange) { data['statusV2'] = params.status; updates.push('status'); }
@@ -318,11 +324,10 @@ export class TicketService {
             value: { field: 'userGroupId', oldValue: prevSnapshot.userGroupId, newValue: params.groupId },
           });
         }
-        if (params.title && prevSnapshot.title !== params.title) {
-          activities.push({
-            activityType: ActivityType.TITLE,
-            value: { field: 'title', oldValue: prevSnapshot.title, newValue: params.title },
-          });
+        if (params.title) {
+          // An UnreadableString, like the description: decided on digests; the activity carries no text.
+          const titleActivity = await titleActivityValue(prevSnapshot.title, params.title, updatedTicket.workspaceId);
+          if (titleActivity) activities.push({ activityType: ActivityType.TITLE, value: titleActivity });
         }
         if (params.description) {
           // An UnreadableString: decided on digests; the activity carries no text.

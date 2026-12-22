@@ -152,9 +152,11 @@ export async function updateSubTicketsMdFromZero(
     return leftAt - rightAt;
   });
 
+  // No title or description: both are sealed (tickets.title, tickets.description) and sub_tickets_md
+  // is plain. The client shows each child's title from its own (decrypted) tickets row.
   const summaries: TicketCardSummary[] = children
     .slice(0, SUB_TICKETS_MD_LIMIT)
-    .map((child) => buildTicketCardSummary({ ...child, description: null }));
+    .map((child) => buildTicketCardSummary({ ...child, title: '', description: null }));
 
   const subTicketsMd = serializeSubTicketsMd(children.length, summaries);
 

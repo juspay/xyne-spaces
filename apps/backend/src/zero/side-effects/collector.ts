@@ -186,8 +186,9 @@ export async function collectSideEffectJobs(
         stageName: entity.stageName,
         statusV2: entity.statusV2,
         priority: entity.priority,
-        title: entity.title,
-        description: entity.description,
+        // Sealed: never compared or copied by the side effect (a sent title / description is a change).
+        title: null,
+        description: null,
         eta: entity.eta,
         boardId: entity.boardId,
         userGroupId: entity.userGroupId,

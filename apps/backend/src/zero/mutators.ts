@@ -249,6 +249,7 @@ import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
 import { getEncryptionProvider } from '@/services/encryption';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { composeWithTicketTitle } from '@/utils/ticketTitle';
 import { escapeHtml } from '@/utils/htmlEscape';
 import { lockCanvasRow } from '@/bypassAcl/rowLockServices';
 
@@ -6042,7 +6043,7 @@ export function createMutators(
     ticket: {
       update: defineContractMutator(
         'ticket.update',
-        async ({ tx, args: params }) => {
+        async ({ tx, args: params, facts }) => {
           const ticket = await tx.run(zql.tickets.where('id', params.id).one());
           if (!ticket) throw new Error('Ticket not found');
           const currentBoard = await tx.run(zql.boards.where('id', ticket.boardId).one());
@@ -6471,14 +6472,16 @@ export function createMutators(
           const ticketRecord = ticket as Record<string, unknown>;
           for (const field of fields) {
             const previousValue = ticketRecord[field];
-            // The description is unreadable and cannot be compared: clients send it only when it
-            // changed, so "sent" is "changed".
-            const changed =
-              field === 'description'
-                ? params.description !== undefined
-                : params[field] !== undefined && params[field] !== previousValue;
+            // The title and description are unreadable and cannot be compared: clients send them
+            // only when they changed, so "sent" is "changed".
+            const unreadable = field === 'description' || field === 'title';
+            const changed = unreadable
+              ? params[field] !== undefined
+              : params[field] !== undefined && params[field] !== previousValue;
             if (changed) {
               updateData[field] = params[field];
+              // The title's keyed hash goes with every title write (utils/ticketTitle).
+              if (field === 'title') updateData.titleHash = facts.title?.subjectHash ?? null;
               if (field === 'kanbanPosition') continue;
               let activityType = field.toUpperCase();
               if (field === 'stageName') activityType = 'STATUS';
@@ -6492,10 +6495,12 @@ export function createMutators(
 
               activities.push({
                 activityType,
-                // Both are STATUS activities; `field` tells them apart. A DESCRIPTION activity
-                // carries no text: the description is encrypted and nothing renders old / new.
+                // Both are STATUS activities; `field` tells them apart. A DESCRIPTION or TITLE
+                // activity carries no text: both are encrypted and nothing renders old / new.
                 value: field === 'description'
                   ? {}
+                  : field === 'title'
+                  ? { field: 'title' }
                   : field === 'stageName' || field === 'statusV2'
                     ? { field, oldValue: previousValue, newValue: params[field] }
                     : { oldValue: previousValue, newValue: params[field] },
@@ -9283,7 +9288,7 @@ export function createMutators(
               action: 'created',
               relationType,
               targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
+              // No title: it is sealed and a JSON value cannot hold it (the log shows the xyneId).
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9293,10 +9298,17 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || targetTicketId;
           const relationLabel = formatTicketReferenceRelationLabel(relationType);
-          const activityMessage = `${user.displayName || user.name} added related ticket "${referenceTitle}" (${relationLabel})`;
+          // The title is sealed: the message is built by compose, the xyneId standing in for an empty title.
+          const activityMessage = await composeWithTicketTitle(
+            {
+              before: `${user.displayName || user.name} added related ticket "`,
+              title: targetTicket?.title,
+              fallback: targetTicket?.xyneId || targetTicketId,
+              after: `" (${relationLabel})`,
+            },
+            authData.workspaceId,
+          );
 
           if (activityMessage && sourceTicket?.conversationId) {
             await tx.mutate.messages.insert({
@@ -9353,7 +9365,7 @@ export function createMutators(
               relationType,
               oldRelationType: reference.relationType,
               targetTicketId: reference.targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
+              // No title: it is sealed and a JSON value cannot hold it (the log shows the xyneId).
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9363,11 +9375,18 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || reference.targetTicketId;
           const newLabel = formatTicketReferenceRelationLabel(relationType);
           const oldLabel = formatTicketReferenceRelationLabel(reference.relationType);
-          const activityMessage = `${user.displayName || user.name} updated related ticket label from "${oldLabel}" to "${newLabel}" for "${referenceTitle}"`;
+          // The title is sealed: the message is built by compose, the xyneId standing in for an empty title.
+          const activityMessage = await composeWithTicketTitle(
+            {
+              before: `${user.displayName || user.name} updated related ticket label from "${oldLabel}" to "${newLabel}" for "`,
+              title: targetTicket?.title,
+              fallback: targetTicket?.xyneId || reference.targetTicketId,
+              after: '"',
+            },
+            authData.workspaceId,
+          );
 
           if (activityMessage && sourceTicket?.conversationId) {
             await tx.mutate.messages.insert({
@@ -9420,7 +9439,7 @@ export function createMutators(
               action: 'removed',
               relationType: reference.relationType,
               targetTicketId: reference.targetTicketId,
-              targetTicketTitle: targetTicket?.title ?? null,
+              // No title: it is sealed and a JSON value cannot hold it (the log shows the xyneId).
               targetTicketXyneId: targetTicket?.xyneId ?? null,
             },
             channelId: sourceTicket?.channelId ?? null,
@@ -9430,10 +9449,17 @@ export function createMutators(
           if (!user?.name && !user?.displayName) {
             throw new Error('User name is required but not available');
           }
-          const referenceTitle =
-            targetTicket?.title || targetTicket?.xyneId || reference.targetTicketId;
           const relationLabel = formatTicketReferenceRelationLabel(reference.relationType);
-          const activityMessage = `${user.displayName || user.name} removed related ticket "${referenceTitle}" (${relationLabel})`;
+          // The title is sealed: the message is built by compose, the xyneId standing in for an empty title.
+          const activityMessage = await composeWithTicketTitle(
+            {
+              before: `${user.displayName || user.name} removed related ticket "`,
+              title: targetTicket?.title,
+              fallback: targetTicket?.xyneId || reference.targetTicketId,
+              after: `" (${relationLabel})`,
+            },
+            authData.workspaceId,
+          );
 
           if (activityMessage && sourceTicket?.conversationId) {
             await tx.mutate.messages.insert({
@@ -14314,7 +14340,8 @@ export function createMutators(
               zql.tickets.where('id', row.releaseId).one(),
             );
             if (releaseTicket) {
-              const devTitle = devTicket?.title ?? 'dev ticket';
+              // release_events.message is plain text and the title is sealed: the ticket goes by its xyneId.
+              const devTitle = devTicket?.xyneId ?? 'dev ticket';
               const message = failureReason
                 ? `${devTitle} → ${stageName} (reason: ${failureReason})`
                 : `${devTitle} → ${stageName}`;

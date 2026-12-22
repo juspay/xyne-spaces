@@ -50,7 +50,9 @@ const sdlcItemComment = ['body', 'anchorQuote'] as const;
 const summaryTemplate = ['systemPrompt', 'autoTriggerPrompt'] as const;
 const tag = ['reason'] as const;
 const subTicket = ['title', 'description'] as const;
-const ticket = ['description'] as const;
+// A ticket's title and description. The title's keyed hash (Ticket.titleHash, fact `subjectHash`) stays plain:
+// equal titles (reply / forward prefixes aside) find each other without reading either.
+const ticket = ['title', 'description'] as const;
 const ticketDescription = ['description'] as const;
 const user = ['statusContent'] as const;
 const userPreference = ['askai_custom_instruction'] as const;

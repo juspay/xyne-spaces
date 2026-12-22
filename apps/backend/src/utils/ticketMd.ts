@@ -10,6 +10,7 @@ import type { TicketCardSummary, ParentMessageSummary } from '@xyne/shared';
 import type { Db, DbTicket } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { composeWithTicketTitle } from '@/utils/ticketTitle';
 
 type PrismaTransaction = Omit<
   Db,
@@ -17,11 +18,11 @@ type PrismaTransaction = Omit<
 >;
 
 /** The ticket card fields of `conversation.ticket_md` other than its id and sealed description. */
-type TicketMdOverrides = Omit<Partial<TicketCardSummary>, 'description' | 'id'>;
+type TicketMdOverrides = Omit<Partial<TicketCardSummary>, 'title' | 'description' | 'id'>;
 
 /**
  * `conversation.ticket_md`, the ticket card snapshot, for `ticket`: built through compose
- * (ticketMdTemplate) because it carries the sealed description, so the encryption service builds
+ * (ticketMdTemplate) because it carries the sealed title and description, so the encryption service builds
  * it and it comes back sealed. `current` (the stored value) makes an unchanged rebuild return null.
  */
 export const composeTicketMd = async (
@@ -120,7 +121,8 @@ export const syncConversationSubTicketsMd = async (
   const summaries = children.map((child) =>
     buildTicketCardSummary({
       id: child.id,
-      title: child.title,
+      // No title or description: both are sealed and sub_tickets_md is plain (as updateSubTicketsMdFromZero).
+      title: '',
       description: null,
       statusV2: child.statusV2 as TicketCardSummary['statusV2'],
       priority: child.priority as TicketCardSummary['priority'],
@@ -154,7 +156,7 @@ export const syncConversationSubTicketsMd = async (
 export const writeConversationAnchor = async (
   tx: PrismaTransaction,
   conversationId: string,
-  summary: ParentMessageSummary,
+  summary: Omit<ParentMessageSummary, 'content'> & { content: string | UnreadableString },
 ): Promise<void> => {
   if (summary.conversationId && summary.conversationId === conversationId) return;
 
@@ -185,7 +187,7 @@ export const writeConversationAnchor = async (
         conversationId: summary.conversationId ?? null,
         channelId: summary.channelId ?? null,
         senderId: summary.senderId,
-        content: UnreadableString.make(summary.content),
+        content: summary.content instanceof UnreadableString ? summary.content : UnreadableString.make(summary.content),
         msgType: summary.msgType,
         createdAt: summary.createdAt,
         anchorType: summary.anchorType ?? null,
@@ -225,6 +227,7 @@ export const linkSubTicketConversationToParent = async (
       title: true,
       createdBy: true,
       createdAt: true,
+      workspaceId: true,
     },
   });
   if (!parent?.conversationId) return;
@@ -242,7 +245,8 @@ export const linkSubTicketConversationToParent = async (
     conversationId: parent.conversationId,
     channelId: parent.channelId,
     senderId: parent.createdBy,
-    content: `${parent.xyneId} · ${parent.title}`,
+    // The title is sealed: the anchor's text is built by compose.
+    content: await composeWithTicketTitle({ before: `${parent.xyneId} · `, title: parent.title, fallback: '' }, parent.workspaceId),
     msgType: 'SYSTEM' as ParentMessageSummary['msgType'],
     createdAt: parent.createdAt.getTime(),
     anchorType: 'SUBTICKET',

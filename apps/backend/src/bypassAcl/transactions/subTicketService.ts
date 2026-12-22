@@ -7,6 +7,7 @@ import { syncConversationSubTicketsMd, linkSubTicketConversationToParent } from 
 import { ActivityType, MessageType } from '@xyne/shared';
 import { v5 as uuidv5 } from 'uuid';
 import type { DbTx } from '@/database/db';
+import { composeWithTicketTitle } from '@/utils/ticketTitle';
 
 export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInput, parent: any, now: Date, mappingId: string) {
   return transaction(['SubTicket', 'TicketSubTicketMapping'], 'createSubTicket: the sub-ticket row and its parent mapping must commit together; tx is not ACL-wrapped', db, async (tx: DbTx) => {
@@ -45,7 +46,8 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
           workspaceId: parent.workspaceId,
           value: {
             subTicketId,
-            subTicketTitle: input.title,
+            // A sealed title cannot go into the JSON value (the timeline shows the xyneId then).
+            ...(typeof input.title === 'string' && { subTicketTitle: input.title }),
             subTicketXyneId: input.subTicketXyneId ?? null,
           },
           timestamp: now,
@@ -54,7 +56,9 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
           ? {
               conversationId: parent.conversationId,
               senderId: input.createdBy,
-              content: `Subticket ${displayId} created: ${input.title}`,
+              content: typeof input.title === 'string'
+                ? `Subticket ${displayId} created: ${input.title}`
+                : await composeWithTicketTitle({ before: `Subticket ${displayId} created: `, title: input.title, fallback: '' }, parent.workspaceId),
               activityType: ActivityType.SUBTICKET_CREATED,
               workspaceId: parent.workspaceId,
               createdAt: now,
