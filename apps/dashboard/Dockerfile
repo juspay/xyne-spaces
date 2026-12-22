@@ -36,11 +36,12 @@ RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --fi
 COPY apps/backend/prisma apps/backend/prisma
 RUN pnpm --filter xyne-spaces-backend exec prisma generate
 
-# Claw transit's browser side, imported by relative path (and the citation sanitizer and
-# canonical JSON it uses).
+# Claw transit's browser side, imported by relative path (and the citation sanitizer,
+# canonical JSON and chat command names it uses).
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
+COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 # Card-click run rule, imported by relative path from flowActionService.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
 
