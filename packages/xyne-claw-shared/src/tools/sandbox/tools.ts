@@ -758,8 +758,9 @@ export interface RepoSetupConfig {
   /** Omit for a no-repo profile (e.g. "Browser (no repo)"): no clone happens,
    *  the sandbox is just provisioned on `template`. */
   repoUrl?: string;
-  /** Branches a sandbox may push, by repo: { "github.com/acme/app": ["dev", "fix/*"] }. For that repo they replace
-   *  the default, which is the conversation's claw/<tag>/* only. Never main, master or the default branch. git-gateway enforces it (git-scope/push-branches.ts). */
+  /** Branches by repo, as a claw-auth profile may carry them: { "github.com/acme/app": ["dev", "fix/*"] }. The vault
+   *  signs none of them, so a sandbox pushes an "rw" repo's claw/* only, never main, master or release*. git-gateway
+   *  enforces it (git-scope/push-branches.ts). */
   pushBranches?: Record<string, string[]>;
   defaultBranch: string;
   cloneDepth?: number;
@@ -2109,14 +2110,21 @@ async function configureGitIdentity(
   }
 }
 
+/** Said instead of PUSH_BRANCHES_NOTE for a built-in profile (its key in REPO_CONFIGS): the vault signs its repos fetch only. */
+export const BUILT_IN_NO_PUSH_NOTE =
+  "This is a built-in sandbox profile: its sandbox can fetch its repositories but cannot push to them. You can still commit in the sandbox; show the user the diff instead of pushing, and open no pull request.";
+
 /**
- * What an agent has to know before it names a branch: git-gateway refuses a push to any other. `prefix` is
- * the run's branchPrefix (git-scope/push-branches.ts); without it the note points at the run's instructions.
+ * What an agent has to know before it names a branch. The vault signs no branches, so git-gateway lets an "rw"
+ * repo be pushed to claw/* only (DEFAULT_PUSH_BRANCHES, git-scope/push-branches.ts) and an "r" repo not at all.
  */
-export function pushBranchesNote(config: Pick<RepoSetupConfig, "pushBranches">, prefix?: string): string {
-  const named = Object.entries(config.pushBranches ?? {}).map(([repo, branches]) => `in ${repo}: ${branches.join(", ")}`);
-  const fallback = prefix ? `${prefix}<short-name>` : "claw/<tag>/<short-name>, with the tag your instructions give";
-  return `Branches you can push: ${named.length > 0 ? `${named.join("; ")}; in any other repository: ${fallback}` : fallback}.`;
+export const PUSH_BRANCHES_NOTE =
+  "Branches you can push: claw/<short-name> only (never main, master or a release* branch, and no tag); the git gateway refuses any other. A repository this sandbox can only read is fetch only: nothing can be pushed to it.";
+
+/** What a sandbox of profile `profileKey` may push. */
+async function sandboxPushNote(profileKey: string): Promise<string> {
+  const { REPO_CONFIGS } = await import("./repo-configs.js");
+  return Object.hasOwn(REPO_CONFIGS, profileKey) ? BUILT_IN_NO_PUSH_NOTE : PUSH_BRANCHES_NOTE;
 }
 
 /**
@@ -2131,7 +2139,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
   const inputProperties: Record<string, unknown> = {
     branchName: {
       type: "string",
-      description: `New branch name to cut (e.g. claw/<tag>/my-feature). Cut from baseBranch, which defaults to ${config.defaultBranch}. ${pushBranchesNote(config)}`,
+      description: `New branch name to cut (e.g. claw/my-feature). Cut from baseBranch, which defaults to ${config.defaultBranch}. The answer's \`push\` says which branches this sandbox can push.`,
     },
     baseBranch: {
       type: "string",
@@ -2172,6 +2180,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       if (!conversationId) return "Error: No conversationId in context.";
       const storeKey = storeKeyFromContext(context);
       if (!storeKey) return "Error: No userId/conversationId in context.";
+      // In the answer of a sandbox with repos: a delegated agent gets no sandbox primer, so this is where it learns what it may push.
+      const push = await sandboxPushNote(profileKey);
 
       // No-repo profile (e.g. "Browser (no repo)") — nothing to clone or build.
       // Ensure a session exists on this profile's template (browser-only stack)
@@ -2181,13 +2191,13 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       if (!config.repoUrl) {
         // Repositories listed beside no main one: clone or fetch them here too. Not for a shared read-only
         // sandbox: its own clone script does that (shared-sandbox.ts).
-        const auxReport = async (session: Session): Promise<{ log?: string[] }> => {
+        const auxReport = async (session: Session): Promise<{ log?: string[]; push?: string }> => {
           if (!config.auxRepos?.length || isSharedSandboxProfileKey(profileKey)) return {};
           const log: string[] = [];
           const workDirs = await prepareAuxRepos(session, config, (params["auxBranches"] as Record<string, string> | undefined) ?? {}, log);
           const { userEmail, userName } = context.meta ?? {};
           await configureGitIdentity(session, workDirs, userEmail, userName, log);
-          return { log: log.map(redactSecrets) };
+          return { log: log.map(redactSecrets), push };
         };
         const existing = SESSION_STORE.get(storeKey);
         if (existing) {
@@ -2298,6 +2308,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
               branch: branchName,
               reused: true,
               ports: config.ports || {},
+              push,
               log: log.map(redactSecrets),
             });
           }
@@ -2595,6 +2606,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           branch: branchName,
           status: "syncing",
           ports: config.ports || {},
+          push,
           log: log.map(redactSecrets),
         });
       }
@@ -2722,6 +2734,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         branch: branchName,
         ...jobIds,
         ports: config.ports || {},
+        push,
         log: log.map(redactSecrets),
       });
     },
@@ -2992,7 +3005,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       branchName: {
         type: "string",
-        description: "Branch to create/checkout. Required only when write=true. Name a new branch claw/<tag>/<short-name> with the tag your instructions give, unless the profile allows pushing others.",
+        description: "Branch to create/checkout when write=true; left out, the default branch. Name a new branch claw/<short-name>. The answer's `push` says which branches this sandbox can push (none for a built-in profile).",
       },
       sessionDurationMs: {
         type: "number",

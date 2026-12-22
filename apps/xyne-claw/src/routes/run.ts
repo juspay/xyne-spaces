@@ -190,8 +190,9 @@ import {
   isReadOnlyJob as isScheduledOrAutomationRun,
   type SetupStep,
   cleanRepoAddress,
-  pushBranchesNote,
-  branchPrefix,
+  PUSH_BRANCHES_NOTE,
+  BUILT_IN_NO_PUSH_NOTE,
+  DEFAULT_REPO_CONFIGS,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
@@ -406,6 +407,24 @@ function expandCustomSelection(custom: string[] | undefined): Set<string> {
     selected.add("publish-app");
   }
   return selected;
+}
+
+/** A built-in profile (its key in REPO_CONFIGS): the vault signs its repos fetch only, so its sandbox never pushes. */
+function isBuiltInSandboxProfile(profileKey: string | undefined): boolean {
+  return !!profileKey && Object.hasOwn(DEFAULT_REPO_CONFIGS, profileKey);
+}
+
+/** The sandbox primer's git line. `profileKey` is the profile the sandbox tools use (meta.sandboxRepo). */
+export function sandboxGitPrimerLine(profileKey: string | undefined): string {
+  if (isBuiltInSandboxProfile(profileKey)) {
+    return "- Git (any host): this agent's sandbox profile is a built-in one. Its sandbox holds no git login: git goes through the git gateway, which lets it fetch the repositories on its list and refuses every push. You can still make and commit changes in the sandbox: show the user the diff (e.g. `git diff <default branch>...HEAD`) and say it was not pushed. Do NOT push, and do NOT open a PR.";
+  }
+  return "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `claw/<short-name>`: the gateway refuses a push to any other branch (never main, master or a release* branch), to any tag, and to a repository this sandbox can only read (fetch only); don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.";
+}
+
+/** What the pinned-repo note says about pushing: nothing may be pushed from a built-in profile's sandbox. */
+export function pinnedRepoPushNote(profileKey: string): string {
+  return isBuiltInSandboxProfile(profileKey) ? BUILT_IN_NO_PUSH_NOTE : PUSH_BRANCHES_NOTE;
 }
 
 export function describeActiveRuns(): Array<{ sessionId: string; agentSlug: string; userId: string; ageS: number }> {
@@ -3658,7 +3677,7 @@ async function processBoundTask(
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+        sandboxGitPrimerLine(meta["sandboxRepo"]?.trim()),
         "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
       ];
       // Surface an active session for this conversation so the agent reuses
@@ -3723,7 +3742,7 @@ async function processBoundTask(
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pushBranchesNote(pinnedRepo, branchPrefix(conversationId || sessionId))}` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pinnedRepoPushNote(pinnedRepoName)}` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +

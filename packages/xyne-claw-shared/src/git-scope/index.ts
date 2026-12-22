@@ -35,8 +35,8 @@
  *
  *   access     "rw" = fetch and push, "r" = fetch only.
  *   push       the branches a push may touch, one or more, none twice: a branch name
- *              ("dev"), or the start of one followed by "*" ("fix/*"), never main or master. Without
- *              it: "claw/*" only. See push-branches.ts.
+ *              ("dev"), or the start of one followed by "*" ("fix/*"), never main, master or a
+ *              branch whose name starts with release. Without it: "claw/*" only. See push-branches.ts.
  *   repo       the repository as "host/segment/segment[/segment...]": what
  *              normalizeRepoUrl (../tools/sandbox/repo-url.ts) returns for the
  *              repository's address. Its steps, in order:
@@ -55,7 +55,6 @@
  *              "..", and at most 512 characters in all.
  */
 export * from "./push-branches.js";
-export * from "./branch-prefix.js";
 export * from "./repos.js";
 export * from "./template-rule.js";
 export * from "./token.js";

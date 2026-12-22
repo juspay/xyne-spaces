@@ -67,11 +67,25 @@ describe("mayPushRef", () => {
     for (const branch of ["main", "master"]) for (const pattern of ["*", "m*", branch]) expect(mayPushRef(`refs/heads/${branch}`, [pattern])).toBe(false);
   });
 
+  it("a branch whose name starts with release is refused in any case, even if a pattern covering it got through", () => {
+    for (const branch of ["release", "release-1", "Release/2.0", "releases", "RELEASE-x", "release/a/b"]) {
+      expect(mayPushRef(`refs/heads/${branch}`, [branch, "*", "r*", "rel*", "release*", "Release*"])).toBe(false);
+    }
+  });
+
+  it("release anywhere but the start of the name is no reason to refuse", () => {
+    for (const branch of ["fix/release-1", "prerelease", "rele", "relx"]) expect(mayPushRef(`refs/heads/${branch}`, [branch])).toBe(true);
+  });
+
   it("an empty list allows nothing", () => expect(mayPushRef("refs/heads/claw/x", [])).toBe(false));
 });
 
 describe("isPushBranchPattern", () => {
-  it.each(["dev", "main-2", "main/*", "claw/*", "release-*", "a/b.c_d"])("takes %s", (p) => expect(isPushBranchPattern(p)).toBe(true));
+  it.each(["dev", "main-2", "main/*", "claw/*", "a/b.c_d", "rele", "relx*", "fix/release-*", "prerelease"])("takes %s", (p) => expect(isPushBranchPattern(p)).toBe(true));
+  it.each(["release", "release-1", "Release/2.0", "releases", "RELEASE", "release*", "release-*", "Release/*", "releas*", "rel*", "Rel*", "re*", "r*", "R*"])(
+    "refuses %s: it covers a branch whose name starts with release, in some case",
+    (p) => expect(isPushBranchPattern(p)).toBe(false),
+  );
   it.each(["", "*", "main", "master", "m*", "mai*", "refs/heads/dev", "fix/", "/x", "-x", "a*b", "**", "fix/**", "a..b", "a//b", "a b", "a\n", "x".repeat(201), 5, null])("refuses %j", (p) =>
     expect(isPushBranchPattern(p)).toBe(false),
   );
@@ -106,7 +120,7 @@ describe("gitScopePushEntriesForProfile", () => {
     expect(gitScopePushEntriesForProfile({ ...config, pushBranches: { [LIB]: ["dev"] } })[1]).toEqual({ repo: LIB, access: "rw", push: ["dev"] });
   });
 
-  it.each([[[]], [["main"]], [["m*"]], [["*"]], [["a*b"]], ["dev"], [null]])("refuses %j, naming the repo", (bad) => {
+  it.each([[[]], [["main"]], [["m*"]], [["release-1"]], [["Rel*"]], [["*"]], [["a*b"]], ["dev"], [null]])("refuses %j, naming the repo", (bad) => {
     expect(() => gitScopeReposForProfile({ slug: "x", repoUrl: url, pushBranches: { [APP]: bad as string[] } })).toThrow(/profile "x": pushBranches\["github.com\/example-org\/app"\] must be/);
   });
 
@@ -118,12 +132,12 @@ describe("gitScopePushEntriesForProfile", () => {
   });
 
   it("refuses branches that cover the repo's default branch, whatever its name and wherever it is listed", () => {
-    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "release", pushBranches: { [APP]: ["rel*"] } })).toThrow(/may not cover the repository's default branch/);
-    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "Release", pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover the repository's default branch/);
+    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "trunk", pushBranches: { [APP]: ["tr*"] } })).toThrow(/may not cover the repository's default branch/);
+    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "Trunk", pushBranches: { [APP]: ["trunk"] } })).toThrow(/may not cover the repository's default branch/);
     const many = Array.from({ length: 33 }, (_, i) => `b${i}`);
     expect(() => gitScopeReposForProfile({ repoUrl: url, pushBranches: { [APP]: many } })).toThrow(/at most 32 branches/);
-    const aux = { repoUrl: url, defaultBranch: "release", auxRepos: [{ url, defaultBranch: "dev" }] };
+    const aux = { repoUrl: url, defaultBranch: "trunk", auxRepos: [{ url, defaultBranch: "dev" }] };
     expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["dev"] } })).toThrow(/may not cover/);
-    expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover/);
+    expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["trunk"] } })).toThrow(/may not cover/);
   });
 });

@@ -8,8 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
-import { SBX_GIT } from "./repo-configs.js";
-import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
+import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
+import { BUILT_IN_NO_PUSH_NOTE, PUSH_BRANCHES_NOTE, makeRepoSetupTool, sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
 import { fakeSigner, standInBundleOf, startFakeK8s, startFakeRouter, type ClaimBody, type FakeK8s, type FakeRouter, type SealForClaimBodySeen } from "./__tests__/fakes.js";
 
 /** The only annotation the gateway reads: the claim's signed bundle. */
@@ -370,6 +370,81 @@ describe("sandbox-repo-setup", () => {
       expect(router.jobs.slice(jobsBefore).filter((j) => sharedSandboxes.has(j.sandbox))).toEqual([]);
     });
   }, 60_000);
+});
+
+describe("what a sandbox may push, in sandbox-repo-setup's answer", () => {
+  const setup = (meta: Record<string, string>, ctx = chat()) =>
+    sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, { ...ctx, meta: { ...ctx.meta!, ...meta } });
+  // a branch name with a tag in it (claw/<10 hex>/...): no agent text names one any more
+  const TAGGED = /claw\/(<tag>|[0-9a-f]{10})\//;
+
+  it("a sandbox of a profile that is not built in: claw/<short-name>, on a new and on a reused sandbox", async () => {
+    const ctx = chat();
+    const first = JSON.parse(await setup({ sandboxRepo: "proj-a" }, ctx));
+    expect(first.push).toBe(PUSH_BRANCHES_NOTE);
+    expect(first.push).toContain("Branches you can push: claw/<short-name> only");
+    expect(first.push).toContain("never main, master or a release* branch");
+    expect(first.push).toContain("can only read is fetch only");
+    expect(first.push).not.toMatch(TAGGED);
+    const again = JSON.parse(await setup({ sandboxRepo: "proj-a" }, ctx));
+    expect(again).toMatchObject({ sessionId: first.sessionId, reused: true, push: first.push });
+  }, 30_000);
+
+  it("a delegated agent, which gets no primer to learn it from: the same note", async () => {
+    const parent = chat();
+    // the meta a delegated agent's tools get (run.ts runNested): the parent's user and conversation, its own name and pin
+    const callee = { userId: parent.meta!["userId"]!, agentSlug: "delegated-agent", conversationId: parent.meta!["conversationId"]!, sandboxRepo: "proj-a" };
+    const out = JSON.parse(await sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, { ...parent, meta: callee }));
+    expect(out.push).toBe(PUSH_BRANCHES_NOTE);
+  }, 30_000);
+
+  it("a profile that names branches: still claw/<short-name> only, as the vault signs none of them", async () => {
+    const named = { ...PROFILES["proj-a"]!, pushBranches: { "example.test/acme/app": ["dev"] } };
+    setRepoConfigLoader(async () => ({ ...PROFILES, "proj-named": named }));
+    try {
+      const out = JSON.parse(await setup({ sandboxRepo: "proj-named" }));
+      expect(out.push).toBe(PUSH_BRANCHES_NOTE);
+      expect(out.push).not.toContain("dev");
+      expect(out.push).not.toContain("example.test/acme/app");
+    } finally {
+      setRepoConfigLoader(async () => PROFILES);
+    }
+  }, 30_000);
+
+  it("a built-in profile's sandbox: nothing can be pushed, and it is told so", async () => {
+    // any built-in: the deployed list of built-ins is not this repo's
+    const builtIn = Object.keys(REPO_CONFIGS)[0]!;
+    setRepoConfigLoader(async () => ({ ...PROFILES, [builtIn]: profile(`sandbox-${builtIn}-setup`) }));
+    try {
+      const out = JSON.parse(await setup({ sandboxRepo: builtIn }));
+      expect(out.push).toBe(BUILT_IN_NO_PUSH_NOTE);
+      expect(out.push).toContain("cannot push");
+      expect(out.push).not.toContain("claw/");
+    } finally {
+      setRepoConfigLoader(async () => PROFILES);
+    }
+  }, 30_000);
+
+  it("a sandbox with no repository: nothing about pushing", async () => {
+    const out = JSON.parse(await sandboxRepoSetup.execute({}, chat({ sandboxRepo: "browser-test" })));
+    expect(out.status).toBe("ready");
+    expect(out.push).toBeUndefined();
+  });
+
+  it("the tools tell the model to name its branch claw/<short-name>, with no tag, and where the answer says what it may push", () => {
+    const branchNameOf = (tool: { inputSchema: unknown }) =>
+      (tool.inputSchema as { properties: Record<string, { description: string }> }).properties["branchName"]!.description;
+    const generic = branchNameOf(sandboxRepoSetup);
+    expect(generic).toContain("Name a new branch claw/<short-name>.");
+    expect(generic).toContain("The answer's `push` says which branches this sandbox can push (none for a built-in profile)");
+    const own = branchNameOf(makeRepoSetupTool(PROFILES["proj-a"]!, "proj-a"));
+    expect(own).toContain("e.g. claw/my-feature");
+    expect(own).toContain("The answer's `push` says which branches this sandbox can push");
+    for (const text of [generic, own]) {
+      expect(text).not.toMatch(TAGGED);
+      expect(text).not.toContain("tag");
+    }
+  });
 });
 
 describe("one sandbox, one Claw org", () => {

@@ -52,13 +52,13 @@ describe("parseRepoSetupConfigForSave", () => {
     const APP = "github.com/acme/app";
     const save = (pushBranches: unknown, over: object = {}) => parseRepoSetupConfigForSave({ ...base, ...over, pushBranches }, "p", NOTHING_ON_RECORD);
     expect(save({ [APP]: ["fix/*"] })).toMatchObject({ ok: true, config: { pushBranches: { [APP]: ["fix/*"] } } });
-    for (const bad of [[], ["refs/heads/dev"], ["a*b"], ["*"], ["main"], ["m*"], "dev"]) {
+    for (const bad of [[], ["refs/heads/dev"], ["a*b"], ["*"], ["main"], ["m*"], ["release-1"], ["Rel*"], "dev"]) {
       const refused = save({ [APP]: bad });
       expect(refused).toMatchObject({ ok: false });
       expect(JSON.stringify(refused)).toContain("pushBranches");
     }
     expect(save({ "github.com/acme/other": ["dev"] })).toMatchObject({ ok: false });
-    expect(JSON.stringify(save({ [APP]: ["release"] }, { defaultBranch: "release" }))).toContain("default branch");
+    expect(JSON.stringify(save({ [APP]: ["trunk"] }, { defaultBranch: "trunk" }))).toContain("default branch");
   });
 
   it("still applies the shape rules first", () => {
