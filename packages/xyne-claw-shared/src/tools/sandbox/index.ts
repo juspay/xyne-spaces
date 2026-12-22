@@ -17,6 +17,7 @@ export {
   makeRepoSetupTool,
   PUSH_BRANCHES_NOTE,
   BUILT_IN_NO_PUSH_NOTE,
+  sandboxSessionSetup,
   getSandboxSession,
   probeSession,
   buildSandboxStoreKey,
@@ -31,6 +32,9 @@ export { cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, repoAddressShap
 export { isSameTemplateFamily, rotatedTemplateNames, rotationVariantNames } from "./template-rotation.js";
 export {
   buildEffectiveRepoConfigs,
+  builtInProfile,
+  isBuiltInProfile,
+  isNoRepoBuiltIn,
   getCachedRepoConfigs,
   getRepoConfig,
   getRepoConfigs,

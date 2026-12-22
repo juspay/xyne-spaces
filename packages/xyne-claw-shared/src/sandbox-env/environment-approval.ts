@@ -42,7 +42,12 @@ import { isGatewayOrg } from "./repo-orgs.js";
 /** Lowercase letters, digits and dashes; starts with a letter. Short enough that every name derived from it fits a Kubernetes name. */
 export const ENVIRONMENT_NAME_PATTERN = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 export const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9._:-]+$/;
-export const BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+/**
+ * A branch name: letters, digits, '.', '_', '/' and '-', starting with a letter or a digit, no "..", no "//", not ending
+ * in '.' or '/', at most 200 characters. So every branch it takes is one a sandbox's claim can use (isSafeGitRef,
+ * git-scope-signer.ts, checks a setup's default branch with the same rules).
+ */
+export const BRANCH_PATTERN = /^(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,198}[A-Za-z0-9_-])?$/;
 export const FOLDER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const PORT_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
 export const ENV_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;

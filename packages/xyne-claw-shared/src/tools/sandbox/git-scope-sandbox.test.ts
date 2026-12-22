@@ -4,7 +4,11 @@
  * sandbox router, and seal-for-claim to a TEST ONLY stand-in for the data plane
  * (base64 of plain JSON, with no signature).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
@@ -38,10 +42,17 @@ const PROFILES: Record<string, RepoSetupConfig> = {
     template: "test-aux-tpl",
     auxRepos: [{ name: "lib", url: "ssh://git@example.test/acme/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }],
   }),
-  "browser-test": (({ repoUrl: _none, ...noRepo }) => noRepo)(
-    profile("sandbox-browser-test-setup", { template: "test-browser-tpl", workDir: "/workspace" }),
-  ),
 };
+
+/** What the vault stand-in answers beside an environment's list: its setup, here the same as claw-auth's copy. */
+function vaultSetupOf(config: RepoSetupConfig): Record<string, unknown> {
+  const { repoUrl, defaultBranch, workDir, steps, auxRepos } = config;
+  return { repoUrl, defaultBranch, cloneDepth: 1, workDir, steps, ...(auxRepos ? { auxRepos } : {}) };
+}
+
+// built-ins of this build (the deployed list of built-ins is not this repo's): one with no repository, one with one
+const NO_REPO_BUILT_IN = Object.keys(REPO_CONFIGS).find((key) => !REPO_CONFIGS[key]!.repoUrl)!;
+const REPO_BUILT_IN = Object.keys(REPO_CONFIGS).find((key) => REPO_CONFIGS[key]!.repoUrl)!;
 
 let k8s: FakeK8s;
 let router: FakeRouter;
@@ -52,6 +63,11 @@ beforeAll(async () => {
   [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
   setRepoConfigLoader(async () => PROFILES);
+  for (const [key, config] of Object.entries(PROFILES)) signer.setupFor[key] = vaultSetupOf(config);
+  signer.setupFor["proj-named"] = vaultSetupOf(PROFILES["proj-a"]!);
+  // the lists the vault stand-in signs: proj-a's and proj-named's repo can be pushed
+  signer.reposFor["proj-a"] = [{ repo: "example.test/acme/app", access: "rw" }];
+  signer.reposFor["proj-named"] = [{ repo: "example.test/acme/app", access: "rw" }];
 });
 afterAll(async () => {
   setRepoConfigLoader(null);
@@ -283,11 +299,12 @@ describe("sandbox-repo-setup", () => {
     expect(profiles.sort()).toEqual(["proj-a", "proj-b"]);
   }, 30_000);
 
-  it("no-repo profile: gets a list too", async () => {
+  it("a built-in with no repository: gets a list too", async () => {
+    expect(NO_REPO_BUILT_IN).toBeDefined();
     const before = k8s.claimBodies.length;
-    const out = JSON.parse(await sandboxRepoSetup.execute({}, chat({ sandboxRepo: "browser-test" })));
+    const out = JSON.parse(await sandboxRepoSetup.execute({}, chat({ sandboxRepo: NO_REPO_BUILT_IN })));
     expect(out.status).toBe("ready");
-    expectVerifiedList(claimsSince(before)[0]!, "browser-test");
+    expectVerifiedList(claimsSince(before)[0]!, NO_REPO_BUILT_IN);
   });
 
   it("the data plane refuses: error names it, no claim, no read-only fallback", async () => {
@@ -310,14 +327,16 @@ describe("sandbox-repo-setup", () => {
     expect(out.log.join("\n")).toContain("Aux lib: WARN main checkout failed (exit 128); leaving on baked default.");
   }, 30_000);
 
-  it("a reused sandbox whose fetch fails is still returned, as before", async () => {
+  it("a reused sandbox whose fetch fails is still returned, as before, and its log says the checkout failed", async () => {
     const ctx = chat();
     const first = JSON.parse(await setup(ctx, "proj-a"));
     expect(first.sessionId).toBeTypeOf("string");
     router.refuseFetch = { exitCode: 1, stderr: "fatal: could not read from remote repository.\n" };
     const again = JSON.parse(await setup(ctx, "proj-a"));
     expect(again.sessionId).toBe(first.sessionId);
-    expect(again.log.join("\n")).toContain("Checked out feat/x on existing session.");
+    const log = again.log.join("\n");
+    expect(log).toContain("Checkout of feat/x failed (exit 1): fatal: could not read from remote repository. — the sandbox is not on feat/x (continuing anyway).");
+    expect(log).not.toContain("Checked out feat/x on existing session.");
   }, 30_000);
 
   it("sbx-git: with no profile of its own (one without a workspace owner), the shared read-only sandbox is not created, even when a workspace has a profile of that name", async () => {
@@ -412,21 +431,17 @@ describe("what a sandbox may push, in sandbox-repo-setup's answer", () => {
   }, 30_000);
 
   it("a built-in profile's sandbox: nothing can be pushed, and it is told so", async () => {
-    // any built-in: the deployed list of built-ins is not this repo's
-    const builtIn = Object.keys(REPO_CONFIGS)[0]!;
-    setRepoConfigLoader(async () => ({ ...PROFILES, [builtIn]: profile(`sandbox-${builtIn}-setup`) }));
-    try {
-      const out = JSON.parse(await setup({ sandboxRepo: builtIn }));
-      expect(out.push).toBe(BUILT_IN_NO_PUSH_NOTE);
-      expect(out.push).toContain("cannot push");
-      expect(out.push).not.toContain("claw/");
-    } finally {
-      setRepoConfigLoader(async () => PROFILES);
-    }
-  }, 30_000);
+    // a built-in with a repository, as this build's code has it
+    expect(REPO_BUILT_IN).toBeDefined();
+    signer.reposFor[REPO_BUILT_IN] = [{ repo: "example.test/acme/built-in", access: "r" }];
+    const out = JSON.parse(await setup({ sandboxRepo: REPO_BUILT_IN }));
+    expect(out.push).toBe(BUILT_IN_NO_PUSH_NOTE);
+    expect(out.push).toContain("cannot push");
+    expect(out.push).not.toContain("claw/");
+  }, 60_000);
 
   it("a sandbox with no repository: nothing about pushing", async () => {
-    const out = JSON.parse(await sandboxRepoSetup.execute({}, chat({ sandboxRepo: "browser-test" })));
+    const out = JSON.parse(await sandboxRepoSetup.execute({}, chat({ sandboxRepo: NO_REPO_BUILT_IN })));
     expect(out.status).toBe("ready");
     expect(out.push).toBeUndefined();
   });
@@ -590,4 +605,147 @@ describe("a shared read-only sandbox's own profile is not a profile for the norm
       expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
     });
   });
+});
+
+/**
+ * A workspace's own environment has on its disk only the repositories its builder could clone with no login (public on
+ * GitHub). Setup clones the others through the git gateway; sandbox-create and a one-shot sandbox-run clone nothing and
+ * say which are missing. The folders are the vault's (/workspace/<folder>), sent with the claim. The disk here is a
+ * folder of this machine standing in for /workspace, and the look at it is run for real with bash.
+ */
+describe("a workspace profile's repositories that are not on the disk", () => {
+  let disk = "";
+  let jobsBefore = 0;
+  const workspaceProfile = (): RepoSetupConfig => ({
+    ...profile("sandbox-ws-env-setup", { repoUrl: "ssh://git@example.test/acme/ws-app.git", template: "ws-env-workspace-template", workDir: "/workspace/ws-app" }),
+    auxRepos: [{ name: "lib", url: "https://github.example/acme/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }],
+    workspaceId: "ws-a",
+  });
+  const inWorkspace = (meta: Record<string, string> = {}) => chat({ sandboxRepo: "ws-env", workspaceId: "ws-a", ...meta });
+  /** The jobs this test started that clone into one of ws-env's folders. */
+  const clonesSinceStart = (folder: string) => router.jobs.slice(jobsBefore).filter((job) => job.command.startsWith("git clone") && job.command.includes(`'${folder}'`));
+  beforeEach(() => {
+    disk = mkdtempSync(join(tmpdir(), "ws-env-disk-"));
+    jobsBefore = router.jobs.length;
+    // the public one is on the disk, the main one is not
+    mkdirSync(join(disk, "lib", ".git"), { recursive: true });
+    setRepoConfigLoader(async () => ({ ...PROFILES, "ws-env": workspaceProfile() }));
+    signer.setupFor["ws-env"] = vaultSetupOf(workspaceProfile());
+    // the look at the disk, and a one-shot command after it, really run, with this machine's folder for /workspace
+    router.execute = (_sandbox, command) => {
+      if (!command.includes("XYNE-SANDBOX-NOT-ON-DISK:")) return undefined;
+      const ran = spawnSync("bash", ["-c", command.replaceAll("/workspace/", `${disk}/`)], { encoding: "utf8" });
+      const back = (text: string) => text.replaceAll(`${disk}/`, "/workspace/");
+      return { stdout: back(ran.stdout), stderr: back(ran.stderr), exit_code: ran.status ?? 1 };
+    };
+  });
+  afterEach(() => {
+    setRepoConfigLoader(async () => PROFILES);
+    delete signer.setupFor["ws-env"];
+    router.stdoutFor = null;
+    rmSync(disk, { recursive: true, force: true });
+  });
+
+  it("sandbox-create clones nothing and says which are not on the disk", async () => {
+    const out = JSON.parse(await sandboxCreate.execute({}, inWorkspace()));
+    expect(out).toMatchObject({ status: "ready", notOnDisk: ["/workspace/ws-app"] });
+    expect(out.note).toContain("call sandbox-repo-setup, which clones the others through the git gateway");
+    expect([...clonesSinceStart("/workspace/ws-app"), ...clonesSinceStart("/workspace/lib")]).toEqual([]);
+  });
+
+  it("sandbox-create says nothing when every one is on the disk, and a built-in profile's disk is not looked at", async () => {
+    mkdirSync(join(disk, "ws-app", ".git"), { recursive: true });
+    expect(JSON.parse(await sandboxCreate.execute({}, inWorkspace()))).toEqual({ sessionId: expect.any(String), status: "ready" });
+    const sentBefore = router.sent.length;
+    await sandboxCreate.execute({}, chat({ sandboxRepo: "proj-a" }));
+    expect(router.sent.slice(sentBefore).filter((sent) => sent.kind === "command" && sent.command.includes("XYNE-SANDBOX-NOT-ON-DISK:"))).toEqual([]);
+  });
+
+  it("a one-shot sandbox-run runs the command as it was given, and says which are not on the disk", async () => {
+    const out = JSON.parse(await sandboxRun.execute({ cmd: "echo hi; echo there >&2" }, inWorkspace()));
+    expect(out).toMatchObject({ stdout: "hi\n", stderr: "there\n", exitCode: 0, notOnDisk: ["/workspace/ws-app"] });
+    expect(out.notOnDiskNote).toContain("Not on this sandbox's disk: /workspace/ws-app.");
+    // a built-in profile's command goes as it is
+    const plain = JSON.parse(await sandboxRun.execute({ cmd: "echo hi" }, chat({ sandboxRepo: "proj-a" })));
+    expect(plain.notOnDisk).toBeUndefined();
+  });
+
+  it("sandbox-repo-setup clones the main one through the gateway at once, with no wait for a clone that never comes, and the extra one is on the disk", async () => {
+    router.stdoutFor = (command) => (command === "test -d /workspace/ws-app/.git && echo present || echo missing" ? "missing\n" : undefined);
+    const started = Date.now();
+    const out = JSON.parse(await sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, inWorkspace()));
+    // the 10 minutes a built-in profile waits for its template's own clone are not waited
+    expect(Date.now() - started).toBeLessThan(20_000);
+    const log = out.log.join("\n");
+    expect(log).toContain("The repository is not on this environment's disk (only public GitHub repositories are) — cloning it through the git gateway.");
+    expect(log).toMatch(/No baked clone — cloning .*example\.test\/acme\/ws-app\.git \(main\)\.\.\./);
+    expect(log).not.toContain("after 10 min");
+    expect(clonesSinceStart("/workspace/ws-app").length).toBeGreaterThan(0);
+    // the extra repository is on the disk: fetched, not cloned
+    expect(log).not.toContain("Aux lib: not on this sandbox's disk");
+  }, 30_000);
+
+  it("sandbox-create, then sandbox-repo-setup: the reused sandbox gets the main one cloned through the gateway, then its branch", async () => {
+    const ctx = inWorkspace();
+    const created = JSON.parse(await sandboxCreate.execute({}, ctx));
+    expect(created).toMatchObject({ status: "ready", notOnDisk: ["/workspace/ws-app"] });
+    router.stdoutFor = (command) => (command === "test -d /workspace/ws-app/.git && echo present || echo missing" ? "missing\n" : undefined);
+    const out = JSON.parse(await sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, ctx));
+    expect(out).toMatchObject({ sessionId: created.sessionId, reused: true, branch: "feat/x", workDir: "/workspace/ws-app" });
+    expect(out.log.join("\n")).toMatch(/No baked clone — cloning .*example\.test\/acme\/ws-app\.git \(main\)\.\.\./);
+    // the clone, and only after it the checkout of the branch, in the vault's folder
+    const jobs = router.jobs.slice(jobsBefore).map((job) => job.command);
+    const cloneAt = jobs.findIndex((command) => command.startsWith("git clone") && command.endsWith(" '/workspace/ws-app'"));
+    const checkoutAt = jobs.findIndex((command) => command.startsWith("cd /workspace/ws-app && ") && command.includes("git fetch origin feat/x"));
+    expect(cloneAt).toBeGreaterThanOrEqual(0);
+    expect(checkoutAt).toBeGreaterThan(cloneAt);
+    expect(clonesSinceStart("/workspace/ws-app")).toHaveLength(1);
+    expect(out.log.join("\n")).toContain("Checked out feat/x on existing session.");
+  }, 30_000);
+
+  it("sandbox-repo-setup's clone: a branch that is on the remote is resumed, not cut again from the base branch; one that is not is cut from it", async () => {
+    router.stdoutFor = (command) => (command === "test -d /workspace/ws-app/.git && echo present || echo missing" ? "missing\n" : undefined);
+    // a remote with the base branch and a branch pushed in an earlier run, one commit ahead of it
+    const env = { ...process.env, HOME: disk, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    const git = (cwd: string, ...args: string[]) => {
+      const ran = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "init.defaultBranch=main", ...args], { cwd, env, encoding: "utf8" });
+      expect(ran.status, `git ${args.join(" ")}: ${ran.stderr}`).toBe(0);
+      return ran.stdout.trim();
+    };
+    const remote = join(disk, "remote.git");
+    const work = join(disk, "work");
+    mkdirSync(work);
+    git(disk, "init", "-q", "--bare", remote);
+    git(work, "init", "-q");
+    git(work, "commit", "-q", "--allow-empty", "-m", "base");
+    git(work, "push", "-q", remote, "HEAD:main");
+    git(work, "commit", "-q", "--allow-empty", "-m", "pushed before");
+    git(work, "push", "-q", remote, "HEAD:claw/resume-me");
+    const pushed = git(work, "rev-parse", "HEAD");
+    const base = git(work, "rev-parse", "HEAD~1");
+
+    /** The checkout the setup sends after its clone, run for real in what that clone makes: the base branch only, shallow. */
+    const checkedOutAfterClone = async (branchName: string): Promise<{ head: string; branch: string }> => {
+      const from = router.jobs.length;
+      const out = JSON.parse(await sandboxRepoSetup.execute({ write: true, branchName }, inWorkspace()));
+      expect(out.branch).toBe(branchName);
+      const checkout = router.jobs.slice(from).map((job) => job.command).find((command) => command.startsWith("cd /workspace/ws-app && "))!;
+      expect(checkout).toBeDefined();
+      rmSync(join(disk, "ws-app"), { recursive: true, force: true });
+      git(disk, "clone", "-q", "--depth", "1", "--branch", "main", `file://${remote}`, join(disk, "ws-app"));
+      const ran = spawnSync("bash", ["-c", checkout.replaceAll("/workspace/", `${disk}/`)], { env, encoding: "utf8" });
+      expect(ran.status, ran.stderr).toBe(0);
+      return { head: git(join(disk, "ws-app"), "rev-parse", "HEAD"), branch: git(join(disk, "ws-app"), "branch", "--show-current") };
+    };
+    expect(await checkedOutAfterClone("claw/resume-me")).toEqual({ head: pushed, branch: "claw/resume-me" });
+    expect(await checkedOutAfterClone("claw/new-one")).toEqual({ head: base, branch: "claw/new-one" });
+  }, 60_000);
+
+  it("sandbox-repo-setup clones an extra one that is not on the disk too", async () => {
+    rmSync(join(disk, "lib"), { recursive: true });
+    router.stdoutFor = (command) => (command.startsWith("test -e '/workspace/lib/.git'") ? "missing\n" : undefined);
+    const out = JSON.parse(await sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, inWorkspace()));
+    expect(out.log.join("\n")).toContain("Aux lib: not on this sandbox's disk, cloning main into /workspace/lib...");
+    expect(clonesSinceStart("/workspace/lib").length).toBeGreaterThan(0);
+  }, 30_000);
 });

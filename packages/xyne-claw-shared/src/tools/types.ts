@@ -94,7 +94,8 @@ export interface ToolExecutionContext {
   judgeWebEgress?: WebEgressJudge;
   /**
    * The data plane's sandbox/seal-for-claim for this run, with its proof (the runtime's data-plane.ts): the vault's
-   * signed bundle for one sandbox claim. Absent: no sandbox with git can be created.
+   * signed bundle for one sandbox claim, `{ sealed, setup? }`, with an environment's setup from the vault's row
+   * (git-scope-signer.ts). Absent: no sandbox with git can be created.
    */
   sealForClaim?: SealForClaim;
 }

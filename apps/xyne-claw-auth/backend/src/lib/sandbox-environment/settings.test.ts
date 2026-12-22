@@ -40,6 +40,14 @@ describe("a request's settings", () => {
     for (const access of ["w", "RW", "", null, ["r"], true]) expect(problems({ repos: [web, { ...shared, access }] }), String(access)).toEqual(['repos.1.access: must be "r" (read only) or "rw" (read and write)']);
   });
 
+  it("refuses a branch that no sandbox's claim could use, naming the repository", () => {
+    const [web] = testSettings().repos as [ReturnType<typeof testSettings>["repos"][number]];
+    for (const branch of ["a..b", "a//b", "feat.", "feat/"]) {
+      expect([branch, problems({ repos: [{ ...web, branch }] }).join()]).toEqual([branch, expect.stringContaining("repos.0.branch")]);
+    }
+    expect(problems({ repos: [{ ...web, branch: "release/1.0" }] })).toEqual([]);
+  });
+
   it("takes a request that reaches no site, and one with the package sites", () => {
     expect(problems({ network: "none" })).toEqual([]);
     expect(problems({ network: "package-sites" })).toEqual([]);

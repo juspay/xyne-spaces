@@ -23,17 +23,20 @@ async function promptWith(configs: RepoConfigMap): Promise<string> {
 
 afterEach(() => setRepoConfigLoader(null));
 
+/** The prompt's line for one profile key, or undefined. */
+const lineOf = (prompt: string, key: string): string | undefined => prompt.split("\n").find((line) => line.startsWith(`- ${key}: `));
+
 describe("the sandbox profile lines of the SDLC run context", () => {
-  it("never print a login from a stored address into the agent's prompt", async () => {
+  it("a workspace's own profile: its key and name only, so neither claw-auth's address nor a login in it reaches the prompt", async () => {
     const prompt = await promptWith({
       old: profile("Team app", "https://deploy-bot:OLD-TOKEN-123@git.example.net/ws-a/app.git", "ws-a"),
       bare: profile("Team app two", "deploy-bot:NEW-TOKEN-456@git.example.net/ws-a/app2.git", "ws-a"),
       ssh: profile("Team app three", "ssh://ghp_TOKEN789@git.example.net/ws-a/app3.git", "ws-a"),
     });
-    expect(prompt).toContain("- old: Team app (https://git.example.net/ws-a/app.git)");
-    expect(prompt).toContain("- bare: Team app two (git.example.net/ws-a/app2.git)");
-    expect(prompt).toContain("- ssh: Team app three (ssh://git.example.net/ws-a/app3.git)");
-    expect(prompt).not.toMatch(/TOKEN|deploy-bot/);
+    expect(lineOf(prompt, "old")).toBe("- old: Team app");
+    expect(lineOf(prompt, "bare")).toBe("- bare: Team app two");
+    expect(lineOf(prompt, "ssh")).toBe("- ssh: Team app three");
+    expect(prompt).not.toMatch(/TOKEN|deploy-bot|git\.example\.net/);
   });
 
   it("do not offer a shared read-only sandbox's own list as a profile to choose", async () => {
@@ -42,7 +45,7 @@ describe("the sandbox profile lines of the SDLC run context", () => {
       "sbx-git-public": profile("Shared read-only git sandbox (public repos)"),
       app: profile("App", "https://git.example.net/ws-a/app.git", "ws-a"),
     });
-    expect(prompt).toContain("- app: App (https://git.example.net/ws-a/app.git)");
+    expect(lineOf(prompt, "app")).toBe("- app: App");
     expect(prompt).not.toContain("sbx-git");
   });
 });

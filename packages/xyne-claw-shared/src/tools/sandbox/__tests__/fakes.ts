@@ -138,15 +138,16 @@ export interface RouterJob {
   stderr: string;
 }
 
-/** One thing the runtime sent into a sandbox: a command it ran, or a file it wrote (content decoded). */
+/** One thing the runtime sent into a sandbox: a command it ran, a file it wrote (content decoded), or a file it read. */
 export type SentToSandbox =
   | { kind: "command"; sandbox: string; command: string }
-  | { kind: "file"; sandbox: string; path: string; content: string };
+  | { kind: "file"; sandbox: string; path: string; content: string }
+  | { kind: "read"; sandbox: string; path: string };
 
 export interface FakeRouter {
   url: string;
   jobs: RouterJob[];
-  /** Every command run and every file written, in order. */
+  /** Every command run, every file written and every file read, in order. */
   sent: SentToSandbox[];
   /** stdout for a command; undefined keeps the default answer. */
   stdoutFor: ((command: string) => string | undefined) | null;
@@ -184,6 +185,12 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       const content = file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
       sent.push({ kind: "file", sandbox, path: file.path, content });
       return send({ ok: true });
+    }
+    if (req.method === "GET" && path.startsWith("/read?")) {
+      // every file reads as one line of text
+      const read = new URL(path, "http://router.test").searchParams.get("path") ?? "";
+      sent.push({ kind: "read", sandbox, path: read });
+      return send({ content: Buffer.from(`// ${read}\n`, "utf8").toString("base64"), encoding: "base64" });
     }
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };
@@ -243,6 +250,8 @@ export interface StandInBundle {
 export interface FakeSigner {
   /** The repos the vault stand-in reads for each profile (the real vault: its own copy for a built-in, else the row). */
   reposFor: Record<string, GitScopeRepo[]>;
+  /** The `setup` the vault stand-in answers beside the bundle, by profile (the real vault: an environment's, from its row; none for a built-in). Left out: none. */
+  setupFor: Record<string, unknown>;
   /** The data plane stand-in: the seal-for-claim bodies it got, in order. */
   seals: SealForClaimBodySeen[];
   /** "seal": answers a stand-in bundle; "refuse": rejects as a refused call; "garbage": answers something unusable. */
@@ -267,6 +276,7 @@ export function standInBundleOf(annotation: string | undefined): StandInBundle |
 export function fakeSigner(): FakeSigner {
   const signer: FakeSigner = {
     reposFor: {},
+    setupFor: {},
     seals: [],
     sealMode: "seal",
     sealForClaim: async (body) => {
@@ -275,7 +285,8 @@ export function fakeSigner(): FakeSigner {
       if (signer.sealMode === "garbage") return { sealed: "not base64!" };
       // the vault reads every profile's repos itself; the stand-in from reposFor
       const bundle: StandInBundle = { ns: body.ns, claim: body.claim, tpl: body.tpl, profile: body.profileKey, exp: body.exp, repos: signer.reposFor[body.profileKey] ?? [] };
-      return { sealed: Buffer.from(JSON.stringify(bundle), "utf8").toString("base64") };
+      const setup = signer.setupFor[body.profileKey];
+      return { sealed: Buffer.from(JSON.stringify(bundle), "utf8").toString("base64"), ...(setup === undefined ? {} : { setup: structuredClone(setup) }) };
     },
   };
   return signer;

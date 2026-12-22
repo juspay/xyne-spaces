@@ -64,6 +64,31 @@ export function repoConfigsForWorkspace(configs: RepoConfigMap, workspaceId: str
   );
 }
 
+/** A built-in profile: its key in the runtime's own REPO_CONFIGS. The vault signs its repos from its own copy of the same file. */
+export function isBuiltInProfile(key: string | undefined): boolean {
+  return key !== undefined && Object.hasOwn(REPO_CONFIGS, key);
+}
+
+/** A built-in profile as the runtime's own code has it; undefined for any other key. */
+export function builtInProfile(key: string | undefined): RepoSetupConfig | undefined {
+  return isBuiltInProfile(key) ? REPO_CONFIGS[key!] : undefined;
+}
+
+/** A built-in profile whose code copy has no repository (e.g. "browser"): only such a profile gets a sandbox with no repo. */
+export function isNoRepoBuiltIn(key: string | undefined): boolean {
+  const own = builtInProfile(key);
+  return own !== undefined && !own.repoUrl;
+}
+
+/**
+ * The loader's map with every built-in it names as the runtime's own code has it, whatever the loader says about it: a
+ * built-in's setup (what a sandbox clones and runs) never comes from claw-auth. Which built-ins a run has is still the
+ * loader's (its org may have switched one off). Set once, where the cache is, so every reader agrees.
+ */
+function withCodeBuiltIns(map: RepoConfigMap): RepoConfigMap {
+  return Object.fromEntries(Object.entries(map).map(([key, config]) => [key, builtInProfile(key) ?? config]));
+}
+
 /**
  * `next` loads the profiles of the run `scope` names (the runtime: that run's, from claw-auth, by
  * its token). Each run's are kept apart; with no `scope`, one set for everyone (tests).
@@ -94,7 +119,8 @@ function refresh(entry: Entry): Promise<RepoConfigMap> {
   if (!entry.inflight && loader) {
     const owned = entries;
     entry.inflight = loader()
-      .then((map) => {
+      .then((loaded) => {
+        const map = withCodeBuiltIns(loaded);
         if (entries === owned) {
           entry.cached = map;
           entry.nextFetchAt = Date.now() + TTL_MS;
