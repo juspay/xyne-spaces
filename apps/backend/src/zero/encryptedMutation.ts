@@ -240,10 +240,6 @@ async function transformMutationArgs(
   workspaceId: string,
 ): Promise<{ body: Record<string, unknown>; derived?: DerivedFacts }> {
   const labels = { kind: 'mutator', name } as const;
-  if (!config.enc.enableDbEncryption) {
-    recordEncTransformRefused({ ...labels, stage: 'before', code: 'ENC_NOT_CONFIGURED' });
-    throw new MutationEncryptionError('ENC_NOT_CONFIGURED', 'Client-encrypted mutations need DB encryption enabled');
-  }
   // The encryption service finds the client's key from the access token's session; no fallback key.
   if (!enc?.authToken) {
     recordEncTransformRefused({ ...labels, stage: 'before', code: 'TRANSIT_KEY_REQUIRED' });
@@ -365,7 +361,7 @@ export async function prepareEncryptedMutations(
         set(plain);
         return;
       }
-      recordEncTransformSkipped({ kind: 'mutator', name, reason: 'client_encryption_off' });
+      recordEncTransformSkipped({ kind: 'mutator', name, reason: 'encryption_off' });
       let derived: DerivedFacts | undefined;
       try {
         derived = deriveFactsFromPlaintext(plain, derivedNames(mutatorContracts[name]));
