@@ -14,13 +14,15 @@ import { type NotificationData } from './notificationService';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
 import type { ActivityEventPayload } from './activityTrackingService';
 import { repositories } from '@/database/repositories';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { db } from '@/database/client';
+import { runInRequestContext } from '@/database/tenant/context';
 import {
   findChannelForSocketData,
   findConversationForSocketData,
   isChannelParticipantForSocketData,
   loadSocketUserWithWorkspaceData,
   saveSocketActivityEventData,
-  canSeeTicketCountsEntityData,
   type SocketScope,
 } from '@/bypassAcl/websocketServices';
 import { authSessionService } from './authSessionService';
@@ -1911,6 +1913,25 @@ class WebSocketService {
     return [...rooms];
   }
 
+  /**
+   * Whether the socket user can see this project, board or group. A socket has no request context,
+   * so the read runs as the user and the table's own ACL decides, as for their HTTP requests.
+   */
+  private async canSeeTicketCountsEntity(scope: SocketScope, kind: 'project' | 'board' | 'group', id: string): Promise<boolean> {
+    const identity = await getUserIdentityData(scope.userId, scope.workspaceId);
+    if (!identity) return false;
+    return runInRequestContext(identityRequest(identity), async () => {
+      const select = { id: true } as const;
+      const row =
+        kind === 'project'
+          ? await db.project.findUnique({ where: { id }, select })
+          : kind === 'board'
+            ? await db.board.findUnique({ where: { id }, select })
+            : await db.userGroup.findUnique({ where: { id }, select });
+      return row !== null;
+    });
+  }
+
   private async handleTicketCountsSubscription(socket: AuthenticatedSocket, room: string): Promise<void> {
     if (!room || typeof room !== 'string') {
       logger.warn(
@@ -1938,7 +1959,7 @@ class WebSocketService {
     const [, kind, entityId] = room.split(':');
     if (kind === 'project' || kind === 'board' || kind === 'group') {
       const scope = this.socketScope(socket);
-      const visible = scope ? await canSeeTicketCountsEntityData(scope, kind, entityId).catch(() => false) : false;
+      const visible = scope ? await this.canSeeTicketCountsEntity(scope, kind, entityId).catch(() => false) : false;
       if (!visible) {
         logger.warn(`[TICKET-COUNTS] Rejected room "${room}" not visible to user ${socket.userId}`);
         return;
