@@ -84,7 +84,7 @@ export async function composeBatch(
     current: current ? openForEncryptionService(current) : null,
     ...(container && { container: { kind: 'transcript' as const, callId: container.callId } }),
   }));
-  const source: MetricSource = config.enc.apiClientEncryptionEnabled ? 'enc-rust' : 'local';
+  const source: MetricSource = config.enc.enableDbEncryption ? 'enc-rust' : 'local';
 
   let results: Array<ComposeItemResult | { unchanged: false; localTranscript: Buffer }>;
   try {
@@ -153,7 +153,7 @@ export async function matchKeywordsSafe(
     content,
     keywordsByUser: Object.fromEntries([...keywordsByUser].map(([userId, keywords]) => [userId, [...keywords]])),
   }) as { content: string; keywordsByUser: Record<string, string[]> };
-  if (config.enc.apiClientEncryptionEnabled) {
+  if (config.enc.enableDbEncryption) {
     const matches = await getEncryptionProvider().matchKeywords({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
     return new Map(Object.entries(matches));
   }
@@ -179,7 +179,7 @@ export async function matchTextSafe(
     caseSensitive: options.caseSensitive === true,
     ...(options.mode && { mode: options.mode }),
   }) as { text: string; needles: string[]; caseSensitive: boolean; mode?: 'contains' | 'equals' | 'startsWith' };
-  if (config.enc.apiClientEncryptionEnabled) {
+  if (config.enc.enableDbEncryption) {
     return getEncryptionProvider().matchText({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
   }
   const built = await composeLocally({ template: textContainsTemplate.name, inputs, current: null });
@@ -193,7 +193,7 @@ export async function matchTextSafe(
  * sends the notification without a preview.
  */
 export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string): Promise<UnreadableString> {
-  if (!config.enc.apiClientEncryptionEnabled) return preview;
+  if (!config.enc.enableDbEncryption) return preview;
   return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForEncryptionService(preview)));
 }
 

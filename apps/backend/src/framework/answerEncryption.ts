@@ -37,7 +37,7 @@ export function containsDekCiphertext(value: unknown): boolean {
 
 /** Stored data is encrypted, and clients get transit keys. */
 export function answerEncryptionOn(): boolean {
-  return config.enc.enableDbEncryption && config.enc.apiClientEncryptionEnabled;
+  return config.enc.enableDbEncryption;
 }
 
 /**

@@ -4,7 +4,7 @@ WORKDIR /app
 
 # eMudhra emSign G3 CA compromise (Oct 2026): force the patched system CA bundle (>= 20261020).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade ca-certificates \
+    && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

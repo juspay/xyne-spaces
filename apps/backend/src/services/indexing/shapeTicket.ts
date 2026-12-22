@@ -30,6 +30,7 @@ export async function shapeTicket(row: TicketRow): Promise<TicketDoc> {
   const [chunks, descriptionClean] = descriptionValues.map(value => textForIndex(value));
 
   return buildTicketDoc(row, {
+    title: textForIndex(ticket.title) ?? '',
     description: textForIndex(ticket.description) ?? '',
     chunks: chunks ?? '[""]',
     descriptionClean: descriptionClean ?? '',

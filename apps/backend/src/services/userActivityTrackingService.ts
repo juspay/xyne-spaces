@@ -136,7 +136,7 @@ class UserActivityTrackingService {
 
   // ==================== Specific Ticket Operations ====================
 
-  async trackTicketCreated(userId: string, metadata?: { ticketId?: string; title?: string; boardId?: string; channelId?: string }): Promise<void> {
+  async trackTicketCreated(userId: string, metadata?: { ticketId?: string; boardId?: string; channelId?: string }): Promise<void> {
     await this.track({
       userId,
       eventName: 'TICKET_CREATED',

@@ -36,3 +36,11 @@
 * typing the title of canvas <canvasAlias> of user <userAlias> key by key in "[data-testid='ticket-title-input']"
 * clicking on "[data-testid='ticket-submit-button']"
 * waiting for "[data-testid='canvas-editor'] .canvas-ticket-anchor" to appear
+
+# Opening baseline channel canvas
+* opening stored path "user-1.channels.channel-1.canvasUrl"
+* waiting for "[data-testid='canvas-editor']" to appear
+
+# Opening baseline DM canvas
+* opening stored path "user-1.dms.dm-1.canvasUrl"
+* waiting for "[data-testid='canvas-editor']" to appear
