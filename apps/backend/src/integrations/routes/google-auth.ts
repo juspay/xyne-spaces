@@ -9,7 +9,7 @@ import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
 import { GoogleService } from '@/services/googleService';
-import { gmailGatewayAdapter } from '@/services/gmailGateway';
+import { exchangeGoogleCode } from '@/services/googleOAuth';
 import { ExternalSourcePlatform } from '../core/types';
 import { db } from '@/database/client';
 import { redisService } from '@/services/redisService';
@@ -164,15 +164,11 @@ export function getGoogleIntegrationRedirectUri(req: UrlRequest | null = null): 
   return `${getBackendUrl(req)}/api/integrations/google/auth/callback`;
 }
 
-export function createOAuth2Client(
-  redirectUri?: string,
-  adapter?: typeof gmailGatewayAdapter
-): InstanceType<typeof google.auth.OAuth2> {
+export function createOAuth2Client(redirectUri?: string): InstanceType<typeof google.auth.OAuth2> {
   return new google.auth.OAuth2({
     clientId: config.email.clientId,
     clientSecret: config.email.clientSecret,
     redirectUri: redirectUri || config.email.redirectUri || getGoogleIntegrationRedirectUri(),
-    transporterOptions: { adapter },
   });
 }
 
@@ -657,18 +653,14 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
 
     await deleteOAuthState(state as string);
 
-    // Exchange code for tokens
-    logger.info(`${TAG} Exchanging code for tokens`);
-    const isRecording = stateData.mode === 'recording-email' || stateData.mode === 'recording-doc';
-    const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(input), isRecording ? undefined : gmailGatewayAdapter);
-    const { tokens } = await oauth2Client.getToken(code as string);
-
-    if (!tokens.access_token || !tokens.refresh_token) {
-      throw new Error(`Failed to obtain tokens — access_token: ${!!tokens.access_token}, refresh_token: ${!!tokens.refresh_token}`);
-    }
-    logger.info(`${TAG} Tokens obtained successfully`);
-
     if (stateData.mode === 'recording-email' || stateData.mode === 'recording-doc') {
+      // A recording connection (recap mail, Docs export) is not a desk mailbox: its code is exchanged
+      // directly and its tokens kept in its credentials, as before.
+      const oauth2Client = createOAuth2Client(getGoogleIntegrationRedirectUri(input));
+      const { tokens } = await oauth2Client.getToken(code as string);
+      if (!tokens.access_token || !tokens.refresh_token) {
+        throw new Error(`Failed to obtain tokens — access_token: ${!!tokens.access_token}, refresh_token: ${!!tokens.refresh_token}`);
+      }
       const isRecordingDoc = stateData.mode === 'recording-doc';
       if (!stateData.userId || !stateData.workspaceId || !stateData.expectedEmail || !tokens.id_token) {
         throw new Error(`Invalid recording ${isRecordingDoc ? 'Google Docs' : 'email'} OAuth state`);
@@ -762,14 +754,29 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
       );
     }
 
-    // Fetch Gmail profile
-    logger.info(`${TAG} Fetching Gmail profile`);
-    oauth2Client.setCredentials(tokens);
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
-    const profile = await gmail.users.getProfile({ userId: 'me' });
-    const emailAddress = profile.data.emailAddress;
+    // A desk mailbox: the code is exchanged through the egress gateway and its tokens come back
+    // sealed for the workspace (stored in the sealed columns); the backend never holds them as text.
+    const tokenWorkspaceId =
+      stateWorkspaceId ??
+      (stateData.channelId
+        ? (await db.channel.findUnique({ where: { id: stateData.channelId }, select: { workspaceId: true } }))?.workspaceId
+        : undefined);
+    if (!tokenWorkspaceId) throw new Error('No workspace for the desk mailbox');
+    logger.info(`${TAG} Exchanging code for tokens`);
+    const exchanged = await exchangeGoogleCode({
+      code: code as string,
+      redirectUri: getGoogleIntegrationRedirectUri(input),
+      workspaceId: tokenWorkspaceId,
+    });
+    const { accessToken, refreshToken } = exchanged;
+    if (!accessToken || !refreshToken) {
+      throw new Error(`Failed to obtain tokens — access_token: ${!!accessToken}, refresh_token: ${!!refreshToken}`);
+    }
+    const mailboxTokens = { workspaceId: tokenWorkspaceId, accessToken, refreshToken };
+
+    // The mailbox's address (users.getProfile), as a fact.
+    const emailAddress = await GoogleService.forConnect({ ...mailboxTokens, email: '' }).fetchProfileEmail();
     if (!emailAddress) throw new Error('Failed to get email address from Gmail profile');
-    logger.info(`${TAG} Gmail profile fetched`, { emailAddress });
 
     // If this Google account is already connected to another channel, block before
     // creating anything new (mirrors microsoftDeskService.createChannelAndSource)
@@ -839,12 +846,11 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
 
       const reEncrypted = await GoogleService.prepareExternalSourceNetwork({
         emailAddress,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
+        ...mailboxTokens,
       });
       await db.externalSource.update({
         where: { id: sourceRow.id },
-        data: { name: sourceName, credentials: reEncrypted.encryptedCredentials, isActive: true },
+        data: { name: sourceName, credentials: reEncrypted.encryptedCredentials, ...reEncrypted.tokenColumns, isActive: true },
       });
 
       logger.info(`${TAG} Reconnected Gmail integration`, {
@@ -888,8 +894,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
 
       const network = await GoogleService.prepareExternalSourceNetwork({
         emailAddress,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
+        ...mailboxTokens,
       });
 
       if (existingForWorkspace) {
@@ -901,6 +906,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
             sourceType: ExternalSourcePlatform.GOOGLE,
             displayName: emailAddress,
             credentials: network.encryptedCredentials,
+            ...network.tokenColumns,
             isActive: true,
             ...(existingForWorkspace.lastSyncCursor == null && {
               lastSyncCursor: network.watchResult.historyId,
@@ -923,6 +929,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
               channelId: null,
               workspaceId,
               credentials: network.encryptedCredentials,
+            ...network.tokenColumns,
               isActive: true,
               lastSyncCursor: network.watchResult.historyId,
             },
@@ -970,12 +977,8 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
         return redirectError(frontendUrl, 'dl_sync_invalid_state', stateData.platform, stateData.workspaceId, stateData.channelId);
       }
 
-      const credentials = {
-        accessToken: tokens.access_token!,
-        refreshToken: tokens.refresh_token ?? undefined,
-        email: emailAddress,
-      };
-      const encryptedCredentials = encrypt(JSON.stringify(credentials));
+      const encryptedCredentials = encrypt(JSON.stringify({ email: emailAddress }));
+      const tokenColumns = { accessToken, refreshToken };
       const sanitized = emailAddress.split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '_');
       const sourceName = `google-dl-sync--${sanitized}--${stateData.channelId.slice(0, 8)}`;
 
@@ -985,6 +988,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
           displayName: emailAddress,
           channelId: stateData.channelId,
           credentials: encryptedCredentials,
+          ...tokenColumns,
           isActive: true,
         },
         create: {
@@ -993,6 +997,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
           displayName: emailAddress,
           channelId: stateData.channelId,
           credentials: encryptedCredentials,
+          ...tokenColumns,
           isActive: true,
           workspaceId: stateData.workspaceId,
         },
@@ -1056,8 +1061,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
 
       const network = await GoogleService.prepareExternalSourceNetwork({
         emailAddress,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
+        ...mailboxTokens,
         sourceName,
       });
 
@@ -1093,6 +1097,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
             sourceType: 'google-channel-email',
             displayName: emailAddress,
             credentials: network.encryptedCredentials,
+            ...network.tokenColumns,
             isActive: true,
             ...(existingSource.lastSyncCursor == null && {
               lastSyncCursor: network.watchResult.historyId,
@@ -1114,6 +1119,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
             channelId: null,
             workspaceId,
             credentials: network.encryptedCredentials,
+            ...network.tokenColumns,
             isActive: true,
             lastSyncCursor: network.watchResult.historyId,
           },
@@ -1146,8 +1152,7 @@ export const authCallbackInScope: ControllerFn<typeof api.integrations.google.au
       const cd = stateData.channelData;
       const network = await GoogleService.prepareExternalSourceNetwork({
         emailAddress,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
+        ...mailboxTokens,
       });
 
       const txResult = await getAuthCallbackTx(cd, network, emailAddress);

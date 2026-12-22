@@ -27,7 +27,7 @@ import {
   fetchGoogleIncrementalChanges,
 } from '@/services/googleCalendarApi';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
-import { GoogleService } from '@/services/googleService';
+import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { classifyAndTagThread } from '@/services/messageClassification';
 import { meetBotService } from '@/services/meetBotService';
 import {
@@ -246,13 +246,9 @@ type GmailRenewResult =
   | { status: 'deactivated'; reason: string }
   | { status: 'failed'; reason: string };
 
-async function renewGmailWatchForSource(source: {
-  id: string;
-  name: string;
-  credentials: string;
-}): Promise<GmailRenewResult> {
+async function renewGmailWatchForSource(source: GmailSourceRow & { name: string }): Promise<GmailRenewResult> {
   try {
-    const svc = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+    const svc = GoogleService.forSource(source);
     const result = await svc.renewGmailWatch();
     logger.info(`${GMAIL_RENEWAL_TAG} renewed`, {
       sourceName: source.name,

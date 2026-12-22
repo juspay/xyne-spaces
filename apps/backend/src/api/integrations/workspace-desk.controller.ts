@@ -20,7 +20,6 @@ import { WorkspaceRole } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { db } from '@/database/client';
-import { decrypt } from '@/services/encryptionService';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { logger } from '@/utils/logger';
 import { stopGmailWatchBeforeDeactivation } from '@/services/gmailWatchStopService';
@@ -88,7 +87,7 @@ export const disconnectWorkspaceDesk = controller(api.integrations.workspaceDesk
       const source = await db.externalSource.findFirst({
         where: { workspaceId, ...WORKSPACE_LEVEL, sourceType: { in: ['google', 'microsoft'] } },
         orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }],
-        select: { id: true, sourceType: true, displayName: true, credentials: true },
+        select: { id: true, sourceType: true, displayName: true, credentials: true, workspaceId: true, accessToken: true, refreshToken: true },
       });
       if (!source) {
         throw new ContractError(404, { error: 'No shared mailbox configured for this workspace' });
@@ -100,13 +99,9 @@ export const disconnectWorkspaceDesk = controller(api.integrations.workspaceDesk
       // Best-effort token revocation at the provider.
       try {
         if (source.sourceType === 'google') {
-          const creds = JSON.parse(decrypt(source.credentials)) as {
-            refreshToken?: string;
-            accessToken?: string;
-          };
-          const tokenToRevoke = creds.refreshToken || creds.accessToken;
+          const tokenToRevoke = source.refreshToken ?? source.accessToken;
           if (tokenToRevoke) {
-            await revokeGoogleToken(tokenToRevoke);
+            await revokeGoogleToken(tokenToRevoke, source.workspaceId);
           }
         }
         // Microsoft delegated tokens: no provider revoke endpoint.

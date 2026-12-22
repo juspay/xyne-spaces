@@ -197,6 +197,9 @@ export class ExternalSourceRepository {
     lastSyncCursor?: string | null;
     ownerUserId?: string;
     workspaceId?: string;
+    /** Sealed OAuth tokens (sealedOAuthTokenColumns): only ever as stored values, never text. */
+    accessToken?: UnreadableString;
+    refreshToken?: UnreadableString;
   }) {
     return await this.db.externalSource.update({
       where: { id },

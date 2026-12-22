@@ -78,6 +78,7 @@ export const EXTRACTORS = [
   'httpEtag',
   'pageToken',
   'gmailMessage',
+  'messageRefs',
   'subjectHash',
   'verifiedIdToken',
 ] as const;
@@ -289,6 +290,8 @@ export interface ExtractorOutput {
    * it is not a Gmail message.
    */
   gmailMessage: GmailMessageFacts | null;
+  /** A whitespace-separated list of message references (a References header): each `messageRef`-shaped one, at most 100. */
+  messageRefs: string[];
   /**
    * The keyed hash (`textHash`) of an email subject without its reply / forward prefixes: equal for a
    * subject and its `Re:` / `Fwd:`, for matching an email to a ticket (Ticket.titleHash). Null when empty.
@@ -573,6 +576,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
     .nullable()
     .optional(),
   subjectHash: z.string().nullable().optional(),
+  messageRefs: z.array(z.string()).optional(),
   verifiedIdToken: z
     .object({ sub: z.string(), email: z.string().nullable(), emailVerified: z.boolean(), name: z.string().nullable(), picture: z.string().nullable() })
     .nullable()

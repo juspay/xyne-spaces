@@ -119,6 +119,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   resourceName: g => extractResourceName(g.raw),
   emailAddress: g => extractEmailAddress(g.raw),
   gmailMessage: g => extractGmailMessage(g.raw),
+  messageRefs: g => shapedList(g.raw.split(/\s+/).filter(Boolean), extractMessageRef).slice(0, 100),
   subjectHash: g => extractSubjectHash(g.raw),
   hrefUrls: g => extractHrefUrls(g.raw),
   isoDateTime: g => extractIsoDateTime(g.raw),

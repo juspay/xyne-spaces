@@ -678,9 +678,6 @@ const envSchema = Joi.object({
   // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
-  // Desk Gmail calls go through the egress proxy (needs TRANSIT_PROXY_EGRESS_URL, and
-  // API_CLIENT_ENCRYPTION_ENABLED to open its answers).
-  DESK_GATEWAY_ENABLED: Joi.boolean().default(false).when('API_CLIENT_ENCRYPTION_ENABLED', { is: false, then: Joi.valid(false) }),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
   // mints for an agent run (empty: none is minted); the backend verifies it with the same secret in
   // clawUserTokenClaims once the encryption service opens a call's envelope. Its expiry,
@@ -1631,7 +1628,6 @@ export const config = {
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
-    deskGatewayEnabled: envVars.DESK_GATEWAY_ENABLED as boolean,
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
   },
   clawUser: {

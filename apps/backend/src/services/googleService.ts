@@ -4,10 +4,8 @@
  * ExternalSource provisioning, and email sending with auto token refresh.
  */
 
-import { google, gmail_v1 } from 'googleapis';
-import { DeskType } from '@xyne/shared';
+import { google } from 'googleapis';
 import { UnreadableString } from '@xyne/spec';
-import { OAuth2Client } from 'google-auth-library';
 import { PubSub, type ClientConfig } from '@google-cloud/pubsub';
 import { decrypt, encrypt } from './encryptionService';
 import { logger } from '@/utils/logger';
@@ -16,18 +14,15 @@ import {
   GmailMessageData,
   GmailAttachment,
   ParsedEmailData,
-  GoogleCredentials,
 } from '../integrations/adapters/google/types';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
-import { ChannelRepository } from '@/database/repositories/channelRepository';
-import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
-import { gmailGatewayAdapter } from './gmailGateway';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { buildGmailRaw, plainMailText, sendUnreadableGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/unreadableMail';
-import { sendExternal } from '@/services/encryption/egress';
-import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import { buildGmailRaw, plainMailText, type MailText } from '@/services/email/unreadableMail';
+import { answerFact } from '@/services/callAi/gatewayLlm';
+import { answerItems, gmailCall, GmailApiError, type DeskGmailMailbox } from '@/services/gmail/deskGmailApi';
+import type { DbExternalSource } from '@/database/db';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -69,22 +64,6 @@ export interface GmailMessageRef {
   id: string;
   threadId: string;
   labelIds?: string[];
-}
-
-interface SetupExternalSourceParams {
-  channelId: string;
-  emailAddress: string;
-  accessToken: string;
-  refreshToken: string;
-  boardId?: string;
-}
-
-interface SetupExternalSourceResult {
-  sourceName: string;
-  webhookUrl: string;
-  historyId: string;
-  expiration: string | null;
-  subscriptionName: string | null;
 }
 
 interface ReplyParams {
@@ -137,93 +116,49 @@ interface NewEmailParams {
 
 // ─── Service ────────────────────────────────────────────────────────────────
 
+/** The ExternalSource row a desk mailbox is read from: its tokens are the sealed columns. */
+export type GmailSourceRow = Pick<DbExternalSource, 'id' | 'workspaceId' | 'credentials' | 'accessToken' | 'refreshToken'>;
+
+/** A desk mailbox's address, from `credentials` (which holds no token). */
+export function mailboxEmailOf(encryptedCredentials: string): string {
+  return (JSON.parse(decrypt(encryptedCredentials)) as { email?: string }).email ?? '';
+}
+
 export class GoogleService {
-  private readonly oauth2Client: OAuth2Client;
-  private readonly gmail: gmail_v1.Gmail;
-  private readonly credentials: GoogleCredentials;
+  private constructor(
+    private readonly mailbox: DeskGmailMailbox,
+    private readonly email: string,
+  ) {}
 
-  constructor(credentials: GoogleCredentials, sourceId?: string) {
-    this.credentials = credentials;
-    this.oauth2Client = GoogleService.createOAuth2Client(credentials);
-
-    if (sourceId) {
-      const externalSourceRepo = new ExternalSourceRepository();
-      this.oauth2Client.on('tokens', async tokens => {
-        try {
-          if (tokens.access_token) this.credentials.accessToken = tokens.access_token;
-          if (tokens.refresh_token) this.credentials.refreshToken = tokens.refresh_token;
-          await externalSourceRepo.update(sourceId, {
-            credentials: encrypt(JSON.stringify(this.credentials)),
-          });
-          logger.info(`${TAG} Google tokens refreshed and persisted (instance)`, { sourceId });
-        } catch (error) {
-          logger.warn(`${TAG} Failed to persist refreshed Google tokens (instance)`, error);
-        }
-      });
-    }
-
-    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any });
+  /** The service for a stored desk mailbox: its sealed tokens, refreshed tokens stored sealed. */
+  static forSource(source: GmailSourceRow): GoogleService {
+    return new GoogleService(
+      { sourceId: source.id, workspaceId: source.workspaceId, accessToken: source.accessToken, refreshToken: source.refreshToken },
+      mailboxEmailOf(source.credentials),
+    );
   }
 
-  static fromEncryptedCredentials(encryptedCredentials: string, sourceId: string): GoogleService {
-    const credentials = JSON.parse(decrypt(encryptedCredentials)) as GoogleCredentials;
-    return new GoogleService(credentials, sourceId);
+  /** The service for a mailbox being connected (not stored yet): its sealed tokens from the code exchange. */
+  static forConnect(params: { workspaceId: string; accessToken: UnreadableString | null; refreshToken: UnreadableString | null; email: string }): GoogleService {
+    return new GoogleService({ workspaceId: params.workspaceId, accessToken: params.accessToken, refreshToken: params.refreshToken }, params.email);
   }
 
   getUserEmail(): string {
-    return this.credentials.email;
+    return this.email;
   }
 
   // ─── Gmail API — Messages ────────────────────────────────────────────────
 
-  async getMessageById(messageId: string): Promise<GmailMessageData | null> {
-    try {
-      const response = await withGmailRetry(`messages.get ${messageId}`, () =>
-        this.gmail.users.messages.get({
-          userId: 'me',
-          id: messageId,
-          format: 'full',
-        }),
-      );
-      return response.data as GmailMessageData;
-    } catch (error) {
-      // 404 = message was deleted/expired between Gmail publishing the event
-      // and us fetching it. Surface as null so caller can skip-ack instead of
-      // throwing (which would make Pub/Sub retry the dead message for 7 days).
-      if (getHttpStatus(error) === 404) {
-        logger.warn(`${TAG} Message ${messageId} not found (likely deleted) — skipping`);
-        return null;
-      }
-      logger.error(`${TAG} Failed to fetch message ${messageId}`, error);
-      throw new Error(`Failed to fetch Gmail message: ${getErrorMessage(error)}`);
-    }
+  async getMessageById(_messageId: string): Promise<GmailMessageData | null> {
+    // The message is read sealed (gmailMessage) with the desk pipeline on facts and sealed text.
+    throw new Error('Gmail messages are read sealed; the plaintext read is gone');
   }
 
-  async getAttachment(messageId: string, attachmentId: string): Promise<string | null> {
-    try {
-      const response = await withGmailRetry(`attachments.get ${attachmentId}`, () =>
-        this.gmail.users.messages.attachments.get({
-          userId: 'me',
-          messageId,
-          id: attachmentId,
-        }),
-      );
-      return response.data.data || null;
-    } catch (error) {
-      logger.error(`${TAG} Failed to fetch attachment ${attachmentId}`, error);
-      throw Object.assign(
-        new Error(`Failed to fetch Gmail attachment: ${getErrorMessage(error)}`),
-        { status: getHttpStatus(error), cause: error },
-      );
-    }
+  async getAttachment(_messageId: string, _attachmentId: string): Promise<string | null> {
+    // An attachment comes back as a sealed file (the gateway's file answer), never as bytes.
+    throw new Error('Gmail attachments are read sealed; the plaintext read is gone');
   }
 
-  /**
-   * Drain `history.list` from `startHistoryId`, returning the message ids added
-   * since, plus the latest historyId
-   * reported by Gmail. Callers that persist a sync cursor (manual reload)
-   * need this value to advance the watermark.
-   */
   async listMessagesFromHistoryWithCursor(
     startHistoryId: string,
   ): Promise<{ messageIds: string[]; historyId: string | null }> {
@@ -241,59 +176,56 @@ export class GoogleService {
       let pageToken: string | undefined;
 
       do {
-        const response = await withGmailRetry(`history.list ${startHistoryId}`, () =>
-          this.gmail.users.history.list({
-            userId: 'me',
-            startHistoryId,
-            historyTypes: ['messageAdded'],
-            ...(pageToken && { pageToken }),
+        const { facts, body } = await withGmailRetry(`history.list ${startHistoryId}`, () =>
+          gmailCall(this.mailbox, {
+            path: '/history',
+            query: { startHistoryId, historyTypes: 'messageAdded', pageToken },
+            answer: 'gmailHistory',
+            operation: 'history.list',
           }),
         );
 
-        for (const record of response.data.history || []) {
-          for (const msg of record.messagesAdded || []) {
-            const id = msg.message?.id;
-            if (id)
-              messages.push({
-                id,
-                threadId: msg.message?.threadId ?? id,
-                ...(msg.message?.labelIds && { labelIds: msg.message.labelIds }),
-              });
+        for (const record of answerItems(body, 'history')) {
+          for (const added of answerItems(record.raw, 'messagesAdded')) {
+            const at = `${record.path}.${added.path}.message`;
+            const id = answerFact(facts, `${at}.id`, 'externalId');
+            if (!id) continue;
+            const labels = answerItems(added.raw, 'message.labelIds')
+              .map((_, index) => answerFact(facts, `${at}.labelIds[${index}]`, 'externalId'))
+              .filter((label): label is string => !!label);
+            messages.push({
+              id,
+              threadId: answerFact(facts, `${at}.threadId`, 'externalId') ?? id,
+              ...(labels.length > 0 && { labelIds: labels }),
+            });
           }
         }
 
-        historyId = response.data.historyId ?? historyId;
-        pageToken = response.data.nextPageToken ?? undefined;
+        historyId = answerFact(facts, 'historyId', 'externalId') ?? historyId;
+        pageToken = answerFact(facts, 'nextPageToken', 'pageToken');
       } while (pageToken);
 
       return { messages, historyId };
     } catch (error) {
       const status = getHttpStatus(error);
-      logger.error(`${TAG} Failed to fetch Gmail history`, { status, startHistoryId, error });
-      throw Object.assign(
-        new Error(`Failed to fetch Gmail history: ${getErrorMessage(error)}`),
-        { status },
-      );
-    }
-  }
-
-  /** Current mailbox historyId — used to seed the cursor when history is unavailable. */
-  async getCurrentHistoryId(): Promise<string | null> {
-    try {
-      return await this.fetchCurrentHistoryId();
-    } catch (error) {
-      logger.warn(`${TAG} Failed to fetch current historyId`, error);
-      return null;
+      logger.error(`${TAG} Failed to fetch Gmail history`, { status, startHistoryId, error: getErrorMessage(error) });
+      throw Object.assign(new Error(`Failed to fetch Gmail history: ${getErrorMessage(error)}`), { status });
     }
   }
 
   async fetchCurrentHistoryId(): Promise<string> {
-    const response = await withGmailRetry('users.getProfile', () =>
-      this.gmail.users.getProfile({ userId: 'me' }),
+    const { facts } = await withGmailRetry('users.getProfile', () =>
+      gmailCall(this.mailbox, { path: '/profile', answer: 'gmailProfile', operation: 'users.getProfile' }),
     );
-    const { historyId } = response.data;
+    const historyId = answerFact(facts, 'historyId', 'externalId');
     if (!historyId) throw new Error('Gmail returned no historyId');
     return historyId;
+  }
+
+  /** The mailbox's own address (users.getProfile), as a fact. */
+  async fetchProfileEmail(): Promise<string | null> {
+    const { facts } = await gmailCall(this.mailbox, { path: '/profile', answer: 'gmailProfile', operation: 'users.getProfile' });
+    return (facts.emailAddress as { emailAddress?: string | null } | undefined)?.emailAddress ?? null;
   }
 
   async listMessagesByDateRange(params: {
@@ -317,74 +249,29 @@ export class GoogleService {
 
     try {
       do {
-        const response = await withGmailRetry('messages.list', () =>
-          this.gmail.users.messages.list({
-            userId: 'me',
-            q,
-            maxResults: maxMessages === null ? 100 : Math.min(100, maxMessages - messages.length),
-            ...(pageToken && { pageToken }),
+        const maxResults = maxMessages === null ? 100 : Math.min(100, maxMessages - messages.length);
+        const { facts, body } = await withGmailRetry('messages.list', () =>
+          gmailCall(this.mailbox, {
+            path: '/messages',
+            query: { q, maxResults: String(maxResults), pageToken },
+            answer: 'gmailMessageList',
+            operation: 'messages.list',
           }),
         );
 
-        for (const msg of response.data.messages || []) {
-          if (msg.id) {
-            messages.push({ id: msg.id, threadId: msg.threadId ?? msg.id });
-          }
+        for (const item of answerItems(body, 'messages')) {
+          const id = answerFact(facts, `${item.path}.id`, 'externalId');
+          if (id) messages.push({ id, threadId: answerFact(facts, `${item.path}.threadId`, 'externalId') ?? id });
           if (maxMessages !== null && messages.length >= maxMessages) break;
         }
 
-        pageToken = response.data.nextPageToken ?? undefined;
+        pageToken = answerFact(facts, 'nextPageToken', 'pageToken');
       } while (pageToken && (maxMessages === null || messages.length < maxMessages));
 
       return messages;
     } catch (error) {
-      logger.error(`${TAG} Failed to list messages by date range`, error);
+      logger.error(`${TAG} Failed to list messages by date range`, { error: getErrorMessage(error) });
       throw new Error(`Failed to list messages by date range: ${getErrorMessage(error)}`);
-    }
-  }
-
-  async listRecentMessages(
-    count = 10,
-    opts: { mode?: 'messages' | 'threads' } = {},
-  ): Promise<string[]> {
-    const mode = opts.mode ?? 'messages';
-    const labelQuery = '(in:inbox OR in:sent) -in:drafts';
-    try {
-      if (mode === 'threads') {
-        const threadList = await this.gmail.users.threads.list({
-          userId: 'me',
-          maxResults: count,
-          q: labelQuery,
-        });
-        const threadIds = (threadList.data.threads || [])
-          .map(t => t.id)
-          .filter((id): id is string => !!id);
-
-        const messageIds: string[] = [];
-        for (const threadId of threadIds) {
-          const thread = await this.gmail.users.threads.get({
-            userId: 'me',
-            id: threadId,
-            format: 'minimal',
-          });
-          for (const msg of thread.data.messages || []) {
-            if (msg.id) messageIds.push(msg.id);
-          }
-        }
-        return messageIds;
-      }
-
-      const response = await this.gmail.users.messages.list({
-        userId: 'me',
-        maxResults: count,
-        q: labelQuery,
-      });
-      return (response.data.messages || [])
-        .map(msg => msg.id)
-        .filter((id): id is string => !!id);
-    } catch (error) {
-      logger.error(`${TAG} Failed to fetch recent messages (mode=${mode})`, error);
-      throw new Error(`Failed to fetch recent messages: ${getErrorMessage(error)}`);
     }
   }
 
@@ -395,13 +282,17 @@ export class GoogleService {
     if (!topicName) throw new Error('GOOGLE_PUBSUB_TOPIC env variable is not set');
 
     try {
-      const response = await this.gmail.users.watch({
-        userId: 'me',
-        requestBody: { topicName, labelIds: ['INBOX', 'SENT'] },
+      const { facts } = await gmailCall(this.mailbox, {
+        method: 'POST',
+        path: '/watch',
+        body: { topicName, labelIds: ['INBOX', 'SENT'] },
+        answer: 'gmailWatch',
+        operation: 'users.watch',
       });
 
-      const { historyId, expiration } = response.data;
-      if (!historyId || !expiration) {
+      const historyId = answerFact(facts, 'historyId', 'externalId');
+      const expiration = answerFact(facts, 'expiration', 'externalId');
+      if (!historyId || !expiration || !/^\d+$/.test(expiration)) {
         throw new Error('Missing historyId or expiration in watch response');
       }
 
@@ -410,7 +301,7 @@ export class GoogleService {
 
       return { historyId, expiration: expirationIso };
     } catch (error) {
-      logger.error(`${TAG} Failed to setup Gmail watch`, error);
+      logger.error(`${TAG} Failed to setup Gmail watch`, { error: getErrorMessage(error) });
       throw new Error(`Failed to setup Gmail watch: ${getErrorMessage(error)}`);
     }
   }
@@ -427,19 +318,45 @@ export class GoogleService {
    */
   async stopGmailWatch(): Promise<void> {
     try {
-      await this.gmail.users.stop({ userId: 'me' });
+      await gmailCall(this.mailbox, { method: 'POST', path: '/stop', answer: null, operation: 'users.stop' });
       logger.info(`${TAG} Gmail watch stopped`);
     } catch (error) {
-      const status = (error as { status?: number; code?: number })?.status
-        ?? (error as { status?: number; code?: number })?.code;
       // 404 = no active watch (already stopped, expired, or never set up).
       // Desired end state is "no watch publishing", which is already true.
-      if (status === 404) {
+      if (getHttpStatus(error) === 404) {
         logger.info(`${TAG} No active Gmail watch to stop (already inactive)`);
         return;
       }
-      logger.error(`${TAG} Failed to stop Gmail watch`, error);
+      logger.error(`${TAG} Failed to stop Gmail watch`, { error: getErrorMessage(error) });
       throw new Error(`Failed to stop Gmail watch: ${getErrorMessage(error)}`);
+    }
+  }
+
+  /** The Message-Id and References of a mailbox message, for a reply's threading headers (facts). */
+  async threadingHeaders(messageId: string): Promise<{ inReplyTo?: string; references?: string }> {
+    try {
+      const { facts, body } = await gmailCall(this.mailbox, {
+        path: `/messages/${encodeURIComponent(messageId)}`,
+        query: { format: 'metadata', metadataHeaders: ['Message-Id', 'References'] },
+        answer: 'gmailThreadingHeaders',
+        operation: 'messages.get metadata',
+      });
+      let inReplyTo: string | undefined;
+      let prevRefs: string[] = [];
+      for (const header of answerItems(body, 'payload.headers')) {
+        const name = answerFact(facts, `${header.path}.name`, 'externalId')?.toLowerCase();
+        const value = facts[`${header.path}.value`] as { messageRef?: string | null; messageRefs?: string[] } | undefined;
+        if (name === 'message-id' && value?.messageRef) inReplyTo = value.messageRef;
+        if (name === 'references') prevRefs = value?.messageRefs ?? [];
+      }
+      const references = prevRefs.length ? `${prevRefs.join(' ')} ${inReplyTo ?? ''}`.trim() : inReplyTo;
+      return { ...(inReplyTo && { inReplyTo }), ...(references && { references }) };
+    } catch (error) {
+      logger.warn(`${TAG} Could not fetch threading headers, sending without In-Reply-To`, {
+        latestMessageId: messageId,
+        error: getErrorMessage(error),
+      });
+      return {};
     }
   }
 
@@ -559,10 +476,15 @@ export class GoogleService {
 
   // ─── ExternalSource + Pub/Sub provisioning ───────────────────────────────
 
+  /**
+   * A connected mailbox's watch (or poll cursor) and subscription, and what its ExternalSource row
+   * stores: `credentials` with its address only, and the tokens in their sealed columns.
+   */
   static async prepareExternalSourceNetwork(params: {
     emailAddress: string;
-    accessToken: string;
-    refreshToken: string;
+    workspaceId: string;
+    accessToken: UnreadableString;
+    refreshToken: UnreadableString;
     sourceName?: string;
   }): Promise<{
     sourceName: string;
@@ -570,89 +492,25 @@ export class GoogleService {
     subscriptionName: string | null;
     watchResult: Pick<MailboxSyncStart, 'historyId' | 'expiration'>;
     encryptedCredentials: string;
+    tokenColumns: { accessToken: UnreadableString; refreshToken: UnreadableString };
   }> {
-    const { emailAddress, accessToken, refreshToken } = params;
+    const { emailAddress, workspaceId, accessToken, refreshToken } = params;
     const sourceName = params.sourceName || GoogleService.getSourceName(emailAddress);
-    const credentials: GoogleCredentials = { accessToken, refreshToken, email: emailAddress };
-    const encryptedCredentials = encrypt(JSON.stringify(credentials));
-
-    const { subscriptionName, ...watchResult } = await GoogleService.startMailboxSync(credentials);
-    const webhookUrl = GoogleService.generateWebhookUrl();
-
-    return { sourceName, webhookUrl, subscriptionName, watchResult, encryptedCredentials };
-  }
-
-  static async setupExternalSource(params: SetupExternalSourceParams): Promise<SetupExternalSourceResult> {
-    const { channelId, emailAddress, accessToken, refreshToken, boardId } = params;
-
-    const sourceName = GoogleService.getSourceName(emailAddress);
-    const channel = await new ChannelRepository().findById(channelId);
-    const credentials: GoogleCredentials = { accessToken, refreshToken, email: emailAddress };
-    const encryptedCredentials = encrypt(JSON.stringify(credentials));
-
-    const { subscriptionName, ...watchResult } = await GoogleService.startMailboxSync(credentials);
-
-    const webhookUrl = GoogleService.generateWebhookUrl();
-
-    const repo = new ExternalSourceRepository();
-    const legacySourceName = `${SOURCE_NAME_PREFIX}${emailAddress.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-    const [newMatch, legacyMatch] = await Promise.all([
-      repo.findByName(sourceName),
-      repo.findByName(legacySourceName),
-    ]);
-    const emailLower = emailAddress.toLowerCase();
-    if (newMatch && newMatch.displayName?.toLowerCase() !== emailLower) {
-      throw new Error(
-        `Source name ${sourceName} is already taken by a different account (${newMatch.displayName})`,
-      );
-    }
-    const existing =
-      (newMatch?.displayName?.toLowerCase() === emailLower ? newMatch : null) ??
-      (legacyMatch?.displayName?.toLowerCase() === emailLower ? legacyMatch : null);
-
-    if (existing) {
-      await repo.update(existing.id, {
-        credentials: encryptedCredentials,
-        channelId,
-        boardId: boardId || (existing.boardId ?? undefined), // @deprecated - kept for backward compatibility
-        displayName: emailAddress,
-        ...(existing.lastSyncCursor == null && { lastSyncCursor: watchResult.historyId }),
-      });
-    } else {
-      await repo.create({
-        name: sourceName,
-        sourceType: ExternalSourcePlatform.GOOGLE,
-        credentials: encryptedCredentials,
-        channelId,
-        boardId: boardId ?? undefined, // @deprecated - kept for backward compatibility
-        displayName: emailAddress,
-        lastSyncCursor: watchResult.historyId,
-      });
-    }
-
-    // Create/update EmailChannelPreference for owner tracking and boardId
-    const preferenceRepo = new EmailChannelPreferenceRepository();
-    await preferenceRepo.upsert({
-      channelId,
-      deskType: DeskType.EMAIL,
-      ownerUserId: channel?.createdBy,
-      boardId: boardId ?? undefined, // Save boardId to EmailChannelPreference (new location)
-    });
-
-    logger.info(`${TAG} ExternalSource setup complete`, { sourceName, webhookUrl });
-
+    const service = GoogleService.forConnect({ workspaceId, accessToken, refreshToken, email: emailAddress });
+    const { subscriptionName, ...watchResult } = await GoogleService.startMailboxSync(service);
     return {
       sourceName,
-      webhookUrl,
-      historyId: watchResult.historyId,
-      expiration: watchResult.expiration,
+      webhookUrl: GoogleService.generateWebhookUrl(),
       subscriptionName,
+      watchResult,
+      encryptedCredentials: encrypt(JSON.stringify({ email: emailAddress })),
+      // The tokens as the connect left them (a refresh during the watch call kept them in `service`).
+      tokenColumns: { accessToken: service.mailbox.accessToken ?? accessToken, refreshToken: service.mailbox.refreshToken ?? refreshToken },
     };
   }
 
   /** What a newly connected mailbox needs in the configured delivery mode, plus its starting historyId. */
-  private static async startMailboxSync(credentials: GoogleCredentials): Promise<MailboxSyncStart> {
-    const service = new GoogleService(credentials);
+  private static async startMailboxSync(service: GoogleService): Promise<MailboxSyncStart> {
     if (appConfig.google.pubsubDeliveryMode === 'poll') {
       return { historyId: await service.fetchCurrentHistoryId(), expiration: null, subscriptionName: null };
     }
@@ -878,15 +736,7 @@ export class GoogleService {
       }
 
       try {
-        const historyId = await GoogleService.fromEncryptedCredentials(
-          source.credentials,
-          source.id,
-        ).getCurrentHistoryId();
-
-        if (!historyId) {
-          skipped.push({ name: source.name, reason: 'Gmail returned no historyId' });
-          continue;
-        }
+        const historyId = await GoogleService.forSource(source).fetchCurrentHistoryId();
 
         if (!dryRun) await repo.update(source.id, { lastSyncCursor: historyId });
         seeded.push({ name: source.name, from: source.lastSyncCursor, to: historyId });
@@ -1018,40 +868,13 @@ export class GoogleService {
 
   /**
    * The desk mailbox's contacts (People API: connections, then "other contacts"), through the
-   * egress gateway when it is on: emails come back as facts, names sealed (UnreadableString), passed
-   * through to the browser (the contacts route marks `name` unreadable). Only the token refresh
-   * stays direct (the SDK, persisted below).
+   * egress gateway with its sealed token: emails come back as facts, names sealed (UnreadableString),
+   * passed through to the browser (the contacts route marks `name` unreadable).
    */
-  static async listContacts(
-    encryptedCredentials: string,
-    sourceId: string,
-  ): Promise<Array<{ name: UnreadableString | null; email: string }>> {
-    const credentials = JSON.parse(decrypt(encryptedCredentials)) as GoogleCredentials;
-    const externalSourceRepo = new ExternalSourceRepository();
-    const oauth2Client = GoogleService.createOAuth2Client(credentials);
-    oauth2Client.on('tokens', async tokens => {
-      try {
-        if (tokens.access_token) credentials.accessToken = tokens.access_token;
-        if (tokens.refresh_token) credentials.refreshToken = tokens.refresh_token;
-        await externalSourceRepo.update(sourceId, {
-          credentials: encrypt(JSON.stringify(credentials)),
-        });
-      } catch (error) {
-        logger.warn(`${TAG} Failed to persist refreshed Google tokens`, error);
-      }
-    });
-
-    const workspaceId = await workspaceIdOfSource(sourceId);
-    if (!workspaceId) {
-      logger.warn(`${TAG} listContacts: the mailbox has no workspace`, { sourceId });
-      return [];
-    }
-    const accessToken = (await oauth2Client.getAccessToken())?.token;
-    if (!accessToken) {
-      logger.warn(`${TAG} listContacts: no access token`, { sourceId });
-      return [];
-    }
-
+  static async listContacts(source: GmailSourceRow): Promise<Array<{ name: UnreadableString | null; email: string }>> {
+    const sourceId = source.id;
+    const workspaceId = source.workspaceId;
+    const mailbox: DeskGmailMailbox = { sourceId, workspaceId, accessToken: source.accessToken, refreshToken: source.refreshToken };
     const seen = new Map<string, { name: UnreadableString | null; email: string }>();
     const PAGE_SIZE = 1000;
     const MAX_CONTACTS = 10_000;
@@ -1065,17 +888,8 @@ export class GoogleService {
       const before = seen.size;
       let pageToken: string | undefined;
       do {
-        const response = await sendExternal({
-          direct: { url: url(pageToken), method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
-          // A GET sends none; the seal takes JSON.
-          body: {},
-          workspaceId,
-          timeoutMs: 30_000,
-          operation: `google-people.${list}`,
-        });
-        if (response.status < 200 || response.status >= 300) throw new Error(`People API answered ${response.status}`);
-        const { facts, sealed } = await gatewayAnswerUnreadable(answer, response, workspaceId);
-        const people = (response.body as Record<string, unknown> | null)?.[list];
+        const { facts, sealed, body } = await googleApiCall(mailbox, url(pageToken), answer, `google-people.${list}`);
+        const people = body[list];
         for (const [index, person] of (Array.isArray(people) ? people : []).entries()) {
           const at = `${list}[${index}]`;
           const nameEmpty = (facts[`${at}.names[0].displayName`] as { textIsEmpty?: boolean } | undefined)?.textIsEmpty;
@@ -1132,65 +946,19 @@ export class GoogleService {
     return Array.from(seen.values());
   }
 
-  /**
-   * Create a Gmail email sender from encrypted credentials.
-   * The googleapis OAuth2 client auto-refreshes expired access tokens via the
-   * refresh token; the 'tokens' listener persists new tokens back to ExternalSource.
-   */
-  static createEmailSender(encryptedCredentials: string, sourceId: string) {
-    const credentials = JSON.parse(decrypt(encryptedCredentials)) as GoogleCredentials;
-    const externalSourceRepo = new ExternalSourceRepository();
-
-    const oauth2Client = GoogleService.createOAuth2Client(credentials);
-    oauth2Client.on('tokens', async tokens => {
-      try {
-        if (tokens.access_token) credentials.accessToken = tokens.access_token;
-        if (tokens.refresh_token) credentials.refreshToken = tokens.refresh_token;
-        await externalSourceRepo.update(sourceId, {
-          credentials: encrypt(JSON.stringify(credentials)),
-        });
-        logger.info(`${TAG} Google tokens refreshed and persisted`, { sourceId });
-      } catch (error) {
-        logger.warn(`${TAG} Failed to persist refreshed Google tokens`, error);
-      }
-    });
-
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
-
-    /** Sends a built `raw`: a plain one through the Gmail client, a sealed one as one whole value through the gateway. */
-    const sendRaw = async (raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> => {
-      if (typeof raw === 'string') {
-        const response = await gmail.users.messages.send({
-          userId: 'me',
-          requestBody: { raw, ...(threadId && { threadId }) },
-        });
-        return { id: response.data.id || '', threadId: response.data.threadId || '' };
-      }
-      const { token } = await oauth2Client.getAccessToken();
-      if (!token) throw new Error('Gmail access token unavailable');
-      const workspaceId = await workspaceIdOfSource(sourceId);
-      if (!workspaceId) throw new Error(`External source ${sourceId} not found`);
-      return sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
-    };
-    const newEmailMime = (params: NewEmailParams): Promise<Buffer> =>
-      buildMimeMessage({
-        from: params.fromEmailAddress || credentials.email,
-        to: params.to,
-        cc: params.cc,
-        bcc: params.bcc,
-        subject: params.subject,
-        body: params.content,
-        ...(params.attachments && { attachments: params.attachments }),
-      });
+  /** A desk mailbox's sender: every message through the gateway with its sealed token (deskGmailSend). */
+  static createEmailSender(source: GmailSourceRow) {
+    const service = GoogleService.forSource(source);
+    const email = service.getUserEmail();
 
     return {
       async replyToConversation(params: ReplyParams): Promise<ReplyResult> {
-        const { inReplyTo, references } = await fetchThreadingHeaders(gmail, params.latestExternalMessageId);
+        const { inReplyTo, references } = await service.threadingHeaders(params.latestExternalMessageId);
 
         // Bcc is not written into the message (MailComposer left it out too).
         const raw = await buildGmailRaw(
           {
-            from: params.fromEmailAddress || credentials.email,
+            from: params.fromEmailAddress || email,
             to: params.to,
             ...(params.cc?.length && { cc: params.cc }),
             subject: ensureReplyPrefix(params.subject),
@@ -1199,10 +967,10 @@ export class GoogleService {
             ...(references && { references }),
             ...(params.attachments && { attachments: params.attachments }),
           },
-          await workspaceIdOfSource(sourceId),
+          source.workspaceId,
         );
 
-        const sent = await sendRaw(raw, params.threadId);
+        const sent = await service.sendMessage(raw, params.threadId);
         const messageId = sent.id;
         const threadId = sent.threadId || params.threadId;
 
@@ -1219,7 +987,7 @@ export class GoogleService {
         fromEmailAddress?: string;
         attachments?: OutgoingAttachment[];
       }): Promise<{ messageId: string; threadId: string; fromEmail: string }> {
-        const fromHeader = params.fromEmailAddress || credentials.email;
+        const fromHeader = params.fromEmailAddress || email;
         const raw = await buildGmailRaw(
           {
             from: fromHeader,
@@ -1229,45 +997,55 @@ export class GoogleService {
             html: params.content,
             ...(params.attachments && { attachments: params.attachments }),
           },
-          await workspaceIdOfSource(sourceId),
+          source.workspaceId,
         );
 
-        const sent = await sendRaw(raw);
+        const sent = await service.sendMessage(raw);
         const messageId = sent.id;
         const threadId = sent.threadId || messageId;
 
-        logger.info(`${TAG} Gmail new email sent`, { messageId, threadId, from: fromHeader });
+        logger.info(`${TAG} Gmail new email sent`, { messageId, threadId });
         return { messageId, threadId, fromEmail: fromHeader };
-      },
-
-      /** The MIME message and a fresh token, for the egress transit proxy's Gmail mail target. */
-      async buildNewEmail(params: NewEmailParams): Promise<{ accessToken: string; body: string }> {
-        const mime = await newEmailMime(params);
-        // Without access_token the client mints one: the stored one has no expiry and may be stale.
-        const { token } = await GoogleService.createOAuth2Client({ ...credentials, accessToken: '' }).getAccessToken();
-        if (!token) throw new Error('Could not get a Gmail access token');
-        return { accessToken: token, body: mime.toString('utf8') };
       },
     };
   }
 
-  // ─── Private helpers ─────────────────────────────────────────────────────
-
-  private static createOAuth2Client(credentials: GoogleCredentials): OAuth2Client {
-    const client = new google.auth.OAuth2({
-      clientId: appConfig.email.clientId,
-      clientSecret: appConfig.email.clientSecret,
-      redirectUri: appConfig.email.redirectUri,
-      transporterOptions: { adapter: gmailGatewayAdapter },
-    }) as unknown as OAuth2Client;
-
-    client.setCredentials({
-      access_token: credentials.accessToken,
-      refresh_token: credentials.refreshToken,
+  /** Sends a built `raw` (sealed or plain) through the gateway with the mailbox's sealed token: its ids as facts. */
+  async sendMessage(raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> {
+    const { facts } = await gmailCall(this.mailbox, {
+      method: 'POST',
+      path: '/messages/send',
+      body: { raw, ...(threadId && { threadId }) },
+      answer: 'gmailSendResult',
+      operation: 'messages.send',
     });
-
-    return client;
+    return { id: answerFact(facts, 'id', 'externalId') ?? '', threadId: answerFact(facts, 'threadId', 'externalId') ?? threadId ?? '' };
   }
+
+  /**
+   * A recording-recap email's MIME and a fresh token, for the egress proxy's `mail` target. A
+   * recording-email source is not a desk mailbox: its token stays in its `credentials`, refreshed
+   * directly (not through the desk Gmail path).
+   */
+  static async buildRecordingEmail(encryptedCredentials: string, params: NewEmailParams): Promise<{ accessToken: string; body: string }> {
+    const credentials = JSON.parse(decrypt(encryptedCredentials)) as { refreshToken?: string; email?: string };
+    const mime = await buildMimeMessage({
+      from: params.fromEmailAddress || credentials.email || '',
+      to: params.to,
+      cc: params.cc,
+      bcc: params.bcc,
+      subject: params.subject,
+      body: params.content,
+      ...(params.attachments && { attachments: params.attachments }),
+    });
+    const client = new google.auth.OAuth2({ clientId: appConfig.email.clientId, clientSecret: appConfig.email.clientSecret, redirectUri: appConfig.email.redirectUri });
+    client.setCredentials({ refresh_token: credentials.refreshToken });
+    const { token } = await client.getAccessToken();
+    if (!token) throw new Error('Could not get a Gmail access token');
+    return { accessToken: token, body: mime.toString('utf8') };
+  }
+
+  // ─── Private helpers ─────────────────────────────────────────────────────
 
   private static loadPubSubServiceAccount(): ServiceAccountCredentials {
     const credentials = GoogleService.loadOptionalPubSubServiceAccount();
@@ -1367,34 +1145,9 @@ async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {
   } as never).compile().build() as unknown as Promise<Buffer>;
 }
 
-async function fetchThreadingHeaders(
-  gmail: gmail_v1.Gmail,
-  latestMessageId: string,
-): Promise<{ inReplyTo?: string; references?: string }> {
-  try {
-    const meta = await gmail.users.messages.get({
-      userId: 'me',
-      id: latestMessageId,
-      format: 'metadata',
-      metadataHeaders: ['Message-Id', 'References'],
-    });
-
-    const headers = meta.data.payload?.headers || [];
-    const getHeader = (name: string) =>
-      headers.find(h => h.name?.toLowerCase() === name.toLowerCase())?.value || undefined;
-
-    const inReplyTo = getHeader('Message-Id');
-    const prevRefs = getHeader('References');
-    const references = prevRefs ? `${prevRefs} ${inReplyTo ?? ''}`.trim() : inReplyTo;
-
-    return { inReplyTo, references };
-  } catch (error) {
-    logger.warn(`${TAG} Could not fetch threading headers, sending without In-Reply-To`, {
-      latestMessageId,
-      error: getErrorMessage(error),
-    });
-    return {};
-  }
+/** A Google API GET (People) for the mailbox: deskGmailApi's call at a full URL. */
+async function googleApiCall(mailbox: DeskGmailMailbox, url: string, answer: 'googlePeopleConnections' | 'googleOtherContacts', operation: string) {
+  return gmailCall(mailbox, { path: '', url, answer, operation });
 }
 
 function getErrorMessage(error: unknown): string {
@@ -1418,8 +1171,13 @@ const GMAIL_MAX_ATTEMPTS = 4;
 export function isRetryableGmailError(error: unknown): boolean {
   const status = getHttpStatus(error);
   if (status !== undefined && RETRYABLE_STATUSES.has(status)) return true;
-  // Some Gmail paths report the per-user concurrency cap / API quota as 403.
-  return status === 403 && /rate limit|too many concurrent|quota exceeded/i.test(getErrorMessage(error));
+  // Some Gmail paths report the per-user concurrency cap / API quota as 403: read from Google's
+  // error status and reasons (facts of the answer), never its message.
+  return (
+    status === 403 &&
+    error instanceof GmailApiError &&
+    (error.googleStatus === 'RESOURCE_EXHAUSTED' || error.reasons.some(reason => /rateLimit|quotaExceeded|concurrent/i.test(reason)))
+  );
 }
 
 async function withGmailRetry<T>(label: string, call: () => Promise<T>): Promise<T> {

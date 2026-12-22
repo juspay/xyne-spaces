@@ -48,7 +48,7 @@ export class GoogleRefetch extends BaseRefetch {
       throw new Error(`[GoogleRefetch] source ${source.name} has no channel to ingest into`);
     }
 
-    const google = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+    const google = GoogleService.forSource(source);
     const preference = await preferenceRepo.findByChannelId(ingestChannelId);
     const userId = preference?.ownerUserId ?? source.displayName;
     const dlAddresses = options.dlEmail
@@ -286,7 +286,7 @@ export async function catchUpFromCursor(
   startHistoryId: string,
   options: CatchUpOptions = {},
 ): Promise<CatchUpResult> {
-  const google = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+  const google = GoogleService.forSource(source);
   const { messages, historyId } = await google.listMessageRefsFromHistory(startHistoryId);
   if (options.quietWhenEmpty && messages.length === 0) {
     if (historyId) await advanceSyncCursor(source.id, historyId);

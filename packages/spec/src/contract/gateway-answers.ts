@@ -100,6 +100,83 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { id: { externalId: derive.externalId }, threadId: { externalId: derive.externalId } },
     }),
   },
+  // ── A desk mailbox's Gmail (deskGmailApi.ts), all factsOnly: ids, label ids, cursors and addresses.
+  /** `GET users/me/history`: each added message's id, thread and labels, the new historyId, the next page. */
+  gmailHistory: {
+    path: '/internal/gateway-answers/gmail-history',
+    contract: defineRequestContract({
+      schema: z.object({
+        history: z
+          .array(
+            z.object({
+              messagesAdded: z
+                .array(z.object({ message: z.object({ id: unreadableString().optional(), threadId: unreadableString().optional(), labelIds: z.array(unreadableString()).optional() }).optional() }))
+                .optional(),
+            }),
+          )
+          .optional(),
+        historyId: unreadableString().optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'history[].messagesAdded[].message.id': { externalId: derive.externalId },
+        'history[].messagesAdded[].message.threadId': { externalId: derive.externalId },
+        'history[].messagesAdded[].message.labelIds[]': { externalId: derive.externalId },
+        historyId: { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET users/me/messages`: each message's id and thread, the next page. */
+  gmailMessageList: {
+    path: '/internal/gateway-answers/gmail-message-list',
+    contract: defineRequestContract({
+      schema: z.object({
+        messages: z.array(z.object({ id: unreadableString().optional(), threadId: unreadableString().optional() })).optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'messages[].id': { externalId: derive.externalId },
+        'messages[].threadId': { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET users/me/profile`: the mailbox's address and current historyId. */
+  gmailProfile: {
+    path: '/internal/gateway-answers/gmail-profile',
+    contract: defineRequestContract({
+      schema: z.object({ emailAddress: unreadableString().optional(), historyId: unreadableString().optional() }),
+      sourceToDerived: { emailAddress: { emailAddress: derive.emailAddress }, historyId: { externalId: derive.externalId } },
+    }),
+  },
+  /** `POST users/me/watch`: the historyId it starts from and its expiry (ms since 1970, as text). */
+  gmailWatch: {
+    path: '/internal/gateway-answers/gmail-watch',
+    contract: defineRequestContract({
+      schema: z.object({ historyId: unreadableString().optional(), expiration: unreadableString().optional() }),
+      sourceToDerived: { historyId: { externalId: derive.externalId }, expiration: { externalId: derive.externalId } },
+    }),
+  },
+  /** `GET users/me/messages/{id}?format=metadata`: the Message-Id and References headers a reply threads on. */
+  gmailThreadingHeaders: {
+    path: '/internal/gateway-answers/gmail-threading-headers',
+    contract: defineRequestContract({
+      schema: z.object({ payload: z.object({ headers: z.array(z.object({ name: unreadableString().optional(), value: unreadableString().optional() })).optional() }).optional() }),
+      sourceToDerived: {
+        'payload.headers[].name': { externalId: derive.externalId },
+        'payload.headers[].value': { messageRef: derive.messageRef, messageRefs: derive.messageRefs },
+      },
+    }),
+  },
+  /** A Google API error answer: its status and reasons (rateLimitExceeded, …), for retries; the message is dropped. */
+  googleApiError: {
+    path: '/internal/gateway-answers/google-api-error',
+    contract: defineRequestContract({
+      schema: z.object({ error: z.object({ status: unreadableString().optional(), errors: z.array(z.object({ reason: unreadableString().optional() })).optional() }).optional() }),
+      sourceToDerived: { 'error.status': { externalId: derive.externalId }, 'error.errors[].reason': { externalId: derive.externalId } },
+    }),
+  },
   /** Microsoft Graph `createReply` (a reply draft): its ids, as the desk stores them for threading. */
   outlookDraft: {
     path: '/internal/gateway-answers/outlook-draft',

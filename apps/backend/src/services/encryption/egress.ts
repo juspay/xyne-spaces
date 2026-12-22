@@ -139,6 +139,8 @@ export interface ExternalRequest {
   rawBody?: boolean;
   /** The workspace whose keys the sealed values are under (required when a box is in the body). */
   workspaceId?: string;
+  /** Through the gateway, the answer comes back as one encrypted text (a whole resource stored sealed), not field by field. */
+  replyAsText?: boolean;
   timeoutMs?: number;
   /** For logs and metrics only. */
   operation: string;
@@ -186,6 +188,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       headers: { 'Content-Type': 'application/json', ...requestHeaders(request.direct.headers, true) },
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
       ...(request.rawBody && { rawBody: true }),
+      ...(request.replyAsText && { replyAsText: true }),
     };
     const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },

@@ -691,9 +691,8 @@ export class RecordingEmailController {
       content: Buffer.isBuffer(a.content) || typeof a.content === 'string' ? a.content : withFallbacks(a.content.text),
     }));
     const { accessToken, body } = await (provider === 'gmail'
-      ? GoogleService.createEmailSender(sender.encryptedCredentials, sender.sourceId)
-      : MicrosoftDeskService.createEmailSender(sender.encryptedCredentials, sender.sourceId)
-    ).buildNewEmail({ ...mail, attachments });
+      ? GoogleService.buildRecordingEmail(sender.encryptedCredentials, { ...mail, attachments })
+      : MicrosoftDeskService.createEmailSender(sender.encryptedCredentials, sender.sourceId).buildNewEmail({ ...mail, attachments }));
     const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       workspaceId,
