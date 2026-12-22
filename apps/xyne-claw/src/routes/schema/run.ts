@@ -261,8 +261,7 @@ export type ChainJudgeBody = z.infer<typeof chainJudgeSchema>;
  * credential config does not fail safe — resolveTarget then probes the
  * PLATFORM credentials, or returns `permanent` and stops the retry poller.
  *
- * Does not address `baseUrl` reaching fetch() with the apiKey and no host
- * allowlist: that needs an SSRF guard, not a type. Tracked separately.
+ * Where `baseUrl` may point is checked when the probe is sent (provider-probe.ts).
  */
 const probeProviderConfig = z
   .looseObject({

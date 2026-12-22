@@ -28,6 +28,7 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceSigningConfigured } from "./service-assertion.js";
 import { branchSealedSession, hasSealedSession, readSealedLines, SEALED_SESSION_EXT } from "./sealed-session.js";
 import { findSealedSessionFiles, resealSessionDir } from "./sealed-transfer.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("session-store");
 
 // Local session dirs are a CACHE, not the system of record: every run flushes
@@ -397,7 +398,7 @@ async function archiveSessionDirToGcs(
 
   const url = `${SERVER.authServiceUrl.replace(/\/$/, "")}/claw/api/v1/internal/sessions/archive`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -606,7 +607,7 @@ export async function restoreSessionFromArchiveDetailed(conversationId: string):
   const url = `${SERVER.authServiceUrl.replace(/\/$/, "")}/claw/api/v1/internal/sessions/restore/${encodeURIComponent(conversationId)}`;
   try {
     log.warn(`[session-store] deprecated claw-auth restore fallback used for ${conversationId}`);
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "GET",
       headers: clawAuthHeaders("GET", url),
       signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),

@@ -23,6 +23,7 @@
  */
 
 import type { ToolDefinition } from "../types.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 // Env is read lazily inside execute() (not at module load) so the values are
 // picked up from the pod environment at call time and are trivially stubbable
@@ -140,7 +141,7 @@ export const updateSkillTool: ToolDefinition = {
     const url = `${authUrl()}/claw/api/v1/internal/skills/${encodeURIComponent(slug)}/propose-update`;
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await serviceFetch(authUrl(), url, {
         method: "POST",
         headers: {
           "content-type": "application/json",

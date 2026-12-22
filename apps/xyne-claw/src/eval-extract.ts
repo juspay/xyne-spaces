@@ -14,10 +14,11 @@
  */
 import { LITELLM, litellmEndpoint } from "./config.js";
 import { withLlmSlot, pauseLlmGate, retryAfterMs } from "./llm-gate.js";
-import { copilotHeaders, COPILOT_COMPLETIONS_URL } from "./eval-judge.js";
+import { copilotHeaders, COPILOT_COMPLETIONS_URL, COPILOT_HOSTS } from "./eval-judge.js";
 
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { internalFetch, providerFetch } from "./safe-fetch.js";
 const log = createLogger("eval-extract");
 
 // Per-ATTEMPT timeout. Extraction reads a whole thread, so it's more generous
@@ -164,8 +165,9 @@ export async function extractEvalPairs(input: ExtractInput): Promise<ExtractResu
       const startedAt = Date.now();
       // Shared concurrency gate with the judge — see llm-gate.ts. Copilot
       // calls run on the user's own quota, so they skip the gate.
+      const send = (init: RequestInit) => (viaCopilot ? providerFetch(callUrl, COPILOT_HOSTS, init) : internalFetch(callUrl, init));
       const doFetch = () =>
-        fetch(callUrl, {
+        send({
           method: "POST",
           headers: callHeaders,
           body: JSON.stringify({

@@ -7,6 +7,7 @@ import { PDFParse } from "pdf-parse";
 import { microsoftFetch } from "./oauth.js";
 
 import { createLogger } from "../../logger.js";
+import { MICROSOFT_HOSTS, providerFetch } from "../../mcp/outbound.js";
 const log = createLogger("onedrive");
 
 const BASE = "https://graph.microsoft.com/v1.0/me/drive";
@@ -213,15 +214,14 @@ export async function readFile(
   async function downloadContent(): Promise<Buffer | null> {
     // Prefer the pre-authenticated downloadUrl (no auth header needed)
     if (downloadUrl) {
-      const response = await fetch(downloadUrl);
+      const response = await providerFetch(downloadUrl, MICROSOFT_HOSTS, {}, { followRedirects: true });
       if (response.ok) return Buffer.from(await response.arrayBuffer());
       log.error(`[onedrive] downloadUrl fetch failed: ${response.status}`);
     }
     // Fallback to /content endpoint
-    const response = await fetch(`${itemUrl}/content`, {
+    const response = await providerFetch(`${itemUrl}/content`, MICROSOFT_HOSTS, {
       headers: { Authorization: `Bearer ${token}` },
-      redirect: "follow",
-    });
+    }, { followRedirects: true });
     if (response.ok) return Buffer.from(await response.arrayBuffer());
     log.error(`[onedrive] /content fetch failed: ${response.status}`);
     return null;

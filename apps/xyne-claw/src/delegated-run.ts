@@ -11,6 +11,7 @@ import { createLogger } from "./logger.js";
 import type { LatencyMetrics, TokenUsage, ToolInvocation } from "./debug/index.js";
 import type { LlmCallStat } from "./llm-turn-stats.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("delegated-run");
 
@@ -47,7 +48,7 @@ export interface DelegatedRunFinish {
 async function post(path: string, body: unknown): Promise<void> {
   const base = SERVER.authServiceUrl.replace(/\/+$/, "");
   const url = `${base}/claw/api/v1/internal/delegated-run/${path}`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

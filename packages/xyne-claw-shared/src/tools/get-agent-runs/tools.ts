@@ -11,6 +11,7 @@
  */
 
 import type { ToolDefinition } from "../types.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const AUTH_URL =
   process.env["XYNE_CLAW_AUTH_URL"] ?? "http://xyne-claw-auth.xyne-apps.svc.cluster.local:3003";
@@ -107,7 +108,7 @@ export const getAgentRunsTool: ToolDefinition = {
 
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await serviceFetch(AUTH_URL, url, {
         method: "GET",
         headers: context.serviceAuth("GET", url),
         signal: AbortSignal.timeout(15_000),

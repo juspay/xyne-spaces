@@ -12,6 +12,7 @@ import { streamSimple, type Api, type AssistantMessage, type Context, type Model
 import { SERVER } from "./config.js";
 import { createLogger } from "./logger.js";
 import { currentRunSessionToken } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("llm-usage");
 
@@ -244,7 +245,7 @@ type Sender = (events: LlmCallEvent[]) => Promise<void>;
 
 const postToAuth: Sender = async (events) => {
   const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/llm-usage`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(serviceSigningConfigured() ? serviceAuthHeaders("POST", url) : {}) },
     body: JSON.stringify({ events }),

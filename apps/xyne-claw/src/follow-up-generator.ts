@@ -6,6 +6,7 @@ import { hasMarker } from "./markers.js";
 import { parseArgMarkup } from "./leaked-tool-call.js";
 import { createLogger } from "./logger.js";
 import type { PendingQuestion } from "xyne-claw-shared";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("follow-up-generator");
 const FOLLOW_UP_TIMEOUT_MS = 60_000;
@@ -440,7 +441,7 @@ export async function generateFollowUpSuggestions({
 
   try {
     const startedAt = Date.now();
-    const response = await fetch(endpoint.url, {
+    const response = await internalFetch(endpoint.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -6,6 +6,7 @@ import type { ToolDefinition } from "../types.js";
 import { checkWebEgress } from "../web-egress-guard.js";
 
 import { createLogger } from "../../logger.js";
+import { providerFetch } from "../../mcp/outbound.js";
 const log = createLogger("tools");
 
 export const WEB_SEARCH_CONFIG_SCHEMA = {
@@ -125,7 +126,7 @@ export const webSearchTool: ToolDefinition = {
     try {
       let response: Response | undefined;
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        response = await fetch(PARALLEL_SEARCH_URL, {
+        response = await providerFetch(PARALLEL_SEARCH_URL, ["api.parallel.ai"], {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

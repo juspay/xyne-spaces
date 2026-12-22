@@ -480,6 +480,11 @@ jobs:
         if: steps.affected.outputs.run == 'true'
         run: pnpm --filter xyne-claw run typecheck
 
+      # Outbound HTTP goes through src/safe-fetch.ts (apps/xyne-claw/eslint.config.mjs).
+      - name: Lint xyne-claw
+        if: steps.affected.outputs.run == 'true'
+        run: pnpm --filter xyne-claw run lint
+
   # ---------------------------------------------------------------------------
   # meet-bot: the Xyne Automatic Meet bot (Chrome + Playwright). Typecheck and
   # unit tests; no browser is needed (the browser-driven parts aren't unit-tested).

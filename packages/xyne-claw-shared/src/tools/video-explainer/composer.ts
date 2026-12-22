@@ -19,6 +19,7 @@ import {
   type Storyboard,
   type VideoScene,
 } from "./storyboard.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 const WORK_ROOT = "/home/nixuser/workspace/.video-explainer";
 const RESULTS_DIR = "/home/nixuser/workspace/results";
@@ -104,7 +105,7 @@ async function requestNarration(
     throw new Error("No service signer in the tool context; create-video-explainer cannot authenticate to claw-auth.");
   }
   const ttsUrl = `${authUrl(context)}/claw/api/v1/internal/tts`;
-  const response = await fetch(ttsUrl, {
+  const response = await serviceFetch(authUrl(context), ttsUrl, {
     method: "POST",
     headers: { "content-type": "application/json", ...context.serviceAuth("POST", ttsUrl) },
     body: JSON.stringify({ text, ...(voice ? { voice } : {}) }),
