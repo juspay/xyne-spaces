@@ -162,7 +162,7 @@ async function readSnapshot(ref: EntityRef): Promise<DlpEntitySnapshot | null> {
         return null;
       }
       return {
-        ...single(ref.entityType === 'ticket' ? storedText(row.description) : row.title),
+        ...single(storedText(ref.entityType === 'ticket' ? row.description : row.title)),
         context: contextOf(row.conversationId, row.channelId, workspaceId, row.boardId),
         author: { authorType: 'USER', authorRef: row.updatedBy },
         ticketId: id,
@@ -321,7 +321,7 @@ export function writeBackDlpEntityIfUnchanged(
         }
         case 'ticket_title': {
           const current = await tx.ticket.findFirst({ where: { id, workspaceId }, select: { title: true, updatedAt: true } });
-          if (!current || whole === undefined || stateHash(current.title ?? '') !== storedHash) {
+          if (!current || whole === undefined || stateHash(storedText(current.title) ?? '') !== storedHash) {
             return false;
           }
           await tx.ticket.update({ where: { id }, data: { title: whole, updatedAt: current.updatedAt } });
