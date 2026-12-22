@@ -185,40 +185,35 @@ export function backfillExternalSourceCredentials(
 }
 
 /**
- * Relocated from services/authSessionService.ts's deadTransitKeyOwners. The ids carry no tenant,
- * so each workspace is asked in turn (as the service) and the live rows merged.
+ * Relocated from services/authSessionService.ts's deadTransitKeyOwners. Of these workspace logins, the live ones:
+ * the row and its session active and unexpired, and the person too (the user of that workspace active with no
+ * `leftAt`, the member not left). The ids carry no tenant: one query for the rows and one for their users, across
+ * workspaces. The encryption service asks on every key-owner cache miss, so it must not cost a query per workspace.
  */
 export async function findLiveWorkspaceAccessRowsAcrossWorkspaces(
   workspaceAccessIds: string[],
   liveSession: { status: AuthSessionStatus; refreshTokenExpiry: { gt: Date } },
 ): Promise<Array<{ id: string }>> {
-  return (
-    await forEachWorkspace(
-      ['AuthSessionWorkspaceAccess'],
-      'dead transit key owners: which of these workspace logins are still live',
-      'transit-key-owners',
-      async () => {
-        const rows = await db.authSessionWorkspaceAccess.findMany({
-          where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
-          select: { id: true, workspaceId: true, authSession: { select: { orgMemberId: true } } },
-        });
-        if (rows.length === 0) return [];
-        // The person too: a login stays live only while its user in that workspace is active and its member has not left.
-        const active = await db.user.findMany({
-          where: {
-            orgMemberId: { in: [...new Set(rows.map(row => row.authSession.orgMemberId))] },
-            status: UserStatus.ACTIVE,
-            leftAt: null,
-            orgMember: { leftAt: null },
-          },
-          select: { orgMemberId: true, workspaceId: true },
-        });
-        const activeIn = new Set(active.map(user => `${user.workspaceId}:${user.orgMemberId}`));
-        return rows.filter(row => activeIn.has(`${row.workspaceId}:${row.authSession.orgMemberId}`)).map(row => ({ id: row.id }));
+  if (workspaceAccessIds.length === 0) return [];
+  return asSystem(['AuthSessionWorkspaceAccess', 'User'], 'dead transit key owners: which of these workspace logins are still live', async () => {
+    const rows = await db.authSessionWorkspaceAccess.findMany({
+      where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
+      select: { id: true, workspaceId: true, authSession: { select: { orgMemberId: true } } },
+    });
+    if (rows.length === 0) return [];
+    const active = await db.user.findMany({
+      where: {
+        orgMemberId: { in: [...new Set(rows.map(row => row.authSession.orgMemberId))] },
+        workspaceId: { in: [...new Set(rows.map(row => row.workspaceId))] },
+        status: UserStatus.ACTIVE,
+        leftAt: null,
+        orgMember: { leftAt: null },
       },
-      'throw',
-    )
-  ).flat();
+      select: { orgMemberId: true, workspaceId: true },
+    });
+    const activeIn = new Set(active.map(user => `${user.workspaceId}:${user.orgMemberId}`));
+    return rows.filter(row => activeIn.has(`${row.workspaceId}:${row.authSession.orgMemberId}`)).map(row => ({ id: row.id }));
+  });
 }
 
 /**
