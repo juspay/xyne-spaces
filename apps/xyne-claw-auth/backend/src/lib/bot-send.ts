@@ -7,12 +7,22 @@ import { botBearer, spacesBotUrl, type BotRef } from "./spaces-bot.js";
 
 const log = createLogger("bot-send");
 
+/** The bot's own send tool on the Spaces servers (and its legacy name). */
+const BOT_SEND_TOOLS: ReadonlySet<string> = new Set(["apps-send-message", "spaces-send-message"]);
+const BOT_SEND_SERVERS: ReadonlySet<string> = new Set(["xyne-spaces-app-tools", "xyne-spaces"]);
+
+/** It runs without approval until its conversation has used the person's own connection; then the
+ *  data plane asks for a card (routes/mcp.ts `needsApproval`). */
+export function isBotSend(serverType: string, tool: string): boolean {
+  return BOT_SEND_SERVERS.has(serverType) && BOT_SEND_TOOLS.has(tool);
+}
+
 /** Spaces' refusals for a channel the bot isn't in; a private one is reported as not found. */
 const NOT_IN_CHANNEL_RE = /^Spaces (?:403: .*Bot does not have channel access|404: .*Channel not found)/s;
 
 /**
- * Post an approved send as the agent's bot. The bot's send tool (personal-connection-use.ts
- * isBotSend) posts with the bot's token, not as the person, so an approved one is posted here
+ * Post an approved send as the agent's bot. The bot's send tool (isBotSend)
+ * posts with the bot's token, not as the person, so an approved one is posted here
  * rather than through the path for writes made as the person. It goes where the tool itself would
  * send it (shared spaces-tools/app-tools.ts): the person's DM with the bot, else targetChannelId,
  * else the thread, else the channel.

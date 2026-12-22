@@ -3,7 +3,9 @@ import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
+import { mtlsCertificateService } from '@/services/mtlsCertificateService';
 import { bulkUpdateUserStatusTx } from '@/bypassAcl/transactions/userActivationService';
+import { emailHasOnlyRemovedUserRows } from '@/bypassAcl/serviceLayerServices';
 import { orgMemberActiveElsewhereQuery } from '@/bypassAcl/userServices';
 import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
 import { revokeClawDevices } from '@/services/clawAgentService';
@@ -85,7 +87,7 @@ export class UserActivationService {
         // the batch, so no cross-tenant user is ever mutated below.
         const existingUsers = await this.prisma.user.findMany({
           where: { id: { in: batch }, workspaceId },
-          select: { id: true, orgMemberId: true }
+          select: { id: true, email: true, orgMemberId: true }
         });
 
         const existingUserIds = new Set(existingUsers.map(u => u.id));
@@ -150,10 +152,18 @@ export class UserActivationService {
           for (const user of existingUsers) await this.endWorkspaceAccess(user.id, user.orgMemberId, workspaceId);
         }
 
-        // Mark all as successful
-        for (const userId of batch) {
-          result.successful.push(userId);
-        }
+        // The status change is committed by now, so a failed mTLS call is only logged. The mTLS service also polls for
+        // deactivated users.
+        await Promise.all(existingUsers.map(async u => {
+          // mTLS certificates are per email, not per workspace: revoke only when no workspace keeps the user active.
+          if (status === UserStatus.INACTIVE && !(await emailHasOnlyRemovedUserRows(u.email))) return;
+          const synced = status === UserStatus.ACTIVE
+            ? await mtlsCertificateService.reactivateUser(u.email)
+            : await mtlsCertificateService.deactivateUser(u.email);
+          if (!synced) logger.error(`[bulkUpdateUserStatus] mTLS service not updated to ${status} for user ${u.id}`);
+        }));
+
+        result.successful.push(...batch);
 
         logger.info(`[bulkUpdateUserStatus] Batch ${batchNumber} completed successfully: ${batch.length} users updated${membershipsToHandOff.length ? `; queued reassignment for ${membershipsToHandOff.length} membership(s)` : ''}`);
 

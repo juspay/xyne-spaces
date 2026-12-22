@@ -24,7 +24,7 @@ import { GATEWAY_KEY_PREFIX, parseGatewayCatalogSource } from "../mcpgateway/key
 import { AMBIENT_USER_CREDENTIAL_SERVER_TYPES } from "./credentials-loader.js";
 import type { ConnectionProof } from "./data-plane.js";
 import { classifyToolError } from "./flow-action-error.js";
-import { isBotSend } from "./personal-connection-use.js";
+import { isBotSend, sendAsBot } from "./bot-send.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("write-actions");
@@ -181,7 +181,6 @@ export async function executeWriteAction(
     // checked that this agent queued it.
     if (isBotSend(serverType, tool)) {
       if (!agentContext.clawAgentId) return { ok: false, content: "", error: "This agent can't post in Spaces." };
-      const { sendAsBot } = await import("./bot-send.js");
       return { ok: true, content: await sendAsBot({ clawAgentId: agentContext.clawAgentId, workspaceId: agentContext.workspaceId }, params) };
     }
 

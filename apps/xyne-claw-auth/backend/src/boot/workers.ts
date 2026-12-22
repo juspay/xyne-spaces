@@ -13,7 +13,8 @@ import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
 import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
 import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
-import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
+// Disabled: shared agent memory is off.
+// import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
 import { closeEvalImportWorker } from "../queue/eval-import-worker.js";
 import { initEvalGenerationWorker, closeEvalGenerationWorker } from "../queue/eval-generation-worker.js";
@@ -32,7 +33,8 @@ import { initLocalHarnessExpirySweep } from "../services/localHarnessExpiry.js";
 // Disabled: the Gmail inbox is off.
 // import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
 import { closeProactiveQueues } from "../queue/proactive-queue.js";
-import { initMemoryCron } from "../services/memoryCronService.js";
+// Disabled: shared agent memory is off.
+// import { initMemoryCron } from "../services/memoryCronService.js";
 import { initSlackConfigTokenCron } from "../surfaces/slack/config-token-cron.js";
 // Disabled: WhatsApp is off.
 // import { initMessagingAccountManager, closeMessagingAccountManager } from "../surfaces/messaging/bootstrap.js";
@@ -69,7 +71,8 @@ const WORKERS: WorkerEntry[] = [
     closeSync: closeExperimentSupervisor },
   { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
-  { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
+  // Disabled: shared agent memory is off.
+  // { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
   { name: "agent-backfill-queue", close: closeAgentBackfillQueue },
   { name: "eval-import-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initEvalImportWorker,
     close: closeEvalImportWorker },
@@ -78,7 +81,8 @@ const WORKERS: WorkerEntry[] = [
   { name: "search-eval-run-worker", init: initSearchEvalRunWorker, close: closeSearchEvalRunWorker },
   { name: "entity-extraction-worker", init: initEntityExtractionWorker, close: closeEntityExtractionWorker },
   { name: "entity-extraction-queue", close: closeEntityExtractionQueue },
-  { name: "memory-cron", init: initMemoryCron },
+  // Disabled: shared agent memory is off.
+  // { name: "memory-cron", init: initMemoryCron },
   { name: "slack-config-token-cron", init: initSlackConfigTokenCron },
   // Messaging channels: leases + sockets for WhatsApp/Telegram accounts. Must
   // stop early on shutdown so the lease release and socket close reach Redis
@@ -129,7 +133,7 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "daily-brief-worker",
   "daily-brief-queue",
   "digital-twin-backfill-queue",
-  "agent-backfill-worker",
+  // "agent-backfill-worker", // Disabled: shared agent memory is off.
   "agent-backfill-queue",
 ];
 

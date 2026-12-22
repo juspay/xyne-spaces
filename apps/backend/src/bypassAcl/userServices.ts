@@ -7,6 +7,7 @@ import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-
 import { grantPermissionsForRole } from '@/services/permissionMatrix';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { getEncryptionProvider } from '@/services/encryption';
+import { sameEmail } from '@/utils/sameEmail';
 import {
   AuthProvider,
   ProjectType,
@@ -330,7 +331,7 @@ export function findAuthIdentityByEmailData(
     'provider-mismatch check runs before login: no workspace is selected yet, and the check is deliberately cross-workspace',
     async () => {
       const user = await db.user.findFirst({
-        where: { email: { equals: email, mode: 'insensitive' } },
+        where: { email: sameEmail(email) },
         select: { authProvider: true, providerUserId: true },
         orderBy: { createdAt: 'asc' },
       });

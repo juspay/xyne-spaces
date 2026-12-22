@@ -3,6 +3,7 @@ import { channelService } from '@/services/channelService';
 import { DatabaseClient, db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
+import { emailHasOnlyRemovedUserRows } from './serviceLayerServices';
 import { asSystem, asService } from './base';
 
 // Built on first use: services/userService().ts imports bypassAcl modules that import this one, so a
@@ -126,6 +127,24 @@ export function switchWorkspaceData(
 export function findOrgMemberForLogin(email: string) {
   return asSystem(['OrgMember'], 'pre-login: org-member lookup by the email being signed in with', async () =>
     await db.orgMember.findUnique({ where: { email }, include: { organization: { select: { name: true } } } }));
+}
+/** The mTLS service's view of a person: their org member, or null once they left the org or are inactive in every workspace. */
+export async function findActiveOrgMember(email: string) {
+  const member = await findOrgMemberForLogin(email);
+  if (!member || member.leftAt || (await emailHasOnlyRemovedUserRows(email))) return null;
+  return member;
+}
+/** Emails that left or were deactivated since `since` and are still not active anywhere. */
+export async function findEmailsDeactivatedSince(since: Date): Promise<string[]> {
+  const rows = await asSystem(['User', 'OrgMember'], 'mTLS service poll: people deactivated in any workspace, or removed from their org', async () => [
+    ...(await db.user.findMany({ where: { leftAt: { gte: since } }, select: { email: true } })),
+    ...(await db.orgMember.findMany({ where: { leftAt: { gte: since } }, select: { email: true } })),
+  ]);
+  const deactivated: string[] = [];
+  for (const email of new Set(rows.map(row => row.email.toLowerCase()))) {
+    if (!(await findActiveOrgMember(email))) deactivated.push(email);
+  }
+  return deactivated;
 }
 /** Login/reset: the password hash of the org member found by email, before any workspace is chosen. */
 export function getLoginPasswordHash(memberId: string) {
