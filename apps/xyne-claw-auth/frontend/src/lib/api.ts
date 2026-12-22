@@ -3667,7 +3667,7 @@ export async function sendChatMessage(
       ...turn.headers,
     },
     body: JSON.stringify({
-      ...(turn.sealedTask ? { sealedTask: turn.sealedTask, ...(turn.command ? { command: turn.command } : {}) } : { message }),
+      ...(turn.sealedTask ? { sealedTask: turn.sealedTask, ...(turn.command ? { command: turn.command } : {}), ...(turn.title ? { title: true } : {}) } : { message }),
       conversationId: chatId,
       userId,
       ...(attachmentIds?.length ? { attachmentIds } : {}),

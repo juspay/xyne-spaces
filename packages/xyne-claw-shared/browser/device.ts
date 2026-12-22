@@ -456,11 +456,12 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
  * A task this browser sealed (`sealTask`) is named instead by `sealedTask`, the box's `sealed`
  * text, and `intakeKey`, the intake public key it was sealed to, as claw-auth relayed it: the
  * signature names the SHA-256 of the box's bytes and that key, and no `task`. `command` is the
- * command sent in the open beside the box, signed so it can't be changed on the way.
+ * command sent in the open beside the box, signed so it can't be changed on the way. `title` asks
+ * the data plane to make the chat's title from the task.
  */
 export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & (
   | { task: string; attached?: AttachedItem[] | undefined }
-  | { sealedTask: string; intakeKey: string; command?: string | undefined; attached?: AttachedItem[] | undefined }
+  | { sealedTask: string; intakeKey: string; command?: string | undefined; title?: boolean | undefined; attached?: AttachedItem[] | undefined }
   | { message: string; click?: CardClick | undefined }
 );
 
@@ -499,7 +500,7 @@ export async function runStartSignature(run: RunStart): Promise<string> {
     "message" in run
       ? { message: run.message, ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) }
       : {
-          ...("sealedTask" in run ? { sealedTask: await sha256HexBytes(unb64url(run.sealedTask)), intakeKey: run.intakeKey, ...(run.command ? { command: run.command } : {}) } : { task: await sha256Hex(run.task) }),
+          ...("sealedTask" in run ? { sealedTask: await sha256HexBytes(unb64url(run.sealedTask)), intakeKey: run.intakeKey, ...(run.command ? { command: run.command } : {}), ...(run.title ? { title: true } : {}) } : { task: await sha256Hex(run.task) }),
           ...(attached ? { attached } : {}),
         };
   return deviceSignature({ op: "run", conversation: run.conversation, ...(run.agent ? { agent: run.agent } : {}), ...what, ...(run.transitKey ? { transitKey: run.transitKey } : {}) });
@@ -513,10 +514,10 @@ export async function runSignature(conversationId: string, agent: string, task: 
 /**
  * A run in `conversationId` for `agent` whose task this browser sealed: `sealedTask` is the box's
  * `sealed` text (`sealTask`) and `intakeKey` the intake public key it was sealed to, as claw-auth
- * relayed it; `command` is the one sent beside the box (runStartSignature).
+ * relayed it; `command` and `title` are the ones sent beside the box (runStartSignature).
  */
-export async function sealedRunSignature(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string): Promise<string> {
-  return runStartSignature({ conversation: conversationId, agent, sealedTask, intakeKey, command, transitKey, attached: attached ? [...attached] : undefined });
+export async function sealedRunSignature(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string, title?: boolean): Promise<string> {
+  return runStartSignature({ conversation: conversationId, agent, sealedTask, intakeKey, command, title, transitKey, attached: attached ? [...attached] : undefined });
 }
 
 /**
@@ -543,8 +544,8 @@ export async function runSignatureHeaders(conversationId: string, agent: string,
 }
 
 /** The header that approves a run in `conversationId` for `agent` with the task box `sealedTask` and what was `attached` (sealedRunSignature). */
-export async function sealedRunSignatureHeaders(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string): Promise<Record<string, string>> {
-  return { "x-claw-device-signature": await sealedRunSignature(conversationId, agent, sealedTask, intakeKey, transitKey, attached, command) };
+export async function sealedRunSignatureHeaders(conversationId: string, agent: string, sealedTask: string, intakeKey: string, transitKey?: string, attached?: readonly AttachedItem[], command?: string, title?: boolean): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await sealedRunSignature(conversationId, agent, sealedTask, intakeKey, transitKey, attached, command, title) };
 }
 
 /**
@@ -665,8 +666,8 @@ export function intakeAad(intake: CredentialIntake): string {
 // signature (`RunStart.sealedTask`); claw-auth relays the box and keeps the reference the data
 // plane answers (plane/api.rs runs/start `sealedTask`).
 
-/** Whose run a task is sealed for, as claw-auth's task-intake endpoint names it, with the intake key. */
-export type TaskIntake = { keyId: string; publicKey: string; org: string; user: string; agent?: string | undefined };
+/** Whose run a task is sealed for, as claw-auth's task-intake endpoint names it, with the intake key. `untitled`: the chat has no title yet. */
+export type TaskIntake = { keyId: string; publicKey: string; org: string; user: string; agent?: string | undefined; untitled?: boolean | undefined };
 
 /** HKDF info, and the start of the AAD, for a task (src/plane/credentials.rs TASK_INFO). */
 const TASK_INFO = "claw-task/v1";
@@ -695,10 +696,12 @@ const TaskIntakeReply = z.object({
   success: z.literal(true),
   data: z.union([
     z.object({ plainOnly: z.literal(true) }),
-    z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string(), user: z.string(), agent: z.string().optional() }),
+    z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string(), user: z.string(), agent: z.string().optional(), untitled: z.boolean().optional() }),
   ]),
 });
 const intakes = new Map<string, TaskIntake>();
+/** Commands whose message says nothing to name a chat by. */
+const UNTITLED_COMMANDS = new Set(["/stop", "/cancel", "/clear", "/compact"]);
 
 /** claw-auth didn't say how to send this turn, so it isn't sent; `status` is its answer (0: none came). */
 export class TaskIntakeError extends Error {
@@ -743,6 +746,10 @@ export function isSealedText(s: unknown): boolean {
  * is signed and sent as typed only when it is blank, or the turn runs on the user's own device: a local folder is attached, or
  * claw-auth says so (`plainOnly`; `localProvider` is the local model picked for this turn).
  * Otherwise a turn that can't be sealed rejects.
+ *
+ * The first sealed message of a chat claw-auth calls `untitled` also asks for the chat's title
+ * (`title`, sent beside the box and signed), unless the caller passes `title: false` or the message
+ * is a command that names nothing (`/stop`, `/compact`).
  */
 export async function prepareChatTurn(input: {
   clawApiBase: string;
@@ -753,8 +760,9 @@ export async function prepareChatTurn(input: {
   attached?: readonly AttachedItem[] | undefined;
   localProvider?: string | undefined;
   command?: string | undefined;
+  title?: false | undefined;
   fetch?: typeof fetch | undefined;
-}): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string }; command?: string }> {
+}): Promise<{ headers: Record<string, string>; sealedTask?: { keyId: string; epk: string; sealed: string }; command?: string; title?: true }> {
   const { slug, conversationId, text, transitKey, attached, localProvider } = input;
   const plain = async () => ({ headers: await runSignatureHeaders(conversationId, slug, text, transitKey, attached) });
   // Without an approved device, signing rejects and nothing is sent.
@@ -764,7 +772,11 @@ export async function prepareChatTurn(input: {
   if (!intake) return plain();
   const sealedTask = await sealTask(intake, conversationId, text);
   const command = input.command ?? chatCommand(text);
-  return { headers: await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached, command), sealedTask, ...(command ? { command } : {}) };
+  const title = intake.untitled === true && input.title !== false && !UNTITLED_COMMANDS.has(command ?? "");
+  const headers = await sealedRunSignatureHeaders(conversationId, slug, sealedTask.sealed, intake.publicKey, transitKey, attached, command, title);
+  // Asked once: the kept intake no longer calls the chat untitled, unless this turn fails (forgetTaskIntake).
+  if (title) intake.untitled = false;
+  return { headers, sealedTask, ...(command ? { command } : {}), ...(title ? { title } : {}) };
 }
 
 /** SHA-256 hex of bytes. */

@@ -303,7 +303,12 @@ async function executeStream(
             requestBody.query,
             transitKey,
             requestBody.attachedContext,
-          ).then(headers => ({ headers, sealedTask: undefined, command: undefined }))
+          ).then(headers => ({
+            headers,
+            sealedTask: undefined,
+            command: undefined,
+            title: undefined,
+          }))
         : prepareChatTurn({
             clawApiBase: CLAW_API_BASE,
             slug: agentSlug,
@@ -313,6 +318,8 @@ async function executeStream(
             attached: requestBody.attachedContext,
             // A studio turn is the /design command, whatever its text says.
             command: requestBody.studioMode ? '/design' : undefined,
+            // A draft's thread is in no chat list.
+            title: requestBody.draftMode ? false : undefined,
             localProvider:
               requestBody.modelProvider === 'local-harness' ? requestBody.model : undefined,
           })
@@ -334,7 +341,11 @@ async function executeStream(
       body: JSON.stringify({
         // A sealed turn sends its box, its command in the open, and no text.
         ...(turn.sealedTask
-          ? { sealedTask: turn.sealedTask, ...(turn.command && { command: turn.command }) }
+          ? {
+              sealedTask: turn.sealedTask,
+              ...(turn.command && { command: turn.command }),
+              ...(turn.title && { title: true }),
+            }
           : {
               query: requestBody.query,
               ...(requestBody.displayQuery && { display_query: requestBody.displayQuery }),

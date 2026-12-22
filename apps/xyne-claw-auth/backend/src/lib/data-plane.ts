@@ -163,13 +163,13 @@ export class DataPlaneError extends Error {
 
 /**
  * prepareRun's answer (start-run.ts) when the data plane refused a turn the browser sealed (lib/transit.ts): the
- * intake key changed, or the device signature doesn't name this box, this intake key or this command.
+ * intake key changed, or the device signature doesn't name this box, this intake key, this command or this title request.
  * Undefined for any other refusal, which keeps its own answer.
  */
 export function sealedTaskRefusal(err: unknown): { status: number; error: string } | undefined {
   if (!(err instanceof DataPlaneError)) return undefined;
   if (err.status === 409 && err.reason === INTAKE_KEY_CHANGED) return { status: 409, error: INTAKE_KEY_CHANGED };
-  if (err.status === 403 && (["signature-wrong-task", "signature-wrong-intake-key", "signature-wrong-command"].includes(err.reason ?? ""))) {
+  if (err.status === 403 && (["signature-wrong-task", "signature-wrong-intake-key", "signature-wrong-command", "signature-wrong-title"].includes(err.reason ?? ""))) {
     return { status: 403, error: TASK_SEAL_REFUSED };
   }
   return undefined;
@@ -261,6 +261,8 @@ const StartReply = z.object({
   /** The names the run's files were saved under (a taken name gets a suffix). */
   files: z.array(z.string()).optional(),
   streamKeys: z.array(z.unknown()).optional(),
+  /** Where the chat's title will be, when the run was asked for one. */
+  title: z.object({ marker: z.string().min(1) }).optional(),
 });
 
 /** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
@@ -469,6 +471,8 @@ interface DataPlaneRunInput {
   signedTask?: string | undefined;
   /** The task as the browser sealed it (lib/transit.ts), sent in place of any text. */
   sealedTask?: SealedTask | undefined;
+  /** The browser asked for the chat's title, made from the sealed task at the data plane. */
+  title?: true | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
   /** The thread message a mention run replies to (TaskMeta `message`). */
@@ -494,6 +498,8 @@ export interface DataPlaneRun {
   /** See TaskMeta. */
   taskMeta: TaskMeta;
   context?: SealedText;
+  /** The marker of the chat's title, when one was asked for. */
+  titleMarker?: string;
   providerConfigs?: Record<string, ProviderConfig>;
   /** The platform model's ("spaces") key: the data plane's own (PLATFORM_CREDENTIAL). */
   platformCredentialRef: string;
@@ -519,10 +525,10 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
-  const { runId, streamKeys, task, context: sealedContext, files } = await call(
+  const { runId, streamKeys, task, context: sealedContext, files, title } = await call(
     "/v1/runs/start",
     {
-      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}) } : { task: start.task }),
+      ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}), ...(input.title ? { title: true } : {}) } : { task: start.task }),
       ...(context ? { context } : {}),
       ...(!continuation && input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
@@ -565,6 +571,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     task,
     taskMeta,
     ...(sealedContext ? { context: sealedContext } : {}),
+    ...(title ? { titleMarker: title.marker } : {}),
     ...(files?.length ? { files } : {}),
     ...(providerConfigs ? { providerConfigs } : {}),
     platformCredentialRef: PLATFORM_CREDENTIAL,

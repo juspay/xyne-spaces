@@ -98,21 +98,23 @@ export const REFRESH_REQUIRED = "refresh-required: This page is out of date. Ref
  * A chat turn's `sealedTask`, checked. `plain` is the body's text field, named `field` in errors:
  * a sealed turn carries none. A body without `sealedTask` is `{ ok: true }`. `command` is the
  * sealed text's command, which the browser sends in the open and signs: all claw-auth knows of
- * the text.
+ * the text. `title: true` asks the data plane for the chat's title, signed too.
  */
 export function sealedTaskFromBody(
   body: Record<string, unknown>,
   plain: unknown,
   field: string,
-): { ok: true; sealedTask?: SealedTask; command?: string } | { ok: false; error: string } {
+): { ok: true; sealedTask?: SealedTask; command?: string; title?: true } | { ok: false; error: string } {
   if (body["sealedTask"] === undefined) return { ok: true };
   if (plain !== undefined && plain !== null && plain !== "") return { ok: false, error: `send ${field} or sealedTask, not both` };
   const parsed = SealedTask.safeParse(body["sealedTask"]);
   if (!parsed.success) return { ok: false, error: "sealedTask must be { keyId, epk, sealed }: three non-empty strings, sealed at most 262144 characters" };
+  if (body["title"] !== undefined && body["title"] !== true) return { ok: false, error: "title must be true or absent" };
+  const turn = { ok: true as const, sealedTask: parsed.data, ...(body["title"] === true ? { title: true as const } : {}) };
   const command = body["command"];
-  if (command === undefined) return { ok: true, sealedTask: parsed.data };
+  if (command === undefined) return turn;
   if (typeof command !== "string" || chatCommand(command) !== command) return { ok: false, error: "command must be one chat command, such as /design" };
-  return { ok: true, sealedTask: parsed.data, command };
+  return { ...turn, command };
 }
 
 /**
@@ -126,7 +128,7 @@ export function sealedTaskFromBody(
  */
 export const RunSigned = z.union([
   z.object({ task: z.string() }),
-  z.object({ sealedTask: SealedTask, command: z.string().optional() }),
+  z.object({ sealedTask: SealedTask, command: z.string().optional(), title: z.literal(true).optional() }),
   z.object({ message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), card: CardClick.optional(), spacesAgent: z.string().min(1).max(8192).optional() }),
 ]);
 export type RunSigned = z.infer<typeof RunSigned>;

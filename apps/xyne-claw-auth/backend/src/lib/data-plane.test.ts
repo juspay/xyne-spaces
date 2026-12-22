@@ -82,6 +82,7 @@ function fakePlane(status = 200) {
           ...(typeof body["context"] === "string" ? { context: sealed(body["context"]) } : {}),
           ...(files ? { files: files.map((f) => f.name) } : {}),
           ...(keys ? { streamKeys: keys.map((k) => ({ keyId: k.id, epk: "e", box: "b" })) } : {}),
+          ...(body["title"] === true ? { title: { ref: "r_title", marker: "⟦ref:r_title⟧" } } : {}),
         });
       }
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
@@ -298,6 +299,14 @@ describe("run approvals", () => {
     });
     expect(calls[0]!.body).toEqual({ sealedTask, deviceSignature: "dev_1.p.s" });
     expect(plain.taskMeta).not.toHaveProperty("command");
+    expect(plain).not.toHaveProperty("titleMarker");
+    calls = [];
+    const titled = await prepareDataPlaneRun({
+      sessionId: "s7", scopeToken: "t", tokenScope: convScope(), task: "", sealedTask, title: true,
+      context: undefined, providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ sealedTask, title: true, deviceSignature: "dev_1.p.s" });
+    expect(titled.titleMarker).toBe("⟦ref:r_title⟧");
   });
 
   it("a thread message's run names the message", async () => {
@@ -476,6 +485,7 @@ describe("sealedTaskRefusal", () => {
     expect(sealedTaskRefusal(refused(403, "signature-wrong-task"))).toEqual({ status: 403, error: "task-seal-refused" });
     expect(sealedTaskRefusal(refused(403, "signature-wrong-intake-key"))).toEqual({ status: 403, error: "task-seal-refused" });
     expect(sealedTaskRefusal(refused(403, "signature-wrong-command"))).toEqual({ status: 403, error: "task-seal-refused" });
+    expect(sealedTaskRefusal(refused(403, "signature-wrong-title"))).toEqual({ status: 403, error: "task-seal-refused" });
   });
 
   it("leaves every other refusal to its own answer", () => {

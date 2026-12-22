@@ -266,6 +266,8 @@ const XyneAIRequestSchemaV2 = z.object({
   sealedTask: SealedTaskSchema.optional(),
   // The sealed text's command (`/design`), relayed beside the box.
   command: z.string().max(64).optional(),
+  // The sealed turn asks the data plane for the chat's title, relayed beside the box.
+  title: z.literal(true).optional(),
 });
 
 /** A sealed turn: the box stands in for `query`, which only the cmd+K answer agent still sends. */
@@ -417,6 +419,7 @@ export class XyneAIControllerV2 {
       tab,
       sealedTask,
       command,
+      title,
     } = parseResult.data;
 
     // Use snake_case as fallback for camelCase (Web Worker sends snake_case)
@@ -642,7 +645,7 @@ export class XyneAIControllerV2 {
             userName: user?.name || 'Unknown',
             userEmail: user?.email || '',
             // A sealed turn's text goes only as its box; cmd+K's plain query is for the search above.
-            ...(sealedTask ? { sealedTask, ...(command && { command }) } : { query }),
+            ...(sealedTask ? { sealedTask, ...(command && { command }), ...(title && { title }) } : { query }),
             agentSlug,
             provider,
             // Build the pin here rather than forwarding a caller-supplied

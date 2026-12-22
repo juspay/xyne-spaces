@@ -39,6 +39,11 @@ describe("a sealed chat turn", () => {
     }
   });
 
+  it("asks for the chat's title with title: true only", () => {
+    expect(sealedTaskFromBody({ sealedTask: box, title: true, command: "/goal" }, undefined, "task")).toEqual({ ok: true, sealedTask: box, title: true, command: "/goal" });
+    for (const title of [false, "yes", 1]) expect(sealedTaskFromBody({ sealedTask: box, title }, undefined, "task").ok).toBe(false);
+  });
+
   it("takes three non-empty strings and nothing else", () => {
     for (const sealedTask of [{ ...box, keyId: "" }, { keyId: "k", epk: "e" }, { ...box, extra: 1 }, { ...box, sealed: "x".repeat(262145) }, "box"]) {
       expect(sealedTaskFromBody({ sealedTask }, undefined, "task").ok).toBe(false);

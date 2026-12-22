@@ -38,7 +38,7 @@ import {
   type LocalFolderContextItem,
 } from "../lib/local-folder-context.js";
 import { gcsService } from "../services/storageService.js";
-import { maybeGenerateConversationTitle } from "../services/chatTitleClient.js";
+import { maybeGenerateConversationTitle, recordSealedTitle } from "../services/chatTitleClient.js";
 import { appendCitations, hydrateInvocationIcons } from "../lib/citations.js";
 import { resolveAgentProviderConfigs, agentDefaultSpeed, parseFastModeProfile } from "../lib/agent-provider-config.js";
 import { personalProviderDispatch, resolveProvidersForDispatch } from "../lib/provider-resolution.js";
@@ -652,7 +652,7 @@ publicRouter.post(
       res.status(400).json({ success: false, error: turn.error });
       return;
     }
-    const { sealedTask, command } = turn;
+    const { sealedTask, command, title: asksTitle } = turn;
     if (!sealedTask && (!plainTask || typeof plainTask !== "string")) {
       res.status(400).json({ success: false, error: "task is required" });
       return;
@@ -1624,12 +1624,15 @@ publicRouter.post(
     // `/design` command, a /compact prompt) go with it as the command and context.
     const requestBrowser = browserRunFromRequest(req);
     const browser: BrowserRun = sealedTask
-      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
+      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}), ...(asksTitle ? { title: asksTitle } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
-    // A sealed turn's rows get the marker.
+    // A sealed turn's rows get the marker, and an untitled chat its title's.
     const sealedRun = sealedTask
       ? {
-          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker),
+          onTaskSealed: async (marker: string, titleMarker?: string) => {
+            await recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: resolvedParentUserMessageId ?? undefined }, marker);
+            if (titleMarker) await recordSealedTitle({ conversationId: convId, agentSlug: slug, userId, orgId }, titleMarker);
+          },
         }
       : {};
     const runRequestBody: Record<string, unknown> = {

@@ -85,6 +85,8 @@ import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { uploadChatAttachments } from "../services/chatAttachmentService.js";
 import {
   maybeGenerateConversationTitle,
+  chatIsUntitled,
+  recordSealedTitle,
   MANUAL_CHAT_TITLE_MAX_CHARS,
 } from "../services/chatTitleClient.js";
 import { gcsService } from "../services/storageService.js";
@@ -1291,7 +1293,7 @@ router.post(
       res.status(400).json({ success: false, error: turn.error });
       return;
     }
-    const { sealedTask, command } = turn;
+    const { sealedTask, command, title: asksTitle } = turn;
     if (!sealedTask && (!plainMessage || typeof plainMessage !== "string" || !plainMessage.trim())) {
       res.status(400).json({ success: false, error: "message is required" });
       return;
@@ -1941,12 +1943,15 @@ router.post(
     // below adds only its command (`/design`) or context (a /compact prompt).
     const requestBrowser = browserRunFromRequest(req);
     const browser: BrowserRun = sealedTask
-      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}) } }
+      ? { ...requestBrowser, signed: { sealedTask, ...(command ? { command } : {}), ...(asksTitle ? { title: asksTitle } : {}) } }
       : requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task: message } } : requestBrowser;
-    // A sealed turn's rows get the marker.
+    // A sealed turn's rows get the marker, and an untitled chat its title's.
     const sealedRun = sealedTask
       ? {
-          onTaskSealed: (marker: string) => recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: parentUserMessageId }, marker),
+          onTaskSealed: async (marker: string, titleMarker?: string) => {
+            await recordSealedTask({ sessionId: runSessionId, userId, userMessageId: createdUserMessageId, regeneratedMessageId: parentUserMessageId }, marker);
+            if (titleMarker) await recordSealedTitle({ conversationId, agentSlug: slug, userId, orgId: agent.orgId }, titleMarker);
+          },
         }
       : {};
     const forwardBody: Record<string, unknown> = {
@@ -3061,7 +3066,7 @@ const IntakeQuery = z.object({ conversation: z.string().max(200).optional().catc
 // GET /agents/:slug/task-intake?conversation=&localProvider= — how a browser sends a chat turn to
 // this agent: sealed with the data plane's intake key, bound to the org, user and agent a run's
 // scope token names (runScopeOwner), or `plainOnly` when it runs on the user's own device, which
-// needs the text.
+// needs the text. `untitled` when the chat has no title yet: the browser asks the data plane for one.
 router.get("/:slug/task-intake", guard({ who: ["user"], params: { slug: agentAcl.invoke }, query: { conversation: conversation.mayWrite } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const userId = getRequesterId(req);
@@ -3079,7 +3084,8 @@ router.get("/:slug/task-intake", guard({ who: ["user"], params: { slug: agentAcl
     // The user as start-run resolves them, so the box opens for the run's token.
     const owner = runScopeOwner({ id: agent.id, orgId: agent.orgId }, await resolveCanonicalUserIdOrSelf(userId));
     const { keyId, publicKey } = await credentialIntakeKey();
-    res.json({ success: true, data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId } });
+    const untitled = Boolean(conversationId) && (await chatIsUntitled(conversationId!, getRequesterAliases(req)));
+    res.json({ success: true, data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId, ...(untitled ? { untitled } : {}) } });
   } catch (err) {
     log.warn(`[agent-chat/task-intake] ${req.params.slug}: ${errMsg(err)}`);
     const unavailable = err instanceof DataPlaneError && err.status === 503;

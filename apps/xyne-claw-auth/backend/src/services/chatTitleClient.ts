@@ -102,3 +102,26 @@ export async function maybeGenerateConversationTitle(args: {
     title,
   });
 }
+
+/** Whether the caller (`userIds`, their ids) has no title yet for a chat that gets a generated one. */
+export async function chatIsUntitled(conversationId: string, userIds: string[]): Promise<boolean> {
+  if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId)) return false;
+  const rows = await chatConversationMetaRepository.forConversationsAnyAgent([conversationId], userIds);
+  return !rows.some((row) => row.title);
+}
+
+/**
+ * Keep the marker of the title the data plane makes for a chat, unless the chat has one. Best
+ * effort: a chat whose title isn't kept stays untitled and its run goes on.
+ */
+export async function recordSealedTitle(
+  chat: { conversationId: string; agentSlug: string; userId: string; orgId: string },
+  marker: string,
+): Promise<void> {
+  try {
+    const agentSlug = await chatConversationMetaRepository.metaAgentSlug(chat.conversationId, chat.agentSlug);
+    await chatConversationMetaRepository.fillTitleIfEmpty({ ...chat, agentSlug, title: marker });
+  } catch (err) {
+    logger.warn("[chat-title-client] sealed title not kept", { err: errMsg(err) });
+  }
+}
