@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   /** Conversation owner rows (acl/policies/conversation.ts). */
   conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string; kind?: string }>,
   invocable: true,
+  /** What each run's end told the chat's title (services/chatTitleClient.ts). */
+  titled: [] as Array<Record<string, unknown>>,
   /** Ordered trace of the two events whose ORDER is the whole bug. */
   order: [] as string[],
   config: {
@@ -125,6 +127,8 @@ vi.mock("../repositories/index.js", () => ({
   chatAttachmentRepository: { linkToMessage: vi.fn(async () => ({})) },
   userAgentConfigRepository: { findByUserAndAgent: vi.fn(async () => null) },
 }));
+
+vi.mock("../services/chatTitleClient.js", () => ({ maybeGenerateConversationTitle: vi.fn(async (args: Record<string, unknown>) => void state.titled.push(args)) }));
 
 vi.mock("../services/storageService.js", () => ({
   gcsService: { uploadFile: vi.fn(async () => undefined), getFileBuffer: vi.fn(async () => Buffer.alloc(0)) },
@@ -293,6 +297,15 @@ describe("run/stream local harness", () => {
         headers: { "Content-Type": "application/json" },
       });
     }));
+  });
+
+  it("tells the chat's title which run ended, and whether it was stopped or failed", async () => {
+    const { persistRunStreamResult } = await import("./run-stream.js");
+    const ended = { conversationId: "chat-conv-1", agentSlug: "assistant", userId: "user-1", orgId: "org-1", content: "hi", assistantMessageId: "assistant-1" };
+    state.titled = [];
+    await persistRunStreamResult({ ...ended, sessionId: "s1", status: "completed" });
+    await persistRunStreamResult({ ...ended, sessionId: "s2", status: "cancelled" });
+    expect(state.titled).toEqual([expect.objectContaining({ sessionId: "s1", unfinished: false }), expect.objectContaining({ sessionId: "s2", unfinished: true })]);
   });
 
   it("leaves the server path untouched when no harness target resolves", async () => {

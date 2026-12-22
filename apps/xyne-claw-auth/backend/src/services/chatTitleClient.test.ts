@@ -39,14 +39,14 @@ describe("chatIsUntitled", () => {
     rows.mockResolvedValue([]);
   });
 
-  it("is false for a conversation that gets no title, or when the title can't be read", async () => {
+  it("is false for a conversation that gets no title, and true when the title can't be read", async () => {
     expect(await chatIsUntitled(`scheduled_${uuid}`, "agent-a", ["u1"])).toBe(false);
     rows.mockRejectedValueOnce(new Error("db down"));
-    expect(await chatIsUntitled(chat, "agent-a", ["u1"])).toBe(false);
+    expect(await chatIsUntitled(chat, "agent-a", ["u1"])).toBe(true);
   });
 });
 
-describe("a completed run's sealed title", () => {
+describe("a run's sealed title", () => {
   const marker = `⟦ref:r_${"a".repeat(24)}⟧`;
   const done = { conversationId: chat, agentSlug: "other", userId: "u1", orgId: "o1", sessionId: "s1" };
 
@@ -55,6 +55,15 @@ describe("a completed run's sealed title", () => {
     await maybeGenerateConversationTitle(done);
     expect(sealedTitleOf).toHaveBeenCalledWith("s1");
     expect(fill).toHaveBeenCalledWith({ conversationId: chat, agentSlug: "home-agent", userId: "u1", orgId: "o1", title: marker });
+    expect(forConversation).not.toHaveBeenCalled();
+  });
+
+  it("is kept when the run was stopped or failed; with none, such a run isn't named", async () => {
+    sealedTitleOf.mockResolvedValueOnce(marker);
+    await maybeGenerateConversationTitle({ ...done, unfinished: true });
+    expect(fill).toHaveBeenCalledWith(expect.objectContaining({ title: marker }));
+    await maybeGenerateConversationTitle({ ...done, unfinished: true });
+    expect(fill).toHaveBeenCalledTimes(1);
     expect(forConversation).not.toHaveBeenCalled();
   });
 

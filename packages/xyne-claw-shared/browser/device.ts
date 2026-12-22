@@ -714,8 +714,8 @@ export class TaskIntakeError extends Error {
 }
 
 /**
- * The intake key for a turn, or undefined when claw-auth says it goes as text. A key is kept in
- * memory until a turn fails (forgetTaskIntake); anything else is asked again, and no clear answer
+ * The intake key for a turn, or undefined when claw-auth says it goes as text. In a chat with a
+ * title, a key is kept in memory until a turn fails (forgetTaskIntake); anything else is asked again, and no clear answer
  * rejects with a TaskIntakeError.
  */
 async function taskIntake(url: string, fetchFn: typeof fetch): Promise<TaskIntake | undefined> {

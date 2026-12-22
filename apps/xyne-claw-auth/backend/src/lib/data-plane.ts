@@ -273,12 +273,19 @@ export async function streamKeysForRun(runId: string, userIds: readonly string[]
   return record && userIds.includes(record.userId) ? record.streamKeys : null;
 }
 
+/** A little over the data plane's own wait for a title being made (its plane/title.rs `outcome`). */
+const TITLE_TIMEOUT_MS = 40_000;
+
 /**
- * The marker of the chat title the session's run was asked for. The title is made beside the run's
- * first model call, so there may be none behind the marker until the run has completed.
+ * The marker of the chat title the session's run made at the data plane, which says whether it did:
+ * the marker is known from the run's start, the title is made beside its first model call. Undefined
+ * when the run was asked for none, or none was made.
  */
 export async function sealedTitleOf(sessionId: string): Promise<string | undefined> {
-  return (await storedRun(sessionId))?.title;
+  const run = await storedRun(sessionId);
+  if (!run?.title) return undefined;
+  const { made } = await call("/v1/runs/title", { runId: run.runId }, z.object({ made: z.boolean() }), {}, TITLE_TIMEOUT_MS);
+  return made ? run.title : undefined;
 }
 
 /** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). */

@@ -3448,7 +3448,8 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
  * message isn't sent. When claw-auth names an intake key, the message is sealed for the data
- * plane and `sealedTask` is sent in its place, with its command in the open (prepareChatTurn).
+ * plane and `sealedTask` is sent in its place, with its command and any title request in the open
+ * (prepareChatTurn).
  */
 async function runApproval(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[], command?: string, localProvider?: string): ReturnType<typeof prepareChatTurn> {
   await devices.ensure({ name: userId });

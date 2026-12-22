@@ -168,12 +168,12 @@ describe("prepareChatTurn", () => {
       expect((await opened(headers["x-claw-device-signature"]!))["title"], text).toBe(title);
       return title;
     };
-    expect(await asked("/compact")).toBeUndefined();
+    for (const command of ["/stop", "/cancel", "/clear", "/compact"]) expect(await asked(command)).toBeUndefined();
     expect(await asked("a draft", { title: false })).toBeUndefined();
     expect(await asked("plan the launch")).toBe(true);
     // The send was lost or its run failed: still untitled, asked again with nothing to forget.
     expect(await asked("plan the launch")).toBe(true);
-    expect(untitled).toHaveBeenCalledTimes(4);
+    expect(untitled).toHaveBeenCalledTimes(7);
     fetch = titled;
     expect(await asked("and the budget")).toBeUndefined();
     expect(await asked("and the team")).toBeUndefined();

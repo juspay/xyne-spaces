@@ -678,16 +678,15 @@ async function persistAssistantResult(args: {
     }
   }
 
-  if (args.status === "completed") {
-    void maybeGenerateConversationTitle({
-      conversationId: args.conversationId,
-      agentSlug: args.agentSlug,
-      userId: args.userId,
-      orgId: args.orgId,
-      assistantReply: args.content,
-      ...(args.sessionId ? { sessionId: args.sessionId } : {}),
-    }).catch((err) => log.warn("[agent-chat] chat title generation failed:", errMsg(err)));
-  }
+  void maybeGenerateConversationTitle({
+    conversationId: args.conversationId,
+    agentSlug: args.agentSlug,
+    userId: args.userId,
+    orgId: args.orgId,
+    assistantReply: args.content,
+    unfinished: args.status !== "completed",
+    ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+  }).catch((err) => log.warn("[agent-chat] chat title generation failed:", errMsg(err)));
 
   return { messageId: finalAssistantMsg.id, persistedAttachments };
 }

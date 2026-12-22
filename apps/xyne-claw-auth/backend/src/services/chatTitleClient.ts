@@ -59,7 +59,9 @@ export async function maybeGenerateConversationTitle(args: {
   userId: string;
   orgId: string;
   assistantReply?: string;
-  /** The completed run: its title, when the data plane was asked for one, is the chat's. */
+  /** The run was stopped or failed: the chat isn't named from its texts. */
+  unfinished?: boolean;
+  /** The run that ended: the title the data plane made for it, if any, is the chat's, however it ended. */
   sessionId?: string;
   generateTitle?: boolean;
 }): Promise<void> {
@@ -81,6 +83,7 @@ export async function maybeGenerateConversationTitle(args: {
     return;
   }
 
+  if (args.unfinished) return;
   const messages = await chatMessageRepository.forConversation(args.conversationId);
   const firstUserMessage =
     messages.find((m) => m.role === "user" && m.userId === args.userId)?.content ?? "";
@@ -114,8 +117,8 @@ export async function maybeGenerateConversationTitle(args: {
 
 /**
  * Whether the caller (`userIds`, their ids) has no title yet for their chat with `requestSlug`, of
- * the kind that gets a generated one. When that can't be read the answer is false: the turn goes
- * on without asking for a title.
+ * the kind that gets a generated one. When that can't be read the answer is true: a title made for
+ * nothing is dropped (`fillTitleIfEmpty`), while a false would be kept by the browser.
  */
 export async function chatIsUntitled(conversationId: string, requestSlug: string, userIds: string[]): Promise<boolean> {
   if (!CONFIG.chatTitleGenerationEnabled || !isChatConversation(conversationId)) return false;
@@ -125,6 +128,6 @@ export async function chatIsUntitled(conversationId: string, requestSlug: string
     return !rows.some((row) => row.agentSlug === agentSlug && row.title);
   } catch (err) {
     logger.warn("[chat-title-client] title lookup failed", { err: errMsg(err) });
-    return false;
+    return true;
   }
 }

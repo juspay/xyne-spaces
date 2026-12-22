@@ -538,17 +538,16 @@ export async function persistRunStreamResult(args: {
     }
   }
 
-  if (args.status === "completed") {
-    void maybeGenerateConversationTitle({
-      conversationId: args.conversationId,
-      agentSlug: args.agentSlug,
-      userId: args.userId,
-      orgId: args.orgId,
-      assistantReply: args.content,
-      ...(args.sessionId ? { sessionId: args.sessionId } : {}),
-      ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
-    }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
-  }
+  void maybeGenerateConversationTitle({
+    conversationId: args.conversationId,
+    agentSlug: args.agentSlug,
+    userId: args.userId,
+    orgId: args.orgId,
+    assistantReply: args.content,
+    unfinished: args.status !== "completed",
+    ...(args.sessionId ? { sessionId: args.sessionId } : {}),
+    ...(args.generateTitle !== undefined ? { generateTitle: args.generateTitle } : {}),
+  }).catch((err) => log.warn("[run-stream] chat title generation failed:", errMsg(err)));
 
   return { messageId: assistantMsg.id, persistedAttachments };
 }
