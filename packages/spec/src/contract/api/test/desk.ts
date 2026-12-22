@@ -29,7 +29,7 @@ const externalSource = z.object({
 const ticketSummary = {
   id: z.string(),
   xyneId: z.string(),
-  title: z.string(),
+  title: unreadableString(),
   priority: z.string(),
   statusV2: z.string(),
   channelId: z.string(),
@@ -43,7 +43,7 @@ export const desk = route('/desk', {
     path: '/channel/:channelId/tickets',
     params: channelIdParams,
     response: z.object({
-      tickets: z.array(z.object({ id: z.string(), conversationId: z.string(), title: z.string() })),
+      tickets: z.array(z.object({ id: z.string(), conversationId: z.string(), title: unreadableString() })),
     }),
   },
   /**
