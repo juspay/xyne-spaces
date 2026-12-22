@@ -197,6 +197,7 @@ import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool } from "../memory-search.js";
+import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
 import { buildTwinDeliverTool, type TwinDeliverRef } from "../twin-deliver.js";
@@ -4350,23 +4351,7 @@ async function processBoundTask(
       ...getPendingActions(),
       ...getCustomPendingActions(),
     ];
-    const dedupedPendingActions = (() => {
-      const seen = new Set<string>();
-      const out: Array<Record<string, unknown>> = [];
-      for (const action of pendingActions) {
-        if (!action || typeof action !== "object") {
-          out.push(action);
-          continue;
-        }
-        const record = action as Record<string, unknown>;
-        const signature = typeof record.signature === "string" ? record.signature : "";
-        const key = signature.length > 0 ? `sig:${signature}` : `raw:${JSON.stringify(record)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(action);
-      }
-      return out;
-    })();
+    const dedupedPendingActions = dedupePendingActions(pendingActions);
     const pendingResponses = getPendingResponses();
     const completedProvider =
       completedAttempt?.provider ?? runtimeProvider ?? "spaces";
@@ -4848,16 +4833,7 @@ async function processBoundTask(
       ...(mcpGetPendingActions?.() ?? []),
       ...(customToolsResult?.getPendingActions() ?? []),
     ];
-    const dedupedPendingActionsAtError = pendingActionsAtError.filter(
-      (action, index, actions) =>
-        index ===
-        actions.findIndex(
-          (candidate) =>
-            candidate.kind === action.kind &&
-            candidate.title === action.title &&
-            candidate.payloadUrl === action.payloadUrl,
-        ),
-    );
+    const dedupedPendingActionsAtError = dedupePendingActions(pendingActionsAtError);
     // An explicit user stop wins over a just-generated answer. Without this, a
     // fast run (e.g. "count to 100") that calls respond-to-user a beat before
     // the cancel lands would post status="completed" and overwrite the user's

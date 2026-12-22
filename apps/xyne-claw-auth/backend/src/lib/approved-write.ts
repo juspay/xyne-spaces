@@ -32,7 +32,7 @@ import {
 } from "./gateway-approval.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { isOAuthProvider } from "./oauth-custom-tool.js";
-import { isBotSend } from "./personal-connection-use.js";
+import { isBotSend } from "./bot-send.js";
 import { DataPlaneError } from "./data-plane.js";
 import { isSpacesUserTokenRequired, SPACES_USER_TOKEN_REQUIRED } from "./flow-action-error.js";
 

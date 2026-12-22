@@ -13,6 +13,7 @@ import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { recordKnownMcpTools } from "../lib/mcp-tool-name-index.js";
 import { recordServerTools } from "../tool-sync.js";
+import { isConnectorTool } from "xyne-claw-shared/mcp/connector-tools/index";
 import { PER_CALL_AUTH_SERVER_TYPES, spacesCallAuthMeta } from "xyne-claw-shared/mcp/spaces-call-auth";
 import { getAgentBotAuth, type AgentBotAuth } from "../lib/spaces-bot.js";
 import { EXTRA_CONNECTORS } from "./extra-connectors.js";
@@ -542,7 +543,7 @@ export async function callTool(
 
   // Every other connector runs in the MCP service, which shapes the result itself.
   if (!isSpacesServer(serverType)) {
-    const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {});
+    const dispatch = await buildDispatch(userId, ref, resolved, serverType, { credentials }, tool, params, {}, { connectorTools: isConnectorTool(serverType, tool) });
     return (await mcpExecutor()
       .callTool(dispatch)
       .catch((err: unknown) => {
