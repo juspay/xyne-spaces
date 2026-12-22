@@ -6,14 +6,11 @@ import { peek } from "../acl/principal.js";
 export const sandboxRepoConfigRepository = {
   list: (orgId: string) => prisma.sandboxRepoConfig.findMany({ where: { orgId }, orderBy: { key: "asc" } }),
 
-  /** Every org's rows, for the all-orgs template list (loadRuntimeRepoConfigs); never shown to a person. */
-  listAllOrgs: () => prisma.sandboxRepoConfig.findMany({ where: { orgId: { not: null } }, orderBy: { key: "asc" } }),
-
   find: (orgId: string, key: string) => prisma.sandboxRepoConfig.findUnique({ where: { orgId_key: { orgId, key } } }),
 
   /**
-   * Whether any org has a row under `key`: a workspace's own profile key stays unique across orgs
-   * for the all-orgs template list. A peek across every org, which answers only taken or free.
+   * Whether any org has a row under `key`: a workspace's own profile key is unique across
+   * orgs. A peek across every org, which answers only taken or free.
    */
   keyTakenInAnyOrg: async (key: string) => {
     const where = { key, orgId: { not: null } };
