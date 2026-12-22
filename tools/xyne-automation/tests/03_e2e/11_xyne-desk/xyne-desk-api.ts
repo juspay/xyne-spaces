@@ -28,7 +28,6 @@ import {
   type SentMail,
   slackChannelIds,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
-import { testContext } from '@/tests/shared/runtime/test-context';
 import {
   assertValidChannelAlias,
   assertValidUserAlias,
@@ -474,19 +473,17 @@ export async function waitForComposedConversationId(
   channelId: string,
   subject: string
 ): Promise<string> {
-  const deadline = Date.now() + DESK_UI_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const response = await requestChannelTickets(userAlias, channelId);
-    if (response.ok()) {
+  return waitUntil(
+    async () => {
+      const response = await requestChannelTickets(userAlias, channelId);
+      if (!response.ok()) return undefined;
       const ticket = (await readChannelTickets(response)).find(
         (candidate) => candidate.title === subject
       );
-      if (ticket?.conversationId) return ticket.conversationId;
-    }
-    await testContext.activePage.waitForTimeout(500);
-  }
-  throw new Error(
-    `Composed Desk mail "${subject}" did not create a ticket in channel ${channelId}.`
+      return ticket?.conversationId || undefined;
+    },
+    DESK_UI_TIMEOUT_MS,
+    () => `Composed Desk mail "${subject}" did not create a ticket in channel ${channelId}.`
   );
 }
 
@@ -578,8 +575,13 @@ export async function redeliverMail(mailbox: string, ids: string[]): Promise<voi
 }
 
 /** Makes the fake Gmail API fail every fetch of one message for one poll (the backend's retries). */
-export async function failMessageFetch(mailbox: string, messageId: string): Promise<void> {
-  await requestDeskMockServer('/__mock/gmail/fail', 'POST', { mailbox, messageId });
+/** Makes the fake Gmail answer 500 for `times` fetches of a message (0 ends the failures). */
+export async function failMessageFetch(
+  mailbox: string,
+  messageId: string,
+  times: number
+): Promise<void> {
+  await requestDeskMockServer('/__mock/gmail/fail', 'POST', { mailbox, messageId, times });
 }
 
 export async function getMailboxStatus(mailbox: string): Promise<MockMailboxStatus> {
@@ -594,19 +596,29 @@ export function ingestTimeoutMs(count: number): number {
   return DESK_INGEST_BASE_TIMEOUT_MS + count * DESK_INGEST_PER_MESSAGE_TIMEOUT_MS;
 }
 
-/** Polls `check` until it answers a value, or fails with `describe()` after `timeoutMs`. */
+/**
+ * Polls `check` until it answers a value, or fails with `describe()` after `timeoutMs`. A check
+ * that throws (a dropped connection, e.g. through Docker's port forwarding on a headed host run)
+ * counts as "not yet"; its last error is added to the failure.
+ */
 export async function waitUntil<T>(
   check: () => Promise<T | undefined>,
   timeoutMs: number,
   describe: () => Promise<string> | string
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
   while (Date.now() < deadline) {
-    const value = await check();
-    if (value !== undefined) return value;
+    try {
+      const value = await check();
+      if (value !== undefined) return value;
+    } catch (error) {
+      lastError = error;
+    }
     await sleep(DESK_INGEST_POLL_INTERVAL_MS);
   }
-  throw new Error(await describe());
+  const cause = lastError instanceof Error ? ` Last error: ${lastError.message}` : '';
+  throw new Error(`${await describe()}${cause}`);
 }
 
 /**

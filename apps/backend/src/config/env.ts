@@ -838,7 +838,9 @@ const envSchema = Joi.object({
   // over an outbound StreamingPull connection (no public endpoint needed).
   // poll: a worker reads each mailbox's history on an interval; no Pub/Sub at all.
   GOOGLE_PUBSUB_DELIVERY_MODE: Joi.string().empty('').valid('push', 'pull', 'poll').default('push'),
-  GMAIL_POLL_INTERVAL_SECONDS: Joi.number().integer().empty('').min(10).max(3600).default(30),
+  // Seconds between polls of each mailbox. Production keeps the default; the automation stack
+  // polls every 2 seconds so its Desk tests do not wait on the poller.
+  GMAIL_POLL_INTERVAL_SECONDS: Joi.number().integer().empty('').min(2).max(3600).default(30),
   // Mailboxes one poll worker syncs at a time.
   GMAIL_POLL_CONCURRENCY: Joi.number().integer().empty('').min(1).max(50).default(5),
   // Pull subscription name; empty means gmail-google-shared-<env>-pull.

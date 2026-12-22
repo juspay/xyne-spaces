@@ -57,7 +57,7 @@ When user asks to write test needing pre-existing data (project, channel, member
 ## Package layout
 
 - `config/` - runtime config from env.
-- `lib/` - shared utilities (logger with `gaugeLogger` and `baselineLogger` exports).
+- `lib/` - shared utilities (logger with `gaugeLogger` and `baselineLogger` exports; `host-map.ts`: for headed host runs, resolves the compose service names listed in `XYNE_HOST_MAP` to 127.0.0.1 in Node and Chromium, a no-op when unset).
 - `scripts/run-gauge.ts` - Gauge runner wrapper.
 - `scripts/validation/` - filename and literal validation.
 - `tests/01_api/` - API scenarios.
@@ -65,7 +65,7 @@ When user asks to write test needing pre-existing data (project, channel, member
 - `tests/03_e2e/` - E2E scenarios.
 - `tests/shared/` - shared steps, runtime store, browser manager, literal validators, report artifact snapshots, suite hooks.
 - `fixtures/` - static automation fixtures: user catalog, fixture helpers, baseline fixture.
-- `mock-server/` - Desk mock server: a fake Google (OAuth sign-in and Gmail API) and Slack Web API run as the `desk-mock-server` container in `docker-compose.test.yml` (plain Node, no dependencies, its own `"type": "module"` package). The backend's `GOOGLE_OAUTH_BASE_URL`, `GMAIL_API_BASE_URL` and `SLACK_API_BASE_URL` point at it, and the stack runs Gmail in poll mode (`backend-worker`), so the real code connects Desk mailboxes, reads their new mail and sends replies here. The Desk steps put incoming mail in a mailbox with `/__mock/gmail/deliver`, wait for the poller to ingest it, and read sent mail back from `/__mock/gmail/sent`. The poller reads each mailbox every 10 seconds, so an incoming mail takes up to about 10 seconds to arrive. Slack messages are posted, signed with the test signing secret, to the backend's real Slack webhook (`/api/external-source-sync/slack-desk/ingest`); their authors are users added with `/__mock/slack/users`. The mock DL scenario's lists live here too (`/__mock/dl/*`). Settings and ticket changes use the app's Zero mutations (`/api/zero/push-fallback`). The backend keeps only `/api/test/desk/slack-workspace` (stores the workspace's test Slack credentials, which have no product route) and two ticket reads.
+- `mock-server/` - Desk mock server: a fake Google (OAuth sign-in and Gmail API) and Slack Web API run as the `desk-mock-server` container in `docker-compose.test.yml` (plain Node, no dependencies, its own `"type": "module"` package). The backend's `GOOGLE_OAUTH_BASE_URL`, `GMAIL_API_BASE_URL` and `SLACK_API_BASE_URL` point at it, and the stack runs Gmail in poll mode (`backend-worker`), so the real code connects Desk mailboxes, reads their new mail and sends replies here. The Desk steps put incoming mail in a mailbox with `/__mock/gmail/deliver`, wait for the poller to ingest it, and read sent mail back from `/__mock/gmail/sent`. The poller reads each mailbox every 2 seconds (`GMAIL_POLL_INTERVAL_SECONDS`, the backend's minimum), so an incoming mail arrives within a few seconds. Slack messages are posted, signed with the test signing secret, to the backend's real Slack webhook (`/api/external-source-sync/slack-desk/ingest`); their authors are users added with `/__mock/slack/users`. The mock DL scenario's lists live here too (`/__mock/dl/*`). Settings and ticket changes use the app's Zero mutations (`/api/zero/push-fallback`). The backend keeps only `/api/test/desk/slack-workspace` (stores the workspace's test Slack credentials, which have no product route) and two ticket reads.
 - `env/default/` - Gauge runtime properties.
 - `reports/`, `.gauge/` - runtime artifacts, gitignored. Gauge runs create `reports/<9-char-commit-hash>-<sequence>/` folders with `html-report/`, `gauge.log`, `run-metadata.json`, and runner folders (`runner/<n>/` when Gauge exposes worker ids, otherwise `runner/pid-<pid>/`) containing `runner.log` plus `context.json` snapshots.
 
@@ -85,6 +85,11 @@ npx gauge run tests/01_api/01_health/01_health.spec
 
 # Run a single scenario by name
 npx gauge run --tags "scenario-name" tests/path/to/file.spec
+
+# Docker stack + one visible Chromium on this machine (no step pause), e.g. to watch the Desk suite.
+# Publishes backend/dashboard/sync-engine/desk-mock-server... on their container ports (3001, 5173,
+# 4848, 4010, 4318, 8080, 4443, 9000, 7880-7882), which must be free; --parallel=N opens N windows.
+./scripts/run-test.sh --headed tests/03_e2e/11_xyne-desk
 
 # Full validation (required for all non-doc code changes)
 npm run validate      # biome ci + biome format check + filename validation + literal validation

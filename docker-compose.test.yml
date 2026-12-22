@@ -110,8 +110,8 @@ services:
       ENABLE_GMAIL_POLL_WORKER: 'true'
       GMAIL_API_BASE_URL: http://desk-mock-server:4010/
       GMAIL_POLL_CONCURRENCY: 20
-      # The shortest interval the backend accepts.
-      GMAIL_POLL_INTERVAL_SECONDS: 10
+      # The shortest interval the backend accepts, so Desk tests barely wait on the poller.
+      GMAIL_POLL_INTERVAL_SECONDS: 2
       GOOGLE_OAUTH_BASE_URL: http://desk-mock-server:4010
       GOOGLE_PUBSUB_DELIVERY_MODE: poll
       SLACK_API_BASE_URL: http://desk-mock-server:4010/slack/api/

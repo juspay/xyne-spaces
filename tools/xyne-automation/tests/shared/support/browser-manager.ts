@@ -12,6 +12,7 @@ import {
   webkit,
 } from '@playwright/test';
 import { config } from '@/config';
+import { hostResolverRulesArgs, installHostMap } from '@/lib/host-map';
 import { gaugeLogger } from '@/lib/logger';
 import { type BrowserSession, testContext } from '@/tests/shared/runtime/test-context';
 import { SYNC_ENGINE_BRIDGE_SCRIPT } from '@/tests/shared/support/sync-engine-bridge';
@@ -24,6 +25,9 @@ interface BrowserPoolEntry {
   browserType: SupportedBrowserChannel;
   inUse: boolean;
 }
+
+// Headed host runs reach the Docker stack by its service names (no-op unless XYNE_HOST_MAP is set).
+installHostMap();
 
 const browserTypes: Record<SupportedBrowser, BrowserType> = {
   chromium,
@@ -160,6 +164,8 @@ async function acquireBrowserEntry(
       '--disable-web-security', // For test environment
       '--js-flags=--max-old-space-size=4096', // Increase V8 heap size
       ...(secureOrigin ? [`--unsafely-treat-insecure-origin-as-secure=${secureOrigin}`] : []),
+      // Headed host runs: the stack's service names resolve to the host (lib/host-map).
+      ...(secureOrigin ? hostResolverRulesArgs() : []),
     ],
     ...(browserTypeName === 'chrome' ? { channel: 'chrome' } : {}),
     // The headless shell ignores --unsafely-treat-insecure-origin-as-secure; full Chromium honours it.

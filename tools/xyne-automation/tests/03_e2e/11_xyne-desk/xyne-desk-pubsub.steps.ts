@@ -26,6 +26,11 @@ import {
   assertValidUserAlias,
 } from '@/tests/shared/support/literal-validation';
 
+// Enough failures that Gmail stays broken for the message until the redelivery step ends them.
+const FAILING_UNTIL_REDELIVERED = 1000;
+// The backend's Gmail client tries a fetch this many times in one poll (GMAIL_MAX_ATTEMPTS).
+const GMAIL_FETCH_ATTEMPTS_PER_POLL = 4;
+
 // The batch steps deliver many mails to a desk's mailbox on the fake Gmail (Desk mock server).
 // The backend's Gmail poller reads them through history.list and messages.get, as Gmail
 // notifications would announce them, and ingests each into its own ticket.
@@ -183,18 +188,21 @@ export default class XyneDeskPubSubSteps {
     const failedMessageId = batch.messageIds[index];
     const failedSubject = String(mockPubSubMessages.get(batchAlias)?.[index]?.subject);
 
-    // Gmail fails every fetch of one message during one poll; the rest of the batch still lands.
-    await failMessageFetch(inbox, failedMessageId);
+    // Gmail keeps failing one message until the redelivery step: the backend retries it on every
+    // poll (after a back-off) and the rest of the batch still lands.
+    await failMessageFetch(inbox, failedMessageId, FAILING_UNTIL_REDELIVERED);
     await deliverMail(inbox, getBatchMails(batchAlias, channelAlias));
     await waitUntil(
       async () =>
-        (await getMailboxStatus(inbox)).failures[failedMessageId] === 0 ? true : undefined,
+        (await getMailboxStatus(inbox)).failures[failedMessageId] <=
+        FAILING_UNTIL_REDELIVERED - GMAIL_FETCH_ATTEMPTS_PER_POLL
+          ? true
+          : undefined,
       ingestTimeoutMs(batch.messageIds.length),
       () => `The backend never fetched message ${failedMessageId} from mailbox ${inbox}.`
     );
     await waitForBatchTicketCount(batchAlias, channelAlias, userAlias, batch.messageIds.length - 1);
     const { titles } = await countBatchTickets(batchAlias, channelAlias, userAlias);
-    // The failed poll backs off (20s) before retrying, so the message is still missing here.
     assert.ok(
       !titles.has(failedSubject),
       `Expected message ${index} to be missing until the backend retries it.`
@@ -217,7 +225,9 @@ export default class XyneDeskPubSubSteps {
       batch.failedAtIndex !== undefined,
       `Expected Pub/Sub batch "${batchAlias}" to have failed before redelivery.`
     );
-    // The poller held its cursor on the failure, so its next poll fetches the message again.
+    // Gmail recovers. The poller held its cursor on the failure, so a later poll fetches the
+    // message again.
+    await failMessageFetch(getChannelInbox(channelAlias), batch.messageIds[batch.failedAtIndex], 0);
     await waitForBatchTicketCount(batchAlias, channelAlias, userAlias, batch.messageIds.length);
   }
 

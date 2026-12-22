@@ -32,6 +32,7 @@
 //   POST   /__mock/gmail/deliver      { mailbox, messages: [...] }: new mail in a mailbox's inbox
 //   POST   /__mock/gmail/redeliver    { mailbox, ids }: the same messages added to history again
 //   POST   /__mock/gmail/fail         { mailbox, messageId, times? }: messages.get answers 500
+//                                      `times` times (default 4); times 0 ends the failures
 //   GET    /__mock/gmail/mailbox?email=   history position and how often it was read
 //   GET    /__mock/gmail/sent?threadId=&from=    mails sent, oldest first
 //   DELETE /__mock/gmail/sent?threadId=&from=    forget matching mails
@@ -869,6 +870,11 @@ async function injectFailure(req: IncomingMessage, res: ServerResponse): Promise
   const mailbox = requireMailbox(body);
   const messageId = asString(body.messageId);
   if (!messageId) throw new Error('messageId is required');
+  if (body.times === 0) {
+    mailbox.failures.delete(messageId);
+    sendJson(res, 200, { messageId, times: 0 });
+    return;
+  }
   const times =
     typeof body.times === 'number' && body.times > 0
       ? Math.trunc(body.times)

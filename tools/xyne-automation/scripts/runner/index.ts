@@ -7,25 +7,35 @@ import type { StepEntry } from '@/scripts/runner/artifacts';
 import { findLatestReport, parseGaugeReport, writeRunMetadata } from '@/scripts/runner/artifacts';
 import {
   collectDockerLogs,
+  collectHostReports,
   copyReports,
   dockerBuild,
   dockerDown,
   dockerUp,
+  runHeadedTests,
   runTests,
 } from '@/scripts/runner/docker';
 import { createRenderer } from '@/scripts/runner/output';
-import { buildPortMap, portMapToEnv, type RunMode } from '@/scripts/runner/ports';
+import {
+  buildPortMap,
+  busyHeadedPorts,
+  HEADED_HOST_NAMES,
+  portMapToEnv,
+  type RunMode,
+  withHeadedPorts,
+} from '@/scripts/runner/ports';
 
 interface CLIArgs {
   mode?: RunMode;
   targets: string[];
   plain: boolean;
+  headed: boolean;
   parallel?: number;
 }
 
 function parseArgs(argv: string[]): CLIArgs {
   const args = argv.slice(2);
-  const result: CLIArgs = { targets: [], plain: false };
+  const result: CLIArgs = { targets: [], plain: false, headed: false };
 
   for (const arg of args) {
     if (arg.startsWith('--mode=')) {
@@ -45,6 +55,8 @@ function parseArgs(argv: string[]): CLIArgs {
       result.parallel = value;
     } else if (arg === '--plain') {
       result.plain = true;
+    } else if (arg === '--headed') {
+      result.headed = true;
     } else if (arg === '--help' || arg === '-h') {
       printUsage();
       process.exit(0);
@@ -64,6 +76,10 @@ Options:
   --mode=local|ci    Force mode (auto-detected if omitted)
   --parallel=N       Number of parallel Gauge runners (defaults to 3 in local, 1 in ci)
   --plain            Force plain text output (no TUI)
+  --headed           Run Gauge on this machine with a visible Chromium window (one runner, no
+                     step pause unless --parallel or STEP_DELAY say otherwise). Needs the
+                     automation's node_modules and free host ports 3001, 5173, 4848, 4010,
+                     4318, 8080, 4443, 9000 and 7880-7882
   -h, --help         Show this help
 
 Targets:
@@ -78,6 +94,7 @@ Examples:
   ts-node scripts/runner/index.ts --mode=ci
   ts-node scripts/runner/index.ts --parallel=2 tests/03_e2e
   ts-node scripts/runner/index.ts --plain tests/01_api
+  ts-node scripts/runner/index.ts --headed tests/03_e2e/11_xyne-desk
 `);
 }
 
@@ -269,8 +286,26 @@ async function main(): Promise<void> {
   const artifactDir = path.join(originalRoot, 'xyne-automation', 'reports', `${commitHash}-runner`);
   prepareArtifactDirectory(artifactDir);
 
-  let portMap = await buildPortMap(mode);
-  const projectRoot = await resolveProjectRoot(mode, originalRoot, !cliArgs.plain);
+  // A headed run publishes the services on their container ports so the host can use their names.
+  const portsFor = async (): Promise<Record<string, number>> => {
+    const ports = await buildPortMap(mode);
+    return cliArgs.headed ? withHeadedPorts(ports) : ports;
+  };
+  if (cliArgs.headed) {
+    const busy = await busyHeadedPorts();
+    if (busy.length > 0) {
+      throw new Error(
+        `--headed needs these host ports free, but something listens on: ${busy.join(', ')}. ` +
+          'Stop that (for example an earlier test stack) and run again.'
+      );
+    }
+  }
+  let portMap = await portsFor();
+  // Gauge runs from this checkout's node_modules in a headed run, so it never uses a worktree.
+  const projectRoot = cliArgs.headed
+    ? originalRoot
+    : await resolveProjectRoot(mode, originalRoot, !cliArgs.plain);
+  const automationDir = path.join(projectRoot, 'xyne-automation');
 
   const monorepoRoot = findMonorepoRoot(projectRoot);
 
@@ -313,7 +348,9 @@ async function main(): Promise<void> {
     shuttingDown = true;
 
     renderer.startStep(stepIndex++, 'Copy test reports');
-    const copyResult = copyReports(composeProjectName, artifactDir, projectRoot);
+    const copyResult = cliArgs.headed
+      ? collectHostReports(automationDir, commitHash, artifactDir)
+      : copyReports(composeProjectName, artifactDir, projectRoot);
     renderer.endStep(copyResult);
     results.push(copyResult);
     if (copyResult.status === 'failed') failed = true;
@@ -365,7 +402,7 @@ async function main(): Promise<void> {
 
   const refreshLocalPortBindings = async (): Promise<void> => {
     if (mode !== 'local') return;
-    portMap = await buildPortMap(mode);
+    portMap = await portsFor();
     Object.assign(dockerOpts.env, portMapToEnv(portMap));
   };
 
@@ -439,7 +476,17 @@ async function main(): Promise<void> {
       (envParallelValid ? envParallel : undefined) ??
       (mode === 'local' ? 5 : undefined);
     await runStep(() =>
-      runTests(dockerOpts, commitHash, testTargets, resolvedParallel, artifactDir, renderer)
+      cliArgs.headed
+        ? runHeadedTests(
+            automationDir,
+            commitHash,
+            testTargets,
+            cliArgs.parallel ?? 1,
+            HEADED_HOST_NAMES,
+            artifactDir,
+            renderer
+          )
+        : runTests(dockerOpts, commitHash, testTargets, resolvedParallel, artifactDir, renderer)
     );
   }
 

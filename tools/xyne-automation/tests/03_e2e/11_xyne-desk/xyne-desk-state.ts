@@ -124,12 +124,12 @@ export interface MockMailboxStatus {
 
 export const DEFAULT_DESK_API_USER_ALIAS = 'admin-1';
 export const DESK_UI_TIMEOUT_MS = config.timeout * 2;
-// The backend's Gmail poller reads each mailbox every 10 seconds (backend-worker), then
-// ingests new mail one message at a time. Without Vespa/LLM in the Docker stack each
-// message spends several seconds in timeouts, so the wait scales with the mail count.
+// The backend's Gmail poller reads each mailbox every 2 seconds (backend-worker), then
+// ingests new mail one message at a time. The timeouts are ceilings for a slow CI host;
+// a mail normally lands within a few seconds, and the suite checks for it 4 times a second.
 export const DESK_INGEST_BASE_TIMEOUT_MS = 60_000;
 export const DESK_INGEST_PER_MESSAGE_TIMEOUT_MS = 6_000;
-export const DESK_INGEST_POLL_INTERVAL_MS = 1_000;
+export const DESK_INGEST_POLL_INTERVAL_MS = 250;
 // The workspace's test Slack app (stored by /api/test/desk/slack-workspace): Slack desk channels
 // copy these, the backend calls the Desk mock server's fake Slack with the bot token, and the
 // suite signs its Slack events with the signing secret, as Slack does. Not real credentials.
