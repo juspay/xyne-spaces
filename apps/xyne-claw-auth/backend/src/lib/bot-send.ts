@@ -1,10 +1,14 @@
 import { expandSpacesMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { BotNotInChannelError } from "./flow-action-error.js";
 import { internalFetch } from "./safe-fetch.js";
 import { botBearer, spacesBotUrl, type BotRef } from "./spaces-bot.js";
 
 const log = createLogger("bot-send");
+
+/** Spaces' refusals for a channel the bot isn't in; a private one is reported as not found. */
+const NOT_IN_CHANNEL_RE = /^Spaces (?:403: .*Bot does not have channel access|404: .*Channel not found)/s;
 
 /**
  * Post an approved send as the agent's bot. The bot's send tool (personal-connection-use.ts
@@ -23,7 +27,10 @@ export async function sendAsBot(bot: BotRef, params: Record<string, unknown>): P
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!r.ok) throw new Error(`Spaces ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`);
+    if (!r.ok) {
+      const refusal = `Spaces ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`;
+      throw NOT_IN_CHANNEL_RE.test(refusal) ? new BotNotInChannelError(refusal) : new Error(refusal);
+    }
     return (await r.json()) as Record<string, unknown>;
   };
   const param = (name: string): string | undefined => {
