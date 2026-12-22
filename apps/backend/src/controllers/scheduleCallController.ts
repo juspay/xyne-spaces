@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { createRecurringSeriesTx, scheduleCallTx, updateRecurringSeriesTx } from '@/bypassAcl/transactions/scheduleCallController';
+import { areUsersInWorkspace } from '@/bypassAcl/callServices';
 import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -141,6 +142,14 @@ export class ScheduleCallController {
   private async assertInCallChannel(channelId: string, userId: string): Promise<void> {
     if (await repositories.channelParticipants.isParticipant(channelId, userId)) return;
     throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
+  }
+
+  /** Hand-picked invitees must be users of the caller's workspace. Call before creating anything. */
+  private async assertInviteesInWorkspace(targetUserIds: string[] | undefined, user: AuthenticatedUser): Promise<void> {
+    if (!targetUserIds?.length) return;
+    if (await areUsersInWorkspace(targetUserIds, { id: user.id, workspaceId: user.workspaceId! })) return;
+    logger.warn(`[scheduleCall] refused | reason=invitee_not_in_workspace userId=${user.id}`);
+    throw new ContractError(400, { success: false, error: 'Some invitees are not in this workspace' });
   }
 
   /**
@@ -312,6 +321,8 @@ export class ScheduleCallController {
         throw new ContractError(400, { success: false, error: 'Invalid summary template' });
       }
 
+      await this.assertInviteesInWorkspace(targetUserIds, user);
+
       // Scope is fully decided by the frontend; the backend does NO scopeType inspection:
       //   - channelId present [+ targetUserIds subset] → channel-scoped call, keep channelId
       //   - no channelId (targetUserIds only)          → group call, create a GROUP_DM
@@ -441,6 +452,8 @@ export class ScheduleCallController {
       if (summaryTemplateId && !(await this.canPinSummaryTemplate(summaryTemplateId, user.workspaceId!, userId))) {
         throw new ContractError(400, { success: false, error: 'Invalid summary template' });
       }
+
+      await this.assertInviteesInWorkspace(targetUserIds, user);
 
       // Scope is fully decided by the frontend; the backend does NO scopeType inspection
       // (see createRecurringSeries for the full rationale):
@@ -646,6 +659,7 @@ export class ScheduleCallController {
       if (!auth.allowed) {
         throw new ContractError(auth.status, { success: false, error: auth.error });
       }
+      await this.assertInviteesInWorkspace(targetUserIds, user);
 
       if (call.status !== CallStatus.SCHEDULED) {
         throw new ContractError(400, { success: false, error: 'Only SCHEDULED calls can be edited' });
@@ -968,6 +982,7 @@ export class ScheduleCallController {
       if (!auth.allowed) {
         throw new ContractError(auth.status, { success: false, error: auth.error });
       }
+      await this.assertInviteesInWorkspace(targetUserIds, user);
 
       // The frontend omits the viewer from `targetUserIds`, so fold the actor back in, along
       // with the organizer and whatever the authorization pinned (see above).
