@@ -5,7 +5,7 @@ import type { HttpMcpAdapter } from "../types.js";
  * Auth: OAuth 2.1 with DCR + PKCE (public client, token_endpoint_auth_method:
  * none); an internal `ntn_` integration token is NOT accepted here — that one
  * belongs to the stdio `notion` connector. Stored credentials come from
- * routes/notion-remote-oauth.ts as { clientId, accessToken, refreshToken,
+ * the data plane (its plane/oauth.rs) as { clientId, accessToken, refreshToken,
  * expires }.
  *
  * OAuth discovery: https://mcp.notion.com/.well-known/oauth-authorization-server

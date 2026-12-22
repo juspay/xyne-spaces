@@ -224,6 +224,4 @@ router.post("/:userId/connections/:id/tools", guard({ who: ["user"], params: { u
   }
 });
 
-// Marks Spaces as connected. The row holds no credential: a run acts in Spaces with tokens Spaces
-// gives its agent (lib/credentials-loader.ts), never with the person's session.
 export { router as connectionsRouter };

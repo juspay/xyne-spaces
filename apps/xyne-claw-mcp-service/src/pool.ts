@@ -329,8 +329,8 @@ export async function poolEvict(req: EvictRequest): Promise<number> {
     if (evictMatches(session.key, req)) closing.push(closeSession(slot, session, "evicted"));
   }
   // One still starting closes once it has started.
-  for (const { key, start } of inflight.values()) {
-    if (evictMatches(key, req)) void start.then(() => poolEvict(req), () => undefined);
+  for (const [slot, { key, start }] of inflight) {
+    if (evictMatches(key, req)) void start.then((session) => closeSession(slot, session, "evicted"), () => undefined);
   }
   await Promise.all(closing);
   return closing.length;

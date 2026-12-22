@@ -186,6 +186,16 @@ describe("xyne-claw-mcp service", () => {
     await vi.waitFor(() => expect(poolStats()).toEqual({ sessions: before, starting: 0 }));
   });
 
+  it("keeps a session started after the eviction, when the evicted one was still starting", async () => {
+    const old = mcpExecutor().callTool(req("u11:echo::app", "a")).catch(() => undefined);
+    await vi.waitFor(() => expect(poolStats().starting).toBe(1), { interval: 1 });
+    const evicted = mcpExecutor().evict({ scopedKeys: ["u11:echo"] });
+    const first = mcpExecutor().callTool(req("u11:echo", "b"));
+    await Promise.all([old, evicted]);
+    const { pid } = text(await first);
+    expect(text(await mcpExecutor().callTool(req("u11:echo", "b")))["pid"]).toBe(pid);
+  });
+
   it("surfaces a tool error with the server's message", async () => {
     const err = await mcpExecutor().callTool(req("u4:echo", "a", { tool: "nope" })).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(McpServiceError);

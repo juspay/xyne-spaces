@@ -14,7 +14,7 @@ import { createLogger } from "../logger.js";
 
 /**
  * A connector people sign in to. How (its URLs, scopes and client) is the data plane's
- * (plane/connect.rs PROVIDERS): it holds the verifier, client secret and tokens.
+ * (plane/oauth.rs PROVIDERS): it holds the verifier, client secret and tokens.
  */
 export interface McpOAuthConfig {
   type: string;

@@ -1230,6 +1230,7 @@ async function buildMcpResolutionEntries(args: {
       include: { mcpServer: true },
     });
     for (const c of agentConns) {
+      if (SPACES_SERVER_TYPES.has(c.mcpServer.type)) continue;
       const alreadyListed = entries.some((e) => e.serverType === c.mcpServer.type);
       if (!alreadyListed) {
         entries.unshift({ type: "agent", serverType: c.mcpServer.type, serverName: c.mcpServer.name });

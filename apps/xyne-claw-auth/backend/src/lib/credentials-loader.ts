@@ -296,6 +296,15 @@ export async function loadEffectiveCredentials(
     return null;
   }
 
+  // Spaces-session servers (xyne-spaces): ONLY the run's agent as its bot (the agent's app
+  // token), before any stored connection, pinned ones included. No agent in scope, or Spaces
+  // won't let it act for the user: no connection.
+  if (SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(serverType)) {
+    const live = await liveSpacesCredentials(userId, workspaceHint, agentSlug, agentOrgId);
+    if (live) return live;
+    log.info(`[creds-loader] ${serverType} userId=${userId} agent=${agentSlug ?? "(none)"} → no agent auth; no connection`);
+    return null;
+  }
 
   let agentInstance = instanceSlug;
   let instanceFromSubagent = false;
@@ -369,12 +378,11 @@ export async function loadEffectiveCredentials(
   }
 
   // 1. The runner's own connection, ahead of the agent's pinned one, unless the call names a
-  //    server. Spaces-session and deployment-env connectors never use a user row.
+  //    server. Deployment-env connectors never use a user row.
   const namesServer = instanceFromSubagent || (!!instanceSlug && instanceSlug !== "default");
   if (
     agentSlug &&
     !namesServer &&
-    !SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(serverType) &&
     EXTRA_CONNECTORS.envCredentials(serverType) === undefined
   ) {
     const own = await ownConnection(userId, serverType);
@@ -447,18 +455,6 @@ export async function loadEffectiveCredentials(
     log.warn(
       `[creds-loader] ${serverType} userId=${userId} agent=${agentSlug ?? "(none)"} subagent=${subagentId} instance=${agentInstance} → mapped connection not found`,
     );
-    return null;
-  }
-
-  // Spaces-session servers (xyne-spaces): ONLY the run's agent
-  // as its bot (the agent's app token). No cached copy of the
-  // user's Spaces credentials (userMcpConnection) and no global fallback: if
-  // no agent is in scope or Spaces won't let it act for the user, there is no
-  // connection.
-  if (SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(serverType)) {
-    const live = await liveSpacesCredentials(userId, workspaceHint, agentSlug, agentOrgId);
-    if (live) return live;
-    log.info(`[creds-loader] ${serverType} userId=${userId} agent=${agentSlug ?? "(none)"} → no agent auth; no connection`);
     return null;
   }
 

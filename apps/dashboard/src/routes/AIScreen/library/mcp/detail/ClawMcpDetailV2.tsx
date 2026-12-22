@@ -278,26 +278,28 @@ const ClawMcpDetailV2 = (): ReactElement => {
                       )}
                     </span>
                   </Tooltip>
-                  <Tooltip
-                    content={
-                      connected
-                        ? 'Runs with the key you connected.'
-                        : orgCovered
-                          ? 'Runs with a key your organisation shares. Connect your own to use it instead.'
-                          : 'Needs a key before this connector can do anything.'
-                    }
-                    side='top'
-                  >
-                    <span className='flex'>
-                      <Pill tone={connected || orgCovered ? 'success' : 'neutral'}>
-                        {connected
-                          ? 'Connected'
+                  {(server || entry.isGateway) && (
+                    <Tooltip
+                      content={
+                        connected
+                          ? 'Runs with the key you connected.'
                           : orgCovered
-                            ? 'Available via org'
-                            : 'Not connected'}
-                      </Pill>
-                    </span>
-                  </Tooltip>
+                            ? 'Runs with a key your organisation shares. Connect your own to use it instead.'
+                            : 'Needs a key before this connector can do anything.'
+                      }
+                      side='top'
+                    >
+                      <span className='flex'>
+                        <Pill tone={connected || orgCovered ? 'success' : 'neutral'}>
+                          {connected
+                            ? 'Connected'
+                            : orgCovered
+                              ? 'Available via org'
+                              : 'Not connected'}
+                        </Pill>
+                      </span>
+                    </Tooltip>
+                  )}
                   {server?.enabled === false && <Pill tone='neutral'>Inactive</Pill>}
                 </div>
 

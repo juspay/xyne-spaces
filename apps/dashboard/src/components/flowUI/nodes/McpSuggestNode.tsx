@@ -63,7 +63,8 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
     refetch();
   }, [refetch]);
 
-  const connectors = props?.connectors ?? [];
+  // Older cards may offer Spaces, which is always connected.
+  const connectors = (props?.connectors ?? []).filter(c => !c.serverType.startsWith('xyne-spaces'));
   if (connectors.length === 0) return null;
 
   const serverFor = (serverType: string): McpServer | undefined =>

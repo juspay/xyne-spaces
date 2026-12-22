@@ -3,7 +3,7 @@ import type { HttpMcpAdapter } from "../types.js";
 /**
  * Fireflies hosted MCP — Streamable HTTP at https://api.fireflies.ai/mcp.
  * Auth: OAuth 2.1 with DCR + PKCE (public client); handled by
- * routes/fireflies-remote-oauth.ts, which stores { clientId, accessToken,
+ * the data plane (its plane/oauth.rs), which seals { clientId, accessToken,
  * refreshToken, expires }.
  *
  * OAuth discovery: https://api.fireflies.ai/.well-known/oauth-authorization-server

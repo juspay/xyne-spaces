@@ -77,7 +77,7 @@ The y-sweet tag is the `appVersion` of `helm-charts/charts/xyne-ysweet/Chart.yam
 | `claw_auth_encryption_key` | exactly 64 hex | credentials claw-auth stores | `xyne-claw-auth-secrets` |
 | `ysweet_auth`, `ysweet_server_token` | from the same `gen-auth` run | the y-sweet signing key and the token the backend presents | `xyne-ysweet-secrets`, `xyne-backend-secrets` |
 | `transcription_agent_api_key` | 32+ | backend to transcription agent | `xyne-transcription-agent-secrets` |
-| `google_client_id`, `google_client_secret` | **required**; the backend does not start without them | Google sign-in for the backend and claw-auth | backend and claw-auth Secrets |
+| `google_client_id`, `google_client_secret` | **required**; the backend does not start without them | Google sign-in for the backend | `xyne-backend-secrets` |
 | `litellm_api_key` | optional | claw's model access | `xyne-claw-secrets` |
 | `hindsight_api_key` | optional | claw's key to the Hindsight API | `xyne-claw-secrets` |
 | `hindsight_llm_api_key` | required with `enable_hindsight` | Hindsight's own LLM key | `hindsight-secrets` in the `hindsight` namespace |

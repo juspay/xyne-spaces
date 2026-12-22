@@ -3,7 +3,7 @@ import type { HttpMcpAdapter } from "../types.js";
 /**
  * Sentry hosted MCP — Streamable HTTP at https://mcp.sentry.dev/mcp.
  * Auth: OAuth 2.1 with DCR + PKCE (public client); handled by
- * routes/sentry-remote-oauth.ts, which stores { clientId, accessToken,
+ * the data plane (its plane/oauth.rs), which seals { clientId, accessToken,
  * refreshToken, expires }. The pasted-token `sentry` connector (stdio
  * `@sentry/mcp-server`) stays as-is alongside this one.
  *
