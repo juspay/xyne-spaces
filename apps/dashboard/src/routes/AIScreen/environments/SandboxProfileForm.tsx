@@ -3,8 +3,10 @@
  * Human explanation of this file :
  *
  * the form that asks for a change of an existing sandbox profile (org admins only). It sends only what can change
- * without new machine files: the name, the description, the timeouts, the boot steps, and repositories to add, each
- * read only unless the person asking picks read and write for it.
+ * without new machine files: the name, the description, the timeouts, the boot steps, repositories to add, each
+ * read only unless the person asking picks read and write for it, and for a repository the profile has, its access
+ * (read only or read and write) and the branches its sandboxes may push. A list is for read and write only, and
+ * replaces claw/*; a switch to read only leaves no list.
  * Nothing is changed here: another admin of the org approves the request, with the values before and after in front of
  * them. Everything else of a profile needs a new environment; a built-in profile
  * changes in code. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
@@ -31,6 +33,8 @@ import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   getSandboxProfileToEdit,
   NEW_SANDBOX_REPO,
+  PUSH_BRANCHES_HINT,
+  repoAccessForm,
   SANDBOX_REPO_ACCESS_OPTIONS,
   sandboxAdminActionErrorText,
   sandboxOrgTokenProblem,
@@ -46,6 +50,7 @@ import {
   sandboxProfileToEditKey,
 } from '../library/admin/hooks/adminQueryKeys';
 import { orgTokenFieldId, OrgTokenFields, useSandboxOrgs } from './SandboxOrgTokens';
+import { WordList } from './SandboxEnvironmentRequestForm';
 import { adminSandboxTabUrl } from './sandboxPaths';
 
 const TRACK = 'Environments';
@@ -478,7 +483,11 @@ function firstProblem(form: SandboxProfileForm): { message: string; field?: stri
 
 const FIELD_LABELS: Array<[RegExp, string]> = [
   [/^steps\.(\d+)\.?/, 'Boot step #: '],
+  [/^(?:changes\.)?addRepos\.(\d+)\.push(?:\.\d+)?: /, 'Added repository #, branches to push: '],
   [/^(?:changes\.)?addRepos\.(\d+)\.?/, 'Added repository #: '],
+  // a repository the profile has is named by its place on the signed list (host/path)
+  [/^(?:changes\.)?repoAccess\.([^:]+?)\.push(?:\.\d+)?: /, '$1, branches to push: '],
+  [/^(?:changes\.)?repoAccess\.([^:]+?): /, '$1: '],
   [/^(?:changes\.)?name: /, 'Profile name: '],
   [/^(?:changes\.)?description: /, 'Description: '],
   [/^(?:changes\.)?sessionTimeoutMs: /, 'Session: '],
@@ -490,10 +499,63 @@ function problemText(problem: string): string {
   for (const [path, label] of FIELD_LABELS) {
     const found = path.exec(problem);
     if (found) {
-      return label.replace('#', String(Number(found[1] ?? 0) + 1)) + problem.slice(found[0].length);
+      const named = label.includes('$1')
+        ? label.replace('$1', found[1] ?? '')
+        : label.replace('#', String(Number(found[1] ?? 0) + 1));
+      return named + problem.slice(found[0].length);
     }
   }
   return problem;
+}
+
+/** A repository's access, and on read and write its branches to push, as both kinds of rows of the form show them. */
+function AccessFields({
+  id,
+  label,
+  access,
+  push,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  access: SandboxRepoAccess;
+  push: string[];
+  onChange: (next: { access: SandboxRepoAccess; push: string[] }) => void;
+}): ReactElement {
+  return (
+    <>
+      <Row label='Access'>
+        <Select
+          value={access}
+          onValueChange={next =>
+            // a read only repository is never pushed to: its list goes with the switch
+            onChange({ access: next as SandboxRepoAccess, push: next === 'rw' ? push : [] })
+          }
+        >
+          <SelectTrigger id={id}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {SANDBOX_REPO_ACCESS_OPTIONS.map(option => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Row>
+      {access === 'rw' && (
+        <Row wide label='Branches its sandboxes may push' hint={PUSH_BRANCHES_HINT}>
+          <WordList
+            label={label}
+            value={push}
+            onChange={next => onChange({ access, push: next })}
+            placeholder='claw/* (default)'
+          />
+        </Row>
+      )}
+    </>
+  );
 }
 
 function EditForm({
@@ -514,6 +576,7 @@ function EditForm({
     idleTimeoutMs: config.idleTimeoutMs,
     steps: config.steps,
     addRepos: [],
+    repoAccess: repoAccessForm(profile.repos),
   }));
   const [problems, setProblems] = useState<string[]>([]);
   // git org tokens as typed, by org: only here, and each is encrypted before it is sent
@@ -588,6 +651,8 @@ function EditForm({
       workDir: aux.workDir,
     })),
   ];
+  // the repositories the profile has, as their sandboxes get them now; null when claw-auth could not read them
+  const { repos } = profile;
 
   return (
     <div className='flex h-full flex-col'>
@@ -600,8 +665,10 @@ function EditForm({
             <p className='mt-1.5 text-sm text-muted-foreground'>
               Another admin of your organization approves the change before anything happens. The
               template, the ports, the branch and the repositories{' '}
-              <span className='font-mono'>{profile.key}</span> already has can&apos;t be changed:
-              request a new environment for that.
+              <span className='font-mono'>{profile.key}</span> already has can&apos;t be changed or
+              removed: request a new environment for that. What its sandboxes may do with each of
+              those repositories can be changed: read only or read and write, and the branches they
+              may push.
             </p>
             {profile.waitingRequestId && (
               <p
@@ -685,16 +752,53 @@ function EditForm({
 
           <Section
             title='Repositories'
-            hint='You can add repositories. An added one is not on the disk: a sandbox clones it when it starts, through the git gateway. Each one is read only: its sandboxes can fetch it, never push. Choose Read and write for one they should push their branches to.'
+            hint='You can switch a repository the profile has between read only and read and write, and name the branches its sandboxes may push. You can add repositories. An added one is not on the disk: a sandbox clones it when it starts, through the git gateway. Each one is read only: its sandboxes can fetch it, never push. Choose Read and write for one they should push their branches to.'
           >
-            {existing.length > 0 && (
-              <ul className='flex flex-col gap-1 text-xs text-muted-foreground'>
-                {existing.map(repo => (
-                  <li key={repo.workDir} className='wrap-break-word font-mono'>
-                    {repo.url} @ {repo.branch} → {repo.workDir}
-                  </li>
-                ))}
-              </ul>
+            {repos ? (
+              repos.map(repo => {
+                const set = form.repoAccess[repo.repo];
+                return (
+                  <div
+                    key={repo.repo}
+                    className='grid grid-cols-1 gap-3 rounded-lg border border-border p-4 md:grid-cols-2'
+                  >
+                    <span className='wrap-break-word font-mono text-xs text-muted-foreground md:col-span-2'>
+                      {repo.url} @ {repo.branch} → /workspace/{repo.folder}
+                    </span>
+                    {set ? (
+                      <AccessFields
+                        id={`profile-edit-access-${repo.repo}`}
+                        label={`Branches to push, ${repo.repo}`}
+                        access={set.access}
+                        push={set.push}
+                        onChange={next =>
+                          patch({ repoAccess: { ...form.repoAccess, [repo.repo]: next } })
+                        }
+                      />
+                    ) : (
+                      <p role='alert' className='text-sm text-destructive md:col-span-2'>
+                        Its access is not known, so it can&apos;t be changed here.
+                      </p>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <>
+                {existing.length > 0 && (
+                  <ul className='flex flex-col gap-1 text-xs text-muted-foreground'>
+                    {existing.map(repo => (
+                      <li key={repo.workDir} className='wrap-break-word font-mono'>
+                        {repo.url} @ {repo.branch} → {repo.workDir}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p role='alert' className='text-sm text-destructive'>
+                  The access of these repositories could not be read, so it can&apos;t be changed
+                  here.
+                </p>
+              </>
             )}
             {addRepos.map((repo, index) => {
               const refusal = gitOrgs.refusalOf(repo.url);
@@ -729,25 +833,13 @@ function EditForm({
                       onChange={folder => setRepo(index, { folder })}
                     />
                   </Row>
-                  <Row label='Access'>
-                    <Select
-                      value={repo.access}
-                      onValueChange={access =>
-                        setRepo(index, { access: access as SandboxRepoAccess })
-                      }
-                    >
-                      <SelectTrigger id={`profile-edit-repo-access-${index}`}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SANDBOX_REPO_ACCESS_OPTIONS.map(option => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Row>
+                  <AccessFields
+                    id={`profile-edit-repo-access-${index}`}
+                    label={`Branches to push, added repository ${index + 1}`}
+                    access={repo.access}
+                    push={repo.push}
+                    onChange={next => setRepo(index, next)}
+                  />
                   {refusal && (
                     <p role='alert' className='text-sm text-destructive md:col-span-2'>
                       {refusal}

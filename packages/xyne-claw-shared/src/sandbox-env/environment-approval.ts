@@ -17,7 +17,9 @@
  *   from the fields     every member of `settings` and of `config`: repositories, folders, template, steps, ports, timeouts.
  *                       What a sandbox may do with each repository is the request's own `access` of it, "r" (read only:
  *                       fetch) or "rw" (read and write: fetch and push), on the signed list as `settings.repos[].access`.
- *                       It has no default: a request without it is not one
+ *                       It has no default: a request without it is not one. An "rw" one may name the branches its
+ *                       sandboxes may push (`push`, git-scope/push-branches.ts pushListProblems): they replace claw/*,
+ *                       on the signed list as `settings.repos[].push`; none named, or an empty list, leaves it out
  *   from the files      their paths, sizes and checksums. Their text is the one thing no browser can work out (it has the
  *                       platform's values in it): the screen shows all of it, and it is compared letter by letter
  *
@@ -26,6 +28,7 @@
  *
  * Browser-safe: no Node imports.
  */
+import { pushListProblems } from "../git-scope/push-branches.js";
 import { GitScopeError, gitScopeReposForProfile } from "../git-scope/repos.js";
 import { holdsHiddenCharacter } from "./hidden-characters.js";
 import { isOrgTokenBoxHash } from "./org-tokens.js";
@@ -64,6 +67,8 @@ export interface EnvironmentRepo {
   folder?: string | undefined;
   /** "r": a sandbox only fetches it. "rw": it also pushes, to the branches it may push. Always given: no default. */
   access: SandboxEnvApprovalRepo["access"];
+  /** "rw" only: the branches its sandboxes may push, in place of claw/*. Left out or empty: claw/*. */
+  push?: string[] | undefined;
 }
 
 export type EnvironmentStep =
@@ -139,7 +144,9 @@ const REQUIRED: Readonly<Record<string, Check>> = {
   repos: (value) =>
     Array.isArray(value) &&
     value.length > 0 &&
-    list(exactly({ url: someText, branch: like(BRANCH_PATTERN), access: (access) => (SANDBOX_REPO_ACCESS as readonly unknown[]).includes(access) }, { folder: like(FOLDER_PATTERN) }))(value),
+    list(exactly({ url: someText, branch: like(BRANCH_PATTERN), access: (access) => (SANDBOX_REPO_ACCESS as readonly unknown[]).includes(access) }, { folder: like(FOLDER_PATTERN), push: list(text) }))(value) &&
+    // a list of branches only where its sandboxes push at all, each a pattern the git gateway takes, none twice
+    value.every((repo: { push?: unknown; access: unknown; branch: string }) => pushListProblems(repo.push, repo.access, repo.branch).length === 0),
   steps: list(step),
   ports: (value) => isRecord(value) && Object.entries(value).every(([name, port]) => PORT_NAME_PATTERN.test(name) && whole(1)(port)),
   image: like(LISTED_PATTERN),
@@ -224,23 +231,42 @@ export function environmentProfile(fields: EnvironmentFields): EnvironmentProfil
 /** What an approval can't be made of: fields or files that are not a request's. */
 export class ApprovalShapeError extends Error {}
 
+/** A repository's place on the signed list, as a request gives it: its access, and its branches when it names some. */
+const listEntry = (repo: string, { access, push }: Pick<EnvironmentRepo, "access" | "push">): SandboxEnvApprovalRepo => ({
+  repo,
+  access,
+  ...(access === "rw" && push && push.length > 0 ? { push: [...push] } : {}),
+});
+
 /**
- * The signed list of a request: each of its repositories once, in the list's order, with the access the request gives it.
- * Throws ApprovalShapeError when one repository is given twice with two accesses, and GitScopeError for an address that
- * cannot be listed.
+ * The signed list of a request: each of its repositories once, in the list's order, with the access the request gives it
+ * and the branches it names for it. Throws ApprovalShapeError when one repository is given twice with two accesses or two
+ * lists, and GitScopeError for an address that cannot be listed.
  */
 function listedRepos(fields: EnvironmentFields, profile: EnvironmentProfile): SandboxEnvApprovalRepo[] {
-  const given = new Map<string, SandboxEnvApprovalRepo["access"]>();
+  const given = new Map<string, SandboxEnvApprovalRepo>();
   resolveRepos(fields).forEach(({ scopeRepo }, index) => {
-    const { access } = fields.repos[index]!;
-    if ((given.get(scopeRepo) ?? access) !== access) throw new ApprovalShapeError("repos: one repository is given twice, read only and read and write");
-    given.set(scopeRepo, access);
+    const entry = listEntry(scopeRepo, fields.repos[index]!);
+    const before = given.get(scopeRepo);
+    if (before && before.access !== entry.access) throw new ApprovalShapeError("repos: one repository is given twice, read only and read and write");
+    if (before && JSON.stringify(before.push ?? []) !== JSON.stringify(entry.push ?? [])) throw new ApprovalShapeError("repos: one repository is given twice, with two lists of branches");
+    given.set(scopeRepo, entry);
   });
   return gitScopeReposForProfile({ ...profile, slug: fields.name }).map((repo) => {
-    const access = given.get(repo);
-    if (!access) throw new GitScopeError("a repository of the profile is not one of the request's");
-    return { repo, access };
+    const entry = given.get(repo);
+    if (!entry) throw new GitScopeError("a repository of the profile is not one of the request's");
+    return entry;
   });
+}
+
+/**
+ * The signed list a request's fields give, as the vault keeps it in the approved environment's settings: what a change of
+ * the environment starts from (profile-changes.ts environmentRepoList). Throws as environmentRequest does.
+ */
+export function environmentListOf(fields: unknown): SandboxEnvApprovalRepo[] {
+  const problems = environmentFieldProblems(fields);
+  if (problems.length > 0) throw new ApprovalShapeError(problems.join("\n"));
+  return listedRepos(fields as EnvironmentFields, environmentProfile(fields as EnvironmentFields));
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isSafeGitRef } from "../tools/sandbox/git-scope-signer.js";
-import { BRANCH_PATTERN, ENVIRONMENT_FIELDS, ApprovalShapeError, environmentApproval, environmentFieldProblems, type EnvironmentFields } from "./environment-approval.js";
+import { BRANCH_PATTERN, ENVIRONMENT_FIELDS, ApprovalShapeError, environmentApproval, environmentFieldProblems, environmentListOf, type EnvironmentFields } from "./environment-approval.js";
 
 const HASH = "ab".repeat(32);
 /** Every field a request can have. */
@@ -139,6 +139,50 @@ describe("what approving a new environment approves", () => {
     const again = { url: "git@github.com:acme/web.git", branch: "dev", folder: "web2" };
     expect(approvalOf({ ...FULL, repos: [web, { ...again, access: "rw" }] }).settings.repos).toEqual([{ repo: "github.com/acme/web", access: "rw" }]);
     expect(() => approvalOf({ ...FULL, repos: [web, { ...again, access: "r" }] })).toThrow(ApprovalShapeError);
+  });
+
+  it("signs a read and write repository's branches in place of claw/*, and leaves out an empty list", () => {
+    const [web, shared] = FULL.repos as [EnvironmentFields["repos"][number], EnvironmentFields["repos"][number]];
+    const listOf = (repos: EnvironmentFields["repos"]) => approvalOf({ ...FULL, repos }).settings.repos;
+    // the signed list is in its own order, by repository
+    expect(listOf([{ ...web, push: ["dev", "fix/*"] }, shared])).toEqual([
+      { repo: "git.example.net/lib/shared", access: "r" },
+      { repo: "github.com/acme/web", access: "rw", push: ["dev", "fix/*"] },
+    ]);
+    // none named, or an empty list: claw/*, which the gateway gives when the list says nothing
+    expect(listOf([{ ...web, push: [] }, shared])).toEqual(listOf([web, shared]));
+    expect(listOf([web, shared])[1]).toEqual({ repo: "github.com/acme/web", access: "rw" });
+    // what a change of the environment starts from is the same list
+    expect(environmentListOf({ ...FULL, repos: [{ ...web, push: ["dev"] }, shared] })).toEqual([
+      { repo: "git.example.net/lib/shared", access: "r" },
+      { repo: "github.com/acme/web", access: "rw", push: ["dev"] },
+    ]);
+  });
+
+  it.each([
+    ["every branch", { push: ["*"] }],
+    ["main", { push: ["main"] }],
+    ["master", { push: ["Master"] }],
+    ["a release* branch", { push: ["release*"] }],
+    ["Release-2", { push: ["Release-2"] }],
+    ["a tag", { push: ["refs/tags/v1"] }],
+    ["33 branches", { push: Array.from({ length: 33 }, (_, i) => `team/${i}`) }],
+    ["one branch twice", { push: ["dev", "dev"] }],
+    ["the repository's own branch", { branch: "develop", push: ["dev*"] }],
+    ["branches on a read only repository", { access: "r", push: ["dev"] }],
+  ])("approves no list of %s", (_what, change) => {
+    const [web, shared] = FULL.repos as [EnvironmentFields["repos"][number], EnvironmentFields["repos"][number]];
+    const fields = { ...FULL, repos: [{ ...web, ...change }, shared] };
+    expect(environmentFieldProblems(fields)).toEqual(["repos: is not what a request has there"]);
+    expect(() => approvalOf(fields)).toThrow(ApprovalShapeError);
+    expect(() => environmentListOf(fields)).toThrow(ApprovalShapeError);
+  });
+
+  it("refuses one repository twice with two lists of branches", () => {
+    const [web] = FULL.repos as [EnvironmentFields["repos"][number]];
+    const again = { url: "git@github.com:acme/web.git", branch: "dev", folder: "web2", access: "rw" as const };
+    expect(() => approvalOf({ ...FULL, repos: [{ ...web, push: ["a"] }, { ...again, push: ["b"] }] })).toThrow(ApprovalShapeError);
+    expect(approvalOf({ ...FULL, repos: [{ ...web, push: ["a"] }, { ...again, push: ["a"] }] }).settings.repos).toEqual([{ repo: "github.com/acme/web", access: "rw", push: ["a"] }]);
   });
 
   it("refuses two files under one path, one under none, and one with a character nobody sees", () => {

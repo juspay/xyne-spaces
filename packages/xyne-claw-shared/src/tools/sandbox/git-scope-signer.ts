@@ -36,10 +36,8 @@ import type { GitScopeClaim } from "@xyne/kata-sdk";
 import { z } from "zod";
 import { isPushBranchPattern } from "../../git-scope/push-branches.js";
 import type { GitScopeRepo } from "../../git-scope/token.js";
+import { FOLDER_PATTERN } from "../../sandbox-env/environment-approval.js";
 import type { RepoSetupConfig } from "./tools.js";
-
-/** A folder name under /workspace: a letter or digit first, then letters, digits, dot, dash or underscore, 64 at most. */
-const FOLDER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const LOOKS_STALE_RE = /not found|could not connect|HTTP request failed|ECONN|socket hang up/i;
 

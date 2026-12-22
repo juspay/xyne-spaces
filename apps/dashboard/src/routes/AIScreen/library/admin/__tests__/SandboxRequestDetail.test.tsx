@@ -23,6 +23,8 @@ vi.mock('@/services/claw/sandboxEnvironmentRequestsService', async () => {
   return import('../../../../../services/claw/sandboxEnvironmentRequestsService');
 });
 
+import { environmentRequest } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
+import { editedConfig } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/profile-changes';
 import { SandboxRequestDetail } from '../components/SandboxRequestDetail';
 import { sandboxEnvironmentRequestKey } from '../hooks/adminQueryKeys';
 
@@ -235,6 +237,86 @@ describe('what an approver reads before approving', () => {
     expect(textOf(drawn(edited({ ...before, auxRepos: [added('api', 'w')] })))).toContain(
       '"access":"w"',
     );
+  });
+
+  it("draws each read and write repository's branches to push, or claw/* when none are named", () => {
+    const page = textOf(
+      drawn(
+        environment({
+          repos: [
+            { ...fields.repos[0], push: ['dev', 'fix/*'] },
+            { url: 'https://github.com/acme/docs.git', branch: 'main', access: 'rw' },
+            fields.repos[1],
+          ],
+        }),
+      ),
+    );
+    expect(page).toContain(
+      'https://github.com/acme/web.git @ main Read and write: its sandboxes can push to it · branches: dev, fix/*',
+    );
+    expect(page).toContain(
+      'https://github.com/acme/docs.git @ main Read and write: its sandboxes can push to it · branches: claw/* (default)',
+    );
+    expect(page).toContain('https://github.com/acme/lib.git @ v2 → common · Read only');
+    expect(page).not.toMatch(/lib\.git @ v2 → common · Read only · branches/);
+    expect(page).toContain('Branches named in place of claw/*: https://github.com/acme/web.git: dev, fix/*');
+  });
+
+  describe("a change of a repository's access and branches", () => {
+    // an environment as its approval stored it: its record says what was approved
+    const stored = environmentRequest({
+      requestId: 'req-0',
+      fields: {
+        ...fields,
+        steps: [],
+        extraBuildCommands: '',
+        repos: [
+          { url: 'https://github.com/acme/web.git', branch: 'main', access: 'rw', push: ['dev'] },
+          { url: 'https://github.com/acme/lib.git', branch: 'v2', folder: 'common', access: 'r' },
+        ],
+      },
+    }).config as unknown as Record<string, unknown>;
+
+    it('draws each repository it changes as it is now and as it will be, from the stored profile alone', () => {
+      const config = editedConfig(stored, {
+        repoAccess: [
+          { repo: 'github.com/acme/web', access: 'r' },
+          { repo: 'github.com/acme/lib', access: 'rw', push: ['claw/*', 'docs/*'] },
+        ],
+      });
+      const page = textOf(drawn(edited(config, { before: stored })));
+      expect(page).toContain('Access and branches to push');
+      expect(page).toContain(
+        'Nowgithub.com/acme/web Read and write: its sandboxes can push to it · branches: devAfter approvalgithub.com/acme/web · Read only',
+      );
+      expect(page).toContain(
+        'Nowgithub.com/acme/lib · Read onlyAfter approvalgithub.com/acme/lib Read and write: its sandboxes can push to it · branches: claw/*, docs/*',
+      );
+      expect(page).toContain('never lets a sandbox push main, master, a release* branch or a tag');
+      expect(page).toContain(
+        'Changes what its sandboxes may push: github.com/acme/web (read and write, branches dev → read only); github.com/acme/lib (read only → read and write, branches claw/*, docs/*)',
+      );
+      expect(page).not.toContain('cannot be worked out here');
+    });
+
+    it("draws an added repository's branches with it", () => {
+      const config = editedConfig(stored, {
+        addRepos: [{ url: 'https://github.com/acme/api.git', branch: 'main', access: 'rw', push: ['api/*'] }],
+      });
+      const page = textOf(drawn(edited(config, { before: stored })));
+      expect(page).toContain(
+        'https://github.com/acme/api.git @ main → /workspace/api Read and write: its sandboxes can push to it · branches: api/*',
+      );
+    });
+
+    it('says in red that it cannot be approved when the stored profile has no record of what was approved', () => {
+      const { approvedRequest: _record, ...bare } = stored;
+      const config = editedConfig(bare, { repoAccess: [{ repo: 'github.com/acme/web', access: 'r' }] });
+      const page = textOf(drawn(edited(config, { before: bare })));
+      expect(page).toContain(
+        'What this change does to the access of its repositories cannot be worked out here, so it cannot be approved.',
+      );
+    });
   });
 
   it('draws the settings as they came when one is odd, missing or unknown, and says it cannot be approved', () => {

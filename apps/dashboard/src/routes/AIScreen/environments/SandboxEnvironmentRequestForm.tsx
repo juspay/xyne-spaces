@@ -19,8 +19,10 @@ import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   getSandboxEnvironmentOptions,
   NEW_SANDBOX_REPO,
+  PUSH_BRANCHES_HINT,
   SANDBOX_REPO_ACCESS_OPTIONS,
   sandboxAdminActionErrorText,
+  sentPush,
   sandboxOrgTokenProblem,
   submitSandboxEnvironmentRequest,
   type SandboxEnvironmentFields,
@@ -50,6 +52,8 @@ interface RepoRow {
   branch: string;
   folder: string;
   access: SandboxRepoAccess;
+  /** Read and write only: the branches its sandboxes may push. Empty: claw/*. */
+  push: string[];
 }
 interface PortRow {
   name: string;
@@ -207,6 +211,7 @@ function minutes(value: string): number | undefined {
 
 /** The server names a field by its path; this says it the way the form does. "#" is the row's number. */
 const FIELD_LABELS: Array<[path: RegExp, label: string]> = [
+  [/^repos\.(\d+)\.push(?:\.\d+)?: /, 'Repository #, branches to push: '],
   [/^repos\.(\d+)(?:\.\w+)?: /, 'Repository #: '],
   [/^repos: /, 'Repositories: '],
   [/^steps\.(\d+)(?:\.\w+)*: /, 'Boot step #: '],
@@ -244,6 +249,7 @@ function toFields(state: FormState): SandboxEnvironmentFields {
       branch: repo.branch.trim(),
       ...(repo.folder.trim() ? { folder: repo.folder.trim() } : {}),
       access: repo.access,
+      ...sentPush(repo.access, repo.push),
     })),
     steps: state.steps,
     ports: Object.fromEntries(state.ports.map(row => [row.name.trim(), Number(row.port)])),
@@ -371,9 +377,9 @@ const mono = 'font-mono text-[13px]';
 
 /**
  * A list of words kept exactly as typed. The shared tag input is made for tags and rewrites what it is given
- * ("python3.12" becomes "python3-12"), so package names cannot use it.
+ * ("python3.12" becomes "python3-12"), so package names and branch names cannot use it. The change form uses it too.
  */
-function WordList({
+export function WordList({
   label,
   value,
   onChange,
@@ -772,6 +778,8 @@ function RequestForm({
                         repos: setAt(state.repos, index, {
                           ...repo,
                           access: access as SandboxRepoAccess,
+                          // a read only repository is never pushed to: its list goes with the switch
+                          push: access === 'rw' ? repo.push : [],
                         }),
                       })
                     }
@@ -785,6 +793,20 @@ function RequestForm({
                   />
                 ) : (
                   <span />
+                )}
+                {repo.access === 'rw' && (
+                  <div className='md:col-span-5'>
+                    <Row label='Branches its sandboxes may push' hint={PUSH_BRANCHES_HINT}>
+                      <WordList
+                        label={`Branches to push, repository ${index + 1}`}
+                        value={repo.push}
+                        onChange={push =>
+                          patch({ repos: setAt(state.repos, index, { ...repo, push }) })
+                        }
+                        placeholder='claw/* (default)'
+                      />
+                    </Row>
+                  </div>
                 )}
               </div>
             ))}

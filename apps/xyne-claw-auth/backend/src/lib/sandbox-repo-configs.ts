@@ -53,7 +53,10 @@ export const setupStepSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
-/** Branches a sandbox may push, by repo (host/path); left out = claw/* only (xyne-claw-shared git-scope/push-branches.ts). */
+/**
+ * Branches named per repo (host/path), checked as push-branch patterns (xyne-claw-shared git-scope/push-branches.ts).
+ * The vault signs none of them: a sandbox pushes an "rw" repo to claw/* only, and an "r" repo not at all.
+ */
 const pushBranchesSchema = z.record(z.string(), z.array(z.string().refine(isPushBranchPattern, `must be ${PUSH_BRANCH_PATTERN_HELP}`)).min(1));
 
 const auxRepoSchema = z.looseObject({

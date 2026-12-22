@@ -61,10 +61,13 @@ import {
 } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
 import { holdsHiddenCharacter } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/hidden-characters';
 import {
+  accessChanges,
   addedRepos,
   editedConfig,
   isAllowedChange,
   profileChanges,
+  REPO_ACCESS_FIELD,
+  type EnvironmentRepoAccess,
 } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/profile-changes';
 import {
   gatewayOrgsOf,
@@ -125,25 +128,52 @@ export const SANDBOX_REPO_ACCESS_OPTIONS: Array<{ value: SandboxRepoAccess; labe
   { value: 'rw', label: 'Read and write' },
 ];
 
-/** A new repository row of either form: read only, until the person asking picks read and write for it. */
+/**
+ * A new repository row of either form: read only, until the person asking picks read and write for it. `push`: the
+ * branches its sandboxes may push, for read and write only; empty means claw/* (the git gateway's default).
+ */
 export const NEW_SANDBOX_REPO: {
   url: string;
   branch: string;
   folder: string;
   access: SandboxRepoAccess;
+  push: string[];
 } = {
   url: '',
   branch: 'main',
   folder: '',
   access: 'r',
+  push: [],
 };
+
+/** What a repository's branches are when none are named: the git gateway lets its sandboxes push claw/* only. */
+export const DEFAULT_PUSH_TEXT = 'claw/* (default)';
+
+/** Shown with each list of branches to push, in both forms. */
+export const PUSH_BRANCHES_HINT =
+  'Read and write only. Empty: claw/* only. A list replaces claw/*: add claw/* to it to keep it. A name ("dev") or a start with * ("fix/*"), at most 32; never *, main, master, a release* branch, this repository’s own branch, or a tag.';
+
+/** A repository's branches as a list of names: the ones named, or claw/* when none are. */
+export const pushText = (push: readonly string[] | undefined): string =>
+  push && push.length > 0 ? push.join(', ') : DEFAULT_PUSH_TEXT;
+
+/** A form row's branches as they are sent: only for read and write, and left out when none are named. */
+export const sentPush = (access: SandboxRepoAccess, push: readonly string[]): { push?: string[] } =>
+  access === 'rw' && push.length > 0 ? { push: [...push] } : {};
 
 export interface SandboxEnvironmentFields {
   name: string;
   displayName: string;
   description: string;
   workspaceId: string;
-  repos: Array<{ url: string; branch: string; folder?: string; access: SandboxRepoAccess }>;
+  /** `push`: on read and write only, the branches its sandboxes may push in place of claw/*; left out for claw/*. */
+  repos: Array<{
+    url: string;
+    branch: string;
+    folder?: string;
+    access: SandboxRepoAccess;
+    push?: string[];
+  }>;
   steps: SandboxEnvironmentStep[];
   ports: Record<string, number>;
   sessionTimeoutMs?: number;
@@ -485,9 +515,17 @@ export interface SandboxProfileToEdit {
     steps: SandboxSetupStep[];
     auxRepos?: Array<{ name: string; url: string; defaultBranch: string; workDir: string }>;
   };
+  /**
+   * Each repository with the access and branches its sandboxes get now, the main one first (claw-auth works it out from
+   * the vault's settings and the approved changes since). null: they don't read, so access can't be changed here.
+   */
+  repos: EnvironmentRepoAccess[] | null;
   /** A change of it already waits for review. */
   waitingRequestId: string | null;
 }
+
+/** One repository of a profile, as its sandboxes get it now. */
+export type SandboxProfileRepo = EnvironmentRepoAccess;
 
 /** What a request may change of a profile. Everything else needs a new environment, and claw-auth refuses it. */
 export interface SandboxProfileChanges {
@@ -497,7 +535,15 @@ export interface SandboxProfileChanges {
   sessionTimeoutMs?: number | null;
   idleTimeoutMs?: number | null;
   steps?: SandboxSetupStep[];
-  addRepos?: Array<{ url: string; branch: string; folder?: string; access: SandboxRepoAccess }>;
+  addRepos?: Array<{
+    url: string;
+    branch: string;
+    folder?: string;
+    access: SandboxRepoAccess;
+    push?: string[];
+  }>;
+  /** Repositories the profile has (host/path, as on the signed list), each with the access and branches it is to have. */
+  repoAccess?: Array<{ repo: string; access: SandboxRepoAccess; push?: string[] }>;
 }
 
 const profilePath = (key: string): string => `${BASE}/profiles/${encodeURIComponent(key)}`;
@@ -516,17 +562,44 @@ export interface SandboxProfileForm {
   sessionTimeoutMs: number | undefined;
   idleTimeoutMs: number | undefined;
   steps: SandboxSetupStep[];
-  addRepos: Array<{ url: string; branch: string; folder: string; access: SandboxRepoAccess }>;
+  addRepos: Array<{
+    url: string;
+    branch: string;
+    folder: string;
+    access: SandboxRepoAccess;
+    push: string[];
+  }>;
+  /** Each repository the profile has, by its place on the signed list, with the access and branches it is to have. */
+  repoAccess: Record<string, { access: SandboxRepoAccess; push: string[] }>;
 }
+
+/** The form's first state of the repositories a profile has: as their sandboxes get them now. */
+export const repoAccessForm = (
+  repos: readonly SandboxProfileRepo[] | null,
+): SandboxProfileForm['repoAccess'] =>
+  Object.fromEntries(
+    (repos ?? []).flatMap(({ repo, access, push }) =>
+      access ? [[repo, { access, push: push ?? [] }]] : [],
+    ),
+  );
 
 /**
  * Only what the form changes of the profile. A step the profile already has is sent exactly as it is, whatever is in
  * it; a new or changed one without its empty optional fields.
  */
 export function sandboxProfileChanges(
-  { config }: SandboxProfileToEdit,
+  { config, repos }: SandboxProfileToEdit,
   form: SandboxProfileForm,
 ): SandboxProfileChanges {
+  // a repository whose access or branches the form changes; a switch to read only leaves no list
+  const access = (repos ?? []).flatMap(({ repo, access: now, push: had }) => {
+    const want = form.repoAccess[repo];
+    if (!want || !now) return [];
+    const push = want.access === 'rw' ? want.push : [];
+    return canonicalJson([want.access, push]) === canonicalJson([now, had ?? []])
+      ? []
+      : [{ repo, access: want.access, ...sentPush(want.access, push) }];
+  });
   const known = new Set(config.steps.map(step => canonicalJson(step)));
   const steps = form.steps.map(step =>
     known.has(canonicalJson(step))
@@ -556,14 +629,16 @@ export function sandboxProfileChanges(
     ...(canonicalJson(steps) !== canonicalJson(config.steps) ? { steps } : {}),
     ...(form.addRepos.length > 0
       ? {
-          addRepos: form.addRepos.map(({ url, branch, folder, access }) => ({
+          addRepos: form.addRepos.map(({ url, branch, folder, access, push }) => ({
             url: url.trim(),
             branch: branch.trim(),
             ...(folder.trim() ? { folder: folder.trim() } : {}),
             access,
+            ...sentPush(access, push),
           })),
         }
       : {}),
+    ...(access.length > 0 ? { repoAccess: access } : {}),
   };
 }
 
@@ -772,7 +847,8 @@ const EDIT_MEMBERS = new Set(['key', 'baseHash', 'config', 'requestedBy', 'orgTo
 
 /**
  * The change of a profile as it was shown, or null when the screen can't have shown all of it: nothing to compare with,
- * a field or a shape no change has, a text with a character nobody sees, or a token for an org it adds no repository of.
+ * a field or a shape no change has, a text with a character nobody sees, a token for an org it adds no repository of,
+ * or a change of its repositories' access the screen can't work out (accessChanges).
  */
 function editOfShown(shown: SandboxEnvironmentRequestDetail): SandboxProfileEdit | null {
   const { kind, name, requestedBy, orgTokens, edit, alreadyApproved } = shown;
@@ -793,6 +869,7 @@ function editOfShown(shown: SandboxEnvironmentRequestDetail): SandboxProfileEdit
   if (changes.length === 0 || !changes.every(isAllowedChange)) return null;
   if (holdsHiddenCharacter([key, changes.map(change => change.after ?? null)])) return null;
   try {
+    if (changes.some(change => change.field === REPO_ACCESS_FIELD)) accessChanges(before, config);
     return orgsAgree(addedRepoUrls(before, config), shown) ? proposal : null;
   } catch {
     return null;

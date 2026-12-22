@@ -39,7 +39,23 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'person-1' } }
 vi.mock('@/hooks/useClawAdminAccess', () => ({
   useClawAdminAccessQuery: () => ({ ...access, hasSearchEvalAccess: false, isLoading: false }),
 }));
-vi.mock('@/hooks/useIsAgentAdmin', () => ({ useIsAgentAdmin: () => ({ data: true }) }));
+vi.mock('@/hooks/useIsAgentAdmin', () => ({
+  useClawUserId: () => 'person-1',
+  useIsAgentAdmin: () => ({ data: true }),
+}));
+vi.mock('@/services/claw/clawRequest', () => ({ clawErrorText: () => 'could not load it' }));
+// the service itself, so that the branches drawn are worded by the same code as the approval screen's
+vi.mock('@/services/claw/sandboxEnvironmentRequestsService', async () => {
+  vi.doMock('../../../../services/claw/clawRequest', () => ({
+    CLAW_API_BASE: '/claw',
+    ClawApiError: class extends Error {},
+    clawErrorText: () => '',
+    clawApiRequest: () => Promise.reject(new Error('TEST ONLY: no call here')),
+  }));
+  vi.doMock('../../../../services/claw/clawDevice', () => ({}));
+  vi.doMock('../../../../services/claw/gitOrgTokenKey', () => ({ GIT_ORG_TOKEN_KEY: null }));
+  return import('../../../../services/claw/sandboxEnvironmentRequestsService');
+});
 vi.mock('../ProviderIcon', () => ({ ProviderIcon: nothing }));
 vi.mock('../SandboxEnvironmentRequestsPanel', () => ({
   SandboxEnvironmentRequestsPanel: () => <i>environment requests</i>,
@@ -53,7 +69,20 @@ vi.mock('../../library/shared/components/LibraryFilterMenu', () => ({
   LibraryFilterMenu: nothing,
 }));
 
-import { EnvironmentsView } from '../EnvironmentsView';
+import { EnvironmentsView, RepoAccessCard, showsRepoAccess } from '../EnvironmentsView';
+import { sandboxProfileAccessKey } from '../../library/admin/hooks/adminQueryKeys';
+
+/** The page's text, each tag from `<` to `>` left out (React writes every `<` and `>` of text as an entity). */
+const withoutTags = (page: string): string => {
+  let text = '';
+  let inTag = false;
+  for (const char of page) {
+    if (char === '<') inTag = true;
+    else if (char === '>' && inTag) inTag = false;
+    else if (!inTag) text += char;
+  }
+  return text;
+};
 
 function drawn(view: ReactNode): string {
   const client = new QueryClient();
@@ -85,5 +114,75 @@ describe('the environment requests panel', () => {
   it('is not shown to anyone but an org admin', () => {
     Object.assign(access, { isOrgAdmin: false });
     expect(drawn(<EnvironmentsView inAdmin />)).not.toContain('environment requests');
+  });
+});
+
+describe("what each repository's sandboxes may do", () => {
+  it('is shown in the Admin Panel to an org admin, for a profile that is not built in; never in an SDLC hub', () => {
+    expect(showsRepoAccess(true, true, { builtIn: false })).toBe(true);
+    expect(showsRepoAccess(true, true, { builtIn: true })).toBe(false);
+    expect(showsRepoAccess(true, false, { builtIn: false })).toBe(false);
+    expect(showsRepoAccess(false, true, { builtIn: false })).toBe(false);
+  });
+
+  it("draws each repository's access, and a read and write one's branches or claw/* when none are named", () => {
+    const client = new QueryClient();
+    client.setQueryData(sandboxProfileAccessKey('acme-web'), {
+      repos: [
+        {
+          repo: 'github.com/acme/web',
+          url: '',
+          branch: 'main',
+          folder: 'web',
+          access: 'rw',
+          push: ['dev', 'fix/*'],
+          from: 'changed',
+        },
+        {
+          repo: 'github.com/acme/docs',
+          url: '',
+          branch: 'main',
+          folder: 'docs',
+          access: 'rw',
+          from: 'approved',
+        },
+        {
+          repo: 'github.com/acme/lib',
+          url: '',
+          branch: 'main',
+          folder: 'lib',
+          access: 'r',
+          from: 'approved',
+        },
+      ],
+    });
+    const page = withoutTags(
+      renderToStaticMarkup(
+        <QueryClientProvider client={client}>
+          <RepoAccessCard profileKey='acme-web' />
+        </QueryClientProvider>,
+      ),
+    );
+    expect(page).toContain('Repository access');
+    expect(page).toContain(
+      'github.com/acme/web · Read and writeBranches its sandboxes may push: dev, fix/*',
+    );
+    expect(page).toContain(
+      'github.com/acme/docs · Read and writeBranches its sandboxes may push: claw/* (default)',
+    );
+    expect(page).toContain('github.com/acme/lib · Read only');
+    expect(page).not.toContain('github.com/acme/lib · Read onlyBranches');
+    expect(page).toContain('never lets a sandbox push main, master, a release* branch or a tag');
+  });
+
+  it('says so when claw-auth could not read them', () => {
+    const client = new QueryClient();
+    client.setQueryData(sandboxProfileAccessKey('acme-web'), { repos: null });
+    const page = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <RepoAccessCard profileKey='acme-web' />
+      </QueryClientProvider>,
+    );
+    expect(page).toContain('could not be read');
   });
 });

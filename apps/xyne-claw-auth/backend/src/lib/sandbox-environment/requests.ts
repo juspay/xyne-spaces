@@ -50,9 +50,11 @@ import {
   isEditRequest,
   needsNewEnvironment,
   profileChangesShape,
+  repoListOf,
   type EditState,
   type ProfileChanges,
 } from "./profile-edits.js";
+import type { EnvironmentRepoAccess } from "xyne-claw-shared/sandbox-env/profile-changes";
 import { onDataPlane } from "./data-plane-refusal.js";
 import { neededOrgTokens, orgStates, orgTokenBoxHash, orgTokenProblems, orgsOf, replacement, replacementFields, sentHashes, savedRequest, type OrgTokenState } from "./org-tokens.js";
 import {
@@ -690,6 +692,11 @@ export interface EditableView {
   stored: Readonly<Record<string, unknown>>;
   /** The profile as a run reads it. */
   config: unknown;
+  /**
+   * Each of its repositories with the access and branches its sandboxes get now: what its approval gave, with the
+   * approved changes since (xyne-claw-shared profile-changes.ts environmentRepoList). null when they don't read.
+   */
+  repos: EnvironmentRepoAccess[] | null;
   /** A change of it is waiting for review: there is one at a time. */
   waitingRequestId: string | null;
 }
@@ -697,9 +704,9 @@ export interface EditableView {
 export async function profileToEdit(store: RequestStore, key: string): Promise<EditableView> {
   const found = editableProfile(await store.vaultProfiles(), key);
   if (!found.ok) throw conflict(found.problem);
-  const { stored, config } = found.profile;
+  const { stored, config, approved } = found.profile;
   const active = await store.activeForKey(key);
-  return { key, baseHash: configHash(stored), stored, config, waitingRequestId: active?.status === "pending" ? active.id : null };
+  return { key, baseHash: configHash(stored), stored, config, repos: repoListOf(stored, approved), waitingRequestId: active?.status === "pending" ? active.id : null };
 }
 
 /**
@@ -729,7 +736,8 @@ export async function submitEdit(
   try {
     config = editedConfig(stored, changes);
   } catch (err) {
-    if (err instanceof GitScopeError) throw badRequest(`addRepos: ${err.message}`);
+    // an added repository's address, or the stored profile's access of its repositories, that doesn't read
+    if (err instanceof GitScopeError) throw badRequest(`${changes.addRepos?.length ? "addRepos" : "repoAccess"}: ${err.message}`);
     throw err;
   }
   const { requestId, ask, tokens } = sent;

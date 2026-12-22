@@ -8,6 +8,7 @@ import {
   isStoredProfile,
   NEW_GIT_ORG_TEXT,
   personLabel,
+  pushText,
   replacedTokenHash,
   sandboxOrgLabel,
   shownOrgs,
@@ -31,9 +32,13 @@ import {
   visible,
 } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/hidden-characters';
 import {
+  accessChanges,
   addedRepos,
   isBroughtStep,
   profileChanges,
+  REPO_ACCESS_FIELD,
+  type AccessChange,
+  type EnvironmentRepoAccess,
   type ProfileChange,
 } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/profile-changes';
 
@@ -41,7 +46,8 @@ import {
 // word: the git orgs, the commands to look at twice, whether "Now" is the stored profile. A text goes through visible()
 // first, so a character nobody would see is written as its number. What can't be drawn in full says so, and the service
 // (approveSandboxEnvironmentRequest) then refuses to approve it. Each repository's access is drawn with it, and one its
-// sandboxes may push to (read and write) is marked, so the approver sees which ones those are. A yellow box on top lists
+// sandboxes may push to (read and write) is marked, with the branches they may push there (claw/* when none are named),
+// so the approver sees which ones those are and where. A yellow box on top lists
 // every warning of the request in one place (warningsOf), worked out the same way as what is drawn below: it only
 // informs, and the marks below stay as they are.
 
@@ -104,15 +110,28 @@ function NewMark(): ReactElement {
   );
 }
 
-/** What a sandbox may do with a repository. Read and write stands out: its sandboxes can push to it. */
-function AccessMark({ access }: { access: SandboxRepoAccess }): ReactElement {
+/**
+ * What a sandbox may do with a repository. Read and write stands out: its sandboxes can push to it, to the branches
+ * named (`push`), or claw/* when none are.
+ */
+function AccessMark({
+  access,
+  push,
+}: {
+  access: SandboxRepoAccess;
+  push?: readonly string[] | undefined;
+}): ReactElement {
   return (
     <>
       {' '}
       {access === 'rw' ? (
-        <span className='rounded border border-warning/50 bg-warning/5 px-1 font-sans font-medium text-warning'>
-          Read and write: its sandboxes can push to it
-        </span>
+        <>
+          <span className='rounded border border-warning/50 bg-warning/5 px-1 font-sans font-medium text-warning'>
+            Read and write: its sandboxes can push to it
+          </span>
+          <span className='font-sans text-muted-foreground'> · branches: </span>
+          <span className='font-mono text-foreground'>{pushText(push)}</span>
+        </>
       ) : (
         <span className='font-sans text-muted-foreground'>· Read only</span>
       )}
@@ -395,7 +414,7 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           <span key={index} className='block font-mono'>
             {repo.url} @ {repo.branch}
             {repo.folder ? ` → ${repo.folder}` : ''}
-            <AccessMark access={repo.access} />
+            <AccessMark access={repo.access} push={repo.push} />
           </span>
         ))}
       </Entry>
@@ -468,6 +487,7 @@ const FIELD_TEXT: Record<string, string> = {
   idleTimeoutMs: 'Idle timeout',
   steps: 'Boot steps (run at every start)',
   auxRepos: 'Repositories',
+  [REPO_ACCESS_FIELD]: 'Access and branches to push',
 };
 
 const isAccess = (value: unknown): value is SandboxRepoAccess => value === 'r' || value === 'rw';
@@ -489,24 +509,101 @@ function listedRepo(entry: unknown): { text: string; access?: SandboxRepoAccess 
   return isAccess(access) ? { text, access } : { text };
 }
 
-/** A profile's repositories, one a line, each with its access mark when it has one. */
-function RepoLines({ entries }: { entries: readonly unknown[] }): ReactElement {
+/**
+ * A profile's repositories, one a line, each with its access mark when it has one. `branchesOf`: the branches an added
+ * one's sandboxes may push, which a change sets apart from its entry (`repoAccess`).
+ */
+function RepoLines({
+  entries,
+  branchesOf,
+}: {
+  entries: readonly unknown[];
+  branchesOf?: (url: string) => readonly string[] | undefined;
+}): ReactElement {
   if (entries.length === 0) return <pre className={`mt-1 ${code}`}>None</pre>;
   return (
     <div className='mt-1 flex flex-col'>
       {entries.map((entry, index) => {
         const { text, access } = listedRepo(entry);
+        const url = isRecord(entry) && typeof entry['url'] === 'string' ? entry['url'] : '';
         return (
           // entries have no id of their own, and are drawn as they are
           // eslint-disable-next-line react/no-array-index-key
           <span key={index} className={`block ${code}`}>
             {text}
-            {access && <AccessMark access={access} />}
+            {access && <AccessMark access={access} push={branchesOf?.(url)} />}
           </span>
         );
       })}
     </div>
   );
+}
+
+/** A repository's access and branches on one side of a change. */
+function AccessSide({ entry }: { entry: EnvironmentRepoAccess | undefined }): ReactElement {
+  if (!entry) return <span className='font-sans text-muted-foreground'>Not on this profile</span>;
+  if (!entry.access) return <span className='font-sans text-destructive'>Access not known</span>;
+  return <AccessMark access={entry.access} push={entry.push} />;
+}
+
+/**
+ * The repositories whose access or branches a change changes, each as it is now and as it will be: worked out here from
+ * the stored profile and the new one (accessChanges), never taken from claw-auth's word.
+ */
+function AccessChanges({ changes }: { changes: readonly AccessChange[] }): ReactElement {
+  return (
+    <div className='flex flex-col gap-1'>
+      <span className='text-xs font-medium text-foreground'>{FIELD_TEXT[REPO_ACCESS_FIELD]}</span>
+      {changes.map(({ repo, before, after }) => (
+        <div key={repo} className='grid grid-cols-1 gap-2 md:grid-cols-2'>
+          {(
+            [
+              ['Now', before],
+              ['After approval', after],
+            ] as const
+          ).map(([label, entry]) => (
+            <div key={label} className='min-w-0 rounded-lg border border-border bg-background p-2'>
+              <span className='text-xs text-muted-foreground'>{label}</span>
+              <span className={`mt-1 block ${code}`}>
+                {repo}
+                <AccessSide entry={entry} />
+              </span>
+            </div>
+          ))}
+        </div>
+      ))}
+      <span className='text-xs text-muted-foreground'>
+        A list of branches replaces claw/*. The git gateway never lets a sandbox push main, master,
+        a release* branch or a tag, whatever a list says.
+      </span>
+    </div>
+  );
+}
+
+/**
+ * What a change does to its repositories' access and branches, worked out in this browser; null when it can't be (the
+ * stored profile has no record of its approval, or a repository or `repoAccess` doesn't read). The service refuses to
+ * approve such a change (editOfShown).
+ */
+function accessChangesOf(profiles: {
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+}): AccessChange[] | null {
+  try {
+    return accessChanges(profiles.before, profiles.after);
+  } catch {
+    return null;
+  }
+}
+
+/** The branches an added repository's sandboxes may push after a change, by its address; nothing when they don't read. */
+function branchesByUrl(
+  changes: readonly AccessChange[] | null,
+): (url: string) => readonly string[] | undefined {
+  const known = new Map(
+    (changes ?? []).flatMap(({ after }) => (after ? [[after.url, after.push] as const] : [])),
+  );
+  return url => known.get(url);
 }
 
 /** A profile field's value, all of it, as the reviewer reads it. */
@@ -518,7 +615,13 @@ function valueText(field: string, value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function Change({ change }: { change: ProfileChange }): ReactElement {
+function Change({
+  change,
+  branchesOf,
+}: {
+  change: ProfileChange;
+  branchesOf?: (url: string) => readonly string[] | undefined;
+}): ReactElement {
   const { field, before, after } = visible(change);
   const sides: Array<[string, unknown]> = [
     ['Now', before],
@@ -532,7 +635,7 @@ function Change({ change }: { change: ProfileChange }): ReactElement {
           <div key={label} className='min-w-0 rounded-lg border border-border bg-background p-2'>
             <span className='text-xs text-muted-foreground'>{label}</span>
             {field === 'auxRepos' && Array.isArray(value) ? (
-              <RepoLines entries={value} />
+              <RepoLines entries={value} {...(label === 'Now' ? {} : { branchesOf })} />
             ) : (
               <pre className={`mt-1 ${code}`}>{valueText(field, value)}</pre>
             )}
@@ -543,8 +646,8 @@ function Change({ change }: { change: ProfileChange }): ReactElement {
         <span className='text-xs text-muted-foreground'>
           An added repository is not on the disk: a sandbox clones it when it starts, through the
           git gateway. Each added one is read only or read and write, as marked; read and write
-          means its sandboxes can push to it. The ones the profile has keep the access they were
-          approved with.
+          means its sandboxes can push to it, to the branches named (claw/* when none are). A change
+          of the access of the ones the profile has is shown under Access and branches to push.
         </span>
       )}
     </div>
@@ -612,15 +715,28 @@ function ProfileEdit({
   const changes = profileChanges(before, after);
   const added = addedRepos(before['auxRepos'], after['auxRepos']) ?? [];
   const commands = editCommandWarnings(profiles, isStored);
+  const access = accessChangesOf(profiles);
+  const branchesOf = branchesByUrl(access);
+  const changesAccess = changes.some(change => change.field === REPO_ACCESS_FIELD);
   return (
     <>
       <span className='text-xs text-muted-foreground'>
         Only what is shown here changes of the profile{' '}
         <span className='font-mono text-foreground'>{visible(name)}</span>.
       </span>
-      {changes.map(change => (
-        <Change key={change.field} change={change} />
-      ))}
+      {changes.map(change =>
+        change.field === REPO_ACCESS_FIELD ? null : (
+          <Change key={change.field} change={change} branchesOf={branchesOf} />
+        ),
+      )}
+      {access && access.length > 0 && <AccessChanges changes={visible(access)} />}
+      {changesAccess && !access && (
+        <Problems
+          problems={[
+            'What this change does to the access of its repositories cannot be worked out here, so it cannot be approved.',
+          ]}
+        />
+      )}
       {workspaceId && <Workspace id={visible(workspaceId)} warnings={warnings} />}
       <GitOrgs
         orgs={shownOrgs(
@@ -629,7 +745,10 @@ function ProfileEdit({
         )}
         orgTokens={orgTokens}
         warnings={warnings}
-        canPush={added.some(repo => repo.access === 'rw')}
+        canPush={
+          added.some(repo => repo.access === 'rw') ||
+          (access ?? []).some(({ after: entry }) => entry?.access === 'rw')
+        }
       />
       <LinesToCheck commands={commands} />
       {!isStored && (
@@ -702,11 +821,16 @@ function drawnSettings(
   isStored: boolean,
 ): {
   workspaceId: string | null;
-  /** The repositories the git orgs come from: all of an environment's, the ones a change adds. */
-  repos: Array<{ url: string; access: SandboxRepoAccess }>;
+  /**
+   * The repositories the git orgs come from: all of an environment's, the ones a change adds. `push`: the branches named
+   * for a read and write one of a new environment; a change names them under `access`.
+   */
+  repos: Array<{ url: string; access: SandboxRepoAccess; push?: string[] | undefined }>;
   commands: CommandWarning[];
   /** Whether what is new matters: always for an environment, for a change only when it adds a repository. */
   compares: boolean;
+  /** A change's repositories whose access or branches it changes; null when they can't be worked out. */
+  access: AccessChange[] | null;
   newImage: string | null;
   notStored: boolean;
 } | null {
@@ -718,6 +842,7 @@ function drawnSettings(
       repos: fields.repos,
       commands: commandWarnings(fields),
       compares: true,
+      access: [],
       newImage: warnings?.isNew?.image ? fields.image : null,
       notStored: false,
     };
@@ -731,6 +856,7 @@ function drawnSettings(
     repos: added,
     commands: editCommandWarnings(profiles, isStored),
     compares: added.length > 0,
+    access: accessChangesOf(profiles),
     newImage: null,
     notStored: !isStored,
   };
@@ -765,7 +891,7 @@ function warningsOf(detail: SandboxEnvironmentRequestDetail, isStored: boolean):
   }
   const settings = drawnSettings(detail, isStored);
   if (settings) {
-    const { workspaceId, repos, commands, compares, newImage, notStored } = settings;
+    const { workspaceId, repos, commands, compares, newImage, notStored, access } = settings;
     if (warnings && workspaceId && !warnings.workspace) {
       list.push(`Unknown workspace: ${workspaceId}`);
     }
@@ -787,6 +913,27 @@ function warningsOf(detail: SandboxEnvironmentRequestDetail, isStored: boolean):
     if (pushed.length > 0) {
       list.push(
         `Read and write, so its sandboxes can push to ${pushed.length === 1 ? 'it' : 'them'}: ${pushed.join(', ')}`,
+      );
+    }
+    const named = repos.flatMap(repo =>
+      repo.access === 'rw' && repo.push && repo.push.length > 0
+        ? [`${repo.url}: ${repo.push.join(', ')}`]
+        : [],
+    );
+    if (named.length > 0) {
+      list.push(`Branches named in place of claw/*: ${named.join('; ')}`);
+    }
+    const sideText = (entry: EnvironmentRepoAccess | undefined): string =>
+      !entry
+        ? 'not on this profile'
+        : entry.access === 'rw'
+          ? `read and write, branches ${pushText(entry.push)}`
+          : entry.access === 'r'
+            ? 'read only'
+            : 'access not known';
+    if (access && access.length > 0) {
+      list.push(
+        `Changes what its sandboxes may push: ${access.map(({ repo, before, after }) => `${repo} (${sideText(before)} → ${sideText(after)})`).join('; ')}`,
       );
     }
     if (commands.length > 0) {

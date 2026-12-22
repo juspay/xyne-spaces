@@ -266,7 +266,8 @@ export function standInDataPlane() {
     const was = row.config as Record<string, unknown>;
     const same = (a: unknown, b: unknown): boolean => canonicalJson([a ?? null]) === canonicalJson([b ?? null]);
     const changed = [...new Set([...Object.keys(was), ...Object.keys(config)])].filter((field) => !same(was[field], config[field]));
-    const other = changed.find((field) => !["name", "description", "sessionTimeoutMs", "idleTimeoutMs", "steps", "auxRepos"].includes(field));
+    // repoAccess: a repository's access and branches, which the vault checks against its own row (profile_edit.rs)
+    const other = changed.find((field) => !["name", "description", "sessionTimeoutMs", "idleTimeoutMs", "steps", "auxRepos", "repoAccess"].includes(field));
     if (other) return refuse(400, `needs-new-environment: config.${other} can't be changed on an existing profile; ask for a new environment`);
     const [kept, next] = [was, config].map((from) => (from["auxRepos"] ?? []) as unknown[]) as [unknown[], unknown[]];
     if (kept.some((entry, index) => !same(entry, next[index]))) return refuse(400, "needs-new-environment: a repo the profile has can't be changed on an existing profile; ask for a new environment");

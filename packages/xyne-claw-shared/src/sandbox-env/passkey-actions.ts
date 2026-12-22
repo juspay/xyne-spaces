@@ -55,10 +55,15 @@ export type SandboxEnvPasskeyAction =
 /** What a sandbox may do with a repository: fetch only ("r", read only) or fetch and push ("rw", read and write). */
 export const SANDBOX_REPO_ACCESS = ["r", "rw"] as const;
 
-/** One repository of an environment's list: fetch only ("r") or fetch and push ("rw"). */
+/**
+ * One repository of an environment's list: fetch only ("r") or fetch and push ("rw"). `push`, on an "rw" one only:
+ * the branches its sandboxes may push there, as the request names them (git-scope/push-branches.ts pushListProblems);
+ * left out when it names none, which means claw/*. The vault signs it on the repo's list entry.
+ */
 export interface SandboxEnvApprovalRepo {
   repo: string;
   access: (typeof SANDBOX_REPO_ACCESS)[number];
+  push?: string[];
 }
 
 /** What an environment's sandboxes reach besides git: the package sites the cluster lets a workspace reach, or no site. */

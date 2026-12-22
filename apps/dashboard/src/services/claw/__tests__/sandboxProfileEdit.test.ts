@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { profileEditAskHash } from '../../../../../../packages/xyne-claw-shared/src/sandbox-env/asks';
+import { environmentRequest } from '../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
+import { editedConfig } from '../../../../../../packages/xyne-claw-shared/src/sandbox-env/profile-changes';
 import {
   sandboxProfileConfigHash,
   sandboxProfileEditTarget,
@@ -32,6 +34,7 @@ const {
   approveSandboxEnvironmentRequest,
   isStoredProfile,
   NEW_SANDBOX_REPO,
+  repoAccessForm,
   sandboxProfileChanges,
   SANDBOX_PROFILE_CHANGED_TEXT,
   SANDBOX_REQUEST_CHANGED_TEXT,
@@ -54,9 +57,22 @@ const profile = (over: Partial<SandboxProfileToEdit> = {}): SandboxProfileToEdit
   baseHash: 'a'.repeat(64),
   stored: STORED,
   config: STORED,
+  repos: [
+    {
+      repo: 'github.com/acme/web',
+      url: STORED.repoUrl,
+      branch: 'main',
+      folder: 'web',
+      access: 'rw',
+      from: 'approved',
+    },
+  ],
   waitingRequestId: null,
   ...over,
 });
+
+const omitFolder = ({ folder: _folder, ...rest }: { url: string; branch: string; folder: string }) =>
+  rest;
 
 const form = (over: Partial<SandboxProfileForm> = {}): SandboxProfileForm => ({
   name: STORED.name,
@@ -65,6 +81,7 @@ const form = (over: Partial<SandboxProfileForm> = {}): SandboxProfileForm => ({
   idleTimeoutMs: undefined,
   steps: STORED.steps,
   addRepos: [],
+  repoAccess: repoAccessForm(profile().repos),
   ...over,
 });
 
@@ -102,7 +119,13 @@ describe('what the form sends of a changed profile', () => {
   });
 
   it('starts a new repository row read only, here and in the request form, and sends it so unless another is picked', () => {
-    expect(NEW_SANDBOX_REPO).toEqual({ url: '', branch: 'main', folder: '', access: 'r' });
+    expect(NEW_SANDBOX_REPO).toEqual({
+      url: '',
+      branch: 'main',
+      folder: '',
+      access: 'r',
+      push: [],
+    });
     const url = 'https://github.com/acme/docs.git';
     expect(
       sandboxProfileChanges(profile(), form({ addRepos: [{ ...NEW_SANDBOX_REPO, url }] })),
@@ -116,12 +139,14 @@ describe('what the form sends of a changed profile', () => {
         branch: 'main',
         folder: '',
         access: 'r' as const,
+        push: [],
       },
       {
         url: 'https://github.com/acme/api.git',
         branch: 'v2',
         folder: 'api2',
         access: 'rw' as const,
+        push: [],
       },
     ];
     expect(sandboxProfileChanges(profile(), form({ addRepos }))).toEqual({
@@ -130,6 +155,50 @@ describe('what the form sends of a changed profile', () => {
         { url: 'https://github.com/acme/api.git', branch: 'v2', folder: 'api2', access: 'rw' },
       ],
     });
+  });
+
+  it("sends an added read and write repository's branches, and none for a read only one", () => {
+    const repo = { url: 'https://github.com/acme/api.git', branch: 'main', folder: '' };
+    expect(
+      sandboxProfileChanges(
+        profile(),
+        form({
+          addRepos: [
+            { ...repo, access: 'rw', push: ['claw/*', 'api/*'] },
+            { ...repo, url: 'https://github.com/acme/docs.git', access: 'r', push: ['left'] },
+          ],
+        }),
+      ),
+    ).toEqual({
+      addRepos: [
+        { ...omitFolder(repo), access: 'rw', push: ['claw/*', 'api/*'] },
+        { ...omitFolder(repo), url: 'https://github.com/acme/docs.git', access: 'r' },
+      ],
+    });
+  });
+
+  it("sends a repository's new access and branches, only when they differ from what its sandboxes get now", () => {
+    const web = 'github.com/acme/web';
+    expect(form().repoAccess).toEqual({ [web]: { access: 'rw', push: [] } });
+    // read and write to read only: no list goes with it, whatever was typed
+    expect(
+      sandboxProfileChanges(profile(), form({ repoAccess: { [web]: { access: 'r', push: ['dev'] } } })),
+    ).toEqual({ repoAccess: [{ repo: web, access: 'r' }] });
+    expect(
+      sandboxProfileChanges(
+        profile(),
+        form({ repoAccess: { [web]: { access: 'rw', push: ['claw/*', 'dev'] } } }),
+      ),
+    ).toEqual({ repoAccess: [{ repo: web, access: 'rw', push: ['claw/*', 'dev'] }] });
+    // read only to read and write, from a profile whose repository can only be fetched now
+    const fetchOnly = profile({ repos: [{ ...profile().repos![0]!, access: 'r' }] });
+    expect(
+      sandboxProfileChanges(fetchOnly, form({ repoAccess: { [web]: { access: 'rw', push: [] } } })),
+    ).toEqual({ repoAccess: [{ repo: web, access: 'rw' }] });
+    // as it is: nothing
+    expect(sandboxProfileChanges(fetchOnly, form({ repoAccess: repoAccessForm(fetchOnly.repos) }))).toEqual({});
+    // claw-auth could not say what they get: nothing about access is sent
+    expect(sandboxProfileChanges(profile({ repos: null }), form({ repoAccess: { [web]: { access: 'r', push: [] } } }))).toEqual({});
   });
 
   it('is only the changed fields; an emptied timeout goes back to the default', () => {
@@ -332,6 +401,66 @@ describe('approving a change of a profile', () => {
     expect(await approveSandboxEnvironmentRequest('u1', detail)).toEqual(request);
     expect(passkey).not.toHaveBeenCalled();
     expect(calls.map(call => call.path)).toEqual(['/r1/approval']);
+  });
+
+  describe("a change of a repository's access", () => {
+    // an environment as its approval stored it: the profile, and the record its approval keeps
+    const environment = environmentRequest({
+      requestId: 'req-1',
+      fields: {
+        name: 'acme-web',
+        displayName: 'Acme web',
+        description: '',
+        workspaceId: 'ws_1',
+        repos: [{ url: 'https://github.com/acme/web.git', branch: 'main', access: 'rw' }],
+        steps: [],
+        ports: {},
+        image: 'golden',
+        diskSize: '60Gi',
+        resources: 'standard',
+        warmCount: 0,
+        env: [],
+        network: 'none',
+      },
+    }).config as unknown as Record<string, unknown>;
+    const switched = async (before: Record<string, unknown>): Promise<SandboxProfileEdit> => ({
+      key: 'acme-web',
+      baseHash: await sandboxProfileConfigHash(before),
+      config: editedConfig(before, {
+        repoAccess: [{ repo: 'github.com/acme/web', access: 'rw', push: ['dev'] }],
+      }),
+      requestedBy: 'u2',
+    });
+
+    it('asks the passkey for it when this browser can work out what it does', async () => {
+      const proposal = await switched(environment);
+      answers['POST /r1/approval'] = { edit: proposal };
+      await approveSandboxEnvironmentRequest(
+        'u1',
+        shown(proposal, {
+          edit: { proposal, before: environment, workspaceId: 'ws-1', problems: [] },
+        } as Partial<SandboxEnvironmentRequestDetail>),
+      );
+      expect(passkey).toHaveBeenCalledExactlyOnceWith(
+        'sandbox-profile-edit',
+        await sandboxProfileEditTarget('r1', proposal),
+      );
+    });
+
+    it('never asks it when the stored profile has no record of what was approved', async () => {
+      const { approvedRequest: _record, ...bare } = environment;
+      const proposal = await switched(bare);
+      answers['POST /r1/approval'] = { edit: proposal };
+      await expect(
+        approveSandboxEnvironmentRequest(
+          'u1',
+          shown(proposal, {
+            edit: { proposal, before: bare, workspaceId: 'ws-1', problems: [] },
+          } as Partial<SandboxEnvironmentRequestDetail>),
+        ),
+      ).rejects.toThrow(SANDBOX_REQUEST_CHANGED_TEXT);
+      expect(passkey).not.toHaveBeenCalled();
+    });
   });
 
   it('knows when the values shown as "now" are not the stored profile', async () => {

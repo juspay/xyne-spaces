@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { z } from "zod";
-import { GitScopeError, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
+import { GitScopeError, pushListProblems, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
 import {
   BRANCH_PATTERN,
   ENVIRONMENT_NAME_PATTERN,
@@ -33,7 +33,10 @@ export { BRANCH_PATTERN, ENVIRONMENT_NAME_PATTERN, FOLDER_PATTERN, resolveRepos,
  *
  * Each repository says what its sandboxes may do with it (`access`): "r", read
  * only, or "rw", read and write. It has no default here: the form starts at
- * read only, and a request without it is refused.
+ * read only, and a request without it is refused. A read and write one may name
+ * the branches its sandboxes may push (`push`): they replace claw/*, and the rules
+ * are the git gateway's own (xyne-claw-shared git-scope/push-branches.ts
+ * pushListProblems). Left out or empty: claw/*. A read only one names none.
  */
 
 /** The port the workspace server listens on: always open, so never one a person names. */
@@ -125,6 +128,8 @@ export const settingsShape = z.strictObject({
         folder: z.string().regex(FOLDER_PATTERN, "must be letters, digits, '.', '_' or '-', and not start with a dot").optional(),
         /** "r": its sandboxes only fetch it. "rw": they also push, to the branches they may push. */
         access: REPO_ACCESS,
+        /** "rw" only: the branches its sandboxes may push, in place of claw/*. Its rules: parseEnvironmentSettings. */
+        push: z.array(z.string()).optional(),
       }),
     )
     .min(1)
@@ -302,6 +307,7 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
     const problem = repoAddressProblem(repo.url);
     if (problem) problems.push(`repos.${index}.url: ${problem}; write the repository's plain clone address`);
     if (!isBranchName(repo.branch)) problems.push(`repos.${index}.branch: must be a branch name`);
+    problems.push(...pushListProblems(repo.push, repo.access, repo.branch).map((problem) => `repos.${index}.${problem}`));
   });
   if (problems.length === 0) {
     try {

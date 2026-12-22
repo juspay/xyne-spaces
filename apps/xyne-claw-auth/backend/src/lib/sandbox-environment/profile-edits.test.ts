@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
+import type { ApprovedEnvironmentRecord, OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
+import type { SandboxEnvApprovalRepo } from "xyne-claw-shared/sandbox-env/passkey-actions";
 import { DEFAULT_REPO_CONFIGS } from "xyne-claw-shared";
-import { configHash, editFields, editProblems, editState, editableProfile, profileChangesShape, type ProfileChanges } from "./profile-edits.js";
+import { configHash, editFields, editProblems, editState, editableProfile, profileChangesShape, repoListOf, type ProfileChanges } from "./profile-edits.js";
 import { editedConfig } from "xyne-claw-shared/sandbox-env/profile-changes";
 import { parseSandboxEnvironmentPlatform } from "./platform.js";
 import { TEST_CLAW_ORG, TEST_PLATFORM_FILE } from "./test-fixtures.js";
@@ -23,11 +24,38 @@ const base = {
   auxRepos: [{ name: "lib", url: "git@github.com:acme/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }],
 };
 
-/** The profiles as the store reads them: approved environments, each with the config the vault keeps and what is on its disk. */
-function profilesOf(rows: Array<{ key: string; config: Record<string, unknown>; over?: Partial<ProfileRow> }>): OrgProfiles {
+/** The signed list base's approval gave: the main repository read and write, its library read only. */
+const APPROVED: SandboxEnvApprovalRepo[] = [
+  { repo: "github.com/acme/lib", access: "r" },
+  { repo: "github.com/acme/web", access: "rw" },
+];
+
+/**
+ * The profiles as the store reads them: approved environments, each with the config the vault keeps, what is on its
+ * disk, and the signed list its approval gave (`approved`; null: the vault's settings have none).
+ */
+function profilesOf(rows: Array<{ key: string; config: Record<string, unknown>; over?: Partial<ProfileRow>; approved?: SandboxEnvApprovalRepo[] | null }>): OrgProfiles {
+  const environment = (key: string, config: Record<string, unknown>, approvedRepos: SandboxEnvApprovalRepo[]): ApprovedEnvironmentRecord => ({
+    orgId: TEST_CLAW_ORG,
+    id: `req-${key}`,
+    key,
+    workspaceId: "ws_1",
+    enabled: true,
+    config,
+    fields: null,
+    files: null,
+    repos: approvedRepos.map((entry) => entry.repo),
+    approvedRepos,
+    orgTokens: {},
+    filesFingerprint: "f",
+    requestedByUserId: "asker",
+    approvedByUserId: "admin",
+    approvedAt: at,
+    updatedAt: at,
+  });
   return {
     rows: rows.map(({ key, config, over }) => ({ orgId: TEST_CLAW_ORG, key, config, enabled: true, workspaceId: "ws_1", approvedRequestId: `req-${key}`, approvedConfig: config, filesFingerprint: "f", createdByUserId: "admin", updatedByUserId: "admin", createdAt: at, updatedAt: at, generated: true, invalid: false, offMark: false, ...over })),
-    environments: [],
+    environments: rows.flatMap(({ key, config, over, approved }) => (over?.invalid || approved === null ? [] : [environment(key, config, approved ?? APPROVED)])),
     stored: new Map(rows.flatMap(({ key, config, over }) => (over?.invalid ? [] : [[key, config] as const]))),
   };
 }
@@ -173,5 +201,78 @@ describe("a change of a profile", () => {
         expect(problemsOf(changes).join(), JSON.stringify(changes)).toContain("holds a hidden character");
       }
     }
+  });
+});
+
+describe("a change of a repository's access and branches", () => {
+  const WEB = "github.com/acme/web";
+  const LIB = "github.com/acme/lib";
+  const list = (config: Record<string, unknown>) => repoListOf(config, APPROVED)!.map(({ repo, access, push }) => [repo, access, push ?? null]);
+
+  it("switches a repository the profile has, read only to read and write with a list, and back, which drops the list", () => {
+    expect(list(base)).toEqual([
+      [WEB, "rw", null],
+      [LIB, "r", null],
+    ]);
+    const toRw = { repoAccess: [{ repo: LIB, access: "rw" as const, push: ["claw/*", "docs/*"] }] };
+    expect(problemsOf(toRw)).toEqual([]);
+    const switched = editedConfig(base, toRw);
+    expect(list(switched)[1]).toEqual([LIB, "rw", ["claw/*", "docs/*"]]);
+    // and back: read only, with no list
+    const back = { repoAccess: [{ repo: LIB, access: "r" as const }] };
+    expect(problemsOf(back, switched)).toEqual([]);
+    expect(list(editedConfig(switched, back))[1]).toEqual([LIB, "r", null]);
+    // the main repository: read and write to read only, and a list for it
+    expect(problemsOf({ repoAccess: [{ repo: WEB, access: "r" }] })).toEqual([]);
+    expect(problemsOf({ repoAccess: [{ repo: WEB, access: "rw", push: ["dev"] }] })).toEqual([]);
+  });
+
+  it.each([
+    ["every branch", { push: ["*"] }, `repoAccess.${"github.com/acme/web"}.push.0: must be`],
+    ["main", { push: ["main"] }, "push.0: must be"],
+    ["master", { push: ["master"] }, "push.0: must be"],
+    ["release*", { push: ["release*"] }, "push.0: must be"],
+    ["Release-2", { push: ["dev", "Release-2"] }, "push.1: must be"],
+    ["a tag", { push: ["refs/tags/v1"] }, "push.0: must be"],
+    ["33 branches", { push: Array.from({ length: 33 }, (_, i) => `team/${i}`) }, "push: at most 32 branches"],
+    ["one branch twice", { push: ["dev", "dev"] }, "push.1: is in the list twice"],
+    ["a list on a read only repository", { access: "r", push: ["dev"] }, "push: a read-only repository is never pushed to"],
+  ])("refuses %s, naming the repository", (_what, over, reason) => {
+    const changes = { repoAccess: [{ repo: WEB, access: "rw", ...over }] } as ProfileChanges;
+    expect(problemsOf(changes)).toEqual([expect.stringContaining(reason)]);
+    expect(problemsOf(changes)[0]).toMatch(/^repoAccess\.github\.com\/acme\/web/);
+  });
+
+  it("refuses a repository the profile does not have, one that would stay as it is, and an added one's bad list", () => {
+    expect(problemsOf({ repoAccess: [{ repo: "github.com/acme/other", access: "rw" }] })).toEqual(["repoAccess.github.com/acme/other: is not a repository of this profile"]);
+    expect(problemsOf({ repoAccess: [{ repo: WEB, access: "rw" }] })).toEqual([`repoAccess.${WEB}: this is the access and the branches it has now`]);
+    expect(problemsOf({ repoAccess: [{ repo: LIB, access: "r", push: [] }] })).toEqual([`repoAccess.${LIB}: this is the access and the branches it has now`]);
+    // an added repository with branches, and with ones the gateway never takes
+    expect(problemsOf({ addRepos: [{ url: "https://github.com/acme/api.git", branch: "main", access: "rw", push: ["api/*"] }] })).toEqual([]);
+    expect(problemsOf({ addRepos: [{ url: "https://github.com/acme/api.git", branch: "main", access: "rw", push: ["main"] }] })).toEqual([expect.stringMatching(/^repoAccess\.github\.com\/acme\/api\.push\.0: must be/)]);
+    expect(problemsOf({ addRepos: [{ url: "https://github.com/acme/api.git", branch: "main", access: "r", push: ["dev"] }] })).toEqual([expect.stringMatching(/^repoAccess\.github\.com\/acme\/api\.push: a read-only repository/)]);
+  });
+
+  it("holds a saved change to the same rules at approval: a list written into the queue's row is refused", () => {
+    const profiles = profilesOf([{ key: "team-web", config: base }]);
+    const state = (config: Record<string, unknown>) => editState(profiles, { key: "team-web", fields: editFields({ baseHash: configHash(base), config }), requestedByUserId: "asker" }, {}, PLATFORM);
+    expect(state(editedConfig(base, { repoAccess: [{ repo: LIB, access: "rw", push: ["docs"] }] })).problems).toEqual([]);
+    for (const push of [["*"], ["main"], ["master"], ["release*"], ["Release-2"], ["refs/tags/v1"], Array.from({ length: 33 }, (_, i) => `t/${i}`)]) {
+      expect(state({ ...base, repoAccess: { [LIB]: { access: "rw", push } } }).problems, push.join()).toEqual([expect.stringMatching(/^repoAccess\.github\.com\/acme\/lib\.push/)]);
+    }
+    expect(state({ ...base, repoAccess: { [LIB]: { access: "r", push: ["dev"] } } }).problems).toEqual([expect.stringContaining("a read-only repository is never pushed to")]);
+    expect(state({ ...base, repoAccess: { "https://github.com/acme/lib.git": { access: "rw" } } }).problems).toEqual([expect.stringMatching(/^repoAccess: must name each repository as host\/path/)]);
+  });
+
+  it("starts only from a profile whose signed list the vault's settings give", () => {
+    const profiles = profilesOf([{ key: "team-web", config: base, approved: null }]);
+    expect(editableProfile(profiles, "team-web")).toEqual({ ok: false, problem: expect.stringContaining("no longer checks") });
+  });
+
+  it("takes repoAccess only as a list of repositories, each host/path with its access", () => {
+    for (const repoAccess of [[{ repo: "https://github.com/acme/web.git", access: "rw" }], [{ repo: WEB, access: "w" }], [{ repo: WEB, access: "rw", push: "dev" }], [{ repo: WEB, access: "rw", other: 1 }]]) {
+      expect(profileChangesShape.safeParse({ repoAccess }).success, JSON.stringify(repoAccess)).toBe(false);
+    }
+    expect(profileChangesShape.safeParse({ repoAccess: [{ repo: WEB, access: "rw", push: ["dev"] }], addRepos: [{ url: "https://github.com/acme/api.git", branch: "main", access: "rw", push: ["api/*"] }] }).success).toBe(true);
   });
 });

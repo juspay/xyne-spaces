@@ -51,7 +51,13 @@ import { SandboxEnvironmentRequestsPanel } from './SandboxEnvironmentRequestsPan
 import { sandboxProfileEditUrl } from './sandboxPaths';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
-import { useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
+import { useClawUserId, useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
+import { clawErrorText } from '@/services/claw/clawRequest';
+import {
+  getSandboxProfileToEdit,
+  pushText,
+} from '@/services/claw/sandboxEnvironmentRequestsService';
+import { sandboxProfileAccessKey } from '../library/admin/hooks/adminQueryKeys';
 import {
   profileSwitchErrorText,
   useSandboxProfiles,
@@ -355,17 +361,83 @@ function RawConfig({ config }: { config: ProfileConfig }): ReactElement {
   );
 }
 
+/**
+ * What each repository of an environment's sandboxes may do: read only, or read and write with the branches they may
+ * push (claw/* when none are named). Read from claw-auth, which works it out from the vault's settings and the approved
+ * changes since; the Admin Panel shows it to an org admin, and the SDLC hub does not.
+ */
+export function RepoAccessCard({ profileKey }: { profileKey: string }): ReactElement {
+  const userId = useClawUserId();
+  const profile = useQuery({
+    queryKey: sandboxProfileAccessKey(profileKey),
+    queryFn: () => getSandboxProfileToEdit(userId ?? '', profileKey),
+    enabled: Boolean(userId),
+  });
+  const repos = profile.data?.repos;
+  return (
+    <Card title='Repository access'>
+      {profile.isError ? (
+        <p role='alert' className='py-1.5 text-sm text-destructive'>
+          {clawErrorText(profile.error, 'Could not load what its sandboxes may do')}
+        </p>
+      ) : !profile.data ? (
+        <p className='py-1.5 text-sm text-muted-foreground'>Loading…</p>
+      ) : !repos ? (
+        <p role='alert' className='py-1.5 text-sm text-destructive'>
+          What its sandboxes may do with its repositories could not be read.
+        </p>
+      ) : (
+        repos.map(repo => (
+          <Field key={repo.repo} label={repo.folder || repo.repo}>
+            <Mono>{repo.repo}</Mono>
+            <span className='text-muted-foreground'>
+              {' · '}
+              {repo.access === 'rw'
+                ? 'Read and write'
+                : repo.access === 'r'
+                  ? 'Read only'
+                  : 'Access not known'}
+            </span>
+            {repo.access === 'rw' && (
+              <span className='block text-muted-foreground'>
+                Branches its sandboxes may push: <Mono>{pushText(repo.push)}</Mono>
+              </span>
+            )}
+          </Field>
+        ))
+      )}
+      <p className='py-1.5 text-xs text-muted-foreground'>
+        The git gateway never lets a sandbox push main, master, a release* branch or a tag.
+      </p>
+    </Card>
+  );
+}
+
+/**
+ * Whether a profile's panel shows what each repository's sandboxes may do (RepoAccessCard): in the Admin Panel, to an
+ * org admin, for a profile that is not built in (a built-in can only read, and names no branches). The SDLC hub's view
+ * stays as it is.
+ */
+export const showsRepoAccess = (
+  inAdmin: boolean,
+  isOrgAdmin: boolean,
+  profile: Pick<SdlcSandboxProfile, 'builtIn'>,
+): boolean => inAdmin && isOrgAdmin && !profile.builtIn;
+
 function SandboxPanel({
   url,
   profile,
   onClose,
   onEdit,
+  showAccess = false,
 }: {
   url: string | undefined;
   profile: SdlcSandboxProfile;
   onClose: () => void;
   /** Set when the viewer may ask for a change of it. */
   onEdit?: (() => void) | undefined;
+  /** Shows what each repository's sandboxes may do (RepoAccessCard): the Admin Panel's view, for an org admin. */
+  showAccess?: boolean;
 }): ReactElement {
   const [tab, setTab] = useState('overview');
   const setEnabled = useSetSandboxProfileEnabled();
@@ -478,7 +550,10 @@ function SandboxPanel({
       </div>
       <div className='px-6 pb-8 pt-3'>
         {tab === 'overview' ? (
-          <Overview config={config} />
+          <div className='flex flex-col gap-4'>
+            <Overview config={config} />
+            {showAccess && <RepoAccessCard profileKey={profile.key} />}
+          </div>
         ) : profile.canEdit ? (
           <RawConfig config={config} />
         ) : (
@@ -824,6 +899,7 @@ export function EnvironmentsView({
                 ? (): void => void navigate(sandboxProfileEditUrl(workspaceId, selectedProfile.key))
                 : undefined
             }
+            showAccess={showsRepoAccess(inAdmin, isOrgAdmin, selectedProfile)}
           />
         )
       }

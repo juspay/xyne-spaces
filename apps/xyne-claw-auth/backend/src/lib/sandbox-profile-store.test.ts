@@ -95,6 +95,8 @@ describe("the one profile store: every read from the data plane, failing closed"
         fields: { name: "acme-web" },
         files: summaries,
         repos: ["github.com/acme/web"],
+        // the signed list as the vault's settings keep it: what a change of the environment starts from
+        approvedRepos: [{ repo: "github.com/acme/web", access: "rw" }],
         orgTokens: {},
         filesFingerprint: "f",
         requestedByUserId: "asker",
@@ -106,6 +108,11 @@ describe("the one profile store: every read from the data plane, failing closed"
     // no reader gets claw-auth's record as part of the profile: not the runtime's list, not the template rule
     expect(JSON.stringify(rows)).not.toContain('"approvedRequest"');
     expect(rows[0]!.approvedConfig).toEqual({ template: "acme-web-workspace-template" });
+  });
+
+  it("keeps the branches the vault's settings name for a read and write repository", async () => {
+    dp.rows = [row("acme-web", { ...environment, settings: { ...environment.settings, repos: [{ repo: "github.com/acme/web", access: "rw", push: ["dev", "fix/*"] }] } })];
+    expect((await store.loadProfiles(ORG)).environments.map((entry) => entry.approvedRepos)).toEqual([[{ repo: "github.com/acme/web", access: "rw", push: ["dev", "fix/*"] }]]);
   });
 
   it("one org's profiles only: another org's row is nowhere, and only the cluster's own questions read every org's", async () => {

@@ -626,7 +626,6 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   ];
   const fileName = (doc: { kind: string; metadata: { name: string } }): string => `${doc.kind}.${doc.metadata.name}.yaml`;
   const listOf = (unit: string): string[] => units.find(([name]) => name === unit)![1].map((doc) => `   - \`${cluster.deployFolder}/${unit}/${cluster.namespace}/${fileName(doc)}\``);
-  const access = (repo: (typeof repos)[number]): string => (settings.repos[repos.indexOf(repo)]!.access === "rw" ? "read and write: its sandboxes can push to it" : "read only");
   const notes = [
     `# Sandbox environment "${env}"`,
     "",
@@ -636,7 +635,9 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     `Claw org \`${cluster.clawOrg}\`. Every sandbox of this environment can read the code of these repositories:`,
     "",
-    ...repos.map((repo) => `- ${repo.scopeRepo}, branch \`${repo.branch}\`, ${access(repo)}`),
+    // what a sandbox may do with each one is not written here: an approved change can switch it, and its branches, while
+    // these files stay as they are. The approval screen and the profile show it
+    ...repos.map((repo) => `- ${repo.scopeRepo}, branch \`${repo.branch}\``),
     "",
     "Do not apply these files if a repository belongs to another organization.",
     "",
