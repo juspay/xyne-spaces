@@ -218,6 +218,7 @@ const CallsAdminScreen = lazy(() => import('./CallsAdminScreen/CallsAdminScreen'
 const CallDetailScreen = lazy(() => import('./CallDetailScreen/CallDetailScreen'));
 const RecordingsRoute = lazy(() => import('./RecordingsRoute/RecordingsRoute'));
 const RecordingDetailRoute = lazy(() => import('./RecordingDetailRoute/RecordingDetailRoute'));
+const OatsScreen = lazy(() => import('./OatsScreen/OatsScreen'));
 const FormScreen = lazy(() => import('./FormScreen/FormScreen'));
 const ScheduledMessageScreen = lazy(
   () => import('./ScheduledMessageScreen/ScheduledMessageScreen'),
@@ -1822,6 +1823,14 @@ export const router = createBrowserRouter([
               {
                 path: 'recordings/:recordingId',
                 element: <RecordingDetailRoute />,
+              },
+              {
+                path: 'oats',
+                element: (
+                  <ToolbarProtectedRoute path='/oats'>
+                    <OatsScreen />
+                  </ToolbarProtectedRoute>
+                ),
               },
               {
                 path: 'user-groups/:userGroupId/assignment-config',
