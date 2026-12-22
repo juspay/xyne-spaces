@@ -7,6 +7,7 @@ import { getPriorityIcon } from '../../Tickets/TicketCard/TicketCard.utils';
 import { TicketPriority } from '@xyne/shared';
 import * as Select from '../../ui/Select/SelectParts';
 import { Button } from '@/components/ui/Button';
+import { Switch } from '@/components/ui/Switch';
 
 const PRIORITIES = [
   TicketPriority.CRITICAL,
@@ -243,30 +244,16 @@ export const SlaSettings: React.FC<SlaSettingsProps> = ({ boardId, disabled = fa
               <div className='flex items-center justify-between px-4 py-3'>
                 <div className='flex items-center gap-3'>
                   {/* Toggle */}
-                  <button
-                    type='button'
+                  <Switch
+                    checked={isActive}
+                    onCheckedChange={() => handleToggleActive(priority)}
                     aria-label={`${PRIORITY_LABELS[priority]} SLA`}
-                    role='switch'
-                    aria-checked={isActive}
-                    onClick={() => !disabled && handleToggleActive(priority)}
                     disabled={disabled}
-                    className={cn(
-                      'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-hidden',
-                      disabled && 'opacity-50 cursor-not-allowed',
-                      isActive ? 'bg-[#6276be] dark:bg-[#7986d0]' : 'bg-secondary',
-                    )}
                     data-track-category='BOARD_SLA_SETTINGS'
                     data-track-name='TOGGLE_SLA_PRIORITY'
-                    data-track-metadata={JSON.stringify({ priority })}
+                    trackMetadata={{ priority }}
                     data-ph-capture-attribute-track-id='toggle_sla_priority'
-                  >
-                    <span
-                      className={cn(
-                        'pointer-events-none inline-block h-4 w-4 rounded-full bg-background shadow-xs transition-transform duration-200',
-                        isActive ? 'translate-x-4' : 'translate-x-0',
-                      )}
-                    />
-                  </button>
+                  />
 
                   <div className='flex items-center gap-2'>
                     {getPriorityIcon(priority as TicketPriority)}

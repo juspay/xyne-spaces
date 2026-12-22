@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronRight, LockClose as Lock } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
+import { ToggleGlyph } from '../../BarCustomize/ToggleGlyph';
 
 export const DetailSectionGate = ({
   children,
@@ -43,19 +44,7 @@ export const DetailToggle = ({
     className='flex h-[26px] shrink-0 items-center gap-2 rounded-lg px-1.5 text-[12.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
   >
     <span className='whitespace-nowrap'>{label}</span>
-    <span
-      className={cn(
-        'relative h-4 w-7 shrink-0 rounded-full transition-colors duration-150',
-        checked ? 'bg-foreground' : 'bg-border',
-      )}
-    >
-      <span
-        className={cn(
-          'absolute top-0.5 h-3 w-3 rounded-full bg-background shadow-[0_1px_2px_rgba(20,22,26,0.25)] transition-[left] duration-150 ',
-          checked ? 'left-[14px]' : 'left-0.5',
-        )}
-      />
-    </span>
+    <ToggleGlyph checked={checked} size='sm' />
   </button>
 );
 

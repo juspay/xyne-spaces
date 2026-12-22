@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/Select/SelectLegacy';
 import { DetailValue } from '../../../shared/primitives/DetailPrimitives';
 import { Button } from '@/components/ui/Button';
+import { Switch } from '@/components/ui/Switch';
 
 export function BehaviourRow({
   title,
@@ -40,7 +41,7 @@ export function BehaviourRow({
   );
 }
 
-/** Switch styled to the v2 language. Falls back to text when not editable. */
+/** Switch for a behaviour row. Falls back to text when not editable. */
 export function BehaviourToggle({
   checked,
   editable,
@@ -59,27 +60,15 @@ export function BehaviourToggle({
   if (!editable) return <DetailValue>{checked ? 'On' : 'Off'}</DetailValue>;
 
   return (
-    <button
-      type='button'
-      role='switch'
-      aria-checked={checked}
-      aria-label={label}
+    <Switch
+      checked={checked}
+      onCheckedChange={onChange}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
+      aria-label={label}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
-        checked ? 'bg-foreground' : 'bg-border',
-      )}
-    >
-      <span
-        className={cn(
-          'inline-block size-4 rounded-full bg-background shadow-xs transition-transform',
-          checked ? 'translate-x-[18px]' : 'translate-x-0.5',
-        )}
-      />
-    </button>
+      trackMetadata={null}
+    />
   );
 }
 

@@ -2,7 +2,6 @@ import { useState, type ReactElement } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ChevronBigLeft } from '@xyne/icons';
 import { Loader2 } from 'lucide-react';
-import { cn } from '@/utils/classNames';
 import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Pill } from '../../shared/primitives/Pill';
 import { LibraryIconTile } from '../../shared/components/LibraryCard';
@@ -13,6 +12,7 @@ import { resolveSkillTab, SKILL_DETAIL_TABS, type SkillDetailTabId } from './ski
 import { useSkillDetailActions } from './useSkillDetailActions';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '@/components/ui/Button';
+import { Switch } from '@/components/ui/Switch';
 
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -78,27 +78,15 @@ const ClawSkillDetailV2 = (props: {
             </Button>
 
             {skill && actions.canEdit && (
-              <button
-                type='button'
-                role='switch'
-                aria-checked={skill.enabled}
+              <Switch
+                checked={skill.enabled}
+                onCheckedChange={next => void actions.toggleEnabled(next)}
                 aria-label={skill.enabled ? 'Disable skill' : 'Enable skill'}
                 disabled={actions.busy.toggling}
-                onClick={() => void actions.toggleEnabled(!skill.enabled)}
                 data-track-category='Claw Agents'
                 data-track-name='Skill detail v2: toggle enabled'
-                className={cn(
-                  'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
-                  skill.enabled ? 'bg-foreground' : 'bg-border',
-                )}
-              >
-                <span
-                  className={cn(
-                    'inline-block size-4 rounded-full bg-background shadow-xs transition-transform',
-                    skill.enabled ? 'translate-x-[18px]' : 'translate-x-0.5',
-                  )}
-                />
-              </button>
+                trackMetadata={null}
+              />
             )}
           </div>
 

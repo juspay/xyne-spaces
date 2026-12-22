@@ -15,6 +15,7 @@ import { getApiErrorMessage } from '../../utils/apiError';
 import { SearchUser } from '../ui/SearchUser/SearchUser';
 import Avatar from '../ui/Avatar/Avatar';
 import { Button } from '../ui/Button';
+import { Switch } from '../ui/Switch';
 import { Dialog } from '../ui/Dialog';
 import { usePlatform } from '../../hooks/usePlatform';
 
@@ -174,27 +175,17 @@ export const DashboardShareModal = ({
             <Globe size={18} className='text-muted-foreground' />
             <span className='text-sm font-medium text-foreground'>Make visible to workspace</span>
           </div>
-          <button
-            role='switch'
-            aria-checked={isPublic}
-            aria-label='Make visible to workspace'
-            onClick={() => {
+          <Switch
+            checked={isPublic}
+            onCheckedChange={() => {
               void handleVisibilityToggle();
             }}
+            aria-label='Make visible to workspace'
             disabled={!isOwner}
-            className={`relative w-12 h-6 rounded-full transition-all duration-200 ${
-              isPublic ? 'bg-green-500' : 'bg-muted'
-            } ${!isOwner ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
             data-track-category='DYNAMIC_DASHBOARD'
             data-track-name='Toggle_Visibility'
-          >
-            <span
-              aria-hidden='true'
-              className={`absolute top-1 w-4 h-4 bg-background rounded-full shadow transition-all duration-200 ${
-                isPublic ? 'left-7' : 'left-1'
-              }`}
-            />
-          </button>
+            trackMetadata={null}
+          />
         </div>
 
         <div className='border-t border-border my-4' />
