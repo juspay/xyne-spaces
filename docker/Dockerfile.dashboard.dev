@@ -36,6 +36,8 @@ COPY packages/shared packages/shared
 COPY packages/spec packages/spec
 COPY packages/transform packages/transform
 COPY packages/icons  packages/icons
+# No wasm here: sheets use the TS engine.
+COPY sheets sheets/
 COPY apps/dashboard  apps/dashboard
 
 # dashboard consumes both from their built dist/

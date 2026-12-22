@@ -1,0 +1,4 @@
+node_modules
+*.tsbuildinfo
+/packages/engine-wasm/pkg/
+/crates/engine/target/

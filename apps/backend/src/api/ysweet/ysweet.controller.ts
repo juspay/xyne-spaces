@@ -17,6 +17,7 @@ import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators'
 import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
 import { DatabaseClient } from '@/database/client';
 import { validateYSweetAccess, validateYSweetAccessForNamedUser } from '@/bypassAcl/apiRouteServices';
+import { DocType } from '@xyne/shared';
 
 
 /**
@@ -58,7 +59,7 @@ function addYSweetPathIfNeeded(url: string): string {
   }
 }
 
-function processClientTokenUrls(
+export function processClientTokenUrls(
   clientToken: { baseUrl?: string; url?: string },
   req: UrlRequest
 ): void {
@@ -126,10 +127,10 @@ function processClientTokenUrls(
   }
 }
 
-type CanvasCaller = UrlRequest & { user: AuthenticatedUser | undefined; cookies: Readonly<Record<string, string | undefined>> };
+export type CanvasCaller = UrlRequest & { user: AuthenticatedUser | undefined; cookies: Readonly<Record<string, string | undefined>> };
 
 /** The session's access token, as the session login read it: Enc transit-encrypts the canvas key to it. */
-function sessionToken({ headers, cookies }: Pick<CanvasCaller, 'headers' | 'cookies'>): string {
+export function sessionToken({ headers, cookies }: Pick<CanvasCaller, 'headers' | 'cookies'>): string {
   const header = headers['x-workspace-id'];
   const workspaceId = (typeof header === 'string' ? header : undefined) || cookies[LAST_WORKSPACE_COOKIE];
   return (workspaceId ? cookies[workspaceTokenCookieName(workspaceId)] : undefined) ?? '';
@@ -212,6 +213,8 @@ async function openCanvas(body: OpenBody, caller: CanvasCaller) {
         error: 'Forbidden',
         message: 'Access denied'
       });
+    } else if (authResult.canvas.docType === DocType.Sheet) {
+      throw docTypeMismatch();
     }
 
     let migrating = migrate === true;
@@ -281,10 +284,16 @@ async function readCanvasContentKey(docId: string, caller: CanvasCaller): Promis
     if (!auth.canvas || !auth.hasAccess) {
       throw new ContractError(403, { error: 'Forbidden', message: 'Access denied' });
     }
+    if (auth.canvas.docType === DocType.Sheet) throw docTypeMismatch();
     return { canvasContentKey: await openKey(caller, auth.canvas.id, false) };
   } catch (error) {
     throw keyError(error, 'canvasContentKey');
   }
+}
+
+/** A sheet opens only through /api/sheets/open, a canvas never through it. */
+export function docTypeMismatch(): ContractError {
+  return new ContractError(400, { error: 'Bad request', message: 'docType does not match the document', code: 'DOC_TYPE_MISMATCH' });
 }
 
 /** `create` only when the flag is on: a new canvas, or a lazy migration. */
@@ -327,7 +336,7 @@ async function pinLegacySv(canvasId: string, marker: CanvasMigratingMarker): Pro
   await writeCanvasRowContent(canvasId, { ...marker, legacySv, rev: rev + 1 }, rev);
 }
 
-function keyError(error: unknown, op: string): ContractError {
+export function keyError(error: unknown, op: string): ContractError {
   if (error instanceof ContractError) return error;
   logger.error(`[YSweet] ${op} failed:`, error);
   // Enc 503 TRANSIT_KEY_REQUIRED: this session registered no transit key.

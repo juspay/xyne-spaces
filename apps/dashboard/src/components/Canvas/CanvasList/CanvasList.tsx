@@ -31,7 +31,7 @@ import {
   type CanvasFolder,
   type CanvasParticipant,
 } from '../Canvas.types';
-import { CanvasRole, CanvasVisibility, ChannelScopeType, type User } from '@xyne/shared';
+import { CanvasRole, CanvasVisibility, ChannelScopeType, DocType, type User } from '@xyne/shared';
 import Input from '../../ui/Input';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import { searchUsers, useActiveUsers, useUsers } from '../../../hooks/useUsers';
@@ -266,6 +266,11 @@ const getCanvasEmptyStateCopy = ({
     description: 'Try changing the current filters.',
   };
 };
+
+const sheetCopy = (text: string, isSheet: boolean): string =>
+  isSheet
+    ? text.replace(/canvas(es)?/g, (_, plural?: string) => (plural ? 'sheets' : 'sheet'))
+    : text;
 
 const canvasMatchesChannelScope = (canvas: Canvas, channelId?: string | null): boolean => {
   const canvasWithParticipants = canvas as Canvas & {
@@ -899,7 +904,10 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
   onToggleStar,
   onCreateCanvasInFolder,
   onMoveCanvas,
+  docType,
 }) => {
+  const isSheet = docType === DocType.Sheet;
+  const basePath = isSheet ? '/chat/sheets' : '/chat/canvas';
   const navigate = useNavigate();
   const { isMobile } = usePlatform();
   const allUsers = useUsers();
@@ -1036,7 +1044,8 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
   );
   // Starred canvases are loaded independently of pagination (driven from canvas_user_status)
   // so a starred canvas whose page hasn't been fetched yet still shows in the pinned section.
-  const isDedicatedStarredQueryEnabled = !channelId && !isSpecificChannelScope;
+  // starredCanvases lists canvases only.
+  const isDedicatedStarredQueryEnabled = !isSheet && !channelId && !isSpecificChannelScope;
   const [starredStatusRows] = useCachedQuery(queries.starredCanvases({}), {
     enabled: isDedicatedStarredQueryEnabled,
   });
@@ -1675,9 +1684,9 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
       if (!targetId) return;
       canvasVirtuosoRef.current?.scrollToIndex({ index: nextIdx, align: 'center' });
       // Navigate directly with nofocus instead of clicking (avoids auto-focus in canvas editor)
-      void navigate(`/chat/canvas/${targetId}?nofocus=1`);
+      void navigate(`${basePath}/${targetId}?nofocus=1`);
     },
-    [filteredCanvases, navigate],
+    [basePath, filteredCanvases, navigate],
   );
 
   useShortcut('j', () => navigateCanvas(1), {
@@ -1797,10 +1806,13 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
     [currentUserId, onToggleStar],
   );
 
-  const handleOpenCanvasInNewTab = useCallback((canvas: Canvas): void => {
-    const canvasPath = `/chat/canvas/${canvas.id}`;
-    window.open(isElectronApp() ? toStandalonePath(canvasPath) : canvasPath, '_blank');
-  }, []);
+  const handleOpenCanvasInNewTab = useCallback(
+    (canvas: Canvas): void => {
+      const canvasPath = `${basePath}/${canvas.id}`;
+      window.open(isElectronApp() ? toStandalonePath(canvasPath) : canvasPath, '_blank');
+    },
+    [basePath],
+  );
 
   const renderCanvasItem = useCallback(
     (canvas: Canvas): React.ReactNode => {
@@ -1930,7 +1942,7 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
           })}
           data-testid={`canvas-item-${canvas.id}`}
           onMouseEnter={() => {
-            if (canvas.isCollaborative !== false && !isSelected) {
+            if (!isSheet && canvas.isCollaborative !== false && !isSelected) {
               handleMouseEnter({
                 id: canvas.id,
                 ...(canvas.channelId ? { channelId: canvas.channelId } : {}),
@@ -2079,6 +2091,7 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
       handleMouseEnter,
       handleMouseLeave,
       handleOpenCanvasInNewTab,
+      isSheet,
       handleToggleCanvasStar,
       onArchiveToggle,
       onDelete,
@@ -2116,10 +2129,10 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
     <div className='flex h-full flex-col items-center justify-center px-4 py-16 text-center'>
       <FileText className='mb-4 size-16 shrink-0 text-muted-foreground' />
       <h3 className='mb-2 max-w-[240px] wrap-break-word text-lg font-medium leading-6 text-foreground'>
-        {canvasEmptyStateCopy.title}
+        {sheetCopy(canvasEmptyStateCopy.title, isSheet)}
       </h3>
       <p className='max-w-[240px] text-sm text-muted-foreground'>
-        {canvasEmptyStateCopy.description}
+        {sheetCopy(canvasEmptyStateCopy.description, isSheet)}
       </p>
     </div>
   );
@@ -2218,6 +2231,7 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
           includePublicChannelCanvases={includePublicChannelCanvases}
           creatorFilter={serverCreatorFilter}
           createdByUserId={selectedSharedByUserId ?? undefined}
+          docType={docType}
           onPageComplete={handlePageComplete}
           onFirstPageComplete={handleFirstPageComplete}
           onCachedPage={handleCachedFirstPage}
@@ -2257,14 +2271,18 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
               type='text'
               value={searchQuery}
               onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
-              placeholder='Search canvases'
+              placeholder={isSheet ? 'Search sheets' : 'Search canvases'}
               className='h-8 w-full rounded-md border-sidebar-border-muted bg-background pl-9 pr-14 text-[13px]'
             />
             <DropdownMenu modal={false} open={scopeMenuOpen} onOpenChange={setScopeMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <button
                   type='button'
-                  className='absolute right-1 top-1/2 inline-flex h-6 -translate-y-1/2 items-center gap-0.5 rounded-md border-l border-sidebar-border-muted px-1.5 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                  // Channel scopes run canvas-only channel queries.
+                  className={cn(
+                    'absolute right-1 top-1/2 inline-flex h-6 -translate-y-1/2 items-center gap-0.5 rounded-md border-l border-sidebar-border-muted px-1.5 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                    isSheet && 'hidden',
+                  )}
                   aria-label='Canvas search scope'
                   data-testid='canvas-search-scope-trigger'
                   data-track-category='CANVAS'

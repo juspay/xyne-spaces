@@ -10,6 +10,7 @@ import {
   WorkspaceRole,
   CanvasVisibility,
   SDLC_HUB_KNOWLEDGE_FOLDER,
+  DocType,
 } from '@xyne/shared';
 import { type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
@@ -26,6 +27,7 @@ export interface CanvasAuthResult {
     id: string;
     createdBy: string;
     visibility: string;
+    docType: string;
   };
   crossWorkspace?: boolean;
 }
@@ -205,6 +207,7 @@ class CanvasAuthService {
           projectId: true,
           sdlcArtifact: { select: { artifactType: true } },
           metadata: true,
+          docType: true,
         },
       });
 
@@ -230,6 +233,7 @@ class CanvasAuthService {
             projectId: true,
             sdlcArtifact: { select: { artifactType: true } },
             metadata: true,
+            docType: true,
           },
         });
       }
@@ -363,6 +367,7 @@ class CanvasAuthService {
           id: canvas.id,
           createdBy: canvas.createdBy,
           visibility: canvas.visibility,
+          docType: canvas.docType,
         },
       };
     } catch (error) {
@@ -409,6 +414,7 @@ class CanvasAuthService {
       /** Canvas.title is sealed: a composed box is stored as it is. */
       title?: string | UnreadableString;
       metadata?: Record<string, unknown>;
+      docType?: DocType;
     }
   ): Promise<void> {
     try {
@@ -480,9 +486,11 @@ class CanvasAuthService {
             workspaceId,
             visibility: CanvasVisibility.PRIVATE,
             title: options?.title || 'Untitled Canvas',
-            content: [],
+            // a sheet's `{}` is a placeholder: its content lives only in its Y-Sweet doc.
+            content: options?.docType === DocType.Sheet ? {} : [],
             isCollaborative: true,
             connectId,
+            ...(options?.docType ? { docType: options.docType } : {}),
             ...(resolvedChannelId ? { channelId: resolvedChannelId } : {}),
             ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
             ...(folderId ? { folderId } : {}),

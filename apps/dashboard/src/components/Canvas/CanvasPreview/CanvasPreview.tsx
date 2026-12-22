@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo } from 'react';
-import { FileText, X } from 'lucide-react';
+import { FileSpreadsheet, FileText, X } from 'lucide-react';
 import { useParams, useLocation } from 'react-router-dom';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { useCreateBlockNote } from '@blocknote/react';
@@ -26,6 +26,7 @@ import { useTheme } from '../../../hooks/useTheme';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 import { useQuery } from '@tanstack/react-query';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { DocType } from '@xyne/shared';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';
 import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
 
@@ -61,6 +62,8 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     },
   );
   const canvas = zeroCanvas as unknown as Canvas;
+  // A sheet has no DB content to preview, and opens only on its own page.
+  const isSheet = canvas?.docType === DocType.Sheet;
 
   // A content-encrypted canvas keeps a current blob: open it with `/api/canvas/key`.
   const blob = isEncryptedBlob(canvas?.content) ? canvas.content : null;
@@ -105,8 +108,13 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     // Check for Cmd/Ctrl+Click to open in new tab (desktop only)
     const isCmdClick = event?.metaKey || event?.ctrlKey;
     if (!isMobile && isCmdClick && canvasId) {
-      const canvasUrl = `${shareableOrigin}/chat/canvas/${canvasId}`;
+      const canvasUrl = `${shareableOrigin}/chat/${isSheet ? 'sheets' : 'canvas'}/${canvasId}`;
       window.open(canvasUrl, '_blank');
+      return;
+    }
+
+    if (isSheet && canvasId) {
+      void navigate(`/chat/sheets/${canvasId}`);
       return;
     }
 
@@ -210,11 +218,13 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
           </button>
         )}
         <div className='shrink-0 p-2 bg-status-success rounded-lg text-white'>
-          <FileText size={18} />
+          {isSheet ? <FileSpreadsheet size={18} /> : <FileText size={18} />}
         </div>
         <div className='flex-1 min-w-0'>
           <h4 className='text-[13px] font-semibold text-foreground truncate'>{canvas.title}</h4>
-          <div className='text-xs text-muted-foreground mt-0.5'>Click to open canvas</div>
+          <div className='text-xs text-muted-foreground mt-0.5'>
+            Click to open {isSheet ? 'sheet' : 'canvas'}
+          </div>
         </div>
       </div>
     );

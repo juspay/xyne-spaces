@@ -82,3 +82,7 @@ scripts/*
 # Sandbox artifacts
 .sandboxes
 .sisyphus
+
+# Built in the image (sheets-wasm stage)
+sheets/crates/engine/target
+sheets/packages/engine-wasm/pkg

@@ -75,6 +75,7 @@ import { NoteTakerOverlayHost } from './RecordingsV2Screen/components/NoteTakerO
 import InitialStateLoader from '../providers/InitialStateLoader';
 import { ZeroFallbackProvider } from '../contexts/ZeroFallbackContext';
 import { InstrumentationProvider } from '@xyne/shared/hooks';
+import { DocType } from '@xyne/shared';
 import { dashboardInstrumentation } from '../services/otel/dashboardInstrumentation';
 import { useSwipeBack } from '../hooks/useSwipeBack';
 import GlobalCommandMenu from '../components/GlobalCommandMenu/GlobalCommandMenu';
@@ -182,6 +183,7 @@ const ProjectViewBuilder = lazy(() => import('./ProjectViewsScreen/ProjectViewBu
 const SupportScreen = lazy(() => import('./SupportScreen/SupportScreen.tsx'));
 const CanvasScreen = lazy(() => import('../components/Canvas/CanvasScreen/CanvasScreen'));
 const CanvasPanel = lazy(() => import('../components/Canvas/CanvasPanel/CanvasPanel'));
+const SheetScreen = lazy(() => import('../components/Sheets/SheetScreen'));
 const CallPage = lazy(() => import('./CallScreen/CallPage'));
 const CanvasRedirectPage = lazy(() => import('./CanvasRedirect/CanvasRedirectPage'));
 const ClawOverlay = lazy(() =>
@@ -1530,7 +1532,7 @@ export const router = createBrowserRouter([
                     path: 'canvas',
                     element: (
                       <ToolbarProtectedRoute path='/chat/canvas'>
-                        <CanvasPanel />
+                        <CanvasPanel key='canvas' />
                       </ToolbarProtectedRoute>
                     ),
                     children: [
@@ -1542,6 +1544,18 @@ export const router = createBrowserRouter([
                         path: ':canvasId',
                         element: <CanvasScreen />,
                       },
+                    ],
+                  },
+                  {
+                    path: 'sheets',
+                    element: (
+                      <ToolbarProtectedRoute path='/chat/sheets'>
+                        <CanvasPanel key='sheets' docType={DocType.Sheet} />
+                      </ToolbarProtectedRoute>
+                    ),
+                    children: [
+                      { index: true, element: null },
+                      { path: ':sheetId', element: <SheetScreen /> },
                     ],
                   },
                   // Activity (full screen with activity list sidebar)

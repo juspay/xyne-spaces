@@ -16,7 +16,7 @@ import { mutators } from '../../../zero/mutators';
 import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { queries } from '../../../zero/queries';
 import type { Canvas, CanvasFolder } from '../Canvas.types';
-import { CanvasVisibility, CanvasRole } from '@xyne/shared';
+import { CanvasVisibility, CanvasRole, DocType } from '@xyne/shared';
 import { logger, Event } from '../../../utils/logger';
 import { useAuth } from '../../../hooks/useAuth';
 import { Switch } from '../../ui/Switch';
@@ -48,6 +48,7 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import { usePath } from '../../../hooks/usePath';
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue';
 import { canvasService } from '../../../services/Canvas/canvasService';
+import { openSheetSession } from '../../../services/Canvas/sheetService';
 import { createCanvasWithBlocks, readCanvasBlocks } from '../../../utils/canvasVersioning';
 import { usePersistedCanvasPreferences } from '../../../hooks/usePersistedCanvasPreferences';
 import { useCanvasArchiveToggle } from '../useCanvasArchiveToggle';
@@ -57,27 +58,34 @@ export type CanvasPanelOutletContext = {
 };
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 
-const CanvasPanel = (): ReactElement => {
+/** `docType` Sheet: the My Sheets page, the same list over the viewer's sheets. */
+const CanvasPanel = ({ docType }: { docType?: DocType.Canvas | DocType.Sheet }): ReactElement => {
+  const isSheet = docType === DocType.Sheet;
+  const basePath = isSheet ? '/chat/sheets' : '/chat/canvas';
+  const noun = isSheet ? 'sheet' : 'canvas';
   const { isMobile } = usePlatform();
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
   const z = useZero();
 
-  const isOnIndexRoute = usePath().replace(/\/+$/, '') === '/chat/canvas';
+  const isOnIndexRoute = usePath().replace(/\/+$/, '') === basePath;
 
   const canvasPanelRef = useRef<PanelImperativeHandle>(null);
   const deletedCanvasIdsRef = useRef<Set<string>>(new Set());
   const {
     filter: activeFilter,
     setFilter: setActiveFilter,
-    viewMode,
+    viewMode: persistedViewMode,
     setViewMode,
-    lastCanvasId,
+    lastCanvasId: persistedLastCanvasId,
     setLastCanvasId,
     isSidebarCollapsed,
     setSidebarCollapsed,
   } = usePersistedCanvasPreferences();
+  // The persisted view and last canvas are the canvas page's.
+  const viewMode = isSheet ? 'list' : persistedViewMode;
+  const lastCanvasId = isSheet ? null : persistedLastCanvasId;
   const [isCreatingCanvas, setIsCreatingCanvas] = useState(false);
   const [isPersonalSectionCollapsed, setIsPersonalSectionCollapsed] = useState(false);
   const [onlyCallGeneratedCanvases, setOnlyCallGeneratedCanvases] = useState(false);
@@ -123,7 +131,8 @@ const CanvasPanel = (): ReactElement => {
 
     if (lastCanvasDetails.type !== 'complete') return;
 
-    if (!lastCanvas) {
+    // a sheet saved before the canvas link redirect: the canvas page cannot open it.
+    if (!lastCanvas || (lastCanvas as { docType?: string }).docType === DocType.Sheet) {
       setLastCanvasId(null);
       return;
     }
@@ -150,10 +159,14 @@ const CanvasPanel = (): ReactElement => {
     const createStartedAt = performance.now();
 
     try {
-      await canvasService.createCollaborativeCanvas({
-        id: newCanvasId,
-        title: 'Untitled Canvas',
-      });
+      if (isSheet) {
+        await openSheetSession({ sheetId: newCanvasId, create: true, title: 'Untitled Sheet' });
+      } else {
+        await canvasService.createCollaborativeCanvas({
+          id: newCanvasId,
+          title: 'Untitled Canvas',
+        });
+      }
 
       logger.info(Event.CANVAS_CREATED, {
         canvasId: newCanvasId,
@@ -163,7 +176,7 @@ const CanvasPanel = (): ReactElement => {
       const now = Date.now();
       const optimisticCanvas: Canvas = {
         id: newCanvasId,
-        title: 'Untitled Canvas',
+        title: isSheet ? 'Untitled Sheet' : 'Untitled Canvas',
         content: [],
         createdBy: user?.id || '',
         visibility: CanvasVisibility.PRIVATE,
@@ -176,19 +189,19 @@ const CanvasPanel = (): ReactElement => {
         accessLevel: CanvasRole.OWNER,
       };
 
-      void navigate(`/chat/canvas/${newCanvasId}`, { state: { canvas: optimisticCanvas } });
+      void navigate(`${basePath}/${newCanvasId}`, { state: { canvas: optimisticCanvas } });
     } catch (error) {
       logger.error(Event.CANVAS_CREATE_FAILED, {
         canvasId: newCanvasId,
         error: error instanceof Error ? error.message : String(error),
       });
       toast.error('Error', {
-        description: 'Failed to create canvas. Please try again.',
+        description: `Failed to create ${noun}. Please try again.`,
       });
     } finally {
       setIsCreatingCanvas(false);
     }
-  }, [navigate, viewMode, user?.id]);
+  }, [navigate, viewMode, user?.id, isSheet, basePath, noun]);
 
   const handleCreateCanvasInFolder = useCallback(
     async (folder: CanvasFolder): Promise<void> => {
@@ -252,13 +265,13 @@ const CanvasPanel = (): ReactElement => {
       }
 
       // Navigate to the canvas in the right panel
-      const canvasUrl = `/chat/canvas/${canvas.id}`;
+      const canvasUrl = `${basePath}/${canvas.id}`;
       standaloneNavigate(navigate, canvasUrl, {
         event: !isMobile && 'button' in e ? e : undefined,
         state: { canvas },
       });
     },
-    [navigate, isMobile],
+    [navigate, isMobile, basePath],
   );
 
   const handleDeleteCanvas = useCallback(
@@ -267,22 +280,22 @@ const CanvasPanel = (): ReactElement => {
         deletedCanvasIdsRef.current.add(id);
         const deleted = await surfaceMutationError(
           z.mutate(mutators.canvas.delete({ id })),
-          'Failed to delete canvas. Please try again.',
+          `Failed to delete ${noun}. Please try again.`,
         );
         if (!deleted) {
           deletedCanvasIdsRef.current.delete(id);
           return;
         }
         if (selectedCanvasId === id) {
-          setLastCanvasId(null);
-          void navigate('/chat/canvas/', { replace: true });
+          if (!isSheet) setLastCanvasId(null);
+          void navigate(`${basePath}/`, { replace: true });
         }
         toast.success('Success', {
-          description: 'Canvas deleted successfully.',
+          description: `${isSheet ? 'Sheet' : 'Canvas'} deleted successfully.`,
         });
       })();
     },
-    [navigate, selectedCanvasId, setLastCanvasId, z],
+    [navigate, selectedCanvasId, setLastCanvasId, z, isSheet, basePath, noun],
   );
 
   const handleToggleStar = useCallback(
@@ -367,13 +380,17 @@ const CanvasPanel = (): ReactElement => {
   const canvasPanelOutletContext = useMemo<CanvasPanelOutletContext>(
     () => ({
       leftHeaderSlot: isSidebarCollapsed ? (
-        <Tooltip content='Show canvases' side='bottom' delayDuration={300}>
+        <Tooltip
+          content={`Show ${isSheet ? 'sheets' : 'canvases'}`}
+          side='bottom'
+          delayDuration={300}
+        >
           <button
             type='button'
             className='flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring'
             style={APP_NO_DRAG_STYLE}
             onClick={expandCanvasSidebar}
-            aria-label='Show canvases panel'
+            aria-label={`Show ${isSheet ? 'sheets' : 'canvases'} panel`}
             data-track-category='CANVAS'
             data-track-name='EXPAND_CANVAS_SIDEBAR'
           >
@@ -382,7 +399,7 @@ const CanvasPanel = (): ReactElement => {
         </Tooltip>
       ) : null,
     }),
-    [expandCanvasSidebar, isSidebarCollapsed],
+    [expandCanvasSidebar, isSidebarCollapsed, isSheet],
   );
 
   // Render the left panel content
@@ -397,30 +414,34 @@ const CanvasPanel = (): ReactElement => {
         <div className='shrink-0 px-2.5 pt-3'>
           <div className='flex items-center justify-between gap-2 px-1.5 py-1'>
             <h2 className='truncate text-base font-bold leading-normal text-sidebar-accent-foreground'>
-              Canvases
+              {isSheet ? 'Sheets' : 'Canvases'}
             </h2>
             <div className='flex shrink-0 items-center gap-1'>
-              <Tooltip content='Hide canvases' side='bottom' delayDuration={300}>
+              <Tooltip
+                content={`Hide ${isSheet ? 'sheets' : 'canvases'}`}
+                side='bottom'
+                delayDuration={300}
+              >
                 <button
                   type='button'
                   className='size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40'
                   onClick={collapseCanvasSidebar}
-                  aria-label='Hide canvases panel'
+                  aria-label={`Hide ${isSheet ? 'sheets' : 'canvases'} panel`}
                   data-track-category='CANVAS'
                   data-track-name='COLLAPSE_CANVAS_SIDEBAR'
                 >
                   <PanelLeftCloseIcon className='size-4' strokeWidth={2.1} />
                 </button>
               </Tooltip>
-              <Tooltip content='New canvas' side='bottom' delayDuration={300}>
+              <Tooltip content={`New ${noun}`} side='bottom' delayDuration={300}>
                 <button
                   type='button'
                   className='size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-40'
                   onClick={() => void handleCreateCanvas()}
                   disabled={isCreatingCanvas}
-                  aria-label='New Canvas'
+                  aria-label={isSheet ? 'New Sheet' : 'New Canvas'}
                   data-track-category='CANVAS'
-                  data-track-name='Create_Canvas'
+                  data-track-name={isSheet ? 'Create_Sheet' : 'Create_Canvas'}
                 >
                   {isCreatingCanvas ? (
                     <Spinner size={16} className='animate-spin' />
@@ -433,7 +454,11 @@ const CanvasPanel = (): ReactElement => {
                 <DropdownMenuTrigger asChild>
                   <button
                     type='button'
-                    className='size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                    // The bot-generated and archive toggles filter canvases.
+                    className={cn(
+                      'size-7 flex items-center justify-center rounded-lg border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                      isSheet && 'hidden',
+                    )}
                     aria-label='Canvas list options'
                     data-track-category='CANVAS'
                     data-track-name='CANVAS_LIST_OPTIONS_MENU'
@@ -559,8 +584,13 @@ const CanvasPanel = (): ReactElement => {
               paginated={true}
               onSelect={handleSelectCanvas}
               onDelete={handleDeleteCanvas}
-              onDuplicate={handleDuplicateCanvas}
-              onArchiveToggle={handleArchiveToggleCanvas}
+              // The sheets page cannot list archived sheets, so it offers no archive.
+              {...(isSheet
+                ? { docType }
+                : {
+                    onDuplicate: handleDuplicateCanvas,
+                    onArchiveToggle: handleArchiveToggleCanvas,
+                  })}
               currentUserId={user?.id}
               activeFilter={activeFilter}
               onFilterChange={setActiveFilter}
@@ -569,8 +599,12 @@ const CanvasPanel = (): ReactElement => {
               onlyRecordingGeneratedCanvases={onlyRecordingGeneratedCanvases}
               onlyArchived={onlyArchivedCanvases}
               onToggleStar={handleToggleStar}
-              onCreateCanvasInFolder={handleCreateCanvasInFolder}
-              onMoveCanvas={handleMoveCanvas}
+              {...(isSheet
+                ? {}
+                : {
+                    onCreateCanvasInFolder: handleCreateCanvasInFolder,
+                    onMoveCanvas: handleMoveCanvas,
+                  })}
               {...(selectedCanvasId ? { selectedCanvasId } : {})}
             />
           )}
@@ -584,9 +618,9 @@ const CanvasPanel = (): ReactElement => {
     <div className='flex-1 flex flex-col items-center justify-center bg-muted h-full'>
       <div className='text-center max-w-md mx-auto flex flex-col items-center'>
         <FileText className='text-muted-foreground mb-4' size={64} />
-        <h3 className='text-xl font-medium text-foreground mb-2'>Select a canvas</h3>
+        <h3 className='text-xl font-medium text-foreground mb-2'>Select a {noun}</h3>
         <p className='text-muted-foreground max-w-md'>
-          Choose a canvas from the list to view its details or create a new one
+          Choose a {noun} from the list to view its details or create a new one
         </p>
       </div>
     </div>

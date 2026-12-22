@@ -1,0 +1,22 @@
+{
+  "name": "@xyne-sheets/engine-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./xyne_sheets_engine.wasm": "./pkg/xyne_sheets_engine.wasm"
+  },
+  "files": [
+    "src",
+    "pkg"
+  ],
+  "scripts": {
+    "build": "cargo build --release --target wasm32-unknown-unknown --manifest-path ../../crates/engine/Cargo.toml && cp ../../crates/engine/target/wasm32-unknown-unknown/release/xyne_sheets_engine.wasm pkg/xyne_sheets_engine.wasm",
+    "bench": "vite-node test/bench.mjs"
+  },
+  "dependencies": {
+    "@xyne-sheets/core": "0.1.0"
+  }
+}

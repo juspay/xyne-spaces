@@ -80,6 +80,7 @@ import {
   MessageType,
   CanvasVisibility,
   CanvasRole,
+  DocType,
   isHubKnowledgeArtifactType,
 } from '@xyne/shared';
 import { queries } from '../../../zero/queries';
@@ -220,6 +221,13 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
 
   const canvasWithParticipants = singleCanvas as CanvasWithParticipants | undefined;
   const canvasParticipants = canvasWithParticipants?.participants;
+
+  // Canvas links (notifications, activity, search) also reach sheets: send them to the sheet page.
+  const sheetId =
+    canvasWithParticipants?.docType === DocType.Sheet ? canvasWithParticipants.id : null;
+  useEffect(() => {
+    if (sheetId) void navigate(`/chat/sheets/${sheetId}`, { replace: true });
+  }, [sheetId, navigate]);
 
   const currentUserGroupIds = useCurrentUserGroupIds();
   const [adminParticipations] = useCachedQuery(queries.myChannelParticipations({}));
@@ -515,9 +523,9 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   // (e.g. several canvases in a stream) must not write it, or they fight over one value.
   const selectedCanvasId = selectedCanvas?.id;
   useEffect(() => {
-    if (!isOnChatCanvasPage || !selectedCanvasId) return;
+    if (!isOnChatCanvasPage || !selectedCanvasId || sheetId) return;
     setLastCanvasId(selectedCanvasId);
-  }, [isOnChatCanvasPage, selectedCanvasId, setLastCanvasId]);
+  }, [isOnChatCanvasPage, selectedCanvasId, sheetId, setLastCanvasId]);
 
   useEffect(() => {
     if (
@@ -1307,6 +1315,8 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   // Shared metrics for the header's 28px icon buttons.
   const headerIconButtonClass =
     'relative flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring';
+
+  if (sheetId) return <></>;
 
   return (
     <div className='relative h-full bg-muted flex' data-component='CanvasScreen'>

@@ -23,7 +23,10 @@
       "@xyne/icons/*": ["../../packages/icons/dist/*"],
       "@xyne/shared": ["../../packages/shared/dist/index.d.ts"],
       "@xyne/shared/*": ["../../packages/shared/dist/*"],
-      "react-router-dom-actual": ["./node_modules/react-router-dom"]
+      "react-router-dom-actual": ["./node_modules/react-router-dom"],
+      "@xyne-sheets/*/model": ["./node_modules/.tmp/sheets-types/packages/*/src/model.d.ts"],
+      "@xyne-sheets/*/ui": ["./node_modules/.tmp/sheets-types/packages/*/src/ui.d.ts"],
+      "@xyne-sheets/*": ["./node_modules/.tmp/sheets-types/packages/*/src/index.d.ts"]
     },
 
     /* Linting */

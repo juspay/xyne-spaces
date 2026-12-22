@@ -1,0 +1,568 @@
+.xyne-sheets {
+  --ys-border: #d0d4da;
+  --ys-bar: #f9fbfd;
+  --ys-tools: #f0f4f9;
+  --ys-hover: #e1e5ea;
+  --ys-on: #d3e3fd;
+  --ys-text: #1f1f1f;
+  --ys-muted: #444746;
+  --ys-accent: #0b57d0;
+  --ys-brand: #188038;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--ys-text);
+  background: var(--ys-bg, #fff);
+  font: 13px var(--ys-font, 'Google Sans'), Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+.xyne-sheets *,
+.xyne-sheets *::before {
+  box-sizing: border-box;
+}
+.ys-empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--ys-muted);
+}
+
+.ys-toolbar,
+.ys-formula,
+.ys-footer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  background: var(--ys-bar);
+  border-bottom: 1px solid var(--ys-border);
+  flex: none;
+}
+/* Title row: mark, title over the menu bar, then people and file actions at the right. */
+.ys-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 2px 12px;
+  background: var(--ys-bar);
+  flex: none;
+}
+.ys-logo {
+  display: inline-flex;
+  color: var(--ys-brand);
+}
+.ys-header-main {
+  min-width: 0;
+}
+.ys-title {
+  padding: 0 7px;
+  font-size: 18px;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}
+/* The name is a button that looks like text until it is pointed at, and a field while it is edited. */
+.xyne-sheets button.ys-title-button,
+.xyne-sheets input.ys-title-input {
+  display: block;
+  height: 26px;
+  padding: 0 6px;
+  margin: -1px 0;
+  font-family: inherit;
+  font-size: 18px;
+  line-height: 24px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+.xyne-sheets button.ys-title-button {
+  cursor: text;
+}
+.xyne-sheets button.ys-title-button:hover:not(:disabled) {
+  border-color: var(--ys-border);
+  background: transparent;
+}
+.xyne-sheets input.ys-title-input {
+  max-width: 420px;
+  background: #fff;
+  border-color: var(--ys-accent);
+  outline: 1px solid var(--ys-accent);
+}
+.ys-menubar {
+  display: flex;
+}
+.ys-menubar-slot {
+  position: relative;
+}
+.xyne-sheets button.ys-menubar-button {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 14px;
+  border: 0;
+}
+.xyne-sheets button.ys-menubar-button[aria-expanded='true'] {
+  background: var(--ys-hover);
+}
+.ys-menubar-list {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  z-index: 30;
+  min-width: 250px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 6px 0;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 2px 6px 2px rgba(60, 64, 67, 0.15), 0 1px 2px rgba(60, 64, 67, 0.3);
+}
+.xyne-sheets .ys-menubar-list button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0 16px 0 8px;
+  border: 0;
+  border-radius: 0;
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+}
+.ys-menubar-tick {
+  width: 26px;
+  flex: none;
+  text-align: center;
+  color: var(--ys-muted);
+}
+.ys-menubar-label {
+  flex: 1;
+}
+.ys-menubar-hint {
+  margin-left: 24px;
+  color: var(--ys-muted);
+  font-size: 13px;
+}
+.xyne-sheets button.ys-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px 0 12px;
+  border: 1px solid #747775;
+  border-radius: 18px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.xyne-sheets button.ys-pill-primary {
+  background: #c2e7ff;
+  border-color: #c2e7ff;
+  color: #001d35;
+}
+.xyne-sheets button.ys-pill-primary:hover:not(:disabled) {
+  background: #b0dcf7;
+}
+
+/* The toolbar: one rounded strip that sits on the title row's background. */
+.ys-toolbar-row {
+  padding: 4px 12px 6px;
+  background: var(--ys-bar);
+  flex: none;
+}
+.xyne-sheets .ys-toolbar {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  gap: 1px;
+  padding: 4px 12px;
+  min-height: 40px;
+  background: var(--ys-tools);
+  border: 0;
+  border-radius: 24px;
+  color: var(--ys-muted);
+}
+.ys-toolbar .ys-sep {
+  height: 20px;
+  margin: 0 5px;
+  background: #c7c7c7;
+}
+.ys-pick {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ys-pick:hover {
+  background: var(--ys-hover);
+}
+.xyne-sheets .ys-toolbar .ys-pick select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  opacity: 0;
+  cursor: pointer;
+}
+.xyne-sheets button.ys-badged {
+  position: relative;
+}
+.ys-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--ys-accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+}
+.ys-group {
+  flex-wrap: nowrap;
+}
+.ys-footer {
+  border-bottom: 0;
+  border-top: 1px solid var(--ys-border);
+  padding: 0 8px 0 0;
+  gap: 10px;
+  min-height: 30px;
+}
+.ys-grow {
+  flex: 1;
+}
+.ys-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--ys-border);
+}
+
+.xyne-sheets button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ys-toolbar button {
+  min-width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+.xyne-sheets button:hover:not(:disabled) {
+  background: var(--ys-hover);
+}
+.xyne-sheets button[aria-pressed='true'] {
+  background: var(--ys-on);
+  color: var(--ys-on-text, #041e49);
+}
+.xyne-sheets button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.xyne-sheets button:focus-visible,
+.xyne-sheets input:focus-visible,
+.xyne-sheets select:focus-visible {
+  outline: 2px solid var(--ys-accent);
+  outline-offset: -1px;
+}
+.xyne-sheets button.ys-text {
+  padding: 0 10px;
+  height: 26px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ys-toolbar select {
+  height: 30px;
+  padding: 0 2px;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  max-width: 130px;
+  cursor: pointer;
+}
+.ys-toolbar select:hover:not(:disabled) {
+  background: var(--ys-hover);
+}
+
+.ys-color {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ys-color:hover {
+  background: var(--ys-hover);
+}
+.ys-color span {
+  font-weight: 700;
+  line-height: 15px;
+  border-bottom: 3px solid;
+}
+.ys-color .ys-swatch {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ys-border);
+  border-radius: 3px;
+}
+.ys-color input {
+  position: absolute;
+  inset: 0;
+  /* A colour input has an intrinsic size; without these it spills over the next button. */
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ys-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  background: #fde8e6;
+  color: #8c1d18;
+  border-bottom: 1px solid #f5c2be;
+}
+
+.xyne-sheets .ys-formula {
+  gap: 0;
+  padding: 0;
+  height: 30px;
+  background: #fff;
+  border-top: 1px solid var(--ys-border);
+}
+.ys-namebox {
+  width: 100px;
+  height: 100%;
+  padding: 0 10px;
+  font: inherit;
+  border: 0;
+  border-right: 1px solid var(--ys-border);
+  background: transparent;
+}
+.ys-fx {
+  color: #80868b;
+  font-style: italic;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 15px;
+  padding: 0 10px 0 12px;
+}
+.ys-formula-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  font: inherit;
+  border: 0;
+  background: transparent;
+}
+
+.ys-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ys-grid {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ys-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.ys-scroller {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+  touch-action: pan-x pan-y;
+}
+.ys-spacer {
+  pointer-events: none;
+}
+.ys-editor {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  padding: 3px 4px 0;
+  font: inherit;
+  line-height: 18px;
+  color: var(--ys-text);
+  background: var(--ys-bg, #fff);
+  border: 2px solid var(--ys-accent);
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.ys-menu {
+  position: absolute;
+  z-index: 5;
+  min-width: 190px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--ys-border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+.ys-menu button {
+  text-align: left;
+  padding: 6px 10px;
+}
+
+.ys-tabs {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  min-width: 0;
+}
+.ys-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 14px;
+  height: 30px;
+  white-space: nowrap;
+  color: var(--ys-muted);
+  border-right: 1px solid var(--ys-border);
+  cursor: pointer;
+  user-select: none;
+}
+.ys-tab[aria-selected='true'] {
+  background: #fff;
+  color: var(--ys-accent);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--ys-accent);
+}
+.xyne-sheets .ys-tab-close {
+  padding: 0 4px;
+  line-height: 16px;
+  color: var(--ys-muted);
+}
+.ys-tab-rename {
+  width: 110px;
+  margin: 3px;
+  padding: 0 6px;
+  font: inherit;
+  border: 1px solid var(--ys-accent);
+  border-radius: 4px;
+}
+.xyne-sheets .ys-tab-add {
+  width: 30px;
+  font-size: 16px;
+}
+.ys-summary {
+  color: var(--ys-muted);
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+.ys-peers {
+  display: flex;
+  gap: 4px;
+}
+.ys-peer {
+  width: 30px;
+  height: 30px;
+  font-size: 14px;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ys-group {
+  display: contents;
+}
+
+.ys-find {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+  flex: none;
+  padding: 12px;
+  font-size: 12px;
+  background: var(--ys-bar);
+  border-left: 1px solid var(--ys-border);
+}
+.ys-find header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.ys-find label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--ys-muted);
+}
+.ys-find label.ys-find-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--ys-text);
+}
+.ys-find input:not([type='checkbox']) {
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--ys-text);
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border);
+  border-radius: 4px;
+}
+.ys-find-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.xyne-sheets .ys-find-row button {
+  height: 28px;
+  padding: 0 10px;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border);
+}
+.ys-find-status {
+  min-height: 16px;
+  color: var(--ys-muted);
+}

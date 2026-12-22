@@ -1,0 +1,116 @@
+.xyne-sheets .ys-filter-button,
+.xyne-sheets .ys-filter-button[aria-pressed='true'] {
+  position: absolute;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.xyne-sheets .ys-filter-button:hover:not(:disabled),
+.xyne-sheets .ys-filter-button:focus-visible {
+  background: var(--ys-primary-soft, rgba(26, 115, 232, 0.16));
+  outline: none;
+  box-shadow: none;
+}
+.ys-filter-status {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--ys-success, #188038);
+  white-space: nowrap;
+}
+.ys-filter-pop {
+  position: absolute;
+  z-index: 6;
+}
+.ys-filter-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 250px;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--ys-ink, #1f2328);
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  cursor: default;
+}
+.ys-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ys-filter-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--ys-subtle, #5b6470);
+}
+.ys-filter-menu button,
+.ys-filter-menu select,
+.ys-filter-menu input:not([type='checkbox']) {
+  height: 26px;
+  padding: 0 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
+  border-radius: 4px;
+}
+.ys-filter-menu input:not([type='checkbox']) {
+  flex: 1;
+  min-width: 0;
+}
+.ys-filter-menu button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ys-filter-menu button:hover:not(:disabled) {
+  background: var(--ys-surface, #f1f3f5);
+}
+.ys-filter-menu button:disabled {
+  color: var(--ys-faint, #9aa3ad);
+  cursor: default;
+}
+.ys-filter-values {
+  display: flex;
+  flex-direction: column;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--ys-line, #e3e5e8);
+  border-radius: 4px;
+  padding: 4px;
+}
+.ys-filter-values label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+.ys-filter-values label:hover {
+  background: var(--ys-surface, #f1f3f5);
+}
+.ys-filter-values label span:first-of-type {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ys-filter-count,
+.ys-filter-none {
+  color: var(--ys-subtle, #5b6470);
+}
+.ys-filter-none {
+  padding: 6px 4px;
+}
+.ys-filter-foot span {
+  flex: 1;
+  color: var(--ys-subtle, #5b6470);
+}
