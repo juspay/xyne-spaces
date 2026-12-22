@@ -53,7 +53,7 @@ vi.mock("../lib/callable-agent-resolver.js", () => ({ resolveCallableAgentSpecFo
 vi.mock("../lib/session-tokens.js", () => ({ mintSessionToken: vi.fn(), verifySessionToken: vi.fn() }));
 vi.mock("../lib/data-plane.js", () => ({ addRunCredentials: vi.fn() }));
 vi.mock("../lib/data-plane-reply.js", () => ({ ReplyDelta: {} }));
-vi.mock("../middleware/require-auth.js", () => ({ requireAuth: vi.fn(), requireResultToken: () => vi.fn(), requireAgentRun: vi.fn() }));
+vi.mock("../middleware/require-auth.js", () => ({ requireAuth: vi.fn(), requireResultToken: () => vi.fn(), requireAgentRun: vi.fn(), requireAgentRunOrEnded: vi.fn() }));
 
 const { internalRunRouter, runRouter } = await import("./run.js");
 

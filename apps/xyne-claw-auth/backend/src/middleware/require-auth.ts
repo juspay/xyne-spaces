@@ -13,6 +13,7 @@ import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
 import { activeOrgOfUser, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
+import { runEnded } from "../lib/run-ended.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("require-auth");
@@ -489,6 +490,15 @@ export async function requireAuth(
  * requireRuntime; it verifies the assertion itself if not already done.
  */
 export async function requireAgentRun(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterAgentRun(req, res, next, false);
+}
+
+/** requireAgentRun, also after the run ended: for a report an agent it called may finish later than it. */
+export async function requireAgentRunOrEnded(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await enterAgentRun(req, res, next, true);
+}
+
+async function enterAgentRun(req: Request, res: Response, next: NextFunction, mayHaveEnded: boolean): Promise<void> {
   const caller = await authenticateCaller(req, ["xyne-claw"]);
   if (caller === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
@@ -504,6 +514,18 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     res.status(401).json({ success: false, error: "Run token required" });
     return;
   }
+  try {
+    if (!mayHaveEnded && (await runEnded(run))) {
+      log.warn(`[require-agent-run] run token rejected (run-ended) ${req.method} ${req.originalUrl ?? req.url}`);
+      res.status(401).json({ success: false, error: "Run token required" });
+      return;
+    }
+  } catch (err) {
+    log.warn("[require-agent-run] run lookup failed:", err instanceof Error ? err.message : err);
+    res.setHeader("Retry-After", "1");
+    res.status(503).json({ success: false, error: "Authentication service unavailable", code: "AUTH_UPSTREAM_UNAVAILABLE" });
+    return;
+  }
   clearUserPin(req);
   req.headers["x-user-id"] = run.uid;
   req.session = {
@@ -512,6 +534,7 @@ export async function requireAgentRun(req: Request, res: Response, next: NextFun
     ...(run.aslug ? { agentSlug: run.aslug } : {}),
     ...(run.appid ? { spacesAppId: run.appid } : {}),
     ...(run.conv ? { sessionConversationId: run.conv } : {}),
+    runIssuedAt: run.oiat ?? run.iat,
   };
   const orgId = await attachOrgContext(req, run.uid);
   rememberUser(req, run.uid, orgId, "run-token");
