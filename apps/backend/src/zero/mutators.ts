@@ -10937,28 +10937,30 @@ export function createMutators(
           }
 
           // Emit UserActivityEvent for feedback loop
-          try {
-            const { db } = await import('@/database/client');
-            await db.userActivityEvent.create({
-              data: {
-                userId: ctx.userID,
-                workspaceId: ctx.workspaceId,
-                sessionId: 'system',
-                eventCategory: 'NUDGE',
-                eventName: 'NUDGE_DISMISSED',
-                url: '',
-                triggerType: 'SYSTEM',
-                platform: Platform.WEB,
-                timestamp: new Date(timestamp),
-                contextMetadata: {
-                  nudgeId,
-                  nudgeKind: nudge.nudgeKind,
-                  sourceId: nudge.sourceId,
+          if (config.userActivityEventsEnabled) {
+            try {
+              const { db } = await import('@/database/client');
+              await db.userActivityEvent.create({
+                data: {
+                  userId: ctx.userID,
+                  workspaceId: ctx.workspaceId,
+                  sessionId: 'system',
+                  eventCategory: 'NUDGE',
+                  eventName: 'NUDGE_DISMISSED',
+                  url: '',
+                  triggerType: 'SYSTEM',
+                  platform: Platform.WEB,
+                  timestamp: new Date(timestamp),
+                  contextMetadata: {
+                    nudgeId,
+                    nudgeKind: nudge.nudgeKind,
+                    sourceId: nudge.sourceId,
+                  },
                 },
-              },
-            });
-          } catch (err) {
-            logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+              });
+            } catch (err) {
+              logger.warn('[Nudges.dismiss] Failed to emit activity event', { nudgeId, error: err });
+            }
           }
         },
       ),
