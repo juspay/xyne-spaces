@@ -17,9 +17,9 @@ export const prisma = DatabaseClient.getInstance();
 
 interface TransitionOptions {
   formValues?: Record<string, any>;
+  /** Lets the move skip approval where the transition allows it. Not who made it: app API calls set it too. */
   isAutomation?: boolean;
-  // Provenance tag accepted from callers (e.g. automation steps). The stage move is recorded to
-  // the activity timeline / thread by the caller, so this service does not consume it here.
+  /** Who the logged stage move is credited to: AUTOMATION shows "Automation", others the user. */
   activitySource?: ActivitySource;
 }
 
@@ -47,7 +47,7 @@ export class TicketStageTransitionService {
    *    - NON_LINEAR board → reject
    * 5. If transition.formId exists and no formValues → reject
    * 6. If transition.requiresApproval and not bypassed by automation → create TicketStageRequest
-   * 7. Execute transition (close current ETA, create/update target ETA, update ticket.stageName, persist form values)
+   * 7. Execute transition (close current ETA, create/update target ETA, update ticket.stageName, log the move, persist form values)
    */
   async transitionTicket(
     ticketId: string,
@@ -55,7 +55,7 @@ export class TicketStageTransitionService {
     toStageName: string,
     options: TransitionOptions = {},
   ): Promise<TransitionResult> {
-    const { formValues, isAutomation = false } = options;
+    const { formValues, isAutomation = false, activitySource = ActivitySource.INTERNAL } = options;
 
     // ── 1. Resolve ticket with board ────────────────────────────────────────
     const ticket = await prisma.ticket.findUnique({
@@ -251,7 +251,7 @@ export class TicketStageTransitionService {
     // transactional state, and best kept off the held connection.
     const systemActorId = await getTicketBotActorId(ticket.workspaceId);
 
-    const result = await transitionTicketTx(currentStage, ticketId, userId, targetStage, transition, ticket, formValues, toStageName, systemActorId);
+    const result = await transitionTicketTx(currentStage, ticketId, userId, targetStage, transition, ticket, formValues, toStageName, systemActorId, activitySource);
 
     // Sync conversation ticket_md outside the transaction
     await syncConversationTicketMdFromPrismaTicket(prisma, result.updatedTicket);

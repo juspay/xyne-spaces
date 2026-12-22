@@ -405,8 +405,8 @@ export function updateTicketStageTx(isForwardMovement: boolean, currentStage: an
         action: prActivityData.prEvent,
         author: prActivityData.prAuthor || 'unknown',
       });
-    } else if (source === ActivitySource.INTERNAL || source === ActivitySource.AUTOMATION) {
-      // For INTERNAL / AUTOMATION source: Create STAGE_NAME activity
+    } else if (source !== ActivitySource.WEBHOOK || stageChanged) {
+      // Everything else gets a STAGE_NAME activity, including a WEBHOOK move without PR data
       await tx.ticketActivity.create({
         data: {
           ticketId: ticketId,
