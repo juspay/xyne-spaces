@@ -163,7 +163,8 @@ export interface ChannelsDeskThreadTicket {
   conversationId: string;
   ticketId: string;
   xyneId: string;
-  title: string;
+  /** Stored encrypted (tickets.title); the answer step converts it for the caller. */
+  title: UnreadableString;
   statusV2: string;
   stageName: string;
   priority: string;

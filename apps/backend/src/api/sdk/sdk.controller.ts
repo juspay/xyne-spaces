@@ -264,7 +264,7 @@ export const sdkChannelsDeskTickets = controller(sdkApi.channelsDesk.tickets, as
     const authData = await authDataFor(user);
     const tickets = await channelsDeskTicketsForThreads(authData.workspaceId, body.conversationIds);
     if (!tickets) throw new SdkApiError('forbidden', 'One or more of these conversations are not yours to read.');
-    return { tickets: tickets as unknown as Record<string, unknown>[] };
+    return { tickets };
   }),
 );
 

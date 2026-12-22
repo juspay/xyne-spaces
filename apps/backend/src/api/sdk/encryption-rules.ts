@@ -49,12 +49,12 @@ export function encryptionRules(
   resolve: (op: string) => V1Target | undefined,
 ): EncryptionRulesResponse {
   const ops: Record<string, EncryptionRuleOp> = {};
-  for (const op of config.enc.apiClientEncryptionEnabled ? operationIds() : []) {
+  for (const op of config.enc.enableDbEncryption ? operationIds() : []) {
     const target = resolve(op);
     if (target?.kind !== 'mutator' || !isMutatorName(target.name)) continue;
     if (mutatorContracts[target.name].unreadableFields.length === 0) continue;
     const mentionFields = Object.prototype.hasOwnProperty.call(MENTION_FIELDS, op) ? MENTION_FIELDS[op] : [];
     ops[op] = { mutator: target.name, mentionFields };
   }
-  return { ops, routes: config.enc.apiClientEncryptionEnabled ? sdkRequestRules() : {} };
+  return { ops, routes: config.enc.enableDbEncryption ? sdkRequestRules() : {} };
 }
