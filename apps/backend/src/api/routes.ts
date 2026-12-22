@@ -1,8 +1,8 @@
 import { AccessType } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { type AnyRouteContract, api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
-import { group, implement } from '@/framework/api';
+import { type RoutesTree, group, implement } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
@@ -890,6 +890,31 @@ import {
   workflowsWebhookHandshake,
   workflowsWebhookReceive,
 } from './controllers';
+
+/** A controller per contract of `T`, whichever route each was made for. */
+type TwinControllers<T> = { [K in keyof T]: T[K] extends AnyRouteContract ? { readonly kind: 'CONTROLLER'; readonly contract: AnyRouteContract } : TwinControllers<T[K]> };
+
+/**
+ * The workflow controllers at their Claw twins (`/workflows-v2/claw/...`, packages/spec): the same
+ * handler and options, bound to the twin contract, which is the route's own at another path. The
+ * twins carry no types, so that is checked here, once at startup: same method, same schemas.
+ */
+function clawTwins<T extends object>(contracts: T, controllers: TwinControllers<T>): RoutesTree<T> {
+  const out: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(contracts)) {
+    const twin = (controllers as Record<string, unknown>)[name];
+    if ((entry as { kind?: string }).kind !== 'ROUTE') {
+      out[name] = clawTwins(entry as object, twin as never);
+      continue;
+    }
+    const [contract, own] = [entry as AnyRouteContract, (twin as { contract: AnyRouteContract }).contract];
+    if (contract.method !== own.method || !contract.path.endsWith(own.path.replace('/workflows-v2', '')) || contract.response !== own.response || contract.body !== own.body) {
+      throw new Error(`[api] ${contract.key}: its controller was made for ${own.key}, not for its twin`);
+    }
+    out[name] = { ...(twin as object), contract };
+  }
+  return out as RoutesTree<T>;
+}
 
 /**
  * Every typed route's controller, in the API's shape (packages/shared/src/api). Names only: each
@@ -2203,6 +2228,44 @@ export const routes = implement(api, {
     clawUserBinding: clawAgentUserBinding,
   },
   workflowsV2: {
+    claw: clawTwins(api.workflowsV2.claw, {
+      workflows: {
+        list: listWorkflows,
+        counts: workflowCounts,
+        validate: validateWorkflow,
+        get: getWorkflow,
+        create: createWorkflow,
+        update: updateWorkflow,
+        trigger: triggerWorkflowManually,
+        listFolders: listWorkflowFolders,
+        createFolder: createWorkflowFolder,
+        updateFolder: updateWorkflowFolder,
+      },
+      executions: {
+        listExecutions: workflowsV2ListExecutions,
+        getExecution: workflowsV2GetExecution,
+        rerunExecution: workflowsV2RerunExecution,
+        cancelExecution: workflowsV2CancelExecution,
+        converse: workflowsV2Converse,
+      },
+      analytics: {
+        summary: workflowsAnalyticsSummary,
+        approvals: workflowsAnalyticsApprovals,
+        topErrors: workflowsAnalyticsTopErrors,
+        conversations: workflowsAnalyticsConversations,
+      },
+      schema: {
+        credentials: workflowsSchemaCredentials,
+        triggers: workflowsSchemaTriggers,
+        steps: workflowsSchemaSteps,
+        trigger: workflowsSchemaTrigger,
+        step: workflowsSchemaStep,
+        options: workflowsSchemaFieldOptions,
+        operators: workflowsSchemaOperators,
+        availableContext: workflowsSchemaAvailableContext,
+      },
+      credentials: { list: workflowsCredentialsList, create: workflowsCredentialsCreate },
+    }),
     workflows: {
       list: listWorkflows,
       pending: listPendingWorkflows,

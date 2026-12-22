@@ -90,6 +90,7 @@ export const SPACES_BASE_TOOL_NAMES: readonly string[] = [
   "spaces-workflow-save",
   "spaces-flow-edit",
   "spaces-workflow-run",
+  "spaces-flow-converse",
   "spaces-workflow-runs",
   "spaces-workflow-analytics",
   "spaces-workflow-credential-create",

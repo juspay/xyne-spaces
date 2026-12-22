@@ -1138,30 +1138,39 @@ describe("workflow tools", () => {
 
   it("stays a small set: one tool per job, for both kinds of workflow", async () => {
     const { tools } = await import("./xyne-spaces-tools.js");
-    expect(tools.map((t) => t.name).filter((n) => /^spaces-(workflows-|workflow-(?!stats$)|flow-)/.test(n))).toHaveLength(10);
+    expect(tools.map((t) => t.name).filter((n) => /^spaces-(workflows-|workflow-(?!stats$)|flow-)/.test(n))).toHaveLength(11);
   });
 
   it("loads a field's choices through the options route, as a step by default", async () => {
     mocks.spacesFetch.mockResolvedValueOnce({ options: [{ value: "c1", label: "General" }] });
     expect((await text("spaces-workflow-schema", { kind: "options", type: "SEND_MESSAGE", field: "channelId", folderId: "f1" })).text).toContain("General");
     const [path, init] = mocks.spacesFetch.mock.calls[0] ?? [];
-    expect(path).toBe("/api/workflows-v2/schema/steps/SEND_MESSAGE/options");
+    expect(path).toBe("/api/workflows-v2/claw/schema/steps/SEND_MESSAGE/options");
     expect(JSON.parse((init as { body: string }).body)).toEqual({ field: "channelId", folderId: "f1" });
   });
 
   it("creates a folder, and moves one to the top level", async () => {
     mocks.spacesFetch.mockResolvedValueOnce({ id: "f9", name: "Ops" }).mockResolvedValueOnce({ updated: true });
-    expect((await text("spaces-workflow-folders", { action: "create", name: "Ops" })).text).toContain("f9");
-    await text("spaces-workflow-folders", { action: "update", folderId: "f9", topLevel: true });
+    // Through the approval-gated save, which answers an approved call with its facts alone.
+    const made = await text("spaces-workflow-save", { folder: { name: "Ops" } });
+    expect(made.text).toContain("f9");
+    expect(made.meta).toEqual({ facts: { id: "f9", kind: "workflow-folder" } });
+    await text("spaces-workflow-save", { folder: { id: "f9", topLevel: true } });
     const [path, init] = mocks.spacesFetch.mock.calls[1] ?? [];
-    expect(path).toBe("/api/workflows-v2/folders/f9");
+    expect(path).toBe("/api/workflows-v2/claw/folders/f9");
     expect(init).toEqual({ method: "PUT", body: JSON.stringify({ parentId: null }) });
+  });
+
+  it("names what a write made in its facts, the only part an approved call answers with", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce({ executionId: "e7" }).mockResolvedValueOnce({ name: "gh", credType: "pat", authType: "token", status: "ACTIVE" });
+    expect((await text("spaces-workflow-run", { workflowId: "w1" })).meta).toEqual({ facts: { id: "e7", kind: "workflow-run" } });
+    expect((await text("spaces-workflow-credential-create", { name: "gh", credType: "pat", values: { token: "x" } })).meta).toEqual({ facts: { id: "gh", kind: "workflow-credential" } });
   });
 
   it("reads run analytics from the metric's own route", async () => {
     mocks.spacesFetch.mockResolvedValueOnce({ topErrors: [] });
     await text("spaces-workflow-analytics", { metric: "top-errors", folderId: "f1" });
-    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toMatch(/^\/api\/workflows-v2\/analytics\/top-errors\?since=.+&folderId=f1&limit=5$/);
+    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toMatch(/^\/api\/workflows-v2\/claw\/analytics\/top-errors\?since=.+&folderId=f1&limit=5$/);
   });
 
   it("lists by name, reading the name out of metadata", async () => {
@@ -1174,7 +1183,7 @@ describe("workflow tools", () => {
     const r = await text("spaces-workflows-list", { nameContains: "triage" });
     expect(r.text).toContain("w1 — Triage [ACTIVE]");
     expect(r.text).not.toContain("w2");
-    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toBe("/api/workflows-v2/workflows?view=summary&limit=25");
+    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toBe("/api/workflows-v2/claw/workflows?view=summary&limit=25");
   });
 
   it("scans on to the next page for a name that is not on the first", async () => {
@@ -1206,7 +1215,7 @@ describe("workflow tools", () => {
     const config = { trigger: { type: "MANUAL" }, steps: [] };
     expect((await text("spaces-workflow-save", { name: "N", folderId: "f1", config })).text).toContain("Created workflow w9");
     const [path, init] = mocks.spacesFetch.mock.calls[0] ?? [];
-    expect(path).toBe("/api/workflows-v2/workflows");
+    expect(path).toBe("/api/workflows-v2/claw/workflows");
     expect(JSON.parse((init as { body: string }).body)).toEqual({ name: "N", folderId: "f1", config });
   });
 
@@ -1287,6 +1296,20 @@ describe("flow tools", () => {
     expect(r.content[0]?.text).toContain("headers token");
     expect(r.content[0]?.text).not.toContain("s3cr3t-value");
     expect(JSON.stringify(stored)).toContain("s3cr3t-value");
+    expect(added._meta).toEqual({ facts: { id: `call ${callId}`, kind: "made in the flow" } });
+    // Dropping the last header removes it, and a long literal query value is not shown.
+    mocks.spacesFetch.mockImplementation(async (_p: string, init?: { method?: string; body: string }) => {
+      if (init?.method === "PUT") stored = JSON.parse(init.body).config;
+      return record(stored);
+    });
+    const dropped = await call("spaces-flow-edit", { workflowId: "w1", action: "call.set", callId, request: { url: "https://a.test/two?api_key=sk_live_0123456789&limit=10&id={{trigger.context.rideId}}", headers: { token: null } } });
+    expect(JSON.stringify(stored)).not.toContain("s3cr3t-value");
+    expect(JSON.stringify(stored)).not.toContain('"token"');
+    expect(dropped.content[0]?.text).toContain("https://a.test/two?api_key=…&limit=10&id={{trigger.context.rideId}}");
+    // A value of the wrong type is refused, not saved as given.
+    expect((await call("spaces-flow-edit", { workflowId: "w1", action: "screen.set-says", promptId: "ask_start", says: "Hello" })).isError).toBe(true);
+    expect((await call("spaces-flow-edit", { workflowId: "w1", action: "option.set-way-back", screenId: "start", on: "false" })).isError).toBe(true);
+    mocks.spacesFetch.mockReset();
   });
 
   it("shows an option's condition, so it can be read before it is changed", async () => {
@@ -1311,9 +1334,12 @@ describe("flow tools", () => {
       reply: { options: [{ id: "o1", label: "Billing", kind: "next" }], text: { allowed: true } },
       events: [],
     });
-    const r = (await call("spaces-workflow-run", { action: "converse", workflowId: "w1" })).content[0]?.text ?? "";
+    const r = (await call("spaces-flow-converse", { workflowId: "w1" })).content[0]?.text ?? "";
     expect(r).toContain("conversation c1 [awaiting_reply] turnId=t1");
     expect(r).toContain("choice o1 — Billing");
+    // An answer without its turn would be ignored by the backend: refused here instead.
+    expect((await call("spaces-flow-converse", { conversationId: "c1", choice: "o1" })).isError).toBe(true);
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a workflow that is not a conversational flow, saving nothing", async () => {
