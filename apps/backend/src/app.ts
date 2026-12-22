@@ -187,7 +187,7 @@ export class App {
           await ticketReassignmentQueue.initialize();
         })(),
         (async () => {
-          if (config.enableAssignmentDrainWorker) return;
+          if (config.enableAssignmentDrainWorker) return assignmentDrainQueue.watchForConsumer();
           logger.info('Initializing assignment drain queue...');
           await assignmentDrainQueue.initialize();
         })(),
@@ -251,7 +251,9 @@ export class App {
       logger.info('Initializing ticket reassignment queue...');
       await ticketReassignmentQueue.initialize();
 
-      if (!config.enableAssignmentDrainWorker) {
+      if (config.enableAssignmentDrainWorker) {
+        assignmentDrainQueue.watchForConsumer();
+      } else {
         logger.info('Initializing assignment drain queue...');
         await assignmentDrainQueue.initialize();
       }

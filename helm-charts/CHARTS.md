@@ -120,7 +120,8 @@ timeout 50 s; ServiceMonitor port `http`, path `/metrics`.
   rejected by the validator; leave both empty when you have no LiveKit.
 - The image is also the worker image; see [xyne-worker](#xyne-worker). Do not enable
   `ENABLE_*_WORKER` flags on the API deployment unless you mean to run that role inside the API
-  pods.
+  pods. `ENABLE_ASSIGNMENT_DRAIN_WORKER` is the exception: `"true"` stops the API processing the
+  ticket assignment queue, so set it to the same value on the worker first, then on every API.
 
 ## xyne-worker
 

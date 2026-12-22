@@ -501,6 +501,10 @@ export async function drainGroupInScope(
     const contexts = page.length > 0
       ? await client.hmget(contextKey(group.id), ...page.map(entry => entry.ticketId))
       : [];
+    const existing = page.length > 0
+      ? await prisma.ticket.findMany({ where: { id: { in: page.map(entry => entry.ticketId) } }, select: { id: true } })
+      : [];
+    const existingIds = new Set(existing.map(ticket => ticket.id));
     let kept = 0;
 
     for (const [index, { ticketId, score }] of page.entries()) {
@@ -512,12 +516,12 @@ export async function drainGroupInScope(
       const context = readAutoAssignContext(contexts[index]);
 
       try {
-        let ticket = await readTicket(ticketId);
-        if (!ticket && !isMissingTooLong(context, score)) {
+        if (!existingIds.has(ticketId) && !isMissingTooLong(context, score)) {
           missing++;
           continue;
         }
-        if (opts.onlyTicketId && ticketId !== opts.onlyTicketId) {
+        let ticket = await readTicket(ticketId);
+        if (opts.onlyTicketId && ticketId !== opts.onlyTicketId && ticket?.statusV2 !== TicketStatusV2.PAUSED) {
           stoppedEarly = true;
           break;
         }
