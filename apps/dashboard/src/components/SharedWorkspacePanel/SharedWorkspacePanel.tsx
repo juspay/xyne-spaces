@@ -19,6 +19,7 @@ import { useChannelPanelItems } from './useChannelPanelItems';
 import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
 import { PanelArtifactActions, PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
 import { PanelCardTab, panelCardIcon } from './PanelCardTab/PanelCardTab';
+import { PanelBoundary } from './PanelBoundary/PanelBoundary';
 import { findLiveArtifact } from '../../utils/clawLiveArtifacts';
 import type {
   HomeEntryId,
@@ -319,7 +320,7 @@ function SharedWorkspacePanelInner({
     if (channelItem.url) panel.openBrowser(channelItem.url, homeTabId);
   };
 
-  const renderTab = (tab: PanelTab, shown: boolean): ReactElement => {
+  const renderTabContent = (tab: PanelTab, shown: boolean): ReactElement => {
     if (tab.kind === 'home') {
       return (
         <PanelHome
@@ -365,6 +366,25 @@ function SharedWorkspacePanelInner({
       />
     );
   };
+
+  const renderTab = (tab: PanelTab, shown: boolean): ReactElement =>
+    tab.kind === 'home' ? (
+      renderTabContent(tab, shown)
+    ) : (
+      <PanelBoundary
+        key={tab.id}
+        fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}
+        message="Couldn't show this tab."
+        reason='tab-failed'
+        retryLabel='Back to Home'
+        onRetry={showHome}
+        closeLabel='Close tab'
+        onClose={() => panel.close(tab.id)}
+        trackNames={{ retry: 'TAB_FAILED_HOME', close: 'TAB_FAILED_CLOSE' }}
+      >
+        {renderTabContent(tab, shown)}
+      </PanelBoundary>
+    );
 
   return (
     <div

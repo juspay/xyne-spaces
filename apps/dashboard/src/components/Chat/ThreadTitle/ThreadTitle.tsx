@@ -1,5 +1,4 @@
 import { memo, useCallback, useState, type ReactElement } from 'react';
-import { PencilEdit } from '@xyne/icons';
 import { CONVERSATION_TITLE_MAX_LENGTH } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
 import { useInlineEdit } from '../../../hooks/useInlineEdit';
@@ -97,14 +96,16 @@ export const ThreadTitle = memo(function ThreadTitle({
         aria-label={`Rename thread: ${text}`}
         data-track-category='THREAD_PANEL'
         data-track-name='RENAME_THREAD'
-        className='group flex max-w-full min-w-0 cursor-text items-center gap-1.5 rounded-md text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+        className='group flex max-w-full min-w-0 cursor-text items-center rounded-md text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
       >
-        <span className={cn('min-w-0', textClassName)}>{text}</span>
-        <PencilEdit
-          size={14}
-          aria-hidden='true'
-          className='hidden shrink-0 text-muted-foreground group-hover:block group-focus-visible:block'
-        />
+        <span
+          className={cn(
+            'min-w-0 decoration-muted-foreground decoration-dashed underline-offset-4 group-hover:underline group-focus-visible:underline',
+            textClassName,
+          )}
+        >
+          {text}
+        </span>
       </button>
     </h3>
   );

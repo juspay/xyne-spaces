@@ -27,7 +27,7 @@ import {
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
-import { ThreadPanelBoundary } from './ThreadPanelBoundary';
+import { PanelBoundary } from '../../SharedWorkspacePanel/PanelBoundary/PanelBoundary';
 import { isFocusInOverlay } from '../../../utils/artifactOpenMode';
 
 const loadSharedWorkspacePanel = (): LazyExoticComponent<typeof SharedWorkspacePanelComponent> =>
@@ -143,11 +143,14 @@ const ThreadArtifactsPane = ({
       data-component='ThreadArtifactsPane'
       className='h-full w-full bg-background'
     >
-      <ThreadPanelBoundary
+      <PanelBoundary
         key={loadAttempt}
         fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}
+        message="Couldn't open the panel."
+        reason='panel-failed'
         onRetry={retryPanelLoad}
         onClose={onCollapse}
+        trackNames={{ retry: 'THREAD_PANEL_LOAD_RETRY', close: 'THREAD_PANEL_LOAD_CLOSE' }}
       >
         <Panel
           panelKey={paneKey}
@@ -164,7 +167,7 @@ const ThreadArtifactsPane = ({
           onCommandsHandled={handleCommandsHandled}
           onCollapse={onCollapse}
         />
-      </ThreadPanelBoundary>
+      </PanelBoundary>
     </div>
   );
 };

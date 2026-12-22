@@ -3297,11 +3297,11 @@ export const queries: AnyQueryRegistry = defineQueries({
     }
   ),
   channelAgentThreads: defineQuery(
-    z.object({ channelId: z.string() }),
-    ({ ctx, args: { channelId } }) => {
+    z.object({ channelId: z.string(), since: z.number() }),
+    ({ ctx, args: { channelId, since } }) => {
       return zql.conversations
         .where('channelId', channelId)
-        .where('lastAgentActivityAt', 'IS NOT', null)
+        .where('lastAgentActivityAt', '>=', since)
         .whereExists('participants', (participants) =>
           participants.where('userId', ctx.userID).where('isSubscribed', true),
         )
@@ -3314,13 +3314,18 @@ export const queries: AnyQueryRegistry = defineQueries({
         );
     },
   ),
-  myAgentThreadParticipations: defineQuery(z.object({}), ({ ctx }) => {
-    return zql.conversation_participants
-      .where('userId', ctx.userID)
-      .where('isSubscribed', true)
-      .where('channelId', 'IS NOT', null)
-      .whereExists('conversation', (conversation) => conversation.where('lastAgentActivityAt', 'IS NOT', null));
-  }),
+  myAgentThreadParticipations: defineQuery(
+    z.object({ since: z.number() }),
+    ({ ctx, args: { since } }) => {
+      return zql.conversation_participants
+        .where('userId', ctx.userID)
+        .where('isSubscribed', true)
+        .where('channelId', 'IS NOT', null)
+        .whereExists('conversation', (conversation) =>
+          conversation.where('lastAgentActivityAt', '>=', since),
+        );
+    },
+  ),
   userConversationsPaginatedV2: defineQuery(
     z.object({
       userId: z.string(),

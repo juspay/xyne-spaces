@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { PanelTabCommand } from '../services/XyneAI/XyneAIArtifactsService';
 import type { PanelFile } from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
 import type { PanelCardRef } from '../utils/threadPanelCards';
+import { hasStoredPanelTabs } from '../components/SharedWorkspacePanel/panelTabsStorage';
 
 type PanePreference = 'auto' | 'open' | 'closed';
 
@@ -66,6 +67,27 @@ let narrowLayout = false;
 let yieldedToAskAI = false;
 let newArtifactSeq = 0;
 
+const remember = (conversationId: string, entry: ThreadArtifactsPaneEntry): void => {
+  entries.delete(conversationId);
+  entries.set(conversationId, entry);
+  if (entries.size > MAX_REMEMBERED_THREADS) {
+    const oldest = entries.keys().next().value;
+    if (oldest !== undefined) {
+      entries.delete(oldest);
+    }
+  }
+};
+
+const entryOf = (conversationId: string): ThreadArtifactsPaneEntry => {
+  const current = entries.get(conversationId);
+  if (current) return current;
+  const seeded = hasStoredPanelTabs(conversationId)
+    ? { ...EMPTY_ENTRY, hasLinks: true }
+    : EMPTY_ENTRY;
+  remember(conversationId, seeded);
+  return seeded;
+};
+
 const notify = (): void => {
   listeners.forEach(listener => listener());
 };
@@ -97,7 +119,7 @@ export const setThreadPanelsYieldToAskAI = (yielded: boolean): void => {
 };
 
 const writeEntry = (conversationId: string, next: ThreadArtifactsPaneEntry): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   if (
     current.artifactCount === next.artifactCount &&
     current.loadFailed === next.loadFailed &&
@@ -112,29 +134,22 @@ const writeEntry = (conversationId: string, next: ThreadArtifactsPaneEntry): voi
   ) {
     return;
   }
-  entries.delete(conversationId);
-  entries.set(conversationId, next);
-  if (entries.size > MAX_REMEMBERED_THREADS) {
-    const oldest = entries.keys().next().value;
-    if (oldest !== undefined) {
-      entries.delete(oldest);
-    }
-  }
+  remember(conversationId, next);
   notify();
 };
 
 export const setThreadArtifactCount = (conversationId: string, artifactCount: number): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   writeEntry(conversationId, { ...current, artifactCount, loadFailed: false });
 };
 
 export const setThreadArtifactsLoadFailed = (conversationId: string): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   writeEntry(conversationId, { ...current, loadFailed: true });
 };
 
 export const announceNewThreadArtifact = (conversationId: string, artifactId: string): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
@@ -144,7 +159,7 @@ export const announceNewThreadArtifact = (conversationId: string, artifactId: st
 };
 
 export const announceThreadLink = (conversationId: string, url: string): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
@@ -156,7 +171,7 @@ export const announceThreadLink = (conversationId: string, url: string): void =>
 };
 
 export const announceThreadFile = (conversationId: string, file: PanelFile): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
@@ -176,7 +191,7 @@ export const consumeThreadFile = (conversationId: string, seq: number): void => 
 };
 
 export const announceThreadCard = (conversationId: string, card: PanelCardRef): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
@@ -196,7 +211,7 @@ export const consumeThreadCard = (conversationId: string, seq: number): void => 
 };
 
 export const announceThreadBrowser = (conversationId: string): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
@@ -207,7 +222,7 @@ export const announceThreadBrowser = (conversationId: string): void => {
 };
 
 export const requestThreadPanel = (conversationId: string): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
@@ -218,7 +233,7 @@ export const requestThreadPanel = (conversationId: string): void => {
 };
 
 export const sendThreadPanelCommand = (conversationId: string, command: PanelTabCommand): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   newArtifactSeq += 1;
   writeEntry(conversationId, {
     ...current,
@@ -238,7 +253,7 @@ export const consumeThreadPanelCommands = (conversationId: string, throughSeq: n
 };
 
 export const closeThreadPanel = (conversationId: string): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   writeEntry(conversationId, { ...current, preference: 'closed', panelRequest: null });
 };
 
@@ -277,7 +292,7 @@ export const setThreadArtifactsNarrowLayout = (narrow: boolean): void => {
 };
 
 const setPreference = (conversationId: string, preference: PanePreference): void => {
-  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  const current = entryOf(conversationId);
   writeEntry(conversationId, { ...current, preference });
   if (preference === 'open') {
     requestShow();
@@ -314,7 +329,7 @@ export function useThreadArtifactsPane(
   conversationId: string | null | undefined,
 ): ThreadArtifactsPane {
   const entry = useSyncExternalStore(subscribe, () =>
-    conversationId ? (entries.get(conversationId) ?? EMPTY_ENTRY) : EMPTY_ENTRY,
+    conversationId ? entryOf(conversationId) : EMPTY_ENTRY,
   );
   const narrow = useSyncExternalStore(subscribe, () => narrowLayout);
   const yielded = useSyncExternalStore(subscribe, () => yieldedToAskAI);
