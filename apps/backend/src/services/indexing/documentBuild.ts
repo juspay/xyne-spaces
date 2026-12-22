@@ -24,11 +24,11 @@ import {
 } from '@/vespa/src/types';
 import type { ChannelRow } from './fetchChannel';
 import type { MessageRow } from './fetchMessage';
-import type { TicketRow } from './fetchTicket';
+import type { TicketRow, TicketThreadRow } from './fetchTicket';
 import { buildChannelDoc } from './buildChannelDoc';
 import { applyFileContent, type FileParts } from './fileContent';
 import { shapeMessage } from './shapeMessage';
-import { shapeTicket } from './shapeTicket';
+import { shapeTicket, shapeTicketThread } from './shapeTicket';
 
 /*
  * The second half of the pipeline: a fetched row -> its document, shaped, protected for the Vespa gateway and written.
@@ -56,7 +56,11 @@ function shapeMessageRow(row: DocFields): Promise<DocFields> {
   return shapeMessage(row as MessageRow);
 }
 
+/** A whole ticket, or (from a thread sync) only its thread's fields. */
 function shapeTicketRow(row: DocFields): Promise<DocFields> {
+  if (row.threadOnly === true) {
+    return shapeTicketThread(row as TicketThreadRow);
+  }
   return shapeTicket(row as TicketRow);
 }
 

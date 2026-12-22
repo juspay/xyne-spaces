@@ -1,6 +1,7 @@
 import type { IndexJob } from '@xyne/orchestrator';
 import { db } from '@/database/client';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
+import type { VespaTicketDocument } from '@/vespa/src/types';
 import { loadTicketFormFields, resolveTicketRelationships } from '@/zero/vespa-injection/core/mapper';
 import { channelDisplayName, readThreadPeople } from './fetchMessage';
 
@@ -14,6 +15,24 @@ export function fetchTicket(job: IndexJob) {
 
 /** The row fetchTicket reads for an existing ticket. */
 export type TicketRow = Exclude<Awaited<ReturnType<typeof readTicket>>, null>;
+
+/** The ticket fields a thread sync writes. */
+export const TICKET_THREAD_FIELDS = [
+  'docType',
+  'docId',
+  'threadSenders',
+  'threadMentions',
+  'replyCount',
+  'initialMessage',
+  'initialMessageSender',
+] as const satisfies readonly (keyof VespaTicketDocument)[];
+
+/** What a thread sync reads for its ticket: only what TICKET_THREAD_FIELDS are built from, named as in TicketRow. */
+export type TicketThreadRow = Pick<TicketRow, 'threadSenders' | 'threadMentions' | 'firstMessage'> & {
+  threadOnly: true;
+  ticket: Pick<TicketRow['ticket'], 'id' | 'workspaceId'>;
+  conversation: { replyCount: number };
+};
 
 export async function readTicket(ticketId: string) {
   const ticket = await db.ticket.findUnique({ where: { id: ticketId } });

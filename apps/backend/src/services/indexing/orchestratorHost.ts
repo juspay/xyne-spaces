@@ -214,12 +214,13 @@ export function startIndexingOrchestrator(): void {
     return;
   }
 
+  const build = builder();
   const deps = {
     fetchers: fetchers(),
-    build: builder(),
+    build,
     remove: removeFromVespa,
     onStatus: setIndexJobStatusInWorkspace,
-    handlers: { [THREAD_SCHEMA]: syncThread },
+    handlers: { [THREAD_SCHEMA]: (job: IndexJob) => syncThread(job, build) },
     followUps: { [messageSchema]: messageFollowUps },
   };
   const options = {

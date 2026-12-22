@@ -8,8 +8,9 @@ import { composeIndexValues } from '@/services/encryption/unreadableBuilder';
 import { textForIndex } from '@/vespa/indexText';
 import { sealedValue } from './sealedValue';
 import { deriveStoredFacts } from '@/zero/unreadableTransaction';
+import { VespaDocType } from '@/vespa/src/types';
 import { buildTicketDoc, type TicketDoc } from './buildTicketDoc';
-import type { TicketRow } from './fetchTicket';
+import type { TICKET_THREAD_FIELDS, TicketRow, TicketThreadRow } from './fetchTicket';
 
 /**
  * A ticket's Vespa document from its row, without reading its description or first message here. With client
@@ -37,6 +38,19 @@ export async function shapeTicket(row: TicketRow): Promise<TicketDoc> {
     initialMessage: initialMessage ?? '',
     ticketMentions: mentions.mentionUsernames ?? [],
   });
+}
+
+/** A ticket's TICKET_THREAD_FIELDS, the first message's text built as shapeTicket builds it. */
+export async function shapeTicketThread(row: TicketThreadRow): Promise<Pick<TicketDoc, (typeof TICKET_THREAD_FIELDS)[number]>> {
+  return {
+    docType: VespaDocType.TICKET,
+    docId: row.ticket.id,
+    threadSenders: row.threadSenders,
+    threadMentions: row.threadMentions,
+    replyCount: row.conversation.replyCount,
+    initialMessage: (await composeFirstMessageText(row.firstMessage)) ?? '',
+    initialMessageSender: row.firstMessage?.senderName ?? '',
+  };
 }
 
 /** The description's chunks and its cleaned text, built next to the plaintext. */
