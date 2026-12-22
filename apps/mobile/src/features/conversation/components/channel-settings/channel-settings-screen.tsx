@@ -6,7 +6,7 @@ import {
 } from '@xyne/shared';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Archive, ArchiveRestore, ChevronLeft, Globe } from 'lucide-react-native';
+import { ChevronLeft, Globe } from 'lucide-react-native';
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -24,7 +24,13 @@ import { BlurTarget } from '@/src/ui/chrome-blur';
 import { Dialog } from '@/src/ui/dialog';
 import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 import { GlassHeader, useGlassHeaderHeight, useGlassHeaderReveal } from '@/src/ui/glass-header';
-import { CopyGlyph, MailGlyph, UserCogGlyph } from '@/src/ui/icons';
+import {
+  ArchiveGlyph,
+  ArchiveRestoreGlyph,
+  CopyGlyph,
+  MailGlyph,
+  UserCogGlyph,
+} from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
@@ -43,6 +49,26 @@ const POLICY_OPTIONS = [
   { value: ChannelAddUserPolicy.EVERYONE, label: 'Everyone' },
   { value: ChannelAddUserPolicy.ADMINS_ONLY, label: 'Admins only' },
 ] as const;
+
+type ArchiveStep = 'archive' | 'unarchive';
+
+/** What the archive dialog says, for each way it can go. */
+const ARCHIVE_COPY = {
+  archive: {
+    action: 'Archive',
+    description:
+      'The channel will be hidden from the sidebar, but its contents will still be browsable and searchable.',
+    tone: 'destructive',
+  },
+  unarchive: {
+    action: 'Unarchive',
+    description: 'The channel will be restored and members will be able to send messages again.',
+    tone: 'accent',
+  },
+} as const satisfies Record<
+  ArchiveStep,
+  { action: string; description: string; tone: 'accent' | 'destructive' }
+>;
 
 /** Lucide's icons, drawn at the glyphs' weight so they sit with them. */
 const LUCIDE_STROKE = 1.5;
@@ -138,33 +164,30 @@ export function ChannelSettingsScreen(): ReactElement {
       },
     );
 
-  // Archiving confirms in the app's own dialog. The screen goes back once the
-  // dialog has closed, so the two don't animate over each other.
+  // Archiving and unarchiving confirm in the app's own dialog. The screen goes
+  // back once the dialog has closed, so the two don't animate over each other.
+  // Which of the two it asks stays set while it closes, so its words don't
+  // change on the way out.
+  const [archiveStep, setArchiveStep] = useState<ArchiveStep>('archive');
   const [isArchiveOpen, setArchiveOpen] = useState(false);
-  const archived = useRef(false);
-  const archive = (): void => {
+  const confirmed = useRef(false);
+  const askArchive = (step: ArchiveStep): void => {
     void haptics.warning();
+    confirmed.current = false;
+    setArchiveStep(step);
     setArchiveOpen(true);
   };
-  const confirmArchive = (): void => {
-    void zero.mutate(mutators.channel.archiveChannel({ channelId }));
+  const confirmArchiveStep = (): void => {
+    void zero.mutate(
+      archiveStep === 'archive'
+        ? mutators.channel.archiveChannel({ channelId })
+        : mutators.channel.unarchiveChannel({ channelId }),
+    );
     void haptics.success();
-    archived.current = true;
+    confirmed.current = true;
     setArchiveOpen(false);
   };
-
-  const unarchive = (): void =>
-    confirm(
-      `Unarchive #${name}?`,
-      'The channel will be restored and members will be able to send messages again.',
-      {
-        label: 'Unarchive',
-        run: () => {
-          void zero.mutate(mutators.channel.unarchiveChannel({ channelId }));
-          router.back();
-        },
-      },
-    );
+  const archiveCopy = ARCHIVE_COPY[archiveStep];
 
   const lucide = (icon: typeof Globe, color = foreground): ReactElement => {
     const Icon = icon;
@@ -254,17 +277,17 @@ export function ChannelSettingsScreen(): ReactElement {
                     {isArchived ? (
                       <SettingsRow
                         key='unarchive'
-                        leading={lucide(ArchiveRestore)}
+                        leading={<ArchiveRestoreGlyph size={iconSize} color={foreground} />}
                         label='Unarchive channel'
-                        onPress={unarchive}
+                        onPress={() => askArchive('unarchive')}
                       />
                     ) : (
                       <SettingsRow
                         key='archive'
-                        leading={lucide(Archive, danger)}
+                        leading={<ArchiveGlyph size={iconSize} color={danger} />}
                         label='Archive channel'
                         destructive
-                        onPress={archive}
+                        onPress={() => askArchive('archive')}
                       />
                     )}
                   </ChannelInfoGroup>
@@ -293,19 +316,16 @@ export function ChannelSettingsScreen(): ReactElement {
         open={isArchiveOpen}
         onOpenChange={setArchiveOpen}
         onClosed={() => {
-          if (archived.current) router.back();
+          if (confirmed.current) router.back();
         }}
-        accessibilityLabel={`Archive #${name}?`}
+        accessibilityLabel={`${archiveCopy.action} #${name}?`}
       >
-        <Dialog.Title>{`Archive #${name}?`}</Dialog.Title>
-        <Dialog.Description>
-          The channel will be hidden from the sidebar, but its contents will still be browsable and
-          searchable.
-        </Dialog.Description>
+        <Dialog.Title>{`${archiveCopy.action} #${name}?`}</Dialog.Title>
+        <Dialog.Description>{archiveCopy.description}</Dialog.Description>
         <Dialog.Actions>
           <Dialog.Close>Cancel</Dialog.Close>
-          <Dialog.Action tone='destructive' onPress={confirmArchive}>
-            Archive
+          <Dialog.Action tone={archiveCopy.tone} onPress={confirmArchiveStep}>
+            {archiveCopy.action}
           </Dialog.Action>
         </Dialog.Actions>
       </Dialog>

@@ -211,6 +211,38 @@ export function UserCogGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactE
   );
 }
 
+/** An archive box: a lid over a box with a handle. */
+export function ArchiveGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M4.5 8h15c.465 0 .697 0 .89-.038a2 2 0 0 0 1.572-1.572C22 6.197 22 5.965 22 5.5s0-.697-.038-.89a2 2 0 0 0-1.572-1.572C20.197 3 19.965 3 19.5 3h-15c-.465 0-.697 0-.89.038A2 2 0 0 0 2.038 4.61C2 4.803 2 5.035 2 5.5s0 .697.038.89A2 2 0 0 0 3.61 7.962C3.803 8 4.035 8 4.5 8m9.5 4h-4'
+      />
+      <Stroke
+        {...ROUND}
+        d='M3.5 8h17l-.574 7.46c-.202 2.628-.303 3.942-1.166 4.741c-.862.799-2.18.799-4.816.799h-3.888c-2.636 0-3.954 0-4.816-.799c-.863-.799-.964-2.113-1.166-4.74z'
+      />
+    </Line>
+  );
+}
+
+/** The archive box with a turning arrow: bring it back out. */
+export function ArchiveRestoreGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M4.5 7.5h15c.465 0 .697 0 .89-.038a2 2 0 0 0 1.572-1.572C22 5.697 22 5.465 22 5c0-.464 0-.697-.038-.89a2 2 0 0 0-1.572-1.57c-.193-.039-.425-.039-.89-.039h-15c-.465 0-.697 0-.89.039a2 2 0 0 0-1.572 1.57C2 4.303 2 4.536 2 5c0 .465 0 .697.038.89A2 2 0 0 0 3.61 7.462c.193.038.425.038.89.038m6.444 13h-.888c-2.636 0-3.954 0-4.816-.799c-.863-.798-.964-2.113-1.166-4.74L3.5 7.5h17l-.23 3'
+      />
+      <Stroke
+        {...ROUND}
+        d='M14 13.5V15c0 .943 0 1.415.293 1.707S15.057 17 16 17h1m-2.067 3c1 1 1.878 1.5 3.316 1.5a3.75 3.75 0 0 0 0-7.5c-1.633 0-2.75 1-3.75 2.5'
+      />
+    </Line>
+  );
+}
+
 /** Files, one over another. */
 export function FileGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
   return (
