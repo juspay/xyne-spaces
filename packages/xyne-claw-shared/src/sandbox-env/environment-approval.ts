@@ -14,7 +14,10 @@
  *   environmentProfile       -> the profile its runs read, made from the fields alone
  *   resolveRepos             -> the repositories, each with its folder and its place on the signed list
  *
- *   from the fields     every member of `settings` and of `config`: repositories, folders, template, steps, ports, timeouts
+ *   from the fields     every member of `settings` and of `config`: repositories, folders, template, steps, ports, timeouts.
+ *                       What a sandbox may do with each repository is the request's own `access` of it, "r" (read only:
+ *                       fetch) or "rw" (read and write: fetch and push), on the signed list as `settings.repos[].access`.
+ *                       It has no default: a request without it is not one
  *   from the files      their paths, sizes and checksums. Their text is the one thing no browser can work out (it has the
  *                       platform's values in it): the screen shows all of it, and it is compared letter by letter
  *
@@ -26,7 +29,14 @@
 import { GitScopeError, gitScopeReposForProfile } from "../git-scope/repos.js";
 import { holdsHiddenCharacter } from "./hidden-characters.js";
 import { isOrgTokenBoxHash } from "./org-tokens.js";
-import { SANDBOX_NETWORKS, type OrgTokenHashes, type SandboxEnvApproval, type SandboxEnvApprovalSettings } from "./passkey-actions.js";
+import {
+  SANDBOX_NETWORKS,
+  SANDBOX_REPO_ACCESS,
+  type OrgTokenHashes,
+  type SandboxEnvApproval,
+  type SandboxEnvApprovalRepo,
+  type SandboxEnvApprovalSettings,
+} from "./passkey-actions.js";
 import { isGatewayOrg } from "./repo-orgs.js";
 
 /** Lowercase letters, digits and dashes; starts with a letter. Short enough that every name derived from it fits a Kubernetes name. */
@@ -47,6 +57,8 @@ export interface EnvironmentRepo {
   branch: string;
   /** Folder on the disk; when left out, the repository's own name. */
   folder?: string | undefined;
+  /** "r": a sandbox only fetches it. "rw": it also pushes, to the branches it may push. Always given: no default. */
+  access: SandboxEnvApprovalRepo["access"];
 }
 
 export type EnvironmentStep =
@@ -119,7 +131,10 @@ const REQUIRED: Readonly<Record<string, Check>> = {
   displayName: (value) => typeof value === "string" && value.trim() === value && value !== "",
   description: text,
   workspaceId: like(WORKSPACE_ID_PATTERN),
-  repos: (value) => Array.isArray(value) && value.length > 0 && list(exactly({ url: someText, branch: like(BRANCH_PATTERN) }, { folder: like(FOLDER_PATTERN) }))(value),
+  repos: (value) =>
+    Array.isArray(value) &&
+    value.length > 0 &&
+    list(exactly({ url: someText, branch: like(BRANCH_PATTERN), access: (access) => (SANDBOX_REPO_ACCESS as readonly unknown[]).includes(access) }, { folder: like(FOLDER_PATTERN) }))(value),
   steps: list(step),
   ports: (value) => isRecord(value) && Object.entries(value).every(([name, port]) => PORT_NAME_PATTERN.test(name) && whole(1)(port)),
   image: like(LISTED_PATTERN),
@@ -164,7 +179,7 @@ export interface ResolvedRepo {
 }
 
 /** The repositories of a request, each with its folder and its place on the signed list. Throws GitScopeError for an address that cannot be listed. */
-export function resolveRepos(settings: { readonly repos: readonly EnvironmentRepo[] }): ResolvedRepo[] {
+export function resolveRepos(settings: { readonly repos: ReadonlyArray<Omit<EnvironmentRepo, "access">> }): ResolvedRepo[] {
   return settings.repos.map((repo) => {
     const [scopeRepo] = gitScopeReposForProfile({ repoUrl: repo.url });
     if (!scopeRepo) throw new GitScopeError("a repository address is empty");
@@ -205,6 +220,25 @@ export function environmentProfile(fields: EnvironmentFields): EnvironmentProfil
 export class ApprovalShapeError extends Error {}
 
 /**
+ * The signed list of a request: each of its repositories once, in the list's order, with the access the request gives it.
+ * Throws ApprovalShapeError when one repository is given twice with two accesses, and GitScopeError for an address that
+ * cannot be listed.
+ */
+function listedRepos(fields: EnvironmentFields, profile: EnvironmentProfile): SandboxEnvApprovalRepo[] {
+  const given = new Map<string, SandboxEnvApprovalRepo["access"]>();
+  resolveRepos(fields).forEach(({ scopeRepo }, index) => {
+    const { access } = fields.repos[index]!;
+    if ((given.get(scopeRepo) ?? access) !== access) throw new ApprovalShapeError("repos: one repository is given twice, read only and read and write");
+    given.set(scopeRepo, access);
+  });
+  return gitScopeReposForProfile({ ...profile, slug: fields.name }).map((repo) => {
+    const access = given.get(repo);
+    if (!access) throw new GitScopeError("a repository of the profile is not one of the request's");
+    return { repo, access };
+  });
+}
+
+/**
  * A request's settings, and the profile its runs read, made from its fields alone. `fields`: exactly as saved; they stay
  * in the profile's record as they are, so the approved environment can say what was asked for.
  */
@@ -222,7 +256,7 @@ export function environmentRequest({ requestId, fields: given }: { requestId: st
       environment: fields.name,
       workspaceId: fields.workspaceId,
       requestId,
-      repos: gitScopeReposForProfile({ ...profile, slug: fields.name }).map((repo) => ({ repo, access: "rw" as const })),
+      repos: listedRepos(fields, profile),
       network: fields.network,
       ...(orgTokens ? { orgTokens } : {}),
     },

@@ -47,7 +47,7 @@ export interface OrgTokenState {
 export type OrgsWithToken = ReadonlySet<string> | null;
 
 /** The orgs of a request's repositories, each once, sorted. Every repository has one: settings.ts refuses one without. */
-export function orgsOf(settings: Pick<EnvironmentSettings, "repos">): string[] {
+export function orgsOf(settings: { readonly repos: ReadonlyArray<Pick<EnvironmentSettings["repos"][number], "url">> }): string[] {
   return gatewayOrgsOf(settings.repos.map((repo) => repo.url));
 }
 

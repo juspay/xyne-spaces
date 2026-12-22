@@ -38,7 +38,7 @@ function problemsOf(changes: ProfileChanges, config: Record<string, unknown> = b
   if (!found.ok) throw new Error(found.problem);
   return editProblems(profiles, found.profile, editedConfig(config, changes), platform);
 }
-const add = (url: string, branch = "main", folder?: string): ProfileChanges => ({ addRepos: [{ url, branch, ...(folder ? { folder } : {}) }] });
+const add = (url: string, branch = "main", folder?: string): ProfileChanges => ({ addRepos: [{ url, branch, ...(folder ? { folder } : {}), access: "r" }] });
 
 describe("a change of a profile", () => {
   it("starts from an approved environment only: no built-in, no row the store doesn't use, no unknown name", () => {
@@ -63,6 +63,7 @@ describe("a change of a profile", () => {
     expect(problemsOf({ steps: [base.steps[1]!] })).toEqual([]);
     expect(problemsOf({ steps: [] })).toEqual([]);
     expect(problemsOf(add("https://github.com/acme/api.git"))).toEqual([]);
+    expect(problemsOf({ addRepos: [{ url: "https://github.com/acme/api.git", branch: "main", access: "rw" }] })).toEqual([]);
     // the gateway serves Bitbucket to sandboxes too; only builders can't clone from it
     expect(problemsOf(add("https://git.example.net/scm/acme/api.git"))).toEqual([]);
   });
@@ -99,7 +100,7 @@ describe("a change of a profile", () => {
       [add("https://bot:TEST-ONLY-login@github.com/acme/x.git"), "addRepos.0.url"],
       [add("https://github.com/acme/x/tree/main"), "addRepos.0.url"],
       [add("http://github.com/acme/x.git"), "clone address"],
-      [{ addRepos: [{ url: "https://github.com/acme/x.git", branch: "main" }, { url: "git@github.com:acme/x.git", branch: "main", folder: "y" }] }, "already on the profile"],
+      [{ addRepos: [{ url: "https://github.com/acme/x.git", branch: "main", access: "r" }, { url: "git@github.com:acme/x.git", branch: "main", folder: "y", access: "rw" }] }, "already on the profile"],
     ];
     for (const [changes, reason] of cases) {
       let said: string;
@@ -113,6 +114,11 @@ describe("a change of a profile", () => {
     }
     for (const branch of ["-x", "a..b", "a//b", "a/", "a.lock", "a b", "$(x)", ""]) expect(profileChangesShape.safeParse(add("https://github.com/acme/x.git", branch)).success, branch).toBe(false);
     for (const folder of ["../x", "a/b", "-a", "a b", ".git"]) expect(profileChangesShape.safeParse(add("https://github.com/acme/x.git", "main", folder)).success, folder).toBe(false);
+    // an added repository's access is always given, read only or read and write, and a refusal names it
+    for (const access of [undefined, "w", "RW", "", null]) {
+      const parsed = profileChangesShape.safeParse({ addRepos: [{ url: "https://github.com/acme/x.git", branch: "main", ...(access === undefined ? {} : { access }) }] });
+      expect(parsed.error?.issues.map((issue) => issue.path.join(".")), String(access)).toEqual(["addRepos.0.access"]);
+    }
     const noCluster = { ...PLATFORM, cluster: null };
     expect(problemsOf(add("https://github.com/acme/x.git"), base, noCluster).join()).toContain("cluster values");
     expect(problemsOf({ name: "Team" }, base, noCluster)).toEqual([]);
@@ -132,12 +138,15 @@ describe("a change of a profile", () => {
       "a repository changed": { ...base, auxRepos: [{ ...base.auxRepos[0]!, defaultBranch: "dev" }] },
       "one put in front": { ...base, auxRepos: [{ name: "a", url: "https://github.com/acme/a.git", defaultBranch: "main", workDir: "/workspace/a" }, ...base.auxRepos] },
       "an added one elsewhere": { ...base, auxRepos: [...base.auxRepos, { name: "a", url: "https://github.com/acme/a.git", defaultBranch: "main", workDir: "/etc" }] },
-      "an added one with more": { ...base, auxRepos: [...base.auxRepos, { name: "a", url: "https://github.com/acme/a.git", defaultBranch: "main", workDir: "/workspace/a", access: "rw" }] },
+      "an added one with more": { ...base, auxRepos: [...base.auxRepos, { name: "a", url: "https://github.com/acme/a.git", defaultBranch: "main", workDir: "/workspace/a", access: "rw", hook: "id" }] },
+      "an added one without its access": { ...base, auxRepos: [...base.auxRepos, { name: "a", url: "https://github.com/acme/a.git", defaultBranch: "main", workDir: "/workspace/a" }] },
+      "an added one with another access": { ...base, auxRepos: [...base.auxRepos, { name: "a", url: "https://github.com/acme/a.git", defaultBranch: "main", workDir: "/workspace/a", access: "w" }] },
     })) {
       const { problems, done } = state(config);
       expect([done, problems.join()], what).toEqual([null, expect.stringContaining("ask for a new environment")]);
     }
     expect(state({ ...base, name: "Team" })).toMatchObject({ problems: [], done: null, before: base, workspaceId: "ws_1", edit: { requestedBy: "asker" } });
+    for (const access of ["r", "rw"]) expect(state({ ...base, auxRepos: [...base.auxRepos, { name: "a", url: "https://github.com/acme/a.git", defaultBranch: "main", workDir: "/workspace/a", access }] }).problems, access).toEqual([]);
     expect(state(base).done).toEqual({ approvedByUserId: "admin" });
     // a change says nothing but the config: a saved one that names a workspace is not read
     for (const saved of [{ config: 1 }, { baseHash: configHash(base), config: { ...base, name: "Team" }, workspaceId: "ws_2" }]) {

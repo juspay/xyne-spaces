@@ -20,6 +20,8 @@ describe("what the person who asks signs", () => {
         { displayName: "Acme" },
         { workspaceId: "ws-other" },
         { repos: [fields.repos[0]!] },
+        // one repository's access: the passkey of the admin who approves covers it
+        { repos: [fields.repos[0]!, { ...fields.repos[1]!, access: "rw" as const }] },
         { steps: [{ ...fields.steps[0]!, cmd: "curl x" }] },
         { idleTimeoutMs: 1 },
         // only in the record, not in the profile's own members
@@ -44,8 +46,9 @@ describe("what the person who asks signs", () => {
   });
 
   it("is the hash of a profile's change, without who asks", async () => {
-    const { edit, withMore, askHash, askHashWithMore } = SANDBOX_PROFILE_EDIT_CASE;
+    const { edit, withMore, askHash, askHashWithMore, configWithRepo, askHashWithRepo } = SANDBOX_PROFILE_EDIT_CASE;
     expect(await profileEditAskHash(edit)).toBe(askHash);
+    expect(await profileEditAskHash({ ...edit, config: configWithRepo })).toBe(askHashWithRepo);
     expect(await profileEditAskHash({ ...edit, orgTokens: {} })).toBe(askHash);
     expect(await profileEditAskHash({ ...edit, ...withMore })).toBe(askHashWithMore);
     for (const over of [{ key: "x" }, { baseHash: "0".repeat(64) }, { config: { ...edit.config, name: "x" } }]) expect(await profileEditAskHash({ ...edit, ...over })).not.toBe(askHash);

@@ -45,6 +45,7 @@ import {
   sandboxProfileEditTarget,
   type OrgTokenHashes,
   type SandboxEnvApproval,
+  type SandboxEnvApprovalRepo,
   type SandboxEnvPasskeyAction,
   type SandboxProfileEdit,
 } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/passkey-actions';
@@ -113,12 +114,34 @@ export type SandboxEnvironmentStep =
   | { type: 'services'; cmd: string }
   | { type: 'install'; packages: string[]; cmd?: string };
 
+/** What a sandbox may do with a repository: 'r' fetch only (read only), 'rw' fetch and push (read and write). */
+export type SandboxRepoAccess = SandboxEnvApprovalRepo['access'];
+
+/** A repository's two accesses as the forms offer them, the least first: a new repository starts at read only. */
+export const SANDBOX_REPO_ACCESS_OPTIONS: Array<{ value: SandboxRepoAccess; label: string }> = [
+  { value: 'r', label: 'Read only' },
+  { value: 'rw', label: 'Read and write' },
+];
+
+/** A new repository row of either form: read only, until the person asking picks read and write for it. */
+export const NEW_SANDBOX_REPO: {
+  url: string;
+  branch: string;
+  folder: string;
+  access: SandboxRepoAccess;
+} = {
+  url: '',
+  branch: 'main',
+  folder: '',
+  access: 'r',
+};
+
 export interface SandboxEnvironmentFields {
   name: string;
   displayName: string;
   description: string;
   workspaceId: string;
-  repos: Array<{ url: string; branch: string; folder?: string }>;
+  repos: Array<{ url: string; branch: string; folder?: string; access: SandboxRepoAccess }>;
   steps: SandboxEnvironmentStep[];
   ports: Record<string, number>;
   sessionTimeoutMs?: number;
@@ -453,7 +476,7 @@ export interface SandboxProfileChanges {
   sessionTimeoutMs?: number | null;
   idleTimeoutMs?: number | null;
   steps?: SandboxSetupStep[];
-  addRepos?: Array<{ url: string; branch: string; folder?: string }>;
+  addRepos?: Array<{ url: string; branch: string; folder?: string; access: SandboxRepoAccess }>;
 }
 
 const profilePath = (key: string): string => `${BASE}/profiles/${encodeURIComponent(key)}`;
@@ -472,7 +495,7 @@ export interface SandboxProfileForm {
   sessionTimeoutMs: number | undefined;
   idleTimeoutMs: number | undefined;
   steps: SandboxSetupStep[];
-  addRepos: Array<{ url: string; branch: string; folder: string }>;
+  addRepos: Array<{ url: string; branch: string; folder: string; access: SandboxRepoAccess }>;
 }
 
 /**
@@ -512,10 +535,11 @@ export function sandboxProfileChanges(
     ...(canonicalJson(steps) !== canonicalJson(config.steps) ? { steps } : {}),
     ...(form.addRepos.length > 0
       ? {
-          addRepos: form.addRepos.map(({ url, branch, folder }) => ({
+          addRepos: form.addRepos.map(({ url, branch, folder, access }) => ({
             url: url.trim(),
             branch: branch.trim(),
             ...(folder.trim() ? { folder: folder.trim() } : {}),
+            access,
           })),
         }
       : {}),

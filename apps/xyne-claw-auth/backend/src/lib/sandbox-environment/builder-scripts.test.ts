@@ -509,7 +509,7 @@ describe("git in a sandbox, with the settings its template sets", { timeout: 30_
     expect(asked).toEqual([`/${repo}.git/info/refs?service=git-upload-pack`, `/${repo}.git/git-upload-pack`]);
     expect(parseGitGatewayRequest("GET", asked[0])).toMatchObject({ ok: true, request: { repo, op: "fetch" } });
     expect(resolveRepos({ repos: [{ url, branch: "main" }] })[0]!.scopeRepo).toBe(repo);
-    const parsed = parseEnvironmentSettings(testSettings({ repos: [{ url, branch: "main" }] }), TEST_LISTS, TEST_CLUSTER);
+    const parsed = parseEnvironmentSettings(testSettings({ repos: [{ url, branch: "main", access: "r" }] }), TEST_LISTS, TEST_CLUSTER);
     expect(parsed.ok).toBe(true);
   });
 
@@ -524,13 +524,13 @@ describe("git in a sandbox, with the settings its template sets", { timeout: 30_
   ])("refuses in a request an address with %s: a sandbox's git would not reach the gateway with it", async (_what, url) => {
     expect((await lsRemote(url)).status).not.toBe(0);
     expect(asked).toEqual([]);
-    const parsed = parseEnvironmentSettings(testSettings({ repos: [{ url, branch: "main" }] }), TEST_LISTS, TEST_CLUSTER);
+    const parsed = parseEnvironmentSettings(testSettings({ repos: [{ url, branch: "main", access: "r" }] }), TEST_LISTS, TEST_CLUSTER);
     expect(parsed).toEqual({ ok: false, problems: [expect.stringMatching(/^repos\.0\.url: write this repository's clone address as .+ or /)] });
     expect(parsed.ok ? "" : parsed.problems[0]).not.toContain(url);
   });
 
   it.each(["ssh://git@ssh.git.example.net/~someone/web.git", "https://git.example.net/scm/~someone/web.git"])("refuses a personal space in either form: %s", (url) => {
-    const parsed = parseEnvironmentSettings(testSettings({ repos: [{ url, branch: "main" }] }), TEST_LISTS, TEST_CLUSTER);
+    const parsed = parseEnvironmentSettings(testSettings({ repos: [{ url, branch: "main", access: "r" }] }), TEST_LISTS, TEST_CLUSTER);
     expect(parsed).toEqual({ ok: false, problems: [expect.stringContaining("a personal space has no Bitbucket project")] });
   });
 });

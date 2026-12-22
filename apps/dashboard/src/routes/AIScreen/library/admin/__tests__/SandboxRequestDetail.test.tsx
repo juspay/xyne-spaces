@@ -85,8 +85,8 @@ const fields = {
   description: 'The web app.',
   workspaceId: 'ws_1',
   repos: [
-    { url: 'https://github.com/acme/web.git', branch: 'main' },
-    { url: 'https://github.com/acme/lib.git', branch: 'v2', folder: 'common' },
+    { url: 'https://github.com/acme/web.git', branch: 'main', access: 'rw' },
+    { url: 'https://github.com/acme/lib.git', branch: 'v2', folder: 'common', access: 'r' },
   ],
   image: 'golden',
   diskSize: '60Gi',
@@ -184,8 +184,8 @@ describe('what an approver reads before approving', () => {
       '7 kept ready',
       'web 3000',
       'No websites',
-      'https://github.com/acme/web.git @ main',
-      'https://github.com/acme/lib.git @ v2 → common',
+      'https://github.com/acme/web.git @ main Read and write: its sandboxes can push to it',
+      'https://github.com/acme/lib.git @ v2 → common · Read only',
       'APP_MODE=test',
       '90 minutes',
       '1 minute',
@@ -202,6 +202,39 @@ describe('what an approver reads before approving', () => {
       /Session timeout[^:]*Platform default.*Idle timeout[^:]*Platform default/,
     );
     expect(textOf(drawn(environment({ idleTimeoutMs: 1 })))).toContain('1 ms');
+  });
+
+  it('marks each repository read only or read and write: an added one too, and one the profile has without a mark', () => {
+    const added = (name: string, access: string): Record<string, unknown> => ({
+      name,
+      url: `https://github.com/acme/${name}.git`,
+      defaultBranch: 'main',
+      workDir: `/workspace/${name}`,
+      access,
+    });
+    const kept = {
+      name: 'lib',
+      url: 'https://github.com/acme/lib.git',
+      defaultBranch: 'main',
+      workDir: '/workspace/lib',
+    };
+    const page = textOf(
+      drawn(
+        edited(
+          { ...before, auxRepos: [kept, added('api', 'rw'), added('docs', 'r')] },
+          { before: { ...before, auxRepos: [kept] } },
+        ),
+      ),
+    );
+    expect(page).toContain(
+      'https://github.com/acme/api.git @ main → /workspace/api Read and write: its sandboxes can push to it',
+    );
+    expect(page).toContain('https://github.com/acme/docs.git @ main → /workspace/docs · Read only');
+    expect(page.match(/acme\/lib\.git @ main → \/workspace\/lib(?! ·| Read)/g)).toHaveLength(2);
+    // an access that is neither: drawn as it came
+    expect(textOf(drawn(edited({ ...before, auxRepos: [added('api', 'w')] })))).toContain(
+      '"access":"w"',
+    );
   });
 
   it('draws the settings as they came when one is odd, missing or unknown, and says it cannot be approved', () => {
@@ -293,12 +326,46 @@ describe('what an approver reads before approving', () => {
       url: 'https://github.com/else/x.git',
       defaultBranch: 'main',
       workDir: '/workspace/x',
+      access: 'r',
     };
     const page = textOf(
       drawn(edited({ ...before, auxRepos: [added] }, {}, { orgTokens, orgs: [] })),
     );
     expect(page).toContain('github.com/else · could not see');
     expect(page).toContain(`${ORG} · a new token comes with this request`);
+  });
+
+  it('says what one sandbox does with the code of more git orgs: push only when one of their repositories is read and write', () => {
+    const reads = 'One sandbox can read the code of all of them';
+    const pushes = ', and push to those marked read and write';
+    const meant = '. Check that this is meant.';
+    const repo = (org: string, access: string): Record<string, unknown> => ({
+      url: `https://github.com/${org}/web.git`,
+      branch: 'main',
+      access,
+    });
+    const added = (org: string, access: string): Record<string, unknown> => ({
+      name: org,
+      url: `https://github.com/${org}/${org}.git`,
+      defaultBranch: 'main',
+      workDir: `/workspace/${org}`,
+      access,
+    });
+    for (const [access, says] of [
+      ['r', `${reads}${meant}`],
+      ['rw', `${reads}${pushes}${meant}`],
+    ] as const) {
+      const pages = [
+        textOf(drawn(environment({ repos: [repo('acme', 'r'), repo('else', access)] }))),
+        // a change: as the repositories it adds are
+        textOf(drawn(edited({ ...before, auxRepos: [added('acme', 'r'), added('else', access)] }))),
+      ];
+      for (const page of pages) {
+        expect(page).toContain('The repositories are in 2 git orgs');
+        expect(page).toContain(says);
+        expect(page.includes(pushes)).toBe(access === 'rw');
+      }
+    }
   });
 
   it('warns of a git org that is new for the organization: by its list, or by its own token that comes along', () => {

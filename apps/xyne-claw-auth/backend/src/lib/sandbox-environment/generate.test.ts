@@ -96,21 +96,21 @@ describe("request settings", () => {
   });
 
   it("refuses a repository address with a login, and never repeats the address", () => {
-    const problems = problemsOf({ repos: [{ url: "https://someone:hunter2token@github.com/acme-org/app.git", branch: "main" }] });
+    const problems = problemsOf({ repos: [{ url: "https://someone:hunter2token@github.com/acme-org/app.git", branch: "main", access: "r" }] });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("repos.0.url: carries a login");
     expect(problems[0]).not.toContain("hunter2token");
   });
 
   it("refuses two repositories in one folder, a repeated repository and a bad branch", () => {
-    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "main" }, { url: "https://github.com/b/web.git", branch: "main" }] })).toEqual([
+    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "main", access: "r" }, { url: "https://github.com/b/web.git", branch: "main", access: "r" }] })).toEqual([
       "repos.1.folder: two repositories cannot share a folder",
     ]);
-    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "main" }, { url: "https://github.com/a/web", branch: "dev", folder: "again" }] })).toEqual([
+    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "main", access: "r" }, { url: "https://github.com/a/web", branch: "dev", folder: "again", access: "r" }] })).toEqual([
       "repos.1.url: this repository is listed twice",
     ]);
-    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "main..dev" }] })).toEqual(["repos.0.branch: must be a branch name"]);
-    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "-b evil" }] })[0]).toContain("repos.0.branch");
+    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "main..dev", access: "r" }] })).toEqual(["repos.0.branch: must be a branch name"]);
+    expect(problemsOf({ repos: [{ url: "https://github.com/a/web.git", branch: "-b evil", access: "r" }] })[0]).toContain("repos.0.branch");
   });
 
   it("refuses a variable that would re-point the platform's wiring", () => {
@@ -336,7 +336,7 @@ describe("generated files", () => {
   });
 
   it("gives a builder the key of its own git hosts only, and a sandbox none", () => {
-    const set = generate({ repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main" }] });
+    const set = generate({ repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", access: "r" }] });
     const pod = objectOf(set, "Job").spec.template.spec;
     expect(pod.volumes.flatMap((volume: Json) => volume.secret?.secretName ?? [])).toEqual(["github-key"]);
     expect(pod.initContainers[0].env.find((entry: Json) => entry.name === "BUILD_KNOWN_HOSTS").value).not.toContain("git.example.net");
@@ -385,7 +385,7 @@ describe("generated files", () => {
     const set = generate({
       name: "on",
       env: [...words.map((value, index) => ({ name: `WORD_${index}`, value })), { name: "N", value: "y" }],
-      repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", folder: "no" }],
+      repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", folder: "no", access: "r" }],
     });
     for (const file of set.files.filter((entry) => entry.path.endsWith(".yaml"))) {
       expect(parseAllDocuments(file.content, { version: "1.1" }).map((doc) => doc.toJS())).toEqual(parseAllDocuments(file.content).map((doc) => doc.toJS()));
@@ -450,13 +450,13 @@ describe("generated files", () => {
     expect(notes).toContain("Secret `github-key`, item `id_rsa`, for github.com");
     // whose environment it is, and what its disk will hold
     expect(notes).toContain(`Claw org \`${TEST_CLAW_ORG}\`. Its disk will hold the code of these repositories`);
-    expect(at("- git.example.net/acme/web, branch `main`\n- github.com/acme-org/shared-lib, branch `release/1.x`")).toBeLessThan(at("## Add and apply, in this order"));
+    expect(at("- git.example.net/acme/web, branch `main`, read and write: its sandboxes can push to it\n- github.com/acme-org/shared-lib, branch `release/1.x`, read only")).toBeLessThan(at("## Add and apply, in this order"));
     expect(notes).toContain("`clone` runs first and is the only one with the git key");
     expect(notes).not.toMatch(/build note|verb `get` on `jobs`/i);
   });
 
   it("refuses a repository on a git host the gateway does not serve or with no builder key", () => {
-    expect(() => generate({ repos: [{ url: "https://gitlab.example.org/acme/web.git", branch: "main" }] })).toThrow(GenerationRefused);
+    expect(() => generate({ repos: [{ url: "https://gitlab.example.org/acme/web.git", branch: "main", access: "r" }] })).toThrow(GenerationRefused);
     const { "github.com": _github, ...builderGitHosts } = TEST_CLUSTER.builderGitHosts;
     expect(() => generateEnvironmentFiles({ settings: testSettings(), lists: TEST_LISTS, cluster: { ...TEST_CLUSTER, builderGitHosts }, requestId: "req-1" })).toThrow(
       "your organization has no builder key for github.com",

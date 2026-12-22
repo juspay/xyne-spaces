@@ -4,7 +4,6 @@ import { TriangleAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
-  addedRepoUrls,
   getSandboxEnvironmentRequest,
   isStoredProfile,
   NEW_GIT_ORG_TEXT,
@@ -17,6 +16,7 @@ import {
   type SandboxEnvironmentPreview,
   type SandboxEnvironmentRequestDetail,
   type SandboxOrgState,
+  type SandboxRepoAccess,
 } from '@/services/claw/sandboxEnvironmentRequestsService';
 import { sandboxEnvironmentRequestKey } from '../hooks/adminQueryKeys';
 import { shownDetail, type ShownSandboxRequest } from '../sandboxApproval';
@@ -27,6 +27,7 @@ import {
 import { environmentFieldProblems } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
 import { visible } from '../../../../../../../../packages/xyne-claw-shared/src/sandbox-env/hidden-characters';
 import {
+  addedRepos,
   isBroughtStep,
   profileChanges,
   type ProfileChange,
@@ -35,7 +36,8 @@ import {
 // Everything an approval covers is drawn here, and what the browser can work out itself is never taken from claw-auth's
 // word: the git orgs, the commands to look at twice, whether "Now" is the stored profile. A text goes through visible()
 // first, so a character nobody would see is written as its number. What can't be drawn in full says so, and the service
-// (approveSandboxEnvironmentRequest) then refuses to approve it.
+// (approveSandboxEnvironmentRequest) then refuses to approve it. Each repository's access is drawn with it, and one its
+// sandboxes may push to (read and write) is marked, so the approver sees which ones those are.
 
 function Entry({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
@@ -93,6 +95,22 @@ function NewMark(): ReactElement {
     <Badge variant='outline' className='ml-1 border-warning/50 px-1.5 py-0 text-warning'>
       New
     </Badge>
+  );
+}
+
+/** What a sandbox may do with a repository. Read and write stands out: its sandboxes can push to it. */
+function AccessMark({ access }: { access: SandboxRepoAccess }): ReactElement {
+  return (
+    <>
+      {' '}
+      {access === 'rw' ? (
+        <span className='rounded border border-warning/50 bg-warning/5 px-1 font-sans font-medium text-warning'>
+          Read and write: its sandboxes can push to it
+        </span>
+      ) : (
+        <span className='font-sans text-muted-foreground'>· Read only</span>
+      )}
+    </>
   );
 }
 
@@ -185,11 +203,14 @@ function GitOrgs({
   orgs,
   orgTokens,
   warnings,
+  canPush,
 }: {
   /** null: an address of the request can't be read, so its orgs are not known. */
   orgs: SandboxOrgState[] | null;
   orgTokens: SandboxEnvironmentRequestDetail['orgTokens'];
   warnings: SandboxApprovalWarnings | null;
+  /** Whether one of the repositories is read and write: its sandboxes can push to it. */
+  canPush: boolean;
 }): ReactElement | null {
   if (!orgs) return <Problems problems={['The git orgs of its repositories cannot be read.']} />;
   if (orgs.length === 0) return null;
@@ -231,7 +252,8 @@ function GitOrgs({
       {orgs.length > 1 && (
         <Notice title={`The repositories are in ${orgs.length} git orgs`}>
           <span className='text-xs text-muted-foreground'>
-            One sandbox can read and write code of all of them. Check that this is meant.
+            One sandbox can read the code of all of them
+            {canPush ? ', and push to those marked read and write' : ''}. Check that this is meant.
           </span>
         </Notice>
       )}
@@ -336,10 +358,16 @@ function Settings({ detail }: { detail: SandboxEnvironmentRequestDetail }): Reac
           <span key={index} className='block font-mono'>
             {repo.url} @ {repo.branch}
             {repo.folder ? ` → ${repo.folder}` : ''}
+            <AccessMark access={repo.access} />
           </span>
         ))}
       </Entry>
-      <GitOrgs orgs={orgs} orgTokens={orgTokens} warnings={warnings} />
+      <GitOrgs
+        orgs={orgs}
+        orgTokens={orgTokens}
+        warnings={warnings}
+        canPush={fields.repos.some(repo => repo.access === 'rw')}
+      />
       <LinesToCheck commands={commandWarnings(detail.fields)} />
       {fields.env.length > 0 && (
         <Entry label='Variables (plain, visible in the sandbox)'>
@@ -403,17 +431,43 @@ const FIELD_TEXT: Record<string, string> = {
   auxRepos: 'Repositories',
 };
 
-/** A repository of a profile in one line; one that is not exactly that (an odd member) as JSON. */
-function listedRepoText(entry: unknown): string {
-  if (!isRecord(entry)) return JSON.stringify(entry);
-  const { name, url, defaultBranch, workDir, ...other } = entry;
+const isAccess = (value: unknown): value is SandboxRepoAccess => value === 'r' || value === 'rw';
+
+/**
+ * A repository of a profile in one line, with the access an added one has (one approved with the environment has its
+ * access in the approval, not here); one that is not exactly that (an odd member) as JSON.
+ */
+function listedRepo(entry: unknown): { text: string; access?: SandboxRepoAccess } {
+  if (!isRecord(entry)) return { text: JSON.stringify(entry) };
+  const { name, url, defaultBranch, workDir, access, ...other } = entry;
   const plain =
     Object.keys(other).length === 0 &&
     [name, url, defaultBranch].every(text => typeof text === 'string' && !/\s/.test(text)) &&
-    workDir === `/workspace/${String(name)}`;
-  return plain
-    ? `${String(url)} @ ${String(defaultBranch)} → ${String(workDir)}`
-    : JSON.stringify(entry);
+    workDir === `/workspace/${String(name)}` &&
+    (access === undefined || isAccess(access));
+  if (!plain) return { text: JSON.stringify(entry) };
+  const text = `${String(url)} @ ${String(defaultBranch)} → ${String(workDir)}`;
+  return isAccess(access) ? { text, access } : { text };
+}
+
+/** A profile's repositories, one a line, each with its access mark when it has one. */
+function RepoLines({ entries }: { entries: readonly unknown[] }): ReactElement {
+  if (entries.length === 0) return <pre className={`mt-1 ${code}`}>None</pre>;
+  return (
+    <div className='mt-1 flex flex-col'>
+      {entries.map((entry, index) => {
+        const { text, access } = listedRepo(entry);
+        return (
+          // entries have no id of their own, and are drawn as they are
+          // eslint-disable-next-line react/no-array-index-key
+          <span key={index} className={`block ${code}`}>
+            {text}
+            {access && <AccessMark access={access} />}
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 /** A profile field's value, all of it, as the reviewer reads it. */
@@ -421,9 +475,6 @@ function valueText(field: string, value: unknown): string {
   if (field.endsWith('TimeoutMs')) return timeoutText(value);
   if (value === undefined) return 'None';
   if (field === 'steps' && Array.isArray(value)) return stepsText(value) || 'None';
-  if (field === 'auxRepos' && Array.isArray(value)) {
-    return value.map(listedRepoText).join('\n') || 'None';
-  }
   if (typeof value === 'string') return value || 'Empty';
   return JSON.stringify(value, null, 2);
 }
@@ -441,14 +492,20 @@ function Change({ change }: { change: ProfileChange }): ReactElement {
         {sides.map(([label, value]) => (
           <div key={label} className='min-w-0 rounded-lg border border-border bg-background p-2'>
             <span className='text-xs text-muted-foreground'>{label}</span>
-            <pre className={`mt-1 ${code}`}>{valueText(field, value)}</pre>
+            {field === 'auxRepos' && Array.isArray(value) ? (
+              <RepoLines entries={value} />
+            ) : (
+              <pre className={`mt-1 ${code}`}>{valueText(field, value)}</pre>
+            )}
           </div>
         ))}
       </div>
       {field === 'auxRepos' && (
         <span className='text-xs text-muted-foreground'>
           An added repository is not on the disk: a sandbox clones it when it starts, through the
-          git gateway. A run can read and write it.
+          git gateway. Each added one is read only or read and write, as marked; read and write
+          means its sandboxes can push to it. The ones the profile has keep the access they were
+          approved with.
         </span>
       )}
     </div>
@@ -493,6 +550,7 @@ function ProfileEdit({
   const { before, after } = profiles;
   const { workspaceId } = edit;
   const changes = profileChanges(before, after);
+  const added = addedRepos(before['auxRepos'], after['auxRepos']) ?? [];
   const steps = Array.isArray(after['steps']) ? (after['steps'] as unknown[]) : [];
   // a step the profile has already is not checked again, unless it isn't sure that it has it
   const isBrought = isStored ? isBroughtStep(before['steps']) : (): boolean => true;
@@ -516,9 +574,13 @@ function ProfileEdit({
       ))}
       {workspaceId && <Workspace id={visible(workspaceId)} warnings={warnings} />}
       <GitOrgs
-        orgs={shownOrgs(addedRepoUrls(before, after), detail)}
+        orgs={shownOrgs(
+          added.map(repo => repo.url),
+          detail,
+        )}
         orgTokens={orgTokens}
         warnings={warnings}
+        canPush={added.some(repo => repo.access === 'rw')}
       />
       <LinesToCheck commands={commands} />
       {!isStored && (

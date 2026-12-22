@@ -6,7 +6,8 @@
  * by another. It goes through the same queue as a new environment (requests.ts); this file says what such a change may be.
  *
  *   may change    the display name, the description, the two timeouts, the boot steps
- *   may be added  repositories, after the ones the profile has
+ *   may be added  repositories, after the ones the profile has, each read only or read and write as the person who asks
+ *                 picked it (`access`, no default). One the profile has keeps its access: a change can't touch it
  *   never         everything else, with one answer: ask for a new environment. A built-in profile changes only in code
  *                 (repo-configs.ts)
  *
@@ -36,7 +37,7 @@ import { parseRepoSetupConfig, parseRepoSetupConfigForSave, templateDiskRecordFr
 import type { OrgProfiles, ProfileRow } from "../sandbox-profile-store.js";
 import { splitApprovedConfig } from "./approved-record.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
-import { FOLDER_PATTERN, SECRET_VALUE_PATTERNS, gatewayRepoProblems, isBranchName, resolveRepos, unstorableText } from "./settings.js";
+import { FOLDER_PATTERN, REPO_ACCESS, SECRET_VALUE_PATTERNS, gatewayRepoProblems, isBranchName, resolveRepos, unstorableText } from "./settings.js";
 
 type Config = Readonly<Record<string, unknown>>;
 
@@ -70,7 +71,14 @@ export const profileChangesShape = z.strictObject({
   idleTimeoutMs: positiveMs.nullable().optional(),
   steps: z.array(z.looseObject({ type: z.string() })).optional(),
   addRepos: z
-    .array(z.strictObject({ url: z.string().trim().min(1).max(512), branch: z.string().refine(isBranchName, "must be a branch name"), folder: z.string().regex(FOLDER_PATTERN, "must be letters, digits, '.', '_' or '-', and not start with a dot").optional() }))
+    .array(
+      z.strictObject({
+        url: z.string().trim().min(1).max(512),
+        branch: z.string().refine(isBranchName, "must be a branch name"),
+        folder: z.string().regex(FOLDER_PATTERN, "must be letters, digits, '.', '_' or '-', and not start with a dot").optional(),
+        access: REPO_ACCESS,
+      }),
+    )
     .max(MOST_REPOS)
     .optional(),
 });

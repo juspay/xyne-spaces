@@ -589,7 +589,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
 
     it("adds a repository after the ones there are, with the first token of its org, which waits for the approval", async () => {
       const org = "github.com/new-org";
-      const add = { addRepos: [{ url: "https://github.com/new-org/lib.git", branch: "main" }] };
+      const add = { addRepos: [{ url: "https://github.com/new-org/lib.git", branch: "main", access: "rw" as const }] };
       const choices = await call("POST", "/orgs", "asker", {}, { repos: [add.addRepos[0]!.url], forEdit: true });
       expect(choices.json().data).toMatchObject({ orgs: [{ org, state: "missing" }], refused: [] });
       expect((await send(add)).json().error).toContain(`${org}: your organization has no git token for this org yet`);
@@ -612,7 +612,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       queue.rows[0]!.fields = fields;
       expect((await call("GET", `/${ID}`, "admin")).json().data).toMatchObject({ orgs: [{ org, state: "new-token" }], warnings: { isNew: { orgs: [org] } }, edit: { problems: [] } });
       const edit = await prepareEdit(ID);
-      expect([edit.orgTokens, edit.config["auxRepos"]]).toEqual([{ [org]: hashOf("first") }, [{ name: "lib", url: "https://github.com/new-org/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }]]);
+      expect([edit.orgTokens, edit.config["auxRepos"]]).toEqual([{ [org]: hashOf("first") }, [{ name: "lib", url: "https://github.com/new-org/lib.git", defaultBranch: "main", workDir: "/workspace/lib", access: "rw" }]]);
       const { orgTokens: _org, ...unseen } = edit;
       expect((await call("POST", `/${ID}/approve`, "admin", await editProof(ID, unseen), {})).json().code).toBe("challenge-wrong-action");
       expect((await call("POST", `/${ID}/approve`, "admin", await editProof(ID, edit), {})).status).toBe(200);
@@ -653,7 +653,7 @@ describe("sandbox environment actions and the data plane's passkey check", () =>
       const form = (await call("GET", "/profiles/acme-web", "asker")).json().data as unknown as Form;
       expect(form.config).not.toHaveProperty("approvedRequest");
       expect([form.baseHash, form.stored]).toEqual([await sandboxProfileConfigHash(before.config), before.config]);
-      const sent = await call("POST", "/profiles/acme-web/edits", "asker", {}, await bodyOf("acme-web", form, { description: "for the web team", addRepos: [{ url: "https://github.com/acme-org/later.git", branch: "main" }] }));
+      const sent = await call("POST", "/profiles/acme-web/edits", "asker", {}, await bodyOf("acme-web", form, { description: "for the web team", addRepos: [{ url: "https://github.com/acme-org/later.git", branch: "main", access: "r" }] }));
       expect(sent.status, sent.text).toBe(200);
       const envId = sent.json().data["id"] as string;
       const envEdit = await prepareEdit(envId);

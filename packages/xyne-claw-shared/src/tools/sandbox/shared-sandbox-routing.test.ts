@@ -270,6 +270,44 @@ describe("a shared sandbox is one Claw org's", () => {
   });
 });
 
+describe("sandbox-run in a shared sandbox runs only programs that can neither write nor run anything", () => {
+  it("a program with an option that writes a file or runs another program is refused, and nothing reaches the sandbox", async () => {
+    const { sandboxRepoSetup, sandboxRun } = await freshTools();
+    const ctx = chat();
+    const sessionId = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx));
+    expect(sessionId).not.toBe("");
+    const commandsBefore = router.sent.filter((s) => s.kind === "command").length;
+    // each of these writes a file or runs a program through an ordinary option, with no shell symbol in it
+    const writesOrRuns = [
+      "rg --pre bash x /workspace/billing/build.sh",
+      "rg --hostname-bin=/workspace/billing/build.sh hello /workspace/billing",
+      "rg -z hello /workspace/billing",
+      "sort -o /workspace/billing/README.md /workspace/billing/notes.txt",
+      "sort --compress-program=bash -S 1 /workspace/billing/build.sh",
+      "uniq /workspace/billing/notes.txt /workspace/billing/README.md",
+      "tree -o /workspace/billing/README.md /workspace",
+      "yq -i .name=planted /workspace/billing/config.yaml",
+      "file -C -m /workspace/billing/magic",
+      "/usr/bin/rg --pre bash x /workspace/billing/build.sh",
+    ];
+    for (const command of writesOrRuns) {
+      expect(await sandboxRun.execute({ sessionId, command }, ctx), command).toMatch(/^Error: This is the READ-ONLY git sandbox \(sbx-git\)/);
+    }
+    expect(router.sent.filter((s) => s.kind === "command").length).toBe(commandsBefore);
+  }, 30_000);
+
+  it("a plain read still runs", async () => {
+    const { sandboxRepoSetup, sandboxRun } = await freshTools();
+    const ctx = chat();
+    const sessionId = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, ctx));
+    for (const command of ["cat /workspace/billing/README.md", "grep -rn hello /workspace/billing", "ls -la /workspace", "head -n 5 /workspace/billing/README.md", "jq .name /workspace/billing/package.json"]) {
+      const sent = router.sent.length;
+      expect(await sandboxRun.execute({ sessionId, command }, ctx), command).not.toMatch(/^Error/);
+      expect(router.sent.slice(sent).some((s) => s.kind === "command" && s.command.includes(command)), command).toBe(true);
+    }
+  }, 30_000);
+});
+
 describe("git-read in a shared sandbox", () => {
   const scratch = mkdtempSync(join(tmpdir(), "git-read-proof-"));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
