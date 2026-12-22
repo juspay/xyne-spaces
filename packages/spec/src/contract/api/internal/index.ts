@@ -6,8 +6,8 @@ import { transitProxy } from './transit-proxy/index.js';
 import { appsChatActionResponseSchema } from '../apps/chat/index.js';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
-// ─── Claw run callbacks): `x-s2s-key` must be INTERNAL_S2S_KEY or XYNE_CLAW_S2S_KEY, checked ───
-// ─── by the controllers. Bodies are open here: the controllers check them as app.ts did, ───────
+// ─── Claw run callbacks): claw-auth calls them with its service assertion, checked by the ───────
+// ─── controllers. Bodies are open here: the controllers check them as app.ts did, ───────────────
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
 
 const body = z.unknown();
