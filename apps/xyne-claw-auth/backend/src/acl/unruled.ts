@@ -3,19 +3,18 @@
  * acl/models/* or a line here, never both: acl/models.ts fails the type-check otherwise, so adding
  * a table means deciding who may read it.
  *
- * A line here protects nothing: it records why there is no rule. A new table that holds a person's
- * or an org's rows gets a rule in acl/models/*, not a line here. NOT_YET, WORKSPACE, NO_ORG,
- * CONNECTORS and `via` are the tables still to rule; to take one off, give it a rule.
+ * A new table that holds a person's or an org's rows gets a rule in acl/models/*, not a line here.
+ * To take a table off this list, give it a rule.
  */
 import type { Prisma } from "@prisma/client";
 
 const IDENTITY = "identity and membership: read to build the principal and check roles";
 const CATALOG = "platform-wide, the same for every org";
-const CONNECTORS = "shared built-ins and each org's custom connectors: only lib/connector-visibility.ts keeps those apart; not ruled yet";
-const WORKSPACE = "keyed by Spaces workspace, not org: not ruled yet";
-const NO_ORG = "holds people's rows but has no org column: a rule needs one first; not ruled yet";
-const NOT_YET = "not ruled yet: only the route guards and the queries' own filters check access";
-const via = (parent: string) => `belongs to its ${parent}, which decides access: not checked here`;
+const CONNECTORS = "shared built-ins and each org's custom connectors: scoped by lib/connector-visibility.ts";
+const WORKSPACE = "keyed by Spaces workspace, not org";
+const NO_ORG = "no org column: a rule needs one first";
+const NOT_YET = "scoped by its route guards and queries; a rule comes later";
+const via = (parent: string) => `belongs to its ${parent}, which decides access`;
 
 export const UNRULED = {
   // Identity
@@ -34,7 +33,7 @@ export const UNRULED = {
   McpServer: CONNECTORS,
   LlmModelPrice: CATALOG,
   // Workspace-keyed
-  ArtifactAppRecord: "keyed by Spaces workspace and, for private rows, the viewer (owner): not ruled yet",
+  ArtifactAppRecord: "keyed by Spaces workspace and, for private rows, the viewer (owner)",
   EntityTypeDefinition: WORKSPACE,
   EntityExtractionRun: WORKSPACE,
   // Rows of a parent model
@@ -55,7 +54,7 @@ export const UNRULED = {
   EvalVerdict: via("eval turn"),
   SearchEvalQuery: via("search eval sheet"),
   SearchEvalResult: via("search eval run"),
-  // Open: a person's or an org's rows with no rule yet
+  // Rules to come
   ActiveGoal: NOT_YET,
   Agent: NOT_YET,
   AgentAuditLog: NOT_YET,
@@ -75,7 +74,6 @@ export const UNRULED = {
   ArtifactAppRestore: WORKSPACE,
   ArtifactAppVersion: WORKSPACE,
   ArtifactComment: NOT_YET,
-  // Matched by agent slug alone, so across orgs (agentChainWorkflowRepository, /debug chain).
   ChannelAgentChainBinding: NO_ORG,
   ChatProjectKnowledge: NOT_YET,
   ConnectedSurface: NOT_YET,

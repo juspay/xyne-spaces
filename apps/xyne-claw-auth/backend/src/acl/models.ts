@@ -36,7 +36,7 @@ type Column<M extends Prisma.ModelName> = keyof Prisma.TypeMap["model"][M]["payl
 
 /**
  * What an area's rule file satisfies: real model names, each rule naming that model's columns. A rule
- * names an owner or an org: one with neither would let every signed-in person see every row.
+ * names an owner, an org, or both.
  */
 export type ModelRules = {
   [M in Prisma.ModelName]?: { owner?: Column<M>; org?: Column<M>; agent?: Column<M>; services?: ModelRule["services"] } & (

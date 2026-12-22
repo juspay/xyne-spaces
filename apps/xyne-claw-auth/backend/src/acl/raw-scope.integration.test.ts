@@ -60,7 +60,7 @@ describe.skipIf(!DB_URL)("rawScope on a real Postgres", () => {
     await run("a2", as(person(a, org1)), org1, "other", `${t}-private`);
     await run("b1", as(person(b, org1)), org1);
     await run("c1", as(person(c, org2)), org2);
-    // The same person and the same agent slug in the other org: neither may show up in org 1.
+    // The same person and the same agent slug in the other org.
     await run("a-elsewhere", as(person(a, org2)), org2);
     await run("helper-elsewhere", as(agentRun("helper", org2)), org2);
     await run("agent-helper", as(agentRun("helper")), org1);

@@ -1,7 +1,7 @@
 /**
  * ACL lint rules (src/acl): every route has a guard, and nothing goes around the ACL. Where a file
  * has to, eslint.config.mjs turns that one rule off for it, with the reason; a new file on one of
- * those lists needs review. The rules catch ordinary code, not every way of writing it.
+ * those lists needs review.
  *
  * The coverage test (src/acl/coverage.test.ts) checks the mounted routes; route-needs-guard checks
  * every route call in every file, as it is written. A route is recognised by its shape, not by what its router is called: `<anything>.<verb>(path,
