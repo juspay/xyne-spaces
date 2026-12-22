@@ -457,9 +457,12 @@ contract's check; `unwrap` into the SDK's response shape; and the error envelope
 for every refusal, whether a step writes it (a request that breaks its contract, a
 missing manifest rule, the encryption service's verdict, a controller's
 `ContractError`: `controllerError`, with its `code` kept as the reason) or passes
-it on (an `SdkApiError`, an `AppError`, an upload or body limit). Guards restate
-protection the product route gets from somewhere that does not apply under
-`/api/sdk`. A page or file answer (the Vespa schema) is written as
+it on (an `SdkApiError`, an `AppError`, an upload or body limit). A copy's checks
+and controller see its product route's method and address, with the request's
+ids (`POST /api/tickets/t1` for `PATCH /api/sdk/v3/tickets/t1`), so a check keyed
+by the URL (the route ACL) decides as it does for the product. Guards add what the
+SDK asks for besides, or restate protection the product route gets from somewhere
+a copy does not reach. A page or file answer (the Vespa schema) is written as
 the product route writes it; so are its own plain-text refusals.
 
 An operation id that resolves to a direct route re-enters the SDK API's router at

@@ -57,7 +57,7 @@ import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProx
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { clawUserLogin, clawUserPath } from './clawUser';
-import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, findContract, registerContract, registerCopyOf } from './contractGate';
+import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, findContract, productRouteOf, registerContract, registerCopyOf } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
 import { answerForCaller } from './answerEncryption';
@@ -649,6 +649,21 @@ function validate(contract: AnyRouteContract, invalidRequest?: InvalidRequest): 
   };
 }
 
+/**
+ * The method and path a route's checks and controller see. For a copy of a product route (an SDK
+ * API address, mountSdkCopy) that is the product route, with this request's ids
+ * (`POST /api/tickets/t1` for `PATCH /api/sdk/v3/tickets/t1`), so a check keyed by the URL (the
+ * route ACL, which names the resource after the path's first segment) decides as it does for the
+ * product's own callers. Any other route sees its request's own method and path.
+ */
+function routeOf(req: Request, params: unknown): { method: string; path: string } {
+  const product = req.apiContract ? productRouteOf(req.apiContract) : undefined;
+  if (!product) return { method: req.method, path: req.originalUrl.split('?')[0] ?? '' };
+  const values = (params ?? req.params) as Record<string, unknown>;
+  const path = product.path.replace(/:(\w+)/g, (_, name: string) => encodeURIComponent(String(values[name] ?? '')));
+  return { method: product.method, path: `${API_PREFIX}${path}` };
+}
+
 function checkInput(req: Request): CheckInput<AnyRouteContract> {
   const state = checked.get(req);
   return {
@@ -657,7 +672,7 @@ function checkInput(req: Request): CheckInput<AnyRouteContract> {
     body: (state ? state.body : req.body) as never,
     user: req.user,
     app: appCaller(req),
-    route: { method: req.method, path: req.originalUrl.split('?')[0] },
+    route: routeOf(req, state?.params),
     headers: req.headers,
     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
     protocol: req.protocol,

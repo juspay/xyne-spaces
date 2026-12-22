@@ -30,9 +30,10 @@ import { V3 } from './v3';
 /**
  * A check that runs before the handler and throws an `SdkApiError` to refuse.
  *
- * For the routes whose product counterpart is protected by something that does
- * not apply under /api/sdk — a URL-keyed ACL, or nothing at all — so the
- * protection is restated here rather than assumed.
+ * A copy runs its product route's own checks, the URL-keyed route ACL included
+ * (its checks see the product route's address: routeOf in framework/api.ts).
+ * Guards add what the SDK asks for besides, or restate protection the product
+ * route gets from somewhere a copy does not reach.
  */
 type Guard = (req: Request) => Promise<void>;
 
@@ -671,9 +672,9 @@ const ROUTES: readonly DirectRoute[] = [
 
   /*
    * Ticket field update, including custom form fields and tags. The product
-   * route is guarded only by the URL-keyed ACL, which does not apply under
-   * /api/sdk, so its protection is restated: the TICKETS write grant, and a
-   * ticket the caller can see in their own workspace.
+   * route's own route ACL runs on the copy (as `POST /api/tickets/:ticketId`);
+   * the SDK also asks for the TICKETS write grant, and a ticket the caller can
+   * see in their own workspace.
    */
   {
     method: 'patch',
