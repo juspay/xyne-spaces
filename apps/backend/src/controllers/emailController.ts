@@ -926,6 +926,10 @@ export class EmailController {
 
       reply.status(200);
       reply.header('Cache-Control', 'no-store');
+      // Sealed history opens only in the persona's own browser: another member gets none, not markers.
+      if (userId !== personaUserId && JSON.stringify(transcript.data ?? []).includes('⟦ref:')) {
+        return { available: false, messages: [] };
+      }
       return { available: true, agentSlug, ...transcript };
     } catch (error: any) {
       if (error instanceof ContractError) throw error;
