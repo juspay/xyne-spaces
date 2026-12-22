@@ -138,7 +138,6 @@ export class BitbucketManager {
       const url = this.buildPullRequestUrl(projectName, repoName);
 
       // The PR leaves the system: DLP tokens go out as placeholders.
-      ticketTitle = ticketTitle && stripDlpTokens(ticketTitle);
       ticketDescription = ticketDescription && stripDlpTokens(ticketDescription);
       let prTitle = 'Xyne Generated PR';
       if (xyneId) {

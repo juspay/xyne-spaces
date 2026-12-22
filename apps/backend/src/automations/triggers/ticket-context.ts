@@ -3,7 +3,6 @@ import { ChannelType, EmailType, TicketPriority, TicketStatusV2 } from '@xyne/sh
 import { db } from '@/database/client';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 const DESK_CHANNEL_TYPES: ReadonlySet<ChannelType> = new Set([
   ChannelType.EMAIL,
@@ -235,13 +234,7 @@ export async function loadTicketLinks(
   const children = childIds.length
     ? await db.ticket.findMany({ where: { id: { in: childIds } }, select: LINKED_TICKET_SELECT })
     : [];
-  // Titles leave the system through webhook, message, email and notify steps: DLP tokens go out as placeholders.
-  const withPlaceholders = <T extends { title: string | null }>(linked: T): T => ({
-    ...linked,
-    title: linked.title ? stripDlpTokens(linked.title) : linked.title,
-  });
-  const parent = parentMapping?.ticket ?? null;
-  return { parentTicket: parent ? withPlaceholders(parent) : null, subTickets: children.map(withPlaceholders) };
+  return { parentTicket: parentMapping?.ticket ?? null, subTickets: children };
 }
 
 export async function buildTicketContext(ticket: TicketLike): Promise<TicketContext> {
