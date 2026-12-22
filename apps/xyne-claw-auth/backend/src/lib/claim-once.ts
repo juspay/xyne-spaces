@@ -11,23 +11,34 @@ const log = createLogger("claim-once");
 
 /** While Redis is down its client queues commands and retries for ever: stop waiting after this. */
 const CLAIM_TIMEOUT_MS = 2_000;
+const RETRY_GAP_MS = 1_000;
 
 export type Claim = "fresh" | "replay" | "unavailable";
 
-export async function claimOnce(key: string, ttlSeconds: number): Promise<Claim> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    const set = await Promise.race([
-      redisService.getConnection().set(key, "1", "EX", ttlSeconds, "NX"),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`no answer in ${CLAIM_TIMEOUT_MS} ms`)), CLAIM_TIMEOUT_MS);
-      }),
-    ]);
-    return set === "OK" ? "fresh" : "replay";
-  } catch (err) {
-    log.error(`[claim-once] Redis can't answer for ${key.split(":")[0]}: ${errMsg(err)}`);
-    return "unavailable";
-  } finally {
-    clearTimeout(timer);
+/** `waitMs`: how long the caller can wait for a Redis that is down or answers with an error. */
+export async function claimOnce(key: string, ttlSeconds: number, waitMs = CLAIM_TIMEOUT_MS): Promise<Claim> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const set = await Promise.race([
+        redisService.getConnection().set(key, "1", "EX", ttlSeconds, "NX"),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`no answer in ${waitMs} ms`)), until - Date.now());
+        }),
+      ]);
+      return set === "OK" ? "fresh" : "replay";
+    } catch (err) {
+      // An error answer claimed nothing, so the same key can be tried again. A command still
+      // waiting is never sent twice: it uses up the whole wait.
+      if (waitMs > CLAIM_TIMEOUT_MS && Date.now() + RETRY_GAP_MS < until) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_GAP_MS));
+        continue;
+      }
+      log.error(`[claim-once] Redis can't answer for ${key.split(":")[0]}: ${errMsg(err)}`);
+      return "unavailable";
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

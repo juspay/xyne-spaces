@@ -183,12 +183,16 @@ describe("Spaces webhooks: only the signed agent-app route remains", () => {
     }
   });
 
-  it("the agent route takes an event token once: 401 when used before, 503 when Redis can't say", async () => {
+  it("the agent route takes an event token once: 401 when used before, held while Redis can't say", async () => {
     const event = { jti: "j1", purpose: "event", spacesUserId: "u1", workspaceId: "ws-1" } as never;
     vi.mocked(verifySpacesEvent).mockResolvedValueOnce(event).mockResolvedValueOnce(event);
     getConnection.mockReturnValueOnce({ set: async () => null });
     const used = await post("/webhook/app/app-1");
     expect([used.status, await used.json()]).toEqual([401, { success: false, error: "event replayed" }]);
-    expect((await post("/webhook/app/app-1")).status).toBe(503);
+
+    // No Redis at first, then it answers.
+    getConnection.mockImplementationOnce(() => { throw new Error("down"); }).mockReturnValueOnce({ set: async () => null });
+    const held = await post("/webhook/app/app-1");
+    expect([held.status, await held.json()]).toEqual([401, { success: false, error: "event replayed" }]);
   });
 });

@@ -46,4 +46,24 @@ describe("claimOnce", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await claim).toBe("unavailable");
   });
+
+  it("given longer, waits for the one command it sent", async () => {
+    m.set.mockReturnValue(new Promise((resolve) => setTimeout(() => resolve("OK"), 90_000)));
+    const claim = claimOnce("k:4", 900, 120_000);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(await claim).toBe("fresh");
+    expect(m.set).toHaveBeenCalledOnce();
+  });
+
+  it("given longer, tries again after an error, and gives up in the end", async () => {
+    m.set.mockRejectedValueOnce(new Error("READONLY")).mockResolvedValueOnce("OK");
+    const claim = claimOnce("k:5", 900, 120_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await claim).toBe("fresh");
+
+    m.set.mockRejectedValue(new Error("down"));
+    const never = claimOnce("k:6", 900, 120_000);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await never).toBe("unavailable");
+  });
 });

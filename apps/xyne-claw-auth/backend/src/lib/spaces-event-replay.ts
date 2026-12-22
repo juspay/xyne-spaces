@@ -6,8 +6,8 @@ import { claimOnce, type Claim } from "./claim-once.js";
 
 const EVENT_REPLAY_TTL_SEC = 900;
 
-export function claimEventJti(jti: string): Promise<Claim> {
-  return claimOnce(`spaces-event-replay:${jti}`, EVENT_REPLAY_TTL_SEC);
+export function claimEventJti(jti: string, waitMs?: number): Promise<Claim> {
+  return claimOnce(`spaces-event-replay:${jti}`, EVENT_REPLAY_TTL_SEC, waitMs);
 }
 
 /** The same for delegation tokens (x-spaces-delegation) bound to one request. */

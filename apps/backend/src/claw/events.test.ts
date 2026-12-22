@@ -62,44 +62,6 @@ describe('claw events', () => {
     fetchMock.mockRestore();
   });
 
-  describe('while claw-auth is unavailable', () => {
-    const event = { eventType: 'DM', payload: { userId: 'alice', workspaceId: 'ws1', content: 'hi' }, timestamp: 't' } as never;
-    const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
-    const unavailable = () => answer(503, { success: false, error: 'Service authentication unavailable' });
-    let fetchMock: jest.SpyInstance;
-    beforeEach(() => {
-      jest.useFakeTimers();
-      fetchMock = jest.spyOn(global, 'fetch');
-    });
-    afterEach(() => {
-      fetchMock.mockRestore();
-      jest.useRealTimers();
-    });
-
-    it('sends the event again, with a new token each time, until it is taken', async () => {
-      fetchMock.mockResolvedValueOnce(unavailable()).mockResolvedValueOnce(unavailable()).mockResolvedValueOnce(answer(200, { ok: true }));
-      const sent = dispatchAgentEvent(agent, event);
-      await jest.advanceTimersByTimeAsync(15_000);
-      expect((await sent).status).toBe(200);
-      const calls = fetchMock.mock.calls.map(([, init]) => init as RequestInit);
-      expect(new Set(calls.map((c) => c.body)).size).toBe(1);
-      expect(new Set(calls.map((c) => decode((c.headers as Record<string, string>)['x-spaces-event']!).jti)).size).toBe(3);
-    });
-
-    it('gives up after two minutes', async () => {
-      fetchMock.mockImplementation(async () => unavailable());
-      const sent = expect(dispatchAgentEvent(agent, event)).rejects.toThrow('status 503');
-      await jest.advanceTimersByTimeAsync(130_000);
-      await sent;
-    });
-
-    it('sends once when anything else fails', async () => {
-      fetchMock.mockImplementation(async () => answer(503, { error: 'busy' }));
-      await expect(dispatchAgentEvent(agent, event)).rejects.toThrow('status 503');
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
-  });
-
   it('sends a sealed message body (Message.content) as the value it holds', async () => {
     const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
     const content = UnreadableString.make('<p>@prad hi</p>');

@@ -31,9 +31,6 @@ export const CLAW_EVENT_HEADER = 'x-spaces-event';
 export { CLAW_EVENT_TYP };
 const EVENT_TOKEN_LIFETIME_SECONDS = 300;
 const DISPATCH_TIMEOUT_MS = 15_000;
-/** How long an event is sent again while claw-auth can't check who is calling, and how often. */
-const UNAVAILABLE_WAIT_MS = 2 * 60_000;
-const UNAVAILABLE_GAP_MS = 5_000;
 
 /**
  * Active Claw agents whose bot user is among `userIds`: a recipient fan-out, so it reads for the
@@ -91,15 +88,7 @@ export function agentEventUrl(appId: string): string {
   return `${base}/claw/api/v1/webhook/app/${encodeURIComponent(appId)}`;
 }
 
-/** claw-auth's 503 when it can't check the caller (verifyAppEvent): nothing of the event was done. */
-function refusedBeforeWork(status: number, text: string): boolean {
-  return status === 503 && /service authentication unavailable/i.test(text);
-}
-
-/**
- * Deliver one event to one Claw agent. Returns the HTTP status and parsed body. Sent again for up
- * to two minutes while claw-auth is unavailable, well inside the five the sender's approval lasts.
- */
+/** Deliver one event to one Claw agent. Returns the HTTP status and parsed body. */
 export async function dispatchAgentEvent(
   agent: AgentInstall,
   event: BaseAppEvent
@@ -116,25 +105,17 @@ export async function dispatchAgentEvent(
   if (typeof payload?.workspaceId === 'string' && payload.workspaceId !== agent.workspaceId) {
     throw new Error('event workspace does not match the agent');
   }
-  const until = Date.now() + UNAVAILABLE_WAIT_MS;
-  let response: globalThis.Response;
-  let text: string;
-  for (;;) {
-    // A token is good for one request, so each try has its own.
-    const token = mintEventToken({ agent, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
-    if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent events');
-    response = await fetch(agentEventUrl(agent.appId), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Source': 'XyneSpaces' },
-      body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
-    });
-    text = await response.text().catch(() => '');
-    if (!refusedBeforeWork(response.status, text) || Date.now() >= until) break;
-    logger.warn('[ClawAgents] claw-auth unavailable; sending the event again', { appId: agent.appId, eventType: event.eventType });
-    await new Promise((resolve) => setTimeout(resolve, UNAVAILABLE_GAP_MS));
-  }
+  const token = mintEventToken({ agent, ...(senderUserId ? { senderUserId } : {}), eventType: String(event.eventType), body });
+  if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent events');
+
+  const response = await fetch(agentEventUrl(agent.appId), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Source': 'XyneSpaces' },
+    body,
+    redirect: 'manual',
+    signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+  });
+  const text = await response.text().catch(() => '');
   if (!response.ok) throw new Error(`agent event delivery failed with status ${response.status}`);
   let parsed: unknown = text;
   try {

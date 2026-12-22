@@ -6883,6 +6883,12 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
 // token (x-spaces-event) it signed: names the sender (sub), the agent's app
 // (app), and binds the exact body (bh). No app secret, and the user comes from
 // the token, never from the body alone.
+/**
+ * How long a message waits for Redis: Spaces sends it once and stops listening after 15 seconds,
+ * but its run still starts. Well inside the five minutes the sender's approval lasts.
+ */
+const EVENT_CLAIM_WAIT_MS = 2 * 60_000;
+
 async function verifyAppEvent(req: Request, res: Response, next: () => void): Promise<void> {
   const appId = req.params["appId"];
   if (typeof appId !== "string" || !appId) {
@@ -6902,7 +6908,7 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
     res.status(401).json({ success: false, error: "invalid event token" });
     return;
   }
-  const claim = await claimEventJti(ev.jti);
+  const claim = await claimEventJti(ev.jti, EVENT_CLAIM_WAIT_MS);
   if (claim === "unavailable") {
     res.status(503).json({ success: false, error: "Service authentication unavailable" });
     return;
