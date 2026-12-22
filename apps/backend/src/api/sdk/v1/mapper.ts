@@ -201,7 +201,7 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'canvases.saveVersion': {
     kind: 'direct',
     method: 'POST',
-    path: (args) => `/canvas/${encodeURIComponent(String(args['canvasId'] ?? ''))}/versions`,
+    path: (args) => `/canvases/${encodeURIComponent(String(args['canvasId'] ?? ''))}/versions`,
   },
   'canvases.renameVersion': { kind: 'mutator', name: 'canvasVersion.rename' },
   'canvases.restoreVersion': { kind: 'mutator', name: 'canvasVersion.restore' },
@@ -597,11 +597,10 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'workspace.deleteClassificationMapping': { kind: 'mutator', name: 'classificationMapping.delete' },
 };
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /** Every operation id v1 serves. */
-// export function v1OperationIds(): string[] {
-//   return Object.keys(V1_MAPPER);
-// }
+/** Every operation id v1 serves. */
+export function v1OperationIds(): string[] {
+  return Object.keys(V1_MAPPER);
+}
 
 /** Resolve an operation id, or undefined when v1 does not define it. */
 export function resolveV1Operation(op: string): V1Target | undefined {
