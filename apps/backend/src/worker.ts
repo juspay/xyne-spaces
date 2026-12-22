@@ -384,6 +384,14 @@ class WorkerService {
         await emailClassificationWorker.start();
       }
 
+      if (appConfig.enableAssignmentDrainWorker) {
+        logger.info('Starting assignment drain worker...');
+        await notificationService.initialize();
+        const { initializeAutomations } = await import('@/automations');
+        await initializeAutomations();
+        await assignmentDrainQueue.initialize();
+      }
+
       // Disabled (LLM)
       // if (appConfig.radar.enabled) {
       //   logger.info('Starting radar execution worker...');
@@ -460,6 +468,10 @@ class WorkerService {
         clearInterval(this.automationTemplateCleanupTimer)
         this.automationTemplateCleanupTimer = null
       }
+      if (appConfig.enableAssignmentDrainWorker) {
+        await assignmentDrainQueue.close();
+      }
+
       const vespaEnabled = appConfig.vespaWorkerEnabled
       const vespaFileWorkerEnabled = appConfig.vespaFileWorkerEnabled
       const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled

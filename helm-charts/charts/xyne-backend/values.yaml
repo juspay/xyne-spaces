@@ -61,6 +61,7 @@ env:
   VESPA_QUERY_URL: http://vespa-search:8080
   STORAGE_PROVIDER: s3
   ENABLE_OTEL_METRICS: "false"
+  ENABLE_ASSIGNMENT_DRAIN_WORKER: "false"
 
 secretEnv:
   DATABASE_URL:
