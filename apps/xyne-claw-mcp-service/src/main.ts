@@ -3,8 +3,7 @@
  *
  * Env:
  *   CLAW_MCP_PORT               listen port (default 3010)
- *   CLAW_DATA_PLANE_PUBLIC_KEYS {"<kid>": "<SPKI PEM>"} for caller xyne-claw-data-plane (run tool calls)
- *   CLAW_SERVICE_PUBLIC_KEYS    {"<kid>": "<SPKI PEM>"} for caller xyne-claw-auth (listing, health, approved writes)
+ *   CLAW_DATA_PLANE_PUBLIC_KEYS {"<kid>": "<SPKI PEM>"} for caller xyne-claw-data-plane, the only one
  *   MCP_ALLOWED_CALLERS         optional comma list of accepted callers
  *   MCP_ALLOWED_HTTP_HOSTS      hosts http launches may reach, internal ones included
  *   MCP_HTTP_ONLY_LISTED        "true": http launches only to MCP_ALLOWED_HTTP_HOSTS
@@ -35,7 +34,7 @@ process.env["SERVICE_NAME"] ||= "xyne-claw-mcp-service";
 
 const verifier = new AssertionVerifier(callerKeysFromEnv());
 if (!verifier.configured) {
-  log.error("[mcp-service] no caller public keys (CLAW_DATA_PLANE_PUBLIC_KEYS / CLAW_SERVICE_PUBLIC_KEYS); refusing to start");
+  log.error("[mcp-service] no caller public keys (CLAW_DATA_PLANE_PUBLIC_KEYS); refusing to start");
   process.exit(1);
 }
 log.info(`[mcp-service] accepting calls from: ${verifier.callerNames.join(", ")}`);

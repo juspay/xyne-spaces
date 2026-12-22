@@ -40,24 +40,16 @@ export async function startMcpOAuth(
   return data.authUrl;
 }
 
-export function createMcpConnection(
-  userId: string,
-  mcpServerId: string,
-  credentials: Record<string, string> = {},
-): Promise<UserConnection> {
+/**
+ * Connect a connector with nothing to type. One that needs credentials is connected on the
+ * dashboard: they are encrypted and signed by an approved browser, which this app isn't.
+ */
+export function createMcpConnection(userId: string, mcpServerId: string): Promise<UserConnection> {
   return clawApiRequest<UserConnection>(`/users/${encodeURIComponent(userId)}/connections`, {
     method: 'POST',
-    body: { mcpServerId, credentials },
+    body: { mcpServerId },
     userId,
   });
-}
-
-/** The Spaces connector authenticates from the session, so it self-connects. */
-export function autoConnectSpaces(userId: string): Promise<unknown> {
-  return clawApiRequest<unknown>(
-    `/users/${encodeURIComponent(userId)}/connections/auto-connect-spaces`,
-    { method: 'POST', body: {}, userId },
-  );
 }
 
 /**
@@ -93,7 +85,7 @@ export function mcpCredentialFields(server: McpServer): CredentialField[] {
 }
 
 /**
- * True when Connect must open a credentials form first.
+ * True when connecting needs credentials typed on the dashboard.
  * Do not decide from DB columns alone — pass registry-resolved fields.
  */
 export function mcpRequiresCredentials(
@@ -101,7 +93,7 @@ export function mcpRequiresCredentials(
   resolvedFields?: readonly CredentialField[],
 ): boolean {
   if (server.oauth) return false;
-  if (server.type === 'google' || server.type === 'microsoft' || server.type === 'xyne-spaces') {
+  if (server.type === 'google' || server.type === 'microsoft') {
     return false;
   }
   if (resolvedFields) return resolvedFields.length > 0;

@@ -468,6 +468,46 @@ describe("listRunCredential", () => {
   });
 });
 
+describe("connectors through the data plane", () => {
+  it("sends each request to its route, for the acting person", async () => {
+    const plane = await import("./data-plane.js");
+    const { mcpExecutor } = await import("../mcp/executor.js");
+    const replies: Record<string, unknown> = {
+      "/v1/mcp/credentials/obtain": { ciphertext: "ct" },
+      "/v1/mcp/grant/start": { flow: "f", url: "https://provider.test" },
+      "/v1/mcp/grant/finish": { ciphertext: "ct" },
+      "/v1/mcp/issued": { ok: true, result: { content: "no such channel", isError: true } },
+      "/v1/mcp/sessions/close": { ok: true, closed: 2 },
+    };
+    const sent: Array<{ path: string; token: string | undefined; body: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      const path = new URL(url).pathname;
+      sent.push({ path, token: init.headers["x-claw-scope-token"], body: JSON.parse(init.body) });
+      return new Response(JSON.stringify(replies[path]), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const actor = { orgId: "org-a", userId: "u1" };
+    const credential = { org: "org-a", user: "u1", path: "creds/mcp/user/srv" };
+    const claim = { org: "org-a", sub: "u1", path: "creds/mcp/user/srv" };
+
+    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box: undefined, required: [], check: undefined })).toBe("ct");
+    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s" })).toEqual({ flow: "f", url: "https://provider.test" });
+    expect(await plane.finishConnectorGrant(actor, credential, { serverType: "google", flow: "f", code: "c" })).toBe("ct");
+    expect(await plane.closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
+    // An agent's own run has no user row: its agent's org stands in.
+    expect(await plane.connectionActor("agent", "org-a")).toEqual({ orgId: "org-a", userId: "agent" });
+    const dispatch = { tool: "send" } as unknown as Parameters<ReturnType<typeof mcpExecutor>["callTool"]>[1];
+    await expect(mcpExecutor().listTools("agent", dispatch, "org-a")).rejects.toThrow(/bad \/v1\/mcp\/issued reply/);
+
+    expect(sent).toEqual([
+      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", required: [] } },
+      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s" } },
+      { path: "/v1/mcp/grant/finish", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", flow: "f", code: "c" } },
+      { path: "/v1/mcp/sessions/close", token: undefined, body: { scopedKeys: ["u1:slack"] } },
+      { path: "/v1/mcp/issued", token: "scope-agent-0-creds", body: { dispatch: { tool: "send", action: "list" } } },
+    ]);
+  });
+});
+
 describe("sealedTaskRefusal", () => {
   const refused = (status: number, reason: string) => new DataPlaneError(status, `data plane /v1/runs/start ${status}: ${reason}`, reason);
 

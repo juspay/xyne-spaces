@@ -46,14 +46,8 @@ ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
 # Point at the running xyne-spaces backend
 SPACES_BACKEND_URL=http://localhost:3001
 
-# Leave these as-is for local dev (no real OAuth needed to test UI)
+# Leave these as-is for local dev
 XYNE_CLAW_URL=http://localhost:3002
-GOOGLE_CLIENT_ID=dev
-GOOGLE_CLIENT_SECRET=dev
-MICROSOFT_CLIENT_ID=dev
-MICROSOFT_CLIENT_SECRET=dev
-MICROSOFT_REDIRECT_URI=http://localhost:5174/claw/
-MICROSOFT_TENANT_ID=common
 FAKE_GCS_HOST=http://localhost:4443
 CLAW_SERVICE_PRIVATE_KEY=<claw-auth dev key; see docs/setup/service-keys.md>
 SPACES_DELEGATION_PUBLIC_KEYS={"spaces-1":"<Spaces dev public key>"}
@@ -193,10 +187,6 @@ curl -H "x-user-id: <USER_ID>" http://localhost:3003/claw/api/v1/servers
 
 # List current user connections
 curl -H "x-user-id: <USER_ID>" "http://localhost:3003/claw/api/v1/connections/<USER_ID>"
-
-# Auto-connect Xyne Spaces
-curl -X POST -H "x-user-id: <USER_ID>" \
-  "http://localhost:3003/claw/api/v1/connections/<USER_ID>/auto-connect-spaces"
 ```
 
 > The `x-user-id` header is accepted by the backend's auth middleware as a dev bypass — no OAuth token needed for direct API calls.

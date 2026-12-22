@@ -17,6 +17,7 @@
  */
 
 import { sealedMcpCredential, type SealedMcpCredential } from "./mcp-credential-vault.js";
+import { SPACES_SERVERS } from "./spaces-session-server-types.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 
@@ -59,7 +60,7 @@ export async function loadSubagentMcpListingEntries(params: {
   });
 
   const out: SubagentMcpListingEntry[] = [];
-  const claimed = new Set<string>(params.existingServerTypes);
+  const claimed = new Set<string>([...params.existingServerTypes, ...SPACES_SERVERS]);
   for (const conn of conns) {
     const server = conn.mcpServer;
     if (!server || server.enabled === false) continue;

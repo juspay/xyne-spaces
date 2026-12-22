@@ -107,8 +107,6 @@ export const CONFIG = {
    */
   clawServicePrivateKey: (process.env["CLAW_SERVICE_PRIVATE_KEY"] ?? "").replace(/\\n/g, "\n").trim(),
   clawServiceKeyId: process.env["CLAW_SERVICE_KEY_ID"] ?? "claw-1",
-  /** Base URL of the MCP service, e.g. http://xyne-claw-mcp-service:3010. */
-  clawMcpUrl: (process.env["CLAW_MCP_URL"] ?? "").trim().replace(/\/+$/, ""),
   // The xyne-claw runtime's public keys ({"<kid>": "<SPKI PEM>"}): verify its service assertions.
   clawRuntimePublicKeys: parseDelegationPublicKeys(process.env["CLAW_RUNTIME_PUBLIC_KEYS"]),
   // The data plane's public keys ({"<kid>": "<SPKI PEM>"}): it runs MCP tool calls (/mcp/call).

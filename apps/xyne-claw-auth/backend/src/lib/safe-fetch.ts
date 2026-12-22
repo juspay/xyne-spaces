@@ -43,7 +43,6 @@ export function configOrigins(): string[] {
     CONFIG.clawEncryptionUrl,
     // TODO(claw-enc): move to the claw encryption service
     CONFIG.encryptionServiceUrl,
-    CONFIG.clawMcpUrl,
     // The platform's LiteLLM gateway, research agent, Vespa feed and the admin
     // dashboard's Bitbucket: deployment config, often in-cluster.
     CONFIG.litellmBaseUrl,

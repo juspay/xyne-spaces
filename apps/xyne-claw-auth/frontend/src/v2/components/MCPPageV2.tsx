@@ -9,9 +9,7 @@ import {
   listServers,
   createServer,
   getCredentialFields,
-  autoConnectSpaces,
-  connectGoogle,
-  connectMicrosoft,
+  connectOAuth,
   hasGoogleConnection,
   hasMicrosoftConnection,
 } from "../../lib/api";
@@ -162,7 +160,6 @@ export function MCPPageV2({ userId }: Props) {
   const [editServerId, setEditServerId] = useState<string | undefined>(undefined);
 
   // OAuth feedback state
-  const [connectingSpaces, setConnectingSpaces] = useState(false);
   const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [connectingMicrosoft, setConnectingMicrosoft] = useState(false);
 
@@ -227,14 +224,14 @@ export function MCPPageV2({ userId }: Props) {
       if (server?.type === "google") {
         setShowAdd(false);
         setEditServerId(undefined);
-        const authUrl = await connectGoogle(userId);
+        const authUrl = await connectOAuth(userId, "google");
         window.location.href = authUrl;
         return;
       }
       if (server?.type === "microsoft") {
         setShowAdd(false);
         setEditServerId(undefined);
-        const authUrl = await connectMicrosoft(userId);
+        const authUrl = await connectOAuth(userId, "microsoft");
         window.location.href = authUrl;
         return;
       }
@@ -256,7 +253,6 @@ export function MCPPageV2({ userId }: Props) {
     }
   };
 
-  const hasSpaces = connections.some((c) => c.mcpServer.type === "xyne-spaces");
   const hasGoogle = hasGoogleConnection(connections);
   const hasMicrosoft = hasMicrosoftConnection(connections);
 
@@ -299,22 +295,6 @@ export function MCPPageV2({ userId }: Props) {
         <div className="py-16 text-center text-sm text-zinc-400">Loading integrations…</div>
       ) : (
         <section className="mt-8 space-y-3">
-          {/* Xyne Spaces banner */}
-          {!hasSpaces && (
-            <IntegrationBanner
-              color="blue"
-              title="Xyne Spaces not connected"
-              subtitle="Auto-connect using your current session"
-              actionLabel="Connect Spaces"
-              loading={connectingSpaces}
-              onClick={async () => {
-                setConnectingSpaces(true);
-                try { await autoConnectSpaces(userId); loadConnections(); }
-                catch { /* silently fail */ }
-                finally { setConnectingSpaces(false); }
-              }}
-            />
-          )}
 
           {/* Google banner */}
           {!hasGoogle && (
@@ -327,7 +307,7 @@ export function MCPPageV2({ userId }: Props) {
               onClick={async () => {
                 setConnectingGoogle(true);
                 try {
-                  const url = await connectGoogle(userId);
+                  const url = await connectOAuth(userId, "google");
                   window.location.href = url;
                 } catch {
                   setConnectingGoogle(false);
@@ -347,7 +327,7 @@ export function MCPPageV2({ userId }: Props) {
               onClick={async () => {
                 setConnectingMicrosoft(true);
                 try {
-                  const url = await connectMicrosoft(userId);
+                  const url = await connectOAuth(userId, "microsoft");
                   window.location.href = url;
                 } catch {
                   setConnectingMicrosoft(false);
@@ -357,7 +337,7 @@ export function MCPPageV2({ userId }: Props) {
           )}
 
           {/* Existing connections */}
-          {connections.length === 0 && hasSpaces && hasGoogle && hasMicrosoft && (
+          {connections.length === 0 && hasGoogle && hasMicrosoft && (
             <div className="rounded-2xl border border-dashed border-zinc-300 p-16 text-center">
               <p className="text-sm text-zinc-400">No other MCP connections configured.</p>
               <p className="mt-1 text-xs text-zinc-400">

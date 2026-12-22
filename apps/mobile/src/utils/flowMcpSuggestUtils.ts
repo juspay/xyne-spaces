@@ -37,7 +37,8 @@ export const parseMcpSuggestConnectors = (value: unknown): McpSuggestConnector[]
     .map(raw => {
       const serverType = requiredString(raw['serverType']);
       const name = requiredString(raw['name']);
-      if (!serverType || !name) return null;
+      // Older cards may offer Spaces, which is always connected.
+      if (!serverType || !name || serverType.startsWith('xyne-spaces')) return null;
       const description = optionalString(raw['description']);
       return {
         serverType,

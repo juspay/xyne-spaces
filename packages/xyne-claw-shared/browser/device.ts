@@ -635,7 +635,7 @@ export async function connectionDelegationSignature(grant: { server: string; fea
   });
 }
 
-// ── Model keys: never sent to claw-auth in plain text ─────────────────────────
+// ── Model keys and connector credentials: never sent to claw-auth in plain text ─────────────────────────
 // A key the person types is encrypted here to the data plane's intake key and the box signed by
 // this device (op "credential"); claw-auth relays the box, the data plane opens and seals it
 // (plane/credentials.rs obtain). Connecting an account signs its flow id the same way, and copying
@@ -645,9 +645,19 @@ export async function connectionDelegationSignature(grant: { server: string; fea
 export type CredentialIntake = { keyId: string; publicKey: string; org: string; user: string; agent?: string | undefined; path: string; kind: string };
 
 /** The box the data plane opens: an ephemeral P-256 key and the key sealed for its owner, path and kind. */
-export async function sealTypedKey(intake: CredentialIntake, typed: { value: string; baseUrl?: string | undefined }): Promise<{ keyId: string; epk: string; sealed: string }> {
+export async function sealTypedKey(intake: CredentialIntake, typed: { value: string; baseUrl?: string | undefined }): Promise<IntakeBox> {
+  return sealForIntake(intake, { value: typed.value, ...(typed.baseUrl ? { baseUrl: typed.baseUrl } : {}) });
+}
+
+/** The same box for a connector's typed fields (plane/connect.rs obtain): kind `mcp:<serverType>`. */
+export async function sealConnectorFields(intake: CredentialIntake, fields: Record<string, string>): Promise<IntakeBox> {
+  return sealForIntake(intake, { fields });
+}
+
+export type IntakeBox = { keyId: string; epk: string; sealed: string };
+
+async function sealForIntake(intake: CredentialIntake, body: Record<string, unknown>): Promise<IntakeBox> {
   const { epk, key } = await sealingKey(unb64url(intake.publicKey), INTAKE_INFO);
-  const body = { value: typed.value, ...(typed.baseUrl ? { baseUrl: typed.baseUrl } : {}) };
   const sealed = await aesSeal(key, intakeAad(intake), enc.encode(JSON.stringify(body)));
   return { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) };
 }

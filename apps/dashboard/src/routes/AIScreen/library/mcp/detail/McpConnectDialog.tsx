@@ -23,7 +23,8 @@ import { useMcpCredentialFields } from '../../shared/pickers/mcp/useMcpCredentia
  * (amplitude, asana, bigquery, bitbucket…), so the dialog said "no details
  * needed" and Connect posted an empty bag the backend then rejected.
  *
- * Values are posted straight to claw-auth and never stored client-side.
+ * Values are encrypted in this browser before they are sent (createMcpConnection) and never
+ * stored client-side.
  */
 // The agent that answers "how do I find these?"; users without it get Ask AI.
 const MCP_SETUP_AGENT_SLUG = 'xyne';
@@ -110,7 +111,7 @@ export const McpConnectDialog = ({
       open={open}
       onOpenChange={onOpenChange}
       title={`Connect ${label}`}
-      description='These details are sent to the connector and stored encrypted.'
+      description='These details are encrypted in this browser and used only to run the connector.'
       testId='mcp-connect-dialog'
       footer={
         <>
