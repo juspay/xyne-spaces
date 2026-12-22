@@ -9,7 +9,7 @@ import { decrypt } from '@/services/encryptionService';
 import { prepareAppWebhookDispatch } from './appUrlResolver';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { externalBody, type ExternalResponse } from '@/services/encryption/egress';
-import { applyDlpToBody, auditDlpEgress, dlpRestoreFor, type DlpEgressCounts, type DlpRestore } from '@/services/dlp/egress';
+import { applyDlpToBody, auditDlpEgress, dlpEgressOptions, dlpRestoreFor, type DlpEgressCounts, type DlpRestore } from '@/services/dlp/egress';
 import crypto from 'crypto';
 import { repositories } from '@/database/repositories';
 import { agentInstallsForUsers, dispatchAgentEvent } from '@/claw/events';
@@ -33,15 +33,17 @@ const DLP_RESTORE_EVENTS: ReadonlySet<string> = new Set([AppEventType.DESK_REPLY
 
 /**
  * The restore option for an event, or undefined when it goes out with placeholders: not one of
- * the three events, no workspace or channel on it, or the workspace has not allowed APP_WEBHOOK
- * (dlp.egressRestore) or is not enforcing. Only tokens of the event's own channel are restored.
+ * the three events, no workspace or conversation on it, or the workspace has not allowed
+ * APP_WEBHOOK (dlp.egressRestore) or is not enforcing. Only tokens created in the event's own
+ * conversation are restored, and for an event a user caused (a desk reply, a field change) only
+ * the PII types that user may see there.
  */
 async function dlpRestoreForEvent(event: BaseAppEvent): Promise<{ restore: DlpRestore; workspaceId: string } | undefined> {
     if (!DLP_RESTORE_EVENTS.has(event.eventType)) {
         return undefined;
     }
-    const payload = event.payload as { workspaceId?: string | null; channelId?: string | null };
-    const restore = await dlpRestoreFor(payload.workspaceId, 'APP_WEBHOOK', payload.channelId);
+    const payload = event.payload as { workspaceId?: string | null; conversationId?: string | null; replierUserId?: string; updatedBy?: string };
+    const restore = await dlpRestoreFor(payload.workspaceId, 'APP_WEBHOOK', payload.conversationId, payload.replierUserId ?? payload.updatedBy ?? null);
     return restore && payload.workspaceId ? { restore, workspaceId: payload.workspaceId } : undefined;
 }
 
@@ -89,7 +91,7 @@ export async function sendWebhookNotification(
     // Direct: the values the backend can read are restored here, before the payload is signed.
     let restored: DlpEgressCounts | undefined;
     if (dlp) {
-        const rewritten = await applyDlpToBody(JSON.parse(payload) as unknown, { workspaceId: dlp.workspaceId, ...dlp.restore }, `app-webhook:${event.eventType}`);
+        const rewritten = await applyDlpToBody(JSON.parse(payload) as unknown, dlpEgressOptions(dlp.workspaceId, dlp.restore), `app-webhook:${event.eventType}`);
         payload = JSON.stringify(rewritten.body);
         restored = { restored: rewritten.restored, placeholders: rewritten.placeholders, degraded: rewritten.degraded };
     }

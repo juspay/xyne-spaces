@@ -48,21 +48,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   return { port, s2sKey, dlp: { url: dlpUrl, s2sKey: dlpKey } };
 }
 
-type DlpEgress = { workspaceId: string; mode: DlpEgressMode; originChannelId?: string };
+type DlpEgress = { workspaceId: string; mode: DlpEgressMode; conversationId?: string; piiTypes?: string[] };
 
-/** `{ workspaceId, mode, originChannelId? }` of a request or a compose item, or the 400's message. */
+/** `{ workspaceId, mode, conversationId?, piiTypes? }` of a request or a compose item, or the 400's message. */
 function parseDlpEgress(raw: unknown): DlpEgress | string {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'dlp must be an object';
-  const { workspaceId, mode, originChannelId } = raw as Record<string, unknown>;
+  const { workspaceId, mode, conversationId, piiTypes } = raw as Record<string, unknown>;
   if (typeof workspaceId !== 'string') return 'workspaceId must be a string';
   if (mode !== 'placeholder' && mode !== 'restore') return 'mode must be "placeholder" or "restore"';
   // Placeholders need no workspace (a request with no sealed value may not name one); a restore does.
-  if (mode === 'restore' && (!workspaceId || typeof originChannelId !== 'string' || !originChannelId)) return 'restore mode needs workspaceId and originChannelId';
-  return { workspaceId, mode, ...(typeof originChannelId === 'string' && originChannelId ? { originChannelId } : {}) };
+  if (mode === 'restore' && (!workspaceId || typeof conversationId !== 'string' || !conversationId)) return 'restore mode needs workspaceId and conversationId';
+  if (piiTypes !== undefined && (!Array.isArray(piiTypes) || piiTypes.some((type) => typeof type !== 'string'))) return 'piiTypes must be a list of strings';
+  return {
+    workspaceId,
+    mode,
+    ...(typeof conversationId === 'string' && conversationId ? { conversationId } : {}),
+    ...(Array.isArray(piiTypes) ? { piiTypes: piiTypes as string[] } : {}),
+  };
 }
 
 /**
- * The lookup for restore mode: the values of tokens whose origin channel is `originChannelId`.
+ * The lookup for restore mode: the values of tokens created in the rows of `conversationId`, of
+ * the PII types in `piiTypes` when given (the DLP service applies both rules).
  * Undefined when the DLP service is not configured (the caller then sends placeholders and
  * reports `degraded`). Any failure throws; rewriteDlpForEgress turns that into placeholders.
  */
@@ -72,7 +79,7 @@ function detokenizer(config: TransformerConfig, dlp: DlpEgress): DlpDetokenize |
     const res = await fetch(`${config.dlp.url}/v1/detokenize`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-s2s-key': config.dlp.s2sKey },
-      body: JSON.stringify({ workspaceId: dlp.workspaceId, tokens, originChannelId: dlp.originChannelId }),
+      body: JSON.stringify({ workspaceId: dlp.workspaceId, tokens, conversationId: dlp.conversationId, ...(dlp.piiTypes && { piiTypes: dlp.piiTypes }) }),
       signal: AbortSignal.timeout(DLP_DETOKENIZE_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`detokenize ${res.status}`);

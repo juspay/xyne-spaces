@@ -27,8 +27,17 @@ export class DlpServiceError extends Error {
 
 export interface DlpTokenizeRequest {
   workspaceId: string;
-  scope: { type: 'CHANNEL' | 'WORKSPACE'; id: string };
-  origin: { entityType: string; entityId: string; authorType: 'USER' | 'EXTERNAL' | 'SYSTEM' | 'UNKNOWN'; authorRef: string | null };
+  /**
+   * The row the text is stored in: every new token names it. `context` is what the row belongs
+   * to; a value is restored only into a reply of the same conversation.
+   */
+  origin: {
+    entityType: string;
+    entityId: string;
+    authorType: 'USER' | 'EXTERNAL' | 'SYSTEM' | 'UNKNOWN';
+    authorRef: string | null;
+    context: { type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE'; id: string };
+  };
   format: 'html' | 'text';
   mode: 'transit' | 'raw';
   content: string;
@@ -67,9 +76,12 @@ export type DlpRevealResult = { token: string; piiType: string; value: string } 
 export interface DlpDetokenizeRequest {
   workspaceId: string;
   tokens: string[];
-  originChannelId: string;
+  /** The conversation the reply is sent into: only values of its own rows are restored. */
+  conversationId: string;
+  /** The PII types the sender may see; absent = every type. */
+  piiTypes?: string[];
 }
-export type DlpDetokenizeResult = { token: string; piiType: string; value: string } | { token: string; error: 'origin_mismatch' | 'unknown_token' };
+export type DlpDetokenizeResult = { token: string; piiType: string; value: string } | { token: string; error: 'origin_mismatch' | 'type_not_allowed' | 'unknown_token' };
 
 const KNOWN_CODES = new Set(['unauthorized', 'validation', 'workspace_key_destroyed', 'decrypt_failed', 'kms_unavailable', 'internal']);
 

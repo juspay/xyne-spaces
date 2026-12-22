@@ -3,7 +3,7 @@
 // transaction for a REST removal, and by a side effect right after the commit for a Zero
 // mutation. No event ever creates a grant, and adding the user back does not restore one.
 import type { DbTx } from '@/database/db';
-import { revokeDlpGrantsOfInactiveUsers } from '@/bypassAcl/dlpServices';
+import { revokeDlpGrantsOfInactiveUsers, revokeDlpGrantsOfRemovedChannelMembers } from '@/bypassAcl/dlpServices';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { dlpConfigured } from './dlpConfig';
@@ -56,14 +56,24 @@ export async function revokeGrantsOnRemoval(tx: Pick<DbTx, 'piiRevealGrant'>, ev
   return count;
 }
 
-/** The hourly safety net: revokes active grants whose user is no longer active in the workspace. */
+/**
+ * The hourly safety net: revokes active grants whose user is no longer active in the workspace,
+ * and channel-tied grants whose user can no longer open the channel.
+ */
 export async function revokeGrantsOfInactiveUsers(workspaceId: string): Promise<number> {
-  const count = await revokeDlpGrantsOfInactiveUsers(workspaceId);
-  if (count > 0) {
-    dlpMetrics.grantsRevoked('REMOVED_FROM_WORKSPACE', count);
+  const left = await revokeDlpGrantsOfInactiveUsers(workspaceId);
+  if (left > 0) {
+    dlpMetrics.grantsRevoked('REMOVED_FROM_WORKSPACE', left);
   }
-  return count;
+  const removed = await revokeDlpGrantsOfRemovedChannelMembers(workspaceId);
+  if (removed > 0) {
+    dlpMetrics.grantsRevoked('REMOVED_FROM_CHANNEL', removed);
+  }
+  return left + removed;
 }
+
+const REVOKE_ATTEMPTS = 3;
+const REVOKE_RETRY_MS = 500;
 
 /**
  * The Zero side of automatic revocation. A Zero mutation that removes a user from a channel, a
@@ -71,16 +81,23 @@ export async function revokeGrantsOfInactiveUsers(workspaceId: string): Promise<
  * calls this after the mutation has committed. So the revoke follows the removal by a moment
  * instead of sharing its transaction; a reveal in that moment is still refused, because the
  * reveal rules check the user's membership first and a grant never opens a place the user is no
- * longer in. The sweeper's hourly pass (revokeGrantsOfInactiveUsers) covers a lost job for users
- * who left the workspace. Never throws: a failure is logged and the job is not retried here.
+ * longer in. The revoke is tried three times here; if all fail, the sweeper's hourly pass
+ * (revokeGrantsOfInactiveUsers) revokes the grants of users who left the workspace or can no
+ * longer open the grant's channel. Never throws.
  */
 export async function revokeGrantsAfterZeroRemoval(event: RemovalEvent): Promise<void> {
   if (!dlpConfigured()) {
     return;
   }
-  try {
-    await revokeGrantsOnRemoval(db, event);
-  } catch (error) {
-    logger.error('[dlp] could not revoke reveal grants after a removal', { kind: event.kind, error: error instanceof Error ? error.message : String(error) });
+  for (let attempt = 1; attempt <= REVOKE_ATTEMPTS; attempt++) {
+    try {
+      await revokeGrantsOnRemoval(db, event);
+      return;
+    } catch (error) {
+      logger.error('[dlp] could not revoke reveal grants after a removal', { kind: event.kind, attempt, error: error instanceof Error ? error.message : String(error) });
+      if (attempt < REVOKE_ATTEMPTS) {
+        await new Promise(resolve => setTimeout(resolve, REVOKE_RETRY_MS * attempt));
+      }
+    }
   }
 }

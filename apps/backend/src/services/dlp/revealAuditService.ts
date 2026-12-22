@@ -25,8 +25,9 @@ export async function recordRevealAttempts(ref: EntityRef, actor: RevealActor, d
     entityId: ref.entityId,
     tokenId: decision.tokenId,
     piiType: decision.piiType,
-    originScopeType: decision.originScopeType,
-    originScopeId: decision.originScopeId,
+    // The two origin columns hold the token's origin row: its entity type (message, ticket, …) and its id.
+    originScopeType: decision.originType,
+    originScopeId: decision.originId,
     decision: decision.allowed ? 'ALLOWED' : 'DENIED',
     basis: decision.allowed ? decision.basis : null,
     grantId: decision.allowed ? (decision.grantId ?? null) : null,
@@ -64,8 +65,8 @@ export async function recordRateLimited(ref: EntityRef, actor: RevealActor, toke
         entityId: ref.entityId,
         tokenId: dlpTokenId(token),
         piiType: parsed?.type ?? null,
-        originScopeType: parsed?.scopeType ?? null,
-        originScopeId: parsed?.scopeId ?? null,
+        originScopeType: parsed?.originType ?? null,
+        originScopeId: parsed?.originId ?? null,
         decision: 'DENIED',
         denyReason: 'rate_limited',
         ip: actor.ip ?? null,
@@ -74,6 +75,26 @@ export async function recordRateLimited(ref: EntityRef, actor: RevealActor, toke
     }),
   });
   tokens.forEach(() => dlpMetrics.revealAttempt('DENIED', 'rate_limited'));
+}
+
+/**
+ * A fingerprints call that was told "this text is PII" for at least one value. The route answers
+ * a yes/no question about typed text, so a user could use it to test guesses of a value; the row
+ * makes that visible. No value and no hash is stored, only how many were asked and how many hit.
+ */
+export async function recordFingerprintProbe(entry: { workspaceId: string; actorUserId: string; fieldId: string }, detail: { asked: number; pii: number }): Promise<void> {
+  await db.piiRevealAudit.create({
+    data: {
+      workspaceId: entry.workspaceId,
+      actorUserId: entry.actorUserId,
+      entityType: 'form_field',
+      entityId: entry.fieldId,
+      tokenId: '',
+      decision: 'ALLOWED',
+      basis: 'FINGERPRINT',
+      detail: detail as unknown as Prisma.InputJsonObject,
+    },
+  });
 }
 
 /**

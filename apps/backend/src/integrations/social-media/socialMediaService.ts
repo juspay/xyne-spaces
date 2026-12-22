@@ -12,7 +12,7 @@ import { type IngestionOptions } from '@/integrations/core/types';
 import { isSocialMediaPlatform } from './constants';
 import { logger } from '@/utils/logger';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
-import { applyDlpForEgress, auditDlpEgress, dlpRestoreFor } from '@/services/dlp/egress';
+import { applyDlpForEgress, auditDlpEgress, dlpEgressOptions, dlpRestoreFor } from '@/services/dlp/egress';
 
 export { InteractionReplyValidationError };
 
@@ -121,17 +121,13 @@ class SocialMediaService {
       select: { name: true },
     });
 
-    // A reply to the customer: a hidden value that belongs to this channel goes out as itself
+    // A reply to the customer: a hidden value of this conversation that the sender may see goes out as itself
     // when the workspace allows it (dlp.egressRestore), any other DLP token as its placeholder.
     // An UnreadableString body is sent through sendExternal, which sends placeholders.
-    const restore = await dlpRestoreFor(params.workspaceId, 'SOCIAL', source.channelId);
+    const restore = await dlpRestoreFor(params.workspaceId, 'SOCIAL', params.conversationId, params.userId);
     const outbound =
       typeof body === 'string'
-        ? await applyDlpForEgress(
-            body,
-            { workspaceId: params.workspaceId, mode: restore ? 'restore' : 'placeholder', ...(restore && { originChannelId: restore.originChannelId }) },
-            'social',
-          )
+        ? await applyDlpForEgress(body, dlpEgressOptions(params.workspaceId, restore), 'social')
         : null;
 
     const normalizedReply = await adapter.sendInteractionReply({

@@ -26,7 +26,7 @@ import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { LivekitOperation, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
-import { applyDlpToBody, type DlpEgressCounts, type DlpRestore } from '@/services/dlp/egress';
+import { applyDlpToBody, dlpEgressOptions, type DlpEgressCounts, type DlpRestore } from '@/services/dlp/egress';
 
 /** One part of a text: plain, or a sealed value. */
 export type UnreadablePart = string | UnreadableString;
@@ -193,7 +193,7 @@ export interface ExternalRequest {
   operation: string;
   /**
    * Set only by a reply to the customer of a conversation (see dlpRestoreFor): DLP tokens that
-   * belong to `originChannelId` go out as their real values. Needs `workspaceId`. Without it
+   * were created in that conversation go out as their real values. Needs `workspaceId`. Without it
    * every token goes out as a placeholder.
    */
   dlp?: DlpRestore;
@@ -288,12 +288,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
   let dlp: DlpEgressCounts | undefined;
   if (!viaGateway) {
     // Direct: the boxes hold text, so the tokens are rewritten here. A restore needs the workspace.
-    const restore = request.dlp && request.workspaceId ? request.dlp : undefined;
-    const rewritten = await applyDlpToBody(
-      stored,
-      { workspaceId: request.workspaceId ?? '', mode: restore ? 'restore' : 'placeholder', ...(restore && { originChannelId: restore.originChannelId }) },
-      request.operation,
-    );
+    const rewritten = await applyDlpToBody(stored, dlpEgressOptions(request.workspaceId, request.dlp), request.operation);
     stored = rewritten.body;
     if (rewritten.restored > 0 || rewritten.placeholders > 0) {
       dlp = { restored: rewritten.restored, placeholders: rewritten.placeholders, degraded: rewritten.degraded };

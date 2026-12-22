@@ -6,6 +6,7 @@ import { db } from '@/database/client';
 import { countFormEntityValuesByValue } from '@/database/repositories/formEntityValueRepository';
 import { formFieldFingerprintLimiter } from '@/middleware/rateLimiters';
 import { wouldHideTexts } from '@/services/dlp/orchestrator';
+import { recordFingerprintProbe } from '@/services/dlp/revealAuditService';
 import { cacheManager } from '@/utils/cacheManager';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { logger } from '@/utils/logger';
@@ -164,6 +165,11 @@ export const fingerprintFormFieldValues = controller(
     }
 
     const hidden = await wouldHideTexts(workspaceId, userId, { id: fieldId, name: field.fieldName ?? undefined }, values);
+    const pii = hidden.filter(Boolean).length;
+    if (pii > 0) {
+      // Recorded before the answer goes out; if it cannot be recorded the answer is not given.
+      await recordFingerprintProbe({ workspaceId, actorUserId: userId, fieldId }, { asked: values.length, pii });
+    }
     return {
       results: values.map((value, index) => ({
         fingerprint: toFingerprintFilterValue(formEntityValueTextHash(value)),

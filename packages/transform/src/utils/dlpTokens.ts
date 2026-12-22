@@ -15,14 +15,18 @@
 export const DLP_TOKEN_VERSION = 'dlp1';
 export const DLP_PII_TYPES = ['PAN', 'AADHAAR', 'PHONE', 'EMAIL', 'UPI'] as const;
 export type DlpPiiType = (typeof DLP_PII_TYPES)[number];
-export const DLP_SCOPE_TYPES = ['CHANNEL', 'WORKSPACE'] as const;
-export type DlpScopeType = (typeof DLP_SCOPE_TYPES)[number];
+/**
+ * The kinds of row a token can come from. A token names the row it was created in (its origin):
+ * the right to see its value is decided on that row, wherever the token is later seen or copied.
+ */
+export const DLP_ORIGIN_TYPES = ['message', 'ticket', 'ticket_title', 'email', 'email_subject', 'form_value', 'ticket_activity'] as const;
+export type DlpOriginType = (typeof DLP_ORIGIN_TYPES)[number];
 export const DLP_REDACTED_TYPE = 'CARD';
 
 export const DLP_TEXT_OPEN = '⟦'; // ⟦
 export const DLP_TEXT_CLOSE = '⟧'; // ⟧
 
-const TOKEN_BODY = 'dlp1\\.([A-Z_]{2,16})\\.(CHANNEL|WORKSPACE)\\.([A-Za-z0-9_-]{1,64})\\.([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{43})';
+const TOKEN_BODY = 'dlp1\\.([A-Z_]{2,16})\\.(message|ticket|ticket_title|email|email_subject|form_value|ticket_activity)\\.([A-Za-z0-9_-]{1,64})\\.([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{43})';
 
 /** A whole token string. */
 export const DLP_TOKEN_REGEX = new RegExp(`^${TOKEN_BODY}$`);
@@ -38,8 +42,9 @@ const SPAN_TAG_GLOBAL = /<(\/?)span\b[^<>]*>/gi;
 export interface ParsedDlpToken {
   token: string;
   type: string;
-  scopeType: DlpScopeType;
-  scopeId: string;
+  /** The row the token was created in. */
+  originType: DlpOriginType;
+  originId: string;
   rand: string;
   /** Also the token id used in logs, audit rows and metrics. */
   mac: string;
@@ -53,11 +58,11 @@ export function parseDlpToken(token: string): ParsedDlpToken | null {
   if (!m) {
     return null;
   }
-  return { token, type: m[1], scopeType: m[2] as DlpScopeType, scopeId: m[3], rand: m[4], mac: m[5] };
+  return { token, type: m[1], originType: m[2] as DlpOriginType, originId: m[3], rand: m[4], mac: m[5] };
 }
 
-export function buildDlpToken(parts: { type: string; scopeType: DlpScopeType; scopeId: string; rand: string; mac: string }): string {
-  const token = `${DLP_TOKEN_VERSION}.${parts.type}.${parts.scopeType}.${parts.scopeId}.${parts.rand}.${parts.mac}`;
+export function buildDlpToken(parts: { type: string; originType: DlpOriginType; originId: string; rand: string; mac: string }): string {
+  const token = `${DLP_TOKEN_VERSION}.${parts.type}.${parts.originType}.${parts.originId}.${parts.rand}.${parts.mac}`;
   if (!DLP_TOKEN_REGEX.test(token)) {
     throw new Error('buildDlpToken: parts do not form a valid token');
   }

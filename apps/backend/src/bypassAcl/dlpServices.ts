@@ -46,8 +46,11 @@ export interface DlpEntitySnapshot {
   storedHash: string;
   /** Total size of the stored value in bytes. */
   bytes: number;
-  /** Where the value was first written: goes into every new token. */
-  scope: { type: 'CHANNEL' | 'WORKSPACE'; id: string };
+  /**
+   * What the row belongs to, kept with every new token: its conversation, else its channel, else
+   * the workspace. A value is restored only into a reply of the same conversation.
+   */
+  context: DlpContext;
   author: DlpAuthor;
   /** A form field's name: nearby words for the detectors. */
   contextText?: string;
@@ -56,8 +59,25 @@ export interface DlpEntitySnapshot {
   conversationId?: string;
 }
 
-const scopeOf = (channelId: string | null | undefined, workspaceId: string): DlpEntitySnapshot['scope'] =>
-  channelId ? { type: 'CHANNEL', id: channelId } : { type: 'WORKSPACE', id: workspaceId };
+export interface DlpContext {
+  type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE';
+  id: string;
+}
+/** The narrowest thing a row belongs to. A ticket can have no channel: then its board is what it belongs to. */
+const contextOf = (conversationId: string | null | undefined, channelId: string | null | undefined, workspaceId: string, boardId?: string | null): DlpContext =>
+  conversationId
+    ? { type: 'CONVERSATION', id: conversationId }
+    : channelId
+      ? { type: 'CHANNEL', id: channelId }
+      : boardId
+        ? { type: 'BOARD', id: boardId }
+        : { type: 'WORKSPACE', id: workspaceId };
+
+/** A ticket's own conversation and channel: the context of its form values and activity. */
+const ticketContext = async (ticketId: string | null | undefined, workspaceId: string): Promise<DlpContext> => {
+  const ticket = ticketId ? await db.ticket.findFirst({ where: { id: ticketId, workspaceId }, select: { conversationId: true, channelId: true, boardId: true } }) : null;
+  return contextOf(ticket?.conversationId, ticket?.channelId, workspaceId, ticket?.boardId);
+};
 
 const single = (stored: string | null): Pick<DlpEntitySnapshot, 'parts' | 'storedHash' | 'bytes'> => {
   const text = stored ?? '';
@@ -81,11 +101,6 @@ const activityParts = (value: unknown): Pick<DlpEntitySnapshot, 'parts' | 'store
   }
   return { parts, storedHash: stateHash(json), bytes: Buffer.byteLength(json, 'utf8') };
 };
-
-async function ticketChannel(tx: Pick<DbTx, 'ticket'>, ticketId: string, workspaceId: string): Promise<string | null> {
-  const ticket = await tx.ticket.findFirst({ where: { id: ticketId, workspaceId }, select: { channelId: true } });
-  return ticket?.channelId ?? null;
-}
 
 /** The ticket a form value belongs to: the ticket itself, or a sub-ticket's parent. */
 async function formValueTicketId(entityType: string, entityId: string, workspaceId: string): Promise<string | null> {
@@ -132,7 +147,7 @@ async function readSnapshot(ref: EntityRef): Promise<DlpEntitySnapshot | null> {
         row.msgType === 'USER' ? await db.user.findFirst({ where: { id: row.senderId, workspaceId }, select: { id: true } }) : null;
       return {
         ...single(storedText(row.content)),
-        scope: scopeOf(conversation?.channelId, workspaceId),
+        context: contextOf(row.conversationId, conversation?.channelId, workspaceId),
         author: sender ? { authorType: 'USER', authorRef: sender.id } : { authorType: 'SYSTEM', authorRef: null },
         conversationId: row.conversationId,
       };
@@ -141,14 +156,14 @@ async function readSnapshot(ref: EntityRef): Promise<DlpEntitySnapshot | null> {
     case 'ticket_title': {
       const row = await db.ticket.findFirst({
         where: { id, workspaceId },
-        select: { title: true, description: true, channelId: true, updatedBy: true, conversationId: true },
+        select: { title: true, description: true, channelId: true, boardId: true, updatedBy: true, conversationId: true },
       });
       if (!row) {
         return null;
       }
       return {
         ...single(ref.entityType === 'ticket' ? storedText(row.description) : row.title),
-        scope: scopeOf(row.channelId, workspaceId),
+        context: contextOf(row.conversationId, row.channelId, workspaceId, row.boardId),
         author: { authorType: 'USER', authorRef: row.updatedBy },
         ticketId: id,
         conversationId: row.conversationId,
@@ -165,7 +180,7 @@ async function readSnapshot(ref: EntityRef): Promise<DlpEntitySnapshot | null> {
       }
       return {
         ...single(storedText(ref.entityType === 'email' ? row.body : row.subject)),
-        scope: scopeOf(row.channelId, workspaceId),
+        context: contextOf(row.conversationId, row.channelId, workspaceId),
         // For an external sender only a keyed fingerprint of the address is sent, never the address.
         author: row.sentByUserId
           ? { authorType: 'USER', authorRef: row.sentByUserId }
@@ -182,11 +197,11 @@ async function readSnapshot(ref: EntityRef): Promise<DlpEntitySnapshot | null> {
         return null; // release entities: not customer data
       }
       const ticketId = await formValueTicketId(row.entityType, row.entityId, workspaceId);
-      const channelId = row.entityType === 'CHANNEL' ? row.entityId : ticketId ? await ticketChannel(db, ticketId, workspaceId) : null;
       const contextText = await formFieldName(row.fieldId, workspaceId);
+      const context = row.entityType === 'CHANNEL' ? contextOf(null, row.entityId, workspaceId) : await ticketContext(ticketId, workspaceId);
       return {
         ...single(storedText(row.textValue)),
-        scope: scopeOf(channelId, workspaceId),
+        context,
         author: { authorType: 'UNKNOWN', authorRef: null },
         ...(contextText && { contextText }),
         ...(ticketId && { ticketId }),
@@ -200,9 +215,10 @@ async function readSnapshot(ref: EntityRef): Promise<DlpEntitySnapshot | null> {
       if (!row || !(DLP_ACTIVITY_TYPES as readonly string[]).includes(row.activityType)) {
         return null;
       }
+      const context = await ticketContext(row.ticketId, workspaceId);
       return {
         ...activityParts(row.value),
-        scope: scopeOf(await ticketChannel(db, row.ticketId, workspaceId), workspaceId),
+        context,
         author: { authorType: 'USER', authorRef: row.updatedBy },
         ticketId: row.ticketId,
       };
@@ -439,18 +455,31 @@ const SWEEP_MAX_PAGES = 10;
 
 type Candidate = { id: string; createdAt: Date };
 
-/** Ids and creation times only, never content. Keyset order: (createdAt, id) ascending. */
-async function recentRows(entityType: DlpEntityType, workspaceId: string, from: Date, to: Date, after: Candidate | null, take: number): Promise<Candidate[]> {
+/** Ids and creation times only, never content. Keyset order: (createdAt, id), ascending or (newestFirst) descending. */
+async function recentRows(
+  entityType: DlpEntityType,
+  workspaceId: string,
+  from: Date,
+  to: Date,
+  after: Candidate | null,
+  take: number,
+  newestFirst = false,
+): Promise<Candidate[]> {
   const window = { gt: from, lt: to };
-  const keyset = <F extends string, I extends string>(dateField: F, idField: I) =>
-    after
-      ? { OR: [{ [dateField]: { gt: after.createdAt, lt: to } }, { [dateField]: after.createdAt, [idField]: { gt: after.id } }] }
-      : { [dateField]: window };
+  const order = newestFirst ? ('desc' as const) : ('asc' as const);
+  const keyset = <F extends string, I extends string>(dateField: F, idField: I) => {
+    if (!after) {
+      return { [dateField]: window };
+    }
+    return newestFirst
+      ? { OR: [{ [dateField]: { lt: after.createdAt, gt: from } }, { [dateField]: after.createdAt, [idField]: { lt: after.id } }] }
+      : { OR: [{ [dateField]: { gt: after.createdAt, lt: to } }, { [dateField]: after.createdAt, [idField]: { gt: after.id } }] };
+  };
   switch (entityType) {
     case 'message': {
       const rows = await db.message.findMany({
         where: { workspaceId, isDeleted: false, ...keyset('createdAt', 'messageId') },
-        orderBy: [{ createdAt: 'asc' }, { messageId: 'asc' }],
+        orderBy: [{ createdAt: order }, { messageId: order }],
         take,
         select: { messageId: true, createdAt: true },
       });
@@ -460,7 +489,7 @@ async function recentRows(entityType: DlpEntityType, workspaceId: string, from: 
     case 'ticket_title':
       return db.ticket.findMany({
         where: { workspaceId, ...keyset('createdAt', 'id') },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        orderBy: [{ createdAt: order }, { id: order }],
         take,
         select: { id: true, createdAt: true },
       });
@@ -468,16 +497,16 @@ async function recentRows(entityType: DlpEntityType, workspaceId: string, from: 
     case 'email_subject':
       return db.email.findMany({
         where: { workspaceId, ...keyset('createdAt', 'id') },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        orderBy: [{ createdAt: order }, { id: order }],
         take,
         select: { id: true, createdAt: true },
       });
     case 'form_value':
-      return listTextValueRowsByCreatedAt(db, { workspaceId, entityTypes: DLP_FORM_VALUE_ENTITY_TYPES, from, to, after, take });
+      return listTextValueRowsByCreatedAt(db, { workspaceId, entityTypes: DLP_FORM_VALUE_ENTITY_TYPES, from, to, after, take, newestFirst });
     case 'ticket_activity': {
       const rows = await db.ticketActivity.findMany({
         where: { workspaceId, activityType: { in: [...DLP_ACTIVITY_TYPES] }, ...keyset('timestamp', 'id') },
-        orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
+        orderBy: [{ timestamp: order }, { id: order }],
         take,
         select: { id: true, timestamp: true },
       });
@@ -503,14 +532,15 @@ export interface DlpRowPage {
 }
 
 /**
- * One page of rows of a registry table in a creation-time range, oldest first, that have no scan
+ * One page of rows of a registry table in a creation-time range, oldest first (or, with
+ * `newestFirst`, newest first), that have no scan
  * state (or, with `rescanBefore`, were last scanned before that time). Used by the sweeper (rows a
  * create path did not enqueue) and by the backfill script. Returns ids only.
  */
 export function listDlpRowsToScan(
   entityType: DlpEntityType,
   workspaceId: string,
-  range: { from: Date; to: Date; after?: { createdAt: string; id: string } | null; pageSize?: number; rescanBefore?: Date },
+  range: { from: Date; to: Date; after?: { createdAt: string; id: string } | null; pageSize?: number; rescanBefore?: Date; newestFirst?: boolean },
 ): Promise<DlpRowPage> {
   return asService(
     [DLP_REGISTRY[entityType].model, 'DlpFieldState'],
@@ -519,7 +549,7 @@ export function listDlpRowsToScan(
     workspaceId,
     async () => {
       const after = range.after ? { id: range.after.id, createdAt: new Date(range.after.createdAt) } : null;
-      const rows = await recentRows(entityType, workspaceId, range.from, range.to, after, range.pageSize ?? SWEEP_PAGE);
+      const rows = await recentRows(entityType, workspaceId, range.from, range.to, after, range.pageSize ?? SWEEP_PAGE, range.newestFirst);
       if (rows.length === 0) {
         return { ids: [], cursor: null };
       }
@@ -548,13 +578,17 @@ export function listDlpRowsToScan(
   );
 }
 
-/** Sweeper: rows created between 24 hours and 2 minutes ago that have no scan state; at most 500. */
+/**
+ * Sweeper: rows created between 24 hours and 2 minutes ago that have no scan state; at most 500.
+ * Newest first: the pages it reads are capped, and in a busy workspace the rows most likely to
+ * have missed their scan are the recent ones, which an oldest-first read would never reach.
+ */
 export async function listUnscannedDlpRows(entityType: DlpEntityType, workspaceId: string, now = new Date()): Promise<string[]> {
   const range = { from: new Date(now.getTime() - SWEEP_WINDOW_MS), to: new Date(now.getTime() - SWEEP_MIN_AGE_MS) };
   const found: string[] = [];
   let after: DlpRowPage['cursor'] = null;
   for (let page = 0; page < SWEEP_MAX_PAGES && found.length < SWEEP_LIMIT; page++) {
-    const result: DlpRowPage = await listDlpRowsToScan(entityType, workspaceId, { ...range, after });
+    const result: DlpRowPage = await listDlpRowsToScan(entityType, workspaceId, { ...range, after, newestFirst: true });
     found.push(...result.ids);
     after = result.cursor;
     if (!after) {
@@ -743,6 +777,41 @@ export function refreshDlpTicketCopies(ticketId: string, workspaceId: string, ti
  * Sweeper safety net: revokes the active reveal grants of users who are no longer active in the
  * workspace (deactivated, or left). Catches a removal path that does not call revokeGrantsOnRemoval.
  */
+/**
+ * Sweeper safety net: revokes the active grants tied to a channel (CHANNEL and CONVERSATION
+ * grants) of users who can no longer open that channel: the channel is gone, or it is private or
+ * a DM and the user is not a participant. Catches a channel removal whose own revoke was lost.
+ * A grant in a public channel is left: the user can still open the channel.
+ */
+export function revokeDlpGrantsOfRemovedChannelMembers(workspaceId: string): Promise<number> {
+  return asService(['PiiRevealGrant', 'Channel', 'ChannelParticipant'], 'dlp sweeper: revoke reveal grants of users removed from the channel', ACTOR, workspaceId, async () => {
+    const grants = await db.piiRevealGrant.findMany({
+      where: { workspaceId, revokedAt: null, userId: { not: null }, channelId: { not: null } },
+      select: { id: true, userId: true, channelId: true },
+    });
+    if (grants.length === 0) {
+      return 0;
+    }
+    const channelIds = [...new Set(grants.map(grant => grant.channelId as string))];
+    const userIds = [...new Set(grants.map(grant => grant.userId as string))];
+    const [channels, participants] = await Promise.all([
+      db.channel.findMany({ where: { workspaceId, id: { in: channelIds } }, select: { id: true, visibility: true, scopeType: true } }),
+      db.channelParticipant.findMany({ where: { workspaceId, channelId: { in: channelIds }, userId: { in: userIds } }, select: { channelId: true, userId: true } }),
+    ]);
+    const open = new Set(channels.filter(channel => channel.visibility === 'PUBLIC' && channel.scopeType !== 'DM' && channel.scopeType !== 'GROUP_DM').map(channel => channel.id));
+    const member = new Set(participants.map(row => `${row.channelId}:${row.userId}`));
+    const lost = grants.filter(grant => !open.has(grant.channelId as string) && !member.has(`${grant.channelId}:${grant.userId}`)).map(grant => grant.id);
+    if (lost.length === 0) {
+      return 0;
+    }
+    const { count } = await db.piiRevealGrant.updateMany({
+      where: { workspaceId, revokedAt: null, id: { in: lost } },
+      data: { revokedAt: new Date(), revokedBy: 'system', revokeReason: 'REMOVED_FROM_CHANNEL' },
+    });
+    return count;
+  });
+}
+
 export function revokeDlpGrantsOfInactiveUsers(workspaceId: string): Promise<number> {
   return asService(['PiiRevealGrant', 'User'], 'dlp sweeper: revoke reveal grants of users who are no longer active', ACTOR, workspaceId, async () => {
     const grants = await db.piiRevealGrant.findMany({

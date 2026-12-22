@@ -2,18 +2,28 @@
 // node:test, not jest: this module is pure, and the backend's jest setup needs a database.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { decideTokens, type RevealChannel, type RevealEntity, type RevealFacts, type RevealGrant, type RevealTicket, type RevealUser } from './revealRules';
+import {
+  decideTokens,
+  originKey,
+  revealableTypesIn,
+  type RevealChannel,
+  type RevealEntity,
+  type RevealFacts,
+  type RevealGrant,
+  type RevealTicket,
+  type RevealUser,
+} from './revealRules';
 import { DLP_DEFAULT_REVEAL_ROLES, type DlpDefaultRevealRole } from './types';
 
 const WS = 'ws_1';
 const RAND = 'Zr8Wq2LmT5vNx0AeQ4tL9w';
 const MAC = 'k8Jd3fA9Lq2XwP0s7Hn4Bv6Cm1Zy5Rt8Ue2Io3Qa4Ws';
-const token = (channelId = 'ch_1', type = 'PAN'): string => `dlp1.${type}.CHANNEL.${channelId}.${RAND}.${MAC}`;
-const workspaceToken = (workspaceId = WS): string => `dlp1.PAN.WORKSPACE.${workspaceId}.${RAND}.${MAC}`;
+/** A token created in the row `message:<originId>`. */
+const token = (originId = 'msg_1', type = 'PAN'): string => `dlp1.${type}.message.${originId}.${RAND}.${MAC}`;
 
 const user = (over: Partial<RevealUser> = {}): RevealUser => ({ id: 'u_me', workspaceId: WS, status: 'ACTIVE', leftAt: null, role: 'MEMBER', userType: 'USER', groupIds: [], ...over });
 const channel = (over: Partial<RevealChannel> = {}): RevealChannel => ({ id: 'ch_1', workspaceId: WS, scopeType: 'DEFAULT', visibility: 'PUBLIC', projectId: 'p_1', userRole: 'MEMBER', ...over });
-const ticket = (over: Partial<RevealTicket> = {}): RevealTicket => ({ id: 't_1', channelId: 'ch_1', boardId: 'b_1', createdBy: 'u_other', assignedTo: null, userGroupId: null, ...over });
+const ticket = (over: Partial<RevealTicket> = {}): RevealTicket => ({ id: 't_1', channelId: 'ch_1', projectId: 'p_1', boardId: 'b_1', createdBy: 'u_other', assignedTo: null, userGroupId: null, ...over });
 const entity = (over: Partial<RevealEntity> = {}): RevealEntity => ({
   entityType: 'message',
   channel: channel(),
@@ -26,15 +36,21 @@ const entity = (over: Partial<RevealEntity> = {}): RevealEntity => ({
 });
 const grant = (over: Partial<RevealGrant> = {}): RevealGrant => ({ id: 'g_1', subjectType: 'USER', userId: 'u_me', userGroupId: null, scopeType: 'CHANNEL', scopeId: 'ch_1', piiType: 'ALL', ...over });
 
-const facts = (over: Partial<RevealFacts> = {}): RevealFacts => {
-  const e = over.entity === undefined ? entity() : over.entity;
+/**
+ * `entity` is the row the token is seen in. The token names `message:msg_1` as its origin; that
+ * row is `origin`, or the entity itself (the usual case: a token is read where it was created).
+ */
+const facts = (over: Partial<RevealFacts> & { origin?: RevealEntity | null } = {}): RevealFacts => {
+  const { origin, ...rest } = over;
+  const e = rest.entity === undefined ? entity() : rest.entity;
+  const o = origin === undefined ? e : origin;
   return {
     user: user(),
     entity: e,
-    originChannels: new Map(e?.channel ? [[e.channel.id, e.channel]] : []),
+    origins: new Map(o ? [[originKey('message', 'msg_1'), o]] : []),
     grants: [],
     enabledRoles: DLP_DEFAULT_REVEAL_ROLES,
-    ...over,
+    ...rest,
   };
 };
 const one = (f: RevealFacts, t = token()) => decideTokens(f, [t])[0];
@@ -77,7 +93,7 @@ describe('step 0: the user may reveal at all', () => {
   });
 });
 
-describe('step 1: entity access', () => {
+describe('step 1: access to the row the token is seen in', () => {
   it('a private channel the user is not in: denied even with a workspace grant', () => {
     const ch = channel({ visibility: 'PRIVATE', userRole: null });
     const f = facts({ entity: entity({ channel: ch }), grants: [grant({ scopeType: 'WORKSPACE', scopeId: WS })] });
@@ -101,32 +117,30 @@ describe('step 1: entity access', () => {
   });
 });
 
-describe('steps 2 and 3: the token and its origin scope', () => {
+describe('steps 2 to 4: the token and its origin row', () => {
   it('a malformed token', () => {
     const d = one(facts({ entity: entity({ senderId: 'u_me' }) }), 'dlp1.PAN.nope');
     expect(d).toMatchObject({ allowed: false, denyReason: 'malformed_token', tokenId: '' });
   });
-  it('an origin channel that is not in this workspace (a token from another workspace)', () => {
-    expect(allowedBy(facts({ entity: entity({ senderId: 'u_me' }) }), token('ch_elsewhere'))).toBe('denied:scope_not_in_workspace');
-    const foreign = channel({ id: 'ch_x', workspaceId: 'ws_2' });
-    const f = facts({ entity: entity({ senderId: 'u_me' }), originChannels: new Map([['ch_x', foreign]]) });
-    expect(allowedBy(f, token('ch_x'))).toBe('denied:scope_not_in_workspace');
+  it('an origin row that is not in this workspace, or was deleted: the value can no longer be revealed', () => {
+    const f = facts({ entity: entity({ senderId: 'u_me' }), grants: [grant({ scopeType: 'WORKSPACE', scopeId: WS })] });
+    expect(allowedBy(f, token('msg_gone'))).toBe('denied:origin_not_found');
   });
-  it('a WORKSPACE scope must be the user\'s workspace; it gets no default role, only a workspace grant', () => {
-    const f = facts({ entity: entity({ senderId: 'u_me' }) });
-    expect(allowedBy(f, workspaceToken('ws_2'))).toBe('denied:scope_not_in_workspace');
-    expect(allowedBy(f, workspaceToken())).toBe('denied:no_grant');
-    expect(allowedBy({ ...f, grants: [grant()] }, workspaceToken())).toBe('denied:no_grant');
-    expect(allowedBy({ ...f, grants: [grant({ scopeType: 'WORKSPACE', scopeId: WS })] }, workspaceToken())).toBe('GRANT');
+  it('the user must be able to open the origin row too', () => {
+    const elsewhere = entity({ channel: channel({ id: 'ch_private', visibility: 'PRIVATE', userRole: null }) });
+    const f = facts({ entity: entity(), origin: elsewhere, grants: [grant({ scopeType: 'WORKSPACE', scopeId: WS })] });
+    expect(allowedBy(f)).toBe('denied:no_origin_access');
+    // an origin message shown to another user only
+    expect(allowedBy(facts({ entity: entity(), origin: entity({ visibleTo: 'u_other' }) }))).toBe('denied:no_origin_access');
   });
-  it('the audit fields carry the token id, type and origin, never the token\'s random part', () => {
+  it('the audit fields carry the token id, type and origin row, never the token\'s random part', () => {
     const d = one(facts());
-    expect(d).toMatchObject({ tokenId: MAC, piiType: 'PAN', originScopeType: 'CHANNEL', originScopeId: 'ch_1' });
+    expect(d).toMatchObject({ tokenId: MAC, piiType: 'PAN', originType: 'message', originId: 'msg_1' });
     expect(JSON.stringify({ ...d, token: undefined })).not.toContain(RAND);
   });
 });
 
-describe('step 4: default reveal roles', () => {
+describe('step 5: default reveal roles', () => {
   it('SENDER: a message\'s sender, and the user who sent an outbound email', () => {
     expect(allowedBy(facts({ entity: entity({ senderId: 'u_me' }) }))).toBe('SENDER');
     expect(allowedBy(facts({ entity: entity({ entityType: 'email', senderId: 'u_me' }) }))).toBe('SENDER');
@@ -142,11 +156,10 @@ describe('step 4: default reveal roles', () => {
   });
   it('DM_PARTICIPANT: everyone in the origin DM; the admin role is skipped for DMs', () => {
     const dm = channel({ id: 'dm_1', scopeType: 'DM', visibility: 'PRIVATE', userRole: 'ADMIN' });
-    expect(allowedBy(facts({ entity: entity({ channel: dm }) }), token('dm_1'))).toBe('DM_PARTICIPANT');
+    expect(allowedBy(facts({ entity: entity({ channel: dm }) }))).toBe('DM_PARTICIPANT');
     const group = channel({ id: 'dm_2', scopeType: 'GROUP_DM', visibility: 'PRIVATE', userRole: 'MEMBER' });
-    expect(allowedBy(facts({ entity: entity({ channel: group }) }), token('dm_2'))).toBe('DM_PARTICIPANT');
-    const f = facts({ entity: entity({ channel: dm }), enabledRoles: ['CHANNEL_ADMIN'] });
-    expect(allowedBy(f, token('dm_1'))).toBe('denied:no_grant');
+    expect(allowedBy(facts({ entity: entity({ channel: group }) }))).toBe('DM_PARTICIPANT');
+    expect(allowedBy(facts({ entity: entity({ channel: dm }), enabledRoles: ['CHANNEL_ADMIN'] }))).toBe('denied:no_grant');
   });
   it('CHANNEL_ADMIN: messages and all ticket data in a channel that is not a DM', () => {
     const admin = channel({ userRole: 'ADMIN' });
@@ -187,36 +200,45 @@ describe('step 4: default reveal roles', () => {
     expect(allowedBy(facts({ entity: e, enabledRoles: [] }))).toBe('denied:no_grant');
     expect(allowedBy(facts({ entity: e, enabledRoles: [], grants: [grant()] }))).toBe('GRANT');
   });
-  it('D1: a token copied into another channel gets no default role there', () => {
-    const origin = channel({ id: 'ch_origin', userRole: null, visibility: 'PRIVATE' });
+  it('a token copied into another place is decided on its origin row, not on where it is read', () => {
+    // Pasted into a DM with yourself, where you are the sender and the thread's creator.
     const dmWithSelf = channel({ id: 'dm_self', scopeType: 'DM', visibility: 'PRIVATE', userRole: 'ADMIN' });
-    const f = facts({
-      entity: entity({ channel: dmWithSelf, senderId: 'u_me', conversationCreatedBy: 'u_me' }),
-      originChannels: new Map([['ch_origin', origin], ['dm_self', dmWithSelf]]),
-    });
-    expect(allowedBy(f, token('ch_origin'))).toBe('denied:no_grant');
-    // the same user with a grant on the origin channel can reveal the copy
-    expect(allowedBy({ ...f, grants: [grant({ scopeId: 'ch_origin' })] }, token('ch_origin'))).toBe('GRANT');
-    // and a grant on the channel it was pasted into does not help
-    expect(allowedBy({ ...f, grants: [grant({ scopeId: 'dm_self' })] }, token('ch_origin'))).toBe('denied:no_grant');
+    const here = entity({ channel: dmWithSelf, senderId: 'u_me', conversationCreatedBy: 'u_me' });
+    const origin = entity({ channel: channel({ id: 'ch_origin' }) });
+    const f = facts({ entity: here, origin });
+    expect(allowedBy(f)).toBe('denied:no_grant');
+    // a grant on the origin's channel reveals the copy; a grant on the place it was pasted into does not
+    expect(allowedBy({ ...f, grants: [grant({ scopeId: 'ch_origin' })] })).toBe('GRANT');
+    expect(allowedBy({ ...f, grants: [grant({ scopeId: 'dm_self' })] })).toBe('denied:no_grant');
+    // the origin row's own roles apply wherever the copy is read
+    expect(allowedBy(facts({ entity: here, origin: entity({ channel: channel({ id: 'ch_origin' }), senderId: 'u_me' }) }))).toBe('SENDER');
   });
-  it('D4: values of an old DM stay revealable to its participants after the history moved to a group DM', () => {
-    const oldDm = channel({ id: 'dm_old', scopeType: 'DM', visibility: 'PRIVATE', userRole: 'MEMBER' });
-    const newGroup = channel({ id: 'gdm_new', scopeType: 'GROUP_DM', visibility: 'PRIVATE', userRole: 'MEMBER' });
-    const original = facts({ entity: entity({ channel: newGroup }), originChannels: new Map([['dm_old', oldDm], ['gdm_new', newGroup]]) });
-    expect(allowedBy(original, token('dm_old'))).toBe('DM_PARTICIPANT');
-    const added = { ...original, originChannels: new Map([['dm_old', { ...oldDm, userRole: null }], ['gdm_new', newGroup]]) };
-    expect(allowedBy(added, token('dm_old'))).toBe('denied:no_grant');
-    expect(allowedBy(added, token('gdm_new'))).toBe('DM_PARTICIPANT');
+  it('rights follow the origin row: after its ticket moves to another channel, the new channel decides', () => {
+    const moved = entity({ entityType: 'ticket', channel: channel({ id: 'ch_new', userRole: 'ADMIN' }), ticket: ticket({ channelId: 'ch_new' }) });
+    expect(allowedBy(facts({ entity: moved }))).toBe('CHANNEL_ADMIN');
+    expect(allowedBy(facts({ entity: moved, enabledRoles: [], grants: [grant({ scopeId: 'ch_1' })] }))).toBe('denied:no_grant');
+    expect(allowedBy(facts({ entity: moved, enabledRoles: [], grants: [grant({ scopeId: 'ch_new' })] }))).toBe('GRANT');
+  });
+  it('a ticket linked to a board only (no channel): opened by its project rule, ticket roles and board grants apply', () => {
+    const boardOnly = (over: Partial<RevealEntity> = {}) => entity({ entityType: 'ticket', channel: null, ticket: ticket({ channelId: '', assignedTo: 'u_me' }), ...over });
+    expect(allowedBy(facts({ entity: boardOnly() }))).toBe('denied:no_entity_access');
+    expect(allowedBy(facts({ entity: boardOnly({ inTicketProject: false }) }))).toBe('denied:no_entity_access');
+    expect(allowedBy(facts({ entity: boardOnly({ inTicketProject: true }) }))).toBe('ASSIGNEE');
+    const unassigned = boardOnly({ inTicketProject: true, ticket: ticket({ channelId: '' }) });
+    expect(allowedBy(facts({ entity: unassigned }))).toBe('denied:no_grant');
+    expect(allowedBy(facts({ entity: unassigned, grants: [grant({ scopeType: 'BOARD', scopeId: 'b_1' })] }))).toBe('GRANT');
+    expect(allowedBy(facts({ entity: unassigned, grants: [grant({ scopeType: 'PROJECT', scopeId: 'p_1' })] }))).toBe('GRANT');
+    // a row with neither a channel nor a ticket is never open
+    expect(allowedBy(facts({ entity: entity({ channel: null, inTicketProject: true }) }))).toBe('denied:no_entity_access');
   });
 });
 
-describe('step 4: grants', () => {
+describe('step 5: grants', () => {
   const e = entity({ entityType: 'ticket', ticket: ticket() });
   it('piiType must match, or be ALL', () => {
     expect(allowedBy(facts({ entity: e, grants: [grant({ piiType: 'PHONE' })] }))).toBe('denied:no_grant');
     expect(allowedBy(facts({ entity: e, grants: [grant({ piiType: 'PAN' })] }))).toBe('GRANT');
-    expect(allowedBy(facts({ entity: e, grants: [grant({ piiType: 'PAN' })] }), token('ch_1', 'PHONE'))).toBe('denied:no_grant');
+    expect(allowedBy(facts({ entity: e, grants: [grant({ piiType: 'PAN' })] }), token('msg_1', 'PHONE'))).toBe('denied:no_grant');
   });
   it('a grant of another user is not mine; a group grant covers the group\'s members as of now', () => {
     expect(allowedBy(facts({ entity: e, grants: [grant({ userId: 'u_other' })] }))).toBe('denied:no_grant');
@@ -224,22 +246,21 @@ describe('step 4: grants', () => {
     expect(allowedBy(facts({ entity: e, user: user({ groupIds: ['grp_1'] }), grants: [groupGrant] }))).toBe('GRANT');
     expect(allowedBy(facts({ entity: e, user: user({ groupIds: [] }), grants: [groupGrant] }))).toBe('denied:no_grant');
   });
-  it('scope WORKSPACE covers every token; PROJECT and CHANNEL go by the origin channel', () => {
+  it('scope WORKSPACE covers every token; PROJECT and CHANNEL go by the channel of the origin row', () => {
     expect(allowedBy(facts({ entity: e, grants: [grant({ scopeType: 'WORKSPACE', scopeId: WS })] }))).toBe('GRANT');
     expect(allowedBy(facts({ entity: e, grants: [grant({ scopeType: 'WORKSPACE', scopeId: 'ws_2' })] }))).toBe('denied:no_grant');
     expect(allowedBy(facts({ entity: e, grants: [grant({ scopeType: 'PROJECT', scopeId: 'p_1' })] }))).toBe('GRANT');
     expect(allowedBy(facts({ entity: e, grants: [grant({ scopeType: 'PROJECT', scopeId: 'p_2' })] }))).toBe('denied:no_grant');
     expect(allowedBy(facts({ entity: e, grants: [grant({ scopeType: 'CHANNEL', scopeId: 'ch_2' })] }))).toBe('denied:no_grant');
   });
-  it('BOARD: the ticket is on that board now and the token was first written in the ticket\'s channel', () => {
+  it('BOARD: the origin row is a ticket (or belongs to one) that is on that board now', () => {
     const board = grant({ scopeType: 'BOARD', scopeId: 'b_1' });
     expect(allowedBy(facts({ entity: e, grants: [board] }))).toBe('GRANT');
     expect(allowedBy(facts({ entity: entity({ entityType: 'form_value', ticket: ticket() }), grants: [board] }))).toBe('GRANT');
     expect(allowedBy(facts({ entity: entity({ entityType: 'ticket', ticket: ticket({ boardId: 'b_2' }) }), grants: [board] }))).toBe('denied:no_grant');
     expect(allowedBy(facts({ entity: entity({ ticket: null }), grants: [board] }))).toBe('denied:no_grant');
-    const other = channel({ id: 'ch_2' });
-    const f = facts({ entity: e, grants: [board], originChannels: new Map([['ch_1', channel()], ['ch_2', other]]) });
-    expect(allowedBy(f, token('ch_2'))).toBe('denied:no_grant');
+    // read on a ticket of that board, but created in a row that is not on it
+    expect(allowedBy(facts({ entity: e, origin: entity({ ticket: null }), grants: [board] }))).toBe('denied:no_grant');
   });
   it('CONVERSATION: messages, emails and subjects of that thread only, not the ticket\'s own fields', () => {
     const share = grant({ scopeType: 'CONVERSATION', scopeId: 'conv_1' });
@@ -250,9 +271,8 @@ describe('step 4: grants', () => {
       expect(allowedBy(facts({ entity: entity({ entityType, ticket: ticket() }), grants: [share] }))).toBe('denied:no_grant');
     }
     expect(allowedBy(facts({ entity: entity({ conversationId: 'conv_2' }), grants: [share] }))).toBe('denied:no_grant');
-    const other = channel({ id: 'ch_2' });
-    const f = facts({ entity: entity(), grants: [share], originChannels: new Map([['ch_1', channel()], ['ch_2', other]]) });
-    expect(allowedBy(f, token('ch_2'))).toBe('denied:no_grant');
+    // a token copied into the shared thread from another thread stays hidden
+    expect(allowedBy(facts({ entity: entity(), origin: entity({ conversationId: 'conv_2' }), grants: [share] }))).toBe('denied:no_grant');
   });
   it('the grant id is recorded', () => {
     expect(one(facts({ entity: e, grants: [grant({ id: 'g_42' })] }))).toMatchObject({ allowed: true, basis: 'GRANT', grantId: 'g_42' });
@@ -262,7 +282,28 @@ describe('step 4: grants', () => {
 describe('several tokens', () => {
   it('each token is decided on its own', () => {
     const f = facts({ entity: entity({ senderId: 'u_me' }) });
-    const out = decideTokens(f, [token(), 'junk', token('ch_nowhere')]);
-    expect(out.map(d => (d.allowed ? d.basis : d.denyReason))).toEqual(['SENDER', 'malformed_token', 'scope_not_in_workspace']);
+    const out = decideTokens(f, [token(), 'junk', token('msg_nowhere')]);
+    expect(out.map(d => (d.allowed ? d.basis : d.denyReason))).toEqual(['SENDER', 'malformed_token', 'origin_not_found']);
+  });
+});
+
+describe('what a reply may carry: the types a sender may see in a conversation', () => {
+  const conversation = (over: Partial<RevealEntity> = {}) => entity({ senderId: null, ...over });
+  const types = (u: RevealUser, c: RevealEntity | null, grants: RevealGrant[] = [], roles: readonly DlpDefaultRevealRole[] = DLP_DEFAULT_REVEAL_ROLES) => revealableTypesIn(u, c, grants, roles);
+  it('a role on the conversation gives every type', () => {
+    expect(types(user(), conversation({ ticket: ticket({ assignedTo: 'u_me' }) }))).toBe('ALL');
+    expect(types(user(), conversation({ channel: channel({ userRole: 'ADMIN' }) }))).toBe('ALL');
+  });
+  it('no role and no grant: nothing, so the reply goes out with placeholders', () => {
+    expect(types(user(), conversation())).toEqual([]);
+    expect(types(user(), null)).toEqual([]);
+    expect(types(user({ role: 'GUEST' }), conversation({ ticket: ticket({ assignedTo: 'u_me' }) }))).toEqual([]);
+    expect(types(user(), conversation({ channel: channel({ visibility: 'PRIVATE', userRole: null }), ticket: ticket({ assignedTo: 'u_me' }) }))).toEqual([]);
+  });
+  it('grants give their own types; having sent a message in the thread gives nothing', () => {
+    expect(types(user(), conversation(), [grant({ piiType: 'PHONE' }), grant({ id: 'g_2', piiType: 'EMAIL' })])).toEqual(['PHONE', 'EMAIL']);
+    expect(types(user(), conversation(), [grant({ piiType: 'PHONE' }), grant({ id: 'g_2', scopeType: 'CONVERSATION', scopeId: 'conv_1' })])).toBe('ALL');
+    expect(types(user(), conversation(), [grant({ scopeId: 'ch_2' })])).toEqual([]);
+    expect(types(user(), entity({ senderId: 'u_me' }))).toEqual([]);
   });
 });
