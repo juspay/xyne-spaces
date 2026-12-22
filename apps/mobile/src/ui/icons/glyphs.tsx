@@ -161,6 +161,56 @@ export function OfficeGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactEl
   );
 }
 
+/** A desktop computer: a screen on a stand. */
+export function ComputerGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M14 21h2m-2 0a1.5 1.5 0 0 1-1.5-1.5V17H12m2 4h-4m0 0H8m2 0a1.5 1.5 0 0 0 1.5-1.5V17h.5m0 0v4m4-18H8c-2.828 0-4.243 0-5.121.879C2 4.757 2 6.172 2 9v2c0 2.828 0 4.243.879 5.121C3.757 17 5.172 17 8 17h8c2.828 0 4.243 0 5.121-.879C22 15.243 22 13.828 22 11V9c0-2.828 0-4.243-.879-5.121C20.243 3 18.828 3 16 3'
+      />
+    </Line>
+  );
+}
+
+/** A phone, its notch at the top. */
+export function SmartphoneGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M13.493 2h-3c-2.357 0-3.536 0-4.268.733c-.732.732-.732 1.91-.732 4.267v10c0 2.358 0 3.536.732 4.268s1.91.732 4.268.732h3c2.357 0 3.536 0 4.268-.732s.732-1.91.732-4.268V7c0-2.357 0-3.535-.732-4.267S15.85 2 13.493 2'
+      />
+      <Stroke {...ROUND} d='M13.993 2h-4l.223.448a1 1 0 0 0 .895.552h1.764a1 1 0 0 0 .894-.552z' />
+    </Line>
+  );
+}
+
+/** An @, for mentions. */
+export function AtGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinecap='round'
+        d='M15.6 8.4v4.5a2.7 2.7 0 1 0 5.4 0V12a9 9 0 1 0-3.6 7.2M15.6 12a3.6 3.6 0 1 1-7.2 0a3.6 3.6 0 0 1 7.2 0Z'
+      />
+    </Line>
+  );
+}
+
+/** A person with a cog: who may do what. */
+export function UserCogGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M19.67 16.26c.21.365.33.788.33 1.24s-.12.875-.329 1.24A2.5 2.5 0 0 1 17.5 20m-2.17-3.74c-.21.365-.33.788-.33 1.24s.12.875.329 1.24A2.5 2.5 0 0 0 17.5 20m0 0v1.5m0-6.5c.93 0 1.74.507 2.17 1.26M17.5 15c-.93 0-1.74.507-2.17 1.26M17.5 15v-1.5m3.5 2l-1.33.76M14 19.5l1.329-.76M21 19.5l-1.329-.76M14 15.5l1.33.76M2.5 18.5v-2.03c0-1.242.56-2.46 1.69-2.975C5.568 12.866 7.222 12.5 9 12.5c1.054 0 2.065.129 3 .364'
+      />
+      <Circle cx='9' cy='6' r='3.5' fill='none' {...ROUND} />
+    </Line>
+  );
+}
+
 /** Files, one over another. */
 export function FileGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
   return (

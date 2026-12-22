@@ -4,6 +4,7 @@ export {
   ArrowDownLeftGlyph,
   ArrowRightGlyph,
   ArrowUpRightGlyph,
+  AtGlyph,
   BellGlyph,
   BellOffGlyph,
   CalendarPlusGlyph,
@@ -14,6 +15,7 @@ export {
   ChevronRightGlyph,
   ChevronUpGlyph,
   CloseGlyph,
+  ComputerGlyph,
   CopyGlyph,
   FileGlyph,
   FileTextGlyph,
@@ -36,11 +38,13 @@ export {
   SearchGlyph,
   SettingsGlyph,
   SignOutGlyph,
+  SmartphoneGlyph,
   StarGlyph,
   StarOffGlyph,
   TicketGlyph,
   TrashGlyph,
   UserAddGlyph,
+  UserCogGlyph,
 } from './glyphs';
 export type { GlyphProps } from './glyphs';
 export {

@@ -1,4 +1,12 @@
-import { type ReactElement, type ReactNode, useCallback, useMemo, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useMemo,
+  useState,
+} from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -21,6 +29,7 @@ import {
 } from '@xyne/shared';
 
 import { ChannelNotificationsCard } from '@/src/features/chat/channel-settings/channel-notifications-card';
+import { useConversationUi } from '@/src/features/conversation/flag';
 import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { haptics } from '@/src/utils/haptics';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
@@ -30,6 +39,13 @@ import { useUsers } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
+
+// Loaded only when the redesign is on, so a classic start never evaluates it.
+const RedesignedSettingsScreen = lazy(() =>
+  import('@/src/features/conversation/components/channel-settings/channel-settings-screen').then(
+    m => ({ default: m.ChannelSettingsScreen }),
+  ),
+);
 
 const POLICY_OPTIONS = [
   { value: ChannelAddUserPolicy.EVERYONE, label: 'Everyone' },
@@ -412,4 +428,19 @@ const ChannelSettingsScreen = (): ReactElement => {
   );
 };
 
-export default ChannelSettingsScreen;
+/**
+ * The redesigned settings come with the redesigned room and its info screen,
+ * pinned for the mount like the flags it reads.
+ */
+const ChannelSettingsRoute = (): ReactElement => {
+  const conversation = useConversationUi();
+  return conversation ? (
+    <Suspense fallback={null}>
+      <RedesignedSettingsScreen />
+    </Suspense>
+  ) : (
+    <ChannelSettingsScreen />
+  );
+};
+
+export default ChannelSettingsRoute;
