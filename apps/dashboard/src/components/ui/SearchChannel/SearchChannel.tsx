@@ -168,7 +168,7 @@ export const SearchChannel: React.FC<SearchChannelProps> = ({
       {selectedChannels.length > 0 ? (
         <div className='flex flex-wrap gap-2 mb-2'>
           {selectedChannels.map(c => (
-            <Badge key={c.id} variant='secondary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={c.id} variant='info' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs truncate max-w-[200px]'>{c.name}</span>
               {!disabled.value ? (
                 <Button

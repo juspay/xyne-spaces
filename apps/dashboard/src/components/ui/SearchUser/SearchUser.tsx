@@ -186,7 +186,7 @@ export const SearchUser: React.FC<SearchUserProps> = ({
       {selectedUsers.length > 0 && (
         <div className='flex flex-wrap gap-2 mb-2'>
           {selectedUsers.map(user => (
-            <Badge key={user.id} variant='secondary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={user.id} variant='info' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs'>{getUserDisplayName(user)}</span>
               {!disabled.value && (
                 <Button

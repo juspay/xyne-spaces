@@ -141,7 +141,7 @@ export const SearchUserGroups: React.FC<SearchUserGroupsProps> = ({
       {selectedGroups.length > 0 ? (
         <div className='flex flex-wrap gap-2 mb-2'>
           {selectedGroups.map(g => (
-            <Badge key={g.id} variant='secondary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={g.id} variant='info' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs truncate max-w-[200px]'>{g.name}</span>
               {!disabled.value ? (
                 <button

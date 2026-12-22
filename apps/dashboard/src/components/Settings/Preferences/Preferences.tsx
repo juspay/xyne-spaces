@@ -334,7 +334,7 @@ const NotificationKeywordsCard: FC = () => {
       {keywords.length > 0 && (
         <div className='flex flex-wrap gap-2'>
           {keywords.map(keyword => (
-            <Badge key={keyword} variant='secondary' className='flex items-center gap-1.5 pr-1'>
+            <Badge key={keyword} variant='info' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs'>{keyword}</span>
               <Button
                 variant='ghost'

@@ -1054,11 +1054,7 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
               const isGroupDM = channel?.scopeType === ChannelScopeType.GROUP_DM;
               const badgeTooltip = isGroupDM ? getGroupDMTooltip(channel) : undefined;
               return (
-                <Badge
-                  key={target.id}
-                  variant='secondary'
-                  className='flex items-center gap-1.5 pr-1'
-                >
+                <Badge key={target.id} variant='info' className='flex items-center gap-1.5 pr-1'>
                   {target.type === 'channel' ? (
                     <span className='flex items-center gap-1'>
                       {getChannelIcon(target.id)}
