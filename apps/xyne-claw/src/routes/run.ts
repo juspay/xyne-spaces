@@ -2976,7 +2976,8 @@ async function processBoundTask(
     const effectiveModel = parentProviderConfig?.model ?? LITELLM.model;
     log(`provider=${provider ?? "spaces"} model=${effectiveModel}`);
 
-    if (agentSlug && memoryEnabled) {
+    // Disabled: shared agent memory is off, so only the Digital Twin (per-user memory) gets the tool.
+    if (agentSlug && memoryEnabled && isTwinAgent) {
       allTools.push(buildMemorySearchTool(agentSlug, userId, sessionId, memoryBankId));
       log("Memory enabled — injected memory-search tool");
       // Deterministic file-memory tools (read/write named files) — twin only,
