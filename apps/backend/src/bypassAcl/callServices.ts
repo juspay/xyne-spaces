@@ -191,12 +191,17 @@ export async function appendCallMarkedItem(externalId: string, item: Prisma.Inpu
 
 /**
  * Whether `userId` could have asked for the transcript of call email `emailId`: the rule the transcribe endpoint
- * applies to a request (a private desk needs membership), plus the ticket's reporter and assignee, whom the
- * automatic transcription after a call acts as. Runs inside the email's workspace.
+ * applies to a request (a private desk needs membership), plus the call's agent and the ticket's reporter and
+ * assignee, whom the automatic transcription after a call acts as. Runs inside the email's workspace.
  */
 async function mayRequestCallTranscript(emailId: string, userId: string): Promise<boolean> {
-  const email = await db.email.findUnique({ where: { id: emailId }, select: { conversationId: true, channelId: true } });
+  const email = await db.email.findUnique({
+    where: { id: emailId },
+    select: { conversationId: true, channelId: true, sentByUserId: true },
+  });
   if (!email) return false;
+  // The call's own agent, as recorded on the call email.
+  if (email.sentByUserId === userId) return true;
   const ticket = email.conversationId
     ? await db.ticket.findFirst({
         where: { conversationId: email.conversationId },

@@ -24,7 +24,7 @@ import {
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
-import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
+import { skipIndexDelete } from '@/bypassAcl/indexDeleteServices';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
 import { createEtaBreachSystemMessage, commitStageEtaDecision, dispatchStageEtaNotifications } from '@/bypassAcl/ticketEtaServices';
@@ -2845,9 +2845,7 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		let updateWorkspaceId: string | undefined;
 
 		if (jobType === 'delete') {
-			const skipReason = await indexDeleteSkipReason(job.data);
-			if (skipReason) {
-				logger.warn(`[VESPA_FILE_WORKER] Skipping delete (Job ID: ${job.id}): ${skipReason}`);
+			if (await skipIndexDelete(job, (message) => logger.warn(`[VESPA_FILE_WORKER] ${message}`))) {
 				return;
 			}
 			mappedData = {};
@@ -3058,9 +3056,7 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 		const preTransformedData = job.data.data;
 
 		if (jobType === 'delete') {
-			const skipReason = await indexDeleteSkipReason(job.data);
-			if (skipReason) {
-				logger.warn(`[VESPA_WORKER] Skipping delete (Job ID: ${job.id}): ${skipReason}`);
+			if (await skipIndexDelete(job, (message) => logger.warn(`[VESPA_WORKER] ${message}`))) {
 				return;
 			}
 			mappedData = {};
