@@ -1,4 +1,5 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
+import { isBotSend } from "../lib/personal-connection-use.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
@@ -4412,6 +4413,18 @@ router.post("/:slug/chat/approve-action", async (req: Request<{ slug: string }>,
     const { clawAgentIdForSlug } = await import("../surfaces/spaces/user-auth.js");
     const approveAgentId = await clawAgentIdForSlug(req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
+
+    // The bot's send posts as this route's agent, which the action's signature doesn't name: it must
+    // be the agent that queued it, in the caller's own conversation.
+    if (isBotSend(action.serverType, action.tool)) {
+      const queuedBy = approvedConversationId && conversationOwned
+        ? await chatMessageRepository.pendingActionAgentSlug(approvedConversationId, action.signature)
+        : null;
+      if (queuedBy !== req.params.slug) {
+        res.status(403).json({ success: false, error: "This message can only be approved in the chat with the agent that wrote it" });
+        return;
+      }
+    }
 
     // What the browser's tool signature names: exactly what the body carries.
     const deviceSignature = (req.body as { deviceSignature?: unknown }).deviceSignature;

@@ -84,6 +84,8 @@ import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { sendAsBot } from "../lib/bot-send.js";
+import { isBotSend } from "../lib/personal-connection-use.js";
 const log = createLogger("flow-action");
 
 function sanitizeForLog(value: unknown): string {
@@ -977,7 +979,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
 
       // Execute the tool
-      if (serverType === "xyne-spaces" && tool === "spaces-send-message") {
+      // The bot's own send posts with the bot's token, not as the person (lib/bot-send.ts).
+      if (isBotSend(serverType, tool)) {
         const agent = await findAgentForFlow(agentSlug, spacesAppId, writeUser.orgId);
         const sendBot = agent ? flowBot(agent.id) : null;
         if (!agent || !sendBot || !(await getAgentBotAuth(sendBot.clawAgentId, sendBot.workspaceId))) {
@@ -985,105 +988,26 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           res.json(flowActionError("MISCONFIGURED") satisfies AppActionResponse);
           return;
         }
-
-        const content = params["content"] as string;
-        const targetChannelId = params["targetChannelId"] as string | undefined;
-        const msgConversationId = params["conversationId"] as string | undefined;
-        const channelId = params["channelId"] as string | undefined;
-        const sourceConversationId = (params["sourceConversationId"] as string | undefined) ?? msgConversationId;
-        const spacesBase = spacesBotUrl("");
-
-        const spacesPost = async (path: string, b: Record<string, unknown>) => {
-          const r = await internalFetch(`${spacesBase}${path}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(sendBot)}` },
-            body: JSON.stringify(b),
-            signal: AbortSignal.timeout(30_000),
-          });
-          if (!r.ok) throw new Error(`Spaces ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`);
-          return r.json();
-        };
-
-        // Xyne AI cards live on a chat-message row, not a Spaces message, so
-        // replaceFlowCardWithText can't swap them — route them through the
-        // shared write-result path (card swap, pending-action resolve, chat
-        // continuation, Retry on failure). Channel cards keep the code below.
-        if (xyneAiCard) {
-          let sent: string;
-          try {
-            if (!targetChannelId) {
-              const b = msgConversationId ? { conversationId: msgConversationId, text: content } : { channelId, text: content };
-              await spacesPost("/chat/postMessage", b);
-              sent = "Message sent.";
-            } else {
-              let channelName = targetChannelId;
-              try {
-                const joinRes = (await spacesPost(`/channel/${targetChannelId}/join`, {})) as { channelName?: string };
-                channelName = joinRes.channelName ?? targetChannelId;
-              } catch (e) {
-                if (errMsg(e).includes("private")) {
-                  const text = `Cannot post to #${targetChannelId} — private channel. Add me first.`;
-                  await finishTextWriteOnRow({ card: xyneAiCard, tool, ok: false, heading: `${tool} failed`, errorText: text });
-                  res.json({ type: "close_screen", finalMessage: text } satisfies AppActionResponse);
-                  return;
-                }
-              }
-              await spacesPost("/chat/postMessage", { channelId: targetChannelId, text: content });
-              sent = `Posted in #${channelName}.`;
-            }
-          } catch (e) {
-            const failure = classifyToolError(e, { tool });
-            const errorText = failure.message;
-            log.error(`[flow-action] xyne-ai spaces-send-message failed code=${failure.code} conversationId=${conversationId} userId=${writeUserId} err=${errMsg(e)}`);
-            await finishWriteFailure({
-              tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
-              messageId, conversationId, channelId: continueChannelId, errorText,
-              xyneAi: xyneAiCard,
-            });
-            res.status(422).json(failure satisfies AppActionResponse);
-            return;
-          }
-          await completeWriteSuccess({
-            actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
-            messageId, conversationId, channelId: continueChannelId, resultText: sent,
+        let sent: string;
+        try {
+          sent = await sendAsBot(sendBot, params);
+        } catch (err) {
+          const failure = classifyToolError(err, { tool }) satisfies AppActionResponse;
+          log.error(`[flow-action] ${tool} failed code=${failure.code} conversationId=${conversationId} userId=${writeUserId} err=${errMsg(err)}`);
+          if (!xyneAiCard) res.status(422).json(failure);
+          await finishWriteFailure({
+            tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
+            messageId, conversationId, channelId: continueChannelId, errorText: failure.message,
             xyneAi: xyneAiCard,
-          }, { type: "close_screen", finalMessage: sent });
+          });
+          if (xyneAiCard) res.status(422).json(failure);
           return;
         }
-
-        if (!targetChannelId) {
-          const b = msgConversationId ? { conversationId: msgConversationId, text: content } : { channelId, text: content };
-          await spacesPost("/chat/postMessage", b);
-          resp = { type: "close_screen", finalMessage: "Message sent." };
-        } else {
-          let channelName = targetChannelId;
-          try {
-            const joinRes = (await spacesPost(`/channel/${targetChannelId}/join`, {})) as { channelName?: string };
-            channelName = joinRes.channelName ?? targetChannelId;
-          } catch (e) {
-            const errText = errMsg(e);
-            if (errText.includes("private")) {
-              resp = { type: "close_screen", finalMessage: `Cannot post to #${targetChannelId} — private channel. Add me first.` };
-              res.json(resp);
-              void replaceFlowCardWithText(messageId, agentSlug, `Cannot post to #${targetChannelId} — private channel.`, conversationId, undefined, spacesAppId);
-              return;
-            }
-          }
-          await spacesPost("/chat/postMessage", { channelId: targetChannelId, text: content });
-          if (sourceConversationId) {
-            await spacesPost("/chat/postMessage", { conversationId: sourceConversationId, text: `Posted in #${channelName}.` }).catch(() => {});
-          }
-          resp = { type: "close_screen", finalMessage: `Posted in #${channelName}.` };
-        }
-        res.json(resp);
-        void replaceFlowCardWithText(messageId, agentSlug, typeof resp === "object" && "finalMessage" in resp ? (resp.finalMessage ?? "Done.") : "Done.", conversationId, undefined, spacesAppId);
-        if (cardRun) {
-          await dispatchContinuationRun({
-            writeUserId, agentSlug, spacesAppId, conversationId, channelId: continueChannelId, tool,
-            resultText: typeof resp === "object" && "finalMessage" in resp ? String(resp.finalMessage ?? "Message sent.") : "Message sent.",
-            browser: cardRun,
-          });
-        }
+        await completeWriteSuccess({
+          actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
+          messageId, conversationId, channelId: continueChannelId, resultText: sent,
+          xyneAi: xyneAiCard,
+        }, { type: "close_screen", finalMessage: sent });
         return;
       }
 
