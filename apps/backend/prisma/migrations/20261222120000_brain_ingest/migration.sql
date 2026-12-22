@@ -30,6 +30,7 @@ CREATE TABLE "non_zero"."brain_pages" (
     "slug" TEXT NOT NULL,
     "pageId" TEXT NOT NULL,
     "fileId" TEXT NOT NULL,
+    "fileVersion" INTEGER NOT NULL DEFAULT 0,
     "type" TEXT NOT NULL,
     "kind" TEXT NOT NULL,
     "date" TEXT,

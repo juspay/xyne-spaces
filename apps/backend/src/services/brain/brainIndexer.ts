@@ -183,15 +183,16 @@ async function brainFolders(rootId: string) {
   });
   const byId = new Map(rows.map((row) => [row.id, row]));
 
-  /** The folder ids from the top of the Brain down to `id`. */
+  /** The folder ids from the top of the Brain down to `id`; none when it, or a folder above it, was deleted. */
   const chain = (id: string): string[] => {
     const path: string[] = [];
     let folder = byId.get(id);
     while (folder) {
       path.unshift(folder.id);
-      folder = folder.parentId ? byId.get(folder.parentId) : undefined;
+      if (folder.parentId === rootId) return path;
+      folder = byId.get(folder.parentId!);
     }
-    return path;
+    return [];
   };
   return { byId, chain };
 }
@@ -239,7 +240,6 @@ async function indexSource(ctx: BrainCtx, item: Item): Promise<void> {
     origin: `${ctx.loc.folderPath}/${item.name}`,
     url: '',
     mimeType: mimeTypeOf(item.name),
-    contentHash: plain.contentHash,
     folderIds,
     chunks: chunks.map((chunk) => textForIndex(chunk)),
     chunkSpans: plain.chunkSpans,
@@ -331,7 +331,6 @@ function pageFields(
     sources: cited.map((f) => ({ sourceId: f.sourceId, span: f.span })),
     status: plain.status,
     path: plain.path,
-    contentHash: plain.contentHash,
     updatedAt: dayMs(plain.updatedAt) || Date.now(),
     // The newest footnote date: "newest" for thing pages follows when things happened, not when they were written.
     lastSourceAt: Math.max(0, ...plain.footnotes.map((footnote) => dayMs(footnote.date))),
@@ -341,6 +340,7 @@ function pageFields(
 async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
   const profile: BrainExtractProfile = ctx.loc.folderPath === 'wiki/event' ? 'brain-event' : 'brain-thing';
   const { plain, sealed } = await extractItem<BrainPagePlain>(item, ctx.workspaceId, profile);
+  if (!(await isStillLatest(item))) return;
   if (plain.problems) logger.warn('[brain] indexing a page with problems', { file: item.name, problems: plain.problems });
 
   // A renamed page file: drop what was indexed under its old slug.
@@ -355,6 +355,7 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
     ownerId: ctx.ownerId,
     workspaceId: ctx.workspaceId,
     fileId: item.fileId,
+    fileVersion: item.versionNumber,
     slug: plain.slug,
     type: plain.type,
     fields: pageFieldsOf(plain),
@@ -367,6 +368,7 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
     db.brainPage.findMany({ where: { ownerUserId: ctx.ownerId, slug: { in: plain.participants } }, select: { slug: true } }),
     sourceFoldersOf(ctx.loc.root.id, plain.footnotes.map((footnote) => footnote.sourceId)),
   ]);
+  if (!(await isStillLatest(item))) return;
   await put(PAGE_SCHEMA, ctx, pageId, pageFields(ctx, plain, sealed, sources, new Set(known.map((k) => k.slug))));
 }
 
@@ -378,6 +380,7 @@ async function indexPage(ctx: BrainCtx, item: Item): Promise<void> {
  */
 async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
   const { plain, sealed } = await extractItem<BrainTaskPlain>(item, ctx.workspaceId, 'brain-task');
+  if (!(await isStillLatest(item))) return;
   const people = [plain.owner, plain.for].filter(Boolean);
   const created = plain.firstDate || plain.updatedAt;
 
@@ -385,6 +388,7 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
     ownerId: ctx.ownerId,
     workspaceId: ctx.workspaceId,
     fileId: item.fileId,
+    fileVersion: item.versionNumber,
     taskId: plain.taskId,
     fields: plain,
     taskText: single(sealed.taskText),
@@ -416,7 +420,6 @@ async function indexTask(ctx: BrainCtx, item: Item): Promise<void> {
     updatedAt: dayMs(plain.updatedAt) || Date.now(),
     lastSourceAt: dayMs(plain.updatedAt),
     path: `${TASKS_FOLDER}/${item.name}`,
-    contentHash: plain.contentHash,
   });
 }
 
@@ -471,8 +474,27 @@ function nameKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
-/** Handle a Knowledge Base file job for a file in a brain (see brainFileForJob). */
-export async function handleBrainFile(found: { item: Item; loc: BrainLocation }, jobType: string): Promise<void> {
+/** A folder of the Brain was renamed or deleted: its documents, and those of the folders inside it, follow. */
+async function handleBrainFolder(ctx: BrainCtx, folderId: string): Promise<void> {
+  const { byId, chain } = await brainFolders(ctx.loc.root.id);
+  if (chain(folderId).length === 0) {
+    await remove(FOLDER_SCHEMA, ctx, folderId);
+    return;
+  }
+  // Their paths start with this folder's name.
+  for (const id of byId.keys()) if (chain(id).includes(folderId)) await feedFolderPath(ctx, id);
+}
+
+/** What a Knowledge Base file job is about, when it is in a Brain. */
+export type BrainJob = { item: Item; loc: BrainLocation } | { folderId: string; loc: BrainLocation };
+
+/** Handle a Knowledge Base file job for a file or folder in a brain (see brainFileForJob). */
+export async function handleBrainFile(found: BrainJob, jobType: string): Promise<void> {
+  if ('folderId' in found) {
+    logger.info('[brain] folder job', { owner: found.loc.root.ownerId, area: found.loc.area, jobType });
+    await handleBrainFolder(await contextFor(found.loc), found.folderId);
+    return;
+  }
   const { item, loc } = found;
   const ctx = await contextFor(loc);
   const deleted = jobType === 'delete' || !!item.deletedAt;
@@ -508,12 +530,29 @@ async function itemForJob(docId: string): Promise<Item | null> {
   return db.collectionItem.findUnique({ where: { id: docId }, select: ITEM_FIELDS });
 }
 
-/** Where a Knowledge Base file job's file sits in a brain, or null when it isn't a brain file. */
-export async function brainFileForJob(docId: string): Promise<{ item: Item; loc: BrainLocation } | null> {
+/** Where a Knowledge Base file job's file (or folder) sits in a brain, or null when it isn't in one. */
+export async function brainFileForJob(docId: string): Promise<BrainJob | null> {
   const item = await itemForJob(docId);
-  if (!item) return null;
-  const loc = await brainLocationOf(item);
-  return loc ? { item, loc } : null;
+  if (item) {
+    const loc = await brainLocationOf(item);
+    return loc && { item, loc };
+  }
+  // The mutators also queue a Brain folder that was renamed or deleted.
+  const folder = await db.collection.findUnique({ where: { id: docId }, select: { id: true, rootCollectionId: true, parentId: true } });
+  if (!folder?.parentId || !folder.rootCollectionId) return null;
+  const loc = await brainLocationOf({ rootCollectionId: folder.rootCollectionId, collectionId: folder.id });
+  return loc && { folderId: folder.id, loc };
+}
+
+/**
+ * Whether `item` is still its file's current version. A job read it when it started; if the file was written
+ * again meanwhile, that version has a job of its own, and this one must not put older data over it.
+ */
+async function isStillLatest(item: Item): Promise<boolean> {
+  const now = await db.collectionItem.findUnique({ where: { id: item.id }, select: { isLatest: true, deletedAt: true } });
+  const latest = !!now?.isLatest && !now.deletedAt;
+  if (!latest) logger.info('[brain] file job skipped: the file has changed since it started', { fileId: item.fileId, version: item.versionNumber });
+  return latest;
 }
 
 async function contextFor(loc: BrainLocation): Promise<BrainCtx> {

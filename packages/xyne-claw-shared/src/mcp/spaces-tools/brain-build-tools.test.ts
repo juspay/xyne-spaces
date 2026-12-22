@@ -49,6 +49,7 @@ describe("writing a page or a task sends its row fields with it", () => {
 
   it("spaces-brain-note-task: owner, due and track plain, the task's text apart (it is sealed)", async () => {
     answers["/task"] = { version: 1 };
+    answers["/pages/versions"] = { pages: [{ slug: "vespa", type: "thing", version: 1 }] };
     const out = await spacesBrainNoteTask.handler(
       { op: "create", task: "Wire the compaction alert", owner: "Asha K", for: "Ravi", due: "2026-12-27", state: "committed", track: "vespa", sourceId: S1, date: "2026-12-07", note: "Asha agreed to wire it" },
       ctx,
@@ -57,6 +58,23 @@ describe("writing a page or a task sends its row fields with it", () => {
     const body = calls.find((c) => c.path === "/task")!.body;
     expect(body).toMatchObject({ taskText: "Wire the compaction alert", fields: { owner: "Asha K", for: "Ravi", due: "2026-12-27", state: "committed", track: "vespa", firstSourceId: S1, sourceIds: [S1] } });
     expect(JSON.stringify(body["fields"])).not.toMatch(/Wire|agreed/);
+  });
+
+  it("spaces-brain-note-task: the track must be a thing page that exists; its docId is turned into its slug", async () => {
+    answers["/task"] = { version: 1 };
+    answers["/pages/versions"] = { pages: [] };
+    const change = { op: "create", task: "Wire the alert", state: "committed", sourceId: S1, date: "2026-12-07", note: "Asha agreed" };
+    const missing = await spacesBrainNoteTask.handler({ ...change, track: "no-such-page" }, ctx);
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0]!.text).toContain('there is no page "no-such-page"');
+    expect((await spacesBrainNoteTask.handler({ ...change, track: "Some words" }, ctx)).isError).toBe(true);
+    files["p_event"] = { id: "2026-12-07-sync", type: "event", version: 1, markdown: "" };
+    expect((await spacesBrainNoteTask.handler({ ...change, track: "p_event" }, ctx)).content[0]!.text).toContain("not a thing page");
+    expect(calls.some((c) => c.path === "/task")).toBe(false);
+
+    files["p_vespa"] = { id: "vespa", type: "thing", version: 1, markdown: "" };
+    expect((await spacesBrainNoteTask.handler({ ...change, track: "p_vespa" }, ctx)).isError).toBeFalsy();
+    expect(calls.find((c) => c.path === "/task")!.body).toMatchObject({ fields: { track: "vespa" } });
   });
 });
 

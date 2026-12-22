@@ -23,7 +23,8 @@
  */
 import { createHash } from "node:crypto";
 import YAML from "yaml";
-import { normalizeName } from "./ids.js";
+import { isName, NAME_MAX, normalizeName, SOURCE_ID_RE } from "./ids.js";
+import { SLUG_RE } from "./pages.js";
 
 export const TASK_STATES = ["requested", "committed", "done", "dropped", "moved-to-ticket"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
@@ -68,8 +69,9 @@ export interface TaskChange {
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const SOURCE_ID_RE = /^s_[0-9a-f]{12}$/;
 export const TASK_ID_RE = /^t_[0-9a-f]{12}$/;
+/** A ticket's key, like XYNE-17198. */
+export const TICKET_KEY_RE = /^[A-Za-z][A-Za-z0-9]{0,19}-\d{1,10}$/;
 const HISTORY_RE = /^- (\d{4}-\d{2}-\d{2}) · ([a-z-]+) · (.*) \[(s_[0-9a-f]{12})\]$/;
 
 /** The folder tasks live in, under the Brain root. */
@@ -153,6 +155,9 @@ export function applyTaskChange(ownerId: string, current: Task | null, change: T
   if (!TASK_STATES.includes(change.state as TaskState)) throw new Error(`state must be one of ${TASK_STATES.join(", ")}`);
   if (!DATE_RE.test(change.date)) throw new Error("date must look like 2026-12-07");
   if (change.due && !DATE_RE.test(change.due)) throw new Error("due must be YYYY-MM-DD or null");
+  if ([change.owner, change.for].some((name) => name && !isName(name))) throw new Error(`owner and for are names: at most ${NAME_MAX} characters each`);
+  if (change.ticket && !TICKET_KEY_RE.test(change.ticket)) throw new Error("ticket must be the ticket's key, like XYNE-17198, or null (say anything else about it in the note)");
+  if (change.track && !SLUG_RE.test(change.track)) throw new Error("track must be the page's slug (lowercase letters, digits and hyphens)");
   if (!SOURCE_ID_RE.test(change.sourceId)) throw new Error("sourceId must look like s_0123456789ab");
   if (!change.note?.trim()) throw new Error("note is required: one line saying what happened");
   if (change.op === "create" && !change.task?.trim()) throw new Error("task is required when creating");

@@ -238,7 +238,7 @@ import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
-import { fileSchema } from '@/vespa/src/types';
+import { fileSchema, SubApp } from '@/vespa/src/types';
 import {
   assertFlowStepSkippable,
   onFlowPlanUpdated,
@@ -594,6 +594,60 @@ async function assertBrainDeleteAllowed(tx: AnyTransaction, scopeType: string | 
   if (!isBrainScope(scopeType)) return;
   if (!folderId || !(await isInBrainUploads(tx, folderId))) {
     throw new Error('Only your own uploads can be deleted from your Brain');
+  }
+}
+
+/**
+ * Queue a file worker job for a Brain file or folder. It names its app and workspace: the worker takes only
+ * Knowledge Base jobs to the Brain's own documents and inbox (bypassAcl/workerServices.ts).
+ */
+function queueBrainJob(
+  asyncTasks: Array<() => Promise<void>>,
+  job: { docId: string; jobType: 'feed' | 'delete'; userId: string; workspaceId: string | null | undefined },
+): void {
+  asyncTasks.push(async () => {
+    try {
+      await vespaQueue.addJob({
+        schema: 'file',
+        docId: job.docId,
+        jobType: job.jobType,
+        userId: job.userId,
+        app: SubApp.COLLECTIONS,
+        ...(job.workspaceId ? { workspaceId: job.workspaceId } : {}),
+      });
+    } catch (error) {
+      logger.error(`[MUTATOR-BRAIN] Failed to queue Vespa ${job.jobType} for ${job.docId}:`, error);
+    }
+  });
+}
+
+/**
+ * Delete a folder of a Brain with everything under it. Its files leave the Brain's search and inbox, and its
+ * folders the list the agent sees (one worker job each).
+ */
+async function deleteBrainFolder(
+  tx: AnyTransaction,
+  folder: { id: string; workspaceId?: string | null },
+  args: { userId: string; timestamp: number; asyncTasks: Array<() => Promise<void>> },
+): Promise<void> {
+  const { userId, timestamp, asyncTasks } = args;
+  const { workspaceId } = folder;
+  let level = [folder.id];
+  while (level.length > 0) {
+    const next: string[] = [];
+    for (const id of level) {
+      const inside = await tx.run(zql.collections.where('parentId', id).where('deletedAt', 'IS', null));
+      const items = await tx.run(zql.collection_items.where('collectionId', id).where('deletedAt', 'IS', null));
+      await tx.mutate.collections.update({ id, deletedAt: timestamp });
+      for (const item of items) {
+        await tx.mutate.collection_items.update({ id: item.id, deletedAt: timestamp });
+        // One job covers every version of the file.
+        if (item.isLatest) queueBrainJob(asyncTasks, { docId: item.id, jobType: 'delete', userId, workspaceId });
+      }
+      queueBrainJob(asyncTasks, { docId: id, jobType: 'delete', userId, workspaceId });
+      next.push(...inside.map((child) => child.id));
+    }
+    level = next;
   }
 }
 
@@ -16044,6 +16098,7 @@ export function createMutators(
             ...(isPrivate !== undefined && { isPrivate }),
             updatedAt: timestamp,
           });
+          if (renamesOwnFolder) queueBrainJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: collection.workspaceId });
           // Folders carry their own copy of isPrivate and Zero's ACL reads each row's own copy,
           // so a visibility change must reach every folder under this root or they keep syncing
           // to the whole workspace after the root goes private.
@@ -16068,6 +16123,10 @@ export function createMutators(
             if (permissionRole !== CollectionRole.OWNER) {
               throw new Error('Collection deletion failed: only an owner can delete a collection');
             }
+          }
+          if (isBrainScope(collection.scopeType)) {
+            await deleteBrainFolder(tx, collection, { userId: authData.sub, timestamp, asyncTasks });
+            return;
           }
 
           await tx.mutate.collections.update({
@@ -16163,6 +16222,10 @@ export function createMutators(
           const folder = await tx.run(zql.collections.where('id', id).one());
           if (folder) {
             await assertBrainDeleteAllowed(tx, folder.scopeType, folder.parentId);
+            if (isBrainScope(folder.scopeType)) {
+              await deleteBrainFolder(tx, folder, { userId: authData.sub, timestamp, asyncTasks });
+              return;
+            }
             // Deleting a folder: soft-delete the sub-collection and all its files
             await tx.mutate.collections.update({ id, deletedAt: timestamp });
 
@@ -16190,6 +16253,10 @@ export function createMutators(
             const itemFolder = item ? await tx.run(zql.collections.where('id', item.collectionId).one()) : undefined;
             await assertBrainDeleteAllowed(tx, itemFolder?.scopeType, itemFolder?.id);
             await tx.mutate.collection_items.update({ id, deletedAt: timestamp });
+            if (isBrainScope(itemFolder?.scopeType)) {
+              queueBrainJob(asyncTasks, { docId: id, jobType: 'delete', userId: authData.sub, workspaceId: itemFolder?.workspaceId });
+              return;
+            }
             asyncTasks.push(async () => {
               try {
                 await vespaQueue.addJob({
@@ -16239,6 +16306,8 @@ export function createMutators(
           const folder = await tx.run(zql.collections.where('id', id).one());
           if (folder) {
             await tx.mutate.collections.update({ id, name, updatedAt: timestamp });
+            // The agent finds folders by name and path.
+            if (isBrainScope(folder.scopeType)) queueBrainJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: folder.workspaceId });
           } else {
             await tx.mutate.collection_items.update({ id, name, updatedAt: timestamp });
           }

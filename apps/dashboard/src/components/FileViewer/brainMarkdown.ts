@@ -1,3 +1,4 @@
+import { load as yamlLoad, JSON_SCHEMA } from 'js-yaml';
 import { resolveKbBasePath } from '../knowledgeBaseV2/utils/kbRoutePaths';
 
 /**
@@ -33,6 +34,73 @@ function linkifyText(text: string): string {
     .replace(SOURCE_ID_RE, (_m, before: string, id: string) => `${before}[${id}](${SOURCE_PREFIX}${id})`);
 }
 
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const TASK_ID_RE = /^t_[0-9a-f]{12}$/;
+const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+/** Plain text in markdown: nothing in it is read as formatting, a link or HTML. */
+const plain = (text: string): string => text.replace(/([\\`*_[\]<>|~#&])/g, '\\$1');
+const asText = (value: unknown): string =>
+  typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\s+/g, ' ').trim() : '';
+/** A page by its slug as a link, any other name as it is. */
+const pageOrName = (value: string): string => (SLUG_RE.test(value) ? `[[${value}]]` : plain(value));
+
+/**
+ * A page or task file starts with its details as YAML between `---` lines, which markdown renders as one big
+ * heading. This shows them as a title and one line of details instead; empty ones are left out. Any other
+ * file, or details that can't be read, stay as written.
+ */
+export function brainHeader(markdown: string): string {
+  const match = FRONTMATTER_RE.exec(markdown);
+  if (!match) return markdown;
+  let data: Record<string, unknown>;
+  try {
+    // JSON_SCHEMA: dates stay as written.
+    data = (yamlLoad(match[1] ?? '', { schema: JSON_SCHEMA }) ?? {}) as Record<string, unknown>;
+  } catch {
+    return markdown;
+  }
+  const text = (key: string): string => asText(data[key]);
+  const list = (key: string): string[] => (Array.isArray(data[key]) ? data[key] : [data[key]]).map(asText).filter(Boolean);
+
+  const isTask = TASK_ID_RE.test(text('taskId'));
+  const isPage = !!text('title') && ['thing', 'event'].includes(text('type'));
+  if (!isTask && !isPage) return markdown;
+
+  const details: [label: string, value: string][] = isTask
+    ? [
+        ['State', plain(text('state'))],
+        ['Owner', text('owner') ? plain(text('owner')) : 'not named'],
+        ['For', plain(text('for'))],
+        ['Due', plain(text('due'))],
+        ['Track', pageOrName(text('track'))],
+        ['Ticket', plain(text('ticket'))],
+        // A source id: linkified with the rest of the text.
+        ['From', text('createdFrom')],
+        ['Updated', plain(text('updatedAt'))],
+      ]
+    : [
+        ['Kind', plain(text('kind'))],
+        ['State', plain(text('state'))],
+        ['Date', plain(text('date'))],
+        ['Owner', pageOrName(text('owner'))],
+        ['Part of', pageOrName(text('partOf'))],
+        ['About', list('affects').map(pageOrName).join(', ')],
+        ['People', list('participants').map(pageOrName).join(', ')],
+        ['Also called', list('aliases').map(plain).join(', ')],
+        ['Updated', plain(text('updatedAt'))],
+      ];
+  const line = details
+    .filter(([, value]) => value)
+    .map(([label, value]) => `**${label}:** ${value}`)
+    .join(' · ');
+  const body = markdown.slice(match[0].length).trimStart();
+  // A page's text starts with its own title.
+  const ownTitle = /^# .*/.exec(body)?.[0];
+  const title = ownTitle ?? `# ${plain(text(isTask ? 'task' : 'title'))}`;
+  return [title, line, ownTitle ? body.slice(ownTitle.length).trimStart() : body].join('\n\n');
+}
+
 /** A Brain page's markdown with its source ids and wiki links as links. Code blocks and spans are left alone. */
 export function linkifyBrainMarkdown(markdown: string): string {
   let inFence = false;
@@ -59,7 +127,14 @@ export function linkifyBrainMarkdown(markdown: string): string {
 /** The Brain file a link points at, or null for any other link. */
 export function brainLinkTarget(href: string | undefined): BrainLinkTarget | null {
   if (!href) return null;
-  const id = (prefix: string): string => decodeURIComponent(href.slice(prefix.length));
+  const id = (prefix: string): string => {
+    try {
+      return decodeURIComponent(href.slice(prefix.length));
+    } catch {
+      // A malformed escape ("%E0"): the page's text comes from calls, so anything can be in it.
+      return '';
+    }
+  };
   if (href.startsWith(SOURCE_PREFIX)) return /^s_[0-9a-f]{12}$/.test(id(SOURCE_PREFIX)) ? { kind: 'source', id: id(SOURCE_PREFIX) } : null;
   if (href.startsWith(PAGE_PREFIX)) return /^[a-z0-9][a-z0-9-]*$/.test(id(PAGE_PREFIX)) ? { kind: 'page', id: id(PAGE_PREFIX) } : null;
   return null;

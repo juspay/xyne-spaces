@@ -183,9 +183,11 @@ export async function endBuildRun(
     await saveLastRun(userId, runId, true);
     await releaseBuildLock(userId, runId);
     await clearBuildActivity(userId);
-    await notifyInboxChanged(userId, workspaceId);
     logger.info('[brain] build run ended without finishing its batch', { userId, runId });
   }
+
+  // Always: the card may still say Building (its last update came while the run was going).
+  await notifyInboxChanged(userId, workspaceId);
 
   // 2. What still waits, and whether the last batch had failures (a chained build stops on them).
   const waiting = await countNotYetBuilt(userId, workspaceId);
@@ -335,6 +337,7 @@ export async function writeTask(args: {
       ownerId: args.userId,
       workspaceId: args.workspaceId,
       fileId: written.fileId,
+      fileVersion: written.version,
       taskId: args.taskId,
       fields: args.fields,
       taskText: args.taskText,
@@ -402,6 +405,7 @@ export async function writePage(args: {
       ownerId: args.userId,
       workspaceId: args.workspaceId,
       fileId: r.fileId,
+      fileVersion: r.version,
       slug: args.slug,
       type: args.type,
       fields: args.fields,

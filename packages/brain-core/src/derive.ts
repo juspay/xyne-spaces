@@ -70,9 +70,13 @@ export function descendants(root: string, pages: Map<string, Page>): Page[] {
 
 /** The first `limit` lines, and how many more there are (`cut`: at least that many, the caller read no further). */
 function capped(lines: string[], limit: number, noun: string, oldest?: string, cut = false): string[] {
+  // `cut`: older ones exist that were not even read, so the number left is only a lower bound.
+  if (cut) {
+    const more = lines.length > limit ? `more than ${lines.length - limit} older ${noun}` : `older ${noun} are not listed`;
+    return [...lines.slice(0, limit), `- … ${more} — search the brain by date to see them`];
+  }
   if (lines.length <= limit) return lines;
   const rest = lines.length - limit;
-  if (cut) return [...lines.slice(0, limit), `- … ${Math.floor(rest / 100) * 100}+ older ${noun} — search the brain by date to see them`];
   return [...lines.slice(0, limit), `- … ${rest} older ${noun}${oldest ? ` (back to ${oldest})` : ""} — search the brain by date to see them`];
 }
 
@@ -244,7 +248,7 @@ export function generatedFor(page: Page, pages: Map<string, Page>, asOf = today(
     // People are plain names in events until their page exists; match on name and aliases too.
     const names = namesOf(page.title, page.aliases, page.slug);
     const meetingsWithOwner = ownerMeetings(page, names, events, ctx.owner);
-    out.push(...meetingsSection(meetingsWithOwner, events, ctx.owner));
+    out.push(...meetingsSection(meetingsWithOwner, events, ctx.owner, ctx.cut));
 
     // What each owes the other: open tasks where one side is this person and the other the brain's owner.
     const openTasks = (ctx.tasks ?? []).filter((task) => OPEN_TASK_STATES.has(task.state));
@@ -327,7 +331,7 @@ function ownerMeetings(person: Page, names: Set<string>, events: Page[], owner: 
 }
 
 /** "## Meetings with <owner>": when they last met, then each meeting with the decisions made there. */
-function meetingsSection(meetings: Page[], events: Page[], owner: BrainOwner | undefined): string[] {
+function meetingsSection(meetings: Page[], events: Page[], owner: BrainOwner | undefined, cut = false): string[] {
   if (!owner || meetings.length === 0) return [];
 
   const lines: string[] = [];
@@ -336,7 +340,10 @@ function meetingsSection(meetings: Page[], events: Page[], owner: BrainOwner | u
     const decisions = events.filter((e) => e.kind === "decision" && e.causedBy.includes(meeting.slug));
     for (const decision of decisions) lines.push(`  - decided: ${link(decision)}`);
   }
-  if (meetings.length > LIST_LIMIT) {
+  if (cut) {
+    const more = meetings.length > LIST_LIMIT ? `more than ${meetings.length - LIST_LIMIT} earlier meetings` : "earlier meetings are not listed";
+    lines.push(`- … ${more} — search the brain by date to see them`);
+  } else if (meetings.length > LIST_LIMIT) {
     lines.push(`- … ${meetings.length - LIST_LIMIT} earlier meetings (back to ${meetings.at(-1)!.date})`);
   }
   const lastMet = meetings[0]!;

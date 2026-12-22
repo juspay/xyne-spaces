@@ -7,7 +7,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 
 export type InboxKind = 'file' | 'call';
-/** `gave-up`: failed MAX_ATTEMPTS times; never claimed again, shown on the card. */
+/** `gave-up`: failed MAX_ATTEMPTS times; not claimed again until the person clicks Try again on the card (retryGivenUp). */
 export type InboxStatus = 'pending' | 'building' | 'done' | 'failed' | 'gave-up';
 
 /** How many times an item is built before it is given up on (decided 2026-12-21, R-6). */
@@ -82,6 +82,17 @@ export async function removeFileFromInbox(ownerUserId: string, sourceIds: string
   // The card changes: find the workspace from any of the person's other items.
   const other = await db.brainInboxItem.findFirst({ where: { ownerUserId }, select: { workspaceId: true } });
   if (other) await notifyInboxChanged(ownerUserId, other.workspaceId);
+}
+
+/** Try again on the card: the items given up on wait for the next Build all, with all their tries back. Returns how many. */
+export async function retryGivenUp(ownerUserId: string, workspaceId: string): Promise<number> {
+  const { count } = await db.brainInboxItem.updateMany({
+    where: { ownerUserId, workspaceId, status: 'gave-up' },
+    data: { status: 'pending', attempts: 0, error: null },
+  });
+  // Also when there were none: the card that offered it was out of date.
+  await notifyInboxChanged(ownerUserId, workspaceId);
+  return count;
 }
 
 /** The most items one build batch takes; one Build all click builds one batch. */

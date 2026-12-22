@@ -35,3 +35,11 @@ export function normalizeName(name: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
+
+/** The longest name of a person: names are stored readable, so a longer text is not taken for one. */
+export const NAME_MAX = 100;
+
+/** Whether `text` can be a person's name: one line of at most NAME_MAX characters. */
+export function isName(text: string): boolean {
+  return text.trim() !== "" && [...text].length <= NAME_MAX && !/\p{Cc}/u.test(text);
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { brainLinkTarget, kbPathFor, linkifyBrainMarkdown } from './brainMarkdown';
+import { brainHeader, brainLinkTarget, kbPathFor, linkifyBrainMarkdown } from './brainMarkdown';
 
 describe('linkifyBrainMarkdown', () => {
   it('links footnote sources, reference definitions and wiki links', () => {
@@ -31,12 +31,53 @@ describe('linkifyBrainMarkdown', () => {
   });
 });
 
+describe('brainHeader', () => {
+  it('shows a task as its text and the details it has', () => {
+    const task = [
+      '---', 'taskId: t_0e30d06ff9d1', 'task: Create an event for the call_validation room', 'owner: null', 'for: null', 'due: null',
+      'state: committed', 'track: call-validation-room', 'ticket: null', 'createdFrom: s_7eef6cdc56f4', 'updatedAt: 2026-02-18', '---',
+      '## History', '- 2026-02-18 · committed · The team agreed [s_7eef6cdc56f4]',
+    ].join('\n');
+    expect(brainHeader(task).split('\n')).toEqual([
+      '# Create an event for the call\\_validation room',
+      '',
+      '**State:** committed · **Owner:** not named · **Track:** [[call-validation-room]] · **From:** s_7eef6cdc56f4 · **Updated:** 2026-02-18',
+      '',
+      '## History',
+      '- 2026-02-18 · committed · The team agreed [s_7eef6cdc56f4]',
+    ]);
+  });
+
+  it('shows a page as its title and details', () => {
+    const page = [
+      '---', 'slug: 2026-02-18-sync', 'title: "Sync: *why*"', 'type: event', 'kind: meeting', 'date: 2026-02-18', 'affects: [sync-engine]',
+      'participants: [Asha Rao, shivral-somani]', 'oneLiner: They <b>agreed</b>', 'status: draft', '---', '', 'Body.',
+    ].join('\r\n');
+    expect(brainHeader(page)).toBe(
+      '# Sync: \\*why\\*\n\n**Kind:** meeting · **Date:** 2026-02-18 · **About:** [[sync-engine]] · **People:** Asha Rao, [[shivral-somani]]\n\nBody.',
+    );
+    // The title its text starts with is not repeated.
+    expect(brainHeader('---\ntitle: Sync\ntype: thing\nkind: track\n---\n# Sync engine\n\nIt syncs.')).toBe('# Sync engine\n\n**Kind:** track\n\nIt syncs.');
+  });
+
+  it('leaves any other file as written', () => {
+    const upload = '---\ntitle: My notes\n---\ntext';
+    expect(brainHeader(upload)).toBe(upload);
+    const broken = '---\ntaskId: t_0e30d06ff9d1\n  bad: [\n---\ntext';
+    expect(brainHeader(broken)).toBe(broken);
+    expect(brainHeader('no header')).toBe('no header');
+  });
+});
+
 describe('brainLinkTarget', () => {
   it('reads only well-formed brain links', () => {
     expect(brainLinkTarget('#brain-source:s_9ac31e07b2d4')).toEqual({ kind: 'source', id: 's_9ac31e07b2d4' });
     expect(brainLinkTarget('#brain-page:sync-engine')).toEqual({ kind: 'page', id: 'sync-engine' });
     expect(brainLinkTarget('#brain-source:nope')).toBeNull();
     expect(brainLinkTarget('https://example.com')).toBeNull();
+    // A malformed escape is no link; it must not throw while the page renders.
+    expect(brainLinkTarget('#brain-page:%E0')).toBeNull();
+    expect(brainLinkTarget('#brain-source:%zz')).toBeNull();
     expect(brainLinkTarget(undefined)).toBeNull();
   });
 });

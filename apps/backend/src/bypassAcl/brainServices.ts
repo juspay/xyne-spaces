@@ -12,6 +12,7 @@ import {
   foldersOf,
   type BrainFolders,
 } from '@/services/brain/brainCollection';
+import { retryGivenUp } from '@/services/brain/brainInbox';
 import { endBuildRun, sweepStoppedBuilds } from '@/services/brain/brainWrites';
 import { redisService } from '@/services/redisService';
 
@@ -76,6 +77,16 @@ export function endBuildRunInWorkspace(
     'brain: stop the batch a build run left unfinished and count what still waits',
     { userId, workspaceId },
     () => endBuildRun(userId, workspaceId, runStartedAt, stoppedByPerson),
+  );
+}
+
+/** internal/brain-retry-given-up: the person asked, on their brain card, to try the sources given up on again. */
+export function retryGivenUpInWorkspace(userId: string, workspaceId: string): Promise<number> {
+  return inWorkspace(
+    ['BrainInboxItem'],
+    'brain: put the sources given up on back in the queue',
+    { userId, workspaceId },
+    () => retryGivenUp(userId, workspaceId),
   );
 }
 

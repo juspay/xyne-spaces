@@ -37,6 +37,16 @@ describe("formatting", () => {
     expect(compactBody(body, true)).toContain("summary 14");
   });
 
+  it("always shows that a list leaves older ones out, and never promises them all", () => {
+    const items = Array.from({ length: 20 }, (_, i) => `- 2026-01-01 [[e${i}|Event ${i}]] — summary ${i}`);
+    const body = ["<!-- generated -->", "## Timeline", ...items, "- … more than 950 older events — search the brain by date to see them", "<!-- /generated -->"].join("\n");
+    const out = compactBody(body, false);
+    expect(out).toContain("… 8 older not shown (spaces-brain-read-page with full=true lists them)");
+    expect(out).toContain("- … more than 950 older events");
+    expect(out).not.toContain("lists all");
+    expect(compactBody(body, true)).toContain("- … more than 950 older events");
+  });
+
   it("shows the generated sections after the prose, before the definitions that end it", () => {
     const body = ["Prose [a][1].[^1]", "", "[1]: [[x|X]]", "[^1]: s_0123456789ab · 2026-12-01"].join("\n");
     const generated = "<!-- generated: do not edit -->\n## Timeline\n- 2026-12-01 [[e|E]]\n<!-- /generated -->";

@@ -5714,8 +5714,9 @@ model BrainPage {
   slug        String
   /// pageDocId(owner, slug): the page's id in Vespa.
   pageId      String
-  /// The KB file (collection_items.fileId) holding the page.
+  /// The KB file (collection_items.fileId) holding the page, and the version of it this row was read from.
   fileId      String
+  fileVersion Int      @default(0)
   type        String
   kind        String
   date        String?

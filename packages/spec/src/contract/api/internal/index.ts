@@ -163,6 +163,19 @@ export const internal = route('/internal', {
     response: z.object({ success: z.literal(true), stopped: z.boolean(), waiting: z.number(), lastBatchFailed: z.boolean() }),
   },
   /**
+   * The person clicked Try again on their brain card: the sources given up on (3 failed tries) wait for
+   * the next Build all again. claw-auth checked that the clicker is the brain's owner.
+   */
+  brainRetryGivenUp: {
+    method: 'POST',
+    path: '/claw/brain-retry-given-up',
+    body: z.object({
+      userId: z.string().trim().min(1).max(128),
+      workspaceId: z.string().trim().min(1).max(128),
+    }),
+    response: z.object({ success: z.literal(true), retried: z.number() }),
+  },
+  /**
    * The Spaces profile xyne-claw-auth creates its own user row from, the first time that user
    * reaches it (claw-auth has no access to the Spaces DB). Body `{ userId }`, checked by the
    * controller. Claw-only: `x-s2s-key` must be XYNE_CLAW_S2S_KEY.

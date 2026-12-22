@@ -11,7 +11,7 @@
  *   Up to date     "Your brain is up to date"
  *
  * Under any of them but Building: "Couldn't build 2 items: notes.md — <reason>" for items given up on
- * after 3 tries (brainInbox MAX_ATTEMPTS; they are never built again).
+ * after 3 tries (brainInbox MAX_ATTEMPTS), with [Try again], which puts them back in the queue.
  *
  * This module gathers those facts; claw-auth turns them into the card (xyne-claw-shared
  * buildBrainBuildFlow). It also keeps the small per-batch record the Done / Stopped lines need:

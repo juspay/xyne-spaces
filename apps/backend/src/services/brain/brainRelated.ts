@@ -57,8 +57,8 @@ const MAX_TRACKS = 50;
 const MAX_TREE = 5000;
 /** Meetings listed on a person's page (LIST_LIMIT there). */
 const MEETINGS_SHOWN = 30;
-/** Status events read for a track the newest events say nothing about, to find its latest one that nothing replaced. */
-const STATUS_TRIED = 5;
+/** Older status events read for a track at a time, to find its latest one that nothing replaced. */
+const STATUS_READ = 5;
 
 const OPEN_STATES = [...OPEN_TASK_STATES];
 /** Listed on a track, not as tracks of a product. */
@@ -170,10 +170,16 @@ type Read = (where: Prisma.BrainPageWhereInput, rest?: { orderBy?: Prisma.BrainP
 const NEWEST: Prisma.BrainPageOrderByWithRelationInput[] = [{ date: 'desc' }, { slug: 'desc' }];
 const OLDEST: Prisma.BrainPageOrderByWithRelationInput[] = [{ date: 'asc' }, { slug: 'asc' }];
 
+/** Events older than `event`, in the order of NEWEST. */
+const olderThan = (event: BrainPageRow): Prisma.BrainPageWhereInput => ({
+  OR: [{ date: { lt: event.date ?? '' } }, { date: event.date, slug: { lt: event.slug } }],
+});
+
 /**
- * What the Tracks table needs beyond `about` (the newest events about anything under the product): for a track
- * none of them is about, when older ones were left out (`cut`), its last event, latest statuses and first event;
- * and the events that replaced a track's latest status, whatever they are about.
+ * What the Tracks table needs beyond `about` (the newest events about anything under the product): the events
+ * that replaced a track's latest status, whatever they are about; and when older events were left out (`cut`),
+ * for each track its last event, its latest status that nothing replaced or, without one, its first event
+ * (it is "active" since that).
  */
 async function trackEvents(read: Read, shown: BrainPageRow[], tree: BrainPageRow[], about: BrainPageRow[], cut: boolean): Promise<BrainPageRow[]> {
   const children = new Map<string, string[]>();
@@ -189,35 +195,45 @@ async function trackEvents(read: Read, shown: BrainPageRow[], tree: BrainPageRow
     for (const event of events) for (const slug of event.affects) out.set(slug, [...(out.get(slug) ?? []), event]);
     return out;
   };
-  const eventsOf = byPage(about);
   const statusesOf = byPage(about.filter((event) => event.kind === 'status'));
 
   const limit = pLimit(8);
   const found: BrainPageRow[] = [];
-  const statuses = await Promise.all(
-    shown.map((track) =>
-      limit(async () => {
-        const known = statusesOf.get(track.slug) ?? [];
-        if (!cut) return known;
-        const slugs = under(track.slug);
-        if (!slugs.some((slug) => eventsOf.has(slug))) found.push(...(await read({ type: 'event', affects: { hasSome: slugs } }, { orderBy: NEWEST, take: 1 })));
-        if (known.length > 0) return known;
-        const older = await read({ type: 'event', kind: 'status', affects: { has: track.slug } }, { orderBy: NEWEST, take: STATUS_TRIED });
-        found.push(...older);
-        // No status: it is "active" since its first event.
-        if (older.length === 0) found.push(...(await read({ type: 'event', affects: { has: track.slug } }, { orderBy: OLDEST, take: 1 })));
-        return older;
-      }),
-    ),
-  );
+  if (cut) {
+    const eventsOf = byPage(about);
+    const quiet = shown.map((track) => under(track.slug)).filter((slugs) => !slugs.some((slug) => eventsOf.has(slug)));
+    await Promise.all(
+      quiet.map((slugs) => limit(async () => found.push(...(await read({ type: 'event', affects: { hasSome: slugs } }, { orderBy: NEWEST, take: 1 }))))),
+    );
+  }
 
-  // Each track's latest status that nothing replaced: usually the first one tried, so usually one read.
-  let trying = statuses.filter((list) => list.length > 0).map((list) => ({ list, at: 0 }));
+  // Each track's statuses, newest first, until one that nothing replaced: usually the first, so usually one read.
+  let trying = shown.map((track) => ({ track, list: statusesOf.get(track.slug) ?? [], at: 0 }));
   while (trying.length > 0) {
+    // 1. Past the ones already read: the next older ones, or none are left.
+    if (cut) {
+      await Promise.all(
+        trying
+          .filter(({ list, at }) => at >= list.length)
+          .map((entry) =>
+            limit(async () => {
+              const about = { type: 'event', affects: { has: entry.track.slug } };
+              const last = entry.list.at(-1);
+              const older = await read({ ...about, kind: 'status', ...(last ? olderThan(last) : {}) }, { orderBy: NEWEST, take: STATUS_READ });
+              entry.list = [...entry.list, ...older];
+              found.push(...(older.length > 0 ? older : await read(about, { orderBy: OLDEST, take: 1 })));
+            }),
+          ),
+      );
+    }
+    trying = trying.filter(({ list, at }) => at < list.length);
+    if (trying.length === 0) break;
+
+    // 2. Those whose status was replaced try their next one.
     const replacing = await read({ type: 'event', supersedes: { hasSome: [...new Set(trying.map(({ list, at }) => list[at]!.slug))] } });
     found.push(...replacing);
     const replaced = new Set(replacing.flatMap((event) => event.supersedes));
-    trying = trying.filter(({ list, at }) => replaced.has(list[at]!.slug) && at + 1 < list.length).map(({ list, at }) => ({ list, at: at + 1 }));
+    trying = trying.filter(({ list, at }) => replaced.has(list[at]!.slug)).map((entry) => ({ ...entry, at: entry.at + 1 }));
   }
   return found;
 }

@@ -3422,6 +3422,7 @@ export const brainPageTable = table("brain_pages")
     slug: string(),
     pageId: string(),
     fileId: string(),
+    fileVersion: number(),
     type: string(),
     kind: string(),
     date: string().optional(),

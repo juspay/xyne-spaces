@@ -11,7 +11,7 @@
  * person. The card's data carries an HMAC (the same action signing key as the other cards) over
  * the owner, workspace, DM channel and the card's conversation; only the owner may click it.
  */
-import { BRAIN_STOP_ACTION_ID, buildBrainBuildFlow, type BrainCardState, type FlowDefinition } from "xyne-claw-shared";
+import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, buildBrainBuildFlow, type BrainCardState, type FlowDefinition } from "xyne-claw-shared";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
@@ -164,6 +164,18 @@ export async function upsertBrainCard(
     calls: Math.max(0, Math.floor(input.calls)),
     files: Math.max(0, Math.floor(input.files)),
   };
+  return drawBrainCard({ spacesUserId, workspaceId, countedAt }, () => state);
+}
+
+/**
+ * Draw the person's card. `stateOf` gets the remembered card once the card's lock is held, so a redraw
+ * from the saved state never puts an older state over one drawn meanwhile; null draws nothing.
+ */
+async function drawBrainCard(
+  who: { spacesUserId: string; workspaceId: string; countedAt?: number | undefined },
+  stateOf: (card: BrainCardRecord | null) => BrainCardState | null,
+): Promise<BrainCardResult> {
+  const { spacesUserId, workspaceId, countedAt } = who;
   const found = await findBrainAgentInWorkspace(workspaceId);
   if (!found) return { status: "no-agent" };
   const bot: BotRef = { clawAgentId: found.agent.id, workspaceId };
@@ -176,6 +188,8 @@ export async function upsertBrainCard(
       return { status: "stale" } as const;
     }
     const at = countedAt !== undefined ? { countedAt } : {};
+    const state = stateOf(card);
+    if (!state) return { status: "nothing-waiting" } as const;
 
     if (card) {
       const shown = await withBuildUnderWay(card.conversationId, state);
@@ -236,9 +250,7 @@ async function withBuildUnderWay(conversationId: string, state: BrainCardState):
  */
 export async function redrawBrainCard(workspaceId: string, spacesUserId: string): Promise<void> {
   try {
-    const card = await readCard(workspaceId, spacesUserId);
-    if (!card?.lastState) return;
-    await upsertBrainCard({ ...card.lastState, spacesUserId, workspaceId });
+    await drawBrainCard({ spacesUserId, workspaceId }, (card) => card?.lastState ?? null);
   } catch (err) {
     log.warn(`[brain-card] could not redraw the card: ${errMsg(err)}`);
   }
@@ -256,7 +268,7 @@ export async function checkBrainBuildClick(
   data: Record<string, unknown>,
   click: { actionId: string; rawCallerUserId: string | null | undefined; workspaceId: string | undefined },
 ): Promise<BrainBuildClick> {
-  if (click.actionId !== BRAIN_BUILD_ACTION_ID && click.actionId !== BRAIN_STOP_ACTION_ID) {
+  if (![BRAIN_BUILD_ACTION_ID, BRAIN_STOP_ACTION_ID, BRAIN_RETRY_ACTION_ID].includes(click.actionId)) {
     return { ok: false, status: 400, message: "Unknown brain-build action" };
   }
   const str = (k: string) => (typeof data[k] === "string" && data[k] ? (data[k] as string) : undefined);
@@ -379,59 +391,180 @@ export async function rememberBrainBuildRun(conversationId: string, run: Current
  */
 export async function brainBuildRunEnded(conversationId: string, sessionIds: string[], ended: { completed: boolean; stoppedByPerson?: boolean }): Promise<boolean> {
   if (!CONFIG.brainIngestEnabled || !conversationId) return false;
+  // 1. Only the conversation's current build run, taken in one step: a result and run recovery's
+  //    give-up can both report the same end, and only one of them may act on it.
+  let current: CurrentBuildRun | null;
   try {
-    // 1. Only the conversation's current build run, taken in one step: a result and run recovery's
-    //    give-up can both report the same end, and only one of them may act on it.
-    const current = await takeCurrentBuildRun(conversationId, sessionIds);
-    if (!current) return false;
+    current = await takeCurrentBuildRun(conversationId, sessionIds);
+  } catch (err) {
+    log.warn(`[brain-card] could not read the build run that ended: ${errMsg(err)}`);
+    return false;
+  }
+  if (!current) return false;
 
-    // 2. Tell Spaces (claw-auth's service assertion): it stops an unfinished batch, and says what waits.
+  let next = false;
+  try {
+    // 2. Tell Spaces: it stops an unfinished batch, and says what waits.
     const { anyRunStopped } = await import("./brain-run-stops.js");
-    const stoppedByPerson = ended.stoppedByPerson === true || (await anyRunStopped(sessionIds));
-    const url = new URL("/api/internal/claw/brain-build-ended", `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}/`);
-    const res = await internalFetch(
-      url.toString(),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname) },
-        body: JSON.stringify({ userId: current.spacesUserId, workspaceId: current.workspaceId, runStartedAt: current.startedAt, ...(stoppedByPerson ? { stoppedByPerson } : {}) }),
-      },
-      { timeoutMs: 20_000 },
-    );
-    if (!res.ok) {
-      log.warn(`[brain-card] build-ended not accepted by Spaces: HTTP ${res.status}`);
-      return false;
-    }
-    const { stopped, waiting, lastBatchFailed } = (await res.json()) as { stopped?: boolean; waiting?: number; lastBatchFailed?: boolean };
+    const stoppedByPerson = ended.stoppedByPerson === true || (await anyRunStopped(sessionIds)) || (await brainStopRequested(conversationId));
+    const report = await reportBuildEnded(current, { runStartedAt: current.startedAt, stoppedByPerson });
 
     // 3. The next batch: only after a batch that finished with nothing failed, nobody stopped, while
     //    sources wait, within the click's limit. Otherwise the card shows the result (Retry / Continue /
     //    Build all). A stopped run can report `completed` (an interrupt ends it normally).
-    const finishedItsBatch = ended.completed && !stoppedByPerson && stopped === false && lastBatchFailed === false;
-    const more = typeof waiting === "number" && waiting > 0;
-    const next = finishedItsBatch && more && current.batch < MAX_BUILD_BATCHES ? await startNextBrainBatch(conversationId, current) : false;
-    // The card: "starting the next batch" (with Stop) while the next one starts, else its real state.
-    await redrawBrainCard(current.workspaceId, current.spacesUserId);
-    return next;
+    if (report) {
+      const finishedItsBatch = ended.completed && !stoppedByPerson && report.stopped === false && report.lastBatchFailed === false;
+      const more = typeof report.waiting === "number" && report.waiting > 0;
+      if (finishedItsBatch && more && current.batch < MAX_BUILD_BATCHES) next = await startNextBrainBatch(conversationId, current);
+    }
   } catch (err) {
     log.warn(`[brain-card] could not report the end of a build run: ${errMsg(err)}`);
-    return false;
+  }
+  // Always, whatever failed above: "starting the next batch" (with Stop) while the next one starts, else
+  // its real state. The run's record is gone, so a card left on "Building…" would have a dead Stop.
+  await redrawBrainCard(current.workspaceId, current.spacesUserId);
+  return next;
+}
+
+interface BuildEndedReport {
+  stopped?: boolean;
+  waiting?: number;
+  lastBatchFailed?: boolean;
+}
+
+/** Waits before telling Spaces again that a build ended (it may be restarting). */
+const REPORT_RETRY_MS = [1_000, 4_000];
+
+/** POST to the Spaces backend as this service (its service assertion). */
+async function postToSpaces(path: string, body: Record<string, unknown>): Promise<Response> {
+  const url = new URL(path, `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}/`);
+  return internalFetch(
+    url.toString(),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname) },
+      body: JSON.stringify(body),
+    },
+    { timeoutMs: 20_000 },
+  );
+}
+
+/** Tell Spaces the person's build run ended, trying again while it is unreachable. Null when it never took it. */
+async function reportBuildEnded(
+  who: { spacesUserId: string; workspaceId: string },
+  ended: { runStartedAt?: number; stoppedByPerson: boolean },
+): Promise<BuildEndedReport | null> {
+  const body = {
+    userId: who.spacesUserId,
+    workspaceId: who.workspaceId,
+    ...(ended.runStartedAt !== undefined ? { runStartedAt: ended.runStartedAt } : {}),
+    ...(ended.stoppedByPerson ? { stoppedByPerson: true } : {}),
+  };
+  for (let attempt = 0; ; attempt++) {
+    let failure: string;
+    try {
+      const res = await postToSpaces("/api/internal/claw/brain-build-ended", body);
+      if (res.ok) return (await res.json()) as BuildEndedReport;
+      failure = `HTTP ${res.status}`;
+      // Refused, not unreachable: the same call would be refused again.
+      if (res.status < 500) attempt = REPORT_RETRY_MS.length;
+    } catch (err) {
+      failure = errMsg(err);
+    }
+    log.warn(`[brain-card] build-ended not accepted by Spaces: ${failure}`);
+    const wait = REPORT_RETRY_MS[attempt];
+    if (wait === undefined) return null;
+    await new Promise((resolve) => setTimeout(resolve, wait));
   }
 }
 
+// ─── Stop ─────────────────────────────────────────────────────────────────
+
 /**
- * Stop was clicked and no run is alive (Claw restarted during it, say): end the build the
- * conversation still has on record. Stop drops the run's watchdog, so nothing else would, and the
- * card would show Stop, never Build all, until the record expires.
+ * Stop was clicked in this conversation since its last Build all. A build has moments with no run to
+ * cancel (its first run, or the next batch, is just starting): whoever is starting one checks this
+ * before and after, so a Stop that lands there isn't lost.
  */
-export async function endDeadBrainBuild(conversationId: string): Promise<void> {
-  const raw = await redisService.getConnection().get(currentBuildKey(conversationId)).catch(() => null);
-  if (!raw) return;
-  await brainBuildRunEnded(conversationId, [(JSON.parse(raw) as CurrentBuildRun).sessionId], { completed: false, stoppedByPerson: true });
+const stopRequestKey = (conversationId: string) => `brain-card:stop-requested:${conversationId}`;
+const STOP_REQUEST_TTL_SECONDS = 60 * 60;
+
+export async function requestBrainStop(conversationId: string): Promise<void> {
+  await redisService.getConnection().set(stopRequestKey(conversationId), "1", "EX", STOP_REQUEST_TTL_SECONDS);
+}
+
+/** A new Build all: an earlier Stop is not about it. */
+export async function clearBrainStopRequest(conversationId: string): Promise<void> {
+  await redisService.getConnection().del(stopRequestKey(conversationId));
+}
+
+async function brainStopRequested(conversationId: string): Promise<boolean> {
+  return !!(await redisService.getConnection().get(stopRequestKey(conversationId)));
+}
+
+/** Run `sessionId` is being started: its record is saved, but no run exists yet to cancel. */
+const startingKey = (sessionId: string) => `brain-card:build-starting:${sessionId}`;
+/** Longer than a start takes; if this process dies meanwhile, Stop works again after it. */
+const STARTING_TTL_SECONDS = 120;
+
+export async function markBrainBuildStarting(sessionId: string): Promise<void> {
+  await redisService.getConnection().set(startingKey(sessionId), "1", "EX", STARTING_TTL_SECONDS);
+}
+
+/**
+ * A build run was accepted: Stop can cancel it from now on. If Stop was clicked while it was starting,
+ * cancel it now; its end is then reported like any stopped run's. Returns whether it was stopped.
+ */
+export async function brainBuildStarted(conversationId: string, sessionId: string): Promise<boolean> {
+  await redisService.getConnection().del(startingKey(sessionId));
+  if (!(await brainStopRequested(conversationId))) return false;
+  log.info(`[brain-card] build run ${sessionId} stopped: Stop was clicked while it was starting`);
+  const { reconcileStoppedRuns } = await import("../routes/webhook.js");
+  const stopped = await reconcileStoppedRuns(conversationId, BRAIN_BUILDER_AGENT_SLUG);
+  if (noRunAlive(stopped)) await endDeadBrainBuild(conversationId);
+  return true;
+}
+
+/** After a Stop: no run was alive to cancel (not a cancel that failed: that run may still be going). */
+export function noRunAlive(stop: { stopped: number; cleaned: number; hadRunningRows: boolean }): boolean {
+  return stop.stopped === 0 && (stop.cleaned > 0 || !stop.hadRunningRows);
+}
+
+/**
+ * Stop was clicked and no run is alive: nothing else will report the build's end.
+ *   "starting"  its run is just being started: whoever starts it sees the Stop (brainBuildStarted)
+ *   "ended"     its run died (Claw restarted during it, say): the build on record is ended here
+ *   "none"      no build on record. With `owner`, Spaces is told anyway: it stops a batch left behind
+ *               and sends the card's real state, so a card still showing Stop puts itself right.
+ */
+export async function endDeadBrainBuild(
+  conversationId: string,
+  owner?: { spacesUserId: string; workspaceId: string },
+): Promise<"starting" | "ended" | "none"> {
+  const redis = redisService.getConnection();
+  const raw = await redis.get(currentBuildKey(conversationId)).catch(() => null);
+  if (!raw) {
+    if (owner) {
+      await reportBuildEnded(owner, { stoppedByPerson: true });
+      await redrawBrainCard(owner.workspaceId, owner.spacesUserId);
+    }
+    return "none";
+  }
+  const { sessionId } = JSON.parse(raw) as CurrentBuildRun;
+  if (await redis.get(startingKey(sessionId)).catch(() => null)) return "starting";
+  await brainBuildRunEnded(conversationId, [sessionId], { completed: false, stoppedByPerson: true });
+  return "ended";
+}
+
+/** "Try again" on the sources given up on: they wait for the next Build all, with all their tries back. */
+export async function retryGivenUpSources(owner: { spacesUserId: string; workspaceId: string }): Promise<number> {
+  const res = await postToSpaces("/api/internal/claw/brain-retry-given-up", { userId: owner.spacesUserId, workspaceId: owner.workspaceId });
+  if (!res.ok) throw new Error(`Spaces answered HTTP ${res.status}`);
+  return ((await res.json()) as { retried?: number }).retried ?? 0;
 }
 
 /** A Build all click's run did not start: drop its record, so the card shows Build all again, not "Building…". */
 export async function forgetUnstartedBrainBuild(conversationId: string, sessionId: string): Promise<void> {
+  await redisService.getConnection().del(startingKey(sessionId)).catch(() => 0);
   const dropped = await takeCurrentBuildRun(conversationId, [sessionId]).catch(() => null);
   if (dropped) await redrawBrainCard(dropped.workspaceId, dropped.spacesUserId);
 }
@@ -446,6 +579,9 @@ export async function forgetUnstartedBrainBuild(conversationId: string, sessionI
  * then offers Build all for what still waits.
  */
 async function startNextBrainBatch(conversationId: string, current: CurrentBuildRun): Promise<boolean> {
+  // 0. Stop, clicked since the last batch ended: there was no run then to cancel.
+  if (await brainStopRequested(conversationId)) return false;
+
   // 1. The click's token, for the new run's Spaces calls.
   const { rememberRunClawUserToken, runClawUserToken } = await import("./spaces-request-auth.js");
   const token = await runClawUserToken(current.sessionId, current.spacesUserId, current.workspaceId);
@@ -469,21 +605,26 @@ async function startNextBrainBatch(conversationId: string, current: CurrentBuild
   };
   const sessionContext = { ...current.sessionContext, task, traceId: eventId };
   await rememberRunClawUserToken(sessionId, token);
+  await markBrainBuildStarting(sessionId);
   await rememberBrainBuildRun(conversationId, { ...current, sessionId, batch, startedAt: Date.now(), dispatchPayload, sessionContext });
 
   // 3. Start it as a continuation of the click's run (the data plane words its task). Its session
   //    context is stored first: its first tool call is checked against it (a Brain agent run).
   const { setSession } = await import("../routes/webhook.js");
-  await setSession(sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]);
   const { runFor } = await import("./run-control.js");
-  const run = await runFor(dispatchPayload, {
-    userId: current.clawUserId,
-    goalTurn: { turn: "brain-next-batch", maxTurns: MAX_BUILD_BATCHES },
-    ...(current.approvedRun ? { continuesRun: current.approvedRun } : {}),
-  });
+  const start = async () => {
+    await setSession(sessionId, sessionContext as unknown as Parameters<typeof setSession>[1]);
+    return runFor(dispatchPayload, {
+      userId: current.clawUserId,
+      goalTurn: { turn: "brain-next-batch", maxTurns: MAX_BUILD_BATCHES },
+      ...(current.approvedRun ? { continuesRun: current.approvedRun } : {}),
+    });
+  };
+  const run = await start().catch((err: unknown) => ({ ok: false as const, error: errMsg(err), status: 0, sessionId }));
   if (!run.ok) {
     log.warn(`[brain-card] next batch did not start: ${run.error || `HTTP ${run.status}`}`);
-    await redisService.getConnection().del(currentBuildKey(conversationId));
+    await redisService.getConnection().del(startingKey(sessionId));
+    await takeCurrentBuildRun(conversationId, [sessionId]);
     return false;
   }
 
@@ -504,5 +645,7 @@ async function startNextBrainBatch(conversationId: string, current: CurrentBuild
   }).catch((err) => log.warn(`[brain-card] next batch's watchdog not registered: ${errMsg(err)}`));
 
   log.info(`[brain-card] next batch started: batch ${batch}, session ${run.sessionId}`);
+  // 6. A Stop clicked while it was starting (it still holds the conversation's slot until it ends).
+  await brainBuildStarted(conversationId, sessionId);
   return true;
 }

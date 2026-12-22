@@ -145,13 +145,23 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
   log.info(`[provision-org-agents] updated slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
 }
 
-/** What the agent's Model card saves besides `modelSettings`: which provider and model runs it. */
-const MODEL_CHOICE_KEYS = ["provider", "providerOrder", "providerAlwaysOn", "subagentProviderMode", "localHarnessModels"] as const;
+/** What the agent's Provider and Model cards save besides `modelSettings`: which provider and model runs it, and what happens when one fails. */
+const MODEL_CHOICE_KEYS = [
+  "provider",
+  "providerOrder",
+  "providerAlwaysOn",
+  "providerFallbackToSpaces",
+  "automationProvider",
+  "fastModeProfile",
+  "subagentProviderMode",
+  "localHarnessModels",
+] as const;
 
 /**
  * The agent's config from the code, with the model settings already saved on it: this runs on every
  * org, workspace and user sync, which must not undo an admin's choice. Only these keys are kept: its
- * tools always come from the code. A model setting nobody chose has the code's value.
+ * tools always come from the code. The code's model settings fill in only what is missing: the agent is
+ * created with them saved, so changing one in the code later does not change it for existing orgs.
  */
 export function withChosenModel(fromCode: { modelSettings: Record<string, unknown> }, saved: unknown): Record<string, unknown> {
   const config: Record<string, unknown> = { ...fromCode };

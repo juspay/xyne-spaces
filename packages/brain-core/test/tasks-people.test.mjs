@@ -92,8 +92,32 @@ test("long lists: 50 rows and how many more; at least that many when older event
   const product = page("prod", { kind: "product" });
   const pages = new Map([product, ...tracks, ...events].map((p) => [p.slug, p]));
   assert.match(generatedFor(pages.get("track-1"), pages, "2026-12-16"), /… 180 older events \(back to 2026-01-/);
-  assert.match(generatedFor(pages.get("track-1"), pages, "2026-12-16", { cut: true }), /… 100\+ older events —/);
+  assert.match(generatedFor(pages.get("track-1"), pages, "2026-12-16", { cut: true }), /… more than 180 older events —/);
   const out = generatedFor(product, pages, "2026-12-16");
   assert.equal(out.match(/^\| \[\[track-/gm).length, 50);
   assert.match(out, /… 10 more tracks/);
+});
+
+test("older events that were not read are said to exist, however short the list left is", () => {
+  const page = (slug, more = {}) => ({ slug, title: slug, type: "event", kind: "meeting", aliases: [], oneLiner: "", identifiers: [], status: "", updatedAt: "", partOf: "", owner: "", url: "", date: "2026-12-01", affects: [], participants: ["Asha K", "Ravi"], causedBy: [], supersedes: [], state: "", body: "", prose: "", links: {}, footnotes: {}, sourceIds: [], path: "", contentHash: "", ...more });
+  const asha = page("asha-k", { title: "Asha K", type: "thing", kind: "person", date: "", participants: [] });
+  // 40 meetings with the owner and 3 other events: all that is left of a much longer list.
+  const meetings = Array.from({ length: 40 }, (_, i) => page(`m-${i}`));
+  const others = Array.from({ length: 3 }, (_, i) => page(`d-${i}`, { kind: "decision" }));
+  const pages = new Map([asha, ...meetings, ...others].map((p) => [p.slug, p]));
+  const owner = { name: "Ravi", aliases: [] };
+  const cut = generatedFor(asha, pages, "2026-12-16", { owner, cut: true });
+  assert.match(cut, /- … older events are not listed — search/);
+  assert.match(cut, /- … more than 10 earlier meetings — search/);
+  assert.ok(!cut.includes("0+"));
+  const whole = generatedFor(asha, pages, "2026-12-16", { owner });
+  assert.match(whole, /- … 10 earlier meetings \(back to 2026-12-01\)/);
+  assert.ok(!whole.includes("not listed"));
+});
+
+test("a task's ticket is a key and its track a slug", () => {
+  const change = { op: "create", task: "Fix it", state: "requested", sourceId: S1, date: "2026-09-02", note: "asked" };
+  assert.throws(() => applyTaskChange("u1", null, { ...change, ticket: "the Acme pricing one" }), /ticket must be/);
+  assert.throws(() => applyTaskChange("u1", null, { ...change, track: "Acme pricing" }), /track must be/);
+  assert.equal(applyTaskChange("u1", null, { ...change, ticket: "XYNE-17198", track: "calls" }).ticket, "XYNE-17198");
 });

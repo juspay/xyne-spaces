@@ -1,13 +1,14 @@
 /**
  * A call whose summary is ready goes to the brain inbox of everyone in it (brain-ingest-flow.md, step A2):
- * everyone invited, anyone who joined without an invite, the organizer and the creator (decided
- * 2026-12-16). Everyone has a brain by default; nothing is compiled until the person clicks Build all.
+ * everyone invited, anyone who joined without an invite, the creator, and the organizer when they can
+ * open the call (decided 2026-12-16). Everyone has a brain by default; nothing is compiled until the person clicks Build all.
  * The call itself is read later, in the build run, as that person (the backend can't open a transcript).
  */
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
+import { callShareService } from '@/services/callShareService';
 import { ensureBrainCollection } from '@/bypassAcl/brainServices';
 import { addInboxItem } from './brainInbox';
 
@@ -21,8 +22,12 @@ export async function addCallToBrains(callExternalId: string): Promise<void> {
       select: { userId: true },
     });
     const people = new Set(
-      [call.createdByUserId, call.organizerId, ...participants.map((p) => p.userId)].filter((u): u is string => !!u),
+      [call.createdByUserId, ...participants.map((p) => p.userId)].filter((u): u is string => !!u),
     );
+    // The build reads the call as the person (writeCallSource): an organizer who isn't in its audience
+    // would only get an item that fails every time.
+    const { organizerId } = call;
+    if (organizerId && !people.has(organizerId) && (await callShareService.isCallAudience(call, organizerId))) people.add(organizerId);
     // Only members of the call's workspace (an id that isn't one has no brain here).
     const members = await db.user.findMany({
       where: { id: { in: [...people] }, workspaceId: call.workspaceId },

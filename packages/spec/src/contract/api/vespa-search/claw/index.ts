@@ -13,37 +13,49 @@ const text = z.union([z.string(), z.array(z.string())]);
  */
 const brainFailureReason = z.enum(['empty', 'unreadable', 'pages-refused', 'out-of-time', 'other']);
 
+/**
+ * Row fields are stored readable, so those that aren't a name or a slug take only their fixed shape: a date, a
+ * state or a key, never free text (@xyne/brain-core leaves anything else out before it is sent).
+ */
+const dayOrEmpty = z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/);
+const sourceIdOrEmpty = z.string().regex(/^(s_[0-9a-f]{12})?$/);
+const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/);
+const slugOrEmpty = z.string().regex(/^([a-z0-9][a-z0-9-]{0,99})?$/);
+/** A person's name: one line of at most 100 characters (@xyne/brain-core NAME_MAX). */
+const name = z.string().min(1).max(100).regex(/^\P{Cc}*$/u);
+const nameOrEmpty = z.string().max(100).regex(/^\P{Cc}*$/u);
+
 /** A brain page's row fields, as @xyne/brain-core `pageFieldsOf` reads them from the page. */
 const brainPageRowFields = z.object({
   kind: z.string().min(1).max(50),
-  date: z.string().max(50),
-  partOf: z.string().max(100),
-  affects: z.array(z.string().max(100)).max(200),
-  causedBy: z.array(z.string().max(100)).max(200),
-  supersedes: z.array(z.string().max(100)).max(200),
-  links: z.array(z.string().max(100)).max(2000),
+  date: dayOrEmpty,
+  partOf: slugOrEmpty,
+  affects: z.array(slug).max(200),
+  causedBy: z.array(slug).max(200),
+  supersedes: z.array(slug).max(200),
+  links: z.array(slug).max(2000),
   sourceIds: z.array(z.string().max(50)).max(2000),
-  participants: z.array(z.string().max(200)).max(200),
-  state: z.string().max(50),
-  owner: z.string().max(200),
-  aliases: z.array(z.string().max(200)).max(100),
-  updatedAt: z.string().max(50),
+  participants: z.array(name).max(200),
+  state: z.enum(['', 'not-started', 'in-progress', 'blocked', 'in-review', 'done', 'dropped']),
+  owner: nameOrEmpty,
+  aliases: z.array(name).max(100),
+  updatedAt: dayOrEmpty,
 });
 const when = z.union([z.number(), z.string()]);
 
 /** A brain task's row fields, as @xyne/brain-core `taskFieldsOf` reads them from the task. */
 const brainTaskRowFields = z.object({
-  owner: z.string().max(200),
-  for: z.string().max(200),
-  due: z.string().max(50),
-  state: z.string().min(1).max(50),
-  track: z.string().max(100),
-  ticket: z.string().max(200),
-  createdFrom: z.string().max(200),
-  updatedAt: z.string().max(50),
-  firstDate: z.string().max(50),
-  firstSourceId: z.string().max(50),
-  lastDate: z.string().max(50),
+  owner: nameOrEmpty,
+  for: nameOrEmpty,
+  due: dayOrEmpty,
+  state: z.enum(['requested', 'committed', 'done', 'dropped', 'moved-to-ticket']),
+  track: slugOrEmpty,
+  ticket: z.string().regex(/^([A-Za-z][A-Za-z0-9]{0,19}-\d{1,10})?$/),
+  createdFrom: sourceIdOrEmpty,
+  updatedAt: dayOrEmpty,
+  firstDate: dayOrEmpty,
+  firstSourceId: sourceIdOrEmpty,
+  lastDate: dayOrEmpty,
   sourceIds: z.array(z.string().max(50)).max(2000),
 });
 

@@ -19,7 +19,7 @@ import {
   readClawUserProfileForNamedUser,
   storeTwinReplyDraftInOwnerWorkspace,
 } from '@/bypassAcl/apiRouteServices';
-import { endBuildRunInWorkspace } from '@/bypassAcl/brainServices';
+import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/brainServices';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
 // ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
@@ -157,6 +157,12 @@ export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, 
   if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
   const ended = await endBuildRunInWorkspace(body.userId, body.workspaceId, body.runStartedAt, body.stoppedByPerson);
   return { success: true as const, ...ended };
+});
+
+/** POST /internal/claw/brain-retry-given-up { userId, workspaceId }: the sources given up on wait for the next Build all again. */
+export const internalBrainRetryGivenUp = controller(api.internal.brainRetryGivenUp, clawOptions, async ({ body }) => {
+  if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
+  return { success: true as const, retried: await retryGivenUpInWorkspace(body.userId, body.workspaceId) };
 });
 
 /** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */

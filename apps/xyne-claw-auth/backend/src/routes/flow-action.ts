@@ -37,7 +37,7 @@ import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import type { FlowDefinition } from "xyne-claw-shared";
-import { BRAIN_STOP_ACTION_ID, FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
+import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
 import {
   clearActivePlanCard,
@@ -2059,7 +2059,20 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
     // its counts as the build claims and finishes items. A second click while a build runs is
     // answered here (the conversation's slot) or by spaces-brain-start-build ("Already building").
     if (actionType === "brain-build") {
-      const { checkBrainBuildClick, endDeadBrainBuild, forgetUnstartedBrainBuild, keepBrainBuildApproval, redrawBrainCard, rememberBrainBuildRun } = await import("../lib/brain-card.js");
+      const {
+        brainBuildStarted,
+        checkBrainBuildClick,
+        clearBrainStopRequest,
+        endDeadBrainBuild,
+        forgetUnstartedBrainBuild,
+        keepBrainBuildApproval,
+        markBrainBuildStarting,
+        noRunAlive,
+        redrawBrainCard,
+        rememberBrainBuildRun,
+        requestBrainStop,
+        retryGivenUpSources,
+      } = await import("../lib/brain-card.js");
       const { BRAIN_BUILDER_AGENT_SLUG, BRAIN_BUILD_RUN_CONTEXT } = await import("xyne-claw-shared/brain-builder");
       const clickWorkspaceId = flowWorkspace.getStore();
       const click = await checkBrainBuildClick(data, { actionId, rawCallerUserId, workspaceId: clickWorkspaceId });
@@ -2072,11 +2085,24 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // stops its batch (brainBuildRunEnded), starts no next one, and the card shows Continue.
       if (actionId === BRAIN_STOP_ACTION_ID) {
         const { reconcileStoppedRuns } = await import("./webhook.js");
-        const stopped = await reconcileStoppedRuns(click.binding.conversationId, BRAIN_BUILDER_AGENT_SLUG);
-        // No live run (not a cancel that failed: that run may still be going): nothing will report the build's end.
-        const noLiveRun = stopped.stopped === 0 && (stopped.cleaned > 0 || !stopped.hadRunningRows);
-        if (noLiveRun) await endDeadBrainBuild(click.binding.conversationId);
-        res.json({ type: "ack", message: stopped.stopped > 0 ? "Stopping your brain build…" : "No build is running." } satisfies AppActionResponse);
+        const { conversationId, ownerUserId, workspaceId } = click.binding;
+        // First, so a run being started right now sees it too.
+        await requestBrainStop(conversationId);
+        const stopped = await reconcileStoppedRuns(conversationId, BRAIN_BUILDER_AGENT_SLUG);
+        const dead = noRunAlive(stopped) ? await endDeadBrainBuild(conversationId, { spacesUserId: ownerUserId, workspaceId }) : null;
+        const stopping = stopped.stopped > 0 || dead === "starting";
+        res.json({ type: "ack", message: stopping ? "Stopping your brain build…" : "No build is running." } satisfies AppActionResponse);
+        return;
+      }
+      // Try again (sources given up on): they wait for the next Build all again. Starts nothing either.
+      if (actionId === BRAIN_RETRY_ACTION_ID) {
+        try {
+          await retryGivenUpSources({ spacesUserId: click.binding.ownerUserId, workspaceId: click.binding.workspaceId });
+          res.json({ type: "ack", message: "They're waiting again. Build your brain to try them." } satisfies AppActionResponse);
+        } catch (err) {
+          log.warn("[flow-action] brain-build: could not retry given-up sources", { error: errMsg(err) });
+          res.status(502).json({ type: "error", message: "Could not do that just now. Try again in a moment." } satisfies AppActionResponse);
+        }
         return;
       }
       if (!callerUserId || !clickWorkspaceId) {
@@ -2159,6 +2185,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // This is now the conversation's build run: when it ends, however it ends, Spaces is told
       // (webhook.ts / run recovery → brainBuildRunEnded), so a batch it leaves unfinished stops at
       // once, and a batch that finished while more waits starts the next one (lib/brain-card.ts).
+      await clearBrainStopRequest(brainConversationId);
+      await markBrainBuildStarting(runSessionId);
       await rememberBrainBuildRun(brainConversationId, {
         sessionId: runSessionId,
         spacesUserId: click.binding.ownerUserId,
@@ -2201,6 +2229,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }).catch((err) => {
         log.warn("[flow-action] brain-build: registerRunRecovery failed", { error: errMsg(err) });
       });
+      // Last: a Stop clicked while the run was starting cancels it now (and its watchdog with it).
+      await brainBuildStarted(brainConversationId, runSessionId).catch((err) =>
+        log.warn("[flow-action] brain-build: Stop during the start not checked", { error: errMsg(err) }),
+      );
 
       res.json({ type: "ack", message: "Building your brain…" } satisfies AppActionResponse);
       return;

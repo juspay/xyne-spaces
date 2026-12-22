@@ -26,6 +26,7 @@ import {
   personSlug,
   renderPersonPage,
   renderTask,
+  SLUG_RE,
   TASK_STATES,
   taskFieldsOf,
   type PersonPage,
@@ -184,6 +185,21 @@ async function currentTask(taskId: string): Promise<{ task: Task; version: numbe
   return file && { task: parseTask(file.markdown), version: file.version };
 }
 
+/** The slug of the page a task's track names (its slug, or a docId as search shows it). Throws when it is no thing page. */
+async function trackSlug(track: string): Promise<string> {
+  let page: { slug: string; type: string } | undefined;
+  if (track.startsWith("p_")) {
+    const file = await brainFile(track);
+    if (file) page = { slug: file.id, type: file.type };
+  } else if (SLUG_RE.test(track)) {
+    const known = await brainFetch<{ pages: Array<{ slug: string; type: string }> }>("/pages/versions", { slugs: [track] });
+    page = known.pages[0];
+  }
+  if (!page) throw new Error(`there is no page "${track}": use an existing page's slug (spaces-brain-search finds it), write that page first, or leave track out`);
+  if (page.type !== "thing") throw new Error(`"${track}" is not a thing page: a task belongs to a track or another thing`);
+  return page.slug;
+}
+
 export const spacesBrainFindTask: ToolDef = {
   name: "spaces-brain-find-task",
   description: [
@@ -236,7 +252,7 @@ export const spacesBrainNoteTask: ToolDef = {
       for: { type: ["string", "null"] },
       due: { type: ["string", "null"] },
       state: { type: "string", enum: [...TASK_STATES] },
-      track: { type: "string", description: "The track (or other thing) slug it belongs to." },
+      track: { type: "string", description: "The slug of the track (or other thing) it belongs to: a page that exists." },
       ticket: { type: ["string", "null"] },
       sourceId: { type: "string" },
       date: { type: "string", description: "YYYY-MM-DD: when this happened." },
@@ -267,6 +283,7 @@ export const spacesBrainNoteTask: ToolDef = {
     };
 
     try {
+      if (change.track) change.track = await trackSlug(change.track);
       // The task's id: given for an update; computed for a new one (a rerun computes the same id).
       const fresh = op === "create" ? applyTaskChange(ctx.userId, null, change) : null;
       const taskId = op === "create" ? fresh!.taskId : change.taskId ?? "";

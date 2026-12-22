@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { BRAIN_STOP_ACTION_ID, brainBuildCardText, brainCardContent, buildBrainBuildFlow } from "./builder.js";
+import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, brainBuildCardText, brainCardContent, buildBrainBuildFlow } from "./builder.js";
 import { cardClickStartsRun } from "./card-runs.js";
 
 const signed = { ownerUserId: "su-1", workspaceId: "ws-1", channelId: "dm-1", conversationId: "conv-1", signature: "sig" };
@@ -74,6 +74,21 @@ describe("brain card states", () => {
     expect(actions(buildBrainBuildFlow({ calls: 0, files: 2, continuing: true, signed }))).toEqual([BRAIN_STOP_ACTION_ID]);
     expect(actions(buildBrainBuildFlow({ calls: 0, files: 2, signed }))).toEqual(["brain-build-run"]);
     expect(cardClickStartsRun("brain-build", BRAIN_STOP_ACTION_ID)).toBe(false);
+  });
+
+  it("between batches: names what comes next", () => {
+    const card = content({ calls: 0, files: 5, waitingNames: ["a.md", "b.md"], continuing: true });
+    expect(card.lines).toEqual(["**⏳ Building your brain…**", "Next: a.md and 4 more"]);
+  });
+
+  it("given up: offers Try again beside the build button, never while building", () => {
+    const actions = (f: ReturnType<typeof buildBrainBuildFlow>) =>
+      buttons(f).map((c) => (c.props as { action: { actionId: string } }).action.actionId);
+    const gaveUp = [{ name: "big.md", error: "too long" }];
+    expect(actions(buildBrainBuildFlow({ calls: 0, files: 0, gaveUp, signed }))).toEqual([BRAIN_RETRY_ACTION_ID]);
+    expect(actions(buildBrainBuildFlow({ calls: 0, files: 2, gaveUp, signed }))).toEqual(["brain-build-run", BRAIN_RETRY_ACTION_ID]);
+    expect(actions(buildBrainBuildFlow({ calls: 0, files: 2, gaveUp, continuing: true, signed }))).toEqual([BRAIN_STOP_ACTION_ID]);
+    expect(actions(buildBrainBuildFlow({ calls: 0, files: 0, gaveUp }))).toEqual([]);
   });
 
   it("stopped: says so and offers Continue", () => {

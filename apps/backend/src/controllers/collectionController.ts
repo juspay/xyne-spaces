@@ -1070,6 +1070,10 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             if (!role || role === CollectionRole.VIEWER) {
                 throw new ContractError(403, { error: 'Forbidden: Only editors and owners can restore versions' });
             }
+            // A Brain's pages are written only by its build, and a source is known by its version: an old one never comes back.
+            if (await brainLocationOf(item)) {
+                throw new ContractError(400, { error: 'Files in your Brain can\'t go back to an older version. Upload the file again instead.' });
+            }
 
             const restored = await this.collectionRepository.restoreItemVersion(item.id, versionId);
 

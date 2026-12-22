@@ -871,7 +871,7 @@ export interface BrainCardState {
         pagesUpdated: number;
       }
     | undefined;
-  /** Items given up on after 3 failed tries (never built again), with why the last try failed; the first few. */
+  /** Items given up on after 3 failed tries (not built again until the person clicks Try again), with why the last try failed; the first few. */
   gaveUp?: { name: string; error: string }[] | undefined;
   /** How many items were given up on in all (gaveUp lists only the first few). */
   gaveUpCount?: number | undefined;
@@ -913,7 +913,7 @@ function waitingLines(state: BrainCardState): string[] {
 /** How many given-up items the card names (the rest are counted). */
 const GAVE_UP_SHOWN = 3;
 
-/** "Couldn't build 2 items:" and the first few by name, with why: they are never built again. */
+/** "Couldn't build 2 items:" and the first few by name, with why: Build all skips them until Try again. */
 function gaveUpLines(state: BrainCardState): string[] {
   const items = state.gaveUp ?? [];
   const total = Math.max(items.length, Math.floor(state.gaveUpCount ?? 0));
@@ -932,15 +932,30 @@ export interface BrainCardContent {
   button?: string;
   /** A build is running: the card offers Stop. */
   stop?: boolean;
+  /** Items were given up on: the card offers Try again. */
+  retry?: boolean;
+}
+
+/** While one batch wraps up and the next starts: "Next: notes.md and 4 more", when known. */
+function nextLine(state: BrainCardState): string[] {
+  const first = state.waitingNames?.[0];
+  if (!first) return [];
+  const more = Math.max(0, state.calls) + Math.max(0, state.files) - 1;
+  return [`Next: ${first}${more > 0 ? ` and ${more} more` : ''}`];
 }
 
 /**
  * The card's lines and its button. States, in order of priority: Building (with Stop), Between
  * batches (with Stop), Stopped (Continue), Partly failed (Retry), Done / Waiting (Build all), Up to
  * date (no button) (brain-ingest-review-guide.md R1). All but the two building states end with the
- * items given up on, if any.
+ * items given up on, if any, and offer Try again for them.
  */
 export function brainCardContent(state: BrainCardState): BrainCardContent {
+  const content = brainCardState(state);
+  return !content.stop && gaveUpLines(state).length > 0 ? { ...content, retry: true } : content;
+}
+
+function brainCardState(state: BrainCardState): BrainCardContent {
   const waiting = Math.max(0, state.calls) + Math.max(0, state.files);
 
   // Building: this batch item by item, the current step, the whole brain's progress, and Stop.
@@ -960,7 +975,7 @@ export function brainCardContent(state: BrainCardState): BrainCardContent {
   // Between batches: the build goes on (the last batch is wrapping up, or the next one is starting).
   if (state.continuing) {
     return {
-      lines: ['**⏳ Building your brain…**', ...progressLine(state)],
+      lines: ['**⏳ Building your brain…**', ...progressLine(state), ...nextLine(state)],
       stop: true,
     };
   }
@@ -1010,11 +1025,14 @@ export function brainCardContent(state: BrainCardState): BrainCardContent {
 /** The card's Stop button action (flow-action.ts `brain-build`): stops the running build, starts nothing. */
 export const BRAIN_STOP_ACTION_ID = 'brain-stop-run';
 
+/** The card's Try again button action: the items given up on wait for the next Build all again. Starts nothing. */
+export const BRAIN_RETRY_ACTION_ID = 'brain-retry-given-up';
+
 /**
  * A person's one brain card, in their DM with the Brain agent (claw-auth lib/brain-card.ts). It
  * shows one state (brainCardContent). Its build button (Build all, Retry or Continue: the same action)
  * starts the brain-builder run as the person (flow-action.ts `brain-build`); while a build runs it
- * offers Stop instead. `signed` carries what the card's HMAC binds; without it the card has no button.
+ * offers Stop instead. Try again puts the items given up on back in the queue. `signed` carries what the card's HMAC binds; without it the card has no button.
  */
 export function buildBrainBuildFlow(
   context: BrainCardState & {
@@ -1027,7 +1045,7 @@ export function buildBrainBuildFlow(
     };
   },
 ): FlowDefinition {
-  const { lines, button, stop } = brainCardContent(context);
+  const { lines, button, stop, retry } = brainCardContent(context);
   const text = lines.join('\n');
   const builder = new FlowBuilder(`brain-build-${crypto.randomUUID()}`)
     .setTitle('Brain')
@@ -1038,6 +1056,14 @@ export function buildBrainBuildFlow(
       button,
       { type: 'submit', actionId: 'brain-build-run', successMessage: 'Starting…' },
       { variant: 'primary' },
+    );
+  }
+  if (retry && context.signed) {
+    builder.addButton(
+      'retry',
+      'Try again',
+      { type: 'submit', actionId: BRAIN_RETRY_ACTION_ID, successMessage: 'Back in the queue' },
+      { variant: 'secondary' },
     );
   }
   if (stop && context.signed) {

@@ -43,12 +43,40 @@ test("aliases are plain only for a person: any other page's are other titles", (
   assert.deepEqual(brainExtract("brain-thing", "falcon.md", thing("person")).brain.plain.aliases, ["Acme buyout"]);
 });
 
+test("a file that isn't a Brain page or task is refused, whatever profile is asked for", () => {
+  const notes = `---\ntitle: Deal notes\nowner: Asha K\nparticipants: [Ravi]\nurl: https://docs.example/deal\n---\nThe Acme deal closes in March.\n`;
+  for (const profile of ["brain-thing", "brain-event", "brain-task"]) {
+    assert.throws(() => brainExtract(profile, "notes.md", notes), (err) => /not a/.test(err.message) && !/Acme|Asha|deal/i.test(err.message), profile);
+  }
+  assert.throws(() => brainExtract("brain-thing", "moved-to-vespa.md", page), /not a Brain page/);
+});
+
+test("free text where a slug or a name goes is left out", () => {
+  const odd = page.replace("affects: [vespa]", "affects: [vespa, the Acme deal]").replace("participants: [Asha K]", `participants: [Asha K, "${"Acme ".repeat(30)}"]\nowner: "${"Acme ".repeat(30)}"\ncausedBy: [the Acme call]`);
+  const { plain } = brainExtract("brain-event", "moved-to-vespa.md", odd).brain;
+  assert.ok(!JSON.stringify(plain).includes("Acme"));
+  assert.deepEqual([plain.affects, plain.participants, plain.owner], [["vespa"], ["Asha K"], ""]);
+  assert.ok(parsePage("event/moved-to-vespa.md", odd).errors.some((e) => e.includes("are names")));
+});
+
+test("only fixed values are plain: free text in a state, date or ticket is left out", () => {
+  const ticket = `---\nslug: xyne-1\ntitle: Slow search\ntype: thing\nkind: ticket\nstate: blocked on Acme renewal\ndate: when Acme signs\nurl: https://docs.example/acme-renewal\nupdatedAt: 2026-12-07T10:00:00Z\noneLiner: A ticket about slow search with enough words to pass here\n---\nText[^1].\n\n[^1]: ${S1} · 2026-12-07\n`;
+  const { plain } = brainExtract("brain-thing", "xyne-1.md", ticket).brain;
+  assert.ok(!/acme/i.test(JSON.stringify(plain)));
+  assert.equal(plain.updatedAt, "2026-12-07");
+  // A task file written before the rule.
+  const task = applyTaskChange("u1", null, { op: "create", task: "Fix it", state: "requested", sourceId: S1, date: "2026-09-02", note: "asked" });
+  const old = brainExtract("brain-task", `${task.taskId}.md`, renderTask({ ...task, ticket: "the Acme one", due: "after Acme signs", track: "Acme pricing" })).brain;
+  assert.ok(!/acme/i.test(JSON.stringify(old.plain)));
+});
+
 test("brain extract: a source is chunked, its title sealed", () => {
   const { chunks, brain } = brainExtract("brain-source", "notes.md", "# Rollout notes\n\nWe ship on Friday.\n");
   assert.ok(chunks.length >= 1);
   assert.equal(brain.plain.chunkSpans.length, chunks.length);
   assert.equal(typeof brain.sealed.title, "string");
-  assert.match(brain.plain.contentHash, /^[0-9a-f]{64}$/);
+  // No hash of the text: it would confirm a guess of what the file says.
+  assert.deepEqual(Object.keys(brain.plain), ["chunkSpans"]);
 });
 
 test("brain extract: a task's text is sealed, its people and state plain", () => {

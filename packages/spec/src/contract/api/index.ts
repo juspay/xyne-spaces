@@ -713,6 +713,7 @@ export const auth = defineAuth(api, {
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
     brainBuildEnded: 'public',
+    brainRetryGivenUp: 'public',
     clawUserProfile: 'public',
     deadTransitKeyOwners: 'public',
     transitKeyOwnerInWorkspace: 'public',

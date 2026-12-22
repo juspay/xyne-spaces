@@ -48,7 +48,7 @@ export async function findBrainRoot(userId: string, workspaceId: string): Promis
   return root ? { id: root.id, ownerId: root.ownerId, workspaceId: root.workspaceId! } : null;
 }
 
-/** The ids of the Brain's fixed folders, by path. */
+/** The ids of the Brain's folders, by path. A folder left behind in a deleted one has no path: it is not listed. */
 export async function foldersOf(root: BrainRoot): Promise<Record<string, string>> {
   const all = await db.collection.findMany({
     where: { rootCollectionId: root.id, deletedAt: null, parentId: { not: null } },
@@ -56,18 +56,22 @@ export async function foldersOf(root: BrainRoot): Promise<Record<string, string>
   });
   const byId = new Map(all.map((folder) => [folder.id, folder]));
 
-  /** A folder's path under the root, e.g. "sources/uploads". */
-  const pathOf = (id: string): string => {
+  /** A folder's path under the root, e.g. "sources/uploads"; null when a folder above it is gone. */
+  const pathOf = (id: string): string | null => {
     const names: string[] = [];
     let folder = byId.get(id);
     while (folder) {
       names.unshift(folder.name);
-      const isTopLevel = !folder.parentId || folder.parentId === root.id;
-      folder = isTopLevel ? undefined : byId.get(folder.parentId!);
+      if (folder.parentId === root.id) return names.join('/');
+      folder = byId.get(folder.parentId!);
     }
-    return names.join('/');
+    return null;
   };
-  return Object.fromEntries(all.map((folder) => [pathOf(folder.id), folder.id]));
+  // Without the check a left-behind "tasks" would take the place of the Brain's own.
+  return Object.fromEntries(all.flatMap((folder) => {
+    const path = pathOf(folder.id);
+    return path === null ? [] : [[path, folder.id]];
+  }));
 }
 
 /** Create the Brain's fixed folders that don't exist yet (parents first); returns every folder by path. */

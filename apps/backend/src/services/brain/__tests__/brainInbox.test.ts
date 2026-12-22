@@ -8,7 +8,7 @@ const mockInbox = {
 jest.mock('@/database/client', () => ({ db: { brainInboxItem: mockInbox } }));
 jest.mock('@/utils/logger', () => ({ logger: { warn: jest.fn(), info: jest.fn(), error: jest.fn() } }));
 
-import { BUILD_BATCH_SIZE, MAX_ATTEMPTS, claimPending, finishItem, finishRun, removeFileFromInbox } from '../brainInbox';
+import { BUILD_BATCH_SIZE, MAX_ATTEMPTS, claimPending, finishItem, finishRun, removeFileFromInbox, retryGivenUp } from '../brainInbox';
 
 const row = (id: string, status: string) => ({ id, status, ownerUserId: 'su-1', workspaceId: 'ws-1' });
 
@@ -51,6 +51,15 @@ describe('brain inbox', () => {
       mockInbox.findMany.mockResolvedValue([]);
       await expect(claimPending('su-1', 'ws-1', 'run-1')).resolves.toEqual([]);
       expect(mockInbox.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  it('Try again: only the items given up on wait again, with all their tries back', async () => {
+    mockInbox.updateMany.mockResolvedValue({ count: 2 });
+    await expect(retryGivenUp('su-1', 'ws-1')).resolves.toBe(2);
+    expect(mockInbox.updateMany).toHaveBeenCalledWith({
+      where: { ownerUserId: 'su-1', workspaceId: 'ws-1', status: 'gave-up' },
+      data: { status: 'pending', attempts: 0, error: null },
     });
   });
 

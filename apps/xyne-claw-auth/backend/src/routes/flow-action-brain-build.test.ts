@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cardClickStartsRun } from "xyne-claw-shared";
+import { BRAIN_RETRY_ACTION_ID, cardClickStartsRun } from "xyne-claw-shared";
+import { noRunAlive } from "../lib/brain-card.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(resolve(here, "./flow-action.ts"), "utf8");
@@ -46,8 +47,22 @@ describe("flow-action brain-build", () => {
   });
 
   it("Stop ends the build itself only when no run is alive, never after a cancel that failed", () => {
-    expect(branch).toContain("stopped.stopped === 0 && (stopped.cleaned > 0 || !stopped.hadRunningRows)");
-    expect(branch).toContain("if (noLiveRun) await endDeadBrainBuild(");
+    expect(branch).toContain("noRunAlive(stopped) ? await endDeadBrainBuild(");
+    expect(noRunAlive({ stopped: 0, cleaned: 0, hadRunningRows: false })).toBe(true);
+    expect(noRunAlive({ stopped: 0, cleaned: 1, hadRunningRows: true })).toBe(true);
+    expect(noRunAlive({ stopped: 1, cleaned: 0, hadRunningRows: true })).toBe(false);
+    expect(noRunAlive({ stopped: 0, cleaned: 0, hadRunningRows: true })).toBe(false);
+  });
+
+  it("a Stop is remembered before runs are cancelled, and checked once a click's run has started", () => {
+    expect(branch.indexOf("requestBrainStop(conversationId)")).toBeLessThan(branch.indexOf("reconcileStoppedRuns(conversationId"));
+    expect(branch.indexOf("clearBrainStopRequest(")).toBeLessThan(branch.indexOf("runFor(dispatchPayload"));
+    expect(branch.indexOf("brainBuildStarted(brainConversationId")).toBeGreaterThan(branch.indexOf("registerRunRecovery("));
+  });
+
+  it("Try again starts nothing: it is answered before a run could start, and needs no signature", () => {
+    expect(cardClickStartsRun("brain-build", BRAIN_RETRY_ACTION_ID)).toBe(false);
+    expect(branch.indexOf("retryGivenUpSources(")).toBeGreaterThan(branch.indexOf("checkBrainBuildClick("));
   });
 
   it("drops the build's record when its run did not start, so the card is not left on Building", () => {

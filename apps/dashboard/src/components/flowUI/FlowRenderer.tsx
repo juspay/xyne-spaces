@@ -17,12 +17,20 @@ import type {
   ValidationRule,
 } from '@xyne/shared';
 import { validateFlowDefinition, formatValidationErrors } from '@xyne/shared';
-import { flowActionService, signedCardRun, signedWriteAction } from '@/services/flowActionService';
 import {
+  canResendRefusedRun,
+  flowActionService,
+  isRunApprovalRefusal,
+  signedCardRun,
+  signedWriteAction,
+} from '@/services/flowActionService';
+import {
+  approveClawDevice,
   clawCardRunSignature,
   clawProofErrorText,
   clawToolSignature,
   ClawDeviceSigningError,
+  signedInPasskeyUser,
 } from '@/services/claw/clawDevice';
 import { toast } from 'sonner';
 import {
@@ -318,38 +326,58 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
           action.type === 'submit'
             ? signedCardRun(validatedFlow, action.actionId, conversationId, messageId)
             : null;
-        let deviceSignature: string | undefined;
-        let runSignature: string | undefined;
-        if (writeCall || cardRun) {
-          try {
-            if (writeCall) deviceSignature = await clawToolSignature(writeCall);
-            if (cardRun) {
-              runSignature = await clawCardRunSignature(cardRun.conversation, cardRun.message, {
-                action: cardRun.action,
-                values,
-              });
-            }
-          } catch (signError) {
-            toast.error(
-              signError instanceof ClawDeviceSigningError
-                ? signError.message
-                : "Couldn't approve this from this browser. Try again.",
-            );
-            return false;
-          }
-        }
-
-        const response = await flowActionService.execute({
-          ...(deviceSignature ? { deviceSignature } : {}),
-          ...(runSignature ? { runSignature } : {}),
-          actionId: action.actionId,
-          type: action.type,
-          values,
-          flowJSON: validatedFlow,
-          messageId,
-          conversationId,
-          ...(draftClaimsFlow ? { applyToDraft: true } : {}),
+        const signingFailed = (reason: unknown): false => {
+          toast.error(
+            reason instanceof ClawDeviceSigningError
+              ? reason.message
+              : "Couldn't approve this from this browser. Try again.",
+          );
+          return false;
+        };
+        const sign = async (): Promise<{ deviceSignature?: string; runSignature?: string }> => ({
+          ...(writeCall ? { deviceSignature: await clawToolSignature(writeCall) } : {}),
+          ...(cardRun
+            ? {
+                runSignature: await clawCardRunSignature(cardRun.conversation, cardRun.message, {
+                  action: cardRun.action,
+                  values,
+                }),
+              }
+            : {}),
         });
+        const send = (signatures: Awaited<ReturnType<typeof sign>>): Promise<AppActionResponse> =>
+          flowActionService.execute({
+            ...signatures,
+            actionId: action.actionId,
+            type: action.type,
+            values,
+            flowJSON: validatedFlow,
+            messageId,
+            conversationId,
+            ...(draftClaimsFlow ? { applyToDraft: true } : {}),
+          });
+
+        let signatures: Awaited<ReturnType<typeof sign>>;
+        try {
+          signatures = await sign();
+        } catch (signError) {
+          return signingFailed(signError);
+        }
+        let response = await send(signatures);
+
+        // Claw doesn't know the key this browser signed with (revoked, or approved for another
+        // account here), and started nothing: approve the browser again and send the click once more.
+        // Only the Brain card: other cards use up their one click before the run is refused.
+        if (cardRun && canResendRefusedRun(validatedFlow) && isRunApprovalRefusal(response)) {
+          const refused = await approveClawDevice(signedInPasskeyUser());
+          if (refused) return signingFailed(new ClawDeviceSigningError(refused));
+          try {
+            signatures = await sign();
+          } catch (signError) {
+            return signingFailed(signError);
+          }
+          response = await send(signatures);
+        }
 
         logger.info(LogEvent.INFO, {
           type: 'migrated_console_log',

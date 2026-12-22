@@ -3,6 +3,7 @@
  * (writePage, writeTask), so links and generated sections are right as soon as it is saved, and by the
  * file job (brainIndexer.ts), which reads them from the stored file, so the file stays the source of truth.
  */
+import type { Prisma } from '@prisma/client';
 import { pageDocId, type BrainPageFields, type BrainTaskFields } from '@xyne/brain-core';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
@@ -12,6 +13,8 @@ export async function savePageRow(args: {
   ownerId: string;
   workspaceId: string;
   fileId: string;
+  /** The file version these fields were read from. */
+  fileVersion: number;
   slug: string;
   type: string;
   fields: BrainPageFields;
@@ -25,6 +28,7 @@ export async function savePageRow(args: {
     workspaceId: args.workspaceId,
     pageId,
     fileId: args.fileId,
+    fileVersion: args.fileVersion,
     type: args.type,
     kind: fields.kind,
     date: fields.date || null,
@@ -43,18 +47,44 @@ export async function savePageRow(args: {
     aliases: fields.aliases,
     pageUpdatedAt: fields.updatedAt || null,
   };
-  await db.brainPage.upsert({
-    where: { ownerUserId_slug: { ownerUserId: ownerId, slug } },
-    create: { ownerUserId: ownerId, slug, ...row },
-    update: row,
-  });
+  await saveRow(ownerId, slug, row);
   return { pageId };
+}
+
+type SealedColumn = 'title' | 'oneLiner' | 'taskText';
+/** A row's columns; the sealed ones are boxed, as `db` takes them. */
+type RowData = Omit<Prisma.BrainPageUncheckedCreateInput, 'ownerUserId' | 'slug' | SealedColumn> & { fileId: string; fileVersion: number } & Partial<
+    Record<SealedColumn, UnreadableString | null>
+  >;
+
+/**
+ * Write a file's row, unless the row already has a newer version of that file: the write and the file jobs
+ * run apart, so an older one can come last.
+ */
+async function saveRow(ownerUserId: string, slug: string, row: RowData): Promise<void> {
+  const update = () =>
+    db.brainPage.updateMany({
+      where: { ownerUserId, slug, OR: [{ fileId: { not: row.fileId } }, { fileVersion: { lte: row.fileVersion } }] },
+      data: row,
+    });
+  if ((await update()).count > 0) return;
+  const newer = await db.brainPage.findUnique({ where: { ownerUserId_slug: { ownerUserId, slug } }, select: { id: true } });
+  if (newer) return;
+  try {
+    await db.brainPage.create({ data: { ownerUserId, slug, ...row } });
+  } catch (err) {
+    // Written by another one just now: the same rule decides.
+    if ((err as { code?: string }).code !== 'P2002') throw err;
+    await update();
+  }
 }
 
 export async function saveTaskRow(args: {
   ownerId: string;
   workspaceId: string;
   fileId: string;
+  /** The file version these fields were read from. */
+  fileVersion: number;
   taskId: string;
   fields: BrainTaskFields;
   /** Workspace ciphertext, stored as it is. */
@@ -66,6 +96,7 @@ export async function saveTaskRow(args: {
     workspaceId: args.workspaceId,
     pageId,
     fileId: args.fileId,
+    fileVersion: args.fileVersion,
     type: 'task',
     kind: 'task',
     date: fields.firstDate || fields.updatedAt || null,
@@ -88,10 +119,6 @@ export async function saveTaskRow(args: {
     firstSourceId: fields.firstSourceId || null,
     lastDate: fields.lastDate || null,
   };
-  await db.brainPage.upsert({
-    where: { ownerUserId_slug: { ownerUserId: ownerId, slug: taskId } },
-    create: { ownerUserId: ownerId, slug: taskId, ...row },
-    update: row,
-  });
+  await saveRow(ownerId, taskId, row);
   return { pageId };
 }

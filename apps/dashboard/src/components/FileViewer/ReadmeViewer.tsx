@@ -11,7 +11,7 @@ import { BaseViewerProps } from './utils';
 import { TableOfContents } from '../Canvas/TableOfContents';
 import type { TocHeading } from '../Canvas/TableOfContents';
 import { BrainLink, useIsBrainCollection } from './BrainLink';
-import { brainLinkTarget, linkifyBrainMarkdown } from './brainMarkdown';
+import { brainHeader, brainLinkTarget, linkifyBrainMarkdown } from './brainMarkdown';
 
 // Sanitize schema for file-provided markdown. Starts from rehype-sanitize's
 // safe defaults (scripts / event handlers stripped; img `src` and anchor
@@ -53,11 +53,11 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
   const [tocHeadings, setTocHeadings] = useState<TocHeading[]>([]);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  // A Brain wiki page (its KB collection is a Brain): footnote source ids and [[slug]] links
-  // open their files. Any other markdown renders exactly as written.
+  // A Brain wiki page (its KB collection is a Brain): its details are shown as a header, and
+  // footnote source ids and [[slug]] links open their files. Any other markdown renders exactly as written.
   const isBrain = useIsBrainCollection();
   const renderedMarkdown = useMemo(
-    () => (isBrain ? linkifyBrainMarkdown(markdownContent) : markdownContent),
+    () => (isBrain ? linkifyBrainMarkdown(brainHeader(markdownContent)) : markdownContent),
     [isBrain, markdownContent],
   );
 

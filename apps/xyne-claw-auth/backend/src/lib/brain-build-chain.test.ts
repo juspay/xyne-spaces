@@ -8,6 +8,10 @@ const ended = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const runs = vi.hoisted(() => [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>);
 const tokens = vi.hoisted(() => new Map<string, string>());
 const sessions = vi.hoisted(() => [] as string[]);
+/** What each card draw showed, and what happens while a run is being started. */
+const drawn = vi.hoisted(() => [] as string[]);
+const hooks = vi.hoisted(() => ({ duringStart: undefined as undefined | (() => Promise<void>), startError: undefined as string | undefined, beforeDraw: undefined as undefined | (() => void) }));
+const reconcile = vi.hoisted(() => ({ calls: 0, answer: { stopped: 1, cleaned: 0, queued: 0, hadRunningRows: true } }));
 const watchdogs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 vi.mock("../config.js", () => ({
@@ -34,9 +38,22 @@ vi.mock("../redis.js", () => ({
   },
 }));
 
-vi.mock("../db.js", () => ({ prisma: {} }));
-vi.mock("./spaces-bot.js", () => ({ getAgentBotAuth: async () => null }));
-vi.mock("./spaces-api.js", () => ({ SpacesApiError: class extends Error {}, spacesAppFetch: async () => ({}) }));
+vi.mock("../db.js", () => ({
+  prisma: { agentSpacesInstall: { findFirst: async () => ({ agent: { id: "a-1", slug: "brain-builder", orgId: "o-1", name: "Brain", spacesAppId: "app", config: {} } }) } },
+}));
+vi.mock("./spaces-bot.js", () => ({
+  getAgentBotAuth: async () => {
+    hooks.beforeDraw?.();
+    return { botUserId: "bot" };
+  },
+}));
+vi.mock("./spaces-api.js", () => ({
+  SpacesApiError: class extends Error {},
+  spacesAppFetch: async (_path: string, body: { flowJSON?: { components: Array<{ props: { text?: string; content?: string } }> } }) => {
+    drawn.push(JSON.stringify(body.flowJSON ?? {}));
+    return {};
+  },
+}));
 vi.mock("../routes/mcp.js", () => ({ signAction: () => "sig", verifyActionSignature: () => true }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
 
@@ -57,6 +74,8 @@ vi.mock("./spaces-request-auth.js", () => ({
 vi.mock("./run-control.js", () => ({
   runFor: async (body: Record<string, unknown>, who: Record<string, unknown>) => {
     runs.push({ body, who });
+    await hooks.duringStart?.();
+    if (hooks.startError) return { ok: false, error: hooks.startError, sessionId: body["sessionId"] };
     return { ok: true, sessionId: body["sessionId"] };
   },
 }));
@@ -64,6 +83,10 @@ vi.mock("./run-control.js", () => ({
 vi.mock("../routes/webhook.js", () => ({
   setSession: async (sessionId: string) => {
     sessions.push(sessionId);
+  },
+  reconcileStoppedRuns: async () => {
+    reconcile.calls++;
+    return reconcile.answer;
   },
 }));
 
@@ -73,7 +96,19 @@ vi.mock("../queue/run-recovery-worker.js", () => ({
   },
 }));
 
-import { brainBuildRunEnded, endDeadBrainBuild, forgetUnstartedBrainBuild, MAX_BUILD_BATCHES, rememberBrainBuildRun, type CurrentBuildRun } from "./brain-card.js";
+import {
+  brainBuildRunEnded,
+  brainBuildStarted,
+  clearBrainStopRequest,
+  endDeadBrainBuild,
+  forgetUnstartedBrainBuild,
+  markBrainBuildStarting,
+  MAX_BUILD_BATCHES,
+  redrawBrainCard,
+  rememberBrainBuildRun,
+  requestBrainStop,
+  type CurrentBuildRun,
+} from "./brain-card.js";
 
 const conv = "conv-1";
 const first: CurrentBuildRun = {
@@ -99,6 +134,11 @@ describe("brainBuildRunEnded", () => {
     runs.length = 0;
     sessions.length = 0;
     watchdogs.length = 0;
+    drawn.length = 0;
+    hooks.duringStart = undefined;
+    hooks.startError = undefined;
+    hooks.beforeDraw = undefined;
+    reconcile.calls = 0;
     spaces.answer = { stopped: false, waiting: 5, lastBatchFailed: false };
     spaces.status = 200;
     tokens.set("run-1", "claw-user-token");
@@ -154,7 +194,7 @@ describe("brainBuildRunEnded", () => {
   });
 
   it("starts no next batch when Spaces refuses, past the click's batch limit, or when the click's token expired", async () => {
-    spaces.status = 503;
+    spaces.status = 403;
     expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(false);
 
     await rememberBrainBuildRun(conv, { ...first, batch: MAX_BUILD_BATCHES });
@@ -209,6 +249,85 @@ describe("brainBuildRunEnded", () => {
     // Nothing on record: nothing to end.
     await endDeadBrainBuild(conv);
     expect(ended).toHaveLength(1);
+  });
+
+  const cardKey = "brain-card:ws-1:su-1";
+  const saveCard = (lastState: Record<string, unknown>) =>
+    store.set(cardKey, JSON.stringify({ messageId: "m-1", channelId: "dm-1", conversationId: conv, lastState }));
+
+  it("tells Spaces again while it is unreachable, and redraws the card even when it never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      saveCard({ calls: 0, files: 2 });
+      spaces.status = 503;
+      const result = brainBuildRunEnded(conv, ["run-1"], { completed: true });
+      await vi.runAllTimersAsync();
+      expect(await result).toBe(false);
+      expect(ended).toHaveLength(3);
+      // Not left on "Building…": its Stop would find nothing to end.
+      expect(drawn.at(-1)).toContain("Build all");
+      expect(drawn.at(-1)).not.toContain("Building your brain");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("redraws from the state saved when its turn comes, not from one read before", async () => {
+    store.delete(`brain-card:build-run:${conv}`);
+    saveCard({ calls: 0, files: 0, building: [{ name: "old.md", state: "building" }] });
+    // Spaces' "done" card lands while the redraw is still looking up the bot.
+    hooks.beforeDraw = () => saveCard({ calls: 0, files: 0, lastRun: { built: 1, failed: [], stopped: false, pagesCreated: 1, pagesUpdated: 0 } });
+    await redrawBrainCard("ws-1", "su-1");
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]).toContain("Brain updated");
+    expect(drawn[0]).not.toContain("old.md");
+  });
+
+  it("Stop between two batches: no next one starts", async () => {
+    await requestBrainStop(conv);
+    expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(false);
+    expect(runs).toHaveLength(0);
+    // A new Build all is not about that Stop.
+    await clearBrainStopRequest(conv);
+    await rememberBrainBuildRun(conv, first);
+    expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(true);
+  });
+
+  it("Stop while the next batch is starting: its record stays, and the run is cancelled once it exists", async () => {
+    hooks.duringStart = async () => {
+      await requestBrainStop(conv);
+      expect(await endDeadBrainBuild(conv, { spacesUserId: "su-1", workspaceId: "ws-1" })).toBe("starting");
+    };
+    expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(true);
+    expect(reconcile.calls).toBe(1);
+    // Its end is reported when the cancelled run comes back: the record is still there for it.
+    const next = String(runs[0]!.body["sessionId"]);
+    expect(current()).toMatchObject({ sessionId: next });
+    expect(ended).toHaveLength(1);
+    await brainBuildRunEnded(conv, [next], { completed: false });
+    expect(ended[1]).toMatchObject({ stoppedByPerson: true });
+    expect(current()).toBeNull();
+  });
+
+  it("Stop while the click's own run is starting is seen once it started", async () => {
+    await markBrainBuildStarting("run-1");
+    await requestBrainStop(conv);
+    expect(await endDeadBrainBuild(conv)).toBe("starting");
+    expect(await brainBuildStarted(conv, "run-1")).toBe(true);
+    expect(reconcile.calls).toBe(1);
+    expect(current()).toMatchObject({ sessionId: "run-1" });
+  });
+
+  it("Stop with no build on record: Spaces is told, so the card gets its real state", async () => {
+    store.delete(`brain-card:build-run:${conv}`);
+    expect(await endDeadBrainBuild(conv, { spacesUserId: "su-1", workspaceId: "ws-1" })).toBe("none");
+    expect(ended).toEqual([expect.objectContaining({ userId: "su-1", workspaceId: "ws-1", stoppedByPerson: true })]);
+  });
+
+  it("a next batch that does not start leaves no record", async () => {
+    hooks.startError = "approval-required";
+    expect(await brainBuildRunEnded(conv, ["run-1"], { completed: true })).toBe(false);
+    expect(current()).toBeNull();
   });
 
   it("matches a retried run by its recovery root", async () => {

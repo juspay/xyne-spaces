@@ -3,6 +3,7 @@
 // cross-checks a set of pages (checkPages). Ported from apps/second-brain/src/pages.ts; the only change
 // in the format is that a footnote names its source without line numbers.
 import { createHash } from "node:crypto";
+import { isName, NAME_MAX } from "./ids.js";
 import YAML from "yaml";
 
 export const PAGE_TYPES = ["thing", "event"] as const;
@@ -99,6 +100,12 @@ function asString(v: unknown): string {
   return typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
 }
 
+/** A date as YYYY-MM-DD, or "" for anything else (a time after it is dropped): these fields are stored readable. */
+export function dayOf(value: string): string {
+  const day = value.slice(0, 10);
+  return DATE_RE.test(day) ? day : "";
+}
+
 function asList(v: unknown): string[] {
   if (v == null || v === "") return [];
   return (Array.isArray(v) ? v : [v]).map(asString).filter(Boolean);
@@ -169,6 +176,8 @@ export function parsePage(path: string, text: string): ParseResult {
   if (!["draft", "validated"].includes(status)) errors.push(`status "${status}" must be draft or validated`);
 
   const affects = asList(d["affects"]);
+  const names = [...asList(d["participants"]), ...asList(d["owner"]), ...(kind === "person" ? asList(d["aliases"]) : [])];
+  if (names.some((name) => !isName(name))) errors.push(`participants, owner and a person's aliases are names: at most ${NAME_MAX} characters each`);
   if (type === "event") {
     if (!DATE_RE.test(date)) errors.push(`event date "${date}" must be YYYY-MM-DD`);
     else if (!slug.startsWith(date)) errors.push(`event slug must start with its date (${date}-…)`);
@@ -248,16 +257,17 @@ export function parsePage(path: string, text: string): ParseResult {
     oneLiner,
     identifiers: asList(d["identifiers"]),
     status,
-    updatedAt: asString(d["updatedAt"]),
+    updatedAt: dayOf(asString(d["updatedAt"])),
     partOf: asString(d["partOf"]),
     owner: asString(d["owner"]),
     url: asString(d["url"]),
-    date,
+    date: dayOf(date),
     affects,
     participants: asList(d["participants"]),
     causedBy: asList(d["causedBy"]),
     supersedes: asList(d["supersedes"]),
-    state,
+    // One of the fixed states, on a status event only: it is stored readable, so other text never becomes one.
+    state: kind === "status" && STATES.includes(state as (typeof STATES)[number]) ? state : "",
     body,
     prose,
     links,

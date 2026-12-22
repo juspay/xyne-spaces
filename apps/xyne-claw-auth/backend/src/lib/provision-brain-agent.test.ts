@@ -47,6 +47,14 @@ describe("the Brain agent is kept in step with the code, but not its model setti
     expect(config()).toMatchObject({ modelSettings: { model: "kimi-k3", maxTokens: 30_000 }, providerOrder: ["claude"] });
   });
 
+  it("keeps every setting the Provider card saves", async () => {
+    const chosen = { providerAlwaysOn: false, providerFallbackToSpaces: false, automationProvider: "platform", fastModeProfile: { providers: "custom", providerOrder: ["claude"] } };
+    db.agent!["config"] = { ...config(), ...chosen };
+    db.agent!["systemPrompt"] = "older instructions";
+    await ensureBrainBuilderAgent("org-1");
+    expect(config()).toMatchObject(chosen);
+  });
+
   it("a cleared limit goes back to the code's, so replies are never cut at the server's default", async () => {
     db.agent!["config"] = { ...config(), modelSettings: { model: "kimi-k3" } };
     await ensureBrainBuilderAgent("org-1");

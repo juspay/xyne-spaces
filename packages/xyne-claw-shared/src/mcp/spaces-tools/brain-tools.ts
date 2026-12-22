@@ -238,8 +238,9 @@ export function compactBody(body: string, full: boolean): string {
   let items = 0;
   let rows = 0;
   let hidden = 0;
-  const flush = () => {
-    if (hidden) out.push(`- … ${hidden} older not shown (spaces-brain-read-page with full=true lists all)`);
+  /** `more`: the section itself says that it leaves older ones out, so full=true doesn't list all either. */
+  const flush = (more = false) => {
+    if (hidden) out.push(`- … ${hidden} older not shown (spaces-brain-read-page with full=true lists ${more ? "them" : "all"})`);
     hidden = 0;
   };
   for (const raw of body.split("\n")) {
@@ -263,6 +264,10 @@ export function compactBody(body: string, full: boolean): string {
       flush();
       items = 0;
       rows = 0;
+      out.push(raw);
+    } else if (line.startsWith("- … ")) {
+      // How many the section leaves out: never hidden, and not one of its items.
+      flush(true);
       out.push(raw);
     } else if (line.startsWith("- ")) {
       if (full || items < GENERATED_ITEMS) out.push(wikiLink(full ? raw : raw.replace(/\]\]\s+—\s+.*$/, "]]")));
@@ -524,11 +529,15 @@ export const spacesBrainSearch: ToolDef = {
         for (const { s, c } of passages) lines.push(`- ${s.title ?? s.sourceId} [${s.sourceId} ${c.span}]${cites.token(s.kb, s.title)}:\n${passage(c.text)}`);
       }
       const titles = await titlesFor(opened.map((o) => o.page), scope);
-      for (const o of opened) lines.push("", `=== Opened page: ${o.page.docId} ===`, renderPage(o, false, titles, cites));
+      const texts = opened.map((o) => renderPage(o, false, titles, cites));
+      opened.forEach((o, i) => lines.push("", `=== Opened page: ${o.page.docId} ===`, texts[i]!));
+      const leavesOut = texts.some((text) => /^- … /m.test(text));
       lines.push(
         "",
         opened.length
-          ? "The opened pages are complete: answer from them. Call spaces-brain-read-page only for another listed page or a linked page you still need."
+          ? leavesOut
+            ? "Answer from the opened pages. A list with a \"- …\" line has more than it shows: open that page with full=true, or search by date, before you say what it holds in all. Call spaces-brain-read-page also for another listed page or a linked page you still need."
+            : "The opened pages are complete: answer from them. Call spaces-brain-read-page only for another listed page or a linked page you still need."
           : "Call spaces-brain-read-page with a page docId, or spaces-brain-read-source with a source id (s_…), to read it in full.",
       );
       return ok(lines.join("\n"), cites.list);
