@@ -6,7 +6,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const KMS_SECRET_NAMES = ['TRANSFORMER_S2S_KEY'] as const;
+/** Without these the service does not start once SECRETS_KMS_KEY_NAME is set. */
+export const REQUIRED_KMS_SECRET_NAMES = ['TRANSFORMER_S2S_KEY'] as const;
+/**
+ * Decrypted when mounted, absent without complaint otherwise: the transit key pairs are rolled out
+ * after the image, and a transformer without them still answers unsealed calls (see transit.ts).
+ */
+export const OPTIONAL_KMS_SECRET_NAMES = ['TRANSFORMER_TRANSIT_KEYS'] as const;
+export const KMS_SECRET_NAMES = [...REQUIRED_KMS_SECRET_NAMES, ...OPTIONAL_KMS_SECRET_NAMES] as const;
 export type KmsSecretName = (typeof KMS_SECRET_NAMES)[number];
 export type KmsSecrets = Partial<Record<KmsSecretName, string>>;
 
@@ -39,7 +46,7 @@ export async function loadKmsSecrets(env: NodeJS.ProcessEnv = process.env, decry
   if (!keyName) return {};
   const dir = env.KMS_CIPHERTEXT_DIR?.trim() || KMS_CIPHERTEXT_DIR;
   const ciphertexts = readCiphertexts(env, dir);
-  const missing = KMS_SECRET_NAMES.filter((name) => !ciphertexts.some(([found]) => found === name));
+  const missing = REQUIRED_KMS_SECRET_NAMES.filter((name) => !ciphertexts.some(([found]) => found === name));
   if (missing.length > 0) {
     throw new Error(`SECRETS_KMS_KEY_NAME is set but no ciphertext for ${missing.join(', ')} (${dir} or env)`);
   }

@@ -8,11 +8,14 @@ import { runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
 import type { KmsSecrets } from './kmsSecrets.js';
+import { TransitKeys, TransitError, open, parseOwnKeys, parsePeerKeys, parseTransitKeyHeader, seal, unframeFile, TRANSIT_KEY_HEADER, type FileMeta } from './transit.js';
 
 export type TransformerConfig = {
   port: number;
   /** Every request but /health must send it as `x-s2s-key`: the encryption service's TRANSFORMER_S2S_KEY. */
   s2sKey: string;
+  /** This service's transit key pairs and the encryption service's pinned keys; see transit.ts. */
+  transit: TransitKeys;
 };
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
@@ -31,7 +34,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   }
   const s2sKey = secrets.TRANSFORMER_S2S_KEY ?? env.TRANSFORMER_S2S_KEY ?? '';
   if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
-  return { port, s2sKey };
+  // Sealing needs both halves: our key pairs (a KMS secret) and their pinned public keys. Half of
+  // it configured is a mistake, not "sealing off" - it would answer in plaintext without a word.
+  const own = parseOwnKeys(secrets.TRANSFORMER_TRANSIT_KEYS ?? env.TRANSFORMER_TRANSIT_KEYS ?? '');
+  const peers = parsePeerKeys(env.TRANSFORMER_TRANSIT_PEER_KEYS ?? '');
+  if (own.length > 0 !== peers.length > 0) {
+    throw new Error('TRANSFORMER_TRANSIT_KEYS and TRANSFORMER_TRANSIT_PEER_KEYS must be set together');
+  }
+  const required = (env.TRANSFORMER_REQUIRE_TRANSIT ?? '').trim() === 'true';
+  if (required && own.length === 0) {
+    throw new Error('TRANSFORMER_REQUIRE_TRANSIT needs TRANSFORMER_TRANSIT_KEYS and TRANSFORMER_TRANSIT_PEER_KEYS');
+  }
+  return { port, s2sKey, transit: new TransitKeys({ own, peers, required }) };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -50,8 +64,24 @@ function constantTimeEquals(value: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return readBytes(req, MAX_BODY_BYTES).then((bytes) => bytes.toString('utf8'));
+/**
+ * A 200 answer: sealed under the request's key when it was sealed, plain JSON otherwise. Errors stay
+ * plain JSON whatever the request - the encryption service reads their `message` and `index` to tell
+ * a 400 from a 502, and none of them ever carries the request's text.
+ */
+function sendResult(res: ServerResponse, transitKey: Buffer | null, body: unknown): void {
+  if (!transitKey) {
+    sendJson(res, 200, body);
+    return;
+  }
+  const sealed = seal(transitKey, Buffer.from(JSON.stringify(body), 'utf8'));
+  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': sealed.length });
+  res.end(sealed);
+}
+
+/** The request's plaintext: opened when the request was sealed, the bytes as sent otherwise. */
+function openBody(transitKey: Buffer | null, raw: Buffer): Buffer {
+  return transitKey ? open(transitKey, raw) : raw;
 }
 
 function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
@@ -129,16 +159,45 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
     return;
   }
 
-  if (path === '/extract-batch' && req.method === 'POST') {
-    let raw: string;
+  // A sealed request names the two key versions it was sealed under (see transit.ts) and its answer
+  // goes back under the same key, so a caller re-pointed at another host can neither read what it
+  // was sent nor forge what comes back. Without the header the request is plaintext, which only a
+  // transformer that does not require transit still accepts.
+  const ref = parseTransitKeyHeader(req.headers[TRANSIT_KEY_HEADER]);
+  let transitKey: Buffer | null = null;
+  if (ref) {
+    if (!config.transit.configured) {
+      badRequest(res, 'this transformer has no transit keys configured');
+      return;
+    }
     try {
-      raw = await readBody(req);
+      transitKey = config.transit.key(ref);
+    } catch (err) {
+      badRequest(res, err instanceof TransitError ? err.message : 'the transit key could not be derived');
+      return;
+    }
+  } else if (config.transit.required) {
+    badRequest(res, `requests must be sealed (${TRANSIT_KEY_HEADER})`);
+    return;
+  }
+
+  if (path === '/extract-batch' && req.method === 'POST') {
+    let raw: Buffer;
+    try {
+      raw = await readBytes(req, MAX_BODY_BYTES);
     } catch {
       sendJson(res, 413, { error: 'Payload too large' });
       res.on('finish', () => req.destroy());
       return;
     }
-    const body = parseJsonObject(raw);
+    let text: string;
+    try {
+      text = openBody(transitKey, raw).toString('utf8');
+    } catch {
+      badRequest(res, 'the sealed body does not open');
+      return;
+    }
+    const body = parseJsonObject(text);
     if (typeof body === 'string') {
       badRequest(res, body);
       return;
@@ -148,20 +207,27 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
       sendJson(res, 400, { error: 'Bad request', ...items });
       return;
     }
-    sendJson(res, 200, { results: items.map(({ text, extractors }) => runExtractors(text, extractors)) });
+    sendResult(res, transitKey, { results: items.map(({ text, extractors }) => runExtractors(text, extractors)) });
     return;
   }
 
   if (path === '/compose-batch' && req.method === 'POST') {
-    let raw: string;
+    let raw: Buffer;
     try {
-      raw = await readBody(req);
+      raw = await readBytes(req, MAX_BODY_BYTES);
     } catch {
       sendJson(res, 413, { error: 'Payload too large' });
       res.on('finish', () => req.destroy());
       return;
     }
-    const body = parseJsonObject(raw);
+    let text: string;
+    try {
+      text = openBody(transitKey, raw).toString('utf8');
+    } catch {
+      badRequest(res, 'the sealed body does not open');
+      return;
+    }
+    const body = parseJsonObject(text);
     if (typeof body === 'string') {
       badRequest(res, body);
       return;
@@ -185,30 +251,51 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
         return;
       }
     }
-    sendJson(res, 200, { results });
+    sendResult(res, transitKey, { results });
     return;
   }
 
   if (path === '/extract-file' && req.method === 'POST') {
-    let bytes: Buffer;
+    let raw: Buffer;
     try {
-      bytes = await readBytes(req, MAX_FILE_BYTES);
+      raw = await readBytes(req, MAX_FILE_BYTES);
     } catch {
       sendJson(res, 413, { error: 'Payload too large' });
       res.on('finish', () => req.destroy());
       return;
     }
+    // Sealed, the name and type are the file's own data, so they are framed inside the envelope
+    // instead of travelling as headers. Unsealed they are the headers they always were: the name
+    // base64-encoded (it may not be ASCII). Neither it nor the text is ever logged or answered.
+    let bytes: Buffer;
+    let meta: FileMeta;
+    if (transitKey) {
+      try {
+        const framed = unframeFile(open(transitKey, raw));
+        ({ bytes } = framed);
+        meta = framed.meta;
+      } catch {
+        badRequest(res, 'the sealed body does not open');
+        return;
+      }
+    } else {
+      bytes = raw;
+      meta = {
+        fileName: Buffer.from(String(req.headers['x-file-name'] ?? ''), 'base64').toString('utf8'),
+        mimeType: String(req.headers['x-mime-type'] ?? ''),
+        profile: req.headers['x-extract-profile'] === TEXT_PROFILE ? TEXT_PROFILE : undefined,
+      };
+    }
     if (bytes.length === 0) {
       badRequest(res, 'body must be the file bytes');
       return;
     }
-    // The name travels base64-encoded (it may not be ASCII); it and the text are never logged or answered.
-    const fileName = Buffer.from(String(req.headers['x-file-name'] ?? ''), 'base64').toString('utf8') || 'file';
-    const mimeType = String(req.headers['x-mime-type'] ?? '');
-    const profile = req.headers['x-extract-profile'] === TEXT_PROFILE ? TEXT_PROFILE : undefined;
+    const fileName = meta.fileName || 'file';
+    const mimeType = meta.mimeType;
+    const profile = meta.profile === TEXT_PROFILE ? TEXT_PROFILE : undefined;
     try {
       const result = await extractFile(bytes, 'extract-file', profile ? { fileName, mimeType, profile } : { fileName, mimeType });
-      sendJson(res, 200, { ...result });
+      sendResult(res, transitKey, { ...result });
     } catch (err) {
       console.error(JSON.stringify({ level: 'warn', message: 'extract-file failed', error: err instanceof Error ? err.name : 'unknown', bytes: bytes.length }));
       badRequest(res, 'the file could not be extracted');
