@@ -4,7 +4,7 @@ import { buildWriteResultFlow } from "xyne-claw-shared";
 // Real HMAC round-trips (routes/mcp.ts signing), so the subagent binding is
 // checked against the same keys and canonical payload production uses.
 const { signAction, verifyActionSignature, writeActionPayload } = await import("../routes/mcp.js");
-const { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction } = await import("./write-card-render.js");
+const { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction, writeCardBinding } = await import("./write-card-render.js");
 
 const base = {
   serverType: "juspay-dashboard-stream",
@@ -48,9 +48,21 @@ describe("mintWriteCardAction — carries the subagent onto the approval card", 
     const card = await mintWriteCardAction(action, identity);
 
     expect(card.subagentId).toBe("sub-a");
-    expect(verifyActionSignature({ ...writeActionPayload(card), ...identity }, card.signature)).toBe(true);
-    expect(verifyActionSignature({ ...base, ...identity }, card.signature)).toBe(false);
+    const binding = writeCardBinding({ ...identity, cardId: card.cardId });
+    expect(verifyActionSignature({ ...writeActionPayload(card), ...binding }, card.signature)).toBe(true);
+    expect(verifyActionSignature({ ...base, ...binding }, card.signature)).toBe(false);
     expect((await buildWriteApprovalCardFlow(card, "Create payout", null)).flow.data?.["subagentId"]).toBe("sub-a");
+  });
+
+  it("signs each card's own id and the thread it is posted in", async () => {
+    const action = readPendingWriteAction(pending())!;
+    const card = await mintWriteCardAction(action, { ...identity, channelId: "ch-1", conversationId: "conv-1" });
+    const signed = (over: object) => verifyActionSignature({ ...writeActionPayload(card), ...writeCardBinding({ ...identity, ...card, ...over }) }, card.signature);
+
+    expect(signed({})).toBe(true);
+    expect(signed({ conversationId: "conv-2" })).toBe(false);
+    expect(signed({ cardId: undefined })).toBe(false);
+    expect((await mintWriteCardAction(action, identity)).cardId).not.toBe(card.cardId);
   });
 
   it("keeps it on the ticket proposal card too", async () => {

@@ -159,7 +159,7 @@ export async function executeApprovedWrite(input: {
       serverType,
       tool,
       params,
-      agentSlug: action.agentSlug || undefined,
+      agentSlug: bare.queuedBy ?? (action.agentSlug || undefined),
       agentOrgId: await agentOrgIdForSpacesApp(action.spacesAppId),
       subagentId: bare.subagentId,
       proof: { delegation: { feature: "whatsapp" } },

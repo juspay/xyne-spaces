@@ -185,7 +185,7 @@ export async function postFlowCard(
     "/chat/postMessage",
     {
       channelId: target.channelId,
-      ...(target.conversationId !== undefined ? { conversationId: target.conversationId } : {}),
+      ...(target.conversationId ? { conversationId: target.conversationId } : {}),
       flow,
       userId: target.spacesAppUserId,
     },

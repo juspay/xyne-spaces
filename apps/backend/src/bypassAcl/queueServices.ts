@@ -16,7 +16,7 @@ import { calendarSyncErrorMessage, isPermanentCalendarAuthError } from '@/queues
 import type { AutoAssignSweepJobData } from '@/queues/autoAssignSweepQueue';
 import { emailClassificationQueue, type EmailClassificationJobData } from '@/queues/emailClassificationQueue';
 import { callRecordingService } from '@/services/callRecordingService';
-import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
+import { getCalendarCredentialsBySourceId, textToken } from '@/services/calendarTokenRefresh';
 import {
   CALENDAR_SYNC_LOOKAHEAD_DAYS,
   MAX_CALENDAR_EVENTS_PER_SYNC,
@@ -27,7 +27,7 @@ import {
   fetchGoogleIncrementalChanges,
 } from '@/services/googleCalendarApi';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
-import { GoogleService } from '@/services/googleService';
+import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { classifyAndTagThread } from '@/services/messageClassification';
 import { meetBotService } from '@/services/meetBotService';
 import {
@@ -264,13 +264,9 @@ type GmailRenewResult =
   | { status: 'deactivated'; reason: string }
   | { status: 'failed'; reason: string };
 
-async function renewGmailWatchForSource(source: {
-  id: string;
-  name: string;
-  credentials: string;
-}): Promise<GmailRenewResult> {
+async function renewGmailWatchForSource(source: GmailSourceRow & { name: string }): Promise<GmailRenewResult> {
   try {
-    const svc = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
+    const svc = GoogleService.forSource(source);
     const result = await svc.renewGmailWatch();
     logger.info(`${GMAIL_RENEWAL_TAG} renewed`, {
       sourceName: source.name,
@@ -691,7 +687,7 @@ async function microsoftPerformManualSync(sourceId: string): Promise<void> {
 
   try {
     const { events, truncated } = await fetchMicrosoftEventsInRange(
-      credentials.accessToken,
+      textToken(credentials.accessToken),
       now,
       future,
       MAX_CALENDAR_EVENTS_PER_SYNC
@@ -763,7 +759,7 @@ async function microsoftPerformIncrementalSync(
     });
 
     const { events, deltaLink, truncated } = await fetchAllMicrosoftEventsForBaseline(
-      credentials.accessToken,
+      textToken(credentials.accessToken),
       CALENDAR_SYNC_LOOKAHEAD_DAYS,
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
@@ -792,7 +788,7 @@ async function microsoftPerformIncrementalSync(
   try {
     const deltaLink = jobData.deltaLink ?? subscription.lastSyncCursor;
     const result = await fetchMicrosoftDeltaChanges(
-      credentials.accessToken,
+      textToken(credentials.accessToken),
       deltaLink,
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
@@ -808,7 +804,7 @@ async function microsoftPerformIncrementalSync(
         deltaLink: newDeltaLink,
         truncated,
       } = await fetchAllMicrosoftEventsForBaseline(
-        credentials.accessToken,
+        textToken(credentials.accessToken),
         CALENDAR_SYNC_LOOKAHEAD_DAYS,
         MAX_CALENDAR_EVENTS_PER_SYNC
       );

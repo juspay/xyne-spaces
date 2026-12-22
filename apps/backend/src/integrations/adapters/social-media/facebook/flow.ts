@@ -1,4 +1,4 @@
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { BaseFlow } from '@/integrations/core/baseFlow';
 import type { IngestionOptions, TestPayloadResult } from '@/integrations/core/types';
 import { db } from '@/database/client';
@@ -40,7 +40,7 @@ const CATCH_UP_FIRST_RUN_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const CATCH_UP_OVERLAP_MS = 30 * 60 * 1000;
 const CATCH_UP_GRACE_MS = 10 * 60 * 1000;
 
-function catchUpRange(source: ExternalSource, now: Date): { startDate: Date; endDate: Date } {
+function catchUpRange(source: DbExternalSource, now: Date): { startDate: Date; endDate: Date } {
   const cursor = source.lastSyncCursor ? Date.parse(source.lastSyncCursor) : Number.NaN;
   const start = Number.isFinite(cursor)
     ? cursor - CATCH_UP_OVERLAP_MS
@@ -77,7 +77,7 @@ export class FacebookFlow extends BaseFlow {
 
   async preprocess(
     rawPayload: unknown,
-    source?: ExternalSource,
+    source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<FacebookItem[]> {
     // No payload means a manual fetch (socialMediaService.syncSource), not a webhook.
@@ -242,7 +242,7 @@ export class FacebookFlow extends BaseFlow {
   }
 
   /** Null means "leave the cursor where it is"; see where advanceCursor is set. */
-  resolveNextCursor(source: ExternalSource, syncStartedAt: Date): string | null {
+  resolveNextCursor(source: DbExternalSource, syncStartedAt: Date): string | null {
     const advance = this.advanceCursor.get(source.id);
     this.advanceCursor.delete(source.id);
     return advance ? syncStartedAt.toISOString() : null;

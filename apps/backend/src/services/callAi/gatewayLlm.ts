@@ -4,7 +4,7 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { chatMessages, externalBody, sendExternal, type ExternalRequest, type ExternalResponse, type UnreadableChatMessage, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
-import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
+import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type ExtractorParams, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { holdsUnreadable } from '@/services/llm/unreadablePrompt';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
@@ -25,9 +25,8 @@ import { ysweetGetAsUpdate } from '@/utils/ysweetUtils';
  * (calendar, desk, mail, bot replies): they live here, where a reply may be converted
  * (scripts/validate-unreadable-boundaries.sh).
  *
- * runLlmOnGatewayForPlaintext is the same call for outputs the backend has to process (the
- * detailed-summary canvas of a legacy canvas): the reply is decrypted here instead.
  * runLlmOnGatewayForCanvas: Enc builds and seals the summary canvas; only its blob comes back.
+ * No reply is ever decrypted here (there is no plaintext variant).
  *
  * Logs (`call_ai_gateway_*`) share one `gatewayCallId` per call. They carry sizes, key ids,
  * statuses and timings, never prompt or reply text.
@@ -185,26 +184,7 @@ export async function runLlmOnGatewayForCanvas(task: GatewayLlmTask & { replyCan
   };
 }
 
-/** The reply as plaintext, for outputs the backend processes. Throws like runLlmOnGateway. */
-export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise<string> {
-  const run = begin(task, 'plaintext');
-  const content = await callGateway(task, run);
-  const stepStarted = Date.now();
-  let plain: unknown;
-  try {
-    ({ content: plain } = await getEncryptionProvider().decryptRequest({ content }, { proxyClient: proxyClient() }));
-  } catch (error) {
-    throw run.fail('reply_decrypt', errorMessage(error));
-  }
-  if (typeof plain !== 'string' || plain.trim() === '') {
-    throw run.fail('reply_decrypt', 'Gateway returned no content', { replyKeyId: keyIdOf(plain) });
-  }
-  run.log('call_ai_gateway_reply_decrypted', { replyChars: plain.length, ms: Date.now() - stepStarted });
-  run.log('call_ai_gateway_completed', { totalMs: Date.now() - run.started });
-  return plain;
-}
-
-function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'canvas'): GatewayRun {
+function begin(task: GatewayLlmTask, replyAs: 'dek' | 'facts' | 'canvas'): GatewayRun {
   const id = `${task.callId}:${task.operation}:${randomUUID().slice(0, 8)}`;
   const base = { gatewayCallId: id, operation: task.operation, workspaceId: task.workspaceId, replyAs };
   const started = Date.now();
@@ -402,8 +382,24 @@ export async function gatewayAnswerFacts(
   name: GatewayAnswerName,
   response: ExternalResponse,
   workspaceId: string,
+  extractorParams?: ExtractorParams,
 ): Promise<Record<string, FieldFacts>> {
-  return (await gatewayAnswerUnreadable(name, response, workspaceId)).facts;
+  return (await gatewayAnswerUnreadable(name, response, workspaceId, extractorParams)).facts;
+}
+
+/** The values of an array field's items (`messages[2]`), each with its indexed path for its facts. */
+export function answerItems(body: unknown, at: string): Array<{ path: string; raw: Record<string, unknown> }> {
+  const list = at.split('.').reduce<unknown>((value, key) => (value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined), body);
+  return (Array.isArray(list) ? list : []).map((raw, index) => ({
+    path: `${at}[${index}]`,
+    raw: raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {},
+  }));
+}
+
+/** A shaped string fact of one answer field (`items[2].name`): undefined when absent or not a string. */
+export function answerFact(facts: Record<string, FieldFacts>, path: string, name: 'externalId' | 'resourceName' | 'isoDateTime' | 'pageToken'): string | undefined {
+  const value = (facts[path] as Record<string, unknown> | undefined)?.[name];
+  return typeof value === 'string' ? value : undefined;
 }
 
 /**
@@ -416,6 +412,8 @@ export async function gatewayAnswerUnreadable(
   name: GatewayAnswerName,
   response: ExternalResponse,
   workspaceId: string,
+  /** Public inputs a fact needs besides the text (verifiedIdToken's keys, audience and issuers). */
+  extractorParams?: ExtractorParams,
 ): Promise<{ facts: Record<string, FieldFacts>; sealed: Record<string, UnreadableString> }> {
   const { path, contract } = GATEWAY_ANSWERS[name];
   const derived = derivedNames(contract);
@@ -429,7 +427,7 @@ export async function gatewayAnswerUnreadable(
       ),
     );
   if (!response.viaGateway) {
-    return { facts: deriveFactsFromPlaintext(body, derived)?.fields ?? {}, sealed: boxed(body) };
+    return { facts: deriveFactsFromPlaintext(body, derived, extractorParams)?.fields ?? {}, sealed: boxed(body) };
   }
   // A variable, not a literal: the public and private TransformRequestInput differ in `environment`.
   const input = {
@@ -439,6 +437,7 @@ export async function gatewayAnswerUnreadable(
     operation: `gatewayAnswers.${name}`,
     body,
     contractDerived: derived,
+    ...(extractorParams ? { extractorParams } : {}),
     environment: config.env === 'production' ? 'production' : 'development',
     entityId: workspaceId,
     entityType: 'WORKSPACE',

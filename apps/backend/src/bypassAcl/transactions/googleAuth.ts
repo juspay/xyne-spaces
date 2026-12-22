@@ -130,6 +130,7 @@ export function getAuthCallbackTx(cd: PendingChannelData, network: Awaited<Retur
         channelId: ch.id,
         boardId: cd.boardId ?? board?.id,
         credentials: network.encryptedCredentials,
+        ...network.tokenColumns,
         ownerUserId: cd.userId,
         isActive: true,
         workspaceId: cd.workspaceId,

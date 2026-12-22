@@ -99,6 +99,7 @@ internalRouter.get("/callable-agent-spec", requireAgentRun, guard({ who: ["run"]
           userId,
           agentSlug: resolvedSpec.spec.slug,
           ...(resolvedSpec.spec.spacesAppId ? { spacesAppId: resolvedSpec.spec.spacesAppId } : {}),
+          callee: true,
           ttlSeconds: 6 * 60 * 60,
         }),
       },

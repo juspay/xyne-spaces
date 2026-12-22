@@ -350,9 +350,14 @@ export function buildWriteApprovalFlow(
     /** Signed into the action when a subagent's credential decided the call —
      *  flow-action re-resolves that credential from it on approve. */
     subagentId?: string;
+    /** Signed: the called agent that queued the write, and the card's own id. */
+    queuedBy?: string;
+    cardId?: string;
     channelId?: string;
     conversationId?: string;
   },
+  /** False for an agent's own run: it has no person to continue as. */
+  opts: { canContinue?: boolean } = {},
 ): FlowDefinition {
   return new FlowBuilder(`write-approval-${crypto.randomUUID()}`)
     .setTitle('Action Approval')
@@ -367,7 +372,9 @@ export function buildWriteApprovalFlow(
     })
     .addRow('actions', [
       FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'approve-write', successMessage: 'Approved' }, { variant: 'primary' }),
-      FlowBuilder.button('approve-continue', '✓  Approve & Continue', { type: 'submit', actionId: 'approve-continue', successMessage: 'Approved — continuing' }, { variant: 'secondary' }),
+      ...(opts.canContinue === false
+        ? []
+        : [FlowBuilder.button('approve-continue', '✓  Approve & Continue', { type: 'submit', actionId: 'approve-continue', successMessage: 'Approved — continuing' }, { variant: 'secondary' })]),
       FlowBuilder.button('decline', '✕  Decline', { type: 'submit', actionId: 'decline-write' }, { variant: 'destructive' }),
     ])
     .setData({
@@ -379,6 +386,8 @@ export function buildWriteApprovalFlow(
       signature: action.signature,
       agentSlug: action.agentSlug,
       ...(action.subagentId ? { subagentId: action.subagentId } : {}),
+      ...(action.queuedBy ? { queuedBy: action.queuedBy } : {}),
+      ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
     })
@@ -404,9 +413,14 @@ export function buildWriteResultFlow(opts: {
     signature: string;
     agentSlug: string;
     subagentId?: string;
+    /** Signed: the called agent that queued the write, and the card's own id. */
+    queuedBy?: string;
+    cardId?: string;
     channelId?: string;
     conversationId?: string;
     spacesAppId?: string;
+    /** False for an agent's own run, as in buildWriteApprovalFlow. */
+    canContinue?: boolean;
   };
 }): FlowDefinition {
   const b = new FlowBuilder(`write-result-${crypto.randomUUID()}`)
@@ -426,7 +440,9 @@ export function buildWriteResultFlow(opts: {
   if (!opts.ok && opts.retry) {
     b.addRow('res-actions', [
       FlowBuilder.button('retry', '↻  Retry', { type: 'submit', actionId: 'retry-write', successMessage: 'Retrying' }, { variant: 'primary' }),
-      FlowBuilder.button('retry-continue', '↻  Retry & Continue', { type: 'submit', actionId: 'retry-continue', successMessage: 'Retrying' }, { variant: 'secondary' }),
+      ...(opts.retry.canContinue === false
+        ? []
+        : [FlowBuilder.button('retry-continue', '↻  Retry & Continue', { type: 'submit', actionId: 'retry-continue', successMessage: 'Retrying' }, { variant: 'secondary' })]),
     ]).setData({
       actionType: 'write',
       serverType: opts.retry.serverType,
@@ -436,6 +452,8 @@ export function buildWriteResultFlow(opts: {
       signature: opts.retry.signature,
       agentSlug: opts.retry.agentSlug,
       ...(opts.retry.subagentId ? { subagentId: opts.retry.subagentId } : {}),
+      ...(opts.retry.queuedBy ? { queuedBy: opts.retry.queuedBy } : {}),
+      ...(opts.retry.cardId ? { cardId: opts.retry.cardId } : {}),
       ...(opts.retry.channelId !== undefined ? { channelId: opts.retry.channelId } : {}),
       ...(opts.retry.conversationId !== undefined ? { conversationId: opts.retry.conversationId } : {}),
       ...(opts.retry.spacesAppId !== undefined ? { spacesAppId: opts.retry.spacesAppId } : {}),
@@ -1084,6 +1102,9 @@ export function buildTicketProposalFlow(
     /** Signed into the action when a subagent's credential decided the call —
      *  flow-action re-resolves that credential from it on approve. */
     subagentId?: string;
+    /** Signed: the called agent that queued the write, and the card's own id. */
+    queuedBy?: string;
+    cardId?: string;
     channelId?: string;
     conversationId?: string;
   },
@@ -1113,6 +1134,8 @@ export function buildTicketProposalFlow(
       signature: action.signature,
       agentSlug: action.agentSlug,
       ...(action.subagentId ? { subagentId: action.subagentId } : {}),
+      ...(action.queuedBy ? { queuedBy: action.queuedBy } : {}),
+      ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
     })

@@ -6,7 +6,7 @@ import {
   TwirpError,
   type ParticipantInfo,
 } from 'livekit-server-sdk';
-import { createLiveKitClient } from './livekitGateway';
+import { createLiveKitClient, livekitThroughGateway, mergeRoomMetadataSealed } from './livekitGateway';
 import { isHumanParticipant, isTranscriptionAgentParticipant, isVoiceAgentIdentity } from './livekitParticipants';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -817,28 +817,33 @@ export class LiveKitService {
   }
 
   /**
+   * Sets the backend's own keys over the room's metadata; false when the room does not exist. Through
+   * the gateway the metadata is never read here: it comes back sealed for the call's workspace and is
+   * merged by compose (mergeRoomMetadataSealed). Direct (a local ws:// LiveKit) it is read and merged here.
+   */
+  private async mergeRoomMetadata(roomName: string, operation: string, patch: Record<string, unknown>): Promise<boolean> {
+    if (livekitThroughGateway()) {
+      const workspaceId = (await repositories.calls.findByExternalId(roomName))?.workspaceId;
+      if (!workspaceId) throw new Error(`No call workspace for room ${roomName}`);
+      return mergeRoomMetadataSealed(roomName, workspaceId, patch);
+    }
+    const rooms = await this.roomService.listRooms([roomName]);
+    if (!rooms || rooms.length === 0) return false;
+    const existing = parseRoomMetadata(roomName, rooms[0].metadata, operation);
+    await this.roomService.updateRoomMetadata(roomName, JSON.stringify({ ...existing, ...patch }));
+    return true;
+  }
+
+  /**
    * Notify all participants in a room that the participant list has changed.
    * Updates room metadata with a version timestamp, triggering RoomMetadataChanged on all clients.
    */
   async sendParticipantsChanged(roomName: string): Promise<void> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, 'participants_changed', { participantsVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping participants changed notification`);
         return;
       }
-
-      const existingMetadata = parseRoomMetadata(
-        roomName,
-        rooms[0].metadata,
-        'participants_changed',
-      );
-      const updatedMetadata = {
-        ...existingMetadata,
-        participantsVersion: Date.now(),
-      };
-
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Sent participants changed notification for room ${roomName}`);
     } catch (error) {
       // Non-critical — don't throw, just log
@@ -856,18 +861,10 @@ export class LiveKitService {
     state: { recordingId: string; startedBy: string | null; startedByName?: string | null; startedAt: number; recordingType: string } | null,
   ): Promise<void> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, 'recording_state', { activeRecording: state, recordingVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping recording-state update`);
         return;
       }
-      const existingMetadata = rooms[0].metadata ? JSON.parse(rooms[0].metadata) : {};
-      const updatedMetadata = {
-        ...existingMetadata,
-        activeRecording: state,
-        recordingVersion: Date.now(),
-      };
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Updated recording state for room ${roomName}`, { active: !!state });
     } catch (error) {
       // Non-critical — the DB row is the source of truth; this only drives the indicator.
@@ -880,22 +877,14 @@ export class LiveKitService {
    * created. The client consumes this before the room is terminated.
    */
   async notifyRecordingStartFailure(roomName: string): Promise<void> {
-    const rooms = await this.roomService.listRooms([roomName]);
-    if (!rooms || rooms.length === 0) return;
-
-    const existingMetadata = parseRoomMetadata(
-      roomName,
-      rooms[0].metadata,
-      'recording_start_failure',
-    );
-    await this.roomService.updateRoomMetadata(
-      roomName,
-      JSON.stringify({
-        ...existingMetadata,
+    try {
+      await this.mergeRoomMetadata(roomName, 'recording_start_failure', {
         recordingStartFailure: true,
         recordingStartFailureVersion: Date.now(),
-      }),
-    );
+      });
+    } catch (error) {
+      logger.error(`[${roomName}] recording_start_failure_notify_failed`, { error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   async updateParticipantPublishSources(
@@ -926,20 +915,10 @@ export class LiveKitService {
   /** Persist host controls into LiveKit room metadata. */
   async setRoomHostControls(roomName: string, hostControls: HostControls): Promise<boolean> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, 'host_controls', { hostControls, hostControlsVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping host controls update`);
         return false;
       }
-
-      const existingMetadata = parseRoomMetadata(roomName, rooms[0].metadata, 'host_controls');
-      const updatedMetadata = {
-        ...existingMetadata,
-        hostControls,
-        hostControlsVersion: Date.now(),
-      };
-
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Updated host controls for room ${roomName} | ${JSON.stringify(hostControls)}`);
       return true;
     } catch (error) {
@@ -956,18 +935,10 @@ export class LiveKitService {
    */
   async setRoomTranscriptionEnabled(roomName: string, enabled: boolean): Promise<void> {
     try {
-      const rooms = await this.roomService.listRooms([roomName]);
-      if (!rooms || rooms.length === 0) {
+      if (!(await this.mergeRoomMetadata(roomName, 'transcription_state', { transcriptionEnabled: enabled, transcriptionVersion: Date.now() }))) {
         logger.debug(`[LiveKit] Room ${roomName} not found, skipping transcription-state update`);
         return;
       }
-      const existingMetadata = rooms[0].metadata ? JSON.parse(rooms[0].metadata) : {};
-      const updatedMetadata = {
-        ...existingMetadata,
-        transcriptionEnabled: enabled,
-        transcriptionVersion: Date.now(),
-      };
-      await this.roomService.updateRoomMetadata(roomName, JSON.stringify(updatedMetadata));
       logger.info(`[LiveKit] Updated transcription state for room ${roomName}`, { enabled });
     } catch (error) {
       // Non-critical — present participants already got the live toggle; this only

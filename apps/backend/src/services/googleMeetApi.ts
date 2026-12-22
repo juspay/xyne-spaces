@@ -16,7 +16,8 @@
  * the entries served here 30 days after the meeting ends.
  */
 import type { FieldFacts, GatewayAnswerName, UnreadableString } from '@xyne/spec';
-import { sendExternal } from '@/services/encryption/egress';
+import { sendExternal, unreadableText } from '@/services/encryption/egress';
+import type { GoogleAccessToken } from '@/services/googleCalendarApi';
 import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 
 const MEET_API = 'https://meet.googleapis.com/v2';
@@ -90,14 +91,14 @@ function hasText(facts: Record<string, FieldFacts>, path: string): boolean {
 
 /** One Meet API call, read as `answer`'s facts and sealed values under `workspaceId`'s keys. */
 async function meetCall(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   workspaceId: string,
   path: string,
   answer: GatewayAnswerName,
   init: { method?: 'GET' | 'PATCH'; body?: Record<string, unknown> } = {},
 ): Promise<Answer> {
   const response = await sendExternal({
-    direct: { url: `${MEET_API}/${path}`, method: init.method ?? 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+    direct: { url: `${MEET_API}/${path}`, method: init.method ?? 'GET', headers: { Authorization: unreadableText`Bearer ${accessToken}` } },
     // A GET sends none; the seal takes JSON.
     body: init.body ?? {},
     workspaceId,
@@ -112,7 +113,7 @@ async function meetCall(
 
 /** Follows nextPageToken until the list ends (or `maxPages`, as a guard): each page's answer, in order. */
 async function listAll(
-  accessToken: string,
+  accessToken: GoogleAccessToken,
   workspaceId: string,
   path: string,
   answer: GatewayAnswerName,
@@ -157,7 +158,7 @@ function recordAt(facts: Record<string, FieldFacts>, at: string): MeetConference
   return { name, startTime: fact(facts, `${at}startTime`, 'isoDateTime'), endTime: fact(facts, `${at}endTime`, 'isoDateTime') };
 }
 
-export async function getMeetSpace(accessToken: string, workspaceId: string, meetingCode: string): Promise<MeetSpace> {
+export async function getMeetSpace(accessToken: GoogleAccessToken, workspaceId: string, meetingCode: string): Promise<MeetSpace> {
   return spaceOf(await meetCall(accessToken, workspaceId, `spaces/${encodeURIComponent(meetingCode)}`, 'meetSpace'));
 }
 
@@ -165,7 +166,7 @@ export async function getMeetSpace(accessToken: string, workspaceId: string, mee
  * Makes Meet transcribe this meeting automatically. Only the meeting's organiser may;
  * transcription then starts when someone allowed to transcribe joins.
  */
-export async function enableMeetAutoTranscription(accessToken: string, workspaceId: string, meetingCode: string): Promise<MeetSpace> {
+export async function enableMeetAutoTranscription(accessToken: GoogleAccessToken, workspaceId: string, meetingCode: string): Promise<MeetSpace> {
   const space = await getMeetSpace(accessToken, workspaceId, meetingCode);
   if (space.autoTranscriptionGeneration === 'ON') return space;
   const mask = 'config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration';
@@ -178,19 +179,19 @@ export async function enableMeetAutoTranscription(accessToken: string, workspace
 }
 
 /** Past sittings of this meeting that the user organised, newest first. */
-export async function listMeetConferenceRecords(accessToken: string, workspaceId: string, meetingCode: string): Promise<MeetConferenceRecord[]> {
+export async function listMeetConferenceRecords(accessToken: GoogleAccessToken, workspaceId: string, meetingCode: string): Promise<MeetConferenceRecord[]> {
   const filter = encodeURIComponent(`space.meeting_code = "${meetingCode}"`);
   const pages = await listAll(accessToken, workspaceId, `conferenceRecords?filter=${filter}`, 'meetConferenceRecords', 25, 4);
   return itemsOf(pages, 'conferenceRecords', ({ facts }, at) => recordAt(facts, `${at}.`));
 }
 
 /** One sitting by its resource name. Participants may read it, unlike the organiser-only list. */
-export async function getMeetConferenceRecord(accessToken: string, workspaceId: string, conferenceRecord: string): Promise<MeetConferenceRecord> {
+export async function getMeetConferenceRecord(accessToken: GoogleAccessToken, workspaceId: string, conferenceRecord: string): Promise<MeetConferenceRecord> {
   const read = await meetCall(accessToken, workspaceId, conferenceRecord, 'meetConferenceRecord');
   return recordAt(read.facts, '') ?? { name: conferenceRecord };
 }
 
-export async function listMeetTranscripts(accessToken: string, workspaceId: string, conferenceRecord: string): Promise<MeetTranscript[]> {
+export async function listMeetTranscripts(accessToken: GoogleAccessToken, workspaceId: string, conferenceRecord: string): Promise<MeetTranscript[]> {
   const pages = await listAll(accessToken, workspaceId, `${conferenceRecord}/transcripts`, 'meetTranscripts', 100, 4);
   return itemsOf(pages, 'transcripts', ({ facts }, at) => {
     const name = fact(facts, `${at}.name`, 'resourceName');
@@ -198,7 +199,7 @@ export async function listMeetTranscripts(accessToken: string, workspaceId: stri
   });
 }
 
-export async function listMeetTranscriptEntries(accessToken: string, workspaceId: string, transcript: string): Promise<MeetTranscriptEntry[]> {
+export async function listMeetTranscriptEntries(accessToken: GoogleAccessToken, workspaceId: string, transcript: string): Promise<MeetTranscriptEntry[]> {
   const pages = await listAll(accessToken, workspaceId, `${transcript}/entries`, 'meetTranscriptEntries', 100, 200);
   return itemsOf(pages, 'transcriptEntries', ({ facts, sealed }, at) => ({
     participant: fact(facts, `${at}.participant`, 'resourceName'),
@@ -207,7 +208,7 @@ export async function listMeetTranscriptEntries(accessToken: string, workspaceId
   }));
 }
 
-export async function listMeetParticipants(accessToken: string, workspaceId: string, conferenceRecord: string): Promise<MeetParticipant[]> {
+export async function listMeetParticipants(accessToken: GoogleAccessToken, workspaceId: string, conferenceRecord: string): Promise<MeetParticipant[]> {
   const pages = await listAll(accessToken, workspaceId, `${conferenceRecord}/participants`, 'meetParticipants', 250, 8);
   return itemsOf(pages, 'participants', ({ facts, sealed }, at) => {
     const name = fact(facts, `${at}.name`, 'resourceName');

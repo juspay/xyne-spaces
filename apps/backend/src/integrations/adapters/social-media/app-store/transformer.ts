@@ -1,7 +1,7 @@
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
 import { BaseTransformer } from '@/integrations/core/baseTransformer';
 import type { NormalizedData, ParseResult } from '@/integrations/core/types';
-import type { ExternalSource } from '@prisma/client';
+import type { DbExternalSource } from '@/database/db';
 import { EmailType, FormFieldType } from '@xyne/shared';
 import type { NormalizedAppStoreReview } from './client';
 import {
@@ -22,7 +22,7 @@ function starGlyphs(rating?: number): string {
 export class AppStoreReviewsTransformer extends BaseTransformer<unknown, NormalizedData[]> {
   async transform(
     payload: unknown,
-    source?: ExternalSource,
+    source?: DbExternalSource,
   ): Promise<ParseResult<NormalizedData[]>> {
     const review = payload as Partial<NormalizedAppStoreReview>;
     if (!source || !review.reviewId || !review.body || !(review.occurredAt instanceof Date)) {
