@@ -25,6 +25,7 @@ export {
   MailGlyph,
   MessageGlyph,
   MinusGlyph,
+  OfficeGlyph,
   PencilGlyph,
   PeopleGlyph,
   PersonGlyph,

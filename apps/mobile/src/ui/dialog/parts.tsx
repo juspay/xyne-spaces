@@ -20,13 +20,22 @@ import { useCSSVariable } from 'uniwind';
 
 import { haptics } from '@/src/utils/haptics';
 
-import { DIALOG_ACTION_HEIGHT, DIALOG_FIELD_UNDERLINE } from './constants';
+import {
+  DIALOG_ACTION_DISABLED_OPACITY,
+  DIALOG_ACTION_HEIGHT,
+  DIALOG_FIELD_UNDERLINE,
+} from './constants';
+
+const FIELD_PADDING_BOTTOM = 8;
 import { useDialog } from './context';
 
 /** What the dialog asks, at its top. */
 function Title({ children }: { children: ReactNode }): ReactElement {
   return (
-    <Text accessibilityRole='header' className='text-[20px] font-bold text-foreground'>
+    <Text
+      accessibilityRole='header'
+      className='text-h3 font-spaces-semibold text-spaces-foreground'
+    >
       {children}
     </Text>
   );
@@ -34,7 +43,7 @@ function Title({ children }: { children: ReactNode }): ReactElement {
 
 /** A line or two under the title on what the choice means. */
 function Description({ children }: { children: ReactNode }): ReactElement {
-  return <Text className='mt-1 text-[14px] text-secondary-foreground'>{children}</Text>;
+  return <Text className='mt-1 text-body-sm font-spaces-normal text-spaces-muted'>{children}</Text>;
 }
 
 export type DialogFieldProps = Omit<TextInputProps, 'style'> & {
@@ -51,7 +60,10 @@ export type DialogFieldProps = Omit<TextInputProps, 'style'> & {
   focusOnOpen?: boolean;
 };
 
-/** A text field on a single line, underlined in the accent while it has focus. */
+/**
+ * A text field on a single line: a hairline under it at rest, the accent and
+ * thicker while it has focus, the danger colour with an error.
+ */
 function Field({
   ref,
   leading,
@@ -61,10 +73,10 @@ function Field({
   onBlur,
   ...inputProps
 }: DialogFieldProps): ReactElement {
-  const accent = useCSSVariable('--color-spaces-accent-container-fill') as string;
-  const outline = useCSSVariable('--color-spaces-outline-default') as string;
-  const danger = useCSSVariable('--color-status-danger') as string;
-  const placeholderColor = useCSSVariable('--color-secondary-foreground') as string;
+  const accent = useCSSVariable('--color-spaces-accent') as string;
+  const rest = useCSSVariable('--color-spaces-border') as string;
+  const danger = useCSSVariable('--color-spaces-danger') as string;
+  const placeholderColor = useCSSVariable('--color-spaces-subtle') as string;
 
   const inputRef = useRef<TextInput>(null);
   useImperativeHandle(ref, () => inputRef.current as TextInput, []);
@@ -77,7 +89,11 @@ function Field({
     return (): void => cancelAnimationFrame(frame);
   }, [focusOnOpen]);
 
-  const underline = error !== null ? danger : isFocused ? accent : outline;
+  const underline = error !== null ? danger : isFocused ? accent : rest;
+  const isThick = error !== null || isFocused;
+  // The text stays put as the line thickens: what the line gains, the padding gives.
+  const lineWidth = isThick ? DIALOG_FIELD_UNDERLINE.focused : DIALOG_FIELD_UNDERLINE.rest;
+  const paddingBottom = FIELD_PADDING_BOTTOM + DIALOG_FIELD_UNDERLINE.focused - lineWidth;
 
   return (
     <View className='mt-5'>
@@ -95,12 +111,15 @@ function Field({
             setIsFocused(false);
             onBlur?.(event);
           }}
-          className='flex-1 py-2 text-[17px] text-foreground'
-          style={{ borderBottomWidth: DIALOG_FIELD_UNDERLINE, borderBottomColor: underline }}
+          className='flex-1 pt-2 text-[17px] font-spaces-normal text-spaces-foreground'
+          style={{ paddingBottom, borderBottomWidth: lineWidth, borderBottomColor: underline }}
         />
       </View>
       {error !== null ? (
-        <Text className='mt-2 text-sm text-status-danger' accessibilityLiveRegion='polite'>
+        <Text
+          className='mt-2 text-body-sm font-spaces-normal text-spaces-danger'
+          accessibilityLiveRegion='polite'
+        >
           {error}
         </Text>
       ) : null}
@@ -110,9 +129,7 @@ function Field({
 
 /** The dialog's buttons, in a row at its end. The main action goes last. */
 function Actions({ children }: { children: ReactNode }): ReactElement {
-  // Pulled out by the buttons' own padding, so their labels line up with the
-  // text above rather than sitting inside it.
-  return <View className='-mx-3 mt-5 flex-row items-center justify-end gap-1'>{children}</View>;
+  return <View className='mt-6 flex-row items-center justify-end gap-2'>{children}</View>;
 }
 
 export type DialogActionTone = 'accent' | 'neutral' | 'destructive';
@@ -120,20 +137,27 @@ export type DialogActionTone = 'accent' | 'neutral' | 'destructive';
 export type DialogActionProps = {
   children: string;
   onPress: () => void;
-  /** `accent` (the default) for the main action, `neutral` beside it, `destructive` to delete. */
+  /**
+   * `accent` (the default) for the main action and `destructive` to delete,
+   * both filled; `neutral` beside them, a plain label with no fill.
+   */
   tone?: DialogActionTone;
   disabled?: boolean;
   /** Shows a spinner in place of the label, and takes no presses. */
   busy?: boolean;
 };
 
-const TONE_COLORS = {
-  accent: '--color-spaces-accent-text',
-  neutral: '--color-secondary-foreground',
-  destructive: '--color-status-danger',
-} as const satisfies Record<DialogActionTone, string>;
+const FILL_COLORS = {
+  accent: '--color-spaces-accent',
+  destructive: '--color-spaces-danger',
+} as const;
 
-/** A text button. */
+/**
+ * A button. The main action is a filled pill once it can be pressed; while
+ * disabled it has no fill at all, only its label, faded, so a pill never
+ * stands for something you can't do yet. The neutral one is only its label,
+ * in the text colour, with a soft fill while pressed.
+ */
 function Action({
   children,
   onPress,
@@ -141,13 +165,34 @@ function Action({
   disabled = false,
   busy = false,
 }: DialogActionProps): ReactElement {
-  const color = useCSSVariable(TONE_COLORS[tone]) as string;
+  const fill = useCSSVariable(
+    FILL_COLORS[tone === 'destructive' ? 'destructive' : 'accent'],
+  ) as string;
+  const onFill = useCSSVariable('--color-spaces-accent-foreground') as string;
+  const foreground = useCSSVariable('--color-spaces-foreground') as string;
   const isInert = disabled || busy;
+  const isOff = disabled && !busy;
+  // Its size and weight come from its tone and never change, so it keeps its
+  // place as it fills: only the fill and the label's colour follow `disabled`.
+  const isMain = tone !== 'neutral';
+  // Filled only when it can act: disabled, the main action is a plain label.
+  const isFilled = isMain && !isOff;
+
+  const background = isFilled ? fill : undefined;
+  const labelColor = isFilled ? onFill : foreground;
 
   return (
     <Pressable
-      className='min-w-16 items-center justify-center rounded-lg px-3 active:opacity-60'
-      style={[styles.action, { opacity: disabled && !busy ? 0.4 : 1 }]}
+      className={
+        isMain
+          ? 'min-w-20 items-center justify-center rounded-full px-5 active:opacity-pressed'
+          : 'min-w-16 items-center justify-center rounded-full px-4 active:bg-spaces-fill'
+      }
+      style={[
+        styles.action,
+        background ? { backgroundColor: background } : null,
+        isOff ? styles.off : null,
+      ]}
       onPress={() => {
         void haptics.buttonTap();
         onPress();
@@ -157,16 +202,18 @@ function Action({
       accessibilityLabel={children}
       accessibilityState={{ disabled: isInert, busy }}
     >
+      {/* The label stays, unseen, under the spinner, so the button keeps its width. */}
+      <Text
+        className={isMain ? 'text-body font-spaces-semibold' : 'text-body font-spaces-medium'}
+        style={{ color: labelColor, opacity: busy ? 0 : 1 }}
+      >
+        {children}
+      </Text>
       {busy ? (
-        <ActivityIndicator size='small' color={color} />
-      ) : (
-        <Text
-          className={tone === 'neutral' ? 'text-[15px] font-semibold' : 'text-[15px] font-bold'}
-          style={{ color }}
-        >
-          {children}
-        </Text>
-      )}
+        <View style={styles.spinner} pointerEvents='none'>
+          <ActivityIndicator size='small' color={labelColor} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -200,6 +247,18 @@ function Close({
 const styles = StyleSheet.create({
   action: {
     height: DIALOG_ACTION_HEIGHT,
+  },
+  off: {
+    opacity: DIALOG_ACTION_DISABLED_OPACITY,
+  },
+  spinner: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
 

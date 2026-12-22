@@ -38,20 +38,15 @@ function WorkspaceRow({
       accessibilityRole='button'
       accessibilityState={{ selected: isActive, disabled: isActive }}
       accessibilityLabel={
-        isActive
-          ? `${workspace.name}, current workspace`
-          : `Switch to ${workspace.name}, ${workspace.orgName}`
+        isActive ? `${workspace.name}, current workspace` : `Switch to ${workspace.name}`
       }
     >
       <WorkspaceAvatar name={workspace.name} size={ROW_AVATAR_SIZE} />
-      <View className='flex-1 min-w-0'>
-        <Text className='text-[15px] font-semibold text-foreground' numberOfLines={1}>
-          {workspace.name}
-        </Text>
-        <Text className='text-[13px] capitalize text-secondary-foreground' numberOfLines={1}>
-          {workspace.orgName}
-        </Text>
-      </View>
+      {/* One line: every workspace you have is in the same organisation, which
+          the header names once, so repeating it on each row says nothing. */}
+      <Text className='flex-1 text-[15px] font-semibold text-foreground' numberOfLines={1}>
+        {workspace.name}
+      </Text>
       {isSwitching ? <ActivityIndicator size='small' /> : null}
       {isActive ? <Check size={20} color={foreground} strokeWidth={2.4} /> : null}
     </Pressable>
@@ -60,7 +55,8 @@ function WorkspaceRow({
 
 /**
  * The workspace you are in, the way X heads its drawer with your account: a
- * large avatar, the name under it, and a line of counts.
+ * large avatar, its name, the organisation every listed workspace belongs to
+ * (named here only), and how many workspaces you have.
  */
 function CurrentWorkspaceHeader({
   current,
@@ -141,10 +137,7 @@ export function WorkspaceListPanel(): ReactElement {
   return (
     <View className='flex-1'>
       {current ? (
-        <CurrentWorkspaceHeader
-          current={current}
-          workspaceCount={workspaces.length}
-        />
+        <CurrentWorkspaceHeader current={current} workspaceCount={workspaces.length} />
       ) : (
         <Text className='px-5 pb-6 text-2xl font-bold text-foreground'>Workspaces</Text>
       )}

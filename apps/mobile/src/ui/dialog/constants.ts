@@ -9,15 +9,18 @@ export const DIALOG_PADDING_TOP = 24;
 /** Less than the top: the actions carry their own height. */
 export const DIALOG_PADDING_BOTTOM = 12;
 
-/** The dim over the app, at full show. */
-export const DIALOG_DIM = 'rgba(0, 0, 0, 0.5)';
+/**
+ * The dim over the app, at full show: lighter in light, where a heavy dim
+ * turns the whole screen grey, deeper in dark, where it has to read at all.
+ */
+export const DIALOG_DIM = { dark: 'rgba(0, 0, 0, 0.6)', light: 'rgba(0, 0, 0, 0.4)' } as const;
 
 /**
- * How much of the surface's own colour lies over the blur: in dark the app
- * shows through softly, in light the card is all but solid, where a
- * see-through panel reads as grey rather than as glass.
+ * How much of the card's own colour lies over the blur. In light the card is
+ * solid: a white panel that lets colour through reads as smudged, not as
+ * glass. In dark a little of the app shows through, softened.
  */
-export const DIALOG_TINT_ALPHA = { dark: 0.8, light: 0.985 } as const;
+export const DIALOG_TINT_ALPHA = { dark: 0.9, light: 1 } as const;
 
 export const DIALOG_SHOW = { duration: 220, easing: Easing.out(Easing.cubic) };
 export const DIALOG_HIDE = { duration: 160, easing: Easing.in(Easing.quad) };
@@ -25,4 +28,7 @@ export const DIALOG_HIDE = { duration: 160, easing: Easing.in(Easing.quad) };
 export const DIALOG_START_SCALE = 0.9;
 
 export const DIALOG_ACTION_HEIGHT = 40;
-export const DIALOG_FIELD_UNDERLINE = 2;
+/** A disabled action's label, faded. */
+export const DIALOG_ACTION_DISABLED_OPACITY = 0.38;
+/** The field's underline at rest, and thicker while it has focus. */
+export const DIALOG_FIELD_UNDERLINE = { rest: 1, focused: 2 } as const;

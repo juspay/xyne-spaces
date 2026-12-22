@@ -149,6 +149,18 @@ export function BellOffGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactE
   );
 }
 
+/** An office building: a block of windows with a lower wing beside it. */
+export function OfficeGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinecap='round'
+        d='M14 8v14H8c-2.828 0-4.243 0-5.121-.879C2 20.243 2 18.828 2 16V8c0-2.828 0-4.243.879-5.121C3.757 2 5.172 2 8 2s4.243 0 5.121.879C14 3.757 14 5.172 14 8Zm-7.5 3h-1m5 0h-1m-3-4h-1m1 8h-1m5-8h-1m1 8h-1m9 0h-1m1-4h-1M14 8h4c1.886 0 2.828 0 3.414.586S22 10.114 22 12v6c0 1.886 0 2.828-.586 3.414S19.886 22 18 22h-4z'
+      />
+    </Line>
+  );
+}
+
 /** Files, one over another. */
 export function FileGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
   return (

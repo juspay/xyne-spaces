@@ -63,7 +63,8 @@ export type DialogProps = {
  * flip `open`, rather than mounting it with the dialog. Whatever it holds is
  * fresh each time it opens.
  *
- * The card frosts the screen behind it and stays centred in whatever the
+ * The card is solid with blur off, and frosts the screen behind it with blur
+ * on (Settings → Power saving); in light it stays solid either way. It stays centred in whatever the
  * keyboard leaves free, following the keyboard as it comes and goes. It is
  * drawn in the app's root overlay host, above every screen and outside every
  * `BlurTarget`, wherever the `<Dialog>` itself is rendered.
@@ -137,8 +138,11 @@ function DialogLayer({
   const { width } = useWindowDimensions();
   const { theme } = useUniwind();
   const scheme = theme === 'dark' ? 'dark' : 'light';
-  const baseColor = useCSSVariable('--color-tabs-screen') as string;
-  const surfaceColor = useCSSVariable('--color-spaces-container-surface-low') as string;
+  // The card is the page colour in light, and a step up from it in dark,
+  // where a card the page's own black would not lift off the dim.
+  const pageColor = useCSSVariable('--color-spaces-background') as string;
+  const raisedColor = useCSSVariable('--color-spaces-surface') as string;
+  const surfaceColor = scheme === 'dark' ? raisedColor : pageColor;
 
   const shown = useSharedValue(0);
   const keyboard = useReanimatedKeyboardAnimation();
@@ -200,7 +204,9 @@ function DialogLayer({
       <DialogProvider value={dialog}>
         {/* Lets touches through as soon as it starts closing, not when it has gone. */}
         <View style={styles.layer} pointerEvents={open ? 'auto' : 'none'}>
-          <Animated.View style={[styles.fill, styles.dim, dimAnimatedStyle]}>
+          <Animated.View
+            style={[styles.fill, { backgroundColor: DIALOG_DIM[scheme] }, dimAnimatedStyle]}
+          >
             <Pressable
               style={styles.fill}
               onPress={dismiss}
@@ -219,7 +225,7 @@ function DialogLayer({
             >
               <EffectSurface
                 style={StyleSheet.absoluteFill}
-                baseColor={baseColor}
+                baseColor={surfaceColor}
                 tintColor={surfaceColor}
                 tintAlpha={DIALOG_TINT_ALPHA[scheme]}
                 colorScheme={scheme}
@@ -250,9 +256,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-  },
-  dim: {
-    backgroundColor: DIALOG_DIM,
   },
   centre: {
     position: 'absolute',

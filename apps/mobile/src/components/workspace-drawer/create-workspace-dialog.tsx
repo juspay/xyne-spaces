@@ -1,17 +1,15 @@
 import { useCallback, useState, type ReactElement } from 'react';
-import Animated, { ZoomIn } from 'react-native-reanimated';
+import { View } from 'react-native';
+import { useCSSVariable } from 'uniwind';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useWorkspaces } from '@/src/hooks/useWorkspaces';
 import { Dialog } from '@/src/ui/dialog';
-
-import { WorkspaceAvatar } from './workspace-avatar';
+import { OfficeGlyph } from '@/src/ui/icons';
 
 const MAX_NAME_LENGTH = 50;
-const PREVIEW_AVATAR_SIZE = 44;
-
-/** The preview's letter pops in each time it changes. */
-const INITIAL_POP = ZoomIn.duration(160);
+const ICON_TILE_SIZE = 44;
+const ICON_SIZE = 22;
 
 type CreateWorkspaceDialogProps = {
   open: boolean;
@@ -54,7 +52,6 @@ function NewWorkspaceForm({
   const [createError, setCreateError] = useState<string | null>(null);
 
   const trimmedName = name.trim();
-  const initial = trimmedName[0]?.toUpperCase() ?? '';
   const canSubmit = trimmedName.length > 0 && !isCreating;
 
   const handleCreate = useCallback(async (): Promise<void> => {
@@ -85,12 +82,7 @@ function NewWorkspaceForm({
 
       <Dialog.Field
         focusOnOpen
-        leading={
-          // Keyed by the letter, so each new one pops in.
-          <Animated.View key={initial} entering={INITIAL_POP}>
-            <WorkspaceAvatar name={trimmedName} size={PREVIEW_AVATAR_SIZE} />
-          </Animated.View>
-        }
+        leading={<OfficeTile />}
         value={name}
         onChangeText={value => {
           setName(value);
@@ -114,5 +106,25 @@ function NewWorkspaceForm({
         </Dialog.Action>
       </Dialog.Actions>
     </>
+  );
+}
+
+/** The field's mark: an office, the same whatever the name, in a quiet tile. */
+function OfficeTile(): ReactElement {
+  const fill = useCSSVariable('--color-spaces-fill') as string;
+  const muted = useCSSVariable('--color-spaces-muted') as string;
+
+  return (
+    <View
+      className='items-center justify-center'
+      style={{
+        width: ICON_TILE_SIZE,
+        height: ICON_TILE_SIZE,
+        borderRadius: Math.round(ICON_TILE_SIZE * 0.24),
+        backgroundColor: fill,
+      }}
+    >
+      <OfficeGlyph size={ICON_SIZE} color={muted} />
+    </View>
   );
 }
