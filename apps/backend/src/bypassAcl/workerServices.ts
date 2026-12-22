@@ -24,6 +24,7 @@ import {
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
+import { skipIndexDelete } from '@/bypassAcl/indexDeleteServices';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
 import { createEtaBreachSystemMessage, commitStageEtaDecision, dispatchStageEtaNotifications } from '@/bypassAcl/ticketEtaServices';
@@ -60,7 +61,7 @@ import { handledByOrchestrator, handOffToOrchestrator } from '@/services/indexin
 import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { evaluatePlanningRisk } from '@/services/etaManagement';
-import { getHttpStatus } from '@/services/googleService';
+import { getHttpStatus, GoogleService } from '@/services/googleService';
 import { runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
 import { isHumanParticipant, livekitService } from '@/services/liveKitService';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
@@ -70,6 +71,7 @@ import { redisService } from '@/services/redisService';
 import { seedSyncCursor } from '@/services/syncCursorRecovery';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
+import { pickSamTranscriptFields } from '@/services/vespaSamTranscriptTransformer';
 import { getTicketBotActorId, getUsersToNotifyForTicket, calculateDaysOverdueMidnight, OPEN_STATUSES, type TicketWithStageInfo } from '@/utils/etaNotificationUtils';
 import { logger } from '@/utils/logger';
 import { fileSchema, samTranscriptSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
@@ -1490,6 +1492,23 @@ async function processCursorCatchup(
   }
 }
 
+/** The mailbox's history id as Gmail reports it now. */
+function currentMailboxHistoryId(source: { id: string; credentials: string }): Promise<string> {
+  return GoogleService.fromEncryptedCredentials(source.credentials, source.id).fetchCurrentHistoryId();
+}
+
+/**
+ * The id a mailbox with no cursor starts from: the job's own, so mail that arrived since the job was queued is still
+ * picked up, but never one ahead of where the mailbox is now.
+ */
+async function initialMailboxHistoryId(source: { id: string; credentials: string }, jobHistoryId: string): Promise<string> {
+  const current = await currentMailboxHistoryId(source);
+  if (!/^\d+$/.test(jobHistoryId) || !/^\d+$/.test(current)) {
+    return current;
+  }
+  return BigInt(jobHistoryId) <= BigInt(current) ? jobHistoryId : current;
+}
+
 async function runCursorCatchup(
   job: Bull.Job<CursorCatchupJobData>,
   options?: CatchUpOptions,
@@ -1518,7 +1537,7 @@ async function runCursorCatchup(
   if (!cursor) {
     await seedSyncCursor({
       source,
-      seedHistoryId: watchHistoryId,
+      seedHistoryId: await initialMailboxHistoryId(source, watchHistoryId),
       reason: 'no-cursor',
       requesterUserId,
     });
@@ -1550,7 +1569,7 @@ async function runCursorCatchup(
     }
     await seedSyncCursor({
       source,
-      seedHistoryId: watchHistoryId,
+      seedHistoryId: await currentMailboxHistoryId(source),
       reason: 'cursor-expired',
       requesterUserId,
     });
@@ -1838,12 +1857,34 @@ async function isFacebookFetch(data: SocialMediaFetchJobData): Promise<boolean> 
   return facebookSources > 0;
 }
 
+/**
+ * Who a review fetch job reports to and where the report links: the requester when they are a member of the job's
+ * workspace, and the channel the job's sources belong to. Null (logged) when either is missing.
+ */
+async function socialMediaFetchReport(data: SocialMediaFetchJobData): Promise<{ channelId: string } | null> {
+  if (!(await requesterInWorkspace(data))) return null;
+  const source = await db.externalSource.findFirst({
+    where: { id: { in: data.sourceIds }, workspaceId: data.workspaceId, channelId: { not: null } },
+    select: { channelId: true },
+  });
+  if (!source?.channelId) {
+    logger.warn('[EMAIL-FETCH-WORKER] Review fetch sources have no channel in the job workspace — skipping notification', {
+      sourceIds: data.sourceIds,
+      workspaceId: data.workspaceId,
+    });
+    return null;
+  }
+  return { channelId: source.channelId };
+}
+
 async function notifySocialMediaSuccess(
   data: SocialMediaFetchJobData,
   synced: number,
   busy: string[],
 ): Promise<void> {
   try {
+    const report = await socialMediaFetchReport(data);
+    if (!report) return;
     // This job also serves Facebook desks, which hold messages, comments and mentions.
     const isFacebook = await isFacebookFetch(data);
     const item = isFacebook ? 'Facebook item' : 'review interaction';
@@ -1864,11 +1905,11 @@ async function notifySocialMediaSuccess(
         ? `${synced} new ${item}${synced === 1 ? '' : 's'} added to the desk.${skipped}`
         : `No new ${item}s were found.${skipped}`,
       {
-        channelId: data.channelId,
+        channelId: report.channelId,
         sourceCount: data.sourceIds.length,
         synced,
       },
-      `/${data.workspaceId}/support/${data.channelId}`,
+      `/${data.workspaceId}/support/${report.channelId}`,
     );
   } catch (error) {
     logger.error('[EMAIL-FETCH-WORKER] Failed to publish review sync completion notification', {
@@ -1877,21 +1918,28 @@ async function notifySocialMediaSuccess(
   }
 }
 
-export async function notifySocialMediaFetchFailure(
+/** A failed review fetch, reported to its requester. Runs in the job's workspace: the queue's failed event has no scope of its own. */
+export function notifySocialMediaFetchFailure(data: SocialMediaFetchJobData, error: Error): Promise<void> {
+  return inJobWorkspace(data, async () => await sendSocialMediaFetchFailure(data, error));
+}
+
+async function sendSocialMediaFetchFailure(
   data: SocialMediaFetchJobData,
   error: Error,
 ): Promise<void> {
   try {
+    const report = await socialMediaFetchReport(data);
+    if (!report) return;
     await notificationService.sendNotification(
       data.requesterUserId,
       NotificationType.EMAIL_FETCH_FAILED,
       (await isFacebookFetch(data)) ? 'Facebook fetch failed' : 'Review fetch failed',
       (toGooglePlayErrorResponse(error)?.error ?? error.message).substring(0, 400),
       {
-        channelId: data.channelId,
+        channelId: report.channelId,
         sourceCount: data.sourceIds.length,
       },
-      `/${data.workspaceId}/support/${data.channelId}`,
+      `/${data.workspaceId}/support/${report.channelId}`,
     );
   } catch (notificationError) {
     logger.error('[EMAIL-FETCH-WORKER] Failed to publish review sync failure notification', {
@@ -2797,6 +2845,9 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		let updateWorkspaceId: string | undefined;
 
 		if (jobType === 'delete') {
+			if (await skipIndexDelete(job, (message) => logger.warn(`[VESPA_FILE_WORKER] ${message}`))) {
+				return;
+			}
 			mappedData = {};
 		} else if (jobType === 'update' && job.data.fields?.length) {
 			// Field-scoped partial update: send only the requested fields. Because
@@ -2806,6 +2857,12 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 			if (app === SubApp.CANVAS && fields.length === 1 && fields[0] === 'permissions') {
 				// Fast path: canvas ACL refresh — recompute just permissions, skip the
 				// content extraction/embedding a full mapCanvas would do.
+				// The canvas row is read first: the access list is that of a canvas of this workspace.
+				const canvas = await fetchDataBySchema(schema, docId, app);
+				if (!canvas) {
+					throw new Error(`Data not found for ${schema}/${docId}`);
+				}
+				updateWorkspaceId = vespaWorkspaceOf(canvas);
 				mappedData = { permissions: await computeCanvasPermissions(docId) } as Partial<InsertDocument>;
 			} else {
 				const rawData = await fetchDataBySchema(schema, docId, app);
@@ -2962,6 +3019,14 @@ function summarizeMappedDoc(data: Record<string, unknown>): Record<string, unkno
 }
 
 /**
+ * The SAM transcript document a job carries, reduced to the transformer's fields. It gets no workspace or org: the
+ * transcript callback does not say which workspace it is for, and the job's own is not taken for it.
+ */
+function samTranscriptDocument(docId: string, data: Record<string, unknown>): InsertDocument {
+	return { ...pickSamTranscriptFields(docId, data) } as unknown as InsertDocument;
+}
+
+/**
  * Process a single job from the queue
  */
 export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
@@ -2991,13 +3056,16 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 		const preTransformedData = job.data.data;
 
 		if (jobType === 'delete') {
+			if (await skipIndexDelete(job, (message) => logger.warn(`[VESPA_WORKER] ${message}`))) {
+				return;
+			}
 			mappedData = {};
 		} else if (isSamTranscript) {
 			if (!preTransformedData) {
 				throw new Error(`SAM transcript job ${job.id} is missing pre-transformed data. Expected job.data.data to be populated.`);
 			}
 			logger.info(`[VESPA_WORKER] Using pre-transformed data for SAM transcript ${docId}`);
-			mappedData = preTransformedData as InsertDocument;
+			mappedData = samTranscriptDocument(docId, preTransformedData as Record<string, unknown>);
 			writeWorkspaceId = vespaWorkspaceOf(mappedData);
 		} else if (jobType === 'update' && job.data.fields?.length) {
 			// Field-scoped update: build the full document the same way a 'feed' would,
