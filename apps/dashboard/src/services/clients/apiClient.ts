@@ -20,6 +20,7 @@ import {
   type RetryableRequestConfig,
 } from './sessionRefresh';
 import { stateMachineActor } from '../../machines/stateMachine';
+import { noteCertificateMismatch } from '../../stores/certificateMismatchStore';
 import {
   fileEncryptionRequestInterceptor,
   fileEncryptionResponseInterceptor,
@@ -350,6 +351,7 @@ apiConfig.interceptors.response.use(
 
     if (axios.isAxiosError(error) && error.response) {
       const status = error.response.status;
+      noteCertificateMismatch(status, error.response.data);
 
       logger.info(Logger.Event.API_OPERATIONAL_ERROR, {
         url: sanitizedUrl,

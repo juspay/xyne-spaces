@@ -95,6 +95,8 @@ export interface ElectronAPI {
   // `dashboard/src/hooks/useIsInPanelWebview.ts`.
   sendToHost?: (channel: string, data?: unknown) => void;
   clearAllCookies: () => void;
+  /** Deletes this device's certificate and opens enrollment (the revoked-certificate flow). */
+  reEnrollDevice?: () => Promise<void>;
   syncXyneCookiesToBrowserPanel?: (url: string) => Promise<void>;
   setDynamicHeaders?: (headers: Record<string, string>) => Promise<void>;
   setBadgeCount: (count: number) => void;

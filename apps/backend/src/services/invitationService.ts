@@ -22,6 +22,7 @@ import {
 } from '@/bypassAcl/workspace/orgServices';
 import { logger } from '@/utils/logger';
 import { emailService } from './email/factory';
+import { mtlsCertificateService } from './mtlsCertificateService';
 import { grantGuestDeskAccess, reconcileUserPermissions } from './permissionMatrix';
 import crypto from 'crypto';
 import { EmailDomainNotAllowedError, organizationDomainService } from './organizationDomainService';
@@ -754,6 +755,9 @@ export class InvitationService {
 
     // ── Post-commit side effects (best-effort, must not roll back the
     //    transaction above). These are idempotent or error-swallowing. ──
+
+    // An earlier deactivation blocks mTLS enrollment for this email. Not awaited: never throws, logs its own failure.
+    void mtlsCertificateService.reactivateUser(userData.email);
 
     // Reconcile role-based resource permissions via the centralized permission matrix.
     // Not add-only: a re-accepted invitation can demote an existing user (workspace or org role).
