@@ -60,11 +60,6 @@ const RESULT_MARKER_PREFIX = "claw-results";
 // must fail fast enough for its retry to still run within it.
 const STORAGE_TIMEOUT_MS = 15_000;
 
-export interface SessionFile {
-  path: string;
-  contentBase64: string;
-}
-
 export interface SessionArchiveObject {
   path: string;
   sizeBytes: number;
@@ -76,7 +71,12 @@ export interface SessionArchiveObject {
 // sticky: a transient ADC hiccup during pod startup used to disable direct
 // storage for the whole process lifetime, which silently cost every later run
 // its GCS debug artifact. Re-probe after a cooldown instead.
+// Nor on one failed call: only after CREDS_FAILURE_LIMIT in a row, and never once
+// storage has worked, when a credentials error is a blip that must fail that call only.
 let credentialsUnavailable = false;
+let credentialsFailures = 0;
+let storageWorked = false;
+const CREDS_FAILURE_LIMIT = 3;
 let credentialsDisabledAt = 0;
 const CREDS_RETRY_MS = Number(process.env["STORAGE_CREDS_RETRY_MS"] ?? 300_000);
 let storage: StorageService | null = null;
@@ -84,6 +84,7 @@ let storage: StorageService | null = null;
 export function gcsDirectConfigured(): boolean {
   if (credentialsUnavailable && Date.now() - credentialsDisabledAt >= CREDS_RETRY_MS) {
     credentialsUnavailable = false;
+    credentialsFailures = 0;
     log.info("[gcs] credential cooldown elapsed — re-enabling direct storage probe");
   }
   return BUCKET.length > 0 && !credentialsUnavailable;
@@ -118,17 +119,23 @@ function getStorage(): StorageService | null {
 
 /**
  * ADC resolution failures (no metadata server, no gcloud login, no key file)
- * mean direct storage can never work in this process — disable it so callers
- * stop paying the probe cost and fail straight away.
+ * on every call mean direct storage can't work in this process — disable it so
+ * callers stop paying the probe cost and fail straight away.
  * Anything else (network blip, 5xx, IAM denial) stays retryable per call.
  */
 function noteIfCredsError(err: unknown): void {
   const msg = err instanceof Error ? err.message : String(err);
   if (/could not load the default credentials|unable to detect.*project|metadata|Could not load credentials/i.test(msg)) {
+    if (storageWorked || ++credentialsFailures < CREDS_FAILURE_LIMIT) return;
     credentialsUnavailable = true;
     credentialsDisabledAt = Date.now();
     log.warn(`[gcs] no application default credentials — direct storage disabled for ${CREDS_RETRY_MS}ms: sessions are not archived or restored`);
   }
+}
+
+/** A listing came back: the credentials work. */
+function noteStorageWorked(): void {
+  storageWorked = true;
 }
 
 function isMissingFile(err: unknown): boolean {
@@ -596,6 +603,7 @@ export async function gcsSessionUpdatedAt(conversationId: string): Promise<numbe
   if (!client) return null;
   try {
     const files = await client.listFiles(sessionPrefix(conversationId));
+    noteStorageWorked();
     let newest = 0;
     for (const f of files) {
       const t = f.updated?.getTime() ?? NaN;
@@ -689,6 +697,7 @@ export async function gcsRestoreSessionToDisk(
   const prefix = sessionPrefix(conversationId);
   try {
     const files = await client.listFiles(prefix);
+    noteStorageWorked();
     const sessionFiles = files.filter((f) => f.name.slice(prefix.length));
     if (sessionFiles.length === 0) return "missing";
 

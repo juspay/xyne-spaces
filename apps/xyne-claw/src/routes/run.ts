@@ -51,7 +51,8 @@ import { parseReplyFormat,
   openPaletteMode,
   openPaletteModeFromTools,
 } from "xyne-claw-shared";
-import { SessionLockedError } from "../session-lock.js";
+import { SessionLockedError, SessionLockRefusedError } from "../session-lock.js";
+import { isDelegationHandle } from "../subagent-followup.js";
 import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
@@ -2485,10 +2486,8 @@ async function processBoundTask(
         // it would point at a thread holding none of its messages. `a2a_` marks
         // it machine-initiated the way `app_` marks artifact-app threads: real
         // and openable, but kept out of the chat sidebar.
-        const calleeFollowUpId = followUpId ?? randomUUID();
-        const calleeChatConversationId = `a2a_${calleeFollowUpId}`;
-        const calleeConversationId =
-          buildSandboxStoreKey(userId, calleeChatConversationId, spec.slug) ?? calleeChatConversationId;
+        const resumed = isDelegationHandle(followUpId);
+        let calleeFollowUpId = resumed ? followUpId : randomUUID();
 
         // File the callee's trace inside the CALLER's run, so reading the
         // parent's trace already contains the delegated session.
@@ -2527,18 +2526,19 @@ async function processBoundTask(
         );
 
         const calleeStartedAt = Date.now();
-        await reportDelegatedRunStart({
-          sessionId: calleeSessionId,
-          userId,
-          agentSlug: spec.slug,
-          task: question,
-          conversationId: calleeChatConversationId,
-          parentSessionId: sessionId,
-          ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
-          parentToolCallId: toolCallId,
-        });
-        try {
-          const result = await runTask({
+        const runCallee = async (handle: string) => {
+          const chatConversationId = `a2a_${handle}`;
+          await reportDelegatedRunStart({
+            sessionId: calleeSessionId,
+            userId,
+            agentSlug: spec.slug,
+            task: question,
+            conversationId: chatConversationId,
+            parentSessionId: sessionId,
+            ...(agentSlug ? { parentAgentSlug: agentSlug } : {}),
+            parentToolCallId: toolCallId,
+          });
+          return runTask({
             userId,
             task: question,
             userName,
@@ -2549,7 +2549,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: calleeConversationId,
+            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,
@@ -2559,6 +2559,15 @@ async function processBoundTask(
               ...(conversationId ? { conversationId } : {}),
               agentSlug: spec.slug,
             },
+          });
+        };
+        try {
+          const result = await runCallee(calleeFollowUpId).catch((err: unknown) => {
+            // The handle is someone else's: nothing ran, so start over in a session of its own.
+            if (!resumed || !(err instanceof SessionLockRefusedError)) throw err;
+            log(`A2A callee ${spec.slug}: session ${calleeFollowUpId} isn't this run's, starting a fresh one`);
+            calleeFollowUpId = randomUUID();
+            return runCallee(calleeFollowUpId);
           });
           if (calleeInnerTools.length > 0) {
             subagentInnerTools.push(...calleeInnerTools.map((toolName) => `${spec.slug}.${toolName}`));

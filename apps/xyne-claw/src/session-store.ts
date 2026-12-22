@@ -14,12 +14,12 @@
  * deleted. Next sweep retries. This trades PVC headroom for zero data loss.
  */
 
-import { cp, mkdir, readdir, readFile, rename, stat, statfs, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, rename, stat, statfs, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { PATHS, SERVER } from "./config.js";
-import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, type SessionDiskFile } from "./storage.js";
+import { PATHS } from "./config.js";
+import { gcsRestoreSessionToDisk, gcsUploadSessionFromDisk, gcsDeleteSession, gcsDeleteDebugRuns, gcsDeleteDebugIndex, gcsSessionUpdatedAt, gcsUploadDebugObject, gcsUploadDebugRunWithRetries, gcsPutDebugIndex, gcsDirectConfigured, type SessionDiskFile } from "./storage.js";
 import { indexObjectName, listRunDirs, packRun, packedRunObjectName, readRun, runFileNameFor, toV1Snapshot, type RunHeader } from "./debug/index.js";
 import { metric } from "./metrics.js";
 
@@ -39,6 +39,8 @@ const SESSION_TTL_MS = SESSION_TTL_HOURS * 60 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 15 * 60 * 1000; // 15 min — also the disk-pressure check cadence
 const ARCHIVE_RETRY_ATTEMPTS = Math.max(1, Number(process.env["SESSION_ARCHIVE_RETRY_ATTEMPTS"] ?? 3));
 const ARCHIVE_RETRY_BACKOFF_MS = Math.max(0, Number(process.env["SESSION_ARCHIVE_RETRY_BACKOFF_MS"] ?? 1_000));
+const RESTORE_ATTEMPTS = 3;
+const RESTORE_BACKOFF_MS = Math.max(0, Number(process.env["SESSION_RESTORE_RETRY_BACKOFF_MS"] ?? 500));
 // Disk-pressure backstop: when the sessions volume crosses the high-water
 // mark, evict least-recently-used idle sessions (archive-then-delete, same
 // strictness as the TTL path) until usage drops below the low-water mark —
@@ -275,8 +277,7 @@ const ARCHIVE_EXCLUDED_DIR = "debug/runs";
 
 /**
  * Walk a session dir and list every regular file (path + size, NO contents).
- * The direct-GCS path streams from these; only the claw-auth fallback ever
- * materializes file contents in memory.
+ * The upload streams from these, so file contents are never all in memory.
  */
 async function listSessionFiles(dir: string): Promise<SessionDiskFile[]> {
   const out: SessionDiskFile[] = [];
@@ -497,9 +498,21 @@ async function restoreBareSpillFromArchive(storeKey: string): Promise<void> {
 }
 
 /**
- * Lazy-restore a session from GCS — directly when running on GKE, via
- * claw-auth's capped S2S restore endpoint only as a deprecated fallback, then
- * finally from the read-only PVC canary mount if enabled.
+ * gcsRestoreSessionToDisk, tried again on a failure: there is no other copy to fall back to, and
+ * a failed restore fails the run. "missing" is an answer, not a failure. Stops once storage is off.
+ */
+async function restoreFromGcsWithRetries(conversationId: string): Promise<"restored" | "missing" | null> {
+  for (let attempt = 1; ; attempt++) {
+    const outcome = await gcsRestoreSessionToDisk(conversationId, sessionDir(conversationId));
+    if (outcome !== null || attempt >= RESTORE_ATTEMPTS || !gcsDirectConfigured()) return outcome;
+    log.warn(`[session-store] restore of ${conversationId} failed (attempt ${attempt}/${RESTORE_ATTEMPTS}), retrying`);
+    await sleep(RESTORE_BACKOFF_MS * attempt);
+  }
+}
+
+/**
+ * Lazy-restore a session from GCS, or from the read-only PVC canary mount (if enabled) when GCS
+ * has none.
  */
 export async function restoreSessionFromArchiveDetailed(conversationId: string): Promise<SessionRestoreOutcome> {
   if (existsSync(sessionDir(conversationId))) {
@@ -508,7 +521,7 @@ export async function restoreSessionFromArchiveDetailed(conversationId: string):
   }
 
   const started = Date.now();
-  const direct = await gcsRestoreSessionToDisk(conversationId, sessionDir(conversationId));
+  const direct = await restoreFromGcsWithRetries(conversationId);
   if (direct === "restored") {
     await restoreBareSpillFromArchive(conversationId);
     metric.count("session_restore", { result: "ok", path: "gcs" });

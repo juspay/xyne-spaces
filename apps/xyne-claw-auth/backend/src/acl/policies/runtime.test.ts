@@ -25,7 +25,8 @@ vi.mock("../../db.js", () => ({
 }));
 vi.mock("../../lib/pending-questions.js", () => ({ getQuestion: vi.fn(async (id: string) => m.questions.get(id) ?? null) }));
 
-vi.mock("./conversation.js", () => ({ write: vi.fn(async (p: { userId: string }, id: string) => id === "a2a_f-1" && p.userId !== "user-b") }));
+const CALL = vi.hoisted(() => "a2a_0b0c2f5e-7d1a-4c3b-9e8f-1a2b3c4d5e6f");
+vi.mock("./conversation.js", () => ({ write: vi.fn(async (p: { userId: string }, id: string) => id.startsWith("a2a_") && p.userId !== "user-b") }));
 
 const { canvasRun, ownQuestion, ownSession, ownSubagent, self } = await import("./runtime.js");
 
@@ -112,7 +113,7 @@ describe("ownSession", () => {
   it("is the session its token names, under its own agent", async () => {
     expect(await ownSession(run(), "conv-1_helper", from("conv-1"))).toBe(true);
     expect(await ownSession(run(), "conv-1__branch__m-1_helper", from("conv-1__branch__m-1"))).toBe(true);
-    for (const key of ["conv-2_helper", "conv-1_other", "conv-1", "conv-1__branch__m-1_helper", "a2a_f-1_helper"]) {
+    for (const key of ["conv-2_helper", "conv-1_other", "conv-1", "conv-1__branch__m-1_helper", `${CALL}_helper`]) {
       expect(await ownSession(run(), key, from("conv-1"))).toBe(false);
     }
   });
@@ -124,10 +125,17 @@ describe("ownSession", () => {
   });
 
   it("lets a callee use an a2a conversation its person may write in", async () => {
-    expect(await ownSession(run(), "a2a_f-1_helper", from())).toBe(true);
-    expect(await ownSession(run({ agentSlug: "digital-twin" }), "a2a_f-1-usera_digital-twin", from())).toBe(true);
-    expect(await ownSession(run({ userId: "user-b", ids: ["user-b"] }), "a2a_f-1_helper", from())).toBe(false);
-    expect(await ownSession(run(), "a2a_f-1_other", from())).toBe(false);
+    expect(await ownSession(run(), `${CALL}_helper`, from())).toBe(true);
+    expect(await ownSession(run({ agentSlug: "digital-twin" }), `${CALL}-usera_digital-twin`, from())).toBe(true);
+    expect(await ownSession(run({ userId: "user-b", ids: ["user-b"] }), `${CALL}_helper`, from())).toBe(false);
+    expect(await ownSession(run(), `${CALL}_other`, from())).toBe(false);
+  });
+
+  it("never takes another agent's key for its own, however the two are named", async () => {
+    expect(await ownSession(run({ agentSlug: "bar" }), `${CALL}_foo_bar`, from())).toBe(false);
+    expect(await ownSession(run({ agentSlug: "foo_bar" }), `${CALL}_foo_bar`, from())).toBe(true);
+    expect(await ownSession(run({ agentSlug: "bar" }), "a2a_not-a-uuid_bar", from())).toBe(false);
+    for (const key of [CALL, `${CALL}_helper`]) expect(await ownSession(run({ agentSlug: undefined }), key, from())).toBe(false);
   });
 
   it("takes an older token's session from its run's row, never for a callee of that run", async () => {

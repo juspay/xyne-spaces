@@ -23,10 +23,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { SERVER } from "./config.js";
+import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceSigningConfigured } from "./service-assertion.js";
 import { internalFetch } from "./safe-fetch.js";
+
+const log = createLogger("session-lock");
 
 const POD_ID = randomUUID();
 export const SESSION_LOCK_TTL_MS = Number(process.env["SESSION_LOCK_TTL_MS"] ?? 90_000);
@@ -57,7 +60,8 @@ function holderToken(conversationId: string): string {
 /**
  * Try to acquire the lock for `conversationId`. Returns true if this pod now
  * owns it, false if another pod owns it or the lock service failed while
- * SESSION_LOCK_REQUIRED=true.
+ * SESSION_LOCK_REQUIRED=true. Throws SessionLockRefusedError when claw-auth says
+ * the session isn't this run's (404): no retry changes that.
  */
 async function tryAcquireSessionLock(conversationId: string, timeoutMs = LOCK_CALL_TIMEOUT_MS): Promise<boolean> {
   if (!serviceSigningConfigured()) return !SESSION_LOCK_REQUIRED; // local dev escape hatch
@@ -69,6 +73,11 @@ async function tryAcquireSessionLock(conversationId: string, timeoutMs = LOCK_CA
       body: JSON.stringify({ holder: holderToken(conversationId), ttlMs: SESSION_LOCK_TTL_MS }),
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
+    if (res.status === 404 && SESSION_LOCK_REQUIRED) {
+      metric.count("session_lock_failclosed", { reason: "refused" });
+      log.warn(`[session-lock] claw-auth refused the lock of ${conversationId}: not this run's session`);
+      throw new SessionLockRefusedError(conversationId);
+    }
     if (!res.ok) {
       metric.count(SESSION_LOCK_REQUIRED ? "session_lock_failclosed" : "session_lock_failopen", { reason: `http_${res.status}` });
       return !SESSION_LOCK_REQUIRED;
@@ -79,7 +88,8 @@ async function tryAcquireSessionLock(conversationId: string, timeoutMs = LOCK_CA
       return !SESSION_LOCK_REQUIRED;
     }
     return data.acquired !== false;
-  } catch {
+  } catch (err) {
+    if (err instanceof SessionLockRefusedError) throw err;
     metric.count(SESSION_LOCK_REQUIRED ? "session_lock_failclosed" : "session_lock_failopen", { reason: "exception" });
     return !SESSION_LOCK_REQUIRED;
   }
@@ -118,37 +128,21 @@ export async function acquireSessionLock(conversationId: string): Promise<boolea
   }
 }
 
-/** Non-mutating lock check for inventory/backfill tooling. */
-export async function isSessionLockActive(conversationId: string): Promise<boolean> {
-  if (!serviceSigningConfigured()) return false;
-  try {
-    const url = lockUrl(conversationId);
-    const res = await internalFetch(url, {
-      method: "GET",
-      headers: clawAuthHeaders("GET", url),
-      signal: AbortSignal.timeout(LOCK_CALL_TIMEOUT_MS),
-    });
-    if (!res.ok) return SESSION_LOCK_REQUIRED;
-    const data = (await res.json()) as { locked?: boolean };
-    return data.locked === true;
-  } catch {
-    return SESSION_LOCK_REQUIRED;
-  }
-}
-
 /** Extend the lock TTL (called each turn). Best-effort, never throws. */
 export async function refreshSessionLock(conversationId: string): Promise<void> {
   if (!serviceSigningConfigured()) return;
   try {
     const url = lockUrl(conversationId, "/refresh");
-    await internalFetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
       body: JSON.stringify({ holder: holderToken(conversationId), ttlMs: SESSION_LOCK_TTL_MS }),
       signal: AbortSignal.timeout(LOCK_CALL_TIMEOUT_MS),
     });
-  } catch {
-    // best-effort
+    const refreshed = res.ok && ((await res.json()) as { refreshed?: boolean }).refreshed !== false;
+    if (!refreshed) log.warn(`[session-lock] lock of ${conversationId} not extended (HTTP ${res.status}): another pod may take it`);
+  } catch (err) {
+    log.warn(`[session-lock] lock of ${conversationId} not extended: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -185,5 +179,14 @@ export class SessionLockedError extends Error {
   constructor(public readonly conversationId: string) {
     super(`Conversation ${conversationId} is locked by another worker`);
     this.name = "SessionLockedError";
+  }
+}
+
+/** claw-auth refused the lock: the session isn't one this run may use. */
+export class SessionLockRefusedError extends SessionLockedError {
+  constructor(conversationId: string) {
+    super(conversationId);
+    this.name = "SessionLockRefusedError";
+    this.message = `Conversation ${conversationId} is not this run's to use`;
   }
 }

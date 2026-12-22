@@ -41,26 +41,6 @@ export function isSafeConversationId(id: string): boolean {
 export const sessionLocksRouter = Router();
 
 /**
- * GET /lock/:conversationId
- * Whether a session is locked, for migration/backfill tooling, which has no run: the runtime service.
- */
-sessionLocksRouter.get("/lock/:conversationId", guard({ who: ["service:xyne-claw"] }), async (req: Request<{ conversationId: string }>, res: Response) => {
-  const { conversationId } = req.params;
-  if (!isSafeConversationId(conversationId)) {
-    res.status(400).json({ success: false, error: "conversationId required" });
-    return;
-  }
-  try {
-    const redis = redisService.getConnection();
-    const holder = await redis.get(lockKey(conversationId));
-    res.json({ success: true, locked: !!holder });
-  } catch (err) {
-    log.warn(`[session-locks] lock status error for ${conversationId}:`, err instanceof Error ? err.message : err);
-    res.status(503).json({ success: false, error: "lock status unavailable" });
-  }
-});
-
-/**
  * POST /lock/:conversationId  body { holder, ttlMs }
  * Acquire the conversation lock. Returns { success, acquired }. `acquired` is
  * false when another holder already owns it. SET NX PX = atomic acquire+expire.

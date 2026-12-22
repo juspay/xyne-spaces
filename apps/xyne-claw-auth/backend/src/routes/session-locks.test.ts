@@ -9,7 +9,6 @@ const locks = vi.hoisted(() => new Map<string, string>());
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
-      get: async (k: string) => locks.get(k) ?? null,
       set: async (k: string, v: string) => (locks.has(k) ? null : (locks.set(k, v), "OK")),
       eval: async (script: string, _n: number, k: string, holder: string) => {
         if (locks.get(k) !== holder) return 0;
@@ -75,12 +74,8 @@ describe("session locks", () => {
     expect([...locks]).toEqual([["claw-session-lock:conv-two-0002_helper", "pod-1"]]);
   });
 
-  it("tells the runtime's tooling whether a session is locked", async () => {
-    locks.set("claw-session-lock:conv-two-0002_helper", "pod-1");
-    expect((await call(service, "GET", OTHER)).json).toMatchObject({ locked: true });
-  });
-
-  it("no longer takes or hands out session files", async () => {
+  it("no longer takes or hands out session files, or says whether a session is locked", async () => {
+    expect((await call(service, "GET", OWN)).status).toBe(404);
     expect((await call(service, "POST", "/archive", { conversationId: "conv-one-0001", files: [] })).status).toBe(404);
     expect((await call(service, "GET", "/restore/conv-one-0001")).status).toBe(404);
   });

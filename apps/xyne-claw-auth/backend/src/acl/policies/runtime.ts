@@ -9,7 +9,9 @@ import { buildSandboxStoreKey, resolveAgentToolsConfig } from "xyne-claw-shared"
 import { prisma } from "../../db.js";
 import { getQuestion } from "../../lib/pending-questions.js";
 import { isCanvasRun } from "../../lib/callback-binding.js";
-import { isPerson, isSelf, type Principal } from "../principal.js";
+import { isAgentRunUser } from "../../lib/agent-owned-run.js";
+import { agentPrincipal, storedRunPrincipal } from "../identity.js";
+import { isPerson, isSelf, runAs, type Principal } from "../principal.js";
 import type { Verdict } from "../guard.js";
 import { write as writeConversation } from "./conversation.js";
 
@@ -59,10 +61,29 @@ export async function canvasRun(p: Principal, canvasId: string): Promise<boolean
   return p.kind === "run" && isCanvasRun(p.sessionId, canvasId);
 }
 
+/** A delegation's own conversation, as the runtime names it: `a2a_` and a UUID, nothing after it. */
+const CALLEE_CONVERSATION = /^a2a_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * May this callee write in `conversationId`? As its person; for an agent's own run, as the callee
+ * agent in the org the run was started in (its row's): a callee with no Spaces app has none in its token.
+ */
+async function calleeMayWrite(p: Extract<Principal, { kind: "run" }>, conversationId: string): Promise<Verdict> {
+  if (p.orgId || !isAgentRunUser(p.userId) || !p.agentSlug) return writeConversation(p, conversationId);
+  const started = await storedRunPrincipal(p.sessionId, { userId: p.userId });
+  if (started?.kind !== "run" || !started.orgId) return false;
+  const callee = agentPrincipal(started.orgId, p.agentSlug, p.sessionId, started.workspaceId);
+  const verdict = await runAs(callee, () => writeConversation(callee, conversationId));
+  if (typeof verdict === "boolean" || !verdict.claim) return verdict;
+  // The guard makes the claim later, outside this runAs: it must be the callee's too.
+  const { possible, make } = verdict.claim;
+  return { ok: true, claim: { possible: () => runAs(callee, possible), make: () => runAs(callee, make) } };
+}
+
 /**
  * Is this the session the run keeps its transcript in? Its key is built as the runtime builds it
  * (buildSandboxStoreKey), from the ids in the run's token. A callee's token names no conversation:
- * it runs in an `a2a_` one of its own, which must be one its person may write in.
+ * it runs in an `a2a_` one of its own, which must be one it may write in.
  */
 export async function ownSession(p: Principal, key: string, req: Request): Promise<Verdict> {
   if (p.kind !== "run") return false;
@@ -70,9 +91,12 @@ export async function ownSession(p: Principal, key: string, req: Request): Promi
   const signed = req.session?.sessionConversationId;
   if (signed) return keyOf(signed) === key;
   if (key.startsWith("a2a_")) {
-    // What the key adds to its conversation: `_<slug>`, or `-<person>_<slug>` for the twin.
+    if (!p.agentSlug) return false;
+    // What the key adds to its conversation: `_<slug>`, or `-<person>_<slug>` for the twin. The rest
+    // must be exactly a conversation id, or agent `bar` would match the key of agent `foo_bar`.
     const suffix = keyOf("c").slice(1);
-    return key.endsWith(suffix) && writeConversation(p, key.slice(0, key.length - suffix.length));
+    const conversationId = key.slice(0, key.length - suffix.length);
+    return key.endsWith(suffix) && CALLEE_CONVERSATION.test(conversationId) && calleeMayWrite(p, conversationId);
   }
   // A run dispatched before its token named its session: by its row. Its agent's only, as a
   // callee's token carries its caller's session id.

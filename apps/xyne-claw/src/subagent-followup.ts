@@ -27,6 +27,14 @@ export function isValidFollowUpHandle(value: unknown): value is string {
   return typeof value === "string" && SAFE_FOLLOWUP_HANDLE_RE.test(value);
 }
 
+const DELEGATION_HANDLE_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** True for a handle an agent-to-agent call returned: always a UUID, the only form claw-auth lets a
+ *  callee lock (its acl/policies/runtime.ts ownSession). Anything else starts a fresh session. */
+export function isDelegationHandle(value: unknown): value is string {
+  return typeof value === "string" && DELEGATION_HANDLE_RE.test(value);
+}
+
 // Serializes concurrent follow-up resumes on the SAME persisted child session
 // directory. In-process is sufficient because a conversation is pinned to one
 // pod per turn (the conversation lock already serializes across turns); the only
