@@ -2,6 +2,7 @@ import { AccessType } from '@xyne/shared';
 import { type AnyRouteContract, api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
+import { clawWorkflowCaller } from '@/api/workflows-v2/claw.access';
 import { type RoutesTree, group, implement } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
@@ -2254,7 +2255,7 @@ export const routes = implement(api, {
     clawUserBinding: clawAgentUserBinding,
   },
   workflowsV2: {
-    claw: clawTwins(api.workflowsV2.claw, {
+    claw: group<typeof api.workflowsV2.claw>({ checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
       workflows: {
         list: listWorkflows,
         counts: workflowCounts,
@@ -2291,7 +2292,7 @@ export const routes = implement(api, {
         availableContext: workflowsSchemaAvailableContext,
       },
       credentials: { list: workflowsCredentialsList, create: workflowsCredentialsCreate },
-    }),
+    })),
     workflows: {
       list: listWorkflows,
       pending: listPendingWorkflows,

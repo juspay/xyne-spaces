@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConversationalFlow } from "@xyne/workflow-sdk/conversational-flow";
 
 const mocks = vi.hoisted(() => ({
@@ -1127,6 +1127,21 @@ describe("workflow tools", () => {
     const r = await (await loadTool(name)).handler(args, ctx);
     return { text: r.content[0]?.text ?? "", isError: r.isError === true, meta: r._meta };
   };
+
+  // A Claw run: the agent's token, so the calls go to the Claw routes.
+  beforeEach(() => {
+    process.env["XYNE_SPACES_AGENT_TOKEN"] = "agent-token";
+  });
+  afterEach(() => {
+    delete process.env["XYNE_SPACES_AGENT_TOKEN"];
+  });
+
+  it("calls the builder's own routes for a user's session, which the Claw routes do not take", async () => {
+    delete process.env["XYNE_SPACES_AGENT_TOKEN"];
+    mocks.spacesFetch.mockResolvedValueOnce({ workflows: [] });
+    await text("spaces-workflows-list", {});
+    expect(mocks.spacesFetch.mock.calls[0]?.[0]).toBe("/api/workflows-v2/workflows?view=summary&limit=25");
+  });
 
   it("has no approval, lifecycle or credential-changing tool", async () => {
     const { tools } = await import("./xyne-spaces-tools.js");
