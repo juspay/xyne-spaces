@@ -1,11 +1,13 @@
 /**
  * The brain_pages rows one page's generated sections are built from (brainGenerated.ts), and only those: a
- * Brain can hold lakhs of rows, and a page needs a handful. Each query is answered by an index:
+ * Brain can hold lakhs of rows, and a page needs a handful. Each query is answered by an index that starts with
+ * the person's id:
  *
  *   partOf                    → its tasks, parts and tickets; a product's tracks, level by level
- *   affects                   → its events (or, for a page most events are about, the date index)
+ *   affects                   → its events
  *   causedBy, supersedes      → what an event led to, and what replaced it
  *   participantKeys           → a person's events and tasks
+ *   type, date                → any of the event lists, when so many match that the newest are found first
  *
  * What it returns gives the same sections as every row of the Brain would. Only past MAX_EVENTS is anything
  * left out: the newest are kept, and `cut` says that older ones exist.

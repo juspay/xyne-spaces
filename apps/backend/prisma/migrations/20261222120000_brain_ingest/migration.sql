@@ -82,14 +82,18 @@ CREATE INDEX "brain_pages_ownerUserId_type_date_idx" ON "non_zero"."brain_pages"
 -- CreateIndex
 CREATE INDEX "brain_pages_pageId_idx" ON "non_zero"."brain_pages"("pageId");
 
--- CreateIndex
-CREATE INDEX "brain_pages_affects_idx" ON "non_zero"."brain_pages" USING GIN ("affects");
+-- The person's id comes first in each, so a page name or a person many Brains have is found in this one alone. GIN
+-- holds a plain text column only with this extension.
+CREATE EXTENSION IF NOT EXISTS btree_gin;
 
 -- CreateIndex
-CREATE INDEX "brain_pages_causedBy_idx" ON "non_zero"."brain_pages" USING GIN ("causedBy");
+CREATE INDEX "brain_pages_ownerUserId_affects_idx" ON "non_zero"."brain_pages" USING GIN ("ownerUserId", "affects");
 
 -- CreateIndex
-CREATE INDEX "brain_pages_supersedes_idx" ON "non_zero"."brain_pages" USING GIN ("supersedes");
+CREATE INDEX "brain_pages_ownerUserId_causedBy_idx" ON "non_zero"."brain_pages" USING GIN ("ownerUserId", "causedBy");
 
 -- CreateIndex
-CREATE INDEX "brain_pages_participantKeys_idx" ON "non_zero"."brain_pages" USING GIN ("participantKeys");
+CREATE INDEX "brain_pages_ownerUserId_supersedes_idx" ON "non_zero"."brain_pages" USING GIN ("ownerUserId", "supersedes");
+
+-- CreateIndex
+CREATE INDEX "brain_pages_ownerUserId_participantKeys_idx" ON "non_zero"."brain_pages" USING GIN ("ownerUserId", "participantKeys");

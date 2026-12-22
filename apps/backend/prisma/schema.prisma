@@ -5758,10 +5758,11 @@ model BrainPage {
   @@index([ownerUserId, partOf])
   @@index([ownerUserId, type, date(sort: Desc)])
   @@index([pageId])
-  @@index([affects], type: Gin)
-  @@index([causedBy], type: Gin)
-  @@index([supersedes], type: Gin)
-  @@index([participantKeys], type: Gin)
+  // Lists, kept per person (the btree_gin extension): another Brain's rows are never collected.
+  @@index([ownerUserId(ops: raw("text_ops")), affects], type: Gin)
+  @@index([ownerUserId(ops: raw("text_ops")), causedBy], type: Gin)
+  @@index([ownerUserId(ops: raw("text_ops")), supersedes], type: Gin)
+  @@index([ownerUserId(ops: raw("text_ops")), participantKeys], type: Gin)
   @@map("brain_pages")
   @@schema("non_zero")
 }
