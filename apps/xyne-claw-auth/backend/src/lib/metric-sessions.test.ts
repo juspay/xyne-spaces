@@ -45,6 +45,8 @@ describe("SQL", () => {
     expect(filter({ kind: "tool", tool: "x", errorClass: "boom" }).values).toContain(JSON.stringify([{ class: "boom" }]));
     expect(page({ kind: "tool", tool: "x" })).toContain('FROM "agent_run_tool_stats" t');
   });
+  // The stats table has no database rule yet, so lint doesn't notice this filter going missing.
+  it("the tool page keeps its org filter", () => expect(page({ kind: "tool", tool: "x" })).toContain('t."orgId" ='));
   it.each([{ kind: "failed" }, { kind: "slow" }, { kind: "model", model: "gpt" }] as const)("kind=$kind applies the orphan exclusion, org filter and MATERIALIZED page", (req: Req) => {
     for (const part of [`'interrupted (orphaned run)'`, 'r."orgId" =', 'r."completedAt" >=', "MATERIALIZED"]) expect(page(req)).toContain(part);
   });

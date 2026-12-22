@@ -132,9 +132,11 @@ export default [
   },
   {
     // Nothing goes around the ACL (eslint-rules/acl.mjs). Each list below turns one rule off for the
-    // files that need it, under the reason. These lists may only shrink.
+    // files that need it, under the reason; a new file on one needs review. No comment in a file can
+    // turn a rule off. scripts/ and prisma/ are outside: operators run them, no request reaches them.
     files: ["src/**/*.ts"],
     ignores: ["src/**/*.test.ts", "src/**/*.testkit.ts"],
+    linterOptions: { noInlineConfig: true },
     plugins: { acl },
     rules: {
       "acl/no-prisma-client": "error",
@@ -160,8 +162,16 @@ export default [
       "src/services/failure-curator-detection.ts",
       "src/services/failure-curator-worker.ts",
       "src/mcp/adapters/agent-introspect.ts",
-      // Runs the metrics queries, each limited by lib/metrics-core.ts (raw-sql-needs-scope checks it).
+      // Runs the metrics queries the next five files build.
       "src/lib/metrics-sql.ts",
+      // Each query carries its window's filter (lib/metrics-core.ts). raw-sql-needs-scope checks it on
+      // ruled tables; the stats tables have no rule yet.
+      "src/lib/metric-sessions.ts",
+      "src/lib/tool-analytics.ts",
+      "src/lib/llm-call-analytics.ts",
+      "src/lib/run-analytics.ts",
+      // llm_call_usage has no rule yet: each query carries this file's filterSql.
+      "src/lib/llm-usage.ts",
       // Only tables with no rule yet (acl/unruled.ts).
       "src/proactive/sweep.ts",
       "src/repositories/agentRepository.ts",

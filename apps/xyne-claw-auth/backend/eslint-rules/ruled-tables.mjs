@@ -1,6 +1,7 @@
 /**
- * The database tables with a rule (src/acl/models/*), by table name, for raw-sql-needs-scope. Read
- * from the source: the rule files are TypeScript, which ESLint's config can't import.
+ * The database tables with a rule (src/acl/models/*), as table name → model, for raw-sql-needs-scope.
+ * Read from the source: the rule files are TypeScript, which ESLint's config can't import.
+ * src/acl/lint-rules.test.ts checks the result against the rules enforced (MODEL_RULES).
  */
 import { readdirSync, readFileSync } from "node:fs";
 
@@ -15,14 +16,14 @@ export function ruledTables() {
     tableOf.set(model, /@@map\("([^"]+)"\)/.exec(body)?.[1] ?? model);
   }
   const dir = new URL("src/acl/models/", root);
-  tables = new Set();
+  const found = new Map();
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
-    for (const [, model] of readFileSync(new URL(file, dir), "utf8").matchAll(/^ {2}([A-Z]\w+): \{/gm)) {
+    for (const [, model] of readFileSync(new URL(file, dir), "utf8").matchAll(/^ {2}"?([A-Z]\w+)"?:/gm)) {
       const table = tableOf.get(model);
       if (!table) throw new Error(`eslint acl: ${file} has a rule for ${model}, which the Prisma schema doesn't have`);
-      tables.add(table);
+      found.set(table, model);
     }
   }
-  if (!tables.size) throw new Error("eslint acl: no rules found in src/acl/models");
-  return tables;
+  if (!found.size) throw new Error("eslint acl: no rules found in src/acl/models");
+  return (tables = found);
 }

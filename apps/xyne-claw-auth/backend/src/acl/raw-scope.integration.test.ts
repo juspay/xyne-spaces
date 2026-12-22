@@ -1,6 +1,7 @@
 /**
- * rawScope() against a real Postgres: for every table with a rule, the raw filter must be valid SQL
- * and see the rows Prisma's own rules see, for each kind of caller. CI has no Postgres, so this runs
+ * rawScope() against a real Postgres. For every table with a rule, the raw filter must be valid SQL and
+ * count what Prisma's own rules count; only agent_runs has rows here, so that is the one table whose
+ * rows are compared. The callers are people and an agent's own run. CI has no Postgres, so this runs
  * by hand on a throwaway database that has claw-auth's schema (its rows stay there):
  *   ACL_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORT/db npx vitest run src/acl/raw-scope.integration.test.ts
  * Skipped without it.
@@ -21,7 +22,7 @@ type Principal = import("./principal.js").Principal;
 const t = randomUUID().slice(0, 8);
 const [org1, org2, a, b, c] = ["org1", "org2", "a", "b", "c"].map((n) => `${t}-${n}`) as [string, string, string, string, string];
 const person = (userId: string, orgId: string): Principal => ({ kind: "user", userId, ids: [userId], orgId });
-const agentRun = (agentSlug: string): Principal => ({ kind: "run", userId: "agent", ids: ["agent"], orgId: org1, sessionId: "s", agentSlug });
+const agentRun = (agentSlug: string, orgId = org1): Principal => ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId: "s", agentSlug });
 const callers: Array<[string, Principal]> = [
   ["A, in org 1", person(a, org1)],
   ["B, in org 1", person(b, org1)],
@@ -59,12 +60,15 @@ describe.skipIf(!DB_URL)("rawScope on a real Postgres", () => {
     await run("a2", as(person(a, org1)), org1, "other", `${t}-private`);
     await run("b1", as(person(b, org1)), org1);
     await run("c1", as(person(c, org2)), org2);
+    // The same person and the same agent slug in the other org: neither may show up in org 1.
+    await run("a-elsewhere", as(person(a, org2)), org2);
+    await run("helper-elsewhere", as(agentRun("helper", org2)), org2);
     await run("agent-helper", as(agentRun("helper")), org1);
     await run("agent-other", as(agentRun("other")), org1, "other");
   });
   afterAll(() => prisma.$disconnect());
 
-  it.each(callers)("%s sees the same rows of every table through raw SQL as through Prisma", async (_name, caller) => {
+  it.each(callers)("%s counts the same rows of every table through raw SQL as through Prisma", async (_name, caller) => {
     await runAs(caller, async () => {
       for (const model of Object.keys(MODEL_RULES)) expect([model, await raw(model)]).toEqual([model, await viaPrisma(model)]);
     });

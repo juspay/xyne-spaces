@@ -3,17 +3,19 @@
  * acl/models/* or a line here, never both: acl/models.ts fails the type-check otherwise, so adding
  * a table means deciding who may read it.
  *
- * NOT_YET is the open list. Those tables hold a person's or an org's rows, and today only the route
- * guards (acl/guard.ts, acl/policies) keep them apart. To take one off, give it a rule in
- * acl/models/*. The list may only shrink.
+ * A line here protects nothing: it records why there is no rule. A new table that holds a person's
+ * or an org's rows gets a rule in acl/models/*, not a line here. NOT_YET, WORKSPACE, NO_ORG,
+ * CONNECTORS and `via` are the tables still to rule; to take one off, give it a rule.
  */
 import type { Prisma } from "@prisma/client";
 
 const IDENTITY = "identity and membership: read to build the principal and check roles";
-const CATALOG = "platform-wide catalog, the same for every org";
+const CATALOG = "platform-wide, the same for every org";
+const CONNECTORS = "shared built-ins and each org's custom connectors: only lib/connector-visibility.ts keeps those apart; not ruled yet";
 const WORKSPACE = "keyed by Spaces workspace, not org: not ruled yet";
-const NOT_YET = "not ruled yet: only the route guards check access";
-const via = (parent: string) => `no owner or org column of its own: reached through its ${parent}`;
+const NO_ORG = "holds people's rows but has no org column: a rule needs one first; not ruled yet";
+const NOT_YET = "not ruled yet: only the route guards and the queries' own filters check access";
+const via = (parent: string) => `belongs to its ${parent}, which decides access: not checked here`;
 
 export const UNRULED = {
   // Identity
@@ -22,23 +24,24 @@ export const UNRULED = {
   OrgMember: IDENTITY,
   UserRole: IDENTITY,
   UserSurfaceIdentity: IDENTITY,
-  SurfaceAccessToken: IDENTITY,
-  GatewayIdentity: IDENTITY,
+  // A person's surface token hashes. No code reads it.
+  SurfaceAccessToken: NOT_YET,
+  GatewayIdentity: "links a gateway's external user to a person, read when a gateway run starts",
   // Catalogs
   Surface: CATALOG,
-  Tool: CATALOG,
+  Tool: CONNECTORS,
   Gateway: CATALOG,
-  McpServer: CATALOG,
+  McpServer: CONNECTORS,
   LlmModelPrice: CATALOG,
   // Workspace-keyed
-  ArtifactAppRecord: WORKSPACE,
+  ArtifactAppRecord: "keyed by Spaces workspace and, for private rows, the viewer (owner): not ruled yet",
   EntityTypeDefinition: WORKSPACE,
   EntityExtractionRun: WORKSPACE,
   // Rows of a parent model
   ChannelAuthState: via("connected surface"),
   SurfaceAgent: via("agent"),
   SurfaceAgentInstall: via("surface agent"),
-  WorkflowGlobalRequest: via("workflow"),
+  WorkflowGlobalRequest: NO_ORG,
   AgentSpacesInstall: via("agent"),
   SkillFile: via("skill"),
   AgentSkill: via("agent"),
@@ -56,7 +59,7 @@ export const UNRULED = {
   ActiveGoal: NOT_YET,
   Agent: NOT_YET,
   AgentAuditLog: NOT_YET,
-  AgentChainWorkflow: NOT_YET,
+  AgentChainWorkflow: NO_ORG,
   AgentCuratorState: NOT_YET,
   AgentDelegationGrant: NOT_YET,
   AgentImprovementCandidate: NOT_YET,
@@ -68,18 +71,19 @@ export const UNRULED = {
   AgentRunToolStats: NOT_YET,
   AgentShare: NOT_YET,
   AgentWidgetBinding: NOT_YET,
-  ArtifactApp: NOT_YET,
-  ArtifactAppRestore: NOT_YET,
-  ArtifactAppVersion: NOT_YET,
+  ArtifactApp: WORKSPACE,
+  ArtifactAppRestore: WORKSPACE,
+  ArtifactAppVersion: WORKSPACE,
   ArtifactComment: NOT_YET,
-  ChannelAgentChainBinding: NOT_YET,
+  // Matched by agent slug alone, so across orgs (agentChainWorkflowRepository, /debug chain).
+  ChannelAgentChainBinding: NO_ORG,
   ChatProjectKnowledge: NOT_YET,
   ConnectedSurface: NOT_YET,
   CustomConnector: NOT_YET,
-  EvalConversation: NOT_YET,
-  EvalFolder: NOT_YET,
+  EvalConversation: NO_ORG,
+  EvalFolder: NO_ORG,
   EvalGeneration: NOT_YET,
-  EvalJudge: NOT_YET,
+  EvalJudge: NO_ORG,
   ExperimentRun: NOT_YET,
   FastSubagentCall: NOT_YET,
   GatewayServiceRequest: NOT_YET,
@@ -97,7 +101,7 @@ export const UNRULED = {
   NudgeLog: NOT_YET,
   OpenLoop: NOT_YET,
   ProactivePrefs: NOT_YET,
-  ServiceRegistry: NOT_YET,
+  ServiceRegistry: "keyed by gateway tenant, shared by every org",
   SharedProviderCredential: NOT_YET,
   Skill: NOT_YET,
   SubagentDefinition: NOT_YET,
@@ -111,5 +115,5 @@ export const UNRULED = {
   UserProviderCredentials: NOT_YET,
   UserSubagentConfig: NOT_YET,
   XorReviewSample: NOT_YET,
-  XyneColleagueConfig: NOT_YET,
+  XyneColleagueConfig: CATALOG,
 } satisfies { [M in Prisma.ModelName]?: string };

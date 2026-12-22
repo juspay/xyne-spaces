@@ -1,7 +1,7 @@
 /**
  * ACL lint rules (src/acl): every route has a guard, and nothing goes around the ACL. Where a file
- * has to, eslint.config.mjs turns that one rule off for it, with the reason; those lists may only
- * shrink.
+ * has to, eslint.config.mjs turns that one rule off for it, with the reason; a new file on one of
+ * those lists needs review. The rules catch ordinary code, not every way of writing it.
  *
  * The coverage test (src/acl/coverage.test.ts) checks the mounted routes; route-needs-guard checks
  * every route call in every file, as it is written. A route is recognised by its shape, not by what its router is called: `<anything>.<verb>(path,
@@ -28,6 +28,15 @@ function startsWithSlash(node) {
   return false;
 }
 
+const WRAPPERS = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "ChainExpression"]);
+
+/** The expression inside `… as T`, `… satisfies T`, `…!` and `(a?.b)`. */
+function unwrap(node) {
+  let inner = node;
+  while (inner && WRAPPERS.has(inner.type)) inner = inner.expression;
+  return inner;
+}
+
 /** The value a `const` identifier is initialised with, when it is one in scope. */
 function constInit(context, node) {
   let scope = context.sourceCode.getScope(node);
@@ -35,10 +44,7 @@ function constInit(context, node) {
     const variable = scope.set.get(node.name);
     if (variable) {
       const def = variable.defs[0];
-      let init = def?.type === "Variable" && def.parent?.kind === "const" ? def.node.init : undefined;
-      // `{ … } as const`, `… satisfies T`
-      while (init?.type === "TSAsExpression" || init?.type === "TSSatisfiesExpression") init = init.expression;
-      return init;
+      return unwrap(def?.type === "Variable" && def.parent?.kind === "const" ? def.node.init : undefined);
     }
     scope = scope.upper;
   }
@@ -84,31 +90,45 @@ function exemptRouters(context) {
   return names;
 }
 
-const IDENTITY_HEADERS = new Set(["x-user-id", "x-spaces-user-id"]);
-/** The Prisma client's raw query methods, tagged and "Unsafe". */
-const RAW_SQL = /^\$(query|execute)Raw(Unsafe)?$/;
+/** Who the caller is, their org and their role, as the auth gate sets them (middleware/require-auth.ts). */
+const IDENTITY_HEADERS = new Set(["x-user-id", "x-spaces-user-id", "x-org-id", "x-user-role", "x-spaces-workspace-id", "x-spaces-org-member-id"]);
+/** The Prisma client's raw query methods, tagged, "Unsafe" and "Typed". */
+const RAW_SQL = /^\$(query|execute)Raw(Unsafe|Typed)?$/;
 
-/** What limits a raw query to the caller's rows: the ACL's own filter, or the metrics' (lib/metrics-core.ts, lib/metric-sessions.ts). */
-const SCOPED = /\b(rawScope|windowPredicate|statsWindowPredicate|sessionFilter|filteredSource)\(/;
+/** What limits a raw read of a ruled table: rawScope() for its model, or the metrics' own filters. */
+const METRICS_FILTERS = {
+  agent_runs: /\b(windowPredicate|statsWindowPredicate|sessionFilter|filteredSource)\(/,
+  memory_recall_hits: /\brecallScope\(/,
+};
 
-/** The ruled table a piece of SQL names, if any: after a keyword, or quoted (a fragment such as `"agent_runs" r`). */
-function ruledTableIn(sql) {
-  for (const [, afterKeyword, quoted] of sql.matchAll(/\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:ONLY\s+)?"?(\w+)|"(\w+)"/gi)) {
-    const table = afterKeyword ?? quoted;
-    if (ruledTables().has(table)) return table;
-  }
-  return undefined;
+function hasFilter(source, table, model) {
+  return new RegExp(`\\brawScope\\(\\s*["']${model}["']`).test(source) || !!METRICS_FILTERS[table]?.test(source);
+}
+
+/** A string the source spells out: a literal, a template with no `${}`, or a const holding one. */
+function staticString(context, node) {
+  const value = unwrap(node?.type === "Identifier" ? constInit(context, node) : node);
+  if (value?.type === "Literal" && typeof value.value === "string") return value.value;
+  return value?.type === "TemplateLiteral" && !value.expressions.length ? value.quasis[0].value.cooked : undefined;
 }
 
 function propertyName(node) {
-  if (node.type !== "MemberExpression") return undefined;
+  if (node?.type !== "MemberExpression") return undefined;
   if (!node.computed && node.property.type === "Identifier") return node.property.name;
   return typeof node.property.value === "string" ? node.property.value : undefined;
 }
 
-/** `<x>.headers["x-user-id"]` (or the Spaces id). */
-function isIdentityHeader(node) {
-  return node.type === "MemberExpression" && propertyName(node.object) === "headers" && IDENTITY_HEADERS.has(propertyName(node));
+/** `<x>.headers["x-user-id"]`, or another identity header, however it is cast. */
+function isIdentityHeader(context, target) {
+  const node = unwrap(target);
+  if (node?.type !== "MemberExpression" || propertyName(unwrap(node.object)) !== "headers") return false;
+  return IDENTITY_HEADERS.has(node.computed ? staticString(context, node.property) : node.property.name);
+}
+
+/** `req.headers` itself. */
+function isRequestHeaders(target) {
+  const node = unwrap(target);
+  return propertyName(node) === "headers" && ["req", "request"].includes(node.object.name);
 }
 
 /** What takes SQL text: `Prisma.sql`, `Prisma.raw`, and the client's raw queries. */
@@ -117,10 +137,21 @@ function isSqlCall(callee) {
   return RAW_SQL.test(name ?? "") || (callee.object?.name === "Prisma" && (name === "sql" || name === "raw"));
 }
 
-function checkScope(context, node) {
-  const text = node.type === "TemplateLiteral" ? node.quasis.map((q) => q.value.raw).join(" ? ") : node.type === "Literal" ? String(node.value) : "";
-  const table = ruledTableIn(text);
-  if (table && !SCOPED.test(context.sourceCode.getText(node))) context.report({ node, messageId: "refused", data: { table } });
+/** Refuses SQL naming a ruled table without that table's filter beside it. It checks the filter is there, not that it is right. */
+function checkScope(context, arg) {
+  const node = unwrap(arg.type === "Identifier" ? constInit(context, arg) : arg);
+  if (!node) return;
+  const source = context.sourceCode.getText(node);
+  const sql = node.type === "TemplateLiteral" ? node.quasis.map((q) => q.value.raw).join(" ? ") : source;
+  const words = new Set(sql.toLowerCase().match(/\w+/g));
+  for (const [table, model] of ruledTables()) {
+    if (words.has(table) && !hasFilter(source, table, model)) context.report({ node: arg, messageId: "refused", data: { table, model } });
+  }
+}
+
+/** `import { <name> } from …`, under any local name; not a type import. */
+function importsValue(node, name) {
+  return (node.imported.name ?? node.imported.value) === name && node.importKind !== "type" && node.parent.importKind !== "type";
 }
 
 const rule = (description, message, create) => ({
@@ -137,20 +168,30 @@ export default {
         NewExpression(node) {
           if (node.callee.type === "Identifier" && node.callee.name === "PrismaClient") context.report({ node, messageId: "refused" });
         },
+        ImportSpecifier(node) {
+          if (importsValue(node, "PrismaClient")) context.report({ node, messageId: "refused" });
+        },
+        MemberExpression(node) {
+          if (propertyName(node) === "PrismaClient") context.report({ node, messageId: "refused" });
+        },
       }),
     ),
     "no-raw-sql": rule(
       "raw SQL only in the files listed for it",
-      "Raw SQL skips the database rules: use the query builder, or add the file to the raw SQL list in eslint.config.mjs with its reason",
+      "Raw SQL skips the database rules: use the query builder. If it has no query-builder form, listing the file in eslint.config.mjs needs review",
       (context) => ({
         MemberExpression(node) {
           if (RAW_SQL.test(propertyName(node) ?? "")) context.report({ node, messageId: "refused" });
+        },
+        // lib/metrics-sql.ts runs whatever SQL it is given
+        CallExpression(node) {
+          if (node.callee.name === "runAnalytics" || propertyName(node.callee) === "runAnalytics") context.report({ node, messageId: "refused" });
         },
       }),
     ),
     "raw-sql-needs-scope": rule(
       "raw SQL on a table with a rule carries the ACL filter",
-      "This SQL names \"{{table}}\", which has a database rule that raw SQL skips: put rawScope() (acl/raw-scope.ts) in the same query",
+      "This SQL names \"{{table}}\", which has a database rule that raw SQL skips: put rawScope(\"{{model}}\") (acl/raw-scope.ts) in the same query",
       (context) => ({
         // Prisma.sql`…`, and the client's tagged raw queries
         TaggedTemplateExpression(node) {
@@ -167,23 +208,35 @@ export default {
       "only the auth gate sets who the caller is",
       "Only the auth gate (middleware/require-auth.ts) sets or clears the caller's identity headers",
       (context) => ({
+        CallExpression(node) {
+          if (context.sourceCode.getText(node.callee) === "Object.assign" && isRequestHeaders(node.arguments[0])) context.report({ node, messageId: "refused" });
+        },
         AssignmentExpression(node) {
-          if (isIdentityHeader(node.left)) context.report({ node, messageId: "refused" });
+          if (isIdentityHeader(context, node.left) || isRequestHeaders(node.left)) context.report({ node, messageId: "refused" });
         },
         UnaryExpression(node) {
-          if (node.operator === "delete" && isIdentityHeader(node.argument)) context.report({ node, messageId: "refused" });
+          if (node.operator === "delete" && isIdentityHeader(context, node.argument)) context.report({ node, messageId: "refused" });
         },
       }),
     ),
     "no-service-principal": rule(
       "a service principal (rows across people) only in the files listed for it",
-      "A service principal reads across people: act as the person (runAs their principal), or add the file to the service list in eslint.config.mjs with its reason",
+      "A service principal reads across people: act as the person (runAs their principal). Listing the file in eslint.config.mjs needs review",
       (context) => ({
         CallExpression(node) {
           if (node.callee.type === "Identifier" && node.callee.name === "servicePrincipal") context.report({ node, messageId: "refused" });
         },
-        Property(node) {
-          if ((node.key.name ?? node.key.value) === "kind" && node.value.value === "service") context.report({ node, messageId: "refused" });
+        ImportSpecifier(node) {
+          if (importsValue(node, "servicePrincipal")) context.report({ node, messageId: "refused" });
+        },
+        MemberExpression(node) {
+          if (propertyName(node) === "servicePrincipal") context.report({ node, messageId: "refused" });
+        },
+        // `{ kind: "service", name }`: a principal has a name, so another object's `kind` isn't one
+        ObjectExpression(node) {
+          const prop = (key) => node.properties.find((p) => p.type === "Property" && !p.computed && (p.key.name ?? p.key.value) === key);
+          const named = prop("name") || node.properties.some((p) => p.type === "SpreadElement");
+          if (named && staticString(context, prop("kind")?.value) === "service") context.report({ node, messageId: "refused" });
         },
       }),
     ),
