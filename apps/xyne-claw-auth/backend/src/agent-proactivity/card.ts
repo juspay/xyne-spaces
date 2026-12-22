@@ -10,6 +10,9 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
+import { currentPrincipal, runAs } from "../acl/principal.js";
+import { userPrincipal } from "../acl/identity.js";
+import { agentView } from "../acl/policies/agent-run.js";
 import { CONFIG } from "../config.js";
 import { runtimeAuthHeaders } from "../lib/internal-call.js";
 import { createLogger } from "../logger.js";
@@ -84,9 +87,13 @@ type Asked = { question: string; reply?: string };
 /**
  * What people asked the agent when they tagged it in a public channel and it answered,
  * newest first: the words routing has to match. Private channels and DMs stay out,
- * since the card is shown to anyone who can see the agent.
+ * since the card is shown to anyone who can see the agent. Null when the acting principal
+ * may not read them.
  */
-async function askedOf(slug: string, orgId: string, botUserId: string): Promise<{ asked: Asked[]; newest: Date | null }> {
+async function askedOf(slug: string, orgId: string, botUserId: string): Promise<{ asked: Asked[]; newest: Date | null } | null> {
+  // Other people's tagged runs: open only to an editor of the agent (agentView opens them).
+  const p = currentPrincipal();
+  if (!p || !(await agentView(p, slug))) return null;
   const runs = await prisma.agentRun.findMany({
     where: {
       agentSlug: slug,
@@ -146,7 +153,13 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
   const source = cardSource(agent);
   const sourceHash = hashOf(source);
   const current = readGeneratedCard(agent.config);
-  const { asked, newest } = await askedOf(agent.slug, agent.orgId, agent.spacesAppUserId);
+  const seen = await askedOf(agent.slug, agent.orgId, agent.spacesAppUserId);
+  // Without the asked questions, don't overwrite a card that may have them.
+  if (!seen && current && !opts.force) {
+    log.warn(`[card] kept agent=${agent.slug}: its tagged questions aren't readable here`);
+    return current;
+  }
+  const { asked, newest } = seen ?? { asked: [], newest: null };
   const generatedAt = current ? new Date(current.generatedAt).getTime() : 0;
   const newQuestions = newest !== null && newest.getTime() > generatedAt && Date.now() - generatedAt > ASKED_REFRESH_MS;
   if (!opts.force && current?.sourceHash === sourceHash && !newQuestions) return current;
@@ -192,15 +205,21 @@ async function saveCard(agentId: string, card: GeneratedCard): Promise<void> {
   throw new Error("agent config kept changing while saving its routing card");
 }
 
-/** Every agent with a Spaces bot whose card is missing or stale. One at a time: it's an LLM call each. */
+/**
+ * Every agent with a Spaces bot whose card is missing or stale. One at a time: it's an LLM call
+ * each. Each runs as the agent's owner in its org, the editor who may read the questions the
+ * agent was tagged with (askedOf); an agent with no owner keeps its card unless it has none.
+ */
 export async function refreshStaleRoutingCards(): Promise<{ checked: number; failed: number }> {
   const agents = await prisma.agent.findMany({
     where: { enabled: true, spacesAppUserId: { not: null } },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, orgId: true, ownerUserId: true },
   });
   let failed = 0;
   for (const agent of agents) {
-    await refreshRoutingCard(agent.id).catch((err: unknown) => {
+    const refresh = async () =>
+      agent.ownerUserId ? runAs(await userPrincipal(agent.ownerUserId, agent.orgId), () => refreshRoutingCard(agent.id)) : refreshRoutingCard(agent.id);
+    await refresh().catch((err: unknown) => {
       failed += 1;
       log.warn(`[card] refresh failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
     });

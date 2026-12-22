@@ -26,6 +26,7 @@ import { clawMetricsFields, type FinalizeRunInput } from "../repositories/agentR
 import { spacesAppFetch, spacesAppFetchMultipart } from "../surfaces/spaces/client.js";
 import { recordTwinApprovalPending } from "./twinResponseFeedback.js";
 import { buildTwinApprovalFlow, isTwinDelivery, withSpacesAppId, type TwinDelivery } from "xyne-claw-shared";
+import { sealCard } from "../lib/card-signing.js";
 
 const clog = createLogger("webhook");
 
@@ -139,7 +140,8 @@ async function sendDigitalTwinApprovalDm(
     workspaceId: ctx.workspaceId ?? "",
   }, token)) as { channelId: string };
 
-  const twinFlow = withSpacesAppId(buildTwinApprovalFlow({
+  // Signed over its delivery fields: the approve click posts exactly where this card says (flow-action.ts).
+  const twinFlow = sealCard(withSpacesAppId(buildTwinApprovalFlow({
     delivery: delivery,
     ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
     targetChannelId: ctx.channelId,
@@ -153,7 +155,7 @@ async function sendDigitalTwinApprovalDm(
     ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
     dmChannelId: dmResult.channelId,
     spacesBaseUrl: CONFIG.spacesAppUrl,
-  }), ctx.spacesAppId);
+  }), ctx.spacesAppId));
 
   if (attachments?.length) {
     const form = new FormData();

@@ -237,21 +237,21 @@ describe("agent-run policy", () => {
 
 describe("spaces-target policy", () => {
   it("channel: a person must be a member, as Spaces answers to the delivering agent's bot; no agent, no channel", async () => {
-    expect(await target.channel(A, "chan-a", req({ spacesUserId: "spaces-a", agentSlug: "helper" }))).toBe(true);
-    expect(await target.channel(B, "chan-a", req({ spacesUserId: "spaces-b", agentSlug: "helper" }))).toBe(false);
+    expect(await as(A, () => target.channel(A, "chan-a", req({ spacesUserId: "spaces-a", agentSlug: "helper" })))).toBe(true);
+    expect(await as(B, () => target.channel(B, "chan-a", req({ spacesUserId: "spaces-b", agentSlug: "helper" })))).toBe(false);
     // No agent named: no bot to ask, so no channel (a cookie alone gets Spaces' 401).
-    expect(await target.channel(A, "chan-a", req({ cookie: "s=1", spacesUserId: "spaces-a" }))).toBe(false);
+    expect(await as(A, () => target.channel(A, "chan-a", req({ cookie: "s=1", spacesUserId: "spaces-a" })))).toBe(false);
     // Another org's person, with their own Spaces id and their org's agent of that slug: not in it.
-    expect(await target.channel(C, "chan-a", req({ spacesUserId: "spaces-c", agentSlug: "helper" }))).toBe(false);
+    expect(await as(C, () => target.channel(C, "chan-a", req({ spacesUserId: "spaces-c", agentSlug: "helper" })))).toBe(false);
   });
 
   it("channel: an existing job's or run's own agent delivers, whatever agent the body names", async () => {
     const at = (params: Record<string, string>, agentSlug: string) =>
       ({ ...req({ spacesUserId: "spaces-a", agentSlug }), params }) as unknown as Request;
-    expect(await target.channel(A, "chan-a", at({ id: "job-a" }, "no-such-agent"))).toBe(true);
-    expect(await target.channel(A, "chan-a", at({ sessionId: "sess-a" }, "no-such-agent"))).toBe(true);
+    expect(await as(A, () => target.channel(A, "chan-a", at({ id: "job-a" }, "no-such-agent")))).toBe(true);
+    expect(await as(A, () => target.channel(A, "chan-a", at({ sessionId: "sess-a" }, "no-such-agent")))).toBe(true);
     // A new job (no job or run yet): the body's agent.
-    expect(await target.channel(A, "chan-a", at({}, "no-such-agent"))).toBe(false);
+    expect(await as(A, () => target.channel(A, "chan-a", at({}, "no-such-agent")))).toBe(false);
   });
 
   it("channel / conversation: a run delivers only to its own run's channel and thread", async () => {

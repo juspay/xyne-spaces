@@ -458,6 +458,19 @@ export function signAction(action: Record<string, unknown>): string {
   return hmac(CONFIG.actionSigningKey, canonicalActionPayload(action));
 }
 
+/** The fields an agent-call proposal card's HMAC covers (minted in postAgentCallProposal, checked by flow-action). */
+export function agentCallPayload(card: {
+  targetAgentSlug: string;
+  task: string;
+  proposerAgentSlug: string;
+  conversationId: string;
+  channelId: string;
+  spacesAppId: string;
+  orgId: string;
+}): Record<string, unknown> {
+  return { actionType: "agent-call", ...card };
+}
+
 export type WriteActionCore = {
   serverType: string;
   tool: string;
@@ -577,13 +590,16 @@ async function postAgentCallProposal(
     return `propose-agent-call failed: target agent "${targetSlug}" was not found or is not visible to the running user.`;
   }
 
-  const actionPayload = {
-    actionType: "agent-call",
+  // Signed over everything the click acts on: who proposes, in which org, and where the run posts.
+  const actionPayload = agentCallPayload({
     targetAgentSlug: target.slug,
     task,
     proposerAgentSlug: proposer.slug,
     conversationId,
-  };
+    channelId,
+    spacesAppId: proposer.spacesAppId ?? "",
+    orgId: proposer.orgId,
+  });
   const flow = buildAgentCallProposalFlow({
     proposerAgentSlug: proposer.slug,
     proposerAgentName: proposer.name,
@@ -595,7 +611,7 @@ async function postAgentCallProposal(
     channelId,
     signature: signAction(actionPayload),
   });
-  flow.data = { ...(flow.data ?? {}), ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
+  flow.data = { ...(flow.data ?? {}), orgId: proposer.orgId, ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
 
   const postRes = await internalFetch(spacesBotUrl("/chat/postMessage"), {
     method: "POST",
@@ -2268,15 +2284,18 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // this EXCLUDES the ambient Spaces session (xyne-spaces also resolves to
     // source "user") — every spaces-agent run reads Spaces, so marking it
     // would hide nearly everything and defeat the feature. See
-    // isPrivateUserCredential. Fire-and-forget — never block the tool call.
+    // isPrivateUserCredential. It also hides the run from the thread's other
+    // members (acl/policies/agent-run.ts sharedRuns), so unmarked means not run.
     if (isPrivateUserCredential(serverType, effective.source)) {
-      agentRunRepository
-        .markUsedUserToken(req.params.sessionId)
-        .catch((e) =>
-          log.warn(
-            `[mcp/call] markUsedUserToken failed for ${req.params.sessionId}: ${errMsg(e)}`,
-          ),
-        );
+      // Not recorded, not run.
+      try {
+        const marked = await agentRunRepository.markUsedUserToken(req.params.sessionId);
+        if (marked.count === 0) log.warn(`[mcp/call] no run row to mark for ${req.params.sessionId}`);
+      } catch (e) {
+        log.warn(`[mcp/call] could not record personal connection use for ${req.params.sessionId}: ${errMsg(e)}`);
+        res.status(503).json({ success: false, error: "Could not record this run's use of your connection; try again" });
+        return;
+      }
     }
 
     // Write tools always require approval — cannot be overridden by agent config.

@@ -196,7 +196,7 @@ import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../confi
 import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
-import { buildMemorySearchTool } from "../memory-search.js";
+import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
 import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
@@ -621,7 +621,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId,
+    memoryBankId: payloadMemoryBankId,
     senderName,
     channelName,
     mode,
@@ -629,7 +629,10 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     planContinuation,
     generateFollowUpSuggestions: shouldGenerateFollowUpSuggestions,
     agentHandoff,
+    orgId,
   } = req.body as ValidatedRunPayload;
+  // Agent memory banks are per org; the queued path (run-execution.ts) derives it the same way.
+  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();

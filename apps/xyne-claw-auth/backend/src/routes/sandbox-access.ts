@@ -4,7 +4,7 @@ import { checkConversationAccess } from "../lib/conversation-access.js";
 import { createLogger } from "../logger.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
-import { principalOf, type PersonPrincipal } from "../acl/principal.js";
+import { addGrant, principalOf, type PersonPrincipal } from "../acl/principal.js";
 
 const log = createLogger("sandbox-access");
 
@@ -24,6 +24,8 @@ export async function resolveSandboxAccess(
 ): Promise<{ allow: boolean; reason: SandboxAccessReason }> {
   if (!SANDBOX_ID_RE.test(sandboxId)) return { allow: false, reason: "invalid-sandbox" };
 
+  // Which of the org's conversations hold this sandbox, whoever posted it: a member of one may open it.
+  addGrant("ConversationArtifact", { refService: "CLAW", refId: sandboxId, orgId: p.orgId ?? { in: [] } }, { read: true });
   const rows = await prisma.conversationArtifact.findMany({
     where: { refService: "CLAW", refId: sandboxId },
     select: { conversationId: true, createdByUserId: true },

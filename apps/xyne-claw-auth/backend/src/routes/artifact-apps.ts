@@ -25,6 +25,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { gcsService } from "../services/storageService.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
+import { addGrant, isPerson, principalOf } from "../acl/principal.js";
+import { orgView } from "../acl/policies/agent-run.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
 import * as artifactApp from "../acl/policies/artifact-app.js";
@@ -936,6 +938,8 @@ const istMidnight = (day: string): Date => new Date(Date.parse(`${day}T00:00:00Z
  *    workspace. No titles, owners or content. Counts can still hint at activity
  *    (in a small workspace, a day's numbers may show a colleague worked on a
  *    private app), so nothing finer than a day per workspace is returned.
+ *    Agent-run counts cover the caller's own runs and every run of the apps they
+ *    own (their app's usage is theirs to see); an agent admin's cover the org's.
  *  - `topApps`: only apps the caller can open (their own, or published), and
  *    only ones with activity in the range.
  *  - `recentErrors`: only agent runs the caller started themselves, on apps they
@@ -963,6 +967,23 @@ artifactAppsRouter.get("/analytics", guard({ who: ["user"] }), async (req: Reque
   if (!workspaceId) {
     res.status(409).json({ success: false, error: "No Spaces workspace for this user" });
     return;
+  }
+
+  // App agent runs are each person's own (ArtifactAppAgentRun's and AgentRun's scope); an app's
+  // owner also sees its runs, whoever started them; an agent admin sees the org's (orgView opens
+  // the org's AgentRun rows too).
+  const p = principalOf(req);
+  if (!isPerson(p) || !p.orgId) {
+    res.status(404).json({ success: false, error: "Not found" });
+    return;
+  }
+  const orgId = p.orgId;
+  const admin = await orgView(p);
+  if (admin) {
+    addGrant("ArtifactAppAgentRun", { orgId }, { read: true });
+  } else {
+    const owned = await prisma.artifactApp.findMany({ where: { workspaceId, ownerUserId: { in: [...p.ids] } }, select: { id: true } });
+    if (owned.length > 0) addGrant("ArtifactAppAgentRun", { orgId, appId: { in: owned.map((a) => a.id) } }, { read: true });
   }
 
   const cacheKey = `${requesterId}:${workspaceId}:${days}`;
@@ -1014,10 +1035,12 @@ artifactAppsRouter.get("/analytics", guard({ who: ["user"] }), async (req: Reque
   ]);
   const truncated = [apps, periodVersions, appRuns].some((rows) => rows.length >= ANALYTICS_ROW_CAP);
 
-  // A run's live state is on claw's AgentRun; the app row only knows dispatch.
+  // A run's live state is on claw's AgentRun; the app row only knows dispatch. The app rows above
+  // are the ones this caller may count, so their runs open for their status.
   const sessionIds = appRuns.map((r) => r.sessionId).filter((s): s is string => Boolean(s));
   const agentRuns: { sessionId: string; status: string; error: string | null }[] = [];
   for (let i = 0; i < sessionIds.length; i += IN_CHUNK) {
+    if (!admin) addGrant("AgentRun", { orgId, sessionId: { in: sessionIds.slice(i, i + IN_CHUNK) } }, { read: true });
     agentRuns.push(
       ...(await prisma.agentRun.findMany({
         where: { sessionId: { in: sessionIds.slice(i, i + IN_CHUNK) } },

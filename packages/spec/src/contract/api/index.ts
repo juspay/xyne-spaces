@@ -699,8 +699,8 @@ export const auth = defineAuth(api, {
       // Checks the proxy header itself; infra lets only the proxies reach it.
       clientManifest: 'public',
     },
-    // The controllers' access checks: INTERNAL_S2S_KEY (s2sKey) for the other services,
-    // claw-auth's service assertion (clawService) for the Claw callbacks and user profile.
+    // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
+    // the transit key routes.
     postAsUser: 'public',
     reactAsUser: 'public',
     getOrCreateDm: 'public',

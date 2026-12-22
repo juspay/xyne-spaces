@@ -19,6 +19,9 @@
 import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
+import { runAs } from "../acl/principal.js";
+import { rawScope } from "../acl/raw-scope.js";
+import { servicePrincipal } from "../acl/identity.js";
 import { selectNegativeSessions, type NegativeSession } from "./failure-curator-detection.js";
 
 import { createLogger } from "../logger.js";
@@ -53,12 +56,14 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export function initFailureCuratorWorker(): void {
   if (timer) return;
   log.info(`[failure-curator-worker] starting, tick=${TICK_MS}ms, minBatch=${MIN_BATCH}`);
-  timer = setInterval(() => { void tickOnce(); }, TICK_MS);
+  // A sweep over every org's agents and their runs; no person is behind it.
+  const tick = () => { void runAs(servicePrincipal("scheduler"), tickOnce); };
+  timer = setInterval(tick, TICK_MS);
   // Don't keep the process alive just for the worker.
   timer.unref?.();
   // Run once at startup so the first results land in minutes, not an hour.
   // Delayed 30s so the rest of the app has time to settle.
-  setTimeout(() => { void tickOnce(); }, 30_000).unref?.();
+  setTimeout(tick, 30_000).unref?.();
 }
 
 export function closeFailureCuratorWorker(): void {
@@ -77,6 +82,7 @@ async function tickOnce(): Promise<void> {
     const active = await prisma.$queryRaw<Array<{ orgId: string; agentSlug: string }>>`
       SELECT DISTINCT "orgId", "agentSlug" FROM "agent_runs"
        WHERE "completedAt" >= ${since}
+         AND ${rawScope("AgentRun")}
          AND "orgId" IS NOT NULL
        LIMIT 200
     `;
@@ -298,6 +304,7 @@ export async function backfillFailureCurator(opts: {
     agentPairs = await prisma.$queryRaw<Array<{ orgId: string; agentSlug: string }>>`
       SELECT DISTINCT "orgId", "agentSlug" FROM "agent_runs"
        WHERE "completedAt" >= ${since}
+         AND ${rawScope("AgentRun")}
          AND "orgId" IS NOT NULL
     `;
     agentPairs = agentPairs.sort((a, b) => a.agentSlug.localeCompare(b.agentSlug) || a.orgId.localeCompare(b.orgId));

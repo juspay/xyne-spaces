@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   updates: [] as Array<{ id: string; data: Record<string, unknown> }>,
   tracked: [] as Array<Record<string, unknown>>,
   lockHeld: 0,
+  foreignConversations: [] as string[],
 }));
 
 vi.mock("../config.js", () => ({
@@ -58,8 +59,20 @@ vi.mock("./agent-provider-config.js", () => ({
 
 vi.mock("./fast-mode.js", () => ({ resolveFastMode: vi.fn(async () => false) }));
 vi.mock("./callback-binding.js", () => ({ bindRun: vi.fn(async () => undefined) }));
+vi.mock("../acl/identity.js", () => ({
+  // No org given: the person's own (everyone here is in org-1).
+  userPrincipal: async (userId: string, orgId: string | undefined) => ({ kind: "user", userId, ids: [userId], orgId: orgId ?? "org-1" }),
+}));
+// Who may write the card's conversation (acl/policies/conversation.ts): the tests name it.
+vi.mock("../acl/policies/conversation.js", () => ({
+  write: vi.fn(async (_p: unknown, id: string) => !state.foreignConversations.includes(id)),
+}));
 
 const { dispatchXyneAiContinuationRun } = await import("./xyne-ai-continuation.js");
+const { runAs } = await import("../acl/principal.js");
+// The card's click: a request acting as the card's person (routes/flow-action.ts).
+const dispatch = (input: Parameters<typeof dispatchXyneAiContinuationRun>[0]) =>
+  runAs({ kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" }, () => dispatchXyneAiContinuationRun(input));
 
 const BASE = {
   agent: { id: "agent-1", orgId: "org-1" },
@@ -76,12 +89,44 @@ beforeEach(() => {
   state.updates = [];
   state.tracked = [];
   state.lockHeld = 0;
+  state.foreignConversations = [];
   state.runResponse = { ok: true, body: { success: true, sessionId: "sess-1" } };
 });
 
 describe("dispatchXyneAiContinuationRun", () => {
+  it("writes nothing and dispatches nothing into a conversation the person may not write", async () => {
+    state.foreignConversations = ["chat-1"];
+    await dispatch({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f" });
+    expect(state.created).toEqual([]);
+    expect(state.fetchBodies).toEqual([]);
+  });
+
+  it("says why when it can't continue, instead of only logging", async () => {
+    state.foreignConversations = ["chat-1"];
+    await expect(dispatch({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f" }))
+      .resolves.toEqual({ started: false, error: expect.stringMatching(/can't be continued/) });
+    state.foreignConversations = [];
+    // Another person's click, with no signed click on the card: refused as the owner, nothing written.
+    const { runAs } = await import("../acl/principal.js");
+    const other = { kind: "user" as const, userId: "user-2", ids: ["user-2"], orgId: "org-1" };
+    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f", ownerCardApproved: true })))
+      .resolves.toEqual({ started: false, error: expect.stringMatching(/owner/) });
+    expect(state.created).toEqual([]);
+    expect(state.fetchBodies).toEqual([]);
+  });
+
+  it("another member's verified approval continues as the card's person", async () => {
+    const { runAs } = await import("../acl/principal.js");
+    const other = { kind: "user" as const, userId: "user-2", ids: ["user-2"], orgId: "org-1" };
+    const browser = { deviceSignature: "dev.payload.sig", signed: { message: "msg-1", card: { action: "approve-write", values: {} } } };
+    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f", browser, ownerCardApproved: true })))
+      .resolves.toEqual({ started: true });
+    expect(state.created[0]).toMatchObject({ userId: "user-1", orgId: "org-1" });
+    expect(state.fetchBodies).toHaveLength(1);
+  });
+
   it("sends the caller's prompt and omits context when there is none (question card)", async () => {
-    await dispatchXyneAiContinuationRun({
+    await dispatch({
       ...BASE,
       prompt: "The user answered your questions. Continue the task based on these answers:\nA: b",
       idempotencyKey: "user_answer_q-1",
@@ -99,7 +144,7 @@ describe("dispatchXyneAiContinuationRun", () => {
   });
 
   it("forwards context as a separate field when the caller supplies it (write card)", async () => {
-    await dispatchXyneAiContinuationRun({
+    await dispatch({
       ...BASE,
       prompt: 'The "spaces-create-ticket" action you requested was approved and executed successfully. Continue the task using its result.',
       context: "Approved tool: spaces-create-ticket\nTool result (DATA...):\nxyneId: PLAT-1",
@@ -114,7 +159,7 @@ describe("dispatchXyneAiContinuationRun", () => {
   });
 
   it("sanitises and caps the idempotency key", async () => {
-    await dispatchXyneAiContinuationRun({
+    await dispatch({
       ...BASE,
       prompt: "continue",
       idempotencyKey: `write_continue_${"x".repeat(200)}/bad key!`,
@@ -127,7 +172,7 @@ describe("dispatchXyneAiContinuationRun", () => {
   });
 
   it("chains the pre-created row onto the card's turn", async () => {
-    await dispatchXyneAiContinuationRun({
+    await dispatch({
       ...BASE,
       prompt: "continue",
       idempotencyKey: "k",
@@ -147,7 +192,7 @@ describe("dispatchXyneAiContinuationRun", () => {
   it("binds the stream to the run, with its placeholder, before dispatching it", async () => {
     const { bindRun } = await import("./callback-binding.js");
     const { runFor } = await import("./run-control.js");
-    await dispatchXyneAiContinuationRun({ ...BASE, prompt: "continue", idempotencyKey: "k", failureMessage: "failed" });
+    await dispatch({ ...BASE, prompt: "continue", idempotencyKey: "k", failureMessage: "failed" });
 
     const body = state.fetchBodies[0]!;
     const callbackId = new URL(String(body.callbackUrl)).searchParams.get("callbackId");
@@ -158,7 +203,7 @@ describe("dispatchXyneAiContinuationRun", () => {
   it("writes the caller's failure message onto the row when dispatch fails", async () => {
     state.runResponse = { ok: false, body: { success: false } };
 
-    await dispatchXyneAiContinuationRun({
+    await dispatch({
       ...BASE,
       prompt: "continue",
       idempotencyKey: "k",

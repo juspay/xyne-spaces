@@ -1,5 +1,6 @@
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 import { ingestDeliveredArtifact } from "./conversation-artifact-signals.js";
 import { designShareUrl, upsertDesignShare } from "../routes/design-shares.js";
 import { setArtifactVersionRef } from "./conversation-artifacts.js";
@@ -51,7 +52,7 @@ export async function recordDeliveredArtifacts(
   const isLearn = /^\/learn(?:\s|$)/.test(task?.trimStart().toLowerCase() ?? "");
   const designCommand = deliveredDesignCommand(task);
   const designHtml =
-    designCommand && orgId && args.allowDesignShare !== false ? findDeliveredHtml(attachments) : undefined;
+    designCommand && orgId && args.allowDesignShare !== false && !isAgentRunUser(userId) ? findDeliveredHtml(attachments) : undefined;
   // A review room is its own kind, keyed by the delivered file: every run
   // leaves a new room instead of re-pointing one share, and it never enters
   // the design pane where a follow-up message would revise it.
@@ -110,6 +111,9 @@ export async function recordDeliveredArtifacts(
 
   const command = deliveredDesignCommand(task);
   if (!command || !orgId || args.allowDesignShare === false) return NO_DESIGN_SHARE;
+  // A share link is its owner's to revoke (routes/design-shares.ts). The agent's own run has no
+  // person who could, so it gets none; the file itself is still delivered.
+  if (isAgentRunUser(userId)) return NO_DESIGN_SHARE;
   const html = findDeliveredHtml(attachments);
   if (!html) return NO_DESIGN_SHARE;
 

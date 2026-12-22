@@ -8,6 +8,9 @@
  * unqualified columns. Aliases are validated because they are spliced, not bound.
  */
 
+import { ownAgentOf } from "../acl/backstop.js";
+import { currentPrincipal, isPerson } from "../acl/principal.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 import type { Request } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
@@ -264,10 +267,20 @@ export async function buildScopedWindow(input: {
   if (!contextOrgId) return { error: "metrics are unavailable: this run has no organisation context" };
   if (!requesterId) return { error: "metrics are unavailable: this run has no requesting user" };
 
+  let agentSlugs = normaliseSlugs(input.agentSlugs ?? []);
+  // Every agent's own runs share the owner "agent", so such a run is pinned to its own agent.
+  if (isAgentRunUser(requesterId)) {
+    const p = currentPrincipal();
+    const own = isPerson(p) ? ownAgentOf(p) : null;
+    if (!own) return { error: "metrics are unavailable: this run names no agent" };
+    if (agentSlugs.some((slug) => slug !== own)) return { error: "an agent's own run sees only that agent's metrics" };
+    agentSlugs = [own];
+  }
+
   const admin = await isAgentAdmin(requesterId, contextOrgId);
   const window = buildWindow({
     days: snapDays(input.days),
-    agentSlugs: normaliseSlugs(input.agentSlugs ?? []),
+    agentSlugs,
     orgId: contextOrgId,
     userId: admin ? undefined : requesterId,
     allOrgs: false,

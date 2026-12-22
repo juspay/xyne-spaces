@@ -536,6 +536,7 @@ router.post(
               const row = await prisma.chatAttachment.create({
                 data: {
                   uploaderUserId: userId,
+                  orgId: run.orgId,
                   storageProvider: "gcs",
                   url: destPath,
                   originalFilename: att.fileName,

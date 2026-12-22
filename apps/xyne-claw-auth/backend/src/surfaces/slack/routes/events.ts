@@ -9,6 +9,8 @@ import { errMsg } from "../../../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../../../db.js";
 import { guard } from "../../../acl/guard.js";
+import { runAs } from "../../../acl/principal.js";
+import { servicePrincipal } from "../../../acl/identity.js";
 import { createLogger } from "../../../logger.js";
 import { getSurfaceAdapter } from "../../../lib/surface-adapter.js";
 import {
@@ -261,13 +263,13 @@ router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Res
     if (surfaceAgent && (event.eventType === "APP_MENTIONED" || event.eventType === "DIRECT_MESSAGE")) {
       // Slack's three-second deadline ends here. Identity auto-link, provider
       // resolution and run dispatch all happen after the response is committed.
-      void processBoundSlackEvent({
+      void runAs(servicePrincipal("slack-ingress"), () => processBoundSlackEvent({
         event,
         surfaceId: tenant.surface.id,
         orgId: tenant.connectedSurface.orgId,
         resolvedUserId: resolved.userId,
         surfaceAgent: surfaceAgent as BoundSlackSurfaceAgent,
-      }).catch(async (error) => {
+      })).catch(async (error) => {
         log.error("[surfaces-slack] asynchronous event dispatch failed", {
           eventId: event.eventId,
           error: errMsg(error),

@@ -29,6 +29,7 @@ import { prisma } from "../db.js";
 import { executeTwinApprovalDelivery, twinDeliveryContextFromFlowData } from "../lib/twin-approval-delivery.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
+import { ActAsRefused } from "../lib/act-as.js";
 import { DeviceSignature, type BrowserRun } from "../lib/transit.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
@@ -78,7 +79,7 @@ import { applyAgentToolAction, AGENT_TOOL_SLUGS } from "../lib/agent-tools-apply
 import { applyConversationFork } from "../lib/conversation-fork.js";
 import { registerRunRecovery } from "../queue/run-recovery-worker.js";
 import { enqueueDelayedJob, enqueueCronJob, type ScheduledJobData } from "../queue/scheduled-jobs-queue.js";
-import { retryNowByToken, cancelProviderRetry } from "../queue/provider-retry-worker.js";
+import { retryNowByToken, cancelRetryByToken } from "../queue/provider-retry-worker.js";
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 
 import { createLogger } from "../logger.js";
@@ -89,7 +90,8 @@ import { checkConversationAccess } from "../lib/conversation-access.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
-import { enterAs } from "../acl/principal.js";
+import { currentPrincipal, enterAs, isSelf, principalOf, type PersonPrincipal } from "../acl/principal.js";
+import { cardSealed, hasCardSignature } from "../lib/card-signing.js";
 import { userPrincipal } from "../acl/identity.js";
 import { unregisteredUserTemplate } from "../constants.js";
 const log = createLogger("flow-action");
@@ -122,8 +124,23 @@ function flagUserTokenRun(conversationId: string | undefined, agentSlug: string 
 const AGENT_CALL_CONSUMED_TTL_SEC = 24 * 60 * 60;
 const GOAL_ACTION_TTL_SEC = 24 * 60 * 60;
 const LEGACY_WRITE_CARD_TTL_SEC = 24 * 60 * 60;
-const LEGACY_GOAL_CARD_TTL_SEC = 24 * 60 * 60;
 const PLAN_ACTION_CONSUMED_TTL_SEC = 24 * 60 * 60;
+const SEALED_CARD_CLAIM_TTL_SEC = 30 * 24 * 60 * 60;
+
+/** The answer to a click on a card with no signature of ours: Spaces keeps cards for good. */
+const CARD_EXPIRED: AppActionResponse = { type: "error", message: "This card has expired — ask again." };
+
+/** A sealed card acts once: the first click claims its signature (unique per card, card-signing.ts). */
+async function claimSealedCard(data: Record<string, unknown>): Promise<boolean> {
+  const key = `flow-action:sealed:${String(data["cardSignature"])}`;
+  const result = await redisService.getConnection().set(key, "1", "EX", SEALED_CARD_CLAIM_TTL_SEC, "NX");
+  return result === "OK";
+}
+
+/** Give the card back after a click that did nothing (a failed delivery), so it can be tried again. */
+async function releaseSealedCard(data: Record<string, unknown>): Promise<void> {
+  await redisService.getConnection().del(`flow-action:sealed:${String(data["cardSignature"])}`).catch(() => undefined);
+}
 
 async function consumeAgentCallAction(messageId: string): Promise<boolean> {
   if (!messageId) return true;
@@ -155,13 +172,6 @@ async function claimWriteCard(card: string): Promise<boolean> {
 
 async function releaseWriteCard(card: string): Promise<void> {
   await redisService.getConnection().del(writeCardKey(card)).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
-}
-
-async function consumeLegacyGoalCard(messageId: string): Promise<boolean> {
-  if (!messageId) return false;
-  const key = `flow-action:legacy-goal:${messageId}`;
-  const result = await redisService.getConnection().set(key, "1", "EX", LEGACY_GOAL_CARD_TTL_SEC, "NX");
-  return result === "OK";
 }
 
 /** A proposed plan card is single-use. This closes the replay window between
@@ -328,7 +338,13 @@ async function postAsSpacesApp(bot: BotRef, path: string, body: Record<string, u
   return r.json();
 }
 
-async function findAgentForFlow(agentSlug: string | undefined, spacesAppId?: string, orgId?: string): Promise<{
+/** The org a click acts in: the clicking person's (actAsClicker). */
+function clickOrg(): string | undefined {
+  return currentPrincipal()?.kind === "user" ? (currentPrincipal() as PersonPrincipal).orgId : undefined;
+}
+
+/** A card's agent, in `orgId` only (the click's org, or the card writer's). */
+async function findAgentForFlow(agentSlug: string | undefined, spacesAppId: string | undefined, orgId: string | undefined): Promise<{
   id: string;
   orgId: string;
   slug: string;
@@ -336,11 +352,15 @@ async function findAgentForFlow(agentSlug: string | undefined, spacesAppId?: str
   spacesAppId: string | null;
   config?: unknown;
 } | null> {
+  if (!orgId) {
+    log.error(`[flow-action] no org for agent lookup slug=${agentSlug ?? "default"}; refusing`);
+    return null;
+  }
   if (spacesAppId) {
     return prisma.agent.findFirst({
       where: {
         spacesAppId,
-        ...(orgId ? { orgId } : {}),
+        orgId,
         ...(agentSlug ? { slug: agentSlug } : {}),
       },
     });
@@ -350,7 +370,7 @@ async function findAgentForFlow(agentSlug: string | undefined, spacesAppId?: str
     return null;
   }
   const matches = await prisma.agent.findMany({
-    where: { slug: agentSlug, ...(orgId ? { orgId } : {}) },
+    where: { slug: agentSlug, orgId },
     take: 2,
   });
   if (matches.length > 1) {
@@ -365,7 +385,7 @@ async function findAgentForFlow(agentSlug: string | undefined, spacesAppId?: str
 
 /** The agent's bot for this click: a current token and its bot user, or null when it can't post here. */
 async function getAgentTokenAndUserId(agentSlug: string | undefined, spacesAppId?: string): Promise<{ bot: BotRef; token: string; userId: string } | null> {
-  const agent = await findAgentForFlow(agentSlug, spacesAppId);
+  const agent = await findAgentForFlow(agentSlug, spacesAppId, clickOrg());
   if (!agent) return null;
   const bot = flowBot(agent.id);
   const auth = await getAgentBotAuth(bot.clawAgentId, bot.workspaceId);
@@ -482,11 +502,16 @@ async function replaceFlowCardWithFlow(
   }
 }
 
+/** What an approver's card says when the act-as check refused its continuation. */
+const CONTINUATION_REFUSED = "Only the card's owner, or an approval signed on this card, can continue it.";
+
 /**
  * Dispatch a NEW run seeded with the approved tool's result so the agent's
  * session actually knows what happened (e.g. which ticket was created).
- * Runs under the APPROVING user's identity. Mirrors the user-answer handler.
+ * Runs as the card's person (`writeUserId`): the clicker themselves, or, on an automation card
+ * another member approved (`ownerCardApproved`), its owner on the approver's signed click.
  * The result is passed as untrusted DATA (prompt-injection safe).
+ * Returns why no run started, for the card to say; undefined when one did.
  */
 async function dispatchContinuationRun(opts: {
   writeUserId: string;
@@ -498,7 +523,9 @@ async function dispatchContinuationRun(opts: {
   resultText: string;
   /** The click's signature (cardRun): the data plane words the run from the click. */
   browser: BrowserRun;
-}): Promise<void> {
+  /** An automation card, approved by another member of its org (lib/run-control.ts RunFor). */
+  ownerCardApproved?: boolean | undefined;
+}): Promise<string | undefined> {
   try {
     // The card-baked writeUserId may be a legacy raw Spaces id or a canonical
     // Claw id depending on when the card was posted — Claw-owned rows and the
@@ -510,7 +537,7 @@ async function dispatchContinuationRun(opts: {
       (await prisma.user.findUnique({ where: { id: writeUserId }, select: { orgId: true } }))?.orgId;
     if (!orgId) {
       log.error(`[flow-action] continuation: no orgId for user=${writeUserId} agent=${opts.agentSlug ?? "(default)"}`);
-      return;
+      return `Could not continue after ${opts.tool}.`;
     }
     const agent = await findAgentForFlow(opts.agentSlug, opts.spacesAppId, orgId);
     const botUserId = agent ? (await getAgentBotAuth(agent.id, flowWorkspace.getStore() ?? null))?.botUserId ?? "" : "";
@@ -528,9 +555,13 @@ async function dispatchContinuationRun(opts: {
         callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
         progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
       },
-      { userId: writeUserId, browser: opts.browser },
+      { userId: writeUserId, browser: opts.browser, ...(opts.ownerCardApproved ? { ownerCardApproved: true } : {}) },
     );
-    const sessionId = run.ok ? run.sessionId : undefined;
+    if (!run.ok) {
+      log.warn(`[flow-action] continuation after ${opts.tool} not started: ${run.error}`);
+      return `Could not continue after ${opts.tool}: ${run.error}`;
+    }
+    const sessionId = run.sessionId;
     if (sessionId && agent) {
       await setSession(sessionId, {
         mentionedUserId: botUserId,
@@ -550,8 +581,14 @@ async function dispatchContinuationRun(opts: {
       });
     }
     log.info(`[flow-action] continuation run dispatched after ${opts.tool} (session=${sessionId})`);
+    return undefined;
   } catch (err) {
+    if (err instanceof ActAsRefused) {
+      log.warn(`[flow-action] continuation after ${opts.tool} refused: ${err.message}`);
+      return CONTINUATION_REFUSED;
+    }
     log.error("[flow-action] Failed to dispatch continuation run:", err);
+    return `Could not continue after ${opts.tool}.`;
   }
 }
 
@@ -565,17 +602,18 @@ async function dispatchXyneAiWriteContinuation(opts: {
   resultText: string;
   card: XyneAiWriteCard;
   browser: BrowserRun;
-}): Promise<void> {
+  ownerCardApproved?: boolean | undefined;
+}): Promise<string | undefined> {
   const orgId = (
     await prisma.user.findUnique({ where: { id: opts.writeUserId }, select: { orgId: true } })
   )?.orgId;
   if (!orgId) {
     log.error(`[flow-action] xyne-ai continuation: no orgId for user=${opts.writeUserId}`);
-    return;
+    return `Could not continue after ${opts.tool}.`;
   }
   const agent = await findAgentForFlow(opts.agentSlug, opts.spacesAppId, orgId);
   const trimmed = trimForPrompt(opts.resultText);
-  await dispatchXyneAiContinuationRun({
+  const started = await dispatchXyneAiContinuationRun({
     agent,
     agentSlug: opts.agentSlug ?? agent?.slug ?? "",
     conversationId: opts.card.conversationId,
@@ -587,7 +625,9 @@ async function dispatchXyneAiWriteContinuation(opts: {
     idempotencyKey: `write_continue_${opts.card.screenId}`,
     failureMessage: `Could not continue after ${opts.tool}.`,
     chatMessageId: opts.card.chatMessageId,
+    ...(opts.ownerCardApproved ? { ownerCardApproved: true } : {}),
   });
+  return started.started ? undefined : started.error;
 }
 
 /** Spaces replaces its card with this line as message text; with no channel
@@ -715,17 +755,21 @@ async function finishWriteSuccess(opts: {
   afterCard?: (() => void) | undefined;
   /** The click's signature for the continuation run (approve/retry & continue). */
   cardRun?: BrowserRun | undefined;
+  /** An automation card another member approved: the continuation is still its owner's. */
+  ownerCardApproved?: boolean | undefined;
 }): Promise<void> {
   const { heading, details } = summarizeToolResult(opts.tool, opts.resultText);
-  const flow = buildWriteResultFlow({
+  const resultFlow = (notContinued?: string) => buildWriteResultFlow({
     tool: opts.tool,
     ok: true,
     heading,
     details: [
       ...(opts.facts ? factDetails(opts.facts) : details),
       ...(opts.approvedBy ? [{ label: "Approved by", value: opts.approvedBy }] : []),
+      ...(notContinued ? [{ label: "Not continued", value: notContinued }] : []),
     ],
   });
+  const flow = resultFlow();
   resolveXyneAiPendingAction(opts.xyneAi, "approved");
   await deliverWriteCardUpdate({
     messageId: opts.messageId,
@@ -751,28 +795,41 @@ async function finishWriteSuccess(opts: {
   if (resumed.handled) return;
 
   if (opts.cardRun) {
-    if (opts.xyneAi) {
-      await dispatchXyneAiWriteContinuation({
-        writeUserId: opts.writeUserId,
+    const notContinued = opts.xyneAi
+      ? await dispatchXyneAiWriteContinuation({
+          writeUserId: opts.writeUserId,
+          agentSlug: opts.agentSlug,
+          spacesAppId: opts.spacesAppId,
+          tool: opts.tool,
+          resultText: opts.resultText,
+          card: opts.xyneAi,
+          browser: opts.cardRun,
+          ownerCardApproved: opts.ownerCardApproved,
+        })
+      : await dispatchContinuationRun({
+          writeUserId: opts.writeUserId,
+          agentSlug: opts.agentSlug,
+          spacesAppId: opts.spacesAppId,
+          conversationId: opts.conversationId,
+          channelId: opts.channelId,
+          tool: opts.tool,
+          resultText: opts.resultText,
+          browser: opts.cardRun,
+          ownerCardApproved: opts.ownerCardApproved,
+        });
+    // The card already shows the write's result; it also says why nothing continued.
+    if (notContinued) {
+      const updated = resultFlow(notContinued);
+      await deliverWriteCardUpdate({
+        messageId: opts.messageId,
         agentSlug: opts.agentSlug,
+        flow: opts.xyneAi ? withXyneAiCardFields(updated, opts.xyneAi) : updated,
+        conversationId: opts.conversationId,
+        channelId: opts.channelId,
         spacesAppId: opts.spacesAppId,
-        tool: opts.tool,
-        resultText: opts.resultText,
-        card: opts.xyneAi,
-        browser: opts.cardRun,
+        xyneAi: opts.xyneAi,
       });
-      return;
     }
-    await dispatchContinuationRun({
-      writeUserId: opts.writeUserId,
-      agentSlug: opts.agentSlug,
-      spacesAppId: opts.spacesAppId,
-      conversationId: opts.conversationId,
-      channelId: opts.channelId,
-      tool: opts.tool,
-      resultText: opts.resultText,
-      browser: opts.cardRun,
-    });
   }
 }
 
@@ -843,6 +900,13 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
   // the baked form used for HMAC payloads or Spaces-side delivery.
   const resolveCardUserId = async (cardUserId: string): Promise<string> =>
     (await resolveClawUserIdForSpacesIdentity(cardUserId).catch(() => undefined)) ?? cardUserId;
+  // A click on someone else's card in a shared thread: tell the clicker, leave the card as it is.
+  const onlyCardOwner = async (cardUserId: string, what: string): Promise<void> => {
+    const owner = await prisma.user
+      .findUnique({ where: { id: await resolveCardUserId(cardUserId) }, select: { name: true } })
+      .catch(() => null);
+    res.status(403).json({ type: "error", message: `Only ${owner?.name?.trim() || "the person who asked"} can ${what}.` } satisfies AppActionResponse);
+  };
   const data = (flowJSON.data ?? {}) as Record<string, unknown>;
   const actionType = data["actionType"] as string | undefined;
 
@@ -902,16 +966,18 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Spaces answers first and updates its message after; Xyne AI has to swap
       // the card first, because the client re-reads it on the response.
       const completeWriteSuccess = async (
-        args: Omit<Parameters<typeof finishWriteSuccess>[0], "afterCard" | "cardRun" | "approvedBy">,
+        args: Omit<Parameters<typeof finishWriteSuccess>[0], "afterCard" | "cardRun" | "ownerCardApproved" | "approvedBy">,
         response: AppActionResponse,
       ): Promise<void> => {
+        // Called only after the card's signature is checked below (isAutomationCard).
+        const ownerCardApproved = isAutomationCard;
         if (!xyneAiCard) {
           res.json(response);
           // An agent's own run has no person to continue as.
-          await finishWriteSuccess({ ...args, approvedBy: decidedBy, cardRun: agentCard ? undefined : cardRun });
+          await finishWriteSuccess({ ...args, approvedBy: decidedBy, cardRun: agentCard ? undefined : cardRun, ownerCardApproved });
           return;
         }
-        await finishWriteSuccess({ ...args, cardRun, afterCard: () => res.json(response) });
+        await finishWriteSuccess({ ...args, cardRun, ownerCardApproved, afterCard: () => res.json(response) });
       };
 
       if (!serverType || !tool || !paramsStr || !writeUserId || !signature) {
@@ -954,7 +1020,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Claw-owned lookups need the canonical form of the baked card id.
       const writeClawUserId = await resolveCardUserId(writeUserId);
       const writeUser = agentCard
-        ? await findAgentForFlow(agentSlug, spacesAppId)
+        ? await findAgentForFlow(agentSlug, spacesAppId, clickOrg())
         : await prisma.user.findUnique({ where: { id: writeClawUserId }, select: { orgId: true } });
       if (!writeUser?.orgId) {
         res.status(403).json({ type: "error", message: "Unable to resolve approving user's organization" } satisfies AppActionResponse);
@@ -1198,7 +1264,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           });
           res.json(resp);
           if (cardRun) {
-            await dispatchXyneAiWriteContinuation({
+            const notContinued = await dispatchXyneAiWriteContinuation({
               writeUserId,
               agentSlug,
               spacesAppId,
@@ -1206,16 +1272,27 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
               resultText: outcome.message,
               card: xyneAiCard,
               browser: cardRun,
-            }).catch((err: unknown) =>
-              log.warn("[flow-action] agent-tools continuation failed:", errMsg(err)),
-            );
+              ownerCardApproved: isAutomationCard,
+            }).catch((err: unknown) => {
+              log.warn("[flow-action] agent-tools continuation failed:", errMsg(err));
+              return `Could not continue after ${tool}.`;
+            });
+            if (notContinued) {
+              await finishTextWriteOnRow({
+                card: xyneAiCard,
+                tool,
+                ok: true,
+                heading: outcome.message,
+                details: [...(outcome.note ? [{ label: "Note", value: outcome.note }] : []), { label: "Not continued", value: notContinued }],
+              });
+            }
           }
           return;
         }
         res.json(resp);
         void replaceFlowCardWithText(messageId, agentSlug, `**${outcome.message}**${suffix}`, conversationId, undefined, spacesAppId);
         if (cardRun) {
-          await dispatchContinuationRun({
+          const notContinued = await dispatchContinuationRun({
             writeUserId,
             agentSlug,
             spacesAppId,
@@ -1224,9 +1301,11 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             tool,
             resultText: outcome.message,
             browser: cardRun,
-          }).catch((err: unknown) =>
-            log.warn("[flow-action] agent-tools continuation failed:", errMsg(err)),
-          );
+            ownerCardApproved: isAutomationCard,
+          });
+          if (notContinued) {
+            await replaceFlowCardWithText(messageId, agentSlug, `**${outcome.message}**${suffix}\n\n_${notContinued}_`, conversationId, undefined, spacesAppId);
+          }
         }
         return;
       }
@@ -1412,11 +1491,27 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         res.status(400).json({ type: "error", message: "Missing twin-approval fields in flowJSON.data" } satisfies AppActionResponse);
         return;
       }
+      // The delivery (where to post or react, and what) is exactly what claw-auth put on the card.
+      if (!hasCardSignature(data)) {
+        res.status(422).json(CARD_EXPIRED);
+        return;
+      }
+      if (!cardSealed(data)) {
+        log.error("[flow-action] twin-approval card signature verification failed");
+        res.status(422).json({ type: "error", message: "Approval card verification failed" } satisfies AppActionResponse);
+        return;
+      }
 
       // Verify caller is the intended user. Fail closed on missing callerUserId.
       if (!callerUserId || !matchesCallerUserId(ctx.mentionedUserId)) {
         log.error(`[flow-action] Unauthorized: caller ${callerUserId ?? "(none)"} != expected ${ctx.mentionedUserId}`);
         res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
+        return;
+      }
+
+      // Approve or decline, once.
+      if (!(await claimSealedCard(data))) {
+        res.json({ type: "close_screen", finalMessage: "This approval was already handled." } satisfies AppActionResponse);
         return;
       }
 
@@ -1440,6 +1535,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       try {
         const result = await executeTwinApprovalDelivery(ctx, { editedContent });
         if (!result.ok) {
+          await releaseSealedCard(data);
           resp = { type: "error", message: result.error };
           res.json(resp);
           return;
@@ -1450,6 +1546,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         void recordTwinApprovalOutcome(feedbackData, result.wasEdited ? "accepted_edited" : "accepted", result.finalContent);
       } catch (err) {
         log.error("[flow-action] Twin approval error:", err);
+        await releaseSealedCard(data);
         resp = { type: "error", message: "Failed to deliver response" };
         res.json(resp);
       }
@@ -1470,18 +1567,28 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         res.status(400).json({ type: "error", message: "Missing schedule-approval fields in flowJSON.data" } satisfies AppActionResponse);
         return;
       }
-
-      // Only the job's creator may arm a channel broadcast. Fail closed on a
-      // missing caller identity so a stripped signature can't approve.
-      // matchesCallerUserId accepts both card-baked id forms (raw Spaces id on
-      // legacy cards, canonical Claw id on current ones).
-      if (!matchesCallerUserId(creatorUserId)) {
-        log.error(`[flow-action] Unauthorized schedule-approval: caller ${callerUserId ?? "(none)"} != creator ${creatorUserId}`);
-        res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
+      if (!hasCardSignature(data)) {
+        res.status(422).json(CARD_EXPIRED);
+        return;
+      }
+      if (!cardSealed(data)) {
+        log.error("[flow-action] schedule-approval card signature verification failed");
+        res.status(422).json({ type: "error", message: "Approval card verification failed" } satisfies AppActionResponse);
         return;
       }
 
+      // Only the job's creator (signed on the card) may arm or cancel it; anyone else in the
+      // thread is told so, and the card stays for the creator. The row must be the creator's too.
+      if (!isSelf(principalOf(req), creatorUserId)) {
+        log.warn(`[flow-action] schedule-approval click by ${callerUserId ?? "(none)"}, not the job's creator`);
+        await onlyCardOwner(creatorUserId, "approve or decline this channel post");
+        return;
+      }
       const row = await prisma.scheduledJob.findUnique({ where: { id: scheduledJobId } });
+      if (row && !isSelf(principalOf(req), row.userId)) {
+        res.status(404).json({ type: "error", message: "Not found" } satisfies AppActionResponse);
+        return;
+      }
       if (!row) {
         resp = { type: "close_screen", finalMessage: "This scheduled job no longer exists." };
         res.json(resp);
@@ -1713,7 +1820,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           void replaceFlowCardWithFlow(messageId, answerAgentSlug, answeredFlow, answerConversationId, undefined, answerSpacesAppId);
         }
 
-        const agent = await findAgentForFlow(answerAgentSlug, answerSpacesAppId);
+        const agent = await findAgentForFlow(answerAgentSlug, answerSpacesAppId, clickOrg());
         const botUserId = agent ? (await getAgentBotAuth(agent.id, flowWorkspace.getStore() ?? null))?.botUserId ?? "" : "";
         const answerOrgId = agent?.orgId
           ?? (await prisma.user.findUnique({ where: { id: await resolveCardUserId(answerUserId) }, select: { orgId: true } }))?.orgId;
@@ -1723,7 +1830,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         }
 
         if (answerSurface === "xyne-ai") {
-          await dispatchXyneAiContinuationRun({
+          const continued = await dispatchXyneAiContinuationRun({
             agent,
             agentSlug: answerAgentSlug,
             conversationId: answerConversationId,
@@ -1736,6 +1843,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             failureMessage: "Could not continue after your answers.",
             chatMessageId: answerChatMessageId,
           });
+          // The card is already answered (and the response sent); the reason is only logged here.
+          if (!continued.started) log.warn(`[flow-action] answer continuation not started conv=${answerConversationId}: ${continued.error}`);
           return;
         }
 
@@ -1806,7 +1915,13 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const task = data["task"] as string | undefined;
       const signature = data["signature"] as string | undefined;
 
-      if (!targetAgentSlug || !proposerAgentSlug || !proposalConversationId || !proposalChannelId || !task || !signature) {
+      const proposalOrgId = data["orgId"] as string | undefined;
+      // A signed proposal names its org; without one there is nothing to check the click against.
+      if (signature && !proposalOrgId) {
+        res.status(422).json(CARD_EXPIRED);
+        return;
+      }
+      if (!targetAgentSlug || !proposerAgentSlug || !proposalConversationId || !proposalChannelId || !task || !signature || !proposalOrgId) {
         res.status(400).json({ type: "error", message: "Missing agent-call fields in flowJSON.data" } satisfies AppActionResponse);
         return;
       }
@@ -1815,20 +1930,27 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      const { verifyActionSignature } = await import("./mcp.js");
-      const actionPayload = {
-        actionType: "agent-call",
+      const { agentCallPayload, verifyActionSignature } = await import("./mcp.js");
+      const actionPayload = agentCallPayload({
         targetAgentSlug,
         task,
         proposerAgentSlug,
         conversationId: proposalConversationId,
-      };
+        channelId: proposalChannelId,
+        spacesAppId: proposalSpacesAppId ?? "",
+        orgId: proposalOrgId,
+      });
       if (!verifyActionSignature(actionPayload, signature)) {
         log.error("[flow-action] agent-call HMAC verification failed");
         res.status(422).json({ type: "error", message: "Proposal card verification failed" } satisfies AppActionResponse);
         return;
       }
 
+      // The proposal runs in its org, for a person of that org only.
+      if (clickOrg() !== proposalOrgId) {
+        res.status(404).json({ type: "error", message: "Not found" } satisfies AppActionResponse);
+        return;
+      }
       if (actionId !== "agent-call-run" && actionId !== "agent-call-dismiss") {
         res.status(400).json({ type: "error", message: "Unknown agent-call action" } satisfies AppActionResponse);
         return;
@@ -1852,7 +1974,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      const proposer = await findAgentForFlow(proposerAgentSlug, proposalSpacesAppId);
+      const proposer = await findAgentForFlow(proposerAgentSlug, proposalSpacesAppId, proposalOrgId);
       if (!proposer) {
         res.status(422).json({ type: "error", message: "Proposer agent is no longer available" } satisfies AppActionResponse);
         return;
@@ -1914,7 +2036,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             context: proposalContext,
             eventType: "APP_MENTIONED",
             // The click's signature, for when it starts (webhook.ts redispatchQueuedMessage).
-            ...(cardRun?.deviceSignature ? { runApproval: cardRun.deviceSignature, runMessage: messageId, runCard: { action: actionId, values } } : {}),
+            ...(cardRun?.deviceSignature ? { runApproval: cardRun.deviceSignature, runMessage: messageId, runCard: { action: actionId, values }, ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}) } : {}),
             ts: Date.now(),
           };
           const enq = await enqueueMessage(queuedMsg);
@@ -2287,18 +2409,36 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         res.status(400).json({ type: "error", message: "Missing capacity-retry fields in flowJSON.data" } satisfies AppActionResponse);
         return;
       }
-      if (!callerUserId || !matchesCallerUserId(capUserId)) {
-        log.error(`[flow-action] capacity-retry: unauthorized — caller ${callerUserId ?? "(none)"} != expected ${capUserId}`);
-        res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
+      if (!hasCardSignature(data)) {
+        res.status(422).json(CARD_EXPIRED);
+        return;
+      }
+      if (!cardSealed(data)) {
+        log.error("[flow-action] capacity-retry card signature verification failed");
+        res.status(422).json({ type: "error", message: "Retry card verification failed" } satisfies AppActionResponse);
         return;
       }
       if (actionId !== "capacity-retry-now" && actionId !== "capacity-retry-cancel") {
         res.status(400).json({ type: "error", message: `Unknown capacity-retry action: ${actionId}` } satisfies AppActionResponse);
         return;
       }
+      // Only the person whose run it retries (signed on the card; the token's owner is checked
+      // again below). Anyone else in the thread is told so, and the card stays for its owner.
+      const principal = principalOf(req);
+      if (!isSelf(principal, capUserId)) {
+        await onlyCardOwner(capUserId, "retry or stop this request");
+        return;
+      }
+      const callerIds = (principal as PersonPrincipal).ids;
+      // Retry now or stop, once.
+      if (!(await claimSealedCard(data))) {
+        res.json({ type: "close_screen", finalMessage: "This retry was already handled." } satisfies AppActionResponse);
+        return;
+      }
 
       if (actionId === "capacity-retry-cancel") {
-        await cancelProviderRetry(retryToken).catch(() => {});
+        // A retry that is gone (it started, or its 4h ran out) is stopped too: the card closes.
+        await cancelRetryByToken(retryToken, callerIds);
         resp = { type: "close_screen", finalMessage: "Auto-retry stopped." };
         res.json(resp);
         void replaceFlowCardWithText(
@@ -2311,15 +2451,29 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
 
       // capacity-retry-now
-      const dispatched = await retryNowByToken(retryToken).catch(() => false);
-      resp = { type: "close_screen", finalMessage: dispatched ? "▶ Retrying now…" : "Couldn't retry — the request expired. Mention me again." };
+      const outcome = await retryNowByToken(retryToken, callerIds).catch(() => "failed" as const);
+      if (outcome === "ended") {
+        const ended = "This retry can no longer be started from here. Mention me again if you still need it.";
+        res.json({ type: "close_screen", finalMessage: ended } satisfies AppActionResponse);
+        void replaceFlowCardWithText(messageId, capAgentSlug, ended, capConversationId, capChannelId, capSpacesAppId);
+        log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} ended`);
+        return;
+      }
+      if (outcome === "failed") {
+        // Nothing started: the card and its automatic retries stay, so the click can be made again.
+        await releaseSealedCard(data);
+        res.json({ type: "error", message: "Couldn't start the retry. Try again, or mention me again." } satisfies AppActionResponse);
+        log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} dispatched=false`);
+        return;
+      }
+      resp = { type: "close_screen", finalMessage: "▶ Retrying now…" };
       res.json(resp);
       void replaceFlowCardWithText(
         messageId, capAgentSlug,
-        dispatched ? "▶ **Retrying now.**" : "This retry request expired. Mention me again to try.",
+        "▶ **Retrying now.**",
         capConversationId, capChannelId, capSpacesAppId,
       );
-      log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} dispatched=${dispatched}`);
+      log.info(`[flow-action] capacity-retry now token=${retryToken} by=${callerUserId} dispatched=true`);
       return;
     }
 
@@ -2369,6 +2523,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         res.status(403).json({ type: "error", message: "Agent is not available in the user's organization" } satisfies AppActionResponse);
         return;
       }
+      // Only a signed card starts a goal: its nonce, time and HMAC over every field the run uses.
       const hasSignedGoalEnvelope =
         condition === rawCondition
         && !!actionNonce
@@ -2376,35 +2531,35 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         && typeof issuedAt === "number"
         && Number.isSafeInteger(issuedAt)
         && !!signature;
-      if (hasSignedGoalEnvelope) {
-        const now = Date.now();
-        if (issuedAt > now + 5 * 60_000 || now - issuedAt > GOAL_ACTION_TTL_SEC * 1_000) {
-          res.status(400).json({ type: "error", message: "Goal suggestion has expired" } satisfies AppActionResponse);
-          return;
-        }
-        const { verifyActionSignatureAny } = await import("./mcp.js");
-        const goalActionPayload = {
-          actionType: "start-goal",
-          actionId,
-          condition,
-          agentSlug: goalAgentSlug,
-          spacesAppId: goalSpacesAppId ?? "",
-          channelId: goalChannelId,
-          conversationId: goalConversationId,
-          userId: goalUserId,
-          actionNonce,
-          issuedAt,
-        };
-        if (!verifyActionSignatureAny([goalActionPayload], signature)) {
-          log.error("[flow-action] start-goal: HMAC verification failed");
-          res.status(400).json({ type: "error", message: "Invalid goal suggestion signature" } satisfies AppActionResponse);
-          return;
-        }
-        if (!(await consumeGoalAction(actionNonce))) {
-          res.status(409).json({ type: "error", message: "Goal suggestion was already used" } satisfies AppActionResponse);
-          return;
-        }
-      } else if (!(await consumeLegacyGoalCard(messageId))) {
+      if (!hasSignedGoalEnvelope) {
+        log.error("[flow-action] start-goal: unsigned card refused");
+        res.status(400).json({ type: "error", message: "Invalid goal suggestion signature" } satisfies AppActionResponse);
+        return;
+      }
+      const now = Date.now();
+      if (issuedAt > now + 5 * 60_000 || now - issuedAt > GOAL_ACTION_TTL_SEC * 1_000) {
+        res.status(400).json({ type: "error", message: "Goal suggestion has expired" } satisfies AppActionResponse);
+        return;
+      }
+      const { verifyActionSignatureAny } = await import("./mcp.js");
+      const goalActionPayload = {
+        actionType: "start-goal",
+        actionId,
+        condition,
+        agentSlug: goalAgentSlug,
+        spacesAppId: goalSpacesAppId ?? "",
+        channelId: goalChannelId,
+        conversationId: goalConversationId,
+        userId: goalUserId,
+        actionNonce,
+        issuedAt,
+      };
+      if (!verifyActionSignatureAny([goalActionPayload], signature)) {
+        log.error("[flow-action] start-goal: HMAC verification failed");
+        res.status(400).json({ type: "error", message: "Invalid goal suggestion signature" } satisfies AppActionResponse);
+        return;
+      }
+      if (!(await consumeGoalAction(actionNonce))) {
         res.status(409).json({ type: "error", message: "Goal suggestion was already used" } satisfies AppActionResponse);
         return;
       }
@@ -2747,7 +2902,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // roll back the user-visible confirmation.
       (async () => {
         try {
-          const agent = await findAgentForFlow(planAgentSlug, planSpacesAppId);
+          const agent = await findAgentForFlow(planAgentSlug, planSpacesAppId, clickOrg());
           if (!agent) {
             log.error(`[flow-action] plan-approval: agent ${planAgentSlug} not found`);
             return;
