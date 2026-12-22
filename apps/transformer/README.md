@@ -15,12 +15,12 @@ it is decrypted once at startup (`src/kmsSecrets.ts`), and startup fails if it i
 
 ## DLP: text that leaves the system
 
-`POST /dlp-egress-batch { workspaceId, mode, originChannelId?, items: [{ text }] }` →
+`POST /dlp-egress-batch { workspaceId, mode, conversationId?, items: [{ text }] }` →
 `{ results: [{ text, restored, placeholders }], degraded }`. enc-rust calls it from `seal-event`
 on the plain strings of an outbound request. `placeholder` mode turns every DLP token into
 `[TYPE]`; `restore` mode (replies to the customer) asks the DLP service for the values of the
-tokens whose origin channel is `originChannelId` and puts them back. A compose item may carry the
-same `dlp: { workspaceId, mode, originChannelId? }`: its input texts are rewritten before the
+tokens whose origin channel is `conversationId` and puts them back. A compose item may carry the
+same `dlp: { workspaceId, mode, conversationId? }`: its input texts are rewritten before the
 template runs (mail bodies), and the response adds `dlp: [<counts per item or null>]`.
 
 This is the service's only outbound call (`POST <DLP_SERVICE_URL>/v1/detokenize`) and the only

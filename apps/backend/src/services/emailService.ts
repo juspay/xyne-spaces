@@ -2100,7 +2100,7 @@ export class EmailService {
         entityId: ticket?.id ?? params.conversationId,
         destination: 'mail',
         kind: 'MAIL',
-        channelId: conversation.channelId,
+        conversationId: params.conversationId,
       },
       () => sendMailReply({
       encryptedCredentials: externalSource.credentials,

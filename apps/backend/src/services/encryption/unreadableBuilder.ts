@@ -6,7 +6,7 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult, FileChunksResult } from './types';
-import { applyDlpToBody, type DlpEgressCounts, type DlpRestore } from '@/services/dlp/egress';
+import { applyDlpToBody, dlpEgressOptions, type DlpEgressCounts, type DlpEgressOptions, type DlpRestore } from '@/services/dlp/egress';
 import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
 import { recordApiComposeError, recordApiComposed } from '@/services/otel/apiMetrics';
 
@@ -86,11 +86,7 @@ export async function composeBatch(
   options: { workspaceId: string; egress?: ComposeEgress },
 ): Promise<ComposeBatchResult[]> {
   if (requests.length === 0) return [];
-  const dlp = options.egress && {
-    workspaceId: options.workspaceId,
-    mode: options.egress.restore ? ('restore' as const) : ('placeholder' as const),
-    ...(options.egress.restore && { originChannelId: options.egress.restore.originChannelId }),
-  };
+  const dlp = options.egress && dlpEgressOptions(options.workspaceId, options.egress.restore);
   const items = requests.map(({ template, inputs, current, container }) => ({
     template: template.name,
     inputs: heldInputs(template, inputs as Record<string, unknown>),
@@ -292,7 +288,7 @@ async function composeLocally(item: {
   inputs: Record<string, unknown>;
   current: string | null;
   container?: { kind: 'transcript'; callId: string };
-  dlp?: { workspaceId: string; mode: 'placeholder' | 'restore'; originChannelId?: string };
+  dlp?: DlpEgressOptions;
 }): Promise<ComposeItemResult | { unchanged: false; localTranscript: Buffer }> {
   for (const [field, value] of Object.entries(item.inputs)) {
     if (holdsCiphertext(value)) {

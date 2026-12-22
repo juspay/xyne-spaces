@@ -15,7 +15,7 @@ import { ExternalAttachmentService } from '@/services/externalAttachmentService'
 import { logger } from '@/utils/logger';
 import { htmlToSlackMrkdwn } from '@/integrations/adapters/slack-desk/slackMrkdwn';
 import { sendSlackReplyTx } from '@/bypassAcl/transactions/slackDeskService';
-import { applyDlpForEgress, auditDlpEgress, dlpRestoreFor } from '@/services/dlp/egress';
+import { applyDlpForEgress, auditDlpEgress, dlpEgressOptions, dlpRestoreFor } from '@/services/dlp/egress';
 
 const TAG = '[SlackDeskService]';
 
@@ -117,13 +117,13 @@ export class SlackDeskService {
       senderName = user?.email ? `${user.name} <${user.email}>` : user?.name ?? senderName;
     }
 
-    // A reply to the customer: a hidden value that belongs to this channel goes out as itself
+    // A reply to the customer: a hidden value of this conversation that the sender may see goes out as itself
     // when the workspace allows it (dlp.egressRestore), any other DLP token as its placeholder.
     // The stored copy of the reply keeps `body` as it was written.
-    const restore = await dlpRestoreFor(conversation.workspaceId, 'SLACK_DESK', conversation.channelId);
+    const restore = await dlpRestoreFor(conversation.workspaceId, 'SLACK_DESK', conversationId, userId);
     const outbound = await applyDlpForEgress(
       body,
-      { workspaceId: conversation.workspaceId, mode: restore ? 'restore' : 'placeholder', ...(restore && { originChannelId: restore.originChannelId }) },
+      dlpEgressOptions(conversation.workspaceId, restore),
       'slack-desk',
     );
     const mrkdwnBody = htmlToSlackMrkdwn(outbound.text);

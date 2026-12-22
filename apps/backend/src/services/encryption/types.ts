@@ -199,10 +199,11 @@ export type SealRecordingStorageKeyInput = {
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 /**
  * DLP for the request's text (DLP spec section 11.5). Without it every DLP token in the body goes
- * out as a placeholder. `restore` asks for the real values of the tokens that belong to
- * `originChannelId`; the encryption service honours it only for the customer-reply target types.
+ * out as a placeholder. `restore` asks for the real values of the tokens created in the rows of
+ * `conversationId`, of the PII types in `piiTypes` when given; the encryption service honours it
+ * only for the customer-reply target types.
  */
-export type SealEventDlp = { mode: 'restore'; originChannelId: string };
+export type SealEventDlp = { mode: 'restore'; conversationId: string; piiTypes?: string[] };
 
 export type SealEventTarget = SealEventTargetKind & { dlp?: SealEventDlp };
 
@@ -590,7 +591,7 @@ export type ComposeItem = {
   /** The built value sealed into this call's transcript object (sealedTranscriptDocument only). */
   container?: { kind: 'transcript'; callId: string };
   /** Set for a value built to leave the system: DLP tokens in `inputs` are rewritten before the template runs. */
-  dlp?: { workspaceId: string; mode: 'placeholder' | 'restore'; originChannelId?: string };
+  dlp?: { workspaceId: string; mode: 'placeholder' | 'restore'; conversationId?: string; piiTypes?: string[] };
 };
 
 /** A call's sealed transcript object as compose built it: the object (base64), its wrapped key, its counts. */
