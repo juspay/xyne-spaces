@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ENVIRONMENT_FIELDS, ApprovalShapeError, environmentApproval, environmentFieldProblems, type EnvironmentFields } from "./environment-approval.js";
+import { isSafeGitRef } from "../tools/sandbox/git-scope-signer.js";
+import { BRANCH_PATTERN, ENVIRONMENT_FIELDS, ApprovalShapeError, environmentApproval, environmentFieldProblems, type EnvironmentFields } from "./environment-approval.js";
 
 const HASH = "ab".repeat(32);
 /** Every field a request can have. */
@@ -87,6 +88,8 @@ describe("what approving a new environment approves", () => {
         [{ ...FULL.repos[0], also: "x" }],
         [{ ...FULL.repos[0], folder: "../x" }],
         [{ ...FULL.repos[0], branch: "a b" }],
+        // branches no claim could use: the runtime refuses them as a setup's default branch (isSafeGitRef)
+        ...["a..b", "a//b", "feat.", "feat/"].map((branch) => [{ ...FULL.repos[0], branch }]),
         [{ url: "https://github.com/a/b", branch: "main" }],
         ...["w", "RW", "R", "", null, ["r"]].map((access) => [{ ...FULL.repos[0], access }]),
       ],
@@ -118,6 +121,13 @@ describe("what approving a new environment approves", () => {
       expect(environmentFieldProblems(rest)).toEqual([`${name}: is missing`]);
     }
     for (const fields of [null, undefined, [], "x"]) expect(environmentFieldProblems(fields)).toHaveLength(1);
+  });
+
+  it("takes only a branch that a sandbox's claim can use", () => {
+    const taken = ["main", "v2", "release/1.0", "feat/x-1", "a", "a_b", "dev-", "x.y.z", "a".repeat(200)];
+    const refused = ["a..b", "a//b", "feat.", "feat/", ".hidden", "/main", "-x", "a b", "a~b", "a".repeat(201), ""];
+    for (const branch of taken) expect([branch, BRANCH_PATTERN.test(branch), isSafeGitRef(branch)]).toEqual([branch, true, true]);
+    for (const branch of refused) expect([branch, BRANCH_PATTERN.test(branch)]).toEqual([branch, false]);
   });
 
   it("gives each repository on the signed list the access the request gives it, and no other", () => {
