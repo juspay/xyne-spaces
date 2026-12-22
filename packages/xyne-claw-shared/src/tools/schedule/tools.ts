@@ -1,4 +1,5 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
+import { serviceFetch } from "../../mcp/outbound.js";
 
 export const SCHEDULE_CONFIG_SCHEMA = {
   XYNE_CLAW_AUTH_URL: {
@@ -105,7 +106,7 @@ export const scheduleTask: ToolDefinition = {
       // claw-auth's /scheduled-jobs takes the runtime's service assertion plus
       // this run's session token, which names the user and agent (requireAgentRun).
       const url = `${authUrl}/claw/api/v1/scheduled-jobs`;
-      const res = await fetch(url, {
+      const res = await serviceFetch(authUrl, url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -170,9 +171,9 @@ export async function listScheduledJobs(opts: {
   userId: string;
   agentSlug: string;
   includeInactive: boolean;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
 }): Promise<string> {
-  const doFetch = opts.fetchImpl ?? fetch;
+  const doFetch = opts.fetchImpl ?? ((url, init) => serviceFetch(opts.authUrl, url, init));
   const qs = new URLSearchParams({ userId: opts.userId, agentSlug: opts.agentSlug });
   try {
     const url = `${opts.authUrl}/claw/api/v1/scheduled-jobs?${qs.toString()}`;
@@ -309,7 +310,8 @@ export const scheduledJobControl: ToolDefinition = {
 
     try {
       const controlUrl = `${authUrl}/claw/api/v1/scheduled-jobs/${encodeURIComponent(jobId)}/${action}`;
-      const res = await fetch(
+      const res = await serviceFetch(
+        authUrl,
         controlUrl,
         {
           method: "POST",

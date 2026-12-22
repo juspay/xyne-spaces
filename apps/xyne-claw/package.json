@@ -8,7 +8,7 @@
     "dev": "tsx watch --exclude \"**/node_modules/**\" --exclude \"**/dist/**\" --exclude \"**/.git/**\" --env-file=.env src/main.ts",
     "start": "node --import tsx/esm src/main.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint . && pnpm --filter xyne-claw-shared run lint",
     "test": "vitest run",
     "test:watch": "vitest",
     "postinstall": "patch-package"
